@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+backups/
+temp/
+*.log
+.env
+todo.md
+test_mcp_diag.py
