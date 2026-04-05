@@ -1,0 +1,332 @@
+{
+  "version": 1,
+  "switch_delay_ms": 650,
+  "notes": [
+    "Machine-specific workspace plan for this Windows workstation.",
+    "Work is the coding desktop with workspace terminals and core development tools.",
+    "Admin is the supporting desktop for communication and utility applications.",
+    "Personal is the notes and side-context desktop.",
+    "Chrome launches use explicit local Chrome profiles on this machine."
+  ],
+  "desktops": [
+    {
+      "name": "Work",
+      "launch": [
+        {
+          "name": "Workspace Terminal 1",
+          "type": "terminal",
+          "cwd": "{workspace}",
+          "command": "opencode",
+          "summary": "Opens OpenCode in the repo root.",
+          "shell": "wt-pwsh",
+          "delay_ms": 500,
+          "window_title": "Workspace Terminal 1",
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "thirds",
+              "slot": 1
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Workspace Terminal 2",
+          "type": "terminal",
+          "cwd": "{workspace}",
+          "command": "opencode",
+          "summary": "Opens a second OpenCode terminal in the repo root.",
+          "shell": "wt-pwsh",
+          "delay_ms": 500,
+          "window_title": "Workspace Terminal 2",
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "thirds",
+              "slot": 2
+            },
+            "subdivide": {
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "horizontal"
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Workspace Terminal 3",
+          "type": "terminal",
+          "cwd": "{workspace}",
+          "command": "opencode",
+          "summary": "Opens a third OpenCode terminal in the repo root.",
+          "shell": "wt-pwsh",
+          "delay_ms": 500,
+          "window_title": "Workspace Terminal 3",
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "thirds",
+              "slot": 2
+            },
+            "subdivide": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "horizontal"
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Workspace Terminal 4",
+          "type": "terminal",
+          "cwd": "{workspace}",
+          "command": "opencode",
+          "summary": "Opens a fourth OpenCode terminal in the repo root.",
+          "shell": "wt-pwsh",
+          "delay_ms": 500,
+          "window_title": "Workspace Terminal 4",
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "thirds",
+              "slot": 3
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Workspace Terminal 5",
+          "type": "terminal",
+          "cwd": "{workspace}",
+          "command": "opencode",
+          "summary": "Opens a full-screen OpenCode terminal in the repo root.",
+          "shell": "wt-pwsh",
+          "delay_ms": 700,
+          "window_title": "Workspace Terminal 5",
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "full",
+              "slot": 1
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Fork",
+          "type": "app",
+          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Fork\\current\\Fork.exe",
+          "delay_ms": 1200,
+          "placement": {
+            "screen": 2,
+            "layout": {
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "Fork.exe"
+        },
+        {
+          "name": "Chrome - Default Profile",
+          "type": "app",
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Default"
+          ],
+          "summary": "Opens Chrome with the Default work profile.",
+          "delay_ms": 1400,
+          "placement": {
+            "screen": 2,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "chrome.exe"
+        },
+        {
+          "name": "Chrome - Ryan Profile",
+          "type": "app",
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Profile 1"
+          ],
+          "summary": "Opens Chrome with the Profile 1 personal profile.",
+          "delay_ms": 1400,
+          "window_process_name": "chrome.exe"
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "launch": [
+        {
+          "name": "1Password",
+          "type": "app",
+          "path": "C:\\Program Files\\WindowsApps\\Agilebits.1Password_8.12.8.26_x64__amwd9z03whsfe\\1Password.exe",
+          "delay_ms": 900,
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "1Password.exe"
+        },
+        {
+          "name": "Microsoft Teams Standup",
+          "type": "app",
+          "path": "C:\\Program Files\\WindowsApps\\MSTeams_26032.208.4399.5_x64__8wekyb3d8bbwe\\ms-teams.exe",
+          "delay_ms": 2200,
+          "placement": {
+            "screen": 2,
+            "layout": {
+              "mode": "full",
+              "slot": 1
+            }
+          },
+          "window_process_name": "ms-teams.exe"
+        },
+        {
+          "name": "Slack",
+          "type": "app",
+          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\slack\\app-4.48.102\\slack.exe",
+          "delay_ms": 1600,
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "slack.exe"
+        },
+        {
+          "name": "Chrome - Work Profile",
+          "type": "app",
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Default"
+          ],
+          "summary": "Opens Chrome with the Default work profile.",
+          "delay_ms": 1400,
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "chrome.exe"
+        },
+        {
+          "name": "Chrome - Work Profile 2",
+          "type": "app",
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Default"
+          ],
+          "summary": "Opens a second Chrome window with the Default work profile.",
+          "delay_ms": 1400,
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "chrome.exe"
+        }
+      ]
+    },
+    {
+      "name": "Personal",
+      "launch": [
+        {
+          "name": "Obsidian Vault",
+          "type": "app",
+          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Obsidian\\Obsidian.exe",
+          "args": [
+            "C:\\code\\personal\\obsidian-vault\\Vault"
+          ],
+          "delay_ms": 1800,
+          "placement": {
+            "screen": 1,
+            "layout": {
+              "mode": "full",
+              "slot": 1
+            }
+          },
+          "window_process_name": "Obsidian.exe"
+        },
+        {
+          "name": "Personal Terminal",
+          "type": "terminal",
+          "cwd": "{workspace}",
+          "command": "opencode",
+          "summary": "Opens OpenCode for personal-side work in the repo root.",
+          "shell": "wt-pwsh",
+          "delay_ms": 700,
+          "window_title": "Personal Terminal",
+          "placement": {
+            "screen": 2,
+            "layout": {
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Personal Browser",
+          "type": "app",
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Profile 1"
+          ],
+          "summary": "Opens Chrome with the Profile 1 personal profile.",
+          "delay_ms": 1000,
+          "placement": {
+            "screen": 2,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "chrome.exe"
+        },
+        {
+          "name": "VS Code Workspace",
+          "type": "app",
+          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+          "args": [
+            "{workspace}\\shared-utilities.code-workspace"
+          ],
+          "delay_ms": 1200,
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "full",
+              "slot": 1
+            }
+          },
+          "window_process_name": "Code.exe"
+        }
+      ]
+    }
+  ]
+}
