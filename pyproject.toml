@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "pydantic>=2.12.5",
-    "pyvda>=0.5.0",
+    "pyvda>=0.5.0; sys_platform == 'win32'",
     "rich>=14.2.0",
     "typer>=0.21.1",
 ]
@@ -17,6 +17,12 @@ dependencies = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+required-environments = [
+    "sys_platform == 'win32'",
+    "sys_platform == 'linux'",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/desktop_manager"]
