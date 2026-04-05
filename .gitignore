@@ -49,7 +49,4 @@ temp/
 .coverage
 .logs/
 todo.md
-test_mcp_diag.py
-\n# SQLite staging store
-data/staging/*.db*
-data/staging/changes/
+.ruff_cache/

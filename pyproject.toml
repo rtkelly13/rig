@@ -1,0 +1,116 @@
+[project]
+name = "shared-utilities"
+version = "0.1.0"
+description = "Shared development utilities — desktop workspace management and general tooling"
+readme = "README.md"
+authors = [
+    { name = "Ryan Kelly", email = "94ryan.kelly@gmail.com" }
+]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "pydantic>=2.12.5",
+    "pyvda>=0.5.0",
+    "rich>=14.2.0",
+    "typer>=0.21.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/desktop_manager"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "deepdiff>=8.6.1",
+    "pyright>=1.1.408",
+    "ty>=0.0.24",
+    "pytest>=9.0.2",
+    "pytest-mock>=3.15.1",
+    "pytest-xdist>=3.0.0",
+    "inline-snapshot>=0.18.0",
+    "ruff>=0.9.9",
+    "coverage>=7.6.12",
+    "pytest-cov>=6.0.0",
+    "bandit>=1.8.3",
+    "mdformat>=1.0.0",
+    "mdformat-ruff>=0.1.3",
+    "mdformat-frontmatter>=2.0.10",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "N", "UP", "PL", "C90", "T20", "SIM", "ARG", "PTH", "ERA"]
+ignore = [
+    "PLR0913", # Too many arguments
+    "PLR0915", # Too many statements
+    "PLR2004", # Magic value comparison
+    "B008",    # Typer Option/Argument calls in defaults — standard Typer CLI pattern
+    "PLC0415", # Lazy imports inside CLI commands — intentional for fast startup
+    "C901",    # Complex functions — existing logic, refactor separately
+    "PLR0912", # Too many branches — existing logic, refactor separately
+    "PLR0911", # Too many return statements — existing logic, refactor separately
+    "PLW1510", # subprocess.run without check= — many are fire-and-forget
+    "ARG001",  # Unused function argument — interface-compliance signatures
+    "PLW2901", # Loop variable overwritten — intentional line.strip() patterns
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.pyright]
+include = ["src"]
+typeCheckingMode = "standard"
+pythonVersion = "3.13"
+reportMissingImports = true
+reportMissingTypeStubs = false
+executionEnvironments = [
+    { root = "src", extraPaths = ["src"] },
+]
+strict = [
+    "src/desktop_manager",
+]
+
+[tool.ty.environment]
+python-version = "3.13"
+
+[tool.ty.analysis]
+replace-imports-with-any = [
+    "win32api",
+    "win32com.**",
+    "win32con",
+    "win32gui",
+    "win32process",
+    "pyvda",
+]
+
+[tool.ty.terminal]
+error-on-warning = true
+output-format = "concise"
+
+[tool.mdformat]
+wrap = 120
+end_of_line = "lf"
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["*/__init__.py", "*/__pycache__/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]

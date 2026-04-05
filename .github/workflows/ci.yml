@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --dev
+      - name: Ruff Check
+        run: uv run ruff check .
+      - name: Pyright
+        run: uv run pyright
+      - name: Bandit Security Scan
+        run: uv run bandit -r src/ -ll
+
+  test:
+    name: Tests & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --dev
+      - name: Run tests with coverage
+        run: |
+          uv run pytest --cov=src --cov-report=xml:coverage.xml --cov-report=term-missing -v
+      
+      - name: Enforce overall coverage threshold (>=40%)
+        run: |
+          uv run coverage report --fail-under=40
+
+      - name: Upload PR coverage artifact
+        uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: coverage-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: coverage.xml
+          retention-days: 7
+          overwrite: true
+
+      - name: Upload coverage baseline (main only)
+        uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: coverage-main
+          path: coverage.xml
+          retention-days: 400
+          overwrite: true
