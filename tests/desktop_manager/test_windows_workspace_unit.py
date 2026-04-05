@@ -1,7 +1,10 @@
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+
+import pytest
 
 from desktop_manager.windows_workspace import (
     SAMPLE_PLAN_TEMPLATE_PATH,
@@ -625,6 +628,7 @@ def test_parse_plan_json_rejects_invalid_plan():
         raise AssertionError(msg)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path parsing required")
 def test_captured_window_match_score_prefers_screen_and_layout_match(tmp_path: Path):
     entry = LaunchEntry(
         name="Chrome - Default Profile",
@@ -650,6 +654,7 @@ def test_captured_window_match_score_prefers_screen_and_layout_match(tmp_path: P
     )
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path parsing required")
 def test_render_workspace_diff_uses_restore_style_matching_labels():
     plan = WorkspacePlan(
         desktops=[

@@ -1,4 +1,7 @@
+import sys
 from pathlib import Path
+
+import pytest
 
 from desktop_manager.windows_workspace import (
     DesktopPlan,
@@ -121,6 +124,7 @@ def test_restore_workspace_with_diff_dry_run_reports_reuse(monkeypatch, tmp_path
     assert actions[1] == "  - reuse window `Workspace Terminal 1` from desktop 3"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="requires win32gui for window handle preservation")
 def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatch, tmp_path: Path):
     from desktop_manager.windows_workspace import build_sample_plan, restore_workspace_with_options
 
@@ -131,6 +135,7 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
     monkeypatch.setattr("desktop_manager.windows_workspace.switch_leftmost", lambda _steps: None)
     monkeypatch.setattr("desktop_manager.windows_workspace.move_right", lambda _steps: None)
     monkeypatch.setattr("desktop_manager.windows_workspace.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("desktop_manager.windows_workspace.current_window_handles_to_preserve", set)
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.inventory_reusable_windows",
         lambda **_kwargs: [
