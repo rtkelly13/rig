@@ -57,6 +57,7 @@ docs/                    # General development documentation
 
 - **Agent Consistency**: `docs/agent-consistency.md`
 - **Context Management**: `docs/context-management.md`
+- **Observability**: `docs/observability.md`
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction
   - [visual-explainer](skills/visual-explainer/SKILL.md) — Interactive HTML visualizations
