@@ -23,7 +23,7 @@ At login, Windows runs:
 @echo off
 setlocal
 cd /d "C:\code\personal\shared-utilities"
-uv run utils workspace restore --config "C:\Users\ryan.kelly\AppData\Roaming\workspace-manager\windows-workspace.json"
+uv run desktop-manager workspace restore --config "C:\Users\ryan.kelly\AppData\Roaming\workspace-manager\windows-workspace.json"
 endlocal
 ```
 
@@ -56,13 +56,15 @@ The next iteration keeps that curated plan, but now stores the machine defaults 
 Bootstrap command:
 
 ```bash
-uv run utils workspace wire-machine
+uv run desktop-manager workspace wire-machine --workspace C:\code\workspace --personal-workspace C:\code\personal\shared-utilities
 ```
+
+This loads the bespoke template (`work-workspace.json`), stamps both workspace paths into the plan, and saves it to the default location (`%APPDATA%\workspace-manager\windows-workspace.json`).
 
 Plan validation:
 
 ```bash
-uv run utils workspace validate-plan
+uv run desktop-manager workspace validate-plan
 ```
 
 The validation command now does two passes:
@@ -75,43 +77,43 @@ If a desktop has no launches, any expected screen is unused, or part of a screen
 Replay command:
 
 ```bash
-uv run utils workspace restore
+uv run desktop-manager workspace restore
 ```
 
 Clean-slate replay:
 
 ```bash
-uv run utils workspace restore --close
+uv run desktop-manager workspace restore --close
 ```
 
 Dry run:
 
 ```bash
-uv run utils workspace restore --dry-run
+uv run desktop-manager workspace restore --dry-run
 ```
 
 Strict replay:
 
 ```bash
-uv run utils workspace restore --strict
+uv run desktop-manager workspace restore --strict
 ```
 
 Diff replay:
 
 ```bash
-uv run utils workspace restore
+uv run desktop-manager workspace restore
 ```
 
 Forced relaunch replay:
 
 ```bash
-uv run utils workspace restore --relaunch
+uv run desktop-manager workspace restore --relaunch
 ```
 
 Live status:
 
 ```bash
-uv run utils workspace status
+uv run desktop-manager workspace status
 ```
 
 The bootstrap command writes the machine plan and installs the Startup-folder launcher. The status command shows what is currently visible on each virtual desktop. The validate command checks the JSON structure and placement rules. The restore command now tries to reuse matching live windows by default, moving them onto the planned desktop and monitor placement before launching anything missing. The optional `--close` mode first requests that existing visible windows on each desktop close before relaunching the plan. The optional `--strict` mode refuses to launch if the plan does not fully cover its targeted screens. The optional `--relaunch` mode disables reuse and forces a full relaunch.
@@ -124,29 +126,29 @@ The bootstrap command writes the machine plan and installs the Startup-folder la
 - `Workspace Terminal 2`
 - `Workspace Terminal 3`
 - `Workspace Terminal 4`
+- `Workspace Terminal 5`
 - `Fork`
-- `Docker Desktop`
 - `Chrome - Default Profile`
 - `Chrome - Ryan Profile`
-- `File Explorer`
 
 Terminal behavior:
 
 ```powershell
-wt.exe -w new new-tab --title "Workspace Terminal N" --startingDirectory "C:\code\personal\shared-utilities" pwsh.exe -NoLogo -NoExit -EncodedCommand <base64>
+wt.exe -w new new-tab --title "Workspace Terminal N" --startingDirectory "{workspace}" pwsh.exe -NoLogo -NoExit -EncodedCommand <base64>
 ```
+
+Work terminals use the `{workspace}` placeholder which resolves to the primary working directory (e.g. `C:\code\workspace`).
 
 Terminal placement behavior:
 
-- Work is virtual desktop 1 and uses `screen: 2`
-- terminal 1: `{"screen": 2, "layout": {"mode": "thirds", "slot": 1}}`
-- terminal 2: `{"screen": 2, "layout": {"mode": "thirds", "slot": 2}, "subdivide": {"mode": "halves", "slot": 1, "orientation": "horizontal"}}`
-- terminal 3: `{"screen": 2, "layout": {"mode": "thirds", "slot": 2}, "subdivide": {"mode": "halves", "slot": 2, "orientation": "horizontal"}}`
-- terminal 4: `{"screen": 2, "layout": {"mode": "thirds", "slot": 3}}`
-- Fork: `{"screen": 2, "layout": {"mode": "thirds", "slot": 1}}`
-- Docker Desktop: `{"screen": 2, "layout": {"mode": "thirds", "slot": 3}}`
+- Work is virtual desktop 1 and uses screens 1, 2, and 3
+- terminal 1: `{"screen": 1, "layout": {"mode": "thirds", "slot": 1}}`
+- terminal 2: `{"screen": 1, "layout": {"mode": "thirds", "slot": 2}, "subdivide": {"mode": "halves", "slot": 1, "orientation": "horizontal"}}`
+- terminal 3: `{"screen": 1, "layout": {"mode": "thirds", "slot": 2}, "subdivide": {"mode": "halves", "slot": 2, "orientation": "horizontal"}}`
+- terminal 4: `{"screen": 1, "layout": {"mode": "thirds", "slot": 3}}`
+- terminal 5: `{"screen": 3, "layout": {"mode": "full", "slot": 1}}`
+- Fork: `{"screen": 2, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`
 - Chrome profiles: `{"screen": 2, "layout": {"mode": "halves", "slot": 1|2, "orientation": "vertical"}}`
-- File Explorer: `{"screen": 2, "layout": {"mode": "quarters", "slot": 1}}`
 
 Chrome behavior:
 
@@ -157,25 +159,28 @@ Chrome behavior:
 ### Admin
 
 - `1Password`
-- `Microsoft Teams Chat`
 - `Microsoft Teams Standup`
 - `Slack`
-- `Settings`
+- `Chrome - Work Profile`
+- `Chrome - Work Profile 2`
 
 Placement behavior:
 
-- Admin is virtual desktop 2 and uses `screen: 1`
-- 1Password: `{"screen": 1, "layout": {"mode": "thirds", "slot": 1}, "subdivide": {"mode": "halves", "slot": 1, "orientation": "horizontal"}}`
-- Teams Chat: `{"screen": 1, "layout": {"mode": "two-thirds", "slot": 2}, "subdivide": {"mode": "halves", "slot": 1, "orientation": "horizontal"}}`
-- Teams Standup: `{"screen": 1, "layout": {"mode": "two-thirds", "slot": 2}, "subdivide": {"mode": "halves", "slot": 2, "orientation": "horizontal"}}`
-- Slack: `{"screen": 1, "layout": {"mode": "thirds", "slot": 1}, "subdivide": {"mode": "halves", "slot": 2, "orientation": "horizontal"}}`
-- Settings: `{"screen": 1, "layout": {"mode": "quarters", "slot": 2}}`
+- Admin is virtual desktop 2 and uses screens 1, 2, and 3
+- 1Password: `{"screen": 1, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`
+- Teams Standup: `{"screen": 2, "layout": {"mode": "full", "slot": 1}}`
+- Slack: `{"screen": 1, "layout": {"mode": "halves", "slot": 2, "orientation": "vertical"}}`
+- Chrome - Work Profile: `{"screen": 3, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`
+- Chrome - Work Profile 2: `{"screen": 3, "layout": {"mode": "halves", "slot": 2, "orientation": "vertical"}}`
 
 ### Personal
 
 - `Obsidian Vault`
 - `Personal Terminal`
+- `Personal Browser`
 - `VS Code Workspace`
+
+The Personal Terminal uses `{personal-workspace}` for its `cwd`, resolving to the personal project directory (e.g. `C:\code\personal\shared-utilities`).
 
 Obsidian launch target:
 
@@ -186,30 +191,34 @@ C:\code\personal\obsidian-vault\Vault
 VS Code launch target:
 
 ```text
-C:\code\personal\shared-utilities\shared-utilities.code-workspace
+{personal-workspace}\shared-utilities.code-workspace
 ```
+
+The VS Code workspace path uses `{personal-workspace}` so it points at the personal project directory.
 
 Placement behavior:
 
-- Personal is virtual desktop 3 and uses `screen: 3`
-- Obsidian: `{"screen": 3, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`
-- Personal Terminal: `{"screen": 3, "layout": {"mode": "quarters", "slot": 2}}`
-- VS Code: `{"screen": 3, "layout": {"mode": "quarters", "slot": 3}}`
+- Personal is virtual desktop 3 and uses screens 1, 2, and 3
+- Obsidian: `{"screen": 1, "layout": {"mode": "full", "slot": 1}}`
+- Personal Terminal: `{"screen": 2, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`
+- Personal Browser: `{"screen": 2, "layout": {"mode": "halves", "slot": 2, "orientation": "vertical"}}`
+- VS Code: `{"screen": 3, "layout": {"mode": "full", "slot": 1}}`
 
 ## Current Launch Timing
 
 The plan currently uses these delays:
 
-- workspace terminals: `500ms`
+- workspace terminals 1-4: `500ms`
+- workspace terminal 5: `700ms`
 - Fork: `1200ms`
-- Docker Desktop: `1800ms`
-- Chrome profiles: `1400ms`
-- File Explorer: `700ms`
+- Chrome profiles (Work desktop): `1400ms`
 - 1Password: `900ms`
-- Teams windows: `2200ms`
+- Teams Standup: `2200ms`
 - Slack: `1600ms`
-- Settings: `700ms`
+- Chrome profiles (Admin desktop): `1400ms`
 - Obsidian: `1800ms`
+- Personal Terminal: `700ms`
+- Personal Browser: `1000ms`
 - VS Code: `1200ms`
 - desktop switch delay: `650ms`
 
@@ -223,7 +232,9 @@ These are not meant to be elegant; they are meant to reduce races and improve st
 - Writes persistent startup and per-run restore logs under the workspace-manager config directory
 - Emits local OpenTelemetry-flavored NDJSON logs and span files for workspace restore diagnostics
 - Creates missing desktops before launching apps
-- Substitutes `{workspace}` placeholders when launching apps and terminals
+- Substitutes `{workspace}` and `{personal-workspace}` placeholders when launching apps and terminals
+- `{workspace}` resolves to the primary working directory (used by Work desktop terminals)
+- `{personal-workspace}` resolves to the personal project directory (used by Personal desktop terminal and VS Code)
 - Supports explicit window placement policies after application launch
 - Uses structured JSON placement objects with `screen`, `layout`, and optional `subdivide`
 - Uses screen-number-aware monitor work areas for placement calculations after the correct virtual desktop is selected
@@ -233,7 +244,7 @@ These are not meant to be elegant; they are meant to reduce races and improve st
 
 - Machine planner and restore logic: `src/desktop_manager/windows_workspace.py`
 - Externalized machine plan template: `work-workspace.json`
-- CLI commands: `src/vault_system/obsidian/commands/workspace.py`
+- CLI commands: `src/desktop_manager/cli.py`
 - Installed plan: `C:\Users\ryan.kelly\AppData\Roaming\workspace-manager\windows-workspace.json`
 - Startup script: `C:\Users\ryan.kelly\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Workspace Restore.cmd`
 - Restore logs: `C:\Users\ryan.kelly\AppData\Roaming\workspace-manager\logs\workspace-restore-latest.log`
@@ -257,7 +268,7 @@ Expected flow:
 
 1. Sign in to Windows
 1. Startup folder runs `Workspace Restore.cmd`
-1. `uv run utils workspace restore` loads the saved JSON plan
+1. `uv run desktop-manager workspace restore` loads the saved JSON plan
 1. Missing desktops are created if needed
 1. Desktop 1 apps launch in order
 1. Desktop 2 apps launch in order
@@ -282,23 +293,25 @@ Record feedback against these questions:
 
 ### Desktop 1
 
-- Did all 4 workspace terminals open?
-- Did each terminal land in `C:\code\personal\shared-utilities`?
+- Did all 5 workspace terminals open?
+- Did terminals 1-4 land in `{workspace}` (e.g. `C:\code\workspace`)?
+- Did terminal 5 open full-screen on screen 3?
 - Did `opencode` launch in each terminal?
-- Did Fork and Docker Desktop open reliably?
+- Did Fork open reliably?
 - Did both Chrome windows use the intended profiles?
-- Did File Explorer open where expected?
 
 ### Desktop 2
 
 - Did 1Password open correctly?
-- Did both Teams windows open as intended or just reuse a single process/window?
+- Did Teams Standup open as intended?
 - Did Slack open reliably?
-- Did Settings opening feel useful or unnecessary?
+- Did both Chrome - Work Profile windows open with the intended profile?
 
 ### Desktop 3
 
 - Did Obsidian open the intended vault?
+- Did the Personal Terminal open in the personal workspace directory?
+- Did the Personal Browser open with the intended Chrome profile?
 - Did VS Code open `shared-utilities.code-workspace` rather than a plain folder?
 - Is Desktop 3 actually useful as a separate knowledge/editor desktop?
 
@@ -330,7 +343,7 @@ Likely refinements after the first real restart test:
 - remove or replace apps that do not justify automatic launch
 - add specific URLs for Chrome profiles if blank windows are not enough
 - improve VS Code / Obsidian targeting if session restore behaves unexpectedly
-- use `uv run utils workspace test-item --name "Chrome - Default Profile"` for one-item placement tuning
+- use `uv run desktop-manager workspace test-item --name "Chrome - Default Profile"` for one-item placement tuning
 - consider optional window positioning only if launch reliability is already good
 
 ## Future Direction

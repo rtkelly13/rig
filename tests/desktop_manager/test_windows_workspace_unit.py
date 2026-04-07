@@ -102,20 +102,26 @@ def test_current_workspace_status_collects_windows(monkeypatch):
     ]
     index = {"value": 0}
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.move_right", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.is_window_on_current_desktop", lambda _hwnd: True)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("desktop_manager.win32.is_window_on_current_desktop", lambda _hwnd: True)
 
     def fake_list_current_desktop_windows():
         value = windows_by_desktop[index["value"]]
         index["value"] += 1
         return value
 
-    monkeypatch.setattr(
-        "desktop_manager.windows_workspace.list_current_desktop_windows", fake_list_current_desktop_windows
-    )
+    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", fake_list_current_desktop_windows)
+    monkeypatch.setattr("desktop_manager.win32.is_window_on_current_desktop", lambda _hwnd: True)
+
+    def fake_list_current_desktop_windows():
+        value = windows_by_desktop[index["value"]]
+        index["value"] += 1
+        return value
+
+    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", fake_list_current_desktop_windows)
 
     plan = current_workspace_status(desktop_count=2)
     expected = parse_plan_json(
@@ -143,10 +149,10 @@ def test_current_workspace_status_collects_windows(monkeypatch):
 def test_collect_desktop_plans_walks_desktops_once_and_builds_each(monkeypatch):
     built: list[int] = []
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.switch_leftmost", lambda _steps: built.append(0))
-    monkeypatch.setattr("desktop_manager.windows_workspace.move_right", lambda _steps: built.append(-1))
-    monkeypatch.setattr("desktop_manager.windows_workspace.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: built.append(0))
+    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: built.append(-1))
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     desktops = collect_desktop_plans(3, lambda desktop_number: DesktopPlan(name=f"Desktop {desktop_number}"))
 
@@ -157,7 +163,7 @@ def test_collect_desktop_plans_walks_desktops_once_and_builds_each(monkeypatch):
 def test_capture_current_desktop_plan_builds_launchers_from_current_windows(monkeypatch, tmp_path: Path):
     windows = [WindowSnapshot(title="Open Terminal", process_name="WindowsTerminal.exe", exe_path=r"C:\wt.exe")]
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.list_current_desktop_windows", lambda: windows)
+    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", lambda: windows)
 
     desktop = capture_current_desktop_plan(1, tmp_path, desktop_name="Work")
 
@@ -169,7 +175,7 @@ def test_capture_current_desktop_plan_builds_launchers_from_current_windows(monk
 def test_current_desktop_status_uses_current_windows(monkeypatch):
     windows = [WindowSnapshot(title="Slack", process_name="slack.exe")]
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.list_current_desktop_windows", lambda: windows)
+    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", lambda: windows)
 
     desktop = current_desktop_status(desktop_name="Admin")
 
@@ -177,7 +183,7 @@ def test_current_desktop_status_uses_current_windows(monkeypatch):
 
 
 def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
 
     fake_win32gui = SimpleNamespace(
         EnumWindows=lambda callback, lparam: (callback(10, lparam), callback(20, lparam)),
@@ -194,13 +200,13 @@ def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "win32gui", fake_win32gui)
     monkeypatch.setitem(__import__("sys").modules, "win32process", fake_win32process)
     monkeypatch.setitem(__import__("sys").modules, "win32con", fake_win32con)
-    monkeypatch.setattr("desktop_manager.windows_workspace.is_window_on_current_desktop", lambda hwnd: hwnd == 10)
+    monkeypatch.setattr("desktop_manager.win32.is_window_on_current_desktop", lambda hwnd: hwnd == 10)
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.get_process_details",
-        lambda pid: ({100: ("chrome.exe", r"C:\chrome.exe"), 200: ("slack.exe", r"C:\slack.exe")}[pid]),
+        "desktop_manager.win32.get_process_details",
+        lambda pid: {100: ("chrome.exe", r"C:\chrome.exe"), 200: ("slack.exe", r"C:\slack.exe")}[pid],
     )
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.monitor_display_areas",
+        "desktop_manager.win32.monitor_display_areas",
         lambda: [
             SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
             SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),
@@ -217,9 +223,9 @@ def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
 
 
 def test_screen_number_for_window_uses_window_center(monkeypatch):
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.monitor_display_areas",
+        "desktop_manager.win32.monitor_display_areas",
         lambda: [
             SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
             SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),
@@ -236,9 +242,9 @@ def test_screen_number_for_window_uses_window_center(monkeypatch):
 
 
 def test_infer_placement_for_window_matches_known_layout(monkeypatch):
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.monitor_display_areas",
+        "desktop_manager.win32.monitor_display_areas",
         lambda: [SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=300, height=120))],
     )
 
@@ -323,10 +329,10 @@ def test_apply_window_placement_uses_title_lookup(monkeypatch):
     def fake_move_window(hwnd: int, rect: Rect) -> None:
         calls.append((hwnd, rect))
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.wait_for_window_by_title", fake_wait_for_window_by_title)
-    monkeypatch.setattr("desktop_manager.windows_workspace.placement_rect_for", fake_placement_rect_for)
-    monkeypatch.setattr("desktop_manager.windows_workspace.move_window", fake_move_window)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", fake_wait_for_window_by_title)
+    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", fake_placement_rect_for)
+    monkeypatch.setattr("desktop_manager.win32.move_window", fake_move_window)
 
     entry = LaunchEntry(
         name="Workspace Terminal 1",
@@ -344,11 +350,11 @@ def test_apply_window_placement_uses_title_lookup(monkeypatch):
 
 def test_adjust_rect_for_window_frame_compensates_extended_frame(monkeypatch):
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.window_bounds",
+        "desktop_manager.win32.window_bounds",
         lambda _hwnd: Rect(left=100, top=100, width=800, height=600),
     )
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.extended_frame_bounds",
+        "desktop_manager.win32.extended_frame_bounds",
         lambda _hwnd: Rect(left=108, top=108, width=784, height=584),
     )
 
@@ -381,11 +387,11 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
     def fake_move(hwnd: int, rect: Rect) -> None:
         calls.append((hwnd, rect))
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.wait_for_window_by_title", fake_wait_for_window_by_title)
-    monkeypatch.setattr("desktop_manager.windows_workspace.wait_for_window_by_process", fake_wait_for_window_by_process)
-    monkeypatch.setattr("desktop_manager.windows_workspace.placement_rect_for", fake_rect_for)
-    monkeypatch.setattr("desktop_manager.windows_workspace.move_window", fake_move)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", fake_wait_for_window_by_title)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_process", fake_wait_for_window_by_process)
+    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", fake_rect_for)
+    monkeypatch.setattr("desktop_manager.win32.move_window", fake_move)
 
     entry = LaunchEntry(
         name="Slack",
@@ -400,14 +406,14 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
 
 def test_choose_best_window_handle_prefers_target_overlap(monkeypatch):
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.window_bounds",
+        "desktop_manager.win32.window_bounds",
         lambda hwnd: {
             10: Rect(left=0, top=0, width=300, height=300),
             20: Rect(left=300, top=0, width=300, height=300),
         }[hwnd],
     )
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.placement_rect_for",
+        "desktop_manager.win32.placement_rect_for",
         lambda _placement: Rect(left=300, top=0, width=300, height=300),
     )
 
@@ -417,15 +423,13 @@ def test_choose_best_window_handle_prefers_target_overlap(monkeypatch):
 
 
 def test_placement_rect_for_terminal_layout(monkeypatch):
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
 
     def fake_monitor_work_area_by_number(*args):
         del args
         return Rect(left=0, top=0, width=1920, height=1080)
 
-    monkeypatch.setattr(
-        "desktop_manager.windows_workspace.monitor_work_area_by_number", fake_monitor_work_area_by_number
-    )
+    monkeypatch.setattr("desktop_manager.win32.monitor_work_area_by_number", fake_monitor_work_area_by_number)
 
     assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1))) == Rect(
         left=0,
@@ -473,7 +477,7 @@ def test_placement_rect_for_terminal_layout(monkeypatch):
 
 def test_monitor_work_area_by_number_returns_sorted_screen(monkeypatch):
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.monitor_work_areas",
+        "desktop_manager.win32.monitor_work_areas",
         lambda: [
             Rect(left=-1600, top=0, width=1600, height=900),
             Rect(left=0, top=0, width=1920, height=1080),
@@ -487,7 +491,7 @@ def test_monitor_work_area_by_number_returns_sorted_screen(monkeypatch):
 
 
 def test_primary_monitor_work_area_uses_monitor_work_rect(monkeypatch):
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
 
     import sys
 
@@ -649,9 +653,9 @@ def test_captured_window_match_score_prefers_screen_and_layout_match(tmp_path: P
         inferred_placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=2)),
     )
 
-    assert captured_window_match_score(entry, matching_window, str(tmp_path)) > captured_window_match_score(
-        entry, wrong_screen_window, str(tmp_path)
-    )
+    assert captured_window_match_score(
+        entry, matching_window, {"workspace": str(tmp_path)}
+    ) > captured_window_match_score(entry, wrong_screen_window, {"workspace": str(tmp_path)})
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows path parsing required")
@@ -746,7 +750,7 @@ def test_render_planned_workspace_visualizer_shows_terminal_and_chrome_summaries
         ]
     )
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.monitor_display_areas",
+        "desktop_manager.win32.monitor_display_areas",
         lambda: [
             SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
             SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),
@@ -790,8 +794,10 @@ def test_reusable_window_match_score_prefers_already_correct_desktop_and_placeme
     )
 
     assert reusable_window_match_score(
-        entry, already_correct, str(tmp_path), target_desktop_number=3
-    ) > reusable_window_match_score(entry, same_process_wrong_place, str(tmp_path), target_desktop_number=3)
+        entry, already_correct, {"workspace": str(tmp_path)}, target_desktop_number=3
+    ) > reusable_window_match_score(
+        entry, same_process_wrong_place, {"workspace": str(tmp_path)}, target_desktop_number=3
+    )
 
 
 def test_apply_second_pass_placements_skips_terminal_entries(monkeypatch):
@@ -815,10 +821,10 @@ def test_apply_second_pass_placements_skips_terminal_entries(monkeypatch):
     )
     logs: list[str] = []
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr("desktop_manager.windows_workspace.apply_window_placement", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: True)
 
     class _Logger:
         def log(self, message: str) -> None:
@@ -838,13 +844,13 @@ def test_is_window_target_confirmed_checks_desktop_and_placement(monkeypatch):
         placement=PlacementSpec(screen=3, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical")),
     )
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.get_window_desktop_number", lambda _hwnd: 2)
-    monkeypatch.setattr("desktop_manager.windows_workspace.window_matches_placement", lambda _hwnd, _placement: True)
+    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 2)
+    monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: True)
     assert is_window_target_confirmed(123, 3, entry) is False
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.get_window_desktop_number", lambda _hwnd: 3)
-    monkeypatch.setattr("desktop_manager.windows_workspace.window_matches_placement", lambda _hwnd, _placement: False)
+    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 3)
+    monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: False)
     assert is_window_target_confirmed(123, 3, entry) is False
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.window_matches_placement", lambda _hwnd, _placement: True)
+    monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: True)
     assert is_window_target_confirmed(123, 3, entry) is True

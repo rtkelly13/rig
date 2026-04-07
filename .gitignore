@@ -39,6 +39,7 @@ Thumbs.db
 nul
 
 # Project specific
+projects/
 temp/
 *.log
 .env

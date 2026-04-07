@@ -1,0 +1,596 @@
+# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnnecessaryCast=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from desktop_manager.models import (
+    WINDOW_MARKER_BLOCKS,
+    DesktopPlan,
+    DisplayArea,
+    LaunchEntry,
+    Rect,
+    WindowSnapshot,
+    WorkspacePlan,
+)
+from desktop_manager.placement import (
+    format_placement,
+    normalized_placement_rect,
+    placement_rect_for,
+)
+from desktop_manager.plan import substitute_placeholders
+
+
+def render_workspace_visualizer(plan: WorkspacePlan, *, width: int = 84) -> str:
+    from desktop_manager.win32 import monitor_display_areas
+
+    screens = monitor_display_areas()
+    if not screens:
+        return "No monitors detected."
+
+    min_left = min(screen.bounds.left for screen in screens)
+    min_top = min(screen.bounds.top for screen in screens)
+    max_right = max(screen.bounds.right for screen in screens)
+    max_bottom = max(screen.bounds.bottom for screen in screens)
+    total_width = max(1, max_right - min_left)
+    total_height = max(1, max_bottom - min_top)
+    scale_x = width / total_width
+    height = max(12, round(total_height * scale_x * 0.35))
+
+    lines = ["Monitors"]
+    for screen in screens:
+        lines.append(
+            f"- Screen {screen.screen_number}: left={screen.bounds.left}, top={screen.bounds.top}, "
+            f"width={screen.bounds.width}, height={screen.bounds.height}"
+        )
+    lines.extend(
+        [
+            "",
+            "Monitor Map",
+            _render_monitor_map(screens, min_left, min_top, total_width, total_height, width, height),
+        ]
+    )
+    for desktop in plan.desktops:
+        lines.append("")
+        lines.append(desktop.name)
+        lines.extend(_render_desktop_summary(desktop, screens))
+        lines.append("")
+        lines.append(_render_desktop_map(desktop, screens, min_left, min_top, total_width, total_height, width, height))
+    return "\n".join(lines)
+
+
+def render_planned_workspace_visualizer(plan: WorkspacePlan, *, width: int = 84) -> str:
+    from desktop_manager.win32 import monitor_display_areas
+
+    screens = monitor_display_areas()
+    if not screens:
+        return "No monitors detected."
+
+    min_left = min(screen.bounds.left for screen in screens)
+    min_top = min(screen.bounds.top for screen in screens)
+    max_right = max(screen.bounds.right for screen in screens)
+    max_bottom = max(screen.bounds.bottom for screen in screens)
+    total_width = max(1, max_right - min_left)
+    total_height = max(1, max_bottom - min_top)
+    scale_x = width / total_width
+    height = max(12, round(total_height * scale_x * 0.35))
+
+    lines = ["Planned Monitors"]
+    for screen in screens:
+        lines.append(
+            f"- Screen {screen.screen_number}: left={screen.bounds.left}, top={screen.bounds.top}, "
+            f"width={screen.bounds.width}, height={screen.bounds.height}"
+        )
+    lines.extend(
+        [
+            "",
+            "Planned Monitor Map",
+            _render_monitor_map(screens, min_left, min_top, total_width, total_height, width, height),
+        ]
+    )
+    for desktop in plan.desktops:
+        lines.append("")
+        lines.append(f"{desktop.name} (planned)")
+        lines.extend(_render_planned_desktop_summary(desktop, screens))
+        lines.append("")
+        lines.append(
+            _render_planned_desktop_map(desktop, screens, min_left, min_top, total_width, total_height, width, height)
+        )
+    return "\n".join(lines)
+
+
+def render_workspace_diff(plan: WorkspacePlan, actual_plan: WorkspacePlan) -> str:
+    lines = ["Workspace Diff"]
+    for index, planned_desktop in enumerate(plan.desktops):
+        actual_desktop = (
+            actual_plan.desktops[index]
+            if index < len(actual_plan.desktops)
+            else DesktopPlan(name=f"Desktop {index + 1}")
+        )
+        lines.append("")
+        lines.append(f"{planned_desktop.name}")
+        matches_by_entry, matches_by_window = _match_desktop_entries_to_windows(
+            planned_desktop, actual_desktop, plan.substitutions()
+        )
+        planned_by_screen = _planned_names_by_screen(planned_desktop)
+        actual_by_screen = _actual_names_by_screen(actual_desktop)
+        all_screens = sorted(set(planned_by_screen) | set(actual_by_screen))
+        for screen_number in all_screens:
+            lines.append(f"Screen {screen_number}")
+            planned_names = planned_by_screen.get(screen_number, [])
+            actual_names = actual_by_screen.get(screen_number, [])
+            screen_entry_indexes = [
+                entry_index
+                for entry_index, entry in enumerate(planned_desktop.launch)
+                if entry.placement is not None and entry.placement.screen == screen_number
+            ]
+            screen_window_indexes = [
+                window_index
+                for window_index, window in enumerate(actual_desktop.captured_windows)
+                if window.screen_number == screen_number
+            ]
+            matched = [
+                _format_entry_window_match(
+                    planned_desktop.launch[entry_index], actual_desktop.captured_windows[window_index]
+                )
+                for entry_index in screen_entry_indexes
+                for window_index in [matches_by_entry.get(entry_index)]
+                if window_index is not None
+                and actual_desktop.captured_windows[window_index].screen_number == screen_number
+            ]
+            misplaced = [
+                _format_screen_mismatch(
+                    planned_desktop.launch[entry_index], actual_desktop.captured_windows[window_index], screen_number
+                )
+                for entry_index in screen_entry_indexes
+                for window_index in [matches_by_entry.get(entry_index)]
+                if window_index is not None
+                and actual_desktop.captured_windows[window_index].screen_number != screen_number
+            ]
+            missing = [
+                planned_desktop.launch[entry_index].name
+                for entry_index in screen_entry_indexes
+                if entry_index not in matches_by_entry
+            ]
+            borrowed: list[str] = []
+            for window_index in screen_window_indexes:
+                if window_index not in matches_by_window:
+                    continue
+                matched_entry = planned_desktop.launch[matches_by_window[window_index]]
+                if matched_entry.placement is None or matched_entry.placement.screen == screen_number:
+                    continue
+                borrowed.append(_format_borrowed_window(actual_desktop.captured_windows[window_index], matched_entry))
+            extra = [
+                _actual_window_label(actual_desktop.captured_windows[window_index])
+                for window_index in screen_window_indexes
+                if window_index not in matches_by_window
+            ]
+            lines.append(f"  planned: {', '.join(planned_names) or '-'}")
+            lines.append(f"  actual:  {', '.join(actual_names) or '-'}")
+            if matched:
+                lines.append(f"  matched: {', '.join(matched)}")
+            if misplaced:
+                lines.append(f"  misplaced: {', '.join(misplaced)}")
+            if borrowed:
+                lines.append(f"  borrowed: {', '.join(borrowed)}")
+            if not missing and not extra and not misplaced and not borrowed:
+                lines.append("  status:  ok")
+            else:
+                if missing:
+                    lines.append(f"  missing: {', '.join(missing)}")
+                if extra:
+                    lines.append(f"  extra:   {', '.join(extra)}")
+    return "\n".join(lines)
+
+
+def truncate_text(value: str, limit: int) -> str:
+    if len(value) <= limit:
+        return value
+    return value[: limit - 3] + "..."
+
+
+def captured_window_match_score(entry: LaunchEntry, window: WindowSnapshot, substitutions: dict[str, str]) -> int:
+    score = window_identity_match_score(entry, window.title, window.process_name, substitutions)
+    if score <= 0:
+        return 0
+
+    if (
+        entry.placement is not None
+        and window.screen_number is not None
+        and entry.placement.screen == window.screen_number
+    ):
+        score += 80
+
+    if entry.placement is not None and window.inferred_placement is not None:
+        if entry.placement.to_dict() == window.inferred_placement.to_dict():
+            score += 120
+        elif normalized_placement_rect(entry.placement) == normalized_placement_rect(window.inferred_placement):
+            score += 80
+
+    return score
+
+
+def window_identity_match_score(
+    entry: LaunchEntry,
+    window_title_value: str,
+    window_process_name: str | None,
+    substitutions: dict[str, str],
+) -> int:
+    score = 0
+    target_title = (entry.window_title or "").strip().casefold()
+    window_title = window_title_value.casefold()
+    if target_title:
+        if window_title == target_title:
+            score += 200
+        elif target_title in window_title:
+            score += 150
+
+    process_target = expected_process_name(entry, substitutions)
+    if process_target and window_process_name and process_target == window_process_name.casefold():
+        score += 100
+
+    entry_name = entry.name.casefold()
+    if entry_name and entry_name in window_title:
+        score += 25
+
+    return score
+
+
+def expected_process_name(entry: LaunchEntry, substitutions: dict[str, str]) -> str | None:
+    if entry.window_process_name:
+        return entry.window_process_name.casefold()
+    resolved_path = substitute_placeholders(entry.path, substitutions)
+    if resolved_path:
+        return Path(resolved_path).name.casefold()
+    return None
+
+
+def _planned_names_by_screen(desktop: DesktopPlan) -> dict[int, list[str]]:
+    result: dict[int, list[str]] = {}
+    for entry in desktop.launch:
+        if entry.placement is None:
+            continue
+        result.setdefault(entry.placement.screen, []).append(entry.name)
+    return result
+
+
+def _actual_names_by_screen(desktop: DesktopPlan) -> dict[int, list[str]]:
+    result: dict[int, list[str]] = {}
+    for window in desktop.captured_windows:
+        if window.screen_number is None:
+            continue
+        result.setdefault(window.screen_number, []).append(_actual_window_label(window))
+    return result
+
+
+def _actual_window_label(window: WindowSnapshot) -> str:
+    process_label = Path(window.process_name).stem if window.process_name else None
+    if window.title and process_label:
+        return truncate_text(f"{window.title} [{process_label}]", 48)
+    if window.title:
+        return truncate_text(window.title, 48)
+    if process_label:
+        return process_label
+    return "<unknown window>"
+
+
+def _match_desktop_entries_to_windows(
+    planned_desktop: DesktopPlan,
+    actual_desktop: DesktopPlan,
+    substitutions: dict[str, str],
+) -> tuple[dict[int, int], dict[int, int]]:
+    scored_matches: list[tuple[int, int, int]] = []
+    for entry_index, entry in enumerate(planned_desktop.launch):
+        for window_index, window in enumerate(actual_desktop.captured_windows):
+            score = captured_window_match_score(entry, window, substitutions)
+            if score > 0:
+                scored_matches.append((score, entry_index, window_index))
+
+    scored_matches.sort(reverse=True)
+    matches_by_entry: dict[int, int] = {}
+    matches_by_window: dict[int, int] = {}
+    for _score, entry_index, window_index in scored_matches:
+        if entry_index in matches_by_entry or window_index in matches_by_window:
+            continue
+        matches_by_entry[entry_index] = window_index
+        matches_by_window[window_index] = entry_index
+    return matches_by_entry, matches_by_window
+
+
+def _format_entry_window_match(entry: LaunchEntry, window: WindowSnapshot) -> str:
+    return f"{entry.name} <- {_actual_window_label(window)}"
+
+
+def _format_screen_mismatch(entry: LaunchEntry, window: WindowSnapshot, planned_screen: int) -> str:
+    actual_screen = window.screen_number if window.screen_number is not None else "?"
+    return f"{entry.name} -> {_actual_window_label(window)} on screen {actual_screen} (planned {planned_screen})"
+
+
+def _format_borrowed_window(window: WindowSnapshot, entry: LaunchEntry) -> str:
+    planned_screen = entry.placement.screen if entry.placement is not None else "?"
+    return f"{_actual_window_label(window)} -> {entry.name} on screen {planned_screen}"
+
+
+def _render_planned_desktop_summary(desktop: DesktopPlan, screens: list[DisplayArea]) -> list[str]:
+    lines: list[str] = []
+    entries_by_screen: dict[int, list[LaunchEntry]] = {screen.screen_number: [] for screen in screens}
+    unplaced_entries: list[LaunchEntry] = []
+    for entry in desktop.launch:
+        if entry.placement is None or entry.placement.screen not in entries_by_screen:
+            unplaced_entries.append(entry)
+            continue
+        entries_by_screen[entry.placement.screen].append(entry)
+
+    legend = _planned_desktop_legend(desktop)
+    for screen in screens:
+        screen_entries = entries_by_screen[screen.screen_number]
+        lines.append(f"Screen {screen.screen_number} ({len(screen_entries)} planned)")
+        if not screen_entries:
+            lines.append("  - empty")
+            continue
+        for entry in screen_entries:
+            lines.append(f"  - {_planned_entry_summary(entry, legend)}")
+    if unplaced_entries:
+        lines.append(f"Unplaced ({len(unplaced_entries)} planned)")
+        for entry in unplaced_entries:
+            lines.append(f"  - {_planned_entry_summary(entry, legend)}")
+    lines.append("Legend")
+    for marker, label in legend.items():
+        lines.append(f"  {marker}: {label}")
+    return lines
+
+
+def _render_planned_desktop_map(
+    desktop: DesktopPlan,
+    screens: list[DisplayArea],
+    min_left: int,
+    min_top: int,
+    total_width: int,
+    total_height: int,
+    width: int,
+    height: int,
+) -> str:
+    canvas = _blank_canvas(width, height)
+    for screen in screens:
+        _draw_rect(
+            canvas,
+            _scale_rect(screen.bounds, min_left, min_top, total_width, total_height, width, height),
+            str(screen.screen_number),
+        )
+    marker_map = _marker_map_for_entries(desktop.launch)
+    for entry in desktop.launch:
+        if entry.placement is None:
+            continue
+        rect = placement_rect_for(entry.placement)
+        marker = marker_map[id(entry)]
+        _fill_rect(canvas, _scale_rect(rect, min_left, min_top, total_width, total_height, width, height), marker)
+    return _canvas_to_text(canvas)
+
+
+def _planned_desktop_legend(desktop: DesktopPlan) -> dict[str, str]:
+    legend: dict[str, str] = {}
+    marker_map = _marker_map_for_entries(desktop.launch)
+    for entry in desktop.launch:
+        legend[marker_map[id(entry)]] = entry.name
+    return dict(sorted(legend.items()))
+
+
+def _planned_entry_summary(entry: LaunchEntry, legend: dict[str, str]) -> str:
+    marker = _marker_for_entry(entry, legend)
+    parts = [marker, truncate_text(entry.name, 42), entry.type]
+    if entry.placement is not None:
+        parts.append(format_placement(entry.placement))
+    summary = _entry_visual_summary(entry)
+    if summary:
+        parts.append(summary)
+    return " | ".join(parts)
+
+
+def _entry_visual_summary(entry: LaunchEntry) -> str | None:
+    if entry.summary:
+        return entry.summary
+    if entry.type == "terminal":
+        command = entry.command or entry.name
+        if entry.cwd:
+            return f"opens `{command}` in {entry.cwd}"
+        return f"opens `{command}`"
+    process_name = (entry.window_process_name or "").casefold()
+    path = (entry.path or "").casefold()
+    if process_name == "chrome.exe" or path.endswith("chrome.exe"):
+        profile = _chrome_profile_label(entry.args)
+        if profile:
+            return f"opens Chrome profile {profile}"
+        return "opens Chrome"
+    return None
+
+
+def _chrome_profile_label(args: list[str]) -> str | None:
+    for arg in args:
+        if arg.startswith("--profile-directory="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def _marker_map_for_entries(entries: list[LaunchEntry]) -> dict[int, str]:
+    return {id(entry): _styled_marker(index) for index, entry in enumerate(entries)}
+
+
+def _marker_for_entry(entry: LaunchEntry, legend: dict[str, str]) -> str:
+    for marker, label in legend.items():
+        if label == entry.name:
+            return marker
+    return "?"
+
+
+def _render_desktop_summary(desktop: DesktopPlan, screens: list[DisplayArea]) -> list[str]:
+    lines: list[str] = []
+    windows_by_screen: dict[int, list[WindowSnapshot]] = {screen.screen_number: [] for screen in screens}
+    unplaced_windows: list[WindowSnapshot] = []
+    for window in desktop.captured_windows:
+        if window.screen_number is None or window.screen_number not in windows_by_screen:
+            unplaced_windows.append(window)
+            continue
+        windows_by_screen[window.screen_number].append(window)
+
+    legend = _desktop_legend(desktop)
+    for screen in screens:
+        screen_windows = windows_by_screen[screen.screen_number]
+        lines.append(f"Screen {screen.screen_number} ({len(screen_windows)} windows)")
+        if not screen_windows:
+            lines.append("  - empty")
+            continue
+        for window in screen_windows:
+            summary = _window_summary(window, legend)
+            lines.append(f"  - {summary}")
+    if unplaced_windows:
+        lines.append(f"Unplaced ({len(unplaced_windows)} windows)")
+        for window in unplaced_windows:
+            lines.append(f"  - {_window_summary(window, legend)}")
+    lines.append("Legend")
+    for marker, label in legend.items():
+        lines.append(f"  {marker}: {label}")
+    return lines
+
+
+def _window_summary(window: WindowSnapshot, legend: dict[str, str]) -> str:
+    marker = _marker_for_window(window, legend)
+    parts = [marker, truncate_text(window.title, 42)]
+    if window.process_name:
+        parts.append(Path(window.process_name).stem)
+    if window.inferred_placement is not None:
+        parts.append(format_placement(window.inferred_placement))
+    return " | ".join(parts)
+
+
+def _desktop_legend(desktop: DesktopPlan) -> dict[str, str]:
+    legend: dict[str, str] = {}
+    marker_map = _marker_map_for_windows(desktop.captured_windows)
+    for window in desktop.captured_windows:
+        legend[marker_map[id(window)]] = window.process_name or truncate_text(window.title, 32)
+    return dict(sorted(legend.items()))
+
+
+def _render_monitor_map(
+    screens: list[DisplayArea],
+    min_left: int,
+    min_top: int,
+    total_width: int,
+    total_height: int,
+    width: int,
+    height: int,
+) -> str:
+    canvas = _blank_canvas(width, height)
+    for screen in screens:
+        _draw_rect(
+            canvas,
+            _scale_rect(screen.bounds, min_left, min_top, total_width, total_height, width, height),
+            str(screen.screen_number),
+        )
+    return _canvas_to_text(canvas)
+
+
+def _render_desktop_map(
+    desktop: DesktopPlan,
+    screens: list[DisplayArea],
+    min_left: int,
+    min_top: int,
+    total_width: int,
+    total_height: int,
+    width: int,
+    height: int,
+) -> str:
+    canvas = _blank_canvas(width, height)
+    for screen in screens:
+        _draw_rect(
+            canvas,
+            _scale_rect(screen.bounds, min_left, min_top, total_width, total_height, width, height),
+            str(screen.screen_number),
+        )
+    marker_map = _marker_map_for_windows(desktop.captured_windows)
+    for window in desktop.captured_windows:
+        if window.bounds is None:
+            continue
+        marker = marker_map[id(window)]
+        _fill_rect(
+            canvas, _scale_rect(window.bounds, min_left, min_top, total_width, total_height, width, height), marker
+        )
+    return _canvas_to_text(canvas)
+
+
+def _styled_marker(index: int) -> str:
+    return WINDOW_MARKER_BLOCKS[index % len(WINDOW_MARKER_BLOCKS)]
+
+
+def _marker_map_for_windows(windows: list[WindowSnapshot]) -> dict[int, str]:
+    return {id(window): _styled_marker(index) for index, window in enumerate(windows)}
+
+
+def _marker_for_window(window: WindowSnapshot, legend: dict[str, str]) -> str:
+    target = window.process_name or truncate_text(window.title, 32)
+    for marker, label in legend.items():
+        if label == target:
+            return marker
+    return "?"
+
+
+def _blank_canvas(width: int, height: int) -> list[list[str]]:
+    return [[" " for _ in range(width)] for _ in range(height)]
+
+
+def _scale_rect(
+    rect: Rect,
+    min_left: int,
+    min_top: int,
+    total_width: int,
+    total_height: int,
+    width: int,
+    height: int,
+) -> Rect:
+    scaled_left = max(0, round(((rect.left - min_left) / total_width) * (width - 1)))
+    scaled_top = max(0, round(((rect.top - min_top) / total_height) * (height - 1)))
+    scaled_width = max(2, round((rect.width / total_width) * (width - 1)))
+    scaled_height = max(2, round((rect.height / total_height) * (height - 1)))
+    return Rect(left=scaled_left, top=scaled_top, width=scaled_width, height=scaled_height)
+
+
+def _draw_rect(canvas: list[list[str]], rect: Rect, label: str) -> None:
+    left = rect.left
+    top = rect.top
+    width = rect.width
+    height = rect.height
+    max_y = len(canvas) - 1
+    max_x = len(canvas[0]) - 1
+    right = min(max_x, left + width - 1)
+    bottom = min(max_y, top + height - 1)
+    for x in range(left, right + 1):
+        canvas[top][x] = "-"
+        canvas[bottom][x] = "-"
+    for y in range(top, bottom + 1):
+        canvas[y][left] = "|"
+        canvas[y][right] = "|"
+    canvas[top][left] = "+"
+    canvas[top][right] = "+"
+    canvas[bottom][left] = "+"
+    canvas[bottom][right] = "+"
+    if top + 1 <= max_y and left + 1 <= max_x:
+        for offset, char in enumerate(label[: max(0, right - left - 1)]):
+            if left + 1 + offset < right:
+                canvas[top + 1][left + 1 + offset] = char
+
+
+def _fill_rect(canvas: list[list[str]], rect: Rect, marker: str) -> None:
+    left = rect.left
+    top = rect.top
+    width = rect.width
+    height = rect.height
+    max_y = len(canvas) - 1
+    max_x = len(canvas[0]) - 1
+    right = min(max_x, left + width - 1)
+    bottom = min(max_y, top + height - 1)
+    for y in range(max(0, top + 1), max(0, bottom)):
+        for x in range(max(0, left + 1), max(0, right)):
+            canvas[y][x] = marker
+
+
+def _canvas_to_text(canvas: list[list[str]]) -> str:
+    return "\n".join("".join(row).rstrip() for row in canvas)

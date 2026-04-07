@@ -1,26 +1,25 @@
 # Windows Workspace Automation
 
-Use `utils workspace` to capture and restore a Windows virtual desktop setup.
+Use `desktop-manager workspace` to capture and restore a Windows virtual desktop setup.
 
 ## Typical flow
 
 ```bash
-uv run utils workspace init --workspace C:\code\personal\shared-utilities
-uv run utils workspace status
-uv run utils workspace capture --workspace C:\code\personal\shared-utilities
-uv run utils workspace validate-plan
-uv run utils workspace restore --close
-uv run utils workspace restore --strict
-uv run utils workspace restore
-uv run utils workspace restore --relaunch
-uv run utils workspace restore --dry-run
-uv run utils workspace install-startup
+uv run desktop-manager workspace wire-machine --workspace C:\code\workspace --personal-workspace C:\code\personal\shared-utilities
+uv run desktop-manager workspace status
+uv run desktop-manager workspace validate-plan
+uv run desktop-manager workspace restore --close
+uv run desktop-manager workspace restore --strict
+uv run desktop-manager workspace restore
+uv run desktop-manager workspace restore --relaunch
+uv run desktop-manager workspace restore --dry-run
+uv run desktop-manager workspace install-startup
 ```
 
 ## What it does
 
 - Reads visible windows from each Windows virtual desktop.
-- Includes `uv run utils workspace status` to report what is currently visible on each virtual desktop.
+- Includes `uv run desktop-manager workspace status` to report what is currently visible on each virtual desktop.
 - Drafts a JSON plan you can edit.
 - Recreates missing desktops and launches windows in order.
 - Converts Desktop 1 terminal windows into `cmd.exe` sessions that `cd` into your workspace and run your coding command.
@@ -28,13 +27,16 @@ uv run utils workspace install-startup
 - Writes restore logs to `%APPDATA%\workspace-manager\logs\` for startup troubleshooting.
 - Writes OTEL-style NDJSON logs and spans locally for restore diagnostics.
 - Supports explicit post-launch window placement rules for applications and terminals.
+- Substitutes `{workspace}` and `{personal-workspace}` placeholders when launching apps and terminals.
+- `{workspace}` resolves to the primary working directory (e.g. `C:\code\workspace`).
+- `{personal-workspace}` resolves to the personal project directory (e.g. `C:\code\personal\shared-utilities`).
 - The bespoke layout currently names desktops `Work`, `Admin`, and `Personal`.
-- Includes `uv run utils workspace test-item` for one-window launch and placement testing.
-- Includes `uv run utils workspace validate-plan` to catch malformed plans before restore.
-- `uv run utils workspace restore --close` requests that visible windows on each desktop be closed before relaunching the planned workspace.
-- `uv run utils workspace restore --strict` fails fast if the plan leaves any targeted screen space uncovered.
-- `uv run utils workspace restore` now reuses matching open windows by default, moving them to the intended desktop and screen before launching missing ones.
-- `uv run utils workspace restore --relaunch` disables diff-based reuse and relaunches everything.
+- Includes `uv run desktop-manager workspace test-item` for one-window launch and placement testing.
+- Includes `uv run desktop-manager workspace validate-plan` to catch malformed plans before restore.
+- `uv run desktop-manager workspace restore --close` requests that visible windows on each desktop be closed before relaunching the planned workspace.
+- `uv run desktop-manager workspace restore --strict` fails fast if the plan leaves any targeted screen space uncovered.
+- `uv run desktop-manager workspace restore` now reuses matching open windows by default, moving them to the intended desktop and screen before launching missing ones.
+- `uv run desktop-manager workspace restore --relaunch` disables diff-based reuse and relaunches everything.
 - `validate-plan` also reports structurally sparse layouts, including empty desktops, empty screens, and uncovered regions across the configured monitor set.
 - Add `--strict` if you also want overlapping regions on targeted screens treated as failures.
 - Placement rules are stored as JSON objects, for example `{"screen": 2, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`.
@@ -71,8 +73,8 @@ Replace or extend captured app entries if they need URLs, browser profiles, or p
 Inspect the current desktop state without writing a plan:
 
 ```bash
-uv run utils workspace status
-uv run utils workspace status --verbose
+uv run desktop-manager workspace status
+uv run desktop-manager workspace status --verbose
 ```
 
 The bespoke machine plan can also launch Chrome with explicit profile flags such as:
@@ -91,7 +93,7 @@ The bespoke machine plan can also launch Chrome with explicit profile flags such
 
 ## Startup automation
 
-`uv run utils workspace install-startup` writes a `.cmd` file into the Windows Startup folder so the workspace is restored automatically at sign-in.
+`uv run desktop-manager workspace install-startup` writes a `.cmd` file into the Windows Startup folder so the workspace is restored automatically at sign-in.
 
 Add `--close` when installing startup if you want login restore to clear the existing desktop windows first.
 
@@ -100,14 +102,14 @@ Add `--strict` when installing startup if you want login restore to abort instea
 If you prefer Task Scheduler instead, point it at:
 
 ```bash
-uv run utils workspace restore --config "%APPDATA%\workspace-manager\windows-workspace.json"
+uv run desktop-manager workspace restore --config "%APPDATA%\workspace-manager\windows-workspace.json"
 ```
 
 Validate first if you change the JSON manually:
 
 ```bash
-uv run utils workspace validate-plan --config "%APPDATA%\workspace-manager\windows-workspace.json"
-uv run utils workspace validate-plan --config "%APPDATA%\workspace-manager\windows-workspace.json" --strict
+uv run desktop-manager workspace validate-plan --config "%APPDATA%\workspace-manager\windows-workspace.json"
+uv run desktop-manager workspace validate-plan --config "%APPDATA%\workspace-manager\windows-workspace.json" --strict
 ```
 
 Use `--screens 3` if you want the structural check to enforce an expected monitor count even when detection is unavailable.

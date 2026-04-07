@@ -1,0 +1,459 @@
+# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnnecessaryCast=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
+
+from __future__ import annotations
+
+import os
+from fractions import Fraction
+
+from desktop_manager.models import (
+    PlacementLayout,
+    PlacementSpec,
+    Rect,
+    WorkspacePlan,
+)
+
+
+def placement_spec(
+    screen: int,
+    mode: str,
+    slot: int = 1,
+    *,
+    orientation: str | None = None,
+    subdivide_mode: str | None = None,
+    subdivide_slot: int = 1,
+    subdivide_orientation: str | None = None,
+) -> PlacementSpec:
+    subdivide = None
+    if subdivide_mode is not None:
+        subdivide = PlacementLayout(subdivide_mode, subdivide_slot, subdivide_orientation)
+    return PlacementSpec(screen=screen, layout=PlacementLayout(mode, slot, orientation), subdivide=subdivide)
+
+
+def validate_plan(plan: WorkspacePlan) -> list[str]:
+    from desktop_manager.win32 import monitor_work_areas
+
+    errors: list[str] = []
+    monitor_count = 0
+    if not plan.desktops:
+        errors.append("Workspace plan must define at least one desktop")
+    if os.name == "nt":
+        try:
+            monitor_count = len(monitor_work_areas())
+        except Exception:
+            monitor_count = 0
+
+    seen_desktop_names: set[str] = set()
+    for desktop in plan.desktops:
+        if desktop.name in seen_desktop_names:
+            errors.append(f"Duplicate desktop name: {desktop.name}")
+        seen_desktop_names.add(desktop.name)
+
+        seen_entry_names: set[str] = set()
+        for entry in desktop.launch:
+            if entry.name in seen_entry_names:
+                errors.append(f"{desktop.name}: duplicate launch entry `{entry.name}`")
+            seen_entry_names.add(entry.name)
+
+            if entry.type == "terminal":
+                if not entry.command:
+                    errors.append(f"{desktop.name}/{entry.name}: terminal missing command")
+                if not entry.cwd:
+                    errors.append(f"{desktop.name}/{entry.name}: terminal missing cwd")
+            elif entry.type == "app" and not entry.path:
+                errors.append(f"{desktop.name}/{entry.name}: app missing path")
+            elif entry.type == "command" and not entry.command:
+                errors.append(f"{desktop.name}/{entry.name}: command entry missing command")
+            if entry.placement is not None:
+                errors.extend(validate_placement_spec(entry.placement, desktop.name, entry.name, monitor_count))
+    return errors
+
+
+def validate_plan_structure(
+    plan: WorkspacePlan, expected_screen_count: int | None = None, *, strict: bool = False
+) -> list[str]:
+    issues: list[str] = []
+    screen_count = resolve_screen_count(plan, expected_screen_count)
+
+    for desktop in plan.desktops:
+        if not desktop.launch:
+            issues.append(f"{desktop.name}: virtual desktop is empty")
+
+        placed_entries = [
+            (entry, normalized_placement_rect(entry.placement)) for entry in desktop.launch if entry.placement
+        ]
+        if not placed_entries:
+            continue
+
+        referenced_screens = sorted({entry.placement.screen for entry, _ in placed_entries if entry.placement})
+        if screen_count:
+            missing_screens = [screen for screen in range(1, screen_count + 1) if screen not in referenced_screens]
+            for screen_number in missing_screens:
+                issues.append(f"{desktop.name}: screen {screen_number} is empty")
+        for screen_number in referenced_screens:
+            if screen_count and screen_number > screen_count:
+                issues.append(f"{desktop.name}: screen {screen_number} exceeds expected screen count {screen_count}")
+                continue
+            screen_rects = [
+                rect for entry, rect in placed_entries if entry.placement and entry.placement.screen == screen_number
+            ]
+            if not screen_rects:
+                issues.append(f"{desktop.name}: screen {screen_number} is empty")
+                continue
+
+            empty_fraction, overlap_fraction = coverage_summary(screen_rects)
+            if empty_fraction > 0:
+                issues.append(
+                    f"{desktop.name}: screen {screen_number} leaves {_format_fraction_percent(empty_fraction)} empty"
+                )
+            if strict and overlap_fraction > 0:
+                issues.append(
+                    f"{desktop.name}: screen {screen_number} overlaps {_format_fraction_percent(overlap_fraction)}"
+                )
+
+    return issues
+
+
+def validate_placement_spec(
+    placement: PlacementSpec, desktop_name: str, entry_name: str, monitor_count: int = 0
+) -> list[str]:
+    prefix = f"{desktop_name}/{entry_name}"
+    errors: list[str] = []
+    if placement.screen < 1:
+        errors.append(f"{prefix}: placement screen must be >= 1")
+    if monitor_count and placement.screen > monitor_count:
+        errors.append(f"{prefix}: placement screen {placement.screen} exceeds detected monitor count {monitor_count}")
+    errors.extend(_validate_layout(placement.layout, prefix, allow_orientation=True))
+    if placement.subdivide is not None:
+        errors.extend(_validate_layout(placement.subdivide, prefix, allow_orientation=True))
+    return errors
+
+
+def _validate_layout(layout: PlacementLayout, prefix: str, allow_orientation: bool) -> list[str]:
+    errors: list[str] = []
+    valid_modes = {"full", "halves", "thirds", "two-thirds", "quarters"}
+    if layout.mode not in valid_modes:
+        errors.append(f"{prefix}: invalid layout mode `{layout.mode}`")
+        return errors
+    if layout.mode == "full":
+        return errors
+    if layout.mode == "halves":
+        if layout.slot not in {1, 2}:
+            errors.append(f"{prefix}: halves slot must be 1 or 2")
+        if layout.orientation not in {"vertical", "horizontal"}:
+            errors.append(f"{prefix}: halves orientation must be vertical or horizontal")
+        return errors
+    if layout.orientation is not None and allow_orientation:
+        errors.append(f"{prefix}: orientation only applies to halves")
+    if layout.mode == "thirds" and layout.slot not in {1, 2, 3}:
+        errors.append(f"{prefix}: thirds slot must be 1, 2, or 3")
+    if layout.mode == "two-thirds" and layout.slot not in {1, 2}:
+        errors.append(f"{prefix}: two-thirds slot must be 1 or 2")
+    if layout.mode == "quarters" and layout.slot not in {1, 2, 3, 4}:
+        errors.append(f"{prefix}: quarters slot must be 1, 2, 3, or 4")
+    return errors
+
+
+def resolve_screen_count(plan: WorkspacePlan, expected_screen_count: int | None = None) -> int:
+    from desktop_manager.win32 import monitor_work_areas
+
+    if expected_screen_count is not None:
+        return max(0, expected_screen_count)
+
+    if os.name == "nt":
+        try:
+            detected_count = len(monitor_work_areas())
+            if detected_count > 0:
+                return detected_count
+        except Exception:
+            pass
+
+    referenced_screens = [
+        entry.placement.screen for desktop in plan.desktops for entry in desktop.launch if entry.placement
+    ]
+    return max(referenced_screens, default=0)
+
+
+def normalized_placement_rect(placement: PlacementSpec) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    left = Fraction(0)
+    top = Fraction(0)
+    width = Fraction(1)
+    height = Fraction(1)
+    left, top, width, height = _normalized_rect_from_layout(left, top, width, height, placement.layout)
+    if placement.subdivide is not None:
+        left, top, width, height = _normalized_rect_from_layout(left, top, width, height, placement.subdivide)
+    return left, top, width, height
+
+
+def coverage_summary(rects: list[tuple[Fraction, Fraction, Fraction, Fraction]]) -> tuple[Fraction, Fraction]:
+    xs = {Fraction(0), Fraction(1)}
+    ys = {Fraction(0), Fraction(1)}
+    for left, top, width, height in rects:
+        xs.add(left)
+        xs.add(left + width)
+        ys.add(top)
+        ys.add(top + height)
+
+    sorted_xs = sorted(xs)
+    sorted_ys = sorted(ys)
+    empty = Fraction(0)
+    overlap = Fraction(0)
+
+    for x0, x1 in zip(sorted_xs, sorted_xs[1:], strict=False):
+        for y0, y1 in zip(sorted_ys, sorted_ys[1:], strict=False):
+            area = (x1 - x0) * (y1 - y0)
+            if area <= 0:
+                continue
+            coverage_count = sum(
+                1
+                for left, top, width, height in rects
+                if left <= x0 and top <= y0 and left + width >= x1 and top + height >= y1
+            )
+            if coverage_count == 0:
+                empty += area
+            elif coverage_count > 1:
+                overlap += area
+
+    return empty, overlap
+
+
+def _format_fraction_percent(value: Fraction) -> str:
+    return f"{float(value * 100):.1f}%"
+
+
+def _normalized_rect_from_layout(
+    left: Fraction, top: Fraction, width: Fraction, height: Fraction, layout: PlacementLayout
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    if layout.mode == "full":
+        return left, top, width, height
+    if layout.mode == "halves":
+        return _normalized_rect_for_halves(left, top, width, height, layout)
+    if layout.mode == "thirds":
+        x, w = _fractional_horizontal_fraction(left, width, 3, layout.slot)
+        return x, top, w, height
+    if layout.mode == "two-thirds":
+        x, w = _fractional_horizontal_two_thirds(left, width, layout.slot)
+        return x, top, w, height
+    if layout.mode == "quarters":
+        (x, w), (y, h) = _fractional_quarter_rect(left, top, width, height, layout.slot)
+        return x, y, w, h
+    raise ValueError(f"Unknown layout mode: {layout.mode}")
+
+
+def _normalized_rect_for_halves(
+    left: Fraction, top: Fraction, width: Fraction, height: Fraction, layout: PlacementLayout
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    orientation = layout.orientation or "vertical"
+    if orientation == "vertical":
+        x, w = _fractional_horizontal_fraction(left, width, 2, layout.slot)
+        return x, top, w, height
+    if orientation == "horizontal":
+        y, h = _fractional_vertical_fraction(top, height, 2, layout.slot)
+        return left, y, width, h
+    raise ValueError(f"Unknown halves orientation: {orientation}")
+
+
+def _fractional_horizontal_fraction(
+    left: Fraction, width: Fraction, denominator: int, index: int
+) -> tuple[Fraction, Fraction]:
+    if index < 1 or index > denominator:
+        raise ValueError(f"Horizontal fraction index out of range: {index}/{denominator}")
+    slice_width = width / denominator
+    return left + slice_width * (index - 1), slice_width
+
+
+def _fractional_vertical_fraction(
+    top: Fraction, height: Fraction, denominator: int, index: int
+) -> tuple[Fraction, Fraction]:
+    if index < 1 or index > denominator:
+        raise ValueError(f"Vertical fraction index out of range: {index}/{denominator}")
+    slice_height = height / denominator
+    return top + slice_height * (index - 1), slice_height
+
+
+def _fractional_horizontal_two_thirds(left: Fraction, width: Fraction, index: int) -> tuple[Fraction, Fraction]:
+    third_width = width / 3
+    if index == 1:
+        return left, third_width * 2
+    if index == 2:
+        return left + third_width, third_width * 2
+    raise ValueError(f"Two-thirds index out of range: {index}")
+
+
+def _fractional_quarter_rect(
+    left: Fraction, top: Fraction, width: Fraction, height: Fraction, index: int
+) -> tuple[tuple[Fraction, Fraction], tuple[Fraction, Fraction]]:
+    if index == 1:
+        return _fractional_horizontal_fraction(left, width, 2, 1), _fractional_vertical_fraction(top, height, 2, 1)
+    if index == 2:
+        return _fractional_horizontal_fraction(left, width, 2, 2), _fractional_vertical_fraction(top, height, 2, 1)
+    if index == 3:
+        return _fractional_horizontal_fraction(left, width, 2, 2), _fractional_vertical_fraction(top, height, 2, 2)
+    if index == 4:
+        return _fractional_horizontal_fraction(left, width, 2, 1), _fractional_vertical_fraction(top, height, 2, 2)
+    raise ValueError(f"Quarter index out of range: {index}")
+
+
+def placement_rect_for(placement: PlacementSpec) -> Rect:
+    from desktop_manager.win32 import monitor_work_area_by_number
+
+    rect = monitor_work_area_by_number(placement.screen)
+    rect = _rect_from_layout(rect, placement.layout)
+    if placement.subdivide:
+        rect = _rect_from_layout(rect, placement.subdivide)
+    return rect
+
+
+def _rect_from_layout(rect: Rect, layout: PlacementLayout) -> Rect:
+    if layout.mode == "full":
+        return rect
+    if layout.mode == "halves":
+        return _rect_for_halves(rect, layout)
+    if layout.mode == "thirds":
+        x, w = _horizontal_fraction(rect.left, rect.width, 3, layout.slot)
+        return Rect(left=x, top=rect.top, width=w, height=rect.height)
+    if layout.mode == "two-thirds":
+        x, w = _horizontal_two_thirds(rect.left, rect.width, layout.slot)
+        return Rect(left=x, top=rect.top, width=w, height=rect.height)
+    if layout.mode == "quarters":
+        (x, w), (y, h) = _quarter_rect(rect.left, rect.top, rect.width, rect.height, layout.slot)
+        return Rect(left=x, top=y, width=w, height=h)
+    raise ValueError(f"Unknown layout mode: {layout.mode}")
+
+
+def _rect_for_halves(rect: Rect, layout: PlacementLayout) -> Rect:
+    orientation = layout.orientation or "vertical"
+    if orientation == "vertical":
+        x, w = _horizontal_fraction(rect.left, rect.width, 2, layout.slot)
+        return Rect(left=x, top=rect.top, width=w, height=rect.height)
+    if orientation == "horizontal":
+        y, h = _vertical_fraction(rect.top, rect.height, 2, layout.slot)
+        return Rect(left=rect.left, top=y, width=rect.width, height=h)
+    raise ValueError(f"Unknown halves orientation: {orientation}")
+
+
+def _horizontal_fraction(left: int, width: int, denominator: int, index: int) -> tuple[int, int]:
+    if index < 1 or index > denominator:
+        raise ValueError(f"Horizontal fraction index out of range: {index}/{denominator}")
+    slice_width = max(1, width // denominator)
+    x = left + slice_width * (index - 1)
+    if index == denominator:
+        return x, width - slice_width * (denominator - 1)
+    return x, slice_width
+
+
+def _vertical_fraction(top: int, height: int, denominator: int, index: int) -> tuple[int, int]:
+    if index < 1 or index > denominator:
+        raise ValueError(f"Vertical fraction index out of range: {index}/{denominator}")
+    slice_height = max(1, height // denominator)
+    y = top + slice_height * (index - 1)
+    if index == denominator:
+        return y, height - slice_height * (denominator - 1)
+    return y, slice_height
+
+
+def _horizontal_two_thirds(left: int, width: int, index: int) -> tuple[int, int]:
+    third_width = max(1, width // 3)
+    if index == 1:
+        return left, third_width * 2
+    if index == 2:
+        return left + third_width, width - third_width
+    raise ValueError(f"Two-thirds index out of range: {index}")
+
+
+def _quarter_rect(left: int, top: int, width: int, height: int, index: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    if index == 1:
+        return _horizontal_fraction(left, width, 2, 1), _vertical_fraction(top, height, 2, 1)
+    if index == 2:
+        return _horizontal_fraction(left, width, 2, 2), _vertical_fraction(top, height, 2, 1)
+    if index == 3:
+        return _horizontal_fraction(left, width, 2, 2), _vertical_fraction(top, height, 2, 2)
+    if index == 4:
+        return _horizontal_fraction(left, width, 2, 1), _vertical_fraction(top, height, 2, 2)
+    raise ValueError(f"Quarter index out of range: {index}")
+
+
+def infer_placement_for_window(hwnd: int) -> PlacementSpec | None:
+    from desktop_manager.win32 import monitor_display_areas, window_bounds
+
+    rect = window_bounds(hwnd)
+    if rect is None:
+        return None
+    best_match: PlacementSpec | None = None
+    best_score = 0.0
+
+    for screen in monitor_display_areas():
+        screen_match = _infer_layout_for_rect(rect, screen.bounds)
+        if screen_match is None:
+            continue
+        placement, score = screen_match
+        if score > best_score:
+            best_score = score
+            best_match = PlacementSpec(screen=screen.screen_number, layout=placement)
+
+        for subdivide in _candidate_subdivide_layouts():
+            base_rect = _rect_from_layout(screen.bounds, placement)
+            inferred_rect = _rect_from_layout(base_rect, subdivide)
+            score = rect_similarity(rect, inferred_rect)
+            if score > best_score:
+                best_score = score
+                best_match = PlacementSpec(screen=screen.screen_number, layout=placement, subdivide=subdivide)
+
+    return best_match if best_score >= 0.82 else None
+
+
+def _infer_layout_for_rect(rect: Rect, screen_rect: Rect) -> tuple[PlacementLayout, float] | None:
+    best_layout: PlacementLayout | None = None
+    best_score = 0.0
+    for layout in _candidate_layouts():
+        candidate_rect = _rect_from_layout(screen_rect, layout)
+        score = rect_similarity(rect, candidate_rect)
+        if score > best_score:
+            best_score = score
+            best_layout = layout
+    if best_layout is None:
+        return None
+    return best_layout, best_score
+
+
+def _candidate_layouts() -> list[PlacementLayout]:
+    layouts = [PlacementLayout(mode="full", slot=1)]
+    layouts.extend(PlacementLayout(mode="halves", slot=slot, orientation="vertical") for slot in (1, 2))
+    layouts.extend(PlacementLayout(mode="halves", slot=slot, orientation="horizontal") for slot in (1, 2))
+    layouts.extend(PlacementLayout(mode="thirds", slot=slot) for slot in (1, 2, 3))
+    layouts.extend(PlacementLayout(mode="two-thirds", slot=slot) for slot in (1, 2))
+    layouts.extend(PlacementLayout(mode="quarters", slot=slot) for slot in (1, 2, 3, 4))
+    return layouts
+
+
+def _candidate_subdivide_layouts() -> list[PlacementLayout]:
+    return [
+        PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
+        PlacementLayout(mode="halves", slot=2, orientation="horizontal"),
+        PlacementLayout(mode="halves", slot=1, orientation="vertical"),
+        PlacementLayout(mode="halves", slot=2, orientation="vertical"),
+    ]
+
+
+def rect_similarity(left: Rect, right: Rect) -> float:
+    inter_left = max(left.left, right.left)
+    inter_top = max(left.top, right.top)
+    inter_right = min(left.right, right.right)
+    inter_bottom = min(left.bottom, right.bottom)
+    if inter_right <= inter_left or inter_bottom <= inter_top:
+        return 0.0
+    intersection = (inter_right - inter_left) * (inter_bottom - inter_top)
+    union = left.width * left.height + right.width * right.height - intersection
+    if union <= 0:
+        return 0.0
+    return intersection / union
+
+
+def format_placement(placement: PlacementSpec) -> str:
+    text = f"screen {placement.screen}: {placement.layout.mode}#{placement.layout.slot}"
+    if placement.layout.orientation:
+        text += f"/{placement.layout.orientation}"
+    if placement.subdivide is not None:
+        text += f" -> {placement.subdivide.mode}#{placement.subdivide.slot}"
+        if placement.subdivide.orientation:
+            text += f"/{placement.subdivide.orientation}"
+    return text
