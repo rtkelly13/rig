@@ -47,6 +47,11 @@ temp/
 .cache/
 .pytest_cache/
 .coverage
+.coverage.*
+coverage.xml
+htmlcov/
 .logs/
 todo.md
 .ruff_cache/
+.mypy_cache/
+test_mcp_diag.py

@@ -40,6 +40,26 @@ uv run pytest --cov=src --cov-report=term-missing -v
   - **Bandit**: Automated security scanning.
   - **Pytest**: Coverage-enforced testing.
 
+## Working Rules
+
+- Start from existing repository conventions and commands.
+- Keep edits minimal and avoid broad refactors unless the task requires them.
+- Only the repository root should define `AGENTS.md`; do not add duplicate instruction files under `.github/`.
+- Never revert unrelated user changes in the worktree.
+- Prefer targeted tests, lint, or type checks over broad full-repo runs when scope is small.
+
+## Browser Guidance
+
+- Read local code and docs first.
+- Use browser or web-fetch tools only when the answer is not already in the workspace.
+- Follow `docs/agent-browser.md` for detailed browser usage guidance.
+
+## Review Standard
+
+- Focus first on correctness, regressions, and operational risk.
+- Note missing validation, missing tests, and unclear configuration changes.
+- Be explicit when a repository has heavy unrelated churn and only scoped files were touched.
+
 ## Project Structure
 
 ```
@@ -56,6 +76,7 @@ docs/                    # General development documentation
 ## Documentation Reference
 
 - **Agent Consistency**: `docs/agent-consistency.md`
+- **Browser Guidance**: `docs/agent-browser.md`
 - **Context Management**: `docs/context-management.md`
 - **Observability**: `docs/observability.md`
 - **Skills**:

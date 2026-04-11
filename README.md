@@ -1,6 +1,31 @@
 # Shared Utilities
 
-Personal utility scripts for managing development tools, syncing backups, and maintaining the Oh My OpenCode configuration.
+> **TVS lives in [the-vault-system](https://github.com/rtkelly13/the-vault-system)**
+>
+> TVS-specific code, docs, tests, workflows, and automation should stay there and should not be reintroduced into this repository.
+
+## Purpose
+
+This repository is for lightweight shared utilities, experiments, helper scripts, and small standalone assets that do not yet justify their own dedicated repository.
+
+It is expected to expand again over time as new utilities are added.
+
+## Extraction Policy
+
+Utilities may be moved out of this repository when they become sufficiently complex or useful as standalone projects.
+
+Typical reasons to extract a utility into its own repository:
+
+- it develops its own tests, CI, or release workflow
+- it accumulates substantial documentation or configuration
+- it becomes reusable outside this repo's original context
+- it has its own roadmap, lifecycle, or contributor surface
+
+When that happens, this repository should keep only a short pointer to the new home rather than carrying partial copies of the extracted project back in.
+
+## Current Contents
+
+This repository currently contains desktop workspace management tooling, shared governance assets, helper scripts, and small standalone files that support personal development workflows.
 
 ## Installation
 
@@ -20,63 +45,19 @@ uv sync
 
 ## Available Tools
 
-### Oh My OpenCode Manager (`omc`)
+### Desktop Manager (`desktop-manager`)
 
-Manage Oh My OpenCode installation, configuration backup, and restoration.
-
-```bash
-# Backup current configuration
-uv run omc backup
-
-# Show current status
-uv run omc status
-
-# Remove OMC (backs up first)
-uv run omc remove
-
-# Initialize OMC from scratch
-uv run omc init
-
-# Initialize and restore from backup
-uv run omc restore
-```
-
-**Configuration Locations:**
-
-- User-wide: `~/.config/opencode/oh-my-opencode.json`
-- Project-specific: `.opencode/oh-my-opencode.json`
-
-**Backups stored in:** `./backups/omc/`
-
-### Obsidian Backup Sync (`utils obsidian backup github`)
-
-A highly durable, two-way MVCC sync utility that bridges the active Google Drive vault with a GitHub shadow repository.
-
-All headless processing, vector indexing, and pipeline ingestion are performed on the Backup Vault to ensure the live environment remains stable.
+Manage and restore desktop workspace layouts from JSON plans.
 
 ```bash
-# Two-Way Sync vault with GitHub
-# Uses a shadow Git repo to sync Google Drive changes and merge remote edits
-# Requires GITHUB_BACKUP_REPO_URL env var
-uv run utils obsidian backup github
+# Show current workspace status
+uv run desktop-manager workspace status
 
-# Detect and resolve sync conflicts
-uv run utils obsidian backup conflicts
-```
+# Validate a workspace plan
+uv run desktop-manager workspace validate-plan --config desktop-manager/work-workspace.json
 
-## Project Structure
-
-```
-shared-utilities/
-├── src/
-│   └── shared_utilities/
-│       ├── omc.py          # Oh My OpenCode manager
-│       ├── cli.py          # Main CLI entry point
-│       └── obsidian/       # Obsidian sync and backup operations
-├── backups/
-│   └── omc/                # OMC configuration backups
-├── pyproject.toml          # Project configuration
-└── README.md               # This file
+# Preview a restore without launching anything
+uv run desktop-manager workspace restore --config desktop-manager/work-workspace.json --dry-run
 ```
 
 ## Development
@@ -85,14 +66,14 @@ shared-utilities/
 # Run tests
 uv run pytest
 
-# Add new dependencies
-uv add <package-name>
-
 # Format code
 uv run ruff format src/
 
 # Lint code
 uv run ruff check src/
+
+# Type check
+uv run pyright
 ```
 
 ## License

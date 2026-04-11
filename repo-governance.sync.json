@@ -1,0 +1,28 @@
+{
+  "name": "personal-repo-governance",
+  "source_root": ".",
+  "mappings": [
+    {
+      "source": "AGENTS.md",
+      "destination": "AGENTS.md"
+    },
+    {
+      "source": "docs/agent-browser.md",
+      "destination": "docs/agent-browser.md"
+    }
+  ],
+  "targets": [
+    {
+      "name": "shared-utilities",
+      "destination_root": "."
+    },
+    {
+      "name": "the-vault-system",
+      "destination_root": "../the-vault-system"
+    },
+    {
+      "name": "obsidian-vault",
+      "destination_root": "../obsidian-vault"
+    }
+  ]
+}
