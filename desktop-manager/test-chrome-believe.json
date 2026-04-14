@@ -1,0 +1,13 @@
+{
+  "name": "Chrome Believe Test",
+  "type": "app",
+  "path": "{chrome-path}",
+  "args": [
+    "--user-data-dir={chrome-user-data}",
+    "--profile-directory={chrome-profile-believe}",
+    "--new-window",
+    "https://calendar.google.com/"
+  ],
+  "delay_ms": 1400,
+  "window_process_name": "chrome.exe"
+}

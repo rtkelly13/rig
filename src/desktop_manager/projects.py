@@ -14,11 +14,14 @@ This module provides:
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 # ---------------------------------------------------------------------------
 # Path helpers
@@ -38,6 +41,11 @@ def get_projects_dir() -> Path:
 def get_peer_dir() -> Path:
     """Return the parent directory where sibling repos live (e.g. ``C:\\code\\personal\\``)."""
     return get_repo_root().parent
+
+
+def managed_projects_config_path() -> Path:
+    """Return the committed managed-project registry path."""
+    return get_repo_root() / "config" / "managed-projects.json"
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +160,30 @@ class ProjectInfo:
     is_linked: bool
 
 
+@dataclass
+class ManagedProject:
+    """A repo declared in the virtual-monorepo registry."""
+
+    name: str
+    repo: str
+    description: str = ""
+    branch: str | None = None
+    enabled: bool = True
+    clone: bool = True
+    link: bool = True
+
+
+@dataclass
+class ManagedProjectStatus:
+    """Computed local/link status for a managed project."""
+
+    project: ManagedProject
+    local_path: Path
+    link_path: Path
+    is_cloned: bool
+    is_linked: bool
+
+
 def infer_repo_name(repo_url: str) -> str:
     """Infer a local directory name from a git URL or path-like remote."""
     candidate = repo_url.rstrip("/")
@@ -161,6 +193,100 @@ def infer_repo_name(repo_url: str) -> str:
     if name.endswith(".git"):
         name = name[:-4]
     return name
+
+
+def load_managed_projects(config_path: Path | None = None) -> list[ManagedProject]:
+    """Load the managed virtual-monorepo project list from JSON."""
+    path = config_path or managed_projects_config_path()
+    raw_data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw_data, dict):
+        msg = f"Invalid managed-project config: {path}"
+        raise ValueError(msg)
+    data = cast(dict[str, Any], raw_data)
+    raw_projects = data.get("projects", [])
+    if not isinstance(raw_projects, list):
+        msg = f"Invalid managed-project config: {path}"
+        raise ValueError(msg)
+
+    projects: list[ManagedProject] = []
+    for item in cast(list[Any], raw_projects):
+        if not isinstance(item, dict):
+            msg = f"Invalid managed-project entry in {path}"
+            raise ValueError(msg)
+        entry = cast(dict[str, Any], item)
+        projects.append(
+            ManagedProject(
+                name=str(entry["name"]),
+                repo=str(entry["repo"]),
+                description=str(entry.get("description", "")),
+                branch=str(entry["branch"]) if entry.get("branch") is not None else None,
+                enabled=bool(entry.get("enabled", True)),
+                clone=bool(entry.get("clone", True)),
+                link=bool(entry.get("link", True)),
+            )
+        )
+    return projects
+
+
+def managed_project_statuses(config_path: Path | None = None) -> list[ManagedProjectStatus]:
+    """Return clone/link status for all enabled managed projects."""
+    projects = [project for project in load_managed_projects(config_path) if project.enabled]
+    linked_names = {project.name for project in collect_linked_projects()}
+
+    statuses: list[ManagedProjectStatus] = []
+    for project in projects:
+        local_path = get_peer_dir() / project.name
+        link_path = get_projects_dir() / project.name
+        is_cloned = local_path.exists() and (local_path / ".git").exists()
+        is_linked = project.name in linked_names and link_path.exists()
+        statuses.append(
+            ManagedProjectStatus(
+                project=project,
+                local_path=local_path,
+                link_path=link_path,
+                is_cloned=is_cloned,
+                is_linked=is_linked,
+            )
+        )
+    return statuses
+
+
+def sync_managed_projects(
+    *,
+    names: list[str] | None = None,
+    config_path: Path | None = None,
+    clone_missing: bool = True,
+    link_missing: bool = True,
+) -> list[str]:
+    """Reconcile configured managed projects with local clones and project links."""
+    statuses = managed_project_statuses(config_path)
+    if names:
+        requested = set(names)
+        known = {status.project.name for status in statuses}
+        unknown = sorted(requested - known)
+        if unknown:
+            msg = f"Unknown managed project(s): {', '.join(unknown)}"
+            raise ValueError(msg)
+        statuses = [status for status in statuses if status.project.name in requested]
+
+    actions: list[str] = []
+    for status in statuses:
+        project = status.project
+        if not status.is_cloned:
+            if clone_missing and project.clone:
+                clone_project(project.repo, name=project.name, branch=project.branch, link=False)
+                actions.append(f"cloned {project.name} -> {status.local_path}")
+            else:
+                actions.append(f"missing local clone for {project.name}")
+
+        if link_missing and project.link:
+            if not status.link_path.exists() and status.local_path.exists() and (status.local_path / ".git").exists():
+                link_project(status.local_path, name=project.name)
+                actions.append(f"linked {project.name} -> {status.link_path}")
+            elif not status.link_path.exists() and not status.local_path.exists():
+                actions.append(f"skipped link for {project.name}: local clone missing")
+
+    return actions
 
 
 # ---------------------------------------------------------------------------
@@ -302,10 +428,43 @@ def clone_project(
     if branch:
         command.extend(["--branch", branch])
     command.extend([repo_url, str(target_path)])
-    subprocess.run(command, check=True)
+
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as exc:
+        _cleanup_failed_clone(target_path)
+        stderr = getattr(exc, "stderr", None)
+        output = str(stderr) if stderr is not None else str(exc)
+        if os.name == "nt" and "invalid path" in output.lower():
+            msg = (
+                f"Clone failed for {repo_name}: repository contains Windows-incompatible paths. "
+                f"Use a non-Windows checkout or sanitize the repo history first."
+            )
+            raise ValueError(msg) from exc
+        raise
 
     link_path = link_project(target_path, name=repo_name) if link else None
     return target_path, link_path
+
+
+def _cleanup_failed_clone(target_path: Path) -> None:
+    """Best-effort cleanup for a failed clone target."""
+    if not target_path.exists():
+        return
+    if os.name == "nt":
+        subprocess.run(
+            [
+                "powershell",
+                "-NoLogo",
+                "-NoProfile",
+                "-Command",
+                f"if (Test-Path '{target_path}') {{ Remove-Item -LiteralPath '{target_path}' -Recurse -Force }}",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    shutil.rmtree(target_path, ignore_errors=True)
 
 
 def _create_directory_link(link_path: Path, resolved: Path) -> None:

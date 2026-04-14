@@ -1,0 +1,124 @@
+{
+  "name": "Personal",
+  "launch": [
+    {
+      "name": "Obsidian Vault",
+      "type": "app",
+      "path": "{obsidian-path}",
+      "args": [
+        "{obsidian-vault}"
+      ],
+      "delay_ms": 1800,
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "Obsidian.exe"
+    },
+    {
+      "name": "Personal Terminal 1",
+      "type": "terminal",
+      "cwd": "{shared-utilities-root}",
+      "command": "opencode",
+      "summary": "Opens OpenCode for personal-side work in the personal workspace root.",
+      "shell": "wt-pwsh",
+      "delay_ms": 700,
+      "window_title": "Personal Terminal 1",
+      "placement": {
+        "screen": 2,
+        "layout": {
+          "mode": "full",
+          "slot": 1,
+          "orientation": null
+        },
+        "subdivide": {
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Personal Terminal 2",
+      "type": "terminal",
+      "cwd": "{shared-utilities-root}",
+      "command": "opencode",
+      "summary": "Opens a second OpenCode terminal for personal-side work.",
+      "shell": "wt-pwsh",
+      "delay_ms": 700,
+      "window_title": "Personal Terminal 2",
+      "placement": {
+        "screen": 2,
+        "layout": {
+          "mode": "full",
+          "slot": 1,
+          "orientation": null
+        },
+        "subdivide": {
+          "mode": "halves",
+          "slot": 2,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Personal Browser",
+      "type": "app",
+      "path": "{chrome-path}",
+      "args": [
+        "--user-data-dir={chrome-user-data}",
+        "--profile-directory={chrome-profile-personal}"
+      ],
+      "summary": "Opens Chrome with the Profile 1 personal profile.",
+      "delay_ms": 1000,
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "halves",
+          "slot": 2,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "chrome.exe"
+    },
+    {
+      "name": "VS Code Workspace",
+      "type": "app",
+      "path": "{vscode-path}",
+      "args": [
+        "{shared-utilities-root}\\shared-utilities.code-workspace"
+      ],
+      "delay_ms": 1200,
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "Code.exe"
+    },
+    {
+      "name": "Fork",
+      "type": "app",
+      "path": "{fork-path}",
+      "delay_ms": 1200,
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "halves",
+          "slot": 2,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "Fork.exe"
+    }
+  ]
+}

@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
+
+
+PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 from desktop_manager.models import (
     MACHINE_PLAN_TEMPLATE_PATH,
@@ -61,13 +66,49 @@ def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list
 
 
 def load_plan(path: Path) -> WorkspacePlan:
-    plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path))
+    plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
     return verify_plan(plan, source=str(path))
+
+
+def load_plan_context(path: Path) -> WorkspacePlan:
+    return parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
 
 
 def save_plan(plan: WorkspacePlan, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(plan.to_dict(), indent=2) + "\n", encoding="utf-8")
+
+
+def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str = "desktops") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    desktop_dir = path.parent / desktop_dir_name
+    desktop_dir.mkdir(parents=True, exist_ok=True)
+
+    desktop_refs: list[dict[str, str]] = []
+    used_names: set[str] = set()
+    for index, desktop in enumerate(plan.desktops, start=1):
+        base_name = _slugify_filename(desktop.name) or f"desktop-{index}"
+        file_name = _dedupe_file_name(base_name, used_names)
+        desktop_path = desktop_dir / f"{file_name}.json"
+        desktop_path.write_text(json.dumps(desktop.to_dict(), indent=2) + "\n", encoding="utf-8")
+        relative_path = Path(os.path.relpath(desktop_path, path.parent)).as_posix()
+        desktop_refs.append({"path": relative_path})
+
+    bundle_root: dict[str, Any] = {
+        "version": plan.version,
+        "switch_delay_ms": plan.switch_delay_ms,
+        "bundle": {"desktops": desktop_refs},
+    }
+    if plan.workspace:
+        bundle_root["workspace"] = plan.workspace
+    if plan.personal_workspace:
+        bundle_root["personal-workspace"] = plan.personal_workspace
+    if plan.notes:
+        bundle_root["notes"] = plan.notes
+    if plan.aliases:
+        bundle_root["aliases"] = plan.aliases
+
+    path.write_text(json.dumps(bundle_root, indent=2) + "\n", encoding="utf-8")
 
 
 def load_machine_plan_template(workspace: Path, *, personal_workspace: Path | None = None) -> WorkspacePlan:
@@ -85,7 +126,9 @@ def load_plan_template(
     personal_workspace: Path | None = None,
     expected_screen_count: int | None = None,
 ) -> WorkspacePlan:
-    plan = parse_plan_json(template_path.read_text(encoding="utf-8"), source=str(template_path))
+    plan = parse_plan_json(
+        template_path.read_text(encoding="utf-8"), source=str(template_path), base_dir=template_path.parent
+    )
     plan.workspace = str(workspace)
     if personal_workspace is not None:
         plan.personal_workspace = str(personal_workspace)
@@ -93,10 +136,69 @@ def load_plan_template(
     return plan
 
 
-def parse_plan_json(raw_text: str, *, source: str = "<memory>") -> WorkspacePlan:
+def parse_plan_json(raw_text: str, *, source: str = "<memory>", base_dir: Path | None = None) -> WorkspacePlan:
     raw_data: object = json.loads(raw_text)
-    del source
-    return WorkspacePlan.from_dict(coerce_dict(raw_data))
+    data = coerce_dict(raw_data)
+    merged = _resolve_plan_bundle(data, source=source, base_dir=base_dir)
+    return WorkspacePlan.from_dict(merged)
+
+
+def _resolve_plan_bundle(data: dict[str, Any], *, source: str, base_dir: Path | None) -> dict[str, Any]:
+    if "bundle" not in data:
+        return data
+
+    bundle = coerce_dict(data["bundle"])
+    root: dict[str, Any] = {key: value for key, value in data.items() if key != "bundle"}
+
+    alias_map: dict[str, str] = {}
+    for alias, value in cast(dict[str, object], coerce_dict(bundle.get("aliases", {}))).items():
+        alias_map[str(alias)] = str(value)
+
+    desktop_specs = bundle.get("desktops", [])
+    if not isinstance(desktop_specs, list):
+        raise ValueError(f"Bundle desktops must be a list in {source}")
+
+    desktops: list[dict[str, Any]] = []
+    for item in desktop_specs:
+        spec = coerce_dict(item)
+        relative_path = spec.get("path")
+        if not isinstance(relative_path, str) or not relative_path.strip():
+            raise ValueError(f"Bundle desktop entries must define a relative path in {source}")
+        if base_dir is None:
+            raise ValueError(f"Bundle desktop entries in {source} require a filesystem base directory")
+        desktop_path = (base_dir / relative_path).resolve()
+        desktop_data = json.loads(desktop_path.read_text(encoding="utf-8"))
+        desktop_dict = coerce_dict(desktop_data)
+        name = spec.get("name")
+        if name is not None:
+            desktop_dict["name"] = str(name)
+        desktops.append(desktop_dict)
+
+    if desktops:
+        root["desktops"] = desktops
+
+    existing_aliases = coerce_dict(root.get("aliases", {})) if isinstance(root.get("aliases"), dict) else {}
+    merged_aliases = {str(key): str(value) for key, value in cast(dict[str, object], existing_aliases).items()}
+    merged_aliases.update(alias_map)
+    if merged_aliases:
+        root["aliases"] = merged_aliases
+
+    return root
+
+
+def _slugify_filename(value: str) -> str:
+    normalized = re.sub(r"[^A-Za-z0-9]+", "-", value).strip("-").lower()
+    return normalized
+
+
+def _dedupe_file_name(base_name: str, used_names: set[str]) -> str:
+    candidate = base_name
+    suffix = 2
+    while candidate in used_names:
+        candidate = f"{base_name}-{suffix}"
+        suffix += 1
+    used_names.add(candidate)
+    return candidate
 
 
 def verify_plan(
@@ -182,24 +284,27 @@ def build_launch_entries_for_desktop(
         process_name = (window.process_name or "").lower()
         if desktop_number == 1 and workspace is not None and process_name in WINDOWS_TERMINAL_PROCESSES:
             terminal_index += 1
+            placement = window.inferred_placement or (
+                placement_spec(
+                    2,
+                    "thirds",
+                    min(terminal_index, 3),
+                    subdivide_mode="halves" if terminal_index in {2, 3} else None,
+                    subdivide_slot=1 if terminal_index == 2 else 2,
+                    subdivide_orientation="horizontal" if terminal_index in {2, 3} else None,
+                )
+                if terminal_index in {2, 3}
+                else placement_spec(2, "thirds", min(terminal_index, 3))
+            )
             entries.append(
                 LaunchEntry(
                     name=f"Workspace Terminal {terminal_index}",
                     type="terminal",
                     cwd="{workspace}",
-                    command="opencode",
+                    command=_inferred_terminal_command(window.title),
                     shell="wt-pwsh",  # nosec B604
                     window_title=f"Workspace Terminal {terminal_index}",
-                    placement=placement_spec(
-                        2,
-                        "thirds",
-                        min(terminal_index, 3),
-                        subdivide_mode="halves" if terminal_index in {2, 3} else None,
-                        subdivide_slot=1 if terminal_index == 2 else 2,
-                        subdivide_orientation="horizontal" if terminal_index in {2, 3} else None,
-                    )
-                    if terminal_index in {2, 3}
-                    else placement_spec(2, "thirds", terminal_index),
+                    placement=placement,
                     window_process_name="WindowsTerminal.exe",
                     notes=f"Generated from captured terminal window: {window.title}",
                 )
@@ -212,6 +317,8 @@ def build_launch_entries_for_desktop(
                     name=window.title,
                     type="app",
                     path=window.exe_path,
+                    placement=window.inferred_placement,
+                    window_process_name=window.process_name,
                     notes=(
                         "Captured from the current desktop state. Add args if this app needs a "
                         "project, URL, or profile."
@@ -219,6 +326,13 @@ def build_launch_entries_for_desktop(
                 )
             )
     return entries
+
+
+def _inferred_terminal_command(window_title: str) -> str:
+    normalized = window_title.casefold()
+    if "copilot" in normalized:
+        return "copilot"
+    return "opencode"
 
 
 def substitute_workspace(value: str | None, workspace: str | None) -> str | None:
@@ -235,4 +349,8 @@ def substitute_placeholders(value: str | None, substitutions: dict[str, str]) ->
         return None
     for name, replacement in substitutions.items():
         value = value.replace(f"{{{name}}}", replacement)
+    unresolved = PLACEHOLDER_PATTERN.findall(value)
+    if unresolved:
+        placeholders = ", ".join(sorted({f"{{{item}}}" for item in unresolved}))
+        raise ValueError(f"Unresolved placeholders: {placeholders}")
     return value

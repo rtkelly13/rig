@@ -1,5 +1,7 @@
 {
   "version": 1,
+  "workspace": "C:\\code\\workspace",
+  "personal-workspace": "C:\\code\\personal\\shared-utilities",
   "switch_delay_ms": 650,
   "notes": [
     "Machine-specific workspace plan for this Windows workstation.",
@@ -80,8 +82,8 @@
           "name": "Workspace Terminal 4",
           "type": "terminal",
           "cwd": "{workspace}",
-          "command": "opencode",
-          "summary": "Opens a fourth OpenCode terminal in the workspace root.",
+          "command": "copilot",
+          "summary": "Opens GitHub Copilot in the workspace root.",
           "shell": "wt-pwsh",
           "delay_ms": 500,
           "window_title": "Workspace Terminal 4",
@@ -95,22 +97,20 @@
           "window_process_name": "WindowsTerminal.exe"
         },
         {
-          "name": "Workspace Terminal 5",
-          "type": "terminal",
-          "cwd": "{workspace}",
-          "command": "opencode",
-          "summary": "Opens a full-screen OpenCode terminal in the workspace root.",
-          "shell": "wt-pwsh",
-          "delay_ms": 700,
-          "window_title": "Workspace Terminal 5",
+          "name": "Claude Desktop",
+          "type": "app",
+          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\AnthropicClaude\\claude.exe",
+          "summary": "Opens Claude Desktop.",
+          "delay_ms": 1200,
           "placement": {
             "screen": 3,
             "layout": {
-              "mode": "full",
-              "slot": 1
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
             }
           },
-          "window_process_name": "WindowsTerminal.exe"
+          "window_process_name": "claude.exe"
         },
         {
           "name": "Fork",
@@ -128,14 +128,14 @@
           "window_process_name": "Fork.exe"
         },
         {
-          "name": "Chrome - Default Profile",
+          "name": "Chrome - Believe Profile",
           "type": "app",
           "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
           "args": [
             "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
-            "--profile-directory=Default"
+            "--profile-directory=Profile 3"
           ],
-          "summary": "Opens Chrome with the Default work profile.",
+          "summary": "Opens Chrome with the believe profile.",
           "delay_ms": 1400,
           "placement": {
             "screen": 2,
@@ -148,16 +148,19 @@
           "window_process_name": "chrome.exe"
         },
         {
-          "name": "Chrome - Ryan Profile",
+          "name": "1Password",
           "type": "app",
-          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-          "args": [
-            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
-            "--profile-directory=Profile 1"
-          ],
-          "summary": "Opens Chrome with the Profile 1 personal profile.",
-          "delay_ms": 1400,
-          "window_process_name": "chrome.exe"
+          "path": "C:\\Program Files\\WindowsApps\\Agilebits.1Password_8.12.8.26_x64__amwd9z03whsfe\\1Password.exe",
+          "delay_ms": 900,
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "1Password.exe"
         }
       ]
     },
@@ -165,25 +168,38 @@
       "name": "Admin",
       "launch": [
         {
-          "name": "1Password",
+          "name": "Admin Browser - Believe Profile",
           "type": "app",
-          "path": "C:\\Program Files\\WindowsApps\\Agilebits.1Password_8.12.8.26_x64__amwd9z03whsfe\\1Password.exe",
-          "delay_ms": 900,
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Profile 3",
+            "--new-window",
+            "https://mail.google.com/"
+          ],
+          "delay_ms": 1400,
           "placement": {
             "screen": 1,
             "layout": {
-              "mode": "halves",
-              "slot": 1,
-              "orientation": "vertical"
+              "mode": "full",
+              "slot": 1
             }
           },
-          "window_process_name": "1Password.exe"
+          "window_process_name": "chrome.exe"
         },
         {
-          "name": "Microsoft Teams Standup",
+          "name": "Google Meet + Calendar - Believe Profile",
           "type": "app",
-          "path": "C:\\Program Files\\WindowsApps\\MSTeams_26032.208.4399.5_x64__8wekyb3d8bbwe\\ms-teams.exe",
-          "delay_ms": 2200,
+          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "args": [
+            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+            "--profile-directory=Profile 3",
+            "--new-window",
+            "https://meet.google.com/",
+            "https://calendar.google.com/"
+          ],
+          "summary": "Opens Chrome with the believe profile, with Google Meet and Calendar tabs.",
+          "delay_ms": 1400,
           "placement": {
             "screen": 2,
             "layout": {
@@ -191,7 +207,7 @@
               "slot": 1
             }
           },
-          "window_process_name": "ms-teams.exe"
+          "window_process_name": "chrome.exe"
         },
         {
           "name": "Slack",
@@ -199,54 +215,13 @@
           "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\slack\\app-4.48.102\\slack.exe",
           "delay_ms": 1600,
           "placement": {
-            "screen": 1,
+            "screen": 3,
             "layout": {
-              "mode": "halves",
-              "slot": 2,
-              "orientation": "vertical"
+              "mode": "full",
+              "slot": 1
             }
           },
           "window_process_name": "slack.exe"
-        },
-        {
-          "name": "Chrome - Work Profile",
-          "type": "app",
-          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-          "args": [
-            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
-            "--profile-directory=Default"
-          ],
-          "summary": "Opens Chrome with the Default work profile.",
-          "delay_ms": 1400,
-          "placement": {
-            "screen": 3,
-            "layout": {
-              "mode": "halves",
-              "slot": 1,
-              "orientation": "vertical"
-            }
-          },
-          "window_process_name": "chrome.exe"
-        },
-        {
-          "name": "Chrome - Work Profile 2",
-          "type": "app",
-          "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-          "args": [
-            "--user-data-dir=C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
-            "--profile-directory=Default"
-          ],
-          "summary": "Opens a second Chrome window with the Default work profile.",
-          "delay_ms": 1400,
-          "placement": {
-            "screen": 3,
-            "layout": {
-              "mode": "halves",
-              "slot": 2,
-              "orientation": "vertical"
-            }
-          },
-          "window_process_name": "chrome.exe"
         }
       ]
     },
@@ -264,26 +239,56 @@
           "placement": {
             "screen": 1,
             "layout": {
-              "mode": "full",
-              "slot": 1
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
             }
           },
           "window_process_name": "Obsidian.exe"
         },
         {
-          "name": "Personal Terminal",
+          "name": "Personal Terminal 1",
           "type": "terminal",
           "cwd": "{personal-workspace}",
           "command": "opencode",
           "summary": "Opens OpenCode for personal-side work in the personal workspace root.",
           "shell": "wt-pwsh",
           "delay_ms": 700,
-          "window_title": "Personal Terminal",
+          "window_title": "Personal Terminal 1",
           "placement": {
             "screen": 2,
             "layout": {
+              "mode": "full",
+              "slot": 1,
+              "orientation": null
+            },
+            "subdivide": {
               "mode": "halves",
               "slot": 1,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "WindowsTerminal.exe"
+        },
+        {
+          "name": "Personal Terminal 2",
+          "type": "terminal",
+          "cwd": "{personal-workspace}",
+          "command": "opencode",
+          "summary": "Opens a second OpenCode terminal for personal-side work.",
+          "shell": "wt-pwsh",
+          "delay_ms": 700,
+          "window_title": "Personal Terminal 2",
+          "placement": {
+            "screen": 2,
+            "layout": {
+              "mode": "full",
+              "slot": 1,
+              "orientation": null
+            },
+            "subdivide": {
+              "mode": "halves",
+              "slot": 2,
               "orientation": "vertical"
             }
           },
@@ -300,7 +305,7 @@
           "summary": "Opens Chrome with the Profile 1 personal profile.",
           "delay_ms": 1000,
           "placement": {
-            "screen": 2,
+            "screen": 1,
             "layout": {
               "mode": "halves",
               "slot": 2,
@@ -320,11 +325,27 @@
           "placement": {
             "screen": 3,
             "layout": {
-              "mode": "full",
-              "slot": 1
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
             }
           },
           "window_process_name": "Code.exe"
+        },
+        {
+          "name": "Fork",
+          "type": "app",
+          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Fork\\current\\Fork.exe",
+          "delay_ms": 1200,
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "Fork.exe"
         }
       ]
     }

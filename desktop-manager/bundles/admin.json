@@ -1,0 +1,62 @@
+{
+  "name": "Admin",
+  "launch": [
+    {
+      "name": "Admin Browser - Believe Profile",
+      "type": "app",
+      "path": "{chrome-path}",
+      "args": [
+        "--user-data-dir={chrome-user-data}",
+        "--profile-directory={chrome-profile-believe}",
+        "--new-window",
+        "https://mail.google.com/"
+      ],
+      "summary": "Opens Gmail in a dedicated Chrome window with the believe profile.",
+      "delay_ms": 1400,
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "full",
+          "slot": 1
+        }
+      },
+      "window_process_name": "chrome.exe"
+    },
+    {
+      "name": "Google Meet + Calendar - Believe Profile",
+      "type": "app",
+      "path": "{chrome-path}",
+      "args": [
+        "--user-data-dir={chrome-user-data}",
+        "--profile-directory={chrome-profile-believe}",
+        "--new-window",
+        "https://meet.google.com/",
+        "https://calendar.google.com/"
+      ],
+      "summary": "Opens Chrome with the believe profile, with Google Meet and Calendar tabs.",
+      "delay_ms": 1400,
+      "placement": {
+        "screen": 2,
+        "layout": {
+          "mode": "full",
+          "slot": 1
+        }
+      },
+      "window_process_name": "chrome.exe"
+    },
+    {
+      "name": "Slack",
+      "type": "app",
+      "path": "{slack-path}",
+      "delay_ms": 1600,
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "full",
+          "slot": 1
+        }
+      },
+      "window_process_name": "slack.exe"
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "projects": [
+    {
+      "name": "obsidian-vault",
+      "repo": "git@github.com:rtkelly13/obsidian-vault.git",
+      "description": "Primary Obsidian vault repository for personal knowledge management."
+    },
+    {
+      "name": "the-vault-system",
+      "repo": "git@github.com:rtkelly13/the-vault-system.git",
+      "description": "Interactive vault workflows, triage, graph maintenance, search, and sync."
+    },
+    {
+      "name": "ProceduralGeneration3DMazes",
+      "repo": "git@github.com:rtkelly13/ProceduralGeneration3DMazes.git",
+      "description": "Unity 3D maze generation and visualization project."
+    },
+    {
+      "name": "blog",
+      "repo": "git@github.com:rtkelly13/blog.git",
+      "description": "Personal blog repository."
+    },
+    {
+      "name": "mermaid-toolkit",
+      "repo": "git@github.com:rtkelly13/mermaid-toolkit.git",
+      "description": "Mermaid.js theme engine and ASCII rendering tools."
+    },
+    {
+      "name": "notes",
+      "repo": "git@github.com:rtkelly13/notes.git",
+      "description": "Personal notes repository."
+    },
+    {
+      "name": "blobflags",
+      "repo": "git@github.com:rtkelly13/blobflags.git",
+      "description": "Self-hosted feature flagging system backed by blob storage."
+    },
+    {
+      "name": "MySQLEFConcurrencyBug",
+      "repo": "git@github.com:rtkelly13/MySQLEFConcurrencyBug.git",
+      "description": "Reproduction repository for a MySQL EF concurrency issue."
+    },
+    {
+      "name": "AWSBatch-MapReduce",
+      "repo": "git@github.com:rtkelly13/AWSBatch-MapReduce.git",
+      "description": "AWS Batch-based map reduce experimentation repository."
+    },
+    {
+      "name": "Parquet.SourceGenertor",
+      "repo": "git@github.com:rtkelly13/Parquet.SourceGenertor.git",
+      "description": "Parquet source generator project."
+    }
+  ]
+}

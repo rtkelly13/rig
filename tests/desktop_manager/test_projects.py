@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from desktop_manager.projects import (
+    ManagedProject,
     ProjectInfo,
     clone_project,
     collect_linked_projects,
@@ -11,6 +12,9 @@ from desktop_manager.projects import (
     extract_repo_summary,
     infer_repo_name,
     link_project,
+    load_managed_projects,
+    managed_project_statuses,
+    sync_managed_projects,
 )
 
 
@@ -109,7 +113,9 @@ def test_clone_project_runs_git_clone_and_links(monkeypatch, tmp_path: Path) -> 
     peer_dir.mkdir()
     called: list[list[str]] = []
 
-    def fake_run(command: list[str], check: bool) -> subprocess.CompletedProcess[str]:
+    def fake_run(
+        command: list[str], *, check: bool, capture_output: bool = False, text: bool = False
+    ) -> subprocess.CompletedProcess[str]:
         called.append(command)
         clone_target = Path(command[-1])
         clone_target.mkdir(parents=True)
@@ -127,3 +133,88 @@ def test_clone_project_runs_git_clone_and_links(monkeypatch, tmp_path: Path) -> 
     assert called == [["git", "clone", "https://github.com/example/tooling.git", str(peer_dir / "tooling")]]
     assert repo_path == peer_dir / "tooling"
     assert link_path == tmp_path / "projects" / "tooling"
+
+
+def test_load_managed_projects_reads_config(tmp_path: Path) -> None:
+    config_path = tmp_path / "managed-projects.json"
+    config_path.write_text(
+        '{"projects":[{"name":"obsidian-vault","repo":"git@github.com:rtkelly13/obsidian-vault.git"}]}',
+        encoding="utf-8",
+    )
+
+    projects = load_managed_projects(config_path)
+
+    assert projects == [ManagedProject(name="obsidian-vault", repo="git@github.com:rtkelly13/obsidian-vault.git")]
+
+
+def test_managed_project_statuses_reports_clone_and_link(monkeypatch, tmp_path: Path) -> None:
+    local_repo = tmp_path / "obsidian-vault"
+    local_repo.mkdir()
+    (local_repo / ".git").mkdir()
+    link_path = tmp_path / "projects" / "obsidian-vault"
+    link_path.parent.mkdir()
+    link_path.mkdir()
+
+    monkeypatch.setattr(
+        "desktop_manager.projects.load_managed_projects",
+        lambda _config=None: [
+            ManagedProject(name="obsidian-vault", repo="git@github.com:rtkelly13/obsidian-vault.git")
+        ],
+    )
+    monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "desktop_manager.projects.collect_linked_projects",
+        lambda: [ProjectInfo(name="obsidian-vault", path=local_repo, summary="", is_linked=True)],
+    )
+    monkeypatch.setattr("desktop_manager.projects.get_projects_dir", lambda: tmp_path / "projects")
+
+    statuses = managed_project_statuses()
+
+    assert len(statuses) == 1
+    assert statuses[0].is_cloned is True
+    assert statuses[0].is_linked is True
+
+
+def test_sync_managed_projects_clones_and_links_missing_repo(monkeypatch, tmp_path: Path) -> None:
+    peer_dir = tmp_path / "personal"
+    projects_dir = tmp_path / "projects"
+    peer_dir.mkdir()
+    projects_dir.mkdir()
+    actions_taken: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(
+        "desktop_manager.projects.load_managed_projects",
+        lambda _config=None: [
+            ManagedProject(name="obsidian-vault", repo="git@github.com:rtkelly13/obsidian-vault.git")
+        ],
+    )
+    monkeypatch.setattr("desktop_manager.projects.collect_linked_projects", lambda: [])
+    monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: peer_dir)
+    monkeypatch.setattr("desktop_manager.projects.get_projects_dir", lambda: projects_dir)
+
+    def fake_clone(repo: str, *, name: str | None = None, branch: str | None = None, link: bool = True):
+        repo_path = peer_dir / (name or "obsidian-vault")
+        repo_path.mkdir(parents=True)
+        (repo_path / ".git").mkdir()
+        actions_taken.append(("clone", repo))
+        return repo_path, None
+
+    def fake_link(path: Path, *, name: str | None = None) -> Path:
+        actions_taken.append(("link", name or path.name))
+        link_path = projects_dir / (name or path.name)
+        link_path.mkdir(parents=True, exist_ok=True)
+        return link_path
+
+    monkeypatch.setattr("desktop_manager.projects.clone_project", fake_clone)
+    monkeypatch.setattr("desktop_manager.projects.link_project", fake_link)
+
+    actions = sync_managed_projects(names=["obsidian-vault"])
+
+    assert actions == [
+        f"cloned obsidian-vault -> {peer_dir / 'obsidian-vault'}",
+        f"linked obsidian-vault -> {projects_dir / 'obsidian-vault'}",
+    ]
+    assert actions_taken == [
+        ("clone", "git@github.com:rtkelly13/obsidian-vault.git"),
+        ("link", "obsidian-vault"),
+    ]

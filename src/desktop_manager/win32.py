@@ -173,6 +173,59 @@ def get_virtual_desktop_count() -> int:
     return 1
 
 
+def get_current_desktop_number() -> int | None:
+    ensure_windows()
+    try:
+        import pyvda  # pyright: ignore[reportMissingImports]
+
+        return cast(int, pyvda.VirtualDesktop.current().number)
+    except Exception:
+        return None
+
+
+def go_to_desktop_number(desktop_index: int) -> None:
+    ensure_windows()
+    import pyvda  # pyright: ignore[reportMissingImports]
+
+    pyvda.VirtualDesktop(number=desktop_index).go()
+
+
+def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float = 0.0, max_attempts: int = 3) -> bool:
+    ensure_windows()
+    for _ in range(max(1, max_attempts)):
+        current_desktop = get_current_desktop_number()
+        if current_desktop == desktop_index:
+            return True
+        try:
+            go_to_desktop_number(desktop_index)
+        except Exception:
+            break
+        if settle_seconds > 0:
+            time.sleep(settle_seconds)
+
+    current_desktop = get_current_desktop_number()
+    if current_desktop == desktop_index:
+        return True
+
+    if current_desktop is None:
+        switch_leftmost(desktop_index + 2)
+        if desktop_index > 1:
+            move_right(desktop_index - 1)
+    elif current_desktop > desktop_index:
+        for _ in range(current_desktop - desktop_index):
+            send_hotkey("left")
+            time.sleep(0.08)
+    else:
+        for _ in range(desktop_index - current_desktop):
+            send_hotkey("right")
+            time.sleep(0.08)
+
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+    final_desktop = get_current_desktop_number()
+    return final_desktop is None or final_desktop == desktop_index
+
+
 def get_window_desktop_number(hwnd: int) -> int | None:
     ensure_windows()
     try:
@@ -489,7 +542,7 @@ def get_process_details(pid: int) -> tuple[str | None, str | None]:
         win32api.CloseHandle(handle)
 
 
-def collect_matching_windows(target: str, *, exact: bool = False) -> list[int]:
+def collect_matching_windows(target: str, *, exact: bool = False, current_desktop_only: bool = True) -> list[int]:
     ensure_windows()
     import win32gui
 
@@ -497,7 +550,7 @@ def collect_matching_windows(target: str, *, exact: bool = False) -> list[int]:
 
     def callback(hwnd: int, lparam: int) -> bool:
         del lparam
-        if not is_window_on_current_desktop(hwnd):
+        if current_desktop_only and not is_window_on_current_desktop(hwnd):
             return True
         if not win32gui.IsWindowVisible(hwnd):
             return True
@@ -511,7 +564,7 @@ def collect_matching_windows(target: str, *, exact: bool = False) -> list[int]:
     return collector.handles
 
 
-def collect_windows_matching_process(target_process_name: str) -> list[int]:
+def collect_windows_matching_process(target_process_name: str, *, current_desktop_only: bool = True) -> list[int]:
     ensure_windows()
     import win32gui
     import win32process
@@ -520,7 +573,7 @@ def collect_windows_matching_process(target_process_name: str) -> list[int]:
 
     def callback(hwnd: int, lparam: int) -> bool:
         del lparam
-        if not is_window_on_current_desktop(hwnd):
+        if current_desktop_only and not is_window_on_current_desktop(hwnd):
             return True
         if not win32gui.IsWindowVisible(hwnd):
             return True
@@ -536,33 +589,41 @@ def collect_windows_matching_process(target_process_name: str) -> list[int]:
     return collector.handles
 
 
-def choose_best_window_handle(handles: list[int], placement: PlacementSpec | None) -> int:
+def choose_best_window_handle(
+    handles: list[int], placement: PlacementSpec | None, *, target_desktop_number: int | None = None
+) -> int:
     if not handles:
         raise ValueError("Expected at least one window handle")
-    if placement is None:
+    if placement is None and target_desktop_number is None:
         return handles[0]
 
     best_hwnd = handles[0]
     best_score = -1.0
-    target_bounds = placement_rect_for(placement)
+    target_bounds = placement_rect_for(placement) if placement is not None else None
     for hwnd in handles:
-        bounds = window_bounds(hwnd)
-        if bounds is None:
-            continue
-        score = rect_similarity(bounds, target_bounds)
+        score = 0.0
+        if target_desktop_number is not None and get_window_desktop_number(hwnd) == target_desktop_number:
+            score += 2.0
+        if target_bounds is not None:
+            bounds = window_bounds(hwnd)
+            if bounds is None:
+                continue
+            score += rect_similarity(bounds, target_bounds)
         if score > best_score:
             best_score = score
             best_hwnd = hwnd
     return best_hwnd
 
 
-def wait_for_window_by_title(title: str, timeout_seconds: float = 10.0, *, exact: bool = False) -> int | None:
+def wait_for_window_by_title(
+    title: str, timeout_seconds: float = 10.0, *, exact: bool = False, current_desktop_only: bool = True
+) -> int | None:
     ensure_windows()
     deadline = time.monotonic() + timeout_seconds
     target = title.casefold()
 
     while time.monotonic() < deadline:
-        matches = collect_matching_windows(target, exact=exact)
+        matches = collect_matching_windows(target, exact=exact, current_desktop_only=current_desktop_only)
         if matches:
             return matches[0]
         time.sleep(0.15)
@@ -575,49 +636,107 @@ def wait_for_window_by_process(
     timeout_seconds: float = 10.0,
     *,
     target_placement: PlacementSpec | None = None,
+    current_desktop_only: bool = True,
+    target_desktop_number: int | None = None,
 ) -> int | None:
     ensure_windows()
     target = process_name.casefold()
     deadline = time.monotonic() + timeout_seconds
 
     while time.monotonic() < deadline:
-        matches = collect_windows_matching_process(target)
+        matches = collect_windows_matching_process(target, current_desktop_only=current_desktop_only)
         if matches:
-            return choose_best_window_handle(matches, target_placement)
+            return choose_best_window_handle(
+                matches,
+                target_placement,
+                target_desktop_number=target_desktop_number,
+            )
         time.sleep(0.15)
 
     return None
 
 
-def apply_window_placement(entry: LaunchEntry, timeout_seconds: float = 10.0) -> bool:
-    if not entry.placement:
+def _move_window_to_target_desktop(hwnd: int, target_desktop_number: int | None) -> bool:
+    if target_desktop_number is None:
         return False
 
-    hwnd = wait_for_window_for_entry(entry, timeout_seconds=timeout_seconds)
+    current_desktop = get_window_desktop_number(hwnd)
+    if current_desktop == target_desktop_number:
+        return False
+
+    move_window_to_desktop_number(hwnd, target_desktop_number)
+    time.sleep(0.15)
+    return True
+
+
+def apply_window_placement(
+    entry: LaunchEntry,
+    timeout_seconds: float = 10.0,
+    *,
+    target_desktop_number: int | None = None,
+) -> tuple[bool, bool]:
+    if not entry.placement:
+        return False, False
+
+    hwnd, moved_to_target_desktop = wait_for_window_for_entry(
+        entry,
+        timeout_seconds=timeout_seconds,
+        current_desktop_only=target_desktop_number is None,
+        target_desktop_number=target_desktop_number,
+        move_to_target_desktop=target_desktop_number is not None,
+    )
     if hwnd is None:
         raise RuntimeError(f"Could not find window for placement: {entry.name}")
 
     rect = placement_rect_for(entry.placement)
     move_window(hwnd, rect)
-    return True
+    return True, moved_to_target_desktop
 
 
-def wait_for_window_for_entry(entry: LaunchEntry, timeout_seconds: float = 10.0) -> int | None:
+def wait_for_window_for_entry(
+    entry: LaunchEntry,
+    timeout_seconds: float = 10.0,
+    *,
+    current_desktop_only: bool = True,
+    target_desktop_number: int | None = None,
+    move_to_target_desktop: bool = False,
+) -> tuple[int | None, bool]:
     if entry.window_title:
-        hwnd = wait_for_window_by_title(entry.window_title, timeout_seconds=timeout_seconds, exact=True)
+        hwnd = wait_for_window_by_title(
+            entry.window_title,
+            timeout_seconds=timeout_seconds,
+            exact=True,
+            current_desktop_only=current_desktop_only,
+        )
         if hwnd is not None:
-            return hwnd
+            moved = False
+            if move_to_target_desktop:
+                moved = _move_window_to_target_desktop(hwnd, target_desktop_number)
+            return hwnd, moved
         if entry.type == "terminal":
-            return None
+            return None, False
 
     if entry.window_process_name:
         hwnd = wait_for_window_by_process(
             entry.window_process_name,
             timeout_seconds=timeout_seconds,
             target_placement=entry.placement,
+            current_desktop_only=current_desktop_only,
+            target_desktop_number=target_desktop_number,
         )
         if hwnd is not None:
-            return hwnd
+            moved = False
+            if move_to_target_desktop:
+                moved = _move_window_to_target_desktop(hwnd, target_desktop_number)
+            return hwnd, moved
 
     title = entry.window_title or entry.name
-    return wait_for_window_by_title(title, timeout_seconds=timeout_seconds)
+    hwnd = wait_for_window_by_title(
+        title,
+        timeout_seconds=timeout_seconds,
+        current_desktop_only=current_desktop_only,
+    )
+    moved = False
+    if hwnd is not None and move_to_target_desktop:
+        moved = _move_window_to_target_desktop(hwnd, target_desktop_number)
+    return hwnd, moved

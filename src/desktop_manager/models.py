@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+import re
 from typing import Any, cast
 
 WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
+PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 PLAN_VERSION = 1
 MACHINE_PLAN_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "work-workspace.json"
@@ -75,6 +77,10 @@ def _empty_desktop_plan_list() -> list[DesktopPlan]:
     return []
 
 
+def _empty_string_map() -> dict[str, str]:
+    return {}
+
+
 def _optional_int(value: object) -> int | None:
     if value is None:
         return None
@@ -85,6 +91,12 @@ def _optional_int(value: object) -> int | None:
     if isinstance(value, str):
         return int(value)
     return None
+
+
+def _coerce_string_map(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(item) for key, item in cast(dict[object, object], value).items()}
 
 
 def _optional_rect(value: object) -> Rect | None:
@@ -358,6 +370,7 @@ class WorkspacePlan:
     switch_delay_ms: int = 650
     desktops: list[DesktopPlan] = field(default_factory=_empty_desktop_plan_list)
     notes: list[str] = field(default_factory=_empty_string_list)
+    aliases: dict[str, str] = field(default_factory=_empty_string_map)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -371,16 +384,18 @@ class WorkspacePlan:
             data["personal-workspace"] = self.personal_workspace
         if self.notes:
             data["notes"] = self.notes
+        if self.aliases:
+            data["aliases"] = self.aliases
         return data
 
     def substitutions(self) -> dict[str, str]:
         """Return a mapping of placeholder names to their resolved values."""
-        result: dict[str, str] = {}
+        result = dict(self.aliases)
         if self.workspace:
             result["workspace"] = self.workspace
         if self.personal_workspace:
             result["personal-workspace"] = self.personal_workspace
-        return result
+        return _resolve_placeholder_map(result)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> WorkspacePlan:
@@ -394,6 +409,7 @@ class WorkspacePlan:
             switch_delay_ms=int(data.get("switch_delay_ms", 650)),
             desktops=desktops,
             notes=notes,
+            aliases=_coerce_string_map(data.get("aliases", {})),
         )
 
 
@@ -425,3 +441,30 @@ def _coerce_desktop_plan_list(value: object) -> list[DesktopPlan]:
     if not isinstance(value, list):
         return []
     return [DesktopPlan.from_dict(coerce_dict(item)) for item in value]
+
+
+def _resolve_placeholder_map(values: dict[str, str]) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+
+    def resolve_key(key: str, stack: tuple[str, ...] = ()) -> str:
+        if key in resolved:
+            return resolved[key]
+        raw_value = values.get(key, "")
+        if key in stack:
+            return raw_value
+
+        def replace(match: re.Match[str]) -> str:
+            placeholder = match.group(1)
+            if placeholder == key:
+                return match.group(0)
+            if placeholder not in values:
+                return match.group(0)
+            return resolve_key(placeholder, (*stack, key))
+
+        value = PLACEHOLDER_PATTERN.sub(replace, raw_value)
+        resolved[key] = value
+        return value
+
+    for item in values:
+        resolve_key(item)
+    return resolved

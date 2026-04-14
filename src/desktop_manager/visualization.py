@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlparse
 
 from desktop_manager.models import (
     WINDOW_MARKER_BLOCKS,
@@ -219,11 +220,16 @@ def window_identity_match_score(
     score = 0
     target_title = (entry.window_title or "").strip().casefold()
     window_title = window_title_value.casefold()
+    chrome_hint_score = 0
     if target_title:
         if window_title == target_title:
             score += 200
         elif target_title in window_title:
             score += 150
+
+    if _is_chrome_entry(entry, substitutions):
+        chrome_hint_score = _chrome_title_hint_score(entry, window_title, substitutions)
+        score += chrome_hint_score
 
     process_target = expected_process_name(entry, substitutions)
     if process_target and window_process_name and process_target == window_process_name.casefold():
@@ -232,6 +238,9 @@ def window_identity_match_score(
     entry_name = entry.name.casefold()
     if entry_name and entry_name in window_title:
         score += 25
+
+    if _chrome_entry_requires_title_hint(entry, substitutions) and chrome_hint_score <= 0 and not target_title:
+        return 0
 
     return score
 
@@ -243,6 +252,62 @@ def expected_process_name(entry: LaunchEntry, substitutions: dict[str, str]) -> 
     if resolved_path:
         return Path(resolved_path).name.casefold()
     return None
+
+
+def _is_chrome_entry(entry: LaunchEntry, substitutions: dict[str, str]) -> bool:
+    process_name = expected_process_name(entry, substitutions)
+    if process_name == "chrome.exe":
+        return True
+    resolved_path = substitute_placeholders(entry.path, substitutions)
+    return bool(resolved_path and resolved_path.casefold().endswith("chrome.exe"))
+
+
+def _chrome_entry_requires_title_hint(entry: LaunchEntry, substitutions: dict[str, str]) -> bool:
+    return bool(_chrome_title_hints(entry, substitutions))
+
+
+def _chrome_title_hint_score(entry: LaunchEntry, window_title: str, substitutions: dict[str, str]) -> int:
+    best_score = 0
+    for hint in _chrome_title_hints(entry, substitutions):
+        normalized = hint.casefold()
+        if not normalized:
+            continue
+        if window_title == normalized:
+            best_score = max(best_score, 220)
+        elif normalized in window_title:
+            best_score = max(best_score, 170)
+    return best_score
+
+
+def _chrome_title_hints(entry: LaunchEntry, substitutions: dict[str, str]) -> list[str]:
+    hints: list[str] = []
+    for raw_arg in entry.args:
+        resolved_arg = substitute_placeholders(raw_arg, substitutions)
+        if not resolved_arg or not resolved_arg.startswith(("http://", "https://")):
+            continue
+        hints.extend(_chrome_hints_for_url(resolved_arg))
+    return list(dict.fromkeys(hints))
+
+
+def _chrome_hints_for_url(url: str) -> list[str]:
+    parsed = urlparse(url)
+    host = parsed.netloc.casefold()
+    path = parsed.path.casefold()
+    if "meet.google.com" in host:
+        return ["google meet", "meet"]
+    if "calendar.google.com" in host:
+        return ["google calendar", "calendar"]
+    if "mail.google.com" in host or host == "gmail.com":
+        return ["gmail", "mail"]
+    if "docs.google.com" in host:
+        return ["google docs", "docs"]
+    if host:
+        labels = [part for part in host.split(".") if part not in {"www", "com"}]
+        hints = [" ".join(labels[:2]).strip(), labels[0]] if labels else []
+        if path and path != "/":
+            hints.append(path.strip("/").split("/")[0])
+        return [hint for hint in hints if hint]
+    return []
 
 
 def _planned_names_by_screen(desktop: DesktopPlan) -> dict[int, list[str]]:

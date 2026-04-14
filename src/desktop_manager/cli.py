@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+import time
 
 import typer
 from rich.console import Console
@@ -108,6 +109,11 @@ def restore(
         "--config",
         help="Path to the workspace JSON plan. Defaults to the platform default.",
     ),
+    desktop: str | None = typer.Option(
+        None,
+        "--desktop",
+        help="Only restore a single desktop by name (e.g. Personal, Work, Admin).",
+    ),
     close: bool = typer.Option(False, "--close", help="Close existing windows before restoring."),
     strict: bool = typer.Option(False, "--strict", help="Fail if the plan does not fully cover targeted screens."),
     relaunch: bool = typer.Option(False, "--relaunch", help="Disable diff-based reuse; relaunch everything."),
@@ -116,8 +122,10 @@ def restore(
     """Restore the workspace from a saved plan."""
     from desktop_manager.windows_workspace import (
         create_restore_run_logger,
+        current_workspace_status,
         load_plan,
         restore_workspace_with_options,
+        render_workspace_diff,
     )
 
     config_path = config or _config_option()
@@ -144,9 +152,16 @@ def restore(
         close_existing=close,
         diff_existing=diff_existing,
         logger=logger,
+        target_desktop=desktop,
     )
     for action in actions:
         console.print(action)
+
+    if not dry_run and desktop is None:
+        time.sleep(3.0)
+        actual_plan = current_workspace_status(desktop_count=len(plan.desktops))
+        console.print("\n[bold]Final Status[/bold]")
+        console.print(render_workspace_diff(plan, actual_plan))
 
     if logger is not None:
         console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
@@ -249,6 +264,60 @@ def wire_machine(
         console.print(f"[dim]Personal workspace:[/dim] {personal_workspace}")
 
 
+@workspace_app.command(name="export-plan")
+def export_plan(
+    workspace: Path = typer.Option(
+        None,
+        "--workspace",
+        help="Workspace root used to convert desktop 1 terminals into launch commands.",
+    ),
+    desktop_count: int | None = typer.Option(
+        None,
+        "--desktop-count",
+        help="Override the detected virtual desktop count when exporting.",
+    ),
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Output path for the saved plan. Defaults to the platform default.",
+    ),
+    bundle: bool = typer.Option(
+        False,
+        "--bundle",
+        help="Export a bundle root plus one file per desktop instead of a single JSON file.",
+    ),
+    desktop_dir: str = typer.Option(
+        "desktops",
+        "--desktop-dir",
+        help="Relative directory used for per-desktop files when --bundle is enabled.",
+    ),
+) -> None:
+    """Capture the current desktop layout and export a draft restore plan."""
+    if sys.platform != "win32":
+        console.print("[red]Plan export is only available on Windows.[/red]")
+        raise typer.Exit(code=1)
+
+    from desktop_manager.windows_workspace import (
+        capture_workspace_plan,
+        save_plan,
+        save_plan_bundle,
+    )
+
+    config_path = config or _config_option()
+    plan = capture_workspace_plan(desktop_count=desktop_count, workspace=workspace)
+    if bundle:
+        save_plan_bundle(plan, config_path, desktop_dir_name=desktop_dir)
+    else:
+        save_plan(plan, config_path)
+
+    console.print(f"[green]Exported workspace plan:[/green] {config_path}")
+    console.print(f"[dim]Mode:[/dim] {'bundle' if bundle else 'single file'}")
+    if workspace:
+        console.print(f"[dim]Workspace:[/dim] {workspace}")
+    if desktop_count is not None:
+        console.print(f"[dim]Desktop count:[/dim] {desktop_count}")
+
+
 @workspace_app.command(name="install-startup")
 def install_startup(
     config: Path = typer.Option(
@@ -293,7 +362,7 @@ def install_startup(
 @workspace_app.command(name="test-item")
 def test_item(
     name: str = typer.Option(..., "--name", help="Name of the launch entry to test."),
-    desktop: str = typer.Option(..., "--desktop", help="Name of the desktop containing the entry."),
+    desktop: str | None = typer.Option(None, "--desktop", help="Name of the desktop containing the entry."),
     config: Path = typer.Option(
         None,
         "--config",
@@ -314,8 +383,161 @@ def test_item(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
+
+    resolved_desktop = desktop
+    if resolved_desktop is None:
+        from desktop_manager.win32 import get_current_desktop_number
+
+        current = get_current_desktop_number()
+        if current is None or current < 1 or current > len(plan.desktops):
+            console.print("[red]Could not determine the current desktop.[/red]")
+            raise typer.Exit(code=1)
+        resolved_desktop = plan.desktops[current - 1].name
+        console.print(f"Using current desktop: [bold]{resolved_desktop}[/bold]")
+
     logger = None if dry_run else create_restore_run_logger(config_path)
-    actions = launch_single_entry(plan, desktop, name, dry_run=dry_run, logger=logger)
+    actions = launch_single_entry(plan, resolved_desktop, name, dry_run=dry_run, logger=logger)
+    for action in actions:
+        console.print(action)
+
+
+@workspace_app.command(name="launch-file")
+def launch_file(
+    entry_file: Path = typer.Option(..., "--entry-file", help="Path to a JSON file containing one launch entry."),
+    config: Path | None = typer.Option(
+        None, "--config", help="Optional workspace plan used to provide aliases and substitutions."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without launching."),
+) -> None:
+    """Launch one entry from a standalone JSON file using the normal launch path."""
+    import json
+
+    from desktop_manager.windows_workspace import (
+        LaunchEntry,
+        WorkspacePlan,
+        describe_launch,
+        launch_entry,
+        load_plan_context,
+    )
+
+    raw = json.loads(entry_file.read_text(encoding="utf-8"))
+    entry = LaunchEntry.from_dict(raw)
+    plan = load_plan_context(config) if config is not None else WorkspacePlan()
+    entry.placement = None
+
+    console.print(f"  - {describe_launch(entry, plan.substitutions())}")
+    if dry_run:
+        return
+    launch_entry(entry, plan.substitutions())
+    console.print(f"[green]Launched:[/green] {entry.name}")
+
+
+@workspace_app.command(name="detect-app")
+def detect_app(
+    name: str | None = typer.Option(None, "--name", help="Name of the launch entry to check."),
+    desktop: str | None = typer.Option(None, "--desktop", help="Only check entries on this desktop."),
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Path to the workspace JSON plan.",
+    ),
+) -> None:
+    """Detect whether applications from the workspace plan are currently running."""
+    from desktop_manager.win32 import collect_windows_matching_process
+    from desktop_manager.windows_workspace import load_plan
+
+    config_path = config or _config_option()
+    if not config_path.exists():
+        console.print(f"[red]Config not found:[/red] {config_path}")
+        raise typer.Exit(code=1)
+
+    plan = load_plan(config_path)
+
+    entries: list[tuple[str, str, str | None]] = []  # (desktop_name, entry_name, process_name)
+    for dp in plan.desktops:
+        if desktop is not None and dp.name != desktop:
+            continue
+        for entry in dp.launch:
+            if name is not None and entry.name != name:
+                continue
+            entries.append((dp.name, entry.name, entry.window_process_name))
+
+    if not entries:
+        console.print("[yellow]No matching entries found in the plan.[/yellow]")
+        raise typer.Exit(code=1)
+
+    found_any = False
+    for desktop_name, entry_name, process_name in entries:
+        if not process_name:
+            console.print(f"  [dim]{desktop_name}[/dim] / {entry_name}  [dim]— no process name configured[/dim]")
+            continue
+        handles = collect_windows_matching_process(process_name.casefold(), current_desktop_only=False)
+        if handles:
+            found_any = True
+            console.print(
+                f"  [green]*[/green] [dim]{desktop_name}[/dim] / {entry_name}"
+                f"  [green]running[/green] ({len(handles)} window{'s' if len(handles) != 1 else ''})"
+            )
+        else:
+            console.print(f"  [red]-[/red] [dim]{desktop_name}[/dim] / {entry_name}  [red]not running[/red]")
+
+    if not found_any:
+        raise typer.Exit(code=1)
+
+
+@workspace_app.command(name="projects")
+def workspace_projects() -> None:
+    """Show configured virtual-monorepo projects and their local status."""
+    from rich.table import Table
+
+    from desktop_manager.projects import managed_project_statuses, managed_projects_config_path
+
+    statuses = managed_project_statuses()
+    console.print(f"[dim]Config:[/dim] {managed_projects_config_path()}")
+    console.print()
+
+    tbl = Table(show_header=True, padding=(0, 2, 0, 2), box=None)
+    tbl.add_column("Project", style="bold green", no_wrap=True)
+    tbl.add_column("Cloned", no_wrap=True)
+    tbl.add_column("Linked", no_wrap=True)
+    tbl.add_column("Repo", style="dim")
+    for status in statuses:
+        tbl.add_row(
+            status.project.name,
+            "yes" if status.is_cloned else "no",
+            "yes" if status.is_linked else "no",
+            status.project.repo,
+        )
+    console.print(tbl)
+
+
+@workspace_app.command(name="sync-projects")
+def workspace_sync_projects(
+    name: list[str] | None = typer.Option(None, "--name", help="Only sync the named managed project(s)."),
+    no_clone: bool = typer.Option(False, "--no-clone", help="Do not clone missing local repos."),
+    no_link: bool = typer.Option(False, "--no-link", help="Do not create missing projects/ links."),
+) -> None:
+    """Sync configured virtual-monorepo projects from the committed registry."""
+    from desktop_manager.projects import managed_projects_config_path, sync_managed_projects
+
+    console.print(f"[dim]Config:[/dim] {managed_projects_config_path()}")
+    actions = sync_managed_projects(names=name, clone_missing=not no_clone, link_missing=not no_link)
+    if not actions:
+        console.print("[green]Managed projects already match the config.[/green]")
+        return
+    for action in actions:
+        console.print(action)
+
+
+@workspace_app.command(name="clone-project")
+def workspace_clone_project(
+    name: str = typer.Option(..., "--name", help="Name of the managed project to clone from config."),
+    no_link: bool = typer.Option(False, "--no-link", help="Clone without creating the projects/ link."),
+) -> None:
+    """Clone one configured managed project from the virtual-monorepo registry."""
+    from desktop_manager.projects import sync_managed_projects
+
+    actions = sync_managed_projects(names=[name], clone_missing=True, link_missing=not no_link)
     for action in actions:
         console.print(action)
 
@@ -435,7 +657,7 @@ def projects_clone(
 
     try:
         repo_path, link_path = clone_project(repo, name=name, branch=branch, link=not no_link)
-    except (FileExistsError, CalledProcessError) as exc:
+    except (FileExistsError, CalledProcessError, ValueError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1) from None
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from fractions import Fraction
+from pathlib import Path
 
 from desktop_manager.models import (
     PlacementLayout,
@@ -34,6 +35,7 @@ def validate_plan(plan: WorkspacePlan) -> list[str]:
 
     errors: list[str] = []
     monitor_count = 0
+    substitutions = plan.substitutions()
     if not plan.desktops:
         errors.append("Workspace plan must define at least one desktop")
     if os.name == "nt":
@@ -59,13 +61,99 @@ def validate_plan(plan: WorkspacePlan) -> list[str]:
                     errors.append(f"{desktop.name}/{entry.name}: terminal missing command")
                 if not entry.cwd:
                     errors.append(f"{desktop.name}/{entry.name}: terminal missing cwd")
+                else:
+                    errors.extend(_validate_existing_paths([entry.cwd], substitutions, desktop.name, entry.name, "cwd"))
             elif entry.type == "app" and not entry.path:
                 errors.append(f"{desktop.name}/{entry.name}: app missing path")
+            elif entry.type == "app":
+                errors.extend(_validate_app_paths(entry.path, entry.args, substitutions, desktop.name, entry.name))
             elif entry.type == "command" and not entry.command:
                 errors.append(f"{desktop.name}/{entry.name}: command entry missing command")
+            elif entry.type == "command" and entry.cwd:
+                errors.extend(_validate_existing_paths([entry.cwd], substitutions, desktop.name, entry.name, "cwd"))
             if entry.placement is not None:
                 errors.extend(validate_placement_spec(entry.placement, desktop.name, entry.name, monitor_count))
     return errors
+
+
+def _validate_app_paths(
+    raw_path: str | None,
+    raw_args: list[str],
+    substitutions: dict[str, str],
+    desktop_name: str,
+    entry_name: str,
+) -> list[str]:
+    from desktop_manager.restore import resolve_versioned_path
+    from desktop_manager.plan import substitute_placeholders
+
+    if not raw_path:
+        return []
+    errors: list[str] = []
+    try:
+        resolved_path = substitute_placeholders(raw_path, substitutions)
+    except ValueError as err:
+        return [f"{desktop_name}/{entry_name}: {err}"]
+    if resolved_path is None:
+        return []
+    candidate_path = resolve_versioned_path(resolved_path)
+    if not Path(os.path.expandvars(candidate_path)).expanduser().exists():
+        errors.append(f"{desktop_name}/{entry_name}: app path does not exist: {candidate_path}")
+    local_args: list[str] = []
+    for raw_arg in raw_args:
+        try:
+            substituted_arg = substitute_placeholders(raw_arg, substitutions)
+        except ValueError as err:
+            errors.append(f"{desktop_name}/{entry_name}: {err}")
+            continue
+        if substituted_arg is None:
+            continue
+        if _extract_local_path_arg(substituted_arg):
+            local_args.append(substituted_arg)
+    for arg in local_args:
+        candidate = Path(os.path.expandvars(arg)).expanduser()
+        if not candidate.exists() and not _looks_like_obsidian_vault_arg(raw_path=resolved_path, arg=arg):
+            errors.append(f"{desktop_name}/{entry_name}: arg does not exist: {arg}")
+    return errors
+
+
+def _validate_existing_paths(
+    raw_values: list[str],
+    substitutions: dict[str, str],
+    desktop_name: str,
+    entry_name: str,
+    field_name: str,
+) -> list[str]:
+    from desktop_manager.plan import substitute_placeholders
+
+    errors: list[str] = []
+    for raw_value in raw_values:
+        try:
+            resolved = substitute_placeholders(raw_value, substitutions)
+        except ValueError as err:
+            errors.append(f"{desktop_name}/{entry_name}: {err}")
+            continue
+        if resolved is None:
+            continue
+        candidate = Path(os.path.expandvars(resolved)).expanduser()
+        if not candidate.exists():
+            errors.append(f"{desktop_name}/{entry_name}: {field_name} does not exist: {resolved}")
+    return errors
+
+
+def _extract_local_path_arg(arg: str) -> str | None:
+    cleaned = arg.strip().strip('"')
+    if not cleaned:
+        return None
+    lowered = cleaned.lower()
+    if lowered.startswith(("http://", "https://", "--", "-")):
+        return None
+    if len(cleaned) >= 3 and cleaned[1] == ":" and cleaned[2] in {"\\", "/"}:
+        return cleaned
+    return None
+
+
+def _looks_like_obsidian_vault_arg(*, raw_path: str, arg: str) -> bool:
+    return raw_path.lower().endswith("obsidian.exe") and arg.lower().endswith("vault")
 
 
 def validate_plan_structure(

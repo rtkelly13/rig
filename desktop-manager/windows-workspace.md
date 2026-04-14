@@ -91,6 +91,35 @@ The bespoke machine plan can also launch Chrome with explicit profile flags such
 }
 ```
 
+## Bundled plans
+
+You can split a workspace into a bundle file plus one JSON file per desktop.
+
+Example bundle root:
+
+```json
+{
+  "version": 1,
+  "aliases": {
+    "chrome-path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "believe-profile": "Default"
+  },
+  "bundle": {
+    "desktops": [
+      { "path": "bundles/work.json" },
+      { "path": "bundles/admin.json" },
+      { "path": "bundles/personal.json" }
+    ]
+  }
+}
+```
+
+- Desktop paths are resolved relative to the bundle file.
+- `aliases` become placeholder substitutions just like `{workspace}` and `{personal-workspace}`.
+- Aliases can reference other aliases, so you can define a shared root like `{code-root}` and derive project paths from it.
+- Each referenced desktop file should contain a single desktop object with `name` and `launch`.
+- See `desktop-manager/workspace-plan.bundle.json` and `desktop-manager/bundles/work.json` for the recommended layout.
+
 ## Startup automation
 
 `uv run desktop-manager workspace install-startup` writes a `.cmd` file into the Windows Startup folder so the workspace is restored automatically at sign-in.
@@ -104,6 +133,20 @@ If you prefer Task Scheduler instead, point it at:
 ```bash
 uv run desktop-manager workspace restore --config "%APPDATA%\workspace-manager\windows-workspace.json"
 ```
+
+## Exporting the current layout
+
+Use the existing capture pipeline to export the current desktops and visible apps into a draft plan:
+
+```bash
+uv run desktop-manager workspace export-plan --config "%APPDATA%\workspace-manager\windows-workspace.json"
+uv run desktop-manager workspace export-plan --workspace C:\code\workspace --bundle --config desktop-manager\captured.bundle.json
+```
+
+- This walks the current virtual desktops and reuses the existing capture logic that already powers status and generated launch entries.
+- If you pass `--workspace`, desktop 1 terminal windows are converted into terminal launch entries rooted at that workspace.
+- `--bundle` writes a bundle root plus one desktop JSON file per desktop.
+- The exported plan is a best-effort draft; browser URLs, profiles, and app-specific arguments may still need cleanup.
 
 Validate first if you change the JSON manually:
 

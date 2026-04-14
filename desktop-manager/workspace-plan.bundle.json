@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "switch_delay_ms": 650,
+  "notes": [
+    "Bundle-style workspace plan that loads one file per desktop.",
+    "Bundle aliases are available anywhere placeholders are supported.",
+    "Desktop paths are resolved relative to this file."
+  ],
+  "aliases": {
+    "code-root": "C:\\code",
+    "workspace-root": "{code-root}\\workspace",
+    "personal-root": "{code-root}\\personal",
+    "shared-utilities-root": "{personal-root}\\shared-utilities",
+    "chrome-user-data": "C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
+    "chrome-profile-believe": "Profile 3",
+    "chrome-profile-personal": "Profile 1",
+    "claude-desktop-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\AnthropicClaude\\claude.exe",
+    "chrome-path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "fork-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Fork\\current\\Fork.exe",
+    "onepassword-path": "C:\\Program Files\\WindowsApps\\Agilebits.1Password_8.12.8.26_x64__amwd9z03whsfe\\1Password.exe",
+    "slack-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\slack\\app-4.48.102\\slack.exe",
+    "obsidian-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Obsidian\\Obsidian.exe",
+    "obsidian-vault": "{personal-root}\\obsidian-vault\\Vault",
+    "vscode-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+  },
+  "workspace": "{workspace-root}",
+  "personal-workspace": "{shared-utilities-root}",
+  "bundle": {
+    "desktops": [
+      { "path": "bundles/work.json" },
+      { "path": "bundles/admin.json" },
+      { "path": "bundles/personal.json" }
+    ]
+  }
+}
