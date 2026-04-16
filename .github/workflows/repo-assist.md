@@ -14,9 +14,23 @@ permissions:
 
 strict: true
 
+network:
+  allowed:
+    - defaults
+    - python
+
 tools:
   github: {}
-  search: {}
+  bash: true
+  repo-memory: true
+
+steps:
+  - name: Install uv
+    run: |
+      if ! command -v uv >/dev/null 2>&1; then
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+      fi
+      echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
 safe-outputs:
   add-comment:
@@ -90,5 +104,11 @@ For all open issues that haven't been triaged (no labels):
 
 ## Technical Instructions
 
+- Before claiming `uv` is unavailable, verify it directly with `command -v uv` and a lightweight `uv run help` command.
+- If `uv run help` succeeds, do not report that `uv` is unavailable or that firewall restrictions prevented quality checks.
+- Do not infer that merging a workflow PR will restore `uv`. Base any explanation only on the current run's observed command output.
+- If `uv` exists but fails because the required Python interpreter is missing, report that precise failure and do not describe it as a generic network or firewall problem unless stderr shows that directly.
+- If `uv` is unavailable, explain the exact failing command and stderr briefly rather than guessing at the cause.
+- Prefer the repository-standard commands once `uv` is available. For small validation tasks, use focused checks rather than broad full-repo runs.
 - When running tests or quality checks, use `uv run pytest` and `uv run ruff check .`.
 - Refer to `AGENTS.md` for the full reference and standard procedures.
