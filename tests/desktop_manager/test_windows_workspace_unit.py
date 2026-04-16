@@ -238,6 +238,7 @@ def test_build_launch_entries_for_first_desktop_converts_terminals(tmp_path: Pat
             name="Obsidian",
             type="app",
             path=r"C:\Obsidian.exe",
+            window_process_name="Obsidian.exe",
             notes=("Captured from the current desktop state. Add args if this app needs a project, URL, or profile."),
         ),
     ]
@@ -303,7 +304,7 @@ def test_launch_entry_rejects_missing_local_path_arg(tmp_path: Path, monkeypatch
     exe = tmp_path / "Code.exe"
     exe.write_text("", encoding="utf-8")
 
-    monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: None)
+    monkeypatch.setattr("subprocess.Popen", lambda *_args, **_kwargs: None)
 
     with pytest.raises(ValueError, match="resolved arg does not exist"):
         launch_entry(entry, {})
@@ -445,19 +446,22 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Workspace Terminal 2",
             "Workspace Terminal 3",
             "Workspace Terminal 4",
-            "Workspace Terminal 5",
         ],
         "admin_entries": [
-            "1Password",
-            "Microsoft Teams Standup",
+            "Admin Browser - Believe Profile",
+            "Google Meet + Calendar - Believe Profile",
             "Slack",
-            "Chrome - Work Profile",
-            "Chrome - Work Profile 2",
         ],
-        "personal_entries": ["Obsidian Vault", "Personal Terminal", "Personal Browser", "VS Code Workspace"],
+        "personal_entries": [
+            "Obsidian Vault",
+            "Personal Terminal 1",
+            "Personal Terminal 2",
+            "Personal Browser",
+            "VS Code Workspace",
+            "Fork",
+        ],
         "chrome_entries": [
-            {"name": "Chrome - Default Profile", "profile": "--profile-directory=Profile 3"},
-            {"name": "Chrome - Ryan Profile", "profile": "--profile-directory=Profile 1"},
+            {"name": "Chrome - Believe Profile", "profile": "--profile-directory=Profile 3"},
         ],
     }
 

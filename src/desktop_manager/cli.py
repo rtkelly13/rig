@@ -7,8 +7,8 @@ Provides subcommands for workspace restore, validation, status, and startup inst
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 import time
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -124,8 +124,8 @@ def restore(
         create_restore_run_logger,
         current_workspace_status,
         load_plan,
-        restore_workspace_with_options,
         render_workspace_diff,
+        restore_workspace_with_options,
     )
 
     config_path = config or _config_option()
@@ -189,7 +189,7 @@ def validate_plan_cmd(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
-    errors = validate_plan(plan)
+    errors = validate_plan(plan, require_existing_paths=True)
     structure_issues = validate_plan_structure(plan, strict=strict)
 
     if errors:

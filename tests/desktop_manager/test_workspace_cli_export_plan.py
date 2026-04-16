@@ -13,7 +13,8 @@ def test_export_plan_command_saves_bundle(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr(
-        "desktop_manager.restore.capture_workspace_plan", lambda desktop_count=None, workspace=None: exported_plan
+        "desktop_manager.windows_workspace.capture_workspace_plan",
+        lambda **_kwargs: exported_plan,
     )
 
     result = runner.invoke(
@@ -35,7 +36,8 @@ def test_export_plan_command_can_save_single_file(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr(
-        "desktop_manager.restore.capture_workspace_plan", lambda desktop_count=None, workspace=None: exported_plan
+        "desktop_manager.windows_workspace.capture_workspace_plan",
+        lambda **_kwargs: exported_plan,
     )
 
     result = runner.invoke(

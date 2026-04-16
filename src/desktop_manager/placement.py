@@ -30,7 +30,7 @@ def placement_spec(
     return PlacementSpec(screen=screen, layout=PlacementLayout(mode, slot, orientation), subdivide=subdivide)
 
 
-def validate_plan(plan: WorkspacePlan) -> list[str]:
+def validate_plan(plan: WorkspacePlan, *, require_existing_paths: bool = False) -> list[str]:
     from desktop_manager.win32 import monitor_work_areas
 
     errors: list[str] = []
@@ -61,15 +61,15 @@ def validate_plan(plan: WorkspacePlan) -> list[str]:
                     errors.append(f"{desktop.name}/{entry.name}: terminal missing command")
                 if not entry.cwd:
                     errors.append(f"{desktop.name}/{entry.name}: terminal missing cwd")
-                else:
+                elif require_existing_paths:
                     errors.extend(_validate_existing_paths([entry.cwd], substitutions, desktop.name, entry.name, "cwd"))
             elif entry.type == "app" and not entry.path:
                 errors.append(f"{desktop.name}/{entry.name}: app missing path")
-            elif entry.type == "app":
+            elif entry.type == "app" and require_existing_paths:
                 errors.extend(_validate_app_paths(entry.path, entry.args, substitutions, desktop.name, entry.name))
             elif entry.type == "command" and not entry.command:
                 errors.append(f"{desktop.name}/{entry.name}: command entry missing command")
-            elif entry.type == "command" and entry.cwd:
+            elif entry.type == "command" and entry.cwd and require_existing_paths:
                 errors.extend(_validate_existing_paths([entry.cwd], substitutions, desktop.name, entry.name, "cwd"))
             if entry.placement is not None:
                 errors.extend(validate_placement_spec(entry.placement, desktop.name, entry.name, monitor_count))
@@ -83,8 +83,8 @@ def _validate_app_paths(
     desktop_name: str,
     entry_name: str,
 ) -> list[str]:
-    from desktop_manager.restore import resolve_versioned_path
     from desktop_manager.plan import substitute_placeholders
+    from desktop_manager.restore import resolve_versioned_path
 
     if not raw_path:
         return []

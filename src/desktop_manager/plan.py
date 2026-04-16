@@ -9,9 +9,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-
-PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
-
 from desktop_manager.models import (
     MACHINE_PLAN_TEMPLATE_PATH,
     SAMPLE_PLAN_SCREEN_COUNT,
@@ -28,6 +25,8 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
+
+PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 
 def default_plan_path() -> Path:
@@ -67,7 +66,7 @@ def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list
 
 def load_plan(path: Path) -> WorkspacePlan:
     plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
-    return verify_plan(plan, source=str(path))
+    return verify_plan(plan, source=str(path), require_existing_paths=True)
 
 
 def load_plan_context(path: Path) -> WorkspacePlan:
@@ -202,9 +201,13 @@ def _dedupe_file_name(base_name: str, used_names: set[str]) -> str:
 
 
 def verify_plan(
-    plan: WorkspacePlan, *, source: str = "<memory>", expected_screen_count: int | None = None
+    plan: WorkspacePlan,
+    *,
+    source: str = "<memory>",
+    expected_screen_count: int | None = None,
+    require_existing_paths: bool = False,
 ) -> WorkspacePlan:
-    errors = validate_plan(plan)
+    errors = validate_plan(plan, require_existing_paths=require_existing_paths)
     if errors:
         joined = "; ".join(errors)
         raise ValueError(f"Invalid workspace plan {source}: {joined}")

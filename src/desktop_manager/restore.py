@@ -151,11 +151,11 @@ def restore_workspace_with_options(
     target_desktop: str | None = None,
 ) -> list[str]:
     from desktop_manager.win32 import (
-        get_current_desktop_number,
-        ensure_current_desktop_number,
         current_window_handles_to_preserve,
+        ensure_current_desktop_number,
         ensure_desktop_count,
         ensure_windows,
+        get_current_desktop_number,
         inventory_reusable_windows,
         move_right,
         switch_leftmost,
@@ -230,9 +230,8 @@ def restore_workspace_with_options(
         if not dry_run:
             confirmed = ensure_current_desktop_number(desktop_index, settle_seconds=plan.switch_delay_ms / 1000)
             if logger is not None:
-                logger.log(
-                    f"Desktop {desktop_index} activation {'confirmed' if confirmed else 'best-effort only'} before restore"
-                )
+                activation_status = "confirmed" if confirmed else "best-effort only"
+                logger.log(f"Desktop {desktop_index} activation {activation_status} before restore")
 
         current_desktop = None
         if not dry_run:
@@ -314,8 +313,8 @@ def restore_desktop_with_options(
 ) -> tuple[list[str], list[LiveWindow], list[LaunchEntry]]:
     from desktop_manager.win32 import (
         apply_window_placement,
-        ensure_current_desktop_number,
         close_current_desktop_windows,
+        ensure_current_desktop_number,
     )
 
     del current_desktop
@@ -337,9 +336,8 @@ def restore_desktop_with_options(
     for entry in desktop.launch:
         if logger is not None and not dry_run:
             confirmed = ensure_current_desktop_number(desktop_index, settle_seconds=0.1)
-            logger.log(
-                f"Desktop {desktop_index} pre-entry check for {entry.name}: {'confirmed' if confirmed else 'best-effort only'}"
-            )
+            entry_status = "confirmed" if confirmed else "best-effort only"
+            logger.log(f"Desktop {desktop_index} pre-entry check for {entry.name}: {entry_status}")
         action = describe_launch(entry, substitutions)
         reusable_window = None
         if diff_existing and not close_existing:
@@ -970,5 +968,7 @@ def _extract_local_path_arg(arg: str) -> str | None:
     if lowered.startswith(("http://", "https://", "--", "-")):
         return None
     if len(cleaned) >= 3 and cleaned[1] == ":" and cleaned[2] in {"\\", "/"}:
+        return cleaned
+    if cleaned.startswith(("./", "../", "/", "~/")):
         return cleaned
     return None
