@@ -79,6 +79,7 @@ docs/                    # General development documentation
 - **Browser Guidance**: `docs/agent-browser.md`
 - **Context Management**: `docs/context-management.md`
 - **Observability**: `docs/observability.md`
+- **The Vault System Context**: `docs/the-vault-system.md`
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction
   - [visual-explainer](skills/visual-explainer/SKILL.md) — Interactive HTML visualizations
