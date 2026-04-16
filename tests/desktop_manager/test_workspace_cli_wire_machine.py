@@ -18,7 +18,8 @@ def test_wire_machine_command_saves_generated_plan(monkeypatch, tmp_path: Path):
         ),
     )
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.save_plan", lambda plan, path: path.write_text("{}", encoding="utf-8")
+        "desktop_manager.windows_workspace.save_plan",
+        lambda _plan, path: path.write_text("{}", encoding="utf-8"),
     )
 
     result = runner.invoke(

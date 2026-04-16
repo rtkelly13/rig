@@ -9,7 +9,11 @@ def test_launch_file_command_uses_launch_path(monkeypatch, tmp_path: Path):
     runner = CliRunner()
     entry_file = tmp_path / "chrome.json"
     entry_file.write_text(
-        '{"name":"Chrome Test","type":"app","path":"C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe","args":["--profile-directory=Default"]}',
+        (
+            '{"name":"Chrome Test","type":"app","path":'
+            '"C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe",'
+            '"args":["--profile-directory=Default"]}'
+        ),
         encoding="utf-8",
     )
 
@@ -33,12 +37,19 @@ def test_launch_file_command_uses_config_aliases(monkeypatch, tmp_path: Path):
     runner = CliRunner()
     entry_file = tmp_path / "chrome.json"
     entry_file.write_text(
-        '{"name":"Chrome Test","type":"app","path":"{chrome-path}","args":["--profile-directory={chrome-profile-believe}"]}',
+        (
+            '{"name":"Chrome Test","type":"app","path":"{chrome-path}",'
+            '"args":["--profile-directory={chrome-profile-believe}"]}'
+        ),
         encoding="utf-8",
     )
     config_file = tmp_path / "plan.json"
     config_file.write_text(
-        '{"aliases":{"chrome-path":"C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe","chrome-profile-believe":"Default"}}',
+        (
+            '{"aliases":{"chrome-path":'
+            '"C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe",'
+            '"chrome-profile-believe":"Default"}}'
+        ),
         encoding="utf-8",
     )
 
@@ -67,7 +78,8 @@ def test_launch_file_dry_run_does_not_launch(monkeypatch, tmp_path: Path):
 
     calls: list[str] = []
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.launch_entry", lambda entry, substitutions: calls.append(entry.name)
+        "desktop_manager.windows_workspace.launch_entry",
+        lambda entry, _substitutions: calls.append(entry.name),
     )
 
     result = runner.invoke(app, ["workspace", "launch-file", "--entry-file", str(entry_file), "--dry-run"])
@@ -82,7 +94,10 @@ def test_launch_file_drops_placement_to_stay_on_current_screen(monkeypatch, tmp_
     runner = CliRunner()
     entry_file = tmp_path / "chrome.json"
     entry_file.write_text(
-        '{"name":"Chrome Test","type":"app","path":"C:\\\\Chrome.exe","placement":{"screen":3,"layout":{"mode":"full","slot":1}}}',
+        (
+            '{"name":"Chrome Test","type":"app","path":"C:\\\\Chrome.exe",'
+            '"placement":{"screen":3,"layout":{"mode":"full","slot":1}}}'
+        ),
         encoding="utf-8",
     )
 

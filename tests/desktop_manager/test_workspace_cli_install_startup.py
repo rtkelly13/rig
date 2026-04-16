@@ -12,7 +12,8 @@ def test_install_startup_writes_script(monkeypatch, tmp_path: Path):
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: startup_dir)
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.render_startup_script", lambda *args, **kwargs: "@echo off\n"
+        "desktop_manager.windows_workspace.render_startup_script",
+        lambda *_args, **_kwargs: "@echo off\n",
     )
 
     result = runner.invoke(app, ["workspace", "install-startup", "--config", str(tmp_path / "workspace.json")])

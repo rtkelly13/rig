@@ -39,15 +39,16 @@ def test_status_command_prints_current_windows(monkeypatch):
 def test_test_item_command_uses_launch_single_entry(monkeypatch, tmp_path: Path):
     from desktop_manager.cli import app
 
+    def fake_launch_single_entry(plan, desktop, name, dry_run=False, logger=None):
+        _ = (plan, dry_run, logger)
+        return [f"Desktop 1: {desktop}", f"  - {name}"]
+
     runner = CliRunner()
     config = tmp_path / "workspace.json"
     config.write_text('{"desktops":[{"name":"Work","launch":[]}]}', encoding="utf-8")
 
-    monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda path: WorkspacePlan(desktops=[]))
-    monkeypatch.setattr(
-        "desktop_manager.windows_workspace.launch_single_entry",
-        lambda plan, desktop, name, dry_run=False, logger=None: [f"Desktop 1: {desktop}", f"  - {name}"],
-    )
+    monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: WorkspacePlan(desktops=[]))
+    monkeypatch.setattr("desktop_manager.windows_workspace.launch_single_entry", fake_launch_single_entry)
 
     result = runner.invoke(
         app,
