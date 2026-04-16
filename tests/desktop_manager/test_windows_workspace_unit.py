@@ -758,6 +758,28 @@ def test_validate_plan_reports_invalid_entries():
     ]
 
 
+def test_validate_plan_reports_missing_command_cwd_when_path_checks_enabled(tmp_path: Path):
+    plan = WorkspacePlan(
+        desktops=[
+            DesktopPlan(
+                name="Work",
+                launch=[
+                    LaunchEntry(
+                        name="Sync Config",
+                        type="command",
+                        command="git status",
+                        cwd=str(tmp_path / "missing"),
+                    )
+                ],
+            )
+        ]
+    )
+
+    assert validate_plan(plan, require_existing_paths=True) == [
+        f"Work/Sync Config: cwd does not exist: {tmp_path / 'missing'}"
+    ]
+
+
 def test_validate_plan_structure_accepts_full_coverage(tmp_path: Path):
     plan = build_bespoke_machine_plan(tmp_path)
 
