@@ -102,3 +102,103 @@ def test_validate_plan_command_reports_missing_installed_app(tmp_path: Path):
 
     assert result.exit_code == 1
     assert "app path does not exist" in str(result.exception)
+
+
+def test_validate_plan_command_accepts_bare_executable_on_path(monkeypatch, tmp_path: Path):
+    from desktop_manager.cli import app
+
+    runner = CliRunner()
+    config = tmp_path / "workspace.json"
+    discovered = tmp_path / "claude.exe"
+    discovered.write_text("", encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            {
+                "desktops": [
+                    {
+                        "name": "Work",
+                        "launch": [
+                            {
+                                "name": "Claude Desktop",
+                                "type": "app",
+                                "path": "claude.exe",
+                                "placement": {"screen": 1, "layout": {"mode": "full", "slot": 1}},
+                                "window_process_name": "claude.exe",
+                            },
+                            {
+                                "name": "Screen 2 App",
+                                "type": "app",
+                                "path": "claude.exe",
+                                "placement": {"screen": 2, "layout": {"mode": "full", "slot": 1}},
+                                "window_process_name": "claude.exe",
+                            },
+                            {
+                                "name": "Screen 3 App",
+                                "type": "app",
+                                "path": "claude.exe",
+                                "placement": {"screen": 3, "layout": {"mode": "full", "slot": 1}},
+                                "window_process_name": "claude.exe",
+                            },
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("desktop_manager.restore._resolve_executable_on_path", lambda _path: str(discovered))
+
+    result = runner.invoke(app, ["workspace", "validate-plan", "--config", str(config)])
+
+    assert result.exit_code == 0
+    assert "Plan is valid" in result.stdout
+
+
+def test_validate_plan_command_reports_missing_bare_executable(monkeypatch, tmp_path: Path):
+    from desktop_manager.cli import app
+
+    runner = CliRunner()
+    config = tmp_path / "workspace.json"
+    config.write_text(
+        json.dumps(
+            {
+                "desktops": [
+                    {
+                        "name": "Work",
+                        "launch": [
+                            {
+                                "name": "Claude Desktop",
+                                "type": "app",
+                                "path": "claude.exe",
+                                "placement": {"screen": 1, "layout": {"mode": "full", "slot": 1}},
+                                "window_process_name": "claude.exe",
+                            },
+                            {
+                                "name": "Screen 2 App",
+                                "type": "app",
+                                "path": "claude.exe",
+                                "placement": {"screen": 2, "layout": {"mode": "full", "slot": 1}},
+                                "window_process_name": "claude.exe",
+                            },
+                            {
+                                "name": "Screen 3 App",
+                                "type": "app",
+                                "path": "claude.exe",
+                                "placement": {"screen": 3, "layout": {"mode": "full", "slot": 1}},
+                                "window_process_name": "claude.exe",
+                            },
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("desktop_manager.restore._resolve_executable_on_path", lambda _path: None)
+
+    result = runner.invoke(app, ["workspace", "validate-plan", "--config", str(config)])
+
+    assert result.exit_code == 1
+    assert "Work/Claude Desktop: app path does not exist: claude.exe" in str(result.exception)

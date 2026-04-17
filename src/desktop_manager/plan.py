@@ -131,7 +131,9 @@ def load_plan_template(
     plan.workspace = str(workspace)
     if personal_workspace is not None:
         plan.personal_workspace = str(personal_workspace)
-    verify_plan(plan, source=str(template_path), expected_screen_count=expected_screen_count)
+    verify_plan(
+        plan, source=str(template_path), expected_screen_count=expected_screen_count, require_existing_paths=False
+    )
     return plan
 
 

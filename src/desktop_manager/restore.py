@@ -840,13 +840,18 @@ def find_windows_terminal_executable() -> str:
 def resolve_versioned_path(path: str) -> str:
     """Resolve an executable path that may contain a version-stamped directory.
 
+    Also supports bare executable names like ``claude.exe`` by querying
+    ``where.exe`` on Windows so plan entries can rely on PATH/App Execution
+    Aliases instead of a constantly changing install directory.
+
     Detects patterns like ``WindowsApps/MSTeams_<version>_x64__<hash>/ms-teams.exe``
     or ``slack/app-<version>/slack.exe`` where the version segment changes on updates.
-    When the exact path does not exist, two strategies are tried:
+    When the exact path does not exist, these strategies are tried:
 
-    1. For paths under ``C:\\Program Files\\WindowsApps`` (permission-protected),
+    1. For bare executable names, query ``where.exe``.
+    2. For paths under ``C:\\Program Files\\WindowsApps`` (permission-protected),
        uses ``Get-AppxPackage`` to resolve the current install location.
-    2. For all other paths, the parent directory is globbed for siblings that match
+    3. For all other paths, the parent directory is globbed for siblings that match
        the executable name, and the most recently modified candidate is returned.
 
     Returns the original path unchanged if it already exists or no candidate is found.
@@ -854,6 +859,11 @@ def resolve_versioned_path(path: str) -> str:
     expanded = Path(os.path.expandvars(path))
     if expanded.exists():
         return str(expanded)
+
+    if _is_bare_executable_name(path):
+        resolved_on_path = _resolve_executable_on_path(path)
+        if resolved_on_path is not None:
+            return resolved_on_path
 
     # Strategy 1: WindowsApps MSIX packages -- use Get-AppxPackage
     windows_apps_prefix = Path(r"C:\Program Files\WindowsApps")
@@ -886,6 +896,37 @@ def resolve_versioned_path(path: str) -> str:
         return str(candidates[0])
 
     return path  # No match -- return original so the caller gets a clear FileNotFoundError
+
+
+def _is_bare_executable_name(path: str) -> bool:
+    candidate = Path(os.path.expandvars(path)).expanduser()
+    return len(candidate.parts) == 1 and candidate.drive == ""
+
+
+def _resolve_executable_on_path(path: str) -> str | None:
+    if os.name != "nt":
+        return None
+
+    try:
+        result = subprocess.run(
+            ["where.exe", path],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return None
+
+    if result.returncode != 0:
+        return None
+
+    for line in result.stdout.splitlines():
+        candidate = line.strip()
+        if candidate and Path(candidate).exists():
+            return candidate
+
+    return None
 
 
 def _resolve_appx_path(expanded: Path) -> str | None:

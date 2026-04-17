@@ -747,7 +747,7 @@ def test_validate_plan_reports_invalid_entries():
         ]
     )
 
-    assert validate_plan(plan) == [
+    assert validate_plan(plan, require_existing_paths=False) == [
         "Work/Broken Terminal: terminal missing command",
         "Work/Broken App: app missing path",
         "Work/Bad Placement: placement screen must be >= 1",
@@ -828,7 +828,7 @@ def test_parse_plan_json_verifies_sample_plan(tmp_path: Path):
     plan = parse_plan_json(sample_text, source="sample")
     plan.workspace = str(tmp_path)
 
-    assert verify_plan(plan, source="sample", expected_screen_count=2) is plan
+    assert verify_plan(plan, source="sample", expected_screen_count=2, require_existing_paths=False) is plan
 
 
 def test_parse_plan_json_rejects_invalid_plan():

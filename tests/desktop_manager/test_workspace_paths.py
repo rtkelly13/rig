@@ -35,3 +35,41 @@ def test_resolve_versioned_path_picks_newest_matching_invariant_exe(tmp_path: Pa
     requested = tmp_path / "app-9" / "slack.exe"
 
     assert resolve_versioned_path(str(requested)) == str(newer)
+
+
+def test_resolve_versioned_path_uses_where_for_bare_executable_name(monkeypatch):
+    expected = (
+        "C:\\Users\\ryan.kelly\\AppData\\Local\\Microsoft\\WinGet\\Packages\\"
+        "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe"
+    )
+
+    class CompletedProcess:
+        returncode = 0
+        stdout = expected + "\n"
+
+    def fake_run(command: list[str], **kwargs: object) -> CompletedProcess:
+        assert command == ["where.exe", "claude.exe"]
+        return CompletedProcess()
+
+    monkeypatch.setattr("desktop_manager.restore.os.name", "nt")
+    monkeypatch.setattr("desktop_manager.restore.subprocess.run", fake_run)
+    monkeypatch.setattr(Path, "exists", lambda self: str(self) == expected)
+
+    assert resolve_versioned_path("claude.exe") == expected
+
+
+def test_resolve_versioned_path_keeps_bare_executable_name_when_where_fails(monkeypatch):
+    class CompletedProcess:
+        returncode = 1
+        stdout = ""
+
+    monkeypatch.setattr("desktop_manager.restore.os.name", "nt")
+    monkeypatch.setattr("desktop_manager.restore.subprocess.run", lambda *_args, **_kwargs: CompletedProcess())
+
+    assert resolve_versioned_path("claude.exe") == "claude.exe"
+
+
+def test_resolve_versioned_path_keeps_bare_executable_name_when_where_unavailable(monkeypatch):
+    monkeypatch.setattr("desktop_manager.restore._resolve_executable_on_path", lambda _path: None)
+
+    assert resolve_versioned_path("claude.exe") == "claude.exe"
