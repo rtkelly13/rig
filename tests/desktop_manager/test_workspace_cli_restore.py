@@ -97,3 +97,24 @@ def test_restore_command_prints_return_to_starting_desktop(monkeypatch, tmp_path
 
     assert result.exit_code == 0
     assert "Return to starting desktop 2" in result.stdout
+
+
+def test_restore_command_fails_when_wait_for_success_detects_regression(monkeypatch, tmp_path: Path):
+    from desktop_manager.cli import app
+
+    runner = CliRunner()
+    config = tmp_path / "workspace.json"
+    config.write_text('{"desktops":[{"name":"Work","launch":[]}]}', encoding="utf-8")
+    plan = WorkspacePlan(desktops=[])
+
+    monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: plan)
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.restore_workspace_with_options",
+        lambda *_args, **_kwargs: ["ok"],
+    )
+    monkeypatch.setattr("desktop_manager.windows_workspace.create_restore_run_logger", lambda _path: None)
+    monkeypatch.setattr("desktop_manager.cli._wait_for_restore_success", lambda *_args, **_kwargs: False)
+
+    result = runner.invoke(app, ["workspace", "restore", "--config", str(config), "--wait-for-success"])
+
+    assert result.exit_code == 1

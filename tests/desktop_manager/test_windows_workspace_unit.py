@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 from pathlib import Path
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from desktop_manager.plan import save_plan_bundle, substitute_placeholders
+from desktop_manager.restore import _launch_settle_delay_seconds, _should_poll_for_launch_readiness, claim_reusable_window, move_existing_window_to_entry
 from desktop_manager.visualization import window_identity_match_score
 from desktop_manager.windows_workspace import (
     SAMPLE_PLAN_TEMPLATE_PATH,
@@ -27,8 +29,10 @@ from desktop_manager.windows_workspace import (
     captured_window_match_score,
     choose_best_window_handle,
     current_desktop_status,
+    current_window_handles_to_preserve,
     launch_entry,
     load_sample_plan_template,
+    match_reusable_window,
     monitor_work_area_by_number,
     parse_plan_json,
     placement_rect_for,
@@ -165,6 +169,43 @@ def test_window_identity_match_score_prefers_chrome_url_hint_match():
     score = window_identity_match_score(entry, "Inbox (12) - Gmail - Google Chrome", "chrome.exe", {})
 
     assert score >= 270
+
+
+def test_window_identity_match_score_prefers_terminal_command_hint():
+    copilot_entry = LaunchEntry(
+        name="Workspace Terminal 4",
+        type="terminal",
+        command="copilot",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+        window_process_name="WindowsTerminal.exe",
+    )
+    opencode_entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+        window_process_name="WindowsTerminal.exe",
+    )
+
+    copilot_score = window_identity_match_score(copilot_entry, "GitHub Copilot", "WindowsTerminal.exe", {})
+    opencode_score = window_identity_match_score(opencode_entry, "GitHub Copilot", "WindowsTerminal.exe", {})
+
+    assert copilot_score > opencode_score
+
+
+def test_window_identity_match_score_does_not_match_slack_app_to_chrome_tab_title():
+    entry = LaunchEntry(
+        name="Slack",
+        type="app",
+        path=r"C:\Users\ryan.kelly\AppData\Local\slack\Slack.exe",
+        window_process_name="slack.exe",
+    )
+
+    score = window_identity_match_score(entry, "Redirecting... | Slack - Google Chrome", "chrome.exe", {})
+
+    assert score == 0
 
 
 def test_parse_plan_json_bundle_requires_base_dir_for_relative_files():
@@ -310,28 +351,6 @@ def test_launch_entry_rejects_missing_local_path_arg(tmp_path: Path, monkeypatch
         launch_entry(entry, {})
 
 
-def test_capture_current_desktop_plan_builds_launchers_from_current_windows(monkeypatch, tmp_path: Path):
-    windows = [WindowSnapshot(title="Open Terminal", process_name="WindowsTerminal.exe", exe_path=r"C:\wt.exe")]
-
-    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", lambda: windows)
-
-    desktop = capture_current_desktop_plan(1, tmp_path, desktop_name="Work")
-
-    assert desktop.name == "Work"
-    assert desktop.captured_windows == windows
-    assert [entry.name for entry in desktop.launch] == ["Workspace Terminal 1"]
-
-
-def test_current_desktop_status_uses_current_windows(monkeypatch):
-    windows = [WindowSnapshot(title="Slack", process_name="slack.exe")]
-
-    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", lambda: windows)
-
-    desktop = current_desktop_status(desktop_name="Admin")
-
-    assert desktop == DesktopPlan(name="Admin", captured_windows=windows)
-
-
 def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
 
@@ -466,257 +485,8 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
     }
 
 
-def test_apply_window_placement_uses_title_lookup(monkeypatch):
-    from desktop_manager.windows_workspace import LaunchEntry
-
-    calls: list[tuple[int, Rect]] = []
-
-    def fake_wait_for_window_by_title(
-        title: str,
-        timeout_seconds: float = 10.0,
-        *,
-        exact: bool = False,
-        current_desktop_only: bool = True,
-    ) -> int:
-        del title, timeout_seconds, exact, current_desktop_only
-        return 42
-
-    def fake_placement_rect_for(placement: PlacementSpec) -> Rect:
-        del placement
-        return Rect(left=0, top=0, width=100, height=200)
-
-    def fake_move_window(hwnd: int, rect: Rect) -> None:
-        calls.append((hwnd, rect))
-
-    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", fake_wait_for_window_by_title)
-    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", fake_placement_rect_for)
-    monkeypatch.setattr("desktop_manager.win32.move_window", fake_move_window)
-
-    entry = LaunchEntry(
-        name="Workspace Terminal 1",
-        type="terminal",
-        shell="pwsh",
-        window_title="Workspace Terminal 1",
-        placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1)),
-    )
-
-    result = apply_window_placement(entry)
-
-    assert result == (True, False)
-    assert calls == [(42, Rect(left=0, top=0, width=100, height=200))]
 
 
-def test_apply_window_placement_moves_window_to_target_desktop(monkeypatch):
-    calls: list[tuple[str, int, int]] = []
-
-    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr(
-        "desktop_manager.win32.wait_for_window_by_process",
-        lambda *_args, **_kwargs: 77,
-    )
-    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 1)
-    monkeypatch.setattr(
-        "desktop_manager.win32.move_window_to_desktop_number",
-        lambda hwnd, desktop: calls.append(("desktop", hwnd, desktop)),
-    )
-    monkeypatch.setattr(
-        "desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=0, top=0, width=50, height=60)
-    )
-    monkeypatch.setattr(
-        "desktop_manager.win32.move_window",
-        lambda hwnd, _rect: calls.append(("rect", hwnd, 0)),
-    )
-    monkeypatch.setattr("time.sleep", lambda _seconds: None)
-
-    entry = LaunchEntry(
-        name="Slack",
-        type="app",
-        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
-        window_process_name="slack.exe",
-    )
-
-    assert apply_window_placement(entry, target_desktop_number=3) == (True, True)
-    assert calls == [("desktop", 77, 3), ("rect", 77, 0)]
-
-
-def test_adjust_rect_for_window_frame_compensates_extended_frame(monkeypatch):
-    monkeypatch.setattr(
-        "desktop_manager.win32.window_bounds",
-        lambda _hwnd: Rect(left=100, top=100, width=800, height=600),
-    )
-    monkeypatch.setattr(
-        "desktop_manager.win32.extended_frame_bounds",
-        lambda _hwnd: Rect(left=108, top=108, width=784, height=584),
-    )
-
-    adjusted = adjust_rect_for_window_frame(10, Rect(left=0, top=0, width=1920, height=1080))
-
-    assert adjusted == Rect(left=-8, top=-8, width=1936, height=1096)
-
-
-def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
-    from desktop_manager.windows_workspace import LaunchEntry
-
-    calls: list[tuple[int, Rect]] = []
-
-    def fake_wait_for_window_by_title(
-        title: str,
-        timeout_seconds: float = 10.0,
-        *,
-        exact: bool = False,
-        current_desktop_only: bool = True,
-    ) -> None:
-        del title, timeout_seconds, exact, current_desktop_only
-
-    def fake_wait_for_window_by_process(
-        process_name: str,
-        timeout_seconds: float = 10.0,
-        *,
-        target_placement: PlacementSpec | None = None,
-        current_desktop_only: bool = True,
-        target_desktop_number: int | None = None,
-    ) -> int:
-        del process_name, timeout_seconds, target_placement, current_desktop_only, target_desktop_number
-        return 99
-
-    def fake_rect_for(placement: PlacementSpec) -> Rect:
-        del placement
-        return Rect(left=1, top=2, width=3, height=4)
-
-    def fake_move(hwnd: int, rect: Rect) -> None:
-        calls.append((hwnd, rect))
-
-    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", fake_wait_for_window_by_title)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_process", fake_wait_for_window_by_process)
-    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", fake_rect_for)
-    monkeypatch.setattr("desktop_manager.win32.move_window", fake_move)
-
-    entry = LaunchEntry(
-        name="Slack",
-        type="app",
-        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
-        window_process_name="slack.exe",
-    )
-
-    assert apply_window_placement(entry) == (True, False)
-    assert calls == [(99, Rect(left=1, top=2, width=3, height=4))]
-
-
-def test_choose_best_window_handle_prefers_target_overlap(monkeypatch):
-    monkeypatch.setattr(
-        "desktop_manager.win32.window_bounds",
-        lambda hwnd: {
-            10: Rect(left=0, top=0, width=300, height=300),
-            20: Rect(left=300, top=0, width=300, height=300),
-        }[hwnd],
-    )
-    monkeypatch.setattr(
-        "desktop_manager.win32.placement_rect_for",
-        lambda _placement: Rect(left=300, top=0, width=300, height=300),
-    )
-
-    chosen = choose_best_window_handle([10, 20], PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)))
-
-    assert chosen == 20
-
-
-def test_placement_rect_for_terminal_layout(monkeypatch):
-    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-
-    def fake_monitor_work_area_by_number(*args):
-        del args
-        return Rect(left=0, top=0, width=1920, height=1080)
-
-    monkeypatch.setattr("desktop_manager.win32.monitor_work_area_by_number", fake_monitor_work_area_by_number)
-
-    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1))) == Rect(
-        left=0,
-        top=0,
-        width=640,
-        height=1080,
-    )
-    assert placement_rect_for(
-        PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="thirds", slot=2),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
-        )
-    ) == Rect(left=640, top=0, width=640, height=540)
-    assert placement_rect_for(
-        PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="thirds", slot=2),
-            subdivide=PlacementLayout(mode="halves", slot=2, orientation="horizontal"),
-        )
-    ) == Rect(left=640, top=540, width=640, height=540)
-    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=3))) == Rect(
-        left=1280,
-        top=0,
-        width=640,
-        height=1080,
-    )
-    assert placement_rect_for(PlacementSpec(screen=3, layout=PlacementLayout(mode="quarters", slot=3))) == Rect(
-        left=960,
-        top=540,
-        width=960,
-        height=540,
-    )
-    assert placement_rect_for(
-        PlacementSpec(screen=2, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"))
-    ) == Rect(left=0, top=0, width=960, height=1080)
-    assert placement_rect_for(
-        PlacementSpec(
-            screen=1,
-            layout=PlacementLayout(mode="thirds", slot=1),
-            subdivide=PlacementLayout(mode="halves", slot=2, orientation="horizontal"),
-        )
-    ) == Rect(left=0, top=540, width=640, height=540)
-
-
-def test_monitor_work_area_by_number_returns_sorted_screen(monkeypatch):
-    monkeypatch.setattr(
-        "desktop_manager.win32.monitor_work_areas",
-        lambda: [
-            Rect(left=-1600, top=0, width=1600, height=900),
-            Rect(left=0, top=0, width=1920, height=1080),
-            Rect(left=1920, top=0, width=1920, height=1080),
-        ],
-    )
-
-    assert monitor_work_area_by_number(1) == Rect(left=-1600, top=0, width=1600, height=900)
-    assert monitor_work_area_by_number(2) == Rect(left=0, top=0, width=1920, height=1080)
-    assert monitor_work_area_by_number(3) == Rect(left=1920, top=0, width=1920, height=1080)
-
-
-def test_primary_monitor_work_area_uses_monitor_work_rect(monkeypatch):
-    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-
-    import sys
-
-    def fake_monitor_from_point(*args):
-        del args
-        return "monitor-1"
-
-    def fake_get_monitor_info(*args):
-        del args
-        return {"Work": (100, 50, 2020, 1130)}
-
-    fake_win32api = type(
-        "FakeWin32Api",
-        (),
-        {
-            "MonitorFromPoint": staticmethod(fake_monitor_from_point),
-            "GetMonitorInfo": staticmethod(fake_get_monitor_info),
-        },
-    )
-    fake_win32con = type("FakeWin32Con", (), {"MONITOR_DEFAULTTOPRIMARY": 1})
-
-    monkeypatch.setitem(sys.modules, "win32api", fake_win32api)
-    monkeypatch.setitem(sys.modules, "win32con", fake_win32con)
-
-    assert primary_monitor_work_area() == Rect(left=100, top=50, width=1920, height=1080)
 
 
 def test_validate_plan_accepts_bespoke_machine_plan(tmp_path: Path):
@@ -854,6 +624,59 @@ def test_parse_plan_json_rejects_invalid_plan():
         raise AssertionError(msg)
 
 
+def test_load_plan_allows_missing_paths_by_default(tmp_path: Path):
+    from desktop_manager.windows_workspace import load_plan, save_plan
+
+    plan_path = tmp_path / "workspace.json"
+    save_plan(
+        WorkspacePlan(
+            desktops=[
+                DesktopPlan(
+                    name="Work",
+                    launch=[
+                        LaunchEntry(
+                            name="Missing App",
+                            type="app",
+                            path=r"C:\missing\app.exe",
+                        )
+                    ],
+                )
+            ]
+        ),
+        plan_path,
+    )
+
+    loaded = load_plan(plan_path)
+
+    assert loaded.desktops[0].launch[0].name == "Missing App"
+
+
+def test_load_plan_can_require_existing_paths(tmp_path: Path):
+    from desktop_manager.windows_workspace import load_plan, save_plan
+
+    plan_path = tmp_path / "workspace.json"
+    save_plan(
+        WorkspacePlan(
+            desktops=[
+                DesktopPlan(
+                    name="Work",
+                    launch=[
+                        LaunchEntry(
+                            name="Missing App",
+                            type="app",
+                            path=r"C:\missing\app.exe",
+                        )
+                    ],
+                )
+            ]
+        ),
+        plan_path,
+    )
+
+    with pytest.raises(ValueError, match="Missing App: app path does not exist"):
+        load_plan(plan_path, require_existing_paths=True)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows path parsing required")
 def test_captured_window_match_score_prefers_screen_and_layout_match(tmp_path: Path):
     entry = LaunchEntry(
@@ -985,239 +808,3 @@ def test_render_planned_workspace_visualizer_shows_terminal_and_chrome_summaries
     assert "opens Chrome profile Default" in output
 
 
-def test_reusable_window_match_score_prefers_already_correct_desktop_and_placement(tmp_path: Path):
-    entry = LaunchEntry(
-        name="Personal Browser",
-        type="app",
-        path=r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        args=["--profile-directory=Profile 1"],
-        placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="halves", slot=2, orientation="vertical")),
-        window_process_name="chrome.exe",
-    )
-    already_correct = LiveWindow(
-        hwnd=10,
-        title="Inbox - Chrome",
-        process_name="chrome.exe",
-        desktop_number=3,
-        screen_number=2,
-        inferred_placement=PlacementSpec(
-            screen=2, layout=PlacementLayout(mode="halves", slot=2, orientation="vertical")
-        ),
-    )
-    same_process_wrong_place = LiveWindow(
-        hwnd=20,
-        title="Inbox - Chrome",
-        process_name="chrome.exe",
-        desktop_number=1,
-        screen_number=1,
-        inferred_placement=PlacementSpec(
-            screen=1, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical")
-        ),
-    )
-
-    assert reusable_window_match_score(
-        entry, already_correct, {"workspace": str(tmp_path)}, target_desktop_number=3
-    ) > reusable_window_match_score(
-        entry, same_process_wrong_place, {"workspace": str(tmp_path)}, target_desktop_number=3
-    )
-
-
-def test_reusable_window_match_score_penalises_cross_desktop_terminal_with_changed_title(tmp_path: Path):
-    """A titled terminal on a different desktop scores as a last resort when the title has changed.
-
-    When OpenCode (or another tool) replaces the configured window title, only
-    the process name remains as an identity signal.  That is too weak to
-    distinguish one WindowsTerminal.exe from another, so when the window sits
-    on a confirmed different desktop the score is reduced to the minimum
-    last-resort value (1) — enough to reuse the session if nothing better
-    exists, but always losing to a same-desktop or location-matched candidate.
-    """
-    work_terminal_entry = LaunchEntry(
-        name="Workspace Terminal 1",
-        type="terminal",
-        command="opencode",
-        cwd="{workspace}",
-        shell="wt-pwsh",
-        window_title="Workspace Terminal 1",
-        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
-        window_process_name="WindowsTerminal.exe",
-    )
-    personal_terminal_on_desktop_3 = LiveWindow(
-        hwnd=30,
-        title="opencode - shared-utilities",
-        process_name="WindowsTerminal.exe",
-        desktop_number=3,
-        screen_number=2,
-        inferred_placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
-        ),
-    )
-
-    score = reusable_window_match_score(
-        work_terminal_entry,
-        personal_terminal_on_desktop_3,
-        {"workspace": str(tmp_path)},
-        target_desktop_number=1,
-    )
-
-    assert score == 1, (
-        "A terminal on a confirmed different desktop should get the minimum last-resort score (1), not a full match"
-    )
-
-
-def test_reusable_window_match_score_allows_same_desktop_terminal_with_changed_title(tmp_path: Path):
-    """A terminal with a changed title should still match when on the correct desktop."""
-    personal_terminal_entry = LaunchEntry(
-        name="Personal Terminal 1",
-        type="terminal",
-        command="opencode",
-        cwd="{personal-workspace}",
-        shell="wt-pwsh",
-        window_title="Personal Terminal 1",
-        placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
-        ),
-        window_process_name="WindowsTerminal.exe",
-    )
-    terminal_on_correct_desktop = LiveWindow(
-        hwnd=40,
-        title="opencode - shared-utilities",
-        process_name="WindowsTerminal.exe",
-        desktop_number=3,
-        screen_number=2,
-        inferred_placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
-        ),
-    )
-
-    score = reusable_window_match_score(
-        personal_terminal_entry,
-        terminal_on_correct_desktop,
-        {"personal-workspace": str(tmp_path)},
-        target_desktop_number=3,
-    )
-
-    assert score > 0, (
-        "A terminal entry should still match a window on the same desktop "
-        "even when the title has been changed by the running application"
-    )
-
-
-def test_reusable_window_match_score_allows_unknown_desktop_terminal_with_changed_title(tmp_path: Path):
-    """A terminal with a changed title should still match when the desktop number is unknown.
-
-    When pyvda cannot determine the desktop number for a window (returns None),
-    we cannot prove the window belongs to a different desktop, so the match
-    should be allowed rather than rejected.  The restore will reposition the
-    window to the correct placement.
-    """
-    personal_terminal_entry = LaunchEntry(
-        name="Personal Terminal 1",
-        type="terminal",
-        command="opencode",
-        cwd="{personal-workspace}",
-        shell="wt-pwsh",
-        window_title="Personal Terminal 1",
-        placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
-        ),
-        window_process_name="WindowsTerminal.exe",
-    )
-    terminal_with_unknown_desktop = LiveWindow(
-        hwnd=50,
-        title="opencode - shared-utilities",
-        process_name="WindowsTerminal.exe",
-        desktop_number=None,
-        screen_number=2,
-        inferred_placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
-        ),
-    )
-
-    score = reusable_window_match_score(
-        personal_terminal_entry,
-        terminal_with_unknown_desktop,
-        {"personal-workspace": str(tmp_path)},
-        target_desktop_number=3,
-    )
-
-    assert score > 0, (
-        "A terminal entry should still match a window with unknown desktop number "
-        "even when the title has been changed by the running application"
-    )
-
-
-def test_reusable_window_match_score_ranks_terminal_candidates_by_location(tmp_path: Path):
-    """Same-desktop terminals rank above unknown-desktop, which ranks above cross-desktop.
-
-    When multiple terminal windows exist with changed titles, the scoring must
-    prefer candidates that are already on the correct desktop and in the right
-    location, falling back to unknown-desktop, then cross-desktop as a last
-    resort.
-    """
-    entry = LaunchEntry(
-        name="Personal Terminal 1",
-        type="terminal",
-        command="opencode",
-        cwd="{personal-workspace}",
-        shell="wt-pwsh",
-        window_title="Personal Terminal 1",
-        placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="full", slot=1),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-        ),
-        window_process_name="WindowsTerminal.exe",
-    )
-    subs = {"personal-workspace": str(tmp_path)}
-
-    same_desktop = LiveWindow(
-        hwnd=60,
-        title="opencode - shared-utilities",
-        process_name="WindowsTerminal.exe",
-        desktop_number=3,
-        screen_number=2,
-        inferred_placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="full", slot=1),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-        ),
-    )
-    unknown_desktop = LiveWindow(
-        hwnd=61,
-        title="opencode - shared-utilities",
-        process_name="WindowsTerminal.exe",
-        desktop_number=None,
-        screen_number=2,
-        inferred_placement=PlacementSpec(
-            screen=2,
-            layout=PlacementLayout(mode="full", slot=1),
-            subdivide=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
-        ),
-    )
-    cross_desktop = LiveWindow(
-        hwnd=62,
-        title="opencode - shared-utilities",
-        process_name="WindowsTerminal.exe",
-        desktop_number=1,
-        screen_number=1,
-    )
-
-    score_same = reusable_window_match_score(entry, same_desktop, subs, target_desktop_number=3)
-    score_unknown = reusable_window_match_score(entry, unknown_desktop, subs, target_desktop_number=3)
-    score_cross = reusable_window_match_score(entry, cross_desktop, subs, target_desktop_number=3)
-
-    assert score_same > score_unknown > score_cross > 0, (
-        f"Expected same-desktop > unknown-desktop > cross-desktop > 0, "
-        f"got {score_same} > {score_unknown} > {score_cross}"
-    )

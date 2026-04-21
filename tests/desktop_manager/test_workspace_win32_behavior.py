@@ -1,0 +1,359 @@
+import base64
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from desktop_manager.restore import _launch_settle_delay_seconds, _should_poll_for_launch_readiness
+from desktop_manager.windows_workspace import (
+    LaunchEntry,
+    PlacementLayout,
+    PlacementSpec,
+    Rect,
+    WindowSnapshot,
+    adjust_rect_for_window_frame,
+    apply_window_placement,
+    build_terminal_command,
+    capture_current_desktop_plan,
+    choose_best_window_handle,
+    current_desktop_status,
+    current_window_handles_to_preserve,
+    monitor_work_area_by_number,
+    placement_rect_for,
+    primary_monitor_work_area,
+)
+
+
+def test_capture_current_desktop_plan_builds_launchers_from_current_windows(monkeypatch, tmp_path: Path):
+    windows = [WindowSnapshot(title="Open Terminal", process_name="WindowsTerminal.exe", exe_path=r"C:\wt.exe")]
+
+    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", lambda: windows)
+
+    desktop = capture_current_desktop_plan(1, tmp_path, desktop_name="Work")
+
+    assert desktop.name == "Work"
+    assert desktop.captured_windows == windows
+    assert [entry.name for entry in desktop.launch] == ["Workspace Terminal 1"]
+
+
+def test_current_desktop_status_uses_current_windows(monkeypatch):
+    windows = [WindowSnapshot(title="Slack", process_name="slack.exe")]
+
+    monkeypatch.setattr("desktop_manager.win32.list_current_desktop_windows", lambda: windows)
+
+    desktop = current_desktop_status(desktop_name="Admin")
+
+    assert desktop.name == "Admin"
+    assert desktop.captured_windows == windows
+
+
+def test_apply_window_placement_uses_title_lookup(monkeypatch):
+    calls: list[tuple[int, Rect]] = []
+
+    def fake_wait_for_window_by_title(
+        title: str,
+        timeout_seconds: float = 10.0,
+        *,
+        exact: bool = False,
+        current_desktop_only: bool = True,
+        diagnostic_callback=None,
+    ) -> int:
+        del title, timeout_seconds, exact, current_desktop_only, diagnostic_callback
+        return 42
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", fake_wait_for_window_by_title)
+    monkeypatch.setattr(
+        "desktop_manager.win32.placement_rect_for",
+        lambda _placement: Rect(left=0, top=0, width=100, height=200),
+    )
+    monkeypatch.setattr("desktop_manager.win32.move_window", lambda hwnd, rect: calls.append((hwnd, rect)))
+
+    entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        shell="pwsh",
+        window_title="Workspace Terminal 1",
+        placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1)),
+    )
+
+    assert apply_window_placement(entry) == (True, False)
+    assert calls == [(42, Rect(left=0, top=0, width=100, height=200))]
+
+
+def test_apply_window_placement_moves_window_to_target_desktop(monkeypatch):
+    calls: list[tuple[str, int, int]] = []
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_process", lambda *_args, **_kwargs: 77)
+    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 1)
+    monkeypatch.setattr(
+        "desktop_manager.win32.move_window_to_desktop_number",
+        lambda hwnd, desktop: calls.append(("desktop", hwnd, desktop)),
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.placement_rect_for",
+        lambda _placement: Rect(left=0, top=0, width=50, height=60),
+    )
+    monkeypatch.setattr("desktop_manager.win32.move_window", lambda hwnd, _rect: calls.append(("rect", hwnd, 0)))
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    entry = LaunchEntry(
+        name="Slack",
+        type="app",
+        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
+        window_process_name="slack.exe",
+    )
+
+    assert apply_window_placement(entry, target_desktop_number=3) == (True, True)
+    assert calls == [("desktop", 77, 3), ("rect", 77, 0)]
+
+
+def test_adjust_rect_for_window_frame_compensates_extended_frame(monkeypatch):
+    monkeypatch.setattr("desktop_manager.win32.window_bounds", lambda _hwnd: Rect(left=100, top=100, width=800, height=600))
+    monkeypatch.setattr(
+        "desktop_manager.win32.extended_frame_bounds",
+        lambda _hwnd: Rect(left=108, top=108, width=784, height=584),
+    )
+
+    adjusted = adjust_rect_for_window_frame(10, Rect(left=0, top=0, width=1920, height=1080))
+
+    assert adjusted == Rect(left=-8, top=-8, width=1936, height=1096)
+
+
+def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
+    calls: list[tuple[int, Rect]] = []
+
+    def fake_wait_for_window_by_process(
+        process_name: str,
+        timeout_seconds: float = 10.0,
+        *,
+        target_placement: PlacementSpec | None = None,
+        current_desktop_only: bool = True,
+        target_desktop_number: int | None = None,
+        excluded_hwnds: set[int] | None = None,
+        diagnostic_callback=None,
+    ) -> int:
+        del process_name, timeout_seconds, target_placement, current_desktop_only, target_desktop_number, excluded_hwnds, diagnostic_callback
+        return 99
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_process", fake_wait_for_window_by_process)
+    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=1, top=2, width=3, height=4))
+    monkeypatch.setattr("desktop_manager.win32.move_window", lambda hwnd, rect: calls.append((hwnd, rect)))
+
+    entry = LaunchEntry(
+        name="Slack",
+        type="app",
+        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
+        window_process_name="slack.exe",
+    )
+
+    assert apply_window_placement(entry) == (True, False)
+    assert calls == [(99, Rect(left=1, top=2, width=3, height=4))]
+
+
+def test_apply_window_placement_prefers_fresh_process_window(monkeypatch):
+    calls: list[tuple[int, Rect]] = []
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [10, 20])
+    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=1, top=2, width=3, height=4))
+    monkeypatch.setattr("desktop_manager.win32.move_window", lambda hwnd, rect: calls.append((hwnd, rect)))
+
+    entry = LaunchEntry(
+        name="Fork",
+        type="app",
+        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
+        window_process_name="Fork.exe",
+    )
+
+    assert apply_window_placement(entry, excluded_hwnds={10}) == (True, False)
+    assert calls == [(20, Rect(left=1, top=2, width=3, height=4))]
+
+
+def test_current_window_handles_to_preserve_uses_top_level_windows(monkeypatch):
+    fake_ctypes = SimpleNamespace(windll=SimpleNamespace(kernel32=SimpleNamespace(GetConsoleWindow=lambda: 300)))
+    fake_win32gui = SimpleNamespace(
+        GetForegroundWindow=lambda: 100,
+        GetAncestor=lambda hwnd, _flag: {100: 200, 300: 400}.get(hwnd, hwnd),
+    )
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.ctypes", fake_ctypes)
+    monkeypatch.setitem(sys.modules, "win32gui", fake_win32gui)
+
+    assert current_window_handles_to_preserve() == {200, 400}
+
+
+def test_launch_settle_delay_seconds_uses_minimum_for_wt_pwsh_terminals():
+    terminal_entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+        delay_ms=500,
+    )
+    app_entry = LaunchEntry(name="Fork", type="app", path=r"C:\Fork.exe", delay_ms=500)
+
+    assert _launch_settle_delay_seconds(terminal_entry) == 0.5
+    assert _launch_settle_delay_seconds(app_entry) == 0.5
+
+
+def test_should_poll_for_launch_readiness_only_for_wt_pwsh_terminals():
+    terminal_entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+    )
+    app_entry = LaunchEntry(name="Fork", type="app", path=r"C:\Fork.exe")
+
+    assert _should_poll_for_launch_readiness(terminal_entry) is True
+    assert _should_poll_for_launch_readiness(app_entry) is False
+
+
+def test_build_terminal_command_includes_restore_metadata(tmp_path: Path):
+    entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+    )
+
+    command = build_terminal_command(entry, {"workspace": str(tmp_path)}, restore_token="token-1234")
+
+    encoded_command = command[-1]
+    decoded_command = base64.b64decode(encoded_command).decode("utf-16le")
+    assert "$env:OPENCODE_RESTORE_TOKEN = 'token-1234'" in decoded_command
+    assert "$env:OPENCODE_RESTORE_ENTRY = 'Workspace Terminal 1'" in decoded_command
+    assert decoded_command.endswith("opencode")
+
+
+def test_wait_for_window_for_entry_allows_terminal_process_fallback(monkeypatch):
+    from desktop_manager.windows_workspace import wait_for_window_for_entry
+
+    entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+        window_title="Workspace Terminal 1",
+        window_process_name="WindowsTerminal.exe",
+    )
+
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_process", lambda *_args, **_kwargs: 77)
+
+    assert wait_for_window_for_entry(entry, allow_process_fallback_for_terminals=True) == (77, False)
+    assert wait_for_window_for_entry(entry, allow_process_fallback_for_terminals=False) == (None, False)
+
+
+def test_wait_for_window_by_process_skips_excluded_matches_until_fresh_handle(monkeypatch):
+    from desktop_manager.windows_workspace import wait_for_window_by_process
+
+    matches = iter([[101], [101], [101, 202]])
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: next(matches))
+    monkeypatch.setattr("desktop_manager.win32.choose_best_window_handle", lambda handles, *_args, **_kwargs: handles[-1])
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    assert wait_for_window_by_process("claude.exe", timeout_seconds=1.0, excluded_hwnds={101}) == 202
+
+
+def test_wait_for_window_title_change_returns_updated_title(monkeypatch):
+    from desktop_manager.windows_workspace import wait_for_window_title_change
+
+    titles = iter(["Workspace Terminal 2", "Workspace Terminal 2", "opencode - workspace"])
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.window_title", lambda _hwnd: next(titles))
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    assert wait_for_window_title_change(123, "Workspace Terminal 2", timeout_seconds=1.0) == "opencode - workspace"
+
+
+def test_choose_best_window_handle_prefers_target_overlap(monkeypatch):
+    monkeypatch.setattr(
+        "desktop_manager.win32.window_bounds",
+        lambda hwnd: {10: Rect(left=0, top=0, width=300, height=300), 20: Rect(left=300, top=0, width=300, height=300)}[hwnd],
+    )
+    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=300, top=0, width=300, height=300))
+
+    chosen = choose_best_window_handle([10, 20], PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)))
+
+    assert chosen == 20
+
+
+def test_placement_rect_for_terminal_layout(monkeypatch):
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr(
+        "desktop_manager.win32.monitor_work_area_by_number",
+        lambda *_args: Rect(left=0, top=0, width=1920, height=1080),
+    )
+
+    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1))) == Rect(left=0, top=0, width=640, height=1080)
+    assert placement_rect_for(
+        PlacementSpec(
+            screen=2,
+            layout=PlacementLayout(mode="thirds", slot=2),
+            subdivide=PlacementLayout(mode="halves", slot=1, orientation="horizontal"),
+        )
+    ) == Rect(left=640, top=0, width=640, height=540)
+    assert placement_rect_for(
+        PlacementSpec(
+            screen=2,
+            layout=PlacementLayout(mode="thirds", slot=2),
+            subdivide=PlacementLayout(mode="halves", slot=2, orientation="horizontal"),
+        )
+    ) == Rect(left=640, top=540, width=640, height=540)
+    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=3))) == Rect(left=1280, top=0, width=640, height=1080)
+    assert placement_rect_for(PlacementSpec(screen=3, layout=PlacementLayout(mode="quarters", slot=3))) == Rect(left=960, top=540, width=960, height=540)
+    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"))) == Rect(left=0, top=0, width=960, height=1080)
+    assert placement_rect_for(
+        PlacementSpec(
+            screen=1,
+            layout=PlacementLayout(mode="thirds", slot=1),
+            subdivide=PlacementLayout(mode="halves", slot=2, orientation="horizontal"),
+        )
+    ) == Rect(left=0, top=540, width=640, height=540)
+
+
+def test_monitor_work_area_by_number_returns_sorted_screen(monkeypatch):
+    monkeypatch.setattr(
+        "desktop_manager.win32.monitor_work_areas",
+        lambda: [
+            Rect(left=-1600, top=0, width=1600, height=900),
+            Rect(left=0, top=0, width=1920, height=1080),
+            Rect(left=1920, top=0, width=1920, height=1080),
+        ],
+    )
+
+    assert monitor_work_area_by_number(1) == Rect(left=-1600, top=0, width=1600, height=900)
+    assert monitor_work_area_by_number(2) == Rect(left=0, top=0, width=1920, height=1080)
+    assert monitor_work_area_by_number(3) == Rect(left=1920, top=0, width=1920, height=1080)
+
+
+def test_primary_monitor_work_area_uses_monitor_work_rect(monkeypatch):
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+
+    fake_win32api = type(
+        "FakeWin32Api",
+        (),
+        {
+            "MonitorFromPoint": staticmethod(lambda *_args: "monitor-1"),
+            "GetMonitorInfo": staticmethod(lambda *_args: {"Work": (100, 50, 2020, 1130)}),
+        },
+    )
+    fake_win32con = type("FakeWin32Con", (), {"MONITOR_DEFAULTTOPRIMARY": 1})
+
+    monkeypatch.setitem(sys.modules, "win32api", fake_win32api)
+    monkeypatch.setitem(sys.modules, "win32con", fake_win32con)
+
+    assert primary_monitor_work_area() == Rect(left=100, top=50, width=1920, height=1080)

@@ -90,6 +90,7 @@ from desktop_manager.restore import (
     collect_desktop_plans,
     current_desktop_status,
     current_workspace_status,
+    current_workspace_status_for_desktop_indexes,
     describe_launch,
     find_launch_entry,
     find_windows_terminal_executable,
@@ -152,7 +153,9 @@ from desktop_manager.win32 import (
     wait_for_window_by_process,
     wait_for_window_by_title,
     wait_for_window_for_entry,
+    wait_for_window_title_change,
     window_bounds,
+    window_title,
 )
 
 __all__ = [
@@ -224,6 +227,7 @@ __all__ = [
     "collect_desktop_plans",
     "current_desktop_status",
     "current_workspace_status",
+    "current_workspace_status_for_desktop_indexes",
     "describe_launch",
     "find_launch_entry",
     "find_windows_terminal_executable",
@@ -284,7 +288,9 @@ __all__ = [
     "wait_for_window_by_process",
     "wait_for_window_by_title",
     "wait_for_window_for_entry",
+    "wait_for_window_title_change",
     "window_bounds",
+    "window_title",
     # time
     "time",
 ]

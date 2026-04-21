@@ -13,6 +13,8 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
+from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
+
 app = typer.Typer(name="desktop-manager", no_args_is_help=True, add_completion=False)
 workspace_app = typer.Typer(name="workspace", no_args_is_help=True, help="Windows workspace management commands.")
 projects_app = typer.Typer(name="projects", no_args_is_help=True, help="Project discovery, linking, and management.")
@@ -20,6 +22,71 @@ app.add_typer(workspace_app)
 app.add_typer(projects_app)
 
 console = Console()
+
+
+def _console_safe_text(value: str) -> str:
+    return value.encode("cp1252", errors="replace").decode("cp1252")
+
+
+def _wait_diff_sections(diff: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    sections: list[tuple[str, str, tuple[str, ...]]] = []
+    current_desktop: str | None = None
+    current_screen: str | None = None
+    current_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal current_screen, current_lines
+        if current_desktop is None or current_screen is None:
+            current_lines = []
+            return
+        sections.append((current_desktop, current_screen, tuple(current_lines)))
+        current_lines = []
+
+    for raw_line in diff.splitlines():
+        line = raw_line.rstrip()
+        if not line or line == "Workspace Diff":
+            continue
+        if line.startswith("Screen "):
+            flush()
+            current_screen = line
+            continue
+        if not line.startswith(" "):
+            flush()
+            current_desktop = line
+            current_screen = None
+            continue
+        if current_screen is not None:
+            current_lines.append(line)
+
+    flush()
+    return sections
+
+
+def _wait_diff_for_console(diff: str, previous_diff: str | None) -> str:
+    if previous_diff is None:
+        return diff
+
+    previous_sections = {
+        (desktop, screen): lines for desktop, screen, lines in _wait_diff_sections(previous_diff)
+    }
+    changed_sections = [
+        (desktop, screen, lines)
+        for desktop, screen, lines in _wait_diff_sections(diff)
+        if previous_sections.get((desktop, screen)) != lines
+    ]
+    if not changed_sections:
+        return diff
+
+    lines = ["Workspace Diff"]
+    last_desktop: str | None = None
+    for desktop, screen, section_lines in changed_sections:
+        if desktop != last_desktop:
+            lines.append("")
+            lines.append(desktop)
+            last_desktop = desktop
+        lines.append(screen)
+        lines.extend(section_lines)
+    return "\n".join(lines)
 
 
 @app.command(name="help")
@@ -114,10 +181,21 @@ def restore(
         "--desktop",
         help="Only restore a single desktop by name (e.g. Personal, Work, Admin).",
     ),
+    screen: int | None = typer.Option(
+        None,
+        "--screen",
+        min=1,
+        help="Only restore entries placed on the specified screen within the targeted desktop(s).",
+    ),
     close: bool = typer.Option(False, "--close", help="Close existing windows before restoring."),
     strict: bool = typer.Option(False, "--strict", help="Fail if the plan does not fully cover targeted screens."),
     relaunch: bool = typer.Option(False, "--relaunch", help="Disable diff-based reuse; relaunch everything."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without launching anything."),
+    wait_for_success: bool = typer.Option(
+        False,
+        "--wait-for-success",
+        help="After restore, check every 10 seconds whether the UI state still matches the plan.",
+    ),
 ) -> None:
     """Restore the workspace from a saved plan."""
     from desktop_manager.windows_workspace import (
@@ -134,12 +212,15 @@ def restore(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
+    if screen is not None:
+        plan = _filter_plan_to_screen(plan, desktop=desktop, screen=screen)
     logger = None if dry_run else create_restore_run_logger(config_path)
 
     if strict:
         from desktop_manager.windows_workspace import validate_plan_structure
 
-        structure_issues = validate_plan_structure(plan, strict=True)
+        expected_screen_count = 0 if screen is not None else None
+        structure_issues = validate_plan_structure(plan, expected_screen_count=expected_screen_count, strict=True)
         if structure_issues:
             for issue in structure_issues:
                 console.print(f"[red]Structure issue:[/red] {issue}")
@@ -159,12 +240,116 @@ def restore(
 
     if not dry_run and desktop is None:
         time.sleep(3.0)
-        actual_plan = current_workspace_status(desktop_count=len(plan.desktops))
+        actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
         console.print("\n[bold]Final Status[/bold]")
-        console.print(render_workspace_diff(plan, actual_plan))
+        console.print(_console_safe_text(render_workspace_diff(plan, actual_plan)))
+
+    if not dry_run and wait_for_success:
+        is_stable = _wait_for_restore_success(plan, desktop=desktop, screen=screen, logger=logger)
+        if not is_stable:
+            raise typer.Exit(code=1)
 
     if logger is not None:
         console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
+
+
+def _wait_for_restore_success(
+    plan: WorkspacePlan,
+    *,
+    desktop: str | None,
+    screen: int | None,
+    logger: RestoreRunLogger | None,
+    poll_seconds: float = 10.0,
+    max_checks: int = 18,
+) -> bool:
+    from desktop_manager.windows_workspace import current_workspace_status, render_workspace_diff
+
+    if desktop is not None:
+        target_desktops = [item for item in plan.desktops if item.name == desktop]
+        target_plan = WorkspacePlan(
+            version=plan.version,
+            workspace=plan.workspace,
+            personal_workspace=plan.personal_workspace,
+            switch_delay_ms=plan.switch_delay_ms,
+            desktops=target_desktops,
+            notes=plan.notes,
+            aliases=plan.aliases,
+        )
+    else:
+        target_plan = plan
+
+    console.print("\n[bold]Wait For Success[/bold]")
+    saw_success = False
+    previous_diff: str | None = None
+    for check_index in range(1, max_checks + 1):
+        actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
+        diff = render_workspace_diff(target_plan, actual_plan)
+        is_success = all(token not in diff for token in ("missing:", "extra:", "misplaced:", "borrowed:"))
+        status_label = "success" if is_success else "not yet stable"
+        diff_changed = diff != previous_diff
+        console.print(f"Check {check_index}: {status_label}")
+        if diff_changed:
+            console_diff = _wait_diff_for_console(diff, previous_diff)
+            console.print(_console_safe_text(console_diff))
+        else:
+            console.print("No Change")
+        if logger is not None:
+            logger.log(
+                f"Wait-for-success check {check_index}: {status_label} changed={'yes' if diff_changed else 'no'}"
+            )
+            if diff_changed:
+                for line in diff.splitlines():
+                    logger.log(f"WAIT {line}")
+        if is_success:
+            saw_success = True
+        elif saw_success:
+            console.print(f"[red]Regression detected after initial success on check {check_index}.[/red]")
+            if logger is not None:
+                logger.log(f"Wait-for-success regression detected on check {check_index}")
+            return False
+        previous_diff = diff
+        if check_index < max_checks:
+            time.sleep(poll_seconds)
+    return saw_success
+
+
+def _current_workspace_status_for_scope(
+    plan: WorkspacePlan,
+    *,
+    desktop: str | None,
+    screen: int | None,
+) -> WorkspacePlan:
+    from desktop_manager.windows_workspace import current_workspace_status, current_workspace_status_for_desktop_indexes
+
+    if desktop is not None:
+        target_indexes = [index for index, item in enumerate(plan.desktops) if item.name == desktop]
+        actual_plan = current_workspace_status_for_desktop_indexes([index + 1 for index in target_indexes])
+    else:
+        actual_plan = current_workspace_status(desktop_count=len(plan.desktops))
+    if screen is not None:
+        actual_plan = _filter_plan_to_screen(actual_plan, desktop=None, screen=screen)
+    return actual_plan
+
+
+def _filter_plan_to_screen(plan: WorkspacePlan, *, desktop: str | None, screen: int) -> WorkspacePlan:
+    filtered_desktops: list[DesktopPlan] = []
+    for item in plan.desktops:
+        if desktop is not None and item.name != desktop:
+            continue
+        filtered_entries = [
+            entry for entry in item.launch if entry.placement is not None and entry.placement.screen == screen
+        ]
+        filtered_windows = [window for window in item.captured_windows if window.screen_number == screen]
+        filtered_desktops.append(DesktopPlan(name=item.name, launch=filtered_entries, captured_windows=filtered_windows))
+    return WorkspacePlan(
+        version=plan.version,
+        workspace=plan.workspace,
+        personal_workspace=plan.personal_workspace,
+        switch_delay_ms=plan.switch_delay_ms,
+        desktops=filtered_desktops,
+        notes=plan.notes,
+        aliases=plan.aliases,
+    )
 
 
 @workspace_app.command(name="validate-plan")

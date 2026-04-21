@@ -235,14 +235,31 @@ def window_identity_match_score(
     if process_target and window_process_name and process_target == window_process_name.casefold():
         score += 100
 
+    score += _terminal_command_hint_score(entry, window_title)
+
     entry_name = entry.name.casefold()
-    if entry_name and entry_name in window_title:
+    if entry_name and entry_name in window_title and not (window_process_name and window_process_name.casefold() == "chrome.exe"):
         score += 25
 
     if _chrome_entry_requires_title_hint(entry, substitutions) and chrome_hint_score <= 0 and not target_title:
         return 0
 
     return score
+
+
+def _terminal_command_hint_score(entry: LaunchEntry, window_title: str) -> int:
+    if entry.type != "terminal" or not entry.command:
+        return 0
+
+    command = entry.command.casefold()
+    if "copilot" in command:
+        return 180 if "copilot" in window_title else 0
+    if "opencode" in command:
+        if "opencode" in window_title:
+            return 180
+        if window_title.startswith("oc |"):
+            return 160
+    return 0
 
 
 def expected_process_name(entry: LaunchEntry, substitutions: dict[str, str]) -> str | None:
@@ -330,12 +347,13 @@ def _actual_names_by_screen(desktop: DesktopPlan) -> dict[int, list[str]]:
 
 def _actual_window_label(window: WindowSnapshot) -> str:
     process_label = Path(window.process_name).stem if window.process_name else None
+    pid_label = f" pid={window.pid}" if window.pid is not None else ""
     if window.title and process_label:
-        return truncate_text(f"{window.title} [{process_label}]", 48)
+        return truncate_text(f"{window.title} [{process_label}{pid_label}]", 64)
     if window.title:
-        return truncate_text(window.title, 48)
+        return truncate_text(f"{window.title}{pid_label}", 64)
     if process_label:
-        return process_label
+        return f"{process_label}{pid_label}"
     return "<unknown window>"
 
 

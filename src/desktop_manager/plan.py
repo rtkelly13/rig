@@ -64,9 +64,9 @@ def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list
     return [startup_dir / "OpenCode Workspace Restore.cmd"]
 
 
-def load_plan(path: Path) -> WorkspacePlan:
+def load_plan(path: Path, *, require_existing_paths: bool = False) -> WorkspacePlan:
     plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
-    return verify_plan(plan, source=str(path), require_existing_paths=True)
+    return verify_plan(plan, source=str(path), require_existing_paths=require_existing_paths)
 
 
 def load_plan_context(path: Path) -> WorkspacePlan:

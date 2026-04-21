@@ -44,6 +44,16 @@ def window_bounds(hwnd: int) -> Rect | None:
     return Rect(left=left, top=top, width=right - left, height=bottom - top)
 
 
+def window_title(hwnd: int) -> str | None:
+    ensure_windows()
+    import win32gui
+
+    try:
+        return cast(str, win32gui.GetWindowText(hwnd)).strip()
+    except Exception:
+        return None
+
+
 def extended_frame_bounds(hwnd: int) -> Rect | None:
     ensure_windows()
     try:
@@ -259,14 +269,29 @@ def current_window_handles_to_preserve() -> set[int]:
     import win32gui
 
     handles: set[int] = set()
-    foreground = cast(int, win32gui.GetForegroundWindow())
+    foreground = _top_level_window_handle(cast(int, win32gui.GetForegroundWindow()))
     if foreground:
         handles.add(foreground)
 
-    console = cast(int, ctypes.windll.kernel32.GetConsoleWindow())
+    console = _top_level_window_handle(cast(int, ctypes.windll.kernel32.GetConsoleWindow()))
     if console:
         handles.add(console)
     return handles
+
+
+def _top_level_window_handle(hwnd: int) -> int:
+    if not hwnd:
+        return 0
+    ensure_windows()
+    import win32gui
+
+    root_owner = cast(int, win32gui.GetAncestor(hwnd, 3))  # GA_ROOTOWNER
+    if root_owner:
+        return root_owner
+    root = cast(int, win32gui.GetAncestor(hwnd, 2))  # GA_ROOT
+    if root:
+        return root
+    return hwnd
 
 
 def close_current_desktop_windows(*, preserved_hwnds: set[int] | None = None) -> int:
@@ -397,6 +422,7 @@ def list_current_desktop_windows() -> list[WindowSnapshot]:
         snapshots.append(
             WindowSnapshot(
                 title=title,
+                pid=pid,
                 process_name=process_name,
                 exe_path=exe_path,
                 class_name=win32gui.GetClassName(hwnd),
@@ -498,6 +524,7 @@ def inventory_reusable_windows(*, excluded_hwnds: set[int] | None = None) -> lis
             LiveWindow(
                 hwnd=hwnd,
                 title=title,
+                pid=pid,
                 process_name=process_name,
                 exe_path=exe_path,
                 class_name=win32gui.GetClassName(hwnd),
@@ -616,18 +643,31 @@ def choose_best_window_handle(
 
 
 def wait_for_window_by_title(
-    title: str, timeout_seconds: float = 10.0, *, exact: bool = False, current_desktop_only: bool = True
+    title: str,
+    timeout_seconds: float = 10.0,
+    *,
+    exact: bool = False,
+    current_desktop_only: bool = True,
+    diagnostic_callback: Callable[[str], None] | None = None,
 ) -> int | None:
     ensure_windows()
     deadline = time.monotonic() + timeout_seconds
     target = title.casefold()
+    if diagnostic_callback is not None:
+        diagnostic_callback(
+            f"Polling title target={title!r} exact={exact} current_desktop_only={current_desktop_only} timeout={timeout_seconds:.2f}s"
+        )
 
     while time.monotonic() < deadline:
         matches = collect_matching_windows(target, exact=exact, current_desktop_only=current_desktop_only)
         if matches:
+            if diagnostic_callback is not None:
+                diagnostic_callback(f"Matched title target={title!r} hwnds={matches}")
             return matches[0]
         time.sleep(0.15)
 
+    if diagnostic_callback is not None:
+        diagnostic_callback(f"Timed out waiting for title target={title!r}")
     return None
 
 
@@ -638,21 +678,76 @@ def wait_for_window_by_process(
     target_placement: PlacementSpec | None = None,
     current_desktop_only: bool = True,
     target_desktop_number: int | None = None,
+    excluded_hwnds: set[int] | None = None,
+    diagnostic_callback: Callable[[str], None] | None = None,
 ) -> int | None:
     ensure_windows()
     target = process_name.casefold()
     deadline = time.monotonic() + timeout_seconds
+    if diagnostic_callback is not None:
+        diagnostic_callback(
+            "Polling process "
+            f"target={process_name!r} current_desktop_only={current_desktop_only} "
+            f"target_desktop={target_desktop_number} excluded={sorted(excluded_hwnds or set())} "
+            f"timeout={timeout_seconds:.2f}s"
+        )
 
     while time.monotonic() < deadline:
         matches = collect_windows_matching_process(target, current_desktop_only=current_desktop_only)
         if matches:
-            return choose_best_window_handle(
+            original_matches = list(matches)
+            if excluded_hwnds:
+                fresh_matches = [hwnd for hwnd in matches if hwnd not in excluded_hwnds]
+                if not fresh_matches:
+                    if diagnostic_callback is not None:
+                        diagnostic_callback(
+                            f"Process target={process_name!r} only matched excluded hwnds={original_matches}; waiting for fresh window"
+                        )
+                    time.sleep(0.15)
+                    continue
+                matches = fresh_matches
+            chosen = choose_best_window_handle(
                 matches,
                 target_placement,
                 target_desktop_number=target_desktop_number,
             )
+            if diagnostic_callback is not None:
+                diagnostic_callback(
+                    f"Matched process target={process_name!r} hwnds={original_matches} filtered={matches} chosen={chosen}"
+                )
+            return chosen
         time.sleep(0.15)
 
+    if diagnostic_callback is not None:
+        diagnostic_callback(f"Timed out waiting for process target={process_name!r}")
+    return None
+
+
+def wait_for_window_title_change(
+    hwnd: int,
+    original_title: str,
+    timeout_seconds: float = 10.0,
+    *,
+    diagnostic_callback: Callable[[str], None] | None = None,
+) -> str | None:
+    ensure_windows()
+    deadline = time.monotonic() + timeout_seconds
+    target = original_title.casefold()
+    if diagnostic_callback is not None:
+        diagnostic_callback(
+            f"Waiting for hwnd={hwnd} title to change from {original_title!r} within {timeout_seconds:.2f}s"
+        )
+
+    while time.monotonic() < deadline:
+        current_title = window_title(hwnd)
+        if current_title and current_title.casefold() != target:
+            if diagnostic_callback is not None:
+                diagnostic_callback(f"Window hwnd={hwnd} changed title to {current_title!r}")
+            return current_title
+        time.sleep(0.15)
+
+    if diagnostic_callback is not None:
+        diagnostic_callback(f"Timed out waiting for hwnd={hwnd} title to change from {original_title!r}")
     return None
 
 
@@ -673,22 +768,40 @@ def apply_window_placement(
     entry: LaunchEntry,
     timeout_seconds: float = 10.0,
     *,
+    hwnd: int | None = None,
     target_desktop_number: int | None = None,
+    excluded_hwnds: set[int] | None = None,
+    diagnostic_callback: Callable[[str], None] | None = None,
 ) -> tuple[bool, bool]:
     if not entry.placement:
         return False, False
 
-    hwnd, moved_to_target_desktop = wait_for_window_for_entry(
-        entry,
-        timeout_seconds=timeout_seconds,
-        current_desktop_only=target_desktop_number is None,
-        target_desktop_number=target_desktop_number,
-        move_to_target_desktop=target_desktop_number is not None,
-    )
+    if diagnostic_callback is not None:
+        diagnostic_callback(
+            f"Applying placement for {entry.name} target_desktop={target_desktop_number} placement={entry.placement.to_dict()}"
+        )
+
+    moved_to_target_desktop = False
+    if hwnd is None:
+        hwnd, moved_to_target_desktop = wait_for_window_for_entry(
+            entry,
+            timeout_seconds=timeout_seconds,
+            current_desktop_only=target_desktop_number is None,
+            target_desktop_number=target_desktop_number,
+            move_to_target_desktop=target_desktop_number is not None,
+            excluded_hwnds=excluded_hwnds,
+            diagnostic_callback=diagnostic_callback,
+        )
+    elif target_desktop_number is not None:
+        moved_to_target_desktop = _move_window_to_target_desktop(hwnd, target_desktop_number)
+        if diagnostic_callback is not None and moved_to_target_desktop:
+            diagnostic_callback(f"Moved hwnd={hwnd} for {entry.name} to desktop {target_desktop_number}")
     if hwnd is None:
         raise RuntimeError(f"Could not find window for placement: {entry.name}")
 
     rect = placement_rect_for(entry.placement)
+    if diagnostic_callback is not None:
+        diagnostic_callback(f"Moving hwnd={hwnd} for {entry.name} to rect={rect.to_dict()}")
     move_window(hwnd, rect)
     return True, moved_to_target_desktop
 
@@ -700,21 +813,38 @@ def wait_for_window_for_entry(
     current_desktop_only: bool = True,
     target_desktop_number: int | None = None,
     move_to_target_desktop: bool = False,
+    excluded_hwnds: set[int] | None = None,
+    allow_process_fallback_for_terminals: bool = False,
+    diagnostic_callback: Callable[[str], None] | None = None,
 ) -> tuple[int | None, bool]:
+    if diagnostic_callback is not None:
+        diagnostic_callback(
+            f"Waiting for entry {entry.name} title={entry.window_title!r} process={entry.window_process_name!r} "
+            f"current_desktop_only={current_desktop_only} target_desktop={target_desktop_number} "
+            f"move_to_target_desktop={move_to_target_desktop} allow_terminal_process_fallback={allow_process_fallback_for_terminals}"
+        )
+
     if entry.window_title:
         hwnd = wait_for_window_by_title(
             entry.window_title,
             timeout_seconds=timeout_seconds,
             exact=True,
             current_desktop_only=current_desktop_only,
+            diagnostic_callback=diagnostic_callback,
         )
         if hwnd is not None:
             moved = False
             if move_to_target_desktop:
                 moved = _move_window_to_target_desktop(hwnd, target_desktop_number)
+                if diagnostic_callback is not None and moved:
+                    diagnostic_callback(f"Moved hwnd={hwnd} for {entry.name} to desktop {target_desktop_number}")
             return hwnd, moved
-        if entry.type == "terminal":
+        if entry.type == "terminal" and not allow_process_fallback_for_terminals:
+            if diagnostic_callback is not None:
+                diagnostic_callback(f"Terminal {entry.name} stopped after title polling without process fallback")
             return None, False
+        if entry.type == "terminal" and diagnostic_callback is not None:
+            diagnostic_callback(f"Terminal {entry.name} title changed or was unavailable; falling back to process polling")
 
     if entry.window_process_name:
         hwnd = wait_for_window_by_process(
@@ -723,11 +853,15 @@ def wait_for_window_for_entry(
             target_placement=entry.placement,
             current_desktop_only=current_desktop_only,
             target_desktop_number=target_desktop_number,
+            excluded_hwnds=excluded_hwnds,
+            diagnostic_callback=diagnostic_callback,
         )
         if hwnd is not None:
             moved = False
             if move_to_target_desktop:
                 moved = _move_window_to_target_desktop(hwnd, target_desktop_number)
+                if diagnostic_callback is not None and moved:
+                    diagnostic_callback(f"Moved hwnd={hwnd} for {entry.name} to desktop {target_desktop_number}")
             return hwnd, moved
 
     title = entry.window_title or entry.name
@@ -735,8 +869,13 @@ def wait_for_window_for_entry(
         title,
         timeout_seconds=timeout_seconds,
         current_desktop_only=current_desktop_only,
+        diagnostic_callback=diagnostic_callback,
     )
     moved = False
     if hwnd is not None and move_to_target_desktop:
         moved = _move_window_to_target_desktop(hwnd, target_desktop_number)
+        if diagnostic_callback is not None and moved:
+            diagnostic_callback(f"Moved hwnd={hwnd} for {entry.name} to desktop {target_desktop_number}")
+    if hwnd is None and diagnostic_callback is not None:
+        diagnostic_callback(f"No window found for entry {entry.name}")
     return hwnd, moved

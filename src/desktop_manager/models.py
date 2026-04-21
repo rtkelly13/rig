@@ -168,6 +168,7 @@ class DisplayArea:
 @dataclass(slots=True)
 class WindowSnapshot:
     title: str
+    pid: int | None = None
     process_name: str | None = None
     exe_path: str | None = None
     class_name: str | None = None
@@ -177,6 +178,8 @@ class WindowSnapshot:
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"title": self.title}
+        if self.pid is not None:
+            data["pid"] = self.pid
         if self.process_name:
             data["process_name"] = self.process_name
         if self.exe_path:
@@ -197,6 +200,7 @@ class WindowSnapshot:
         raw_bounds = data.get("bounds")
         return cls(
             title=str(data["title"]),
+            pid=_optional_int(data.get("pid")),
             process_name=_optional_str(data.get("process_name")),
             exe_path=_optional_str(data.get("exe_path")),
             class_name=_optional_str(data.get("class_name")),
@@ -214,6 +218,7 @@ class WindowSnapshot:
 class LiveWindow:
     hwnd: int
     title: str
+    pid: int | None = None
     process_name: str | None = None
     exe_path: str | None = None
     class_name: str | None = None
