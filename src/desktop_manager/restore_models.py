@@ -22,6 +22,7 @@ class PlannedDesktopExecution:
     desktop_index: int
     close_existing: bool
     entry_steps: list[PlannedEntryExecution] = field(default_factory=list[PlannedEntryExecution])
+    orphan_windows: list[LiveWindow] = field(default_factory=list[LiveWindow])
 
 
 @dataclass(slots=True)
@@ -44,4 +45,14 @@ class RestoreExecutionPlan:
                     actions.append(f"  - {reuse_note}")
                     continue
                 actions.append(f"  - {entry_step.description}")
+            for orphan_window in desktop_step.orphan_windows:
+                label = orphan_window.title
+                if orphan_window.process_name:
+                    label += f" [{orphan_window.process_name}]"
+                orphan_note = f"orphan open window `{label}`"
+                if orphan_window.desktop_number is not None:
+                    orphan_note += f" on desktop {orphan_window.desktop_number}"
+                if orphan_window.screen_number is not None:
+                    orphan_note += f" screen {orphan_window.screen_number}"
+                actions.append(f"  - {orphan_note}")
         return actions

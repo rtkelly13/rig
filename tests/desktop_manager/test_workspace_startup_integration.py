@@ -3,6 +3,7 @@ from pathlib import Path
 from desktop_manager.windows_workspace import (
     create_restore_run_logger,
     legacy_startup_script_paths,
+    render_startup_runner_script,
     render_startup_script,
 )
 
@@ -13,10 +14,9 @@ def test_render_startup_script_uses_repo_and_config_paths(tmp_path: Path):
 
     script = render_startup_script(repo_root, config_path)
 
-    assert f'cd /d "{repo_root}"' in script
-    assert f'--config "{config_path}"' in script
+    assert f'"{repo_root / "desktop-manager" / "workspace-startup-runner.cmd"}"' in script
     assert "startup-bootstrap.log" in script
-    assert "uv run --no-sync desktop-manager workspace restore" in script
+    assert "start \"Workspace Restore\" /min cmd /c" in script
 
 
 def test_render_startup_script_can_include_close_flag(tmp_path: Path):
@@ -25,9 +25,7 @@ def test_render_startup_script_can_include_close_flag(tmp_path: Path):
 
     script = render_startup_script(repo_root, config_path, close_existing=True)
 
-    assert "workspace restore" in script
-    assert "--no-sync" in script
-    assert "--close" in script
+    assert "workspace-startup-runner.cmd" in script
 
 
 def test_render_startup_script_can_include_strict_flag(tmp_path: Path):
@@ -36,9 +34,7 @@ def test_render_startup_script_can_include_strict_flag(tmp_path: Path):
 
     script = render_startup_script(repo_root, config_path, strict=True)
 
-    assert "workspace restore" in script
-    assert "--no-sync" in script
-    assert "--strict" in script
+    assert "workspace-startup-runner.cmd" in script
 
 
 def test_render_startup_script_can_include_relaunch_flag(tmp_path: Path):
@@ -47,8 +43,30 @@ def test_render_startup_script_can_include_relaunch_flag(tmp_path: Path):
 
     script = render_startup_script(repo_root, config_path, relaunch=True)
 
+    assert "workspace-startup-runner.cmd" in script
+
+
+def test_render_startup_runner_script_uses_repo_and_config_paths(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    config_path = tmp_path / "workspace.json"
+
+    script = render_startup_runner_script(repo_root, config_path)
+
+    assert f'cd /d "{repo_root}"' in script
+    assert f'--config "{config_path}"' in script
+    assert "startup-bootstrap.log" in script
     assert "workspace restore" in script
     assert "--no-sync" in script
+
+
+def test_render_startup_runner_script_can_include_flags(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    config_path = tmp_path / "workspace.json"
+
+    script = render_startup_runner_script(repo_root, config_path, close_existing=True, strict=True, relaunch=True)
+
+    assert "--close" in script
+    assert "--strict" in script
     assert "--relaunch" in script
 
 

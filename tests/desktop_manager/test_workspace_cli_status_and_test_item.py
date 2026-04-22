@@ -23,9 +23,19 @@ def test_status_command_prints_current_windows(monkeypatch):
     runner = CliRunner()
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr(
-        "desktop_manager.windows_workspace.current_desktop_status",
-        lambda: DesktopPlan(
-            name="Desktop 1", captured_windows=[WindowSnapshot(title="Chrome", process_name="chrome.exe")]
+        "desktop_manager.windows_workspace.get_virtual_desktop_count",
+        lambda: 2,
+    )
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.current_workspace_status",
+        lambda desktop_count=None: WorkspacePlan(
+            desktops=[
+                DesktopPlan(
+                    name="Desktop 1",
+                    captured_windows=[WindowSnapshot(title="Chrome", process_name="chrome.exe", screen_number=2)],
+                ),
+                DesktopPlan(name="Desktop 2", captured_windows=[]),
+            ]
         ),
     )
 
@@ -34,6 +44,9 @@ def test_status_command_prints_current_windows(monkeypatch):
     assert result.exit_code == 0
     assert "Desktop 1" in result.stdout
     assert "Chrome" in result.stdout
+    assert "screen 2" in result.stdout
+    assert "Desktop 2" in result.stdout
+    assert "(no visible windows)" in result.stdout
 
 
 def test_test_item_command_uses_launch_single_entry(monkeypatch, tmp_path: Path):
@@ -47,6 +60,8 @@ def test_test_item_command_uses_launch_single_entry(monkeypatch, tmp_path: Path)
     config = tmp_path / "workspace.json"
     config.write_text('{"desktops":[{"name":"Work","launch":[]}]}', encoding="utf-8")
 
+    monkeypatch.setattr("desktop_manager.windows_workspace.set_virtual_desktop_event_callback", lambda _callback: None)
+    monkeypatch.setattr("desktop_manager.windows_workspace.clear_virtual_desktop_event_callback", lambda: None)
     monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: WorkspacePlan(desktops=[]))
     monkeypatch.setattr("desktop_manager.windows_workspace.launch_single_entry", fake_launch_single_entry)
 

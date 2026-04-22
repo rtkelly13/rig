@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from desktop_manager.restore import _launch_settle_delay_seconds, _should_poll_for_launch_readiness
 from desktop_manager.windows_workspace import (
     LaunchEntry,
+    LiveWindow,
     PlacementLayout,
     PlacementSpec,
     Rect,
@@ -44,6 +45,61 @@ def test_current_desktop_status_uses_current_windows(monkeypatch):
 
     assert desktop.name == "Admin"
     assert desktop.captured_windows == windows
+
+
+def test_ensure_current_desktop_number_emits_virtual_desktop_change_event(monkeypatch):
+    events: list[str] = []
+    current = {"desktop": 1}
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.send_hotkey", lambda direction: current.__setitem__("desktop", 2 if direction == "right" else 1))
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["desktop"])
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    from desktop_manager.windows_workspace import clear_virtual_desktop_event_callback, ensure_current_desktop_number, set_virtual_desktop_event_callback
+
+    set_virtual_desktop_event_callback(events.append)
+    try:
+        assert ensure_current_desktop_number(2, settle_seconds=0.0, max_attempts=0) is True
+    finally:
+        clear_virtual_desktop_event_callback()
+
+    assert events == ["Virtual desktop changed: 1 -> 2 (ensure_current_desktop_number)"]
+
+
+def test_capture_workspace_plan_uses_cross_desktop_inventory(monkeypatch, tmp_path: Path):
+    from desktop_manager.windows_workspace import capture_workspace_plan
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.get_virtual_desktop_count", lambda: 2)
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory_reusable_windows",
+        lambda excluded_hwnds=None: [
+            LiveWindow(
+                hwnd=10,
+                title="Open Terminal",
+                process_name="WindowsTerminal.exe",
+                exe_path=r"C:\wt.exe",
+                desktop_number=1,
+                screen_number=1,
+            ),
+            LiveWindow(
+                hwnd=20,
+                title="Slack",
+                process_name="slack.exe",
+                exe_path=r"C:\Slack.exe",
+                desktop_number=2,
+                screen_number=3,
+            ),
+        ],
+    )
+
+    plan = capture_workspace_plan(workspace=tmp_path)
+
+    assert [desktop.name for desktop in plan.desktops] == ["Desktop 1", "Desktop 2"]
+    assert [entry.name for entry in plan.desktops[0].launch] == ["Workspace Terminal 1"]
+    assert [entry.name for entry in plan.desktops[1].launch] == ["Slack"]
+    assert [window.title for window in plan.desktops[1].captured_windows] == ["Slack"]
 
 
 def test_apply_window_placement_uses_title_lookup(monkeypatch):

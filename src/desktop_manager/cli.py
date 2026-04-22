@@ -28,6 +28,16 @@ def _console_safe_text(value: str) -> str:
     return value.encode("cp1252", errors="replace").decode("cp1252")
 
 
+def _virtual_desktop_event_callback(logger: RestoreRunLogger | None):
+    def _callback(message: str) -> None:
+        safe_message = _console_safe_text(message)
+        console.print(f"[dim]{safe_message}[/dim]")
+        if logger is not None:
+            logger.log(safe_message)
+
+    return _callback
+
+
 def _wait_diff_sections(diff: str) -> list[tuple[str, str, tuple[str, ...]]]:
     sections: list[tuple[str, str, tuple[str, ...]]] = []
     current_desktop: str | None = None
@@ -199,11 +209,13 @@ def restore(
 ) -> None:
     """Restore the workspace from a saved plan."""
     from desktop_manager.windows_workspace import (
+        clear_virtual_desktop_event_callback,
         create_restore_run_logger,
         current_workspace_status,
         load_plan,
         render_workspace_diff,
         restore_workspace_with_options,
+        set_virtual_desktop_event_callback,
     )
 
     config_path = config or _config_option()
@@ -226,31 +238,35 @@ def restore(
                 console.print(f"[red]Structure issue:[/red] {issue}")
             raise typer.Exit(code=1)
 
-    diff_existing = not relaunch
-    actions = restore_workspace_with_options(
-        plan,
-        dry_run=dry_run,
-        close_existing=close,
-        diff_existing=diff_existing,
-        logger=logger,
-        target_desktop=desktop,
-    )
-    for action in actions:
-        console.print(action)
+    set_virtual_desktop_event_callback(_virtual_desktop_event_callback(logger))
+    try:
+        diff_existing = not relaunch
+        actions = restore_workspace_with_options(
+            plan,
+            dry_run=dry_run,
+            close_existing=close,
+            diff_existing=diff_existing,
+            logger=logger,
+            target_desktop=desktop,
+        )
+        for action in actions:
+            console.print(action)
 
-    if not dry_run and desktop is None:
-        time.sleep(3.0)
-        actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
-        console.print("\n[bold]Final Status[/bold]")
-        console.print(_console_safe_text(render_workspace_diff(plan, actual_plan)))
+        if not dry_run and desktop is None:
+            time.sleep(3.0)
+            actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
+            console.print("\n[bold]Final Status[/bold]")
+            console.print(_console_safe_text(render_workspace_diff(plan, actual_plan)))
 
-    if not dry_run and wait_for_success:
-        is_stable = _wait_for_restore_success(plan, desktop=desktop, screen=screen, logger=logger)
-        if not is_stable:
-            raise typer.Exit(code=1)
+        if not dry_run and wait_for_success:
+            is_stable = _wait_for_restore_success(plan, desktop=desktop, screen=screen, logger=logger)
+            if not is_stable:
+                raise typer.Exit(code=1)
 
-    if logger is not None:
-        console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
+        if logger is not None:
+            console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
+    finally:
+        clear_virtual_desktop_event_callback()
 
 
 def _wait_for_restore_success(
@@ -399,20 +415,25 @@ def status(
         console.print("[red]Status is only available on Windows.[/red]")
         raise typer.Exit(code=1)
 
-    from desktop_manager.windows_workspace import current_desktop_status
+    from desktop_manager.windows_workspace import current_workspace_status, get_virtual_desktop_count
 
-    desktop = current_desktop_status()
-    console.print(f"Desktop: [bold]{desktop.name}[/bold]")
-    if not desktop.captured_windows:
-        console.print("  (no visible windows)")
-        return
-    for window in desktop.captured_windows:
-        line = f"  - {window.title}"
-        if verbose and window.process_name:
-            line += f"  [dim]({window.process_name})[/dim]"
-        if verbose and window.exe_path:
-            line += f"  [dim]{window.exe_path}[/dim]"
-        console.print(line)
+    status_plan = current_workspace_status(desktop_count=get_virtual_desktop_count())
+    for index, desktop in enumerate(status_plan.desktops):
+        if index > 0:
+            console.print()
+        console.print(f"Desktop: [bold]{desktop.name}[/bold]")
+        if not desktop.captured_windows:
+            console.print("  (no visible windows)")
+            continue
+        for window in desktop.captured_windows:
+            line = f"  - {window.title}"
+            if window.screen_number is not None:
+                line += f"  [dim]screen {window.screen_number}[/dim]"
+            if verbose and window.process_name:
+                line += f"  [dim]({window.process_name})[/dim]"
+            if verbose and window.exe_path:
+                line += f"  [dim]{window.exe_path}[/dim]"
+            console.print(line)
 
 
 @workspace_app.command(name="wire-machine")
@@ -483,17 +504,23 @@ def export_plan(
         raise typer.Exit(code=1)
 
     from desktop_manager.windows_workspace import (
+        clear_virtual_desktop_event_callback,
         capture_workspace_plan,
+        set_virtual_desktop_event_callback,
         save_plan,
         save_plan_bundle,
     )
 
     config_path = config or _config_option()
-    plan = capture_workspace_plan(desktop_count=desktop_count, workspace=workspace)
-    if bundle:
-        save_plan_bundle(plan, config_path, desktop_dir_name=desktop_dir)
-    else:
-        save_plan(plan, config_path)
+    set_virtual_desktop_event_callback(_virtual_desktop_event_callback(None))
+    try:
+        plan = capture_workspace_plan(desktop_count=desktop_count, workspace=workspace)
+        if bundle:
+            save_plan_bundle(plan, config_path, desktop_dir_name=desktop_dir)
+        else:
+            save_plan(plan, config_path)
+    finally:
+        clear_virtual_desktop_event_callback()
 
     console.print(f"[green]Exported workspace plan:[/green] {config_path}")
     console.print(f"[dim]Mode:[/dim] {'bundle' if bundle else 'single file'}")
@@ -521,6 +548,7 @@ def install_startup(
 
     from desktop_manager.windows_workspace import (
         render_startup_script,
+        render_startup_runner_script,
         startup_folder_path,
     )
 
@@ -533,13 +561,23 @@ def install_startup(
         strict=strict,
         relaunch=relaunch,
     )
+    runner_script_content = render_startup_runner_script(
+        repo_root,
+        config_path,
+        close_existing=close,
+        strict=strict,
+        relaunch=relaunch,
+    )
 
     startup_dir = startup_folder_path()
     startup_dir.mkdir(parents=True, exist_ok=True)
     script_path = startup_dir / "Workspace Restore.cmd"
     script_path.write_text(script_content, encoding="utf-8")
+    runner_script_path = repo_root / "desktop-manager" / "workspace-startup-runner.cmd"
+    runner_script_path.write_text(runner_script_content, encoding="utf-8")
 
     console.print(f"[green]Installed startup script:[/green] {script_path}")
+    console.print(f"[green]Installed startup runner:[/green] {runner_script_path}")
     console.print(f"[dim]Config:[/dim] {config_path}")
     console.print(f"[dim]Repo root:[/dim] {repo_root}")
 
@@ -557,9 +595,11 @@ def test_item(
 ) -> None:
     """Launch and place a single entry for testing."""
     from desktop_manager.windows_workspace import (
+        clear_virtual_desktop_event_callback,
         create_restore_run_logger,
         launch_single_entry,
         load_plan,
+        set_virtual_desktop_event_callback,
     )
 
     config_path = config or _config_option()
@@ -581,9 +621,13 @@ def test_item(
         console.print(f"Using current desktop: [bold]{resolved_desktop}[/bold]")
 
     logger = None if dry_run else create_restore_run_logger(config_path)
-    actions = launch_single_entry(plan, resolved_desktop, name, dry_run=dry_run, logger=logger)
-    for action in actions:
-        console.print(action)
+    set_virtual_desktop_event_callback(_virtual_desktop_event_callback(logger))
+    try:
+        actions = launch_single_entry(plan, resolved_desktop, name, dry_run=dry_run, logger=logger)
+        for action in actions:
+            console.print(action)
+    finally:
+        clear_virtual_desktop_event_callback()
 
 
 @workspace_app.command(name="launch-file")

@@ -19,6 +19,7 @@ from desktop_manager.models import (
     LiveWindow,
     PlacementSpec,
     RestoreRunLogger,
+    WindowSnapshot,
     WorkspacePlan,
 )
 from desktop_manager.placement import (
@@ -72,14 +73,7 @@ def capture_workspace_plan(desktop_count: int | None = None, workspace: Path | N
     if resolved_count < 1:
         raise ValueError("Desktop count must be at least 1.")
 
-    desktops = collect_desktop_plans(
-        resolved_count,
-        lambda desktop_number: capture_current_desktop_plan(
-            desktop_number,
-            workspace,
-            desktop_name=f"Desktop {desktop_number}",
-        ),
-    )
+    desktops = _captured_desktop_plans_from_inventory(resolved_count, workspace)
     notes = [
         (
             "Captured launch commands are a draft. Review browser paths, URLs, and profile-specific "
@@ -105,10 +99,7 @@ def current_workspace_status(desktop_count: int | None = None) -> WorkspacePlan:
     if resolved_count < 1:
         raise ValueError("Desktop count must be at least 1.")
 
-    desktops = collect_desktop_plans(
-        resolved_count,
-        lambda desktop_number: current_desktop_status(desktop_name=f"Desktop {desktop_number}"),
-    )
+    desktops = _desktop_statuses_from_inventory(range(1, resolved_count + 1))
     return WorkspacePlan(desktops=desktops)
 
 
@@ -119,16 +110,66 @@ def current_workspace_status_for_desktop_indexes(desktop_indexes: list[int]) -> 
     if not desktop_indexes:
         return WorkspacePlan(desktops=[])
 
-    captured_by_index: dict[int, DesktopPlan] = {}
-    for desktop_number in sorted(set(desktop_indexes)):
-        if desktop_number < 1:
-            raise ValueError("Desktop indexes must be at least 1.")
-        desktops = collect_desktop_plans(
-            desktop_number,
-            lambda current_number: current_desktop_status(desktop_name=f"Desktop {current_number}"),
-        )
-        captured_by_index[desktop_number] = desktops[desktop_number - 1]
+    unique_indexes = sorted(set(desktop_indexes))
+    if any(desktop_number < 1 for desktop_number in unique_indexes):
+        raise ValueError("Desktop indexes must be at least 1.")
+
+    captured_by_index = {
+        desktop_number: desktop
+        for desktop_number, desktop in zip(unique_indexes, _desktop_statuses_from_inventory(unique_indexes), strict=True)
+    }
     return WorkspacePlan(desktops=[captured_by_index[index] for index in desktop_indexes])
+
+
+def _desktop_statuses_from_inventory(desktop_indexes: list[int] | range) -> list[DesktopPlan]:
+    windows_by_desktop = _inventory_windows_by_desktop()
+    return [
+        DesktopPlan(
+            name=f"Desktop {desktop_number}",
+            captured_windows=windows_by_desktop.get(desktop_number, []),
+        )
+        for desktop_number in desktop_indexes
+    ]
+
+
+def _captured_desktop_plans_from_inventory(desktop_count: int, workspace: Path | None) -> list[DesktopPlan]:
+    windows_by_desktop = _inventory_windows_by_desktop()
+    desktops: list[DesktopPlan] = []
+    for desktop_number in range(1, desktop_count + 1):
+        windows = windows_by_desktop.get(desktop_number, [])
+        desktops.append(
+            DesktopPlan(
+                name=f"Desktop {desktop_number}",
+                launch=build_launch_entries_for_desktop(windows, desktop_number, workspace),
+                captured_windows=windows,
+            )
+        )
+    return desktops
+
+
+def _inventory_windows_by_desktop() -> dict[int, list[WindowSnapshot]]:
+    from desktop_manager.win32 import inventory_reusable_windows
+
+    windows_by_desktop: dict[int, list[WindowSnapshot]] = {}
+    for window in inventory_reusable_windows():
+        if window.desktop_number is None or window.desktop_number < 1:
+            continue
+        windows_by_desktop.setdefault(window.desktop_number, []).append(
+            WindowSnapshot(
+                title=window.title,
+                pid=window.pid,
+                process_name=window.process_name,
+                exe_path=window.exe_path,
+                class_name=window.class_name,
+                screen_number=window.screen_number,
+                inferred_placement=window.inferred_placement,
+                bounds=window.bounds,
+            )
+        )
+
+    for windows in windows_by_desktop.values():
+        windows.sort(key=lambda snapshot: ((snapshot.process_name or "").lower(), snapshot.title.lower()))
+    return windows_by_desktop
 
 
 def collect_desktop_plans(
@@ -927,6 +968,8 @@ def render_startup_script(
     strict: bool = False,
     relaunch: bool = False,
 ) -> str:
+    script_rel_path = Path("desktop-manager") / "workspace-startup-runner.cmd"
+    script_path = repo_root / script_rel_path
     log_dir = workspace_logs_dir(config_path)
     bootstrap_log = log_dir / "startup-bootstrap.log"
     close_arg = " --close" if close_existing else ""
@@ -940,7 +983,35 @@ def render_startup_script(
         f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
         'if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"\n'
         f'echo [%date% %time%] Startup restore begin >> "{bootstrap_log}"\n'
+        f'echo [%date% %time%] Startup restore invoking runner: "{script_path}" >> "{bootstrap_log}"\n'
+        f'start "Workspace Restore" /min cmd /c ""{script_path}""\n'
+        f'echo [%date% %time%] Startup restore launcher exit errorlevel=%errorlevel% >> "{bootstrap_log}"\n'
+        "endlocal\n"
+    )
+
+
+def render_startup_runner_script(
+    repo_root: Path,
+    config_path: Path,
+    *,
+    close_existing: bool = False,
+    strict: bool = False,
+    relaunch: bool = False,
+) -> str:
+    log_dir = workspace_logs_dir(config_path)
+    bootstrap_log = log_dir / "startup-bootstrap.log"
+    close_arg = " --close" if close_existing else ""
+    strict_arg = " --strict" if strict else ""
+    relaunch_arg = " --relaunch" if relaunch else ""
+    restore_command = (
+        f'uv run --no-sync desktop-manager workspace restore --config "{config_path}"'
+        f"{close_arg}{strict_arg}{relaunch_arg}"
+    )
+    return (
+        f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
+        'if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"\n'
         f'cd /d "{repo_root}"\n'
+        f'echo [%date% %time%] Startup restore runner begin >> "{bootstrap_log}"\n'
         f'echo [%date% %time%] Startup restore invoking: {restore_command} >> "{bootstrap_log}"\n'
         f'{restore_command} >> "{bootstrap_log}" 2>&1\n'
         f'echo [%date% %time%] Startup restore end errorlevel=%errorlevel% >> "{bootstrap_log}"\n'

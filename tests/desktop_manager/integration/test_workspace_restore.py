@@ -21,10 +21,16 @@ def test_restore_workspace_dry_run_reports_actions(tmp_path: Path):
     plan = build_sample_plan(tmp_path, terminal_count=1)
     logger = create_restore_run_logger(tmp_path / "workspace.json")
 
-    actions = restore_workspace(plan, dry_run=True, logger=logger)
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    try:
+        actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True, logger=logger)
+    finally:
+        monkeypatch.undo()
 
     assert actions[0] == "Desktop 1: Work"
-    assert any("opencode" in action for action in actions)
+    assert any(action.startswith("  - terminal `Workspace Terminal 1`") for action in actions)
     assert any("Obsidian.exe" in action for action in actions)
     assert logger.run_log_path.exists()
     assert "Starting restore dry_run=True" in logger.run_log_path.read_text(encoding="utf-8")
@@ -87,6 +93,103 @@ def test_restore_workspace_with_diff_dry_run_reports_reuse(monkeypatch, tmp_path
 
     assert actions[0] == "Desktop 1: Work"
     assert actions[1].startswith("  - terminal `Workspace Terminal 1`")
+
+
+def test_restore_workspace_diff_dry_run_refreshes_inventory_per_desktop(monkeypatch, tmp_path: Path):
+    from desktop_manager.windows_workspace import DesktopPlan, LaunchEntry, PlacementLayout, PlacementSpec, WorkspacePlan
+
+    plan = WorkspacePlan(
+        desktops=[
+            DesktopPlan(
+                name="Work",
+                launch=[
+                    LaunchEntry(
+                        name="Workspace Terminal 1",
+                        type="terminal",
+                        command="opencode",
+                        cwd="{workspace}",
+                        shell="wt-pwsh",
+                        window_title="Workspace Terminal 1",
+                        window_process_name="WindowsTerminal.exe",
+                        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
+                    )
+                ],
+            ),
+            DesktopPlan(
+                name="Personal",
+                launch=[
+                    LaunchEntry(
+                        name="Personal Terminal 1",
+                        type="terminal",
+                        command="opencode",
+                        cwd="{personal-workspace}",
+                        shell="wt-pwsh",
+                        window_title="Personal Terminal 1",
+                        window_process_name="WindowsTerminal.exe",
+                        placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="full", slot=1)),
+                    )
+                ],
+            ),
+        ],
+        workspace=str(tmp_path),
+        personal_workspace=str(tmp_path),
+    )
+
+    inventory_calls = {"count": 0}
+
+    def fake_inventory_reusable_windows(**_kwargs):
+        inventory_calls["count"] += 1
+        if inventory_calls["count"] == 1:
+            return [
+                LiveWindow(
+                    hwnd=101,
+                    title="OpenCode",
+                    process_name="WindowsTerminal.exe",
+                    desktop_number=1,
+                    screen_number=1,
+                    inferred_placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
+                )
+            ]
+        return [
+            LiveWindow(
+                hwnd=202,
+                title="OpenCode",
+                process_name="WindowsTerminal.exe",
+                desktop_number=2,
+                screen_number=2,
+                inferred_placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="full", slot=1)),
+            )
+        ]
+
+    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
+
+    actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True)
+
+    assert inventory_calls["count"] == 2
+    assert any(action.startswith("  - reuse window `Workspace Terminal 1`") for action in actions)
+    assert any(action.startswith("  - reuse window `Personal Terminal 1`") for action in actions)
+
+
+def test_restore_workspace_diff_dry_run_reports_orphan_open_windows(monkeypatch, tmp_path: Path):
+    plan = build_sample_plan(tmp_path, terminal_count=1)
+
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory_reusable_windows",
+        lambda **_kwargs: [
+            LiveWindow(
+                hwnd=777,
+                title="Unrelated Notes",
+                process_name="Obsidian.exe",
+                desktop_number=1,
+                screen_number=3,
+            )
+        ],
+    )
+
+    actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True)
+
+    assert any(action.startswith("  - orphan open window `Unrelated Notes [Obsidian.exe]`") for action in actions)
 
 
 def test_restore_workspace_opens_deduplicated_missing_app_fallback(monkeypatch, tmp_path: Path):
@@ -278,7 +381,7 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
     assert launched[0] == "Workspace Terminal 1"
 
 
-def test_restore_workspace_does_not_reuse_preserved_invoking_window(monkeypatch, tmp_path: Path):
+def test_restore_workspace_can_reuse_preserved_invoking_window(monkeypatch, tmp_path: Path):
     plan = build_sample_plan(tmp_path, terminal_count=1)
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
@@ -290,7 +393,15 @@ def test_restore_workspace_does_not_reuse_preserved_invoking_window(monkeypatch,
 
     def fake_inventory_reusable_windows(*, excluded_hwnds=None):
         inventory_excluded.append(set(excluded_hwnds or set()))
-        return []
+        return [
+            LiveWindow(
+                hwnd=918290,
+                title="Workspace Terminal 1",
+                process_name="WindowsTerminal.exe",
+                desktop_number=1,
+                screen_number=1,
+            )
+        ]
 
     monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
     monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
@@ -300,18 +411,18 @@ def test_restore_workspace_does_not_reuse_preserved_invoking_window(monkeypatch,
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
     )
+    monkeypatch.setattr("desktop_manager.restore.move_existing_window_to_entry", lambda *_args, **_kwargs: (False, False))
 
     launched: list[str] = []
 
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True, target_desktop="Work")
 
-    assert inventory_excluded == [{918290}]
-    assert actions[1].startswith("  - terminal `Workspace Terminal 1`")
-    assert launched[0] == "Workspace Terminal 1"
+    assert inventory_excluded == [set()]
+    assert actions[1].startswith("  - reuse window `Workspace Terminal 1`")
+    assert launched == []
 
 
 def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path: Path):

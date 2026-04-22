@@ -99,7 +99,7 @@
         {
           "name": "Claude Desktop",
           "type": "app",
-          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\AnthropicClaude\\claude.exe",
+          "path": "claude.exe",
           "summary": "Opens Claude Desktop.",
           "delay_ms": 1200,
           "placement": {
@@ -150,7 +150,7 @@
         {
           "name": "1Password",
           "type": "app",
-          "path": "C:\\Program Files\\WindowsApps\\Agilebits.1Password_8.12.8.26_x64__amwd9z03whsfe\\1Password.exe",
+          "path": "1Password.exe",
           "delay_ms": 900,
           "placement": {
             "screen": 3,
@@ -212,7 +212,7 @@
         {
           "name": "Slack",
           "type": "app",
-          "path": "C:\\Users\\ryan.kelly\\AppData\\Local\\slack\\app-4.48.102\\slack.exe",
+          "path": "Slack.exe",
           "delay_ms": 1600,
           "placement": {
             "screen": 3,

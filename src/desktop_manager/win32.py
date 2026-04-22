@@ -27,6 +27,42 @@ from desktop_manager.placement import (
 )
 
 
+_VIRTUAL_DESKTOP_EVENT_CALLBACK: Callable[[str], None] | None = None
+
+
+def set_virtual_desktop_event_callback(callback: Callable[[str], None] | None) -> None:
+    global _VIRTUAL_DESKTOP_EVENT_CALLBACK
+    _VIRTUAL_DESKTOP_EVENT_CALLBACK = callback
+
+
+def clear_virtual_desktop_event_callback() -> None:
+    set_virtual_desktop_event_callback(None)
+
+
+def _emit_virtual_desktop_event(message: str) -> None:
+    callback = _VIRTUAL_DESKTOP_EVENT_CALLBACK
+    if callback is None:
+        return
+    callback(message)
+
+
+def _record_virtual_desktop_change(before: int | None, after: int | None, *, reason: str) -> None:
+    if before == after:
+        return
+    before_label = "?" if before is None else str(before)
+    after_label = "?" if after is None else str(after)
+    _emit_virtual_desktop_event(f"Virtual desktop changed: {before_label} -> {after_label} ({reason})")
+
+
+def _send_virtual_desktop_hotkey(direction: str, *, settle_seconds: float, reason: str) -> None:
+    before = get_current_desktop_number()
+    send_hotkey(direction)
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+    after = get_current_desktop_number()
+    _record_virtual_desktop_change(before, after, reason=reason)
+
+
 def ensure_windows() -> None:
     if os.name != "nt":
         raise RuntimeError("Windows virtual desktop automation is only available on Windows.")
@@ -123,14 +159,12 @@ def move_window(hwnd: int, rect: Rect) -> None:
 
 def switch_leftmost(steps: int) -> None:
     for _ in range(max(1, steps)):
-        send_hotkey("left")
-        time.sleep(0.08)
+        _send_virtual_desktop_hotkey("left", settle_seconds=0.08, reason="switch_leftmost")
 
 
 def move_right(steps: int) -> None:
     for _ in range(max(1, steps)):
-        send_hotkey("right")
-        time.sleep(0.08)
+        _send_virtual_desktop_hotkey("right", settle_seconds=0.08, reason="move_right")
 
 
 def send_hotkey(direction: str) -> None:
@@ -159,8 +193,7 @@ def ensure_desktop_count(target_count: int, switch_delay_seconds: float) -> None
     switch_leftmost(current_count + 2)
     time.sleep(switch_delay_seconds)
     for _ in range(target_count - current_count):
-        send_hotkey("create")
-        time.sleep(switch_delay_seconds)
+        _send_virtual_desktop_hotkey("create", settle_seconds=switch_delay_seconds, reason="ensure_desktop_count")
 
 
 def get_virtual_desktop_count() -> int:
@@ -197,7 +230,10 @@ def go_to_desktop_number(desktop_index: int) -> None:
     ensure_windows()
     import pyvda  # pyright: ignore[reportMissingImports]
 
+    before = get_current_desktop_number()
     pyvda.VirtualDesktop(number=desktop_index).go()
+    after = get_current_desktop_number()
+    _record_virtual_desktop_change(before, after, reason=f"go_to_desktop_number target={desktop_index}")
 
 
 def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float = 0.0, max_attempts: int = 3) -> bool:
@@ -223,12 +259,10 @@ def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float =
             move_right(desktop_index - 1)
     elif current_desktop > desktop_index:
         for _ in range(current_desktop - desktop_index):
-            send_hotkey("left")
-            time.sleep(0.08)
+            _send_virtual_desktop_hotkey("left", settle_seconds=0.08, reason="ensure_current_desktop_number")
     else:
         for _ in range(desktop_index - current_desktop):
-            send_hotkey("right")
-            time.sleep(0.08)
+            _send_virtual_desktop_hotkey("right", settle_seconds=0.08, reason="ensure_current_desktop_number")
 
     if settle_seconds > 0:
         time.sleep(settle_seconds)

@@ -4,10 +4,10 @@ import time
 from typing import TYPE_CHECKING
 
 from desktop_manager.commands.workspace_commands import WorkspaceCommands
-from desktop_manager.models import DesktopPlan, LaunchEntry, RestoreRunLogger, WorkspacePlan
+from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, RestoreRunLogger, WorkspacePlan
 from desktop_manager.queries.workspace_queries import WorkspaceQueries
-from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution
-from desktop_manager.restore_planner import build_restore_execution_plan
+from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution, RestoreExecutionPlan
+from desktop_manager.restore_planner import resolve_target_desktop_index
 
 if TYPE_CHECKING:
     from desktop_manager.restore import RestoreFailureFallbacks
@@ -40,23 +40,39 @@ def restore_workspace_with_options(
     preserved_hwnds: set[int] = set()
     if diff_existing or close_existing:
         preserved_hwnds = resolved_queries.current_window_handles_to_preserve()
-    reusable_windows = resolved_queries.inventory_reusable_windows(excluded_hwnds=preserved_hwnds) if diff_existing else []
-
     if logger is not None and preserved_hwnds:
         logger.log(f"Preserving {len(preserved_hwnds)} invoking window(s) from reuse/close handling")
-    if logger is not None and diff_existing:
-        logger.log(f"Inventory collected {len(reusable_windows)} reusable window(s)")
 
     try:
-        execution_plan, _remaining_windows = build_restore_execution_plan(
-            plan,
-            close_existing=close_existing,
-            diff_existing=diff_existing,
-            target_desktop=target_desktop,
-            reusable_windows=reusable_windows,
-        )
+        target_desktop_index = resolve_target_desktop_index(plan, target_desktop)
     except ValueError as err:
         return [str(err)]
+
+    planned_desktops = [
+        PlannedDesktopExecution(
+            desktop=desktop,
+            desktop_index=desktop_index,
+            close_existing=close_existing,
+        )
+        for desktop_index, desktop in enumerate(plan.desktops, start=1)
+        if target_desktop_index is None or desktop_index == target_desktop_index
+    ]
+
+    execution_plan = RestoreExecutionPlan(
+        desktops=planned_desktops,
+        target_desktop=target_desktop,
+        target_desktop_index=target_desktop_index,
+    )
+
+    for desktop_step in execution_plan.desktops:
+        _refresh_desktop_execution_plan(
+            plan,
+            desktop_step,
+            diff_existing=diff_existing,
+            logger=logger if not dry_run else None,
+            queries=resolved_queries,
+            preserved_hwnds=preserved_hwnds,
+        )
 
     actions = execution_plan.render_actions()
     if dry_run:
@@ -169,6 +185,74 @@ def restore_workspace_with_options(
         logger.log("Restore finished successfully")
 
     return actions
+
+
+def _refresh_desktop_execution_plan(
+    plan: WorkspacePlan,
+    desktop_step: PlannedDesktopExecution,
+    *,
+    diff_existing: bool,
+    logger: RestoreRunLogger | None,
+    queries: WorkspaceQueries,
+    preserved_hwnds: set[int],
+) -> None:
+    from desktop_manager.restore import claim_reusable_window, describe_launch
+
+    substitutions = plan.substitutions()
+    desktop_step.entry_steps = []
+    desktop_step.orphan_windows = []
+
+    if not diff_existing or desktop_step.close_existing:
+        desktop_step.entry_steps = [
+            PlannedEntryExecution(
+                desktop=desktop_step.desktop,
+                desktop_index=desktop_step.desktop_index,
+                entry=entry,
+                description=describe_launch(entry, substitutions),
+                action_kind="launch",
+            )
+            for entry in desktop_step.desktop.launch
+        ]
+        return
+
+    reusable_windows = queries.inventory_reusable_windows(excluded_hwnds=set())
+    desktop_windows = [
+        window for window in reusable_windows if window.desktop_number == desktop_step.desktop_index or window.desktop_number is None
+    ]
+    if logger is not None:
+        logger.log(
+            f"Desktop {desktop_step.desktop_index} reusable inventory refresh collected {len(desktop_windows)} candidate window(s)"
+        )
+
+    remaining_windows = list(desktop_windows)
+    for entry in desktop_step.desktop.launch:
+        description = describe_launch(entry, substitutions)
+        reusable_window, remaining_windows = claim_reusable_window(
+            entry,
+            remaining_windows,
+            substitutions,
+            target_desktop_number=desktop_step.desktop_index,
+        )
+        desktop_step.entry_steps.append(
+            PlannedEntryExecution(
+                desktop=desktop_step.desktop,
+                desktop_index=desktop_step.desktop_index,
+                entry=entry,
+                description=description,
+                action_kind="reuse" if reusable_window is not None else "launch",
+                reusable_window=reusable_window,
+            )
+        )
+
+    desktop_step.orphan_windows = sorted(
+        remaining_windows,
+        key=lambda window: ((window.process_name or "").lower(), window.title.lower(), window.hwnd),
+    )
+    if logger is not None and desktop_step.orphan_windows:
+        logger.log(
+            f"Desktop {desktop_step.desktop_index} orphan open windows: "
+            + ", ".join(window.title for window in desktop_step.orphan_windows)
+        )
 
 
 def _activate_desktop(

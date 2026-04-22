@@ -12,6 +12,8 @@ def test_export_plan_command_saves_bundle(monkeypatch, tmp_path: Path):
     exported_plan = WorkspacePlan(desktops=[DesktopPlan(name="Desktop 1", launch=[])])
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
+    monkeypatch.setattr("desktop_manager.windows_workspace.set_virtual_desktop_event_callback", lambda _callback: None)
+    monkeypatch.setattr("desktop_manager.windows_workspace.clear_virtual_desktop_event_callback", lambda: None)
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.capture_workspace_plan",
         lambda **_kwargs: exported_plan,
@@ -35,6 +37,8 @@ def test_export_plan_command_can_save_single_file(monkeypatch, tmp_path: Path):
     exported_plan = WorkspacePlan(desktops=[DesktopPlan(name="Desktop 1", launch=[])])
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
+    monkeypatch.setattr("desktop_manager.windows_workspace.set_virtual_desktop_event_callback", lambda _callback: None)
+    monkeypatch.setattr("desktop_manager.windows_workspace.clear_virtual_desktop_event_callback", lambda: None)
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.capture_workspace_plan",
         lambda **_kwargs: exported_plan,
