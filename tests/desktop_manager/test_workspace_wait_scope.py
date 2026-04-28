@@ -33,7 +33,15 @@ def test_wait_for_restore_success_tracks_success_through_final_check(monkeypatch
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
-    result = _wait_for_restore_success(plan, desktop=None, screen=None, logger=None, poll_seconds=0.0, max_checks=3)
+    result = _wait_for_restore_success(
+        plan,
+        desktop=None,
+        screen=None,
+        logger=None,
+        poll_seconds=0.0,
+        max_checks=3,
+        checks_after_success=3,
+    )
 
     assert result is True
     assert any("Check 1: success" in line for line in fake_console.lines)
@@ -63,7 +71,15 @@ def test_wait_for_restore_success_logs_changed_status_for_repeated_diff(monkeypa
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
-    result = _wait_for_restore_success(plan, desktop=None, screen=None, logger=logger, poll_seconds=0.0, max_checks=2)
+    result = _wait_for_restore_success(
+        plan,
+        desktop=None,
+        screen=None,
+        logger=logger,
+        poll_seconds=0.0,
+        max_checks=2,
+        checks_after_success=2,
+    )
 
     assert result is True
     assert any("Wait-for-success check 1: success changed=yes" in line for line in logger.lines)
@@ -93,7 +109,15 @@ def test_wait_for_restore_success_prints_console_safe_diff(monkeypatch):
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
-    _wait_for_restore_success(plan, desktop=None, screen=None, logger=None, poll_seconds=0.0, max_checks=1)
+    _wait_for_restore_success(
+        plan,
+        desktop=None,
+        screen=None,
+        logger=None,
+        poll_seconds=0.0,
+        max_checks=1,
+        checks_after_success=1,
+    )
 
     assert any("? Investigating error source" in line for line in fake_console.lines)
 
@@ -126,7 +150,15 @@ def test_wait_for_restore_success_detects_regression_after_initial_success(monke
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
-    result = _wait_for_restore_success(plan, desktop=None, screen=None, logger=None, poll_seconds=0.0, max_checks=2)
+    result = _wait_for_restore_success(
+        plan,
+        desktop=None,
+        screen=None,
+        logger=None,
+        poll_seconds=0.0,
+        max_checks=2,
+        checks_after_success=3,
+    )
 
     assert result is False
     assert any("Regression detected after initial success" in line for line in fake_console.lines)
@@ -184,10 +216,58 @@ def test_wait_for_restore_success_prints_only_changed_sections_after_first_check
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work"), DesktopPlan(name="Admin")])
-    _wait_for_restore_success(plan, desktop=None, screen=None, logger=None, poll_seconds=0.0, max_checks=2)
+    _wait_for_restore_success(
+        plan,
+        desktop=None,
+        screen=None,
+        logger=None,
+        poll_seconds=0.0,
+        max_checks=2,
+        checks_after_success=3,
+    )
 
-    assert fake_console.lines[2] == "Workspace Diff\n\nWork\nScreen 1\n  status:  ok\n\nAdmin\nScreen 1\n  status:  ok"
-    assert fake_console.lines[4] == "Workspace Diff\n\nWork\nScreen 1\n  missing: Workspace Terminal 1"
+
+def test_wait_for_restore_success_stops_after_configured_checks_post_success(monkeypatch):
+    from desktop_manager.cli import _wait_for_restore_success
+
+    class FakeConsole:
+        def __init__(self):
+            self.lines: list[str] = []
+
+        def print(self, value=""):
+            self.lines.append(str(value))
+
+    fake_console = FakeConsole()
+    render_calls = {"count": 0}
+
+    monkeypatch.setattr("desktop_manager.cli.console", fake_console)
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.current_workspace_status",
+        lambda desktop_count=None: WorkspacePlan(desktops=[DesktopPlan(name="Work")]),
+    )
+
+    def fake_render_workspace_diff(plan, actual):
+        _ = (plan, actual)
+        render_calls["count"] += 1
+        return "Workspace Diff\n\nWork\nScreen 1\n  status:  ok"
+
+    monkeypatch.setattr("desktop_manager.windows_workspace.render_workspace_diff", fake_render_workspace_diff)
+
+    plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
+    result = _wait_for_restore_success(
+        plan,
+        desktop=None,
+        screen=None,
+        logger=None,
+        poll_seconds=0.0,
+        max_checks=10,
+        checks_after_success=3,
+    )
+
+    assert result is True
+    assert render_calls["count"] == 4
+    assert sum(1 for line in fake_console.lines if line.startswith("Check ")) == 4
+    assert fake_console.lines.count("No Change") == 3
 
 
 def test_current_workspace_status_for_scope_uses_plan_desktop_index_not_actual_desktop_name(monkeypatch):

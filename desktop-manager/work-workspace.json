@@ -59,8 +59,8 @@
           "name": "Workspace Terminal 3",
           "type": "terminal",
           "cwd": "{workspace}",
-          "command": "opencode",
-          "summary": "Opens a third OpenCode terminal in the workspace root.",
+          "command": "copilot",
+          "summary": "Opens a second GitHub Copilot terminal in the workspace root.",
           "shell": "wt-pwsh",
           "delay_ms": 500,
           "window_title": "Workspace Terminal 3",
@@ -99,7 +99,7 @@
         {
           "name": "Claude Desktop",
           "type": "app",
-          "path": "claude.exe",
+          "path": "C:\\Program Files\\WindowsApps\\Claude_1.3883.0.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe",
           "summary": "Opens Claude Desktop.",
           "delay_ms": 1200,
           "placement": {
@@ -120,9 +120,9 @@
           "placement": {
             "screen": 2,
             "layout": {
-              "mode": "halves",
+              "mode": "full",
               "slot": 1,
-              "orientation": "vertical"
+              "orientation": null
             }
           },
           "window_process_name": "Fork.exe"
@@ -138,21 +138,6 @@
           "summary": "Opens Chrome with the believe profile.",
           "delay_ms": 1400,
           "placement": {
-            "screen": 2,
-            "layout": {
-              "mode": "halves",
-              "slot": 2,
-              "orientation": "vertical"
-            }
-          },
-          "window_process_name": "chrome.exe"
-        },
-        {
-          "name": "1Password",
-          "type": "app",
-          "path": "1Password.exe",
-          "delay_ms": 900,
-          "placement": {
             "screen": 3,
             "layout": {
               "mode": "halves",
@@ -160,7 +145,7 @@
               "orientation": "vertical"
             }
           },
-          "window_process_name": "1Password.exe"
+          "window_process_name": "chrome.exe"
         }
       ]
     },
@@ -217,11 +202,27 @@
           "placement": {
             "screen": 3,
             "layout": {
-              "mode": "full",
-              "slot": 1
+              "mode": "halves",
+              "slot": 1,
+              "orientation": "vertical"
             }
           },
           "window_process_name": "slack.exe"
+        },
+        {
+          "name": "1Password",
+          "type": "app",
+          "path": "1Password.exe",
+          "delay_ms": 900,
+          "placement": {
+            "screen": 3,
+            "layout": {
+              "mode": "halves",
+              "slot": 2,
+              "orientation": "vertical"
+            }
+          },
+          "window_process_name": "1Password.exe"
         }
       ]
     },

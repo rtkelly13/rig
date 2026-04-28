@@ -67,6 +67,56 @@ def test_ensure_current_desktop_number_emits_virtual_desktop_change_event(monkey
     assert events == ["Virtual desktop changed: 1 -> 2 (ensure_current_desktop_number)"]
 
 
+def test_ensure_current_desktop_number_anchors_via_hotkeys_when_direct_navigation_stalls(monkeypatch):
+    current = {"desktop": 1}
+    go_to_calls: list[int] = []
+    switch_calls: list[int] = []
+    right_calls: list[int] = []
+    hotkey_calls: list[str] = []
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["desktop"])
+    monkeypatch.setattr("desktop_manager.win32.go_to_desktop_number", lambda desktop_index: go_to_calls.append(desktop_index))
+    monkeypatch.setattr(
+        "desktop_manager.win32._send_virtual_desktop_hotkey",
+        lambda direction, **_kwargs: hotkey_calls.append(direction),
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.switch_leftmost",
+        lambda steps: switch_calls.append(steps) or current.__setitem__("desktop", 1),
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.move_right",
+        lambda steps: right_calls.append(steps) or current.__setitem__("desktop", 1 + steps),
+    )
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    from desktop_manager.windows_workspace import ensure_current_desktop_number
+
+    assert ensure_current_desktop_number(3, settle_seconds=0.1, max_attempts=1) is True
+    assert go_to_calls == [3]
+    assert hotkey_calls == ["right", "right"]
+    assert switch_calls == [5]
+    assert right_calls == [2]
+
+
+def test_ensure_current_desktop_number_fails_when_current_desktop_stays_unknown(monkeypatch):
+    switch_calls: list[int] = []
+    right_calls: list[int] = []
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", switch_calls.append)
+    monkeypatch.setattr("desktop_manager.win32.move_right", right_calls.append)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    from desktop_manager.windows_workspace import ensure_current_desktop_number
+
+    assert ensure_current_desktop_number(2, settle_seconds=0.1, max_attempts=0) is False
+    assert switch_calls == [4]
+    assert right_calls == [1]
+
+
 def test_capture_workspace_plan_uses_cross_desktop_inventory(monkeypatch, tmp_path: Path):
     from desktop_manager.windows_workspace import capture_workspace_plan
 

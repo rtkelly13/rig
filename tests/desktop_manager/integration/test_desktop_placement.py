@@ -89,3 +89,33 @@ def test_ensure_current_desktop_number_uses_pyvda_current(monkeypatch, fake_desk
 
     assert ensure_current_desktop_number(4, settle_seconds=0.1) is True
     assert fake_desktop_navigation["go_to_desktop"] == [4]
+
+
+def test_ensure_current_desktop_number_falls_back_to_leftmost_anchor_when_pyvda_stalls(
+    monkeypatch, fake_desktop_navigation: dict[str, list[Any]]
+):
+    current = {"value": 2}
+
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["value"])
+
+    def fake_go_to_desktop_number(desktop_index: int) -> None:
+        fake_desktop_navigation["go_to_desktop"].append(desktop_index)
+        assert desktop_index == 4
+
+    def fake_switch_leftmost(steps: int) -> None:
+        fake_desktop_navigation["switch_leftmost"].append(steps)
+        current["value"] = 1
+
+    def fake_move_right(steps: int) -> None:
+        fake_desktop_navigation["move_right"].append(steps)
+        current["value"] = 1 + steps
+
+    monkeypatch.setattr("desktop_manager.win32.go_to_desktop_number", fake_go_to_desktop_number)
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", fake_switch_leftmost)
+    monkeypatch.setattr("desktop_manager.win32.move_right", fake_move_right)
+    monkeypatch.setattr("desktop_manager.win32._send_virtual_desktop_hotkey", lambda *_args, **_kwargs: None)
+
+    assert ensure_current_desktop_number(4, settle_seconds=0.1, max_attempts=1) is True
+    assert fake_desktop_navigation["go_to_desktop"] == [4]
+    assert fake_desktop_navigation["switch_leftmost"] == [6]
+    assert fake_desktop_navigation["move_right"] == [3]

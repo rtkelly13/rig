@@ -206,6 +206,24 @@ def restore(
         "--wait-for-success",
         help="After restore, check every 10 seconds whether the UI state still matches the plan.",
     ),
+    wait_poll_seconds: float = typer.Option(
+        10.0,
+        "--wait-poll-seconds",
+        min=0.0,
+        help="Seconds between wait-for-success checks.",
+    ),
+    wait_max_checks: int = typer.Option(
+        18,
+        "--wait-max-checks",
+        min=1,
+        help="Maximum wait-for-success checks before giving up if success is never reached.",
+    ),
+    wait_checks_after_success: int = typer.Option(
+        3,
+        "--wait-checks-after-success",
+        min=1,
+        help="Additional checks to run after the first successful state before continuing.",
+    ),
 ) -> None:
     """Restore the workspace from a saved plan."""
     from desktop_manager.windows_workspace import (
@@ -259,7 +277,15 @@ def restore(
             console.print(_console_safe_text(render_workspace_diff(plan, actual_plan)))
 
         if not dry_run and wait_for_success:
-            is_stable = _wait_for_restore_success(plan, desktop=desktop, screen=screen, logger=logger)
+            is_stable = _wait_for_restore_success(
+                plan,
+                desktop=desktop,
+                screen=screen,
+                logger=logger,
+                poll_seconds=wait_poll_seconds,
+                max_checks=wait_max_checks,
+                checks_after_success=wait_checks_after_success,
+            )
             if not is_stable:
                 raise typer.Exit(code=1)
 
@@ -277,6 +303,7 @@ def _wait_for_restore_success(
     logger: RestoreRunLogger | None,
     poll_seconds: float = 10.0,
     max_checks: int = 18,
+    checks_after_success: int = 3,
 ) -> bool:
     from desktop_manager.windows_workspace import current_workspace_status, render_workspace_diff
 
@@ -296,6 +323,7 @@ def _wait_for_restore_success(
 
     console.print("\n[bold]Wait For Success[/bold]")
     saw_success = False
+    success_checks_remaining: int | None = None
     previous_diff: str | None = None
     for check_index in range(1, max_checks + 1):
         actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
@@ -318,6 +346,12 @@ def _wait_for_restore_success(
                     logger.log(f"WAIT {line}")
         if is_success:
             saw_success = True
+            if success_checks_remaining is None:
+                success_checks_remaining = checks_after_success
+            else:
+                success_checks_remaining -= 1
+            if success_checks_remaining <= 0:
+                return True
         elif saw_success:
             console.print(f"[red]Regression detected after initial success on check {check_index}.[/red]")
             if logger is not None:

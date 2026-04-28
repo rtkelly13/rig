@@ -10,6 +10,7 @@ import pytest
 from desktop_manager.models import DesktopPlan
 from desktop_manager.windows_workspace import (
     LiveWindow,
+    WindowSnapshot,
     build_sample_plan,
     create_restore_run_logger,
     restore_workspace,
@@ -63,6 +64,118 @@ def test_restore_workspace_logs_post_entry_state(monkeypatch, tmp_path: Path):
     log_text = logger.run_log_path.read_text(encoding="utf-8")
     assert "Post-entry status for Workspace Terminal 1" in log_text
     assert "STATE Work" in log_text
+
+
+def test_restore_workspace_reanchors_before_post_entry_status_when_desktop_drifts(monkeypatch, tmp_path: Path):
+    plan = build_sample_plan(tmp_path, terminal_count=1)
+    logger = create_restore_run_logger(tmp_path / "workspace.json")
+
+    current_desktop = {"value": 1}
+    status_desktops: list[int | None] = []
+    ensure_calls: list[int] = []
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current_desktop["value"])
+    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
+
+    def fake_ensure_current_desktop_number(desktop_index, **_kwargs):
+        ensure_calls.append(desktop_index)
+        current_desktop["value"] = desktop_index
+        return True
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", fake_ensure_current_desktop_number)
+
+    def fake_current_desktop_status(desktop_name=None):
+        status_desktops.append(current_desktop["value"])
+        return DesktopPlan(name=desktop_name or "Work", captured_windows=[])
+
+    monkeypatch.setattr("desktop_manager.restore.current_desktop_status", fake_current_desktop_status)
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+
+    def fake_apply_window_placement(*_args, **_kwargs):
+        current_desktop["value"] = 2
+        return (True, False)
+
+    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", fake_apply_window_placement)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger, target_desktop="Work")
+
+    assert status_desktops
+    assert all(item == 1 for item in status_desktops)
+    assert ensure_calls[-1] == 1
+    log_text = logger.run_log_path.read_text(encoding="utf-8")
+    assert "Desktop drift detected before post-entry status for Workspace Terminal 1" in log_text
+
+
+def test_restore_workspace_retries_desktop_when_completion_check_fails(monkeypatch, tmp_path: Path):
+    plan = build_sample_plan(tmp_path, terminal_count=1)
+    logger = create_restore_run_logger(tmp_path / "workspace.json")
+
+    current_desktop = {"value": 1}
+    launches: list[str] = []
+    status_calls = {"count": 0}
+
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current_desktop["value"])
+    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
+    monkeypatch.setattr(
+        "desktop_manager.win32.ensure_current_desktop_number",
+        lambda desktop_index, **_kwargs: current_desktop.__setitem__("value", desktop_index) or True,
+    )
+
+    def fake_inventory_reusable_windows(**_kwargs):
+        if launches:
+            return [
+                LiveWindow(
+                    hwnd=101,
+                    title="OpenCode",
+                    process_name="WindowsTerminal.exe",
+                    desktop_number=1,
+                    screen_number=1,
+                    inferred_placement=plan.desktops[0].launch[0].placement,
+                )
+            ]
+        return []
+
+    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, *_args, **_kwargs: launches.append(entry.name))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+
+    def fake_current_desktop_status(desktop_name=None):
+        status_calls["count"] += 1
+        if status_calls["count"] <= 3:
+            return DesktopPlan(name=desktop_name or "Work", captured_windows=[])
+        return DesktopPlan(
+            name=desktop_name or "Work",
+            captured_windows=[
+                WindowSnapshot(title="OpenCode", process_name="WindowsTerminal.exe", screen_number=2)
+            ],
+        )
+
+    monkeypatch.setattr("desktop_manager.restore.current_desktop_status", fake_current_desktop_status)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True, logger=logger, target_desktop="Work")
+
+    assert any(action.startswith("  - terminal `Workspace Terminal 1`") for action in actions)
+    assert launches == ["Workspace Terminal 1", "Workspace Terminal 1"]
+    log_text = logger.run_log_path.read_text(encoding="utf-8")
+    assert "Desktop 1 completion check failed on attempt 1" in log_text
+    assert "Retrying desktop 1: attempt 2 of 3" in log_text
+    assert "Desktop 1 completion check passed on attempt 2" in log_text
 
 
 def test_restore_workspace_with_close_dry_run_reports_close_action(tmp_path: Path):
@@ -328,11 +441,14 @@ def test_restore_workspace_returns_to_starting_desktop(monkeypatch, tmp_path: Pa
     )
     monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
     monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.restore.current_desktop_status", lambda **_kwargs: None)
     monkeypatch.setattr(
-        "desktop_manager.restore.restore_desktop_with_options",
-        lambda *_args, **_kwargs: ([f"Desktop {_args[1]}: {_args[0].name}"], [], []),
+        "desktop_manager.restore.current_desktop_status",
+        lambda desktop_name=None, **_kwargs: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
     )
+    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True)
@@ -523,8 +639,16 @@ def test_restore_workspace_does_not_retry_failed_reuse_candidate(monkeypatch, tm
         desktop_number=1,
     )
 
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
     monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
     monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [candidate])
+    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        "desktop_manager.restore.current_desktop_status",
+        lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
+    )
     monkeypatch.setattr(
         "desktop_manager.restore.move_existing_window_to_entry",
         lambda _live_window, _desktop_index, entry: (_ for _ in ()).throw(RuntimeError(f"failed to move {entry.name}")),
@@ -533,6 +657,9 @@ def test_restore_workspace_does_not_retry_failed_reuse_candidate(monkeypatch, tm
     launched: list[str] = []
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
     monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     # Act
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True)

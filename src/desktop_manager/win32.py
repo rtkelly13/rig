@@ -236,6 +236,18 @@ def go_to_desktop_number(desktop_index: int) -> None:
     _record_virtual_desktop_change(before, after, reason=f"go_to_desktop_number target={desktop_index}")
 
 
+def _anchor_to_desktop_via_hotkeys(desktop_index: int, *, settle_seconds: float) -> int | None:
+    switch_leftmost(desktop_index + 2)
+    anchored_desktop = get_current_desktop_number()
+    if anchored_desktop != 1 and desktop_index > 1:
+        anchored_desktop = 1
+    if desktop_index > 1:
+        move_right(desktop_index - 1)
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+    return get_current_desktop_number()
+
+
 def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float = 0.0, max_attempts: int = 3) -> bool:
     ensure_windows()
     for _ in range(max(1, max_attempts)):
@@ -248,15 +260,17 @@ def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float =
             break
         if settle_seconds > 0:
             time.sleep(settle_seconds)
+        current_desktop = get_current_desktop_number()
+        if current_desktop == desktop_index:
+            return True
 
     current_desktop = get_current_desktop_number()
     if current_desktop == desktop_index:
         return True
 
     if current_desktop is None:
-        switch_leftmost(desktop_index + 2)
-        if desktop_index > 1:
-            move_right(desktop_index - 1)
+        final_desktop = _anchor_to_desktop_via_hotkeys(desktop_index, settle_seconds=settle_seconds)
+        return final_desktop == desktop_index
     elif current_desktop > desktop_index:
         for _ in range(current_desktop - desktop_index):
             _send_virtual_desktop_hotkey("left", settle_seconds=0.08, reason="ensure_current_desktop_number")
@@ -267,7 +281,11 @@ def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float =
     if settle_seconds > 0:
         time.sleep(settle_seconds)
     final_desktop = get_current_desktop_number()
-    return final_desktop is None or final_desktop == desktop_index
+    if final_desktop == desktop_index:
+        return True
+
+    final_desktop = _anchor_to_desktop_via_hotkeys(desktop_index, settle_seconds=settle_seconds)
+    return final_desktop == desktop_index
 
 
 def get_window_desktop_number(hwnd: int) -> int | None:

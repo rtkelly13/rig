@@ -11,6 +11,11 @@ from desktop_manager.restore_planner import resolve_target_desktop_index
 
 if TYPE_CHECKING:
     from desktop_manager.restore import RestoreFailureFallbacks
+
+
+_MAX_DESKTOP_RESTORE_ATTEMPTS = 3
+
+
 def restore_workspace_with_options(
     plan: WorkspacePlan,
     *,
@@ -125,7 +130,7 @@ def restore_workspace_with_options(
                 f"Captured desktop {desktop_step.desktop_index} status before restore: "
                 f"{len(current_desktop.captured_windows)} visible window(s)"
             )
-        desktop_pending = _execute_desktop_step(
+        desktop_pending = _execute_desktop_with_retries(
             plan,
             desktop_step,
             preserved_hwnds=preserved_hwnds,
@@ -301,9 +306,10 @@ def _execute_desktop_step(
         time.sleep(0.5)
 
     for entry_step in desktop_step.entry_steps:
-        commands.ensure_current_desktop_number(entry_step.desktop_index, settle_seconds=0.1)
+        confirmed = commands.ensure_current_desktop_number(entry_step.desktop_index, settle_seconds=0.1)
         if logger is not None:
-            logger.log(f"Desktop {entry_step.desktop_index} pre-entry check for {entry_step.entry.name}: confirmed")
+            anchor_status = "confirmed" if confirmed else "best-effort only"
+            logger.log(f"Desktop {entry_step.desktop_index} pre-entry check for {entry_step.entry.name}: {anchor_status}")
         if entry_step.action_kind == "reuse" and entry_step.reusable_window is not None:
             pending_second_pass_entries.extend(
                 _execute_reuse_step(
@@ -478,6 +484,15 @@ def _execute_launch_step(
                 f"Applied placement {entry.placement.to_dict()} to {entry.name} "
                 f"after {time.monotonic() - placement_started_at:.2f}s"
             )
+        _ensure_desktop_anchor(
+            entry_step.desktop_index,
+            entry_name=entry.name,
+            reason="post-entry status",
+            logger=logger,
+            queries=queries,
+            commands=commands,
+            settle_seconds=min(plan.switch_delay_ms / 1000, 0.2),
+        )
         _log_post_entry_desktop_state(entry, entry_step.desktop, logger=logger, plan=plan, queries=queries)
         if entry.type != "terminal":
             if is_entry_target_confirmed(entry, entry_step.desktop_index, timeout_seconds=0.35):
@@ -492,6 +507,127 @@ def _execute_launch_step(
             logger.log(f"FAILED placement {entry.name}: {err}")
 
     return pending_second_pass_entries
+
+
+def _execute_desktop_with_retries(
+    plan: WorkspacePlan,
+    desktop_step: PlannedDesktopExecution,
+    *,
+    preserved_hwnds: set[int],
+    logger: RestoreRunLogger | None,
+    queries: WorkspaceQueries,
+    commands: WorkspaceCommands,
+    fallback_state: RestoreFailureFallbacks,
+) -> list[LaunchEntry]:
+    pending_second_pass_entries: list[LaunchEntry] = []
+    desktop_complete = False
+
+    for attempt_index in range(1, _MAX_DESKTOP_RESTORE_ATTEMPTS + 1):
+        if attempt_index > 1:
+            desktop_step.close_existing = False
+            _refresh_desktop_execution_plan(
+                plan,
+                desktop_step,
+                diff_existing=True,
+                logger=logger,
+                queries=queries,
+                preserved_hwnds=preserved_hwnds,
+            )
+            if logger is not None:
+                logger.log(
+                    f"Retrying desktop {desktop_step.desktop_index}: attempt {attempt_index} of {_MAX_DESKTOP_RESTORE_ATTEMPTS}"
+                )
+
+        pending_second_pass_entries = _execute_desktop_step(
+            plan,
+            desktop_step,
+            preserved_hwnds=preserved_hwnds,
+            logger=logger,
+            queries=queries,
+            commands=commands,
+            fallback_state=fallback_state,
+        )
+        desktop_complete, completion_diff = _verify_desktop_completion(
+            plan,
+            desktop_step,
+            logger=logger,
+            queries=queries,
+            commands=commands,
+        )
+        if desktop_complete:
+            if logger is not None:
+                logger.log(f"Desktop {desktop_step.desktop_index} completion check passed on attempt {attempt_index}")
+            return []
+
+        if logger is not None:
+            logger.log(f"Desktop {desktop_step.desktop_index} completion check failed on attempt {attempt_index}")
+            for line in completion_diff.splitlines()[1:]:
+                logger.log(f"VERIFY {line}")
+
+    if logger is not None:
+        logger.log(
+            f"Desktop {desktop_step.desktop_index} incomplete after {_MAX_DESKTOP_RESTORE_ATTEMPTS} attempt(s); continuing"
+        )
+    return pending_second_pass_entries
+
+
+def _verify_desktop_completion(
+    plan: WorkspacePlan,
+    desktop_step: PlannedDesktopExecution,
+    *,
+    logger: RestoreRunLogger | None,
+    queries: WorkspaceQueries,
+    commands: WorkspaceCommands,
+) -> tuple[bool, str]:
+    from desktop_manager.visualization import render_workspace_diff
+
+    _ensure_desktop_anchor(
+        desktop_step.desktop_index,
+        entry_name=desktop_step.desktop.name,
+        reason="desktop completion check",
+        logger=logger,
+        queries=queries,
+        commands=commands,
+        settle_seconds=min(plan.switch_delay_ms / 1000, 0.2),
+    )
+    actual_desktop = queries.current_desktop_status(desktop_name=desktop_step.desktop.name)
+    scoped_plan = WorkspacePlan(
+        version=plan.version,
+        workspace=plan.workspace,
+        personal_workspace=plan.personal_workspace,
+        switch_delay_ms=plan.switch_delay_ms,
+        desktops=[desktop_step.desktop],
+        notes=plan.notes,
+        aliases=plan.aliases,
+    )
+    diff = render_workspace_diff(scoped_plan, WorkspacePlan(desktops=[actual_desktop]))
+    is_complete = all(token not in diff for token in ("missing:", "extra:", "misplaced:", "borrowed:"))
+    return is_complete, diff
+
+
+def _ensure_desktop_anchor(
+    desktop_index: int,
+    *,
+    entry_name: str,
+    reason: str,
+    logger: RestoreRunLogger | None,
+    queries: WorkspaceQueries,
+    commands: WorkspaceCommands,
+    settle_seconds: float,
+) -> None:
+    current_desktop = queries.get_current_desktop_number()
+    if current_desktop == desktop_index:
+        return
+
+    confirmed = commands.ensure_current_desktop_number(desktop_index, settle_seconds=settle_seconds)
+    if logger is None or current_desktop is None:
+        return
+
+    anchor_status = "confirmed" if confirmed else "best-effort only"
+    logger.log(
+        f"Desktop drift detected before {reason} for {entry_name}: "
+        f"on desktop {current_desktop}, expected {desktop_index}; re-anchored ({anchor_status})"
+    )
 
 
 def _should_force_terminal_relaunch(entry: LaunchEntry) -> bool:
