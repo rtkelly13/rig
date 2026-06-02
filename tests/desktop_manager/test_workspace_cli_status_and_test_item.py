@@ -49,6 +49,39 @@ def test_status_command_prints_current_windows(monkeypatch):
     assert "(no visible windows)" in result.stdout
 
 
+def test_status_command_replaces_unprintable_window_title_chars(monkeypatch):
+    from desktop_manager.cli import app
+
+    runner = CliRunner()
+    monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.get_virtual_desktop_count",
+        lambda: 1,
+    )
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.current_workspace_status",
+        lambda desktop_count=None: WorkspacePlan(
+            desktops=[
+                DesktopPlan(
+                    name="Desktop 1",
+                    captured_windows=[
+                        WindowSnapshot(
+                            title="⠐ Optimize Claude Code token usage and settings",
+                            process_name="WindowsTerminal.exe",
+                            screen_number=1,
+                        )
+                    ],
+                )
+            ]
+        ),
+    )
+
+    result = runner.invoke(app, ["workspace", "status", "--verbose"])
+
+    assert result.exit_code == 0
+    assert "Optimize Claude Code token usage and settings" in result.stdout
+
+
 def test_test_item_command_uses_launch_single_entry(monkeypatch, tmp_path: Path):
     from desktop_manager.cli import app
 

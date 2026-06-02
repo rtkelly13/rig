@@ -18,6 +18,7 @@ from desktop_manager.windows_workspace import (
     choose_best_window_handle,
     current_desktop_status,
     current_window_handles_to_preserve,
+    launch_entry,
     monitor_work_area_by_number,
     placement_rect_for,
     primary_monitor_work_area,
@@ -338,6 +339,116 @@ def test_build_terminal_command_includes_restore_metadata(tmp_path: Path):
     assert "$env:OPENCODE_RESTORE_TOKEN = 'token-1234'" in decoded_command
     assert "$env:OPENCODE_RESTORE_ENTRY = 'Workspace Terminal 1'" in decoded_command
     assert decoded_command.endswith("opencode")
+
+
+def test_terminal_command_name_handles_bare_and_pathed_commands():
+    from desktop_manager.restore import _terminal_command_name
+
+    assert _terminal_command_name("opencode") == "opencode"
+    assert _terminal_command_name("copilot --help") == "copilot"
+    assert _terminal_command_name(r'"C:\Tools\claude.exe" --version') == "claude.exe"
+
+
+def test_terminal_command_initializer_matches_known_tools():
+    from desktop_manager.restore import _terminal_command_initializer_for_entry
+
+    assert _terminal_command_initializer_for_entry(
+        LaunchEntry(name="OpenCode", type="terminal", command="opencode", cwd="{workspace}", shell="wt-pwsh")
+    ) is not None
+    assert _terminal_command_initializer_for_entry(
+        LaunchEntry(name="Claude", type="terminal", command="claude", cwd="{workspace}", shell="wt-pwsh")
+    ) is not None
+    assert _terminal_command_initializer_for_entry(
+        LaunchEntry(name="Copilot", type="terminal", command="copilot", cwd="{workspace}", shell="wt-pwsh")
+    ) is not None
+    assert _terminal_command_initializer_for_entry(
+        LaunchEntry(name="Pwsh", type="terminal", command="pwsh", cwd="{workspace}", shell="wt-pwsh")
+    ) is None
+
+
+def test_build_terminal_command_leaves_runtime_command_unchanged(tmp_path: Path):
+    entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+    )
+
+    command = build_terminal_command(entry, {"workspace": str(tmp_path)})
+
+    encoded_command = command[-1]
+    decoded_command = base64.b64decode(encoded_command).decode("utf-16le")
+    assert decoded_command.endswith("opencode")
+
+
+def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
+    runs: list[tuple[list[str], dict[str, str]]] = []
+
+    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr("desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"])
+    monkeypatch.setattr(
+        "desktop_manager.restore.subprocess.run",
+        lambda args, **kwargs: runs.append((args, kwargs["env"])) or SimpleNamespace(returncode=0),
+    )
+    monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", Path.cwd() / "tmp-opencode-init.lock")
+
+    from desktop_manager.restore import _ensure_terminal_command_initializer, _terminal_command_initializers
+
+    initializer = _terminal_command_initializers()[0]
+    _ensure_terminal_command_initializer(initializer)
+    _ensure_terminal_command_initializer(initializer)
+
+    assert len(runs) == 1
+    assert runs[0][0] == [r"C:\baseline\opencode.exe", "upgrade"]
+
+
+def test_resolve_update_commands_for_supported_tools(monkeypatch):
+    from desktop_manager.restore import _resolve_opencode_update_command, _resolve_path_update_command
+
+    monkeypatch.setattr("desktop_manager.restore._resolve_opencode_baseline_binary", lambda: r"C:\baseline\opencode.exe")
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_executable_on_path",
+        lambda name: {
+            "claude": r"C:\Tools\claude.exe",
+            "copilot": r"C:\Tools\copilot.exe",
+        }.get(name),
+    )
+
+    assert _resolve_opencode_update_command() == [r"C:\baseline\opencode.exe", "upgrade"]
+    assert _resolve_path_update_command("claude", "update") == [r"C:\Tools\claude.exe", "update"]
+    assert _resolve_path_update_command("copilot", "update") == [r"C:\Tools\copilot.exe", "update"]
+
+
+def test_launch_entry_runs_terminal_initializer_once_before_multiple_terminal_launches(monkeypatch, tmp_path: Path):
+    entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+    )
+    init_runs: list[list[str]] = []
+    popen_commands: list[list[str]] = []
+
+    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", tmp_path / "opencode-init.lock")
+    monkeypatch.setattr("desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"])
+    monkeypatch.setattr(
+        "desktop_manager.restore.subprocess.run",
+        lambda args, **_kwargs: init_runs.append(args) or SimpleNamespace(returncode=0),
+    )
+    monkeypatch.setattr(
+        "desktop_manager.restore.subprocess.Popen",
+        lambda command, **_kwargs: popen_commands.append(command) or SimpleNamespace(),
+    )
+    monkeypatch.setattr("desktop_manager.restore.find_windows_terminal_executable", lambda: "wt.exe")
+
+    launch_entry(entry, {"workspace": str(tmp_path)})
+    launch_entry(entry, {"workspace": str(tmp_path)})
+
+    assert init_runs == [[r"C:\baseline\opencode.exe", "upgrade"]]
+    assert len(popen_commands) == 2
 
 
 def test_wait_for_window_for_entry_allows_terminal_process_fallback(monkeypatch):

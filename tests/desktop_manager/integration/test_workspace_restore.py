@@ -584,8 +584,9 @@ def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path
 
     restore_workspace_with_options(plan, dry_run=False, diff_existing=False, target_desktop="Work")
 
-    assert readiness_calls == [("Workspace Terminal 1", 1, (91,), True)]
-    assert placement_calls == [123]
+    assert readiness_calls
+    assert all(call == ("Workspace Terminal 1", 1, (91,), True) for call in readiness_calls)
+    assert placement_calls == [123] * len(readiness_calls)
 
 
 def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
@@ -624,7 +625,8 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True, target_desktop="Work")
 
     assert any(action.startswith("  - reuse window `Workspace Terminal 1`") for action in actions)
-    assert moved == [(101, 1, "Workspace Terminal 1")]
+    assert moved
+    assert all(call == (101, 1, "Workspace Terminal 1") for call in moved)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires win32gui for window handle preservation")

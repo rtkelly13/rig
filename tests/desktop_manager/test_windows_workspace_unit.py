@@ -195,6 +195,40 @@ def test_window_identity_match_score_prefers_terminal_command_hint():
     assert copilot_score > opencode_score
 
 
+def test_window_identity_match_score_prefers_claude_terminal_command_hint():
+    claude_entry = LaunchEntry(
+        name="Personal Terminal 2",
+        type="terminal",
+        command="claude --allow-dangerously-skip-permissions",
+        cwd="{personal-workspace}",
+        shell="wt-pwsh",
+        window_process_name="WindowsTerminal.exe",
+    )
+    opencode_entry = LaunchEntry(
+        name="Personal Terminal 1",
+        type="terminal",
+        command="opencode",
+        cwd="{personal-workspace}",
+        shell="wt-pwsh",
+        window_process_name="WindowsTerminal.exe",
+    )
+
+    claude_score = window_identity_match_score(
+        claude_entry,
+        "⠐ Optimize Claude Code token usage and settings",
+        "WindowsTerminal.exe",
+        {},
+    )
+    opencode_score = window_identity_match_score(
+        opencode_entry,
+        "⠐ Optimize Claude Code token usage and settings",
+        "WindowsTerminal.exe",
+        {},
+    )
+
+    assert claude_score > opencode_score
+
+
 def test_window_identity_match_score_does_not_match_slack_app_to_chrome_tab_title():
     entry = LaunchEntry(
         name="Slack",
@@ -458,6 +492,16 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "admin_entries": [entry.name for entry in plan.desktops[1].launch],
         "personal_entries": [entry.name for entry in plan.desktops[2].launch],
         "chrome_entries": [{"name": entry.name, "profile": entry.args[-1]} for entry in chrome_entries],
+        "work_screen_3_entries": [
+            {
+                "name": entry.name,
+                "screen": entry.placement.screen if entry.placement is not None else None,
+                "slot": entry.placement.layout.slot if entry.placement is not None else None,
+                "orientation": entry.placement.layout.orientation if entry.placement is not None else None,
+            }
+            for entry in plan.desktops[0].launch
+            if entry.placement is not None and entry.placement.screen == 3
+        ],
     } == {
         "desktop_names": ["Work", "Admin", "Personal"],
         "work_terminal_names": [
@@ -470,6 +514,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Admin Browser - Believe Profile",
             "Google Meet + Calendar - Believe Profile",
             "Slack",
+            "1Password",
         ],
         "personal_entries": [
             "Obsidian Vault",
@@ -480,7 +525,11 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Fork",
         ],
         "chrome_entries": [
-            {"name": "Chrome - Believe Profile", "profile": "--profile-directory=Profile 3"},
+            {"name": "Chrome - Believe Profile", "profile": "--profile-directory={chrome-profile-believe}"},
+        ],
+        "work_screen_3_entries": [
+            {"name": "Chrome - Believe Profile", "screen": 3, "slot": 1, "orientation": "vertical"},
+            {"name": "VS Code PRs To Review", "screen": 3, "slot": 2, "orientation": "vertical"},
         ],
     }
 

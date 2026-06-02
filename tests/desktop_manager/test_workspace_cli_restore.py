@@ -118,3 +118,40 @@ def test_restore_command_fails_when_wait_for_success_detects_regression(monkeypa
     result = runner.invoke(app, ["workspace", "restore", "--config", str(config), "--wait-for-success"])
 
     assert result.exit_code == 1
+
+
+def test_audit_command_reports_clean_state(monkeypatch, tmp_path: Path):
+    from desktop_manager.cli import app
+
+    runner = CliRunner()
+    config = tmp_path / "workspace.json"
+    config.write_text('{"desktops":[{"name":"Work","launch":[]}]}', encoding="utf-8")
+    plan = WorkspacePlan(desktops=[])
+
+    monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: plan)
+    monkeypatch.setattr("desktop_manager.windows_workspace.current_workspace_status", lambda desktop_count=None: plan)
+    monkeypatch.setattr("desktop_manager.windows_workspace.render_workspace_diff", lambda _plan, _actual: "Workspace Diff\nclean")
+
+    result = runner.invoke(app, ["workspace", "audit", "--config", str(config)])
+
+    assert result.exit_code == 0
+    assert "Workspace Audit" in result.stdout
+    assert "Audit passed" in result.stdout
+
+
+def test_audit_command_reports_drift(monkeypatch, tmp_path: Path):
+    from desktop_manager.cli import app
+
+    runner = CliRunner()
+    config = tmp_path / "workspace.json"
+    config.write_text('{"desktops":[{"name":"Work","launch":[]}]}', encoding="utf-8")
+    plan = WorkspacePlan(desktops=[])
+
+    monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: plan)
+    monkeypatch.setattr("desktop_manager.windows_workspace.current_workspace_status", lambda desktop_count=None: plan)
+    monkeypatch.setattr("desktop_manager.windows_workspace.render_workspace_diff", lambda _plan, _actual: "Workspace Diff\nmissing: Terminal")
+
+    result = runner.invoke(app, ["workspace", "audit", "--config", str(config)])
+
+    assert result.exit_code == 1
+    assert "Audit found drift" in result.stdout
