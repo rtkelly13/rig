@@ -254,6 +254,12 @@ def _terminal_command_hint_score(entry: LaunchEntry, window_title: str) -> int:
     command = entry.command.casefold()
     if "copilot" in command:
         return 180 if "copilot" in window_title else 0
+    if "claude" in command:
+        if "claude" in window_title:
+            return 180
+        if window_title.startswith("⠐ "):
+            return 160
+        return 0
     if "opencode" in command:
         if "opencode" in window_title:
             return 180

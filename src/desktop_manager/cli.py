@@ -179,6 +179,35 @@ def _config_option() -> Path:
     return default_plan_path()
 
 
+def _workspace_diff_is_clean(diff: str) -> bool:
+    return all(token not in diff for token in ("missing:", "extra:", "misplaced:", "borrowed:"))
+
+
+def _filter_plan_to_desktop(plan: WorkspacePlan, *, desktop: str) -> WorkspacePlan:
+    filtered_desktops = [item for item in plan.desktops if item.name == desktop]
+    return WorkspacePlan(
+        version=plan.version,
+        workspace=plan.workspace,
+        personal_workspace=plan.personal_workspace,
+        switch_delay_ms=plan.switch_delay_ms,
+        desktops=filtered_desktops,
+        notes=plan.notes,
+        aliases=plan.aliases,
+    )
+
+
+def _plan_for_scope(
+    plan: WorkspacePlan,
+    *,
+    desktop: str | None,
+    screen: int | None,
+) -> WorkspacePlan:
+    scoped_plan = _filter_plan_to_desktop(plan, desktop=desktop) if desktop is not None else plan
+    if screen is not None:
+        scoped_plan = _filter_plan_to_screen(scoped_plan, desktop=None, screen=screen)
+    return scoped_plan
+
+
 @workspace_app.command()
 def restore(
     config: Path = typer.Option(
@@ -242,8 +271,7 @@ def restore(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
-    if screen is not None:
-        plan = _filter_plan_to_screen(plan, desktop=desktop, screen=screen)
+    plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
     logger = None if dry_run else create_restore_run_logger(config_path)
 
     if strict:
@@ -307,19 +335,7 @@ def _wait_for_restore_success(
 ) -> bool:
     from desktop_manager.windows_workspace import current_workspace_status, render_workspace_diff
 
-    if desktop is not None:
-        target_desktops = [item for item in plan.desktops if item.name == desktop]
-        target_plan = WorkspacePlan(
-            version=plan.version,
-            workspace=plan.workspace,
-            personal_workspace=plan.personal_workspace,
-            switch_delay_ms=plan.switch_delay_ms,
-            desktops=target_desktops,
-            notes=plan.notes,
-            aliases=plan.aliases,
-        )
-    else:
-        target_plan = plan
+    target_plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
 
     console.print("\n[bold]Wait For Success[/bold]")
     saw_success = False
@@ -328,7 +344,7 @@ def _wait_for_restore_success(
     for check_index in range(1, max_checks + 1):
         actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
         diff = render_workspace_diff(target_plan, actual_plan)
-        is_success = all(token not in diff for token in ("missing:", "extra:", "misplaced:", "borrowed:"))
+        is_success = _workspace_diff_is_clean(diff)
         status_label = "success" if is_success else "not yet stable"
         diff_changed = diff != previous_diff
         console.print(f"Check {check_index}: {status_label}")
@@ -379,6 +395,47 @@ def _current_workspace_status_for_scope(
     if screen is not None:
         actual_plan = _filter_plan_to_screen(actual_plan, desktop=None, screen=screen)
     return actual_plan
+
+
+@workspace_app.command()
+def audit(
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Path to the workspace JSON plan. Defaults to the platform default.",
+    ),
+    desktop: str | None = typer.Option(
+        None,
+        "--desktop",
+        help="Only audit a single desktop by name (e.g. Personal, Work, Admin).",
+    ),
+    screen: int | None = typer.Option(
+        None,
+        "--screen",
+        min=1,
+        help="Only audit entries placed on the specified screen within the targeted desktop(s).",
+    ),
+) -> None:
+    """Compare the saved workspace plan to the live desktop state without changing anything."""
+    from desktop_manager.windows_workspace import load_plan, render_workspace_diff
+
+    config_path = config or _config_option()
+    if not config_path.exists():
+        console.print(f"[red]Config not found:[/red] {config_path}")
+        raise typer.Exit(code=1)
+
+    plan = load_plan(config_path)
+    scoped_plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
+    actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
+    diff = render_workspace_diff(scoped_plan, actual_plan)
+
+    console.print("[bold]Workspace Audit[/bold]")
+    console.print(_console_safe_text(diff))
+    if _workspace_diff_is_clean(diff):
+        console.print("[green]Audit passed.[/green]")
+        return
+    console.print("[yellow]Audit found drift.[/yellow]")
+    raise typer.Exit(code=1)
 
 
 def _filter_plan_to_screen(plan: WorkspacePlan, *, desktop: str | None, screen: int) -> WorkspacePlan:
@@ -467,7 +524,7 @@ def status(
                 line += f"  [dim]({window.process_name})[/dim]"
             if verbose and window.exe_path:
                 line += f"  [dim]{window.exe_path}[/dim]"
-            console.print(line)
+            console.print(_console_safe_text(line))
 
 
 @workspace_app.command(name="wire-machine")
