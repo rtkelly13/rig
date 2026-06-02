@@ -17,6 +17,7 @@ dependencies = [
 [project.scripts]
 desktop-manager = "desktop_manager.cli:main"
 help = "desktop_manager.cli:help_main"
+status = "repo_health.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -29,11 +30,17 @@ required-environments = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/desktop_manager"]
+packages = ["src/desktop_manager", "src/repo_health"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "-ra"
+markers = [
+    "ci: no external dependencies — safe to run in CI",
+    "windows: requires Windows OS with win32 APIs",
+    "integration: requires live system state (open windows, virtual desktops)",
+]
 
 [dependency-groups]
 dev = [

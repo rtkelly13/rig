@@ -11,6 +11,15 @@ Shared development utilities — desktop workspace management, general tooling, 
 # Install dependencies (uses uv package manager)
 uv sync
 
+# Repo health — git state, lint, types, security (quick, no tests)
+uv run status
+
+# Repo health including the test suite
+uv run status --tests
+
+# CI-safe tests only (marked @pytest.mark.ci)
+uv run status --ci
+
 # Lint and format
 uv run ruff check src/
 uv run ruff format src/
@@ -21,10 +30,19 @@ uv run pyright
 # Run tests
 uv run pytest
 uv run pytest tests/test_file.py -k "test_name"  # Single test
+uv run pytest -m ci                               # CI-safe subset only
 
 # Coverage
 uv run pytest --cov=src --cov-report=term-missing -v
 ```
+
+## Pytest Markers
+
+Mark tests so the CI-safe subset can be run without external dependencies:
+
+- `@pytest.mark.ci` — no Windows APIs, no live system state; runs in any CI environment
+- `@pytest.mark.windows` — requires Windows OS with pyvda/win32 APIs
+- `@pytest.mark.integration` — requires live state (open windows, virtual desktops running)
 
 ## Standards
 
