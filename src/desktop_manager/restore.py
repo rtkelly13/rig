@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -32,6 +33,19 @@ from desktop_manager.plan import (
     substitute_placeholders,
     workspace_logs_dir,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalCommandInitializer:
+    command_names: tuple[str, ...]
+    lock_path: Path
+    resolve_update_command: Callable[[], list[str] | None]
+
+
+_TERMINAL_COMMAND_INIT_RESULTS: dict[str, bool] = {}
+_OPENCODE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-opencode-init.lock"
+_CLAUDE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-claude-init.lock"
+_COPILOT_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-copilot-init.lock"
 
 
 def _logger_callback(logger: RestoreRunLogger | None):
@@ -1021,6 +1035,7 @@ def render_startup_runner_script(
 
 def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None) -> None:
     if entry.type == "terminal":
+        _ensure_terminal_command_initialized(entry)
         command = build_terminal_command(entry, substitutions, restore_token=restore_token)
         subprocess.Popen(command, creationflags=_console_creation_flags())
         return
@@ -1121,6 +1136,170 @@ def find_windows_terminal_executable() -> str:
         if candidate.exists():
             return str(candidate)
     return "wt.exe"
+
+
+def _ensure_terminal_command_initialized(entry: LaunchEntry) -> None:
+    initializer = _terminal_command_initializer_for_entry(entry)
+    if initializer is None:
+        return
+    _ensure_terminal_command_initializer(initializer)
+
+
+def _terminal_command_initializer_for_entry(entry: LaunchEntry) -> TerminalCommandInitializer | None:
+    if entry.type != "terminal":
+        return None
+    command_name = _terminal_command_name(entry.command)
+    if command_name is None:
+        return None
+    for initializer in _terminal_command_initializers():
+        if command_name in initializer.command_names:
+            return initializer
+    return None
+
+
+def _terminal_command_initializers() -> tuple[TerminalCommandInitializer, ...]:
+    return (
+        TerminalCommandInitializer(
+            command_names=("opencode",),
+            lock_path=_OPENCODE_INIT_LOCK_PATH,
+            resolve_update_command=_resolve_opencode_update_command,
+        ),
+        TerminalCommandInitializer(
+            command_names=("claude", "claude.exe"),
+            lock_path=_CLAUDE_INIT_LOCK_PATH,
+            resolve_update_command=lambda: _resolve_path_update_command("claude", "update"),
+        ),
+        TerminalCommandInitializer(
+            command_names=("copilot", "copilot.exe"),
+            lock_path=_COPILOT_INIT_LOCK_PATH,
+            resolve_update_command=lambda: _resolve_path_update_command("copilot", "update"),
+        ),
+    )
+
+
+def _terminal_command_name(command: str | None) -> str | None:
+    if command is None:
+        return None
+    stripped = command.strip()
+    if not stripped:
+        return None
+    try:
+        parts = shlex.split(stripped, posix=False)
+    except ValueError:
+        parts = stripped.split(maxsplit=1)
+    if not parts:
+        return None
+    return Path(parts[0].strip('"\'')).name.casefold()
+
+
+def _ensure_terminal_command_initializer(initializer: TerminalCommandInitializer) -> None:
+    command_name = initializer.command_names[0]
+
+    if _TERMINAL_COMMAND_INIT_RESULTS.get(command_name, False):
+        return
+
+    lock_handle = None
+    try:
+        initializer.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_handle = initializer.lock_path.open("a+b")
+        if lock_handle.tell() == 0:
+            lock_handle.write(b"0")
+            lock_handle.flush()
+        lock_handle.seek(0)
+
+        msvcrt = _try_import_msvcrt()
+        if msvcrt is None:
+            _TERMINAL_COMMAND_INIT_RESULTS[command_name] = initializer.initialize()
+            return
+
+        while True:
+            try:
+                msvcrt.locking(lock_handle.fileno(), msvcrt.LK_LOCK, 1)
+                break
+            except OSError:
+                if _TERMINAL_COMMAND_INIT_RESULTS.get(command_name, False):
+                    return
+                time.sleep(0.1)
+
+        if _TERMINAL_COMMAND_INIT_RESULTS.get(command_name, False):
+            return
+
+        _TERMINAL_COMMAND_INIT_RESULTS[command_name] = _run_terminal_command_initializer(initializer)
+    finally:
+        if lock_handle is not None:
+            try:
+                msvcrt = _try_import_msvcrt()
+                if msvcrt is not None:
+                    lock_handle.seek(0)
+                    msvcrt.locking(lock_handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            lock_handle.close()
+
+
+def _try_import_msvcrt():
+    try:
+        import msvcrt
+
+        return msvcrt
+    except ImportError:
+        return None
+
+
+def _run_terminal_command_initializer(initializer: TerminalCommandInitializer) -> bool:
+    update_command = initializer.resolve_update_command()
+    if update_command is None:
+        return False
+
+    try:
+        result = subprocess.run(
+            update_command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=_terminal_command_init_environment(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def _resolve_opencode_update_command() -> list[str] | None:
+    baseline_binary = _resolve_opencode_baseline_binary()
+    if baseline_binary is None:
+        executable = _resolve_executable_on_path("opencode.cmd") or _resolve_executable_on_path("opencode")
+        if executable is None:
+            return None
+        return [executable, "upgrade"]
+    return [baseline_binary, "upgrade"]
+
+
+def _resolve_opencode_baseline_binary() -> str | None:
+    opencode_cmd = _resolve_executable_on_path("opencode.cmd")
+    if opencode_cmd is None:
+        opencode_cmd = _resolve_executable_on_path("opencode")
+    if opencode_cmd is None:
+        return None
+
+    install_dir = Path(opencode_cmd).resolve().parent
+    baseline_binary = install_dir / "node_modules" / "opencode-ai" / "node_modules" / "opencode-windows-x64-baseline" / "bin" / "opencode.exe"
+    if baseline_binary.exists():
+        return str(baseline_binary)
+    return None
+
+
+def _resolve_path_update_command(command_name: str, update_subcommand: str) -> list[str] | None:
+    executable = _resolve_executable_on_path(command_name)
+    if executable is None and not command_name.endswith(".exe"):
+        executable = _resolve_executable_on_path(f"{command_name}.exe")
+    if executable is None:
+        return None
+    return [executable, update_subcommand]
+
+
+def _terminal_command_init_environment() -> dict[str, str]:
+    return dict(os.environ)
 
 
 def resolve_versioned_path(path: str) -> str:
