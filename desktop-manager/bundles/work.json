@@ -23,8 +23,8 @@
       "name": "Workspace Terminal 2",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "opencode",
-      "summary": "Opens a second OpenCode terminal in the workspace root.",
+      "command": "copilot",
+      "summary": "Opens GitHub Copilot in the workspace root.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 2",
@@ -46,8 +46,8 @@
       "name": "Workspace Terminal 3",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "copilot",
-      "summary": "Opens a second GitHub Copilot terminal in the workspace root.",
+      "command": "claude --allow-dangerously-skip-permissions",
+      "summary": "Opens Claude Code in the workspace root with skipped permissions.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 3",
@@ -69,8 +69,8 @@
       "name": "Workspace Terminal 4",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "copilot",
-      "summary": "Opens GitHub Copilot in the workspace root.",
+      "command": "opencode",
+      "summary": "Opens a second OpenCode terminal in the workspace root.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 4",
@@ -84,22 +84,6 @@
       "window_process_name": "WindowsTerminal.exe"
     },
     {
-      "name": "Claude Desktop",
-      "type": "app",
-      "path": "{claude-desktop-path}",
-      "summary": "Opens Claude Desktop.",
-      "delay_ms": 1200,
-      "placement": {
-        "screen": 3,
-        "layout": {
-          "mode": "halves",
-          "slot": 1,
-          "orientation": "vertical"
-        }
-      },
-      "window_process_name": "claude.exe"
-    },
-    {
       "name": "Fork",
       "type": "app",
       "path": "{fork-path}",
@@ -107,9 +91,9 @@
       "placement": {
         "screen": 2,
         "layout": {
-          "mode": "halves",
+          "mode": "full",
           "slot": 1,
-          "orientation": "vertical"
+          "orientation": null
         }
       },
       "window_process_name": "Fork.exe"
@@ -125,20 +109,24 @@
       "summary": "Opens Chrome with the believe profile.",
       "delay_ms": 1400,
       "placement": {
-        "screen": 2,
+        "screen": 3,
         "layout": {
           "mode": "halves",
-          "slot": 2,
+          "slot": 1,
           "orientation": "vertical"
         }
       },
       "window_process_name": "chrome.exe"
     },
     {
-      "name": "1Password",
+      "name": "VS Code PRs To Review",
       "type": "app",
-      "path": "{onepassword-path}",
-      "delay_ms": 900,
+      "path": "{vscode-path}",
+      "args": [
+        "{bureau}\\prs-to-review.md"
+      ],
+      "summary": "Opens the prs-to-review markdown file in VS Code.",
+      "delay_ms": 1400,
       "placement": {
         "screen": 3,
         "layout": {
@@ -147,7 +135,7 @@
           "orientation": "vertical"
         }
       },
-      "window_process_name": "1Password.exe"
+      "window_process_name": "Code.exe"
     }
   ]
 }

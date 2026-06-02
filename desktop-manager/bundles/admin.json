@@ -52,11 +52,27 @@
       "placement": {
         "screen": 3,
         "layout": {
-          "mode": "full",
-          "slot": 1
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
         }
       },
       "window_process_name": "slack.exe"
+    },
+    {
+      "name": "1Password",
+      "type": "app",
+      "path": "{onepassword-path}",
+      "delay_ms": 900,
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "halves",
+          "slot": 2,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "1Password.exe"
     }
   ]
 }

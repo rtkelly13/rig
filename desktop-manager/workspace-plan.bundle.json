@@ -20,7 +20,9 @@
     "slack-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\slack\\app-4.48.102\\slack.exe",
     "obsidian-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Obsidian\\Obsidian.exe",
     "obsidian-vault": "{personal-root}\\obsidian-vault\\Vault",
-    "vscode-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+    "vscode-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    "onedrive-believe": "C:\\Users\\ryan.kelly\\OneDrive - Believe",
+    "bureau": "{onedrive-believe}\\Bureau"
   },
   "workspace": "{workspace-root}",
   "personal-workspace": "{shared-utilities-root}",
