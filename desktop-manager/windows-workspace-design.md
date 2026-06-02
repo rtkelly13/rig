@@ -59,7 +59,7 @@ Bootstrap command:
 uv run desktop-manager workspace wire-machine --workspace C:\code\workspace --personal-workspace C:\code\personal\shared-utilities
 ```
 
-This loads the bespoke template (`work-workspace.json`), stamps both workspace paths into the plan, and saves it to the default location (`%APPDATA%\workspace-manager\windows-workspace.json`).
+This loads the bespoke bundle template (`workspace-plan.bundle.json` plus `bundles/*.json`), stamps both workspace paths into the plan, and saves it to the default location (`%APPDATA%\workspace-manager\windows-workspace.json`).
 
 Plan validation:
 
@@ -243,7 +243,7 @@ These are not meant to be elegant; they are meant to reduce races and improve st
 ## Files That Matter
 
 - Machine planner and restore logic: `src/desktop_manager/windows_workspace.py`
-- Externalized machine plan template: `work-workspace.json`
+- Externalized machine plan template: `workspace-plan.bundle.json`
 - CLI commands: `src/desktop_manager/cli.py`
 - Installed plan: `C:\Users\ryan.kelly\AppData\Roaming\workspace-manager\windows-workspace.json`
 - Startup script: `C:\Users\ryan.kelly\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Workspace Restore.cmd`

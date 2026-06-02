@@ -12,7 +12,7 @@ WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 PLAN_VERSION = 1
-MACHINE_PLAN_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "work-workspace.json"
+MACHINE_PLAN_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "workspace-plan.bundle.json"
 SAMPLE_PLAN_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "sample-workspace.json"
 SAMPLE_PLAN_SCREEN_COUNT = 2
 MACHINE_CHROME_USER_DATA_DIR = r"C:\Users\ryan.kelly\AppData\Local\Google\Chrome\User Data"

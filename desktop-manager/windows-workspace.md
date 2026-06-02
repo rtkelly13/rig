@@ -40,7 +40,7 @@ uv run desktop-manager workspace install-startup
 - `validate-plan` also reports structurally sparse layouts, including empty desktops, empty screens, and uncovered regions across the configured monitor set.
 - Add `--strict` if you also want overlapping regions on targeted screens treated as failures.
 - Placement rules are stored as JSON objects, for example `{"screen": 2, "layout": {"mode": "halves", "slot": 1, "orientation": "vertical"}}`.
-- The bespoke machine plan now lives in `work-workspace.json` and is written out by `wire-machine`.
+- The bespoke machine plan now lives in `workspace-plan.bundle.json` with one file per desktop under `bundles/`, and is written out by `wire-machine`.
 - Terminal launches now use `wt.exe` with an explicit starting directory and encoded PowerShell command to avoid extra tabs and quoting issues at login.
 
 ## Plan file

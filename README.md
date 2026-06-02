@@ -54,10 +54,10 @@ Manage and restore desktop workspace layouts from JSON plans.
 uv run desktop-manager workspace status
 
 # Validate a workspace plan
-uv run desktop-manager workspace validate-plan --config desktop-manager/work-workspace.json
+uv run desktop-manager workspace validate-plan --config desktop-manager/workspace-plan.bundle.json
 
 # Preview a restore without launching anything
-uv run desktop-manager workspace restore --config desktop-manager/work-workspace.json --dry-run
+uv run desktop-manager workspace restore --config desktop-manager/workspace-plan.bundle.json --dry-run
 ```
 
 ## Development
