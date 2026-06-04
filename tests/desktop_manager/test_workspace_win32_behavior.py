@@ -382,6 +382,31 @@ def test_build_terminal_command_leaves_runtime_command_unchanged(tmp_path: Path)
     assert decoded_command.endswith("opencode")
 
 
+def test_launch_entry_expands_home_directory_in_app_args(monkeypatch, tmp_path: Path):
+    from desktop_manager.restore import launch_entry
+    from pathlib import Path as PathlibPath
+
+    vscode_path = tmp_path / "Code.exe"
+    vscode_path.write_text("", encoding="utf-8")
+
+    popen_calls: list[list[str]] = []
+
+    expected_target = str(PathlibPath(r"~\OneDrive - Believe\Bureau\prs-to-review.md").expanduser())
+    monkeypatch.setattr("desktop_manager.restore._validate_launch_path_exists", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.restore.subprocess.Popen", lambda args, **_kwargs: popen_calls.append(args))
+
+    entry = LaunchEntry(
+        name="VS Code PRs To Review",
+        type="app",
+        path=str(vscode_path),
+        args=[r"~\OneDrive - Believe\Bureau\prs-to-review.md"],
+    )
+
+    launch_entry(entry, {})
+
+    assert popen_calls == [[str(vscode_path), expected_target]]
+
+
 def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     runs: list[tuple[list[str], dict[str, str]]] = []
 

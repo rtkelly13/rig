@@ -149,7 +149,7 @@ def _extract_local_path_arg(arg: str) -> str | None:
         return None
     if len(cleaned) >= 3 and cleaned[1] == ":" and cleaned[2] in {"\\", "/"}:
         return cleaned
-    if cleaned.startswith(("./", "../", "/", "~/")):
+    if cleaned.startswith(("./", "../", "/", "~/", "~\\")):
         return cleaned
     return None
 

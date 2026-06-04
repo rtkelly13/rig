@@ -1046,7 +1046,12 @@ def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_t
             raise ValueError(f"Launch entry `{entry.name}` is missing a path.")
         expanded_path = resolve_versioned_path(path)
         _validate_launch_path_exists(expanded_path, entry_name=entry.name, field_name="path")
-        resolved_args = [arg for arg in (substitute_placeholders(item, substitutions) for item in entry.args) if arg]
+        resolved_args = [
+            os.path.expandvars(arg)
+            for arg in (substitute_placeholders(item, substitutions) for item in entry.args)
+            if arg
+        ]
+        resolved_args = [str(Path(arg).expanduser()) if _extract_local_path_arg(arg) is not None else arg for arg in resolved_args]
         for arg in resolved_args:
             local_path_arg = _extract_local_path_arg(arg)
             if local_path_arg is not None:
@@ -1479,6 +1484,6 @@ def _extract_local_path_arg(arg: str) -> str | None:
         return None
     if len(cleaned) >= 3 and cleaned[1] == ":" and cleaned[2] in {"\\", "/"}:
         return cleaned
-    if cleaned.startswith(("./", "../", "/", "~/")):
+    if cleaned.startswith(("./", "../", "/", "~/", "~\\")):
         return cleaned
     return None
