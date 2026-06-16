@@ -3,7 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from desktop_manager.restore import claim_reusable_window, move_existing_window_to_entry
-from desktop_manager.windows_workspace import LiveWindow, LaunchEntry, PlacementLayout, PlacementSpec, match_reusable_window, reusable_window_match_score
+from desktop_manager.windows_workspace import (
+    LaunchEntry,
+    LiveWindow,
+    PlacementLayout,
+    PlacementSpec,
+    match_reusable_window,
+    reusable_window_match_score,
+)
 
 
 def test_reusable_window_match_score_prefers_already_correct_desktop_and_placement(tmp_path: Path):
@@ -21,7 +28,9 @@ def test_reusable_window_match_score_prefers_already_correct_desktop_and_placeme
         process_name="chrome.exe",
         desktop_number=3,
         screen_number=2,
-        inferred_placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="halves", slot=2, orientation="vertical")),
+        inferred_placement=PlacementSpec(
+            screen=2, layout=PlacementLayout(mode="halves", slot=2, orientation="vertical")
+        ),
     )
     same_process_wrong_place = LiveWindow(
         hwnd=20,
@@ -29,12 +38,16 @@ def test_reusable_window_match_score_prefers_already_correct_desktop_and_placeme
         process_name="chrome.exe",
         desktop_number=1,
         screen_number=1,
-        inferred_placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical")),
+        inferred_placement=PlacementSpec(
+            screen=1, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical")
+        ),
     )
 
     assert reusable_window_match_score(
         entry, already_correct, {"workspace": str(tmp_path)}, target_desktop_number=3
-    ) > reusable_window_match_score(entry, same_process_wrong_place, {"workspace": str(tmp_path)}, target_desktop_number=3)
+    ) > reusable_window_match_score(
+        entry, same_process_wrong_place, {"workspace": str(tmp_path)}, target_desktop_number=3
+    )
 
 
 def test_reusable_window_match_score_penalises_cross_desktop_terminal_with_changed_title(tmp_path: Path):
@@ -94,7 +107,9 @@ def test_reusable_window_match_score_allows_same_desktop_terminal_with_changed_t
         ),
     )
 
-    score = reusable_window_match_score(entry, candidate, {"personal-workspace": str(tmp_path)}, target_desktop_number=3)
+    score = reusable_window_match_score(
+        entry, candidate, {"personal-workspace": str(tmp_path)}, target_desktop_number=3
+    )
 
     assert score > 0
 
@@ -127,7 +142,9 @@ def test_reusable_window_match_score_allows_unknown_desktop_terminal_with_change
         ),
     )
 
-    score = reusable_window_match_score(entry, candidate, {"personal-workspace": str(tmp_path)}, target_desktop_number=3)
+    score = reusable_window_match_score(
+        entry, candidate, {"personal-workspace": str(tmp_path)}, target_desktop_number=3
+    )
 
     assert score > 0
 
@@ -200,10 +217,16 @@ def test_match_reusable_window_filters_known_cross_desktop_candidates(tmp_path: 
         placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
         window_process_name="WindowsTerminal.exe",
     )
-    same_desktop = LiveWindow(hwnd=10, title="Workspace Terminal 1", process_name="WindowsTerminal.exe", desktop_number=1)
-    cross_desktop = LiveWindow(hwnd=20, title="Workspace Terminal 1", process_name="WindowsTerminal.exe", desktop_number=3)
+    same_desktop = LiveWindow(
+        hwnd=10, title="Workspace Terminal 1", process_name="WindowsTerminal.exe", desktop_number=1
+    )
+    cross_desktop = LiveWindow(
+        hwnd=20, title="Workspace Terminal 1", process_name="WindowsTerminal.exe", desktop_number=3
+    )
 
-    match = match_reusable_window(entry, [cross_desktop, same_desktop], {"workspace": str(tmp_path)}, target_desktop_number=1)
+    match = match_reusable_window(
+        entry, [cross_desktop, same_desktop], {"workspace": str(tmp_path)}, target_desktop_number=1
+    )
 
     assert match is same_desktop
 

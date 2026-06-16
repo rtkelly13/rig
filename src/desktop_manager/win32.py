@@ -26,13 +26,12 @@ from desktop_manager.placement import (
     rect_similarity,
 )
 
-
 _VIRTUAL_DESKTOP_EVENT_CALLBACK: Callable[[str], None] | None = None
 
 
 def set_virtual_desktop_event_callback(callback: Callable[[str], None] | None) -> None:
-    global _VIRTUAL_DESKTOP_EVENT_CALLBACK
-    _VIRTUAL_DESKTOP_EVENT_CALLBACK = callback
+    global _VIRTUAL_DESKTOP_EVENT_CALLBACK  # noqa: PLW0603 — module-level callback registry
+    _VIRTUAL_DESKTOP_EVENT_CALLBACK = callback  # pyright: ignore[reportConstantRedefinition]
 
 
 def clear_virtual_desktop_event_callback() -> None:
@@ -707,7 +706,8 @@ def wait_for_window_by_title(
     target = title.casefold()
     if diagnostic_callback is not None:
         diagnostic_callback(
-            f"Polling title target={title!r} exact={exact} current_desktop_only={current_desktop_only} timeout={timeout_seconds:.2f}s"
+            f"Polling title target={title!r} exact={exact} "
+            f"current_desktop_only={current_desktop_only} timeout={timeout_seconds:.2f}s"
         )
 
     while time.monotonic() < deadline:
@@ -753,7 +753,8 @@ def wait_for_window_by_process(
                 if not fresh_matches:
                     if diagnostic_callback is not None:
                         diagnostic_callback(
-                            f"Process target={process_name!r} only matched excluded hwnds={original_matches}; waiting for fresh window"
+                            f"Process target={process_name!r} only matched excluded "
+                            f"hwnds={original_matches}; waiting for fresh window"
                         )
                     time.sleep(0.15)
                     continue
@@ -765,7 +766,8 @@ def wait_for_window_by_process(
             )
             if diagnostic_callback is not None:
                 diagnostic_callback(
-                    f"Matched process target={process_name!r} hwnds={original_matches} filtered={matches} chosen={chosen}"
+                    f"Matched process target={process_name!r} hwnds={original_matches} "
+                    f"filtered={matches} chosen={chosen}"
                 )
             return chosen
         time.sleep(0.15)
@@ -830,7 +832,8 @@ def apply_window_placement(
 
     if diagnostic_callback is not None:
         diagnostic_callback(
-            f"Applying placement for {entry.name} target_desktop={target_desktop_number} placement={entry.placement.to_dict()}"
+            f"Applying placement for {entry.name} target_desktop={target_desktop_number} "
+            f"placement={entry.placement.to_dict()}"
         )
 
     moved_to_target_desktop = False
@@ -873,7 +876,8 @@ def wait_for_window_for_entry(
         diagnostic_callback(
             f"Waiting for entry {entry.name} title={entry.window_title!r} process={entry.window_process_name!r} "
             f"current_desktop_only={current_desktop_only} target_desktop={target_desktop_number} "
-            f"move_to_target_desktop={move_to_target_desktop} allow_terminal_process_fallback={allow_process_fallback_for_terminals}"
+            f"move_to_target_desktop={move_to_target_desktop} "
+            f"allow_terminal_process_fallback={allow_process_fallback_for_terminals}"
         )
 
     if entry.window_title:
@@ -896,7 +900,9 @@ def wait_for_window_for_entry(
                 diagnostic_callback(f"Terminal {entry.name} stopped after title polling without process fallback")
             return None, False
         if entry.type == "terminal" and diagnostic_callback is not None:
-            diagnostic_callback(f"Terminal {entry.name} title changed or was unavailable; falling back to process polling")
+            diagnostic_callback(
+                f"Terminal {entry.name} title changed or was unavailable; falling back to process polling"
+            )
 
     if entry.window_process_name:
         hwnd = wait_for_window_by_process(

@@ -3,6 +3,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from desktop_manager.restore import _launch_settle_delay_seconds, _should_poll_for_launch_readiness
 from desktop_manager.windows_workspace import (
     LaunchEntry,
@@ -53,11 +55,18 @@ def test_ensure_current_desktop_number_emits_virtual_desktop_change_event(monkey
     current = {"desktop": 1}
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.send_hotkey", lambda direction: current.__setitem__("desktop", 2 if direction == "right" else 1))
+    monkeypatch.setattr(
+        "desktop_manager.win32.send_hotkey",
+        lambda direction: current.__setitem__("desktop", 2 if direction == "right" else 1),
+    )
     monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["desktop"])
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
-    from desktop_manager.windows_workspace import clear_virtual_desktop_event_callback, ensure_current_desktop_number, set_virtual_desktop_event_callback
+    from desktop_manager.windows_workspace import (
+        clear_virtual_desktop_event_callback,
+        ensure_current_desktop_number,
+        set_virtual_desktop_event_callback,
+    )
 
     set_virtual_desktop_event_callback(events.append)
     try:
@@ -77,7 +86,9 @@ def test_ensure_current_desktop_number_anchors_via_hotkeys_when_direct_navigatio
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["desktop"])
-    monkeypatch.setattr("desktop_manager.win32.go_to_desktop_number", lambda desktop_index: go_to_calls.append(desktop_index))
+    monkeypatch.setattr(
+        "desktop_manager.win32.go_to_desktop_number", lambda desktop_index: go_to_calls.append(desktop_index)
+    )
     monkeypatch.setattr(
         "desktop_manager.win32._send_virtual_desktop_hotkey",
         lambda direction, **_kwargs: hotkey_calls.append(direction),
@@ -216,7 +227,9 @@ def test_apply_window_placement_moves_window_to_target_desktop(monkeypatch):
 
 
 def test_adjust_rect_for_window_frame_compensates_extended_frame(monkeypatch):
-    monkeypatch.setattr("desktop_manager.win32.window_bounds", lambda _hwnd: Rect(left=100, top=100, width=800, height=600))
+    monkeypatch.setattr(
+        "desktop_manager.win32.window_bounds", lambda _hwnd: Rect(left=100, top=100, width=800, height=600)
+    )
     monkeypatch.setattr(
         "desktop_manager.win32.extended_frame_bounds",
         lambda _hwnd: Rect(left=108, top=108, width=784, height=584),
@@ -240,13 +253,23 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
         excluded_hwnds: set[int] | None = None,
         diagnostic_callback=None,
     ) -> int:
-        del process_name, timeout_seconds, target_placement, current_desktop_only, target_desktop_number, excluded_hwnds, diagnostic_callback
+        del (
+            process_name,
+            timeout_seconds,
+            target_placement,
+            current_desktop_only,
+            target_desktop_number,
+            excluded_hwnds,
+            diagnostic_callback,
+        )
         return 99
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_process", fake_wait_for_window_by_process)
-    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=1, top=2, width=3, height=4))
+    monkeypatch.setattr(
+        "desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=1, top=2, width=3, height=4)
+    )
     monkeypatch.setattr("desktop_manager.win32.move_window", lambda hwnd, rect: calls.append((hwnd, rect)))
 
     entry = LaunchEntry(
@@ -260,13 +283,16 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
     assert calls == [(99, Rect(left=1, top=2, width=3, height=4))]
 
 
+@pytest.mark.windows
 def test_apply_window_placement_prefers_fresh_process_window(monkeypatch):
     calls: list[tuple[int, Rect]] = []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr("desktop_manager.win32.wait_for_window_by_title", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [10, 20])
-    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=1, top=2, width=3, height=4))
+    monkeypatch.setattr(
+        "desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=1, top=2, width=3, height=4)
+    )
     monkeypatch.setattr("desktop_manager.win32.move_window", lambda hwnd, rect: calls.append((hwnd, rect)))
 
     entry = LaunchEntry(
@@ -341,6 +367,7 @@ def test_build_terminal_command_includes_restore_metadata(tmp_path: Path):
     assert decoded_command.endswith("opencode")
 
 
+@pytest.mark.windows
 def test_terminal_command_name_handles_bare_and_pathed_commands():
     from desktop_manager.restore import _terminal_command_name
 
@@ -352,18 +379,30 @@ def test_terminal_command_name_handles_bare_and_pathed_commands():
 def test_terminal_command_initializer_matches_known_tools():
     from desktop_manager.restore import _terminal_command_initializer_for_entry
 
-    assert _terminal_command_initializer_for_entry(
-        LaunchEntry(name="OpenCode", type="terminal", command="opencode", cwd="{workspace}", shell="wt-pwsh")
-    ) is not None
-    assert _terminal_command_initializer_for_entry(
-        LaunchEntry(name="Claude", type="terminal", command="claude", cwd="{workspace}", shell="wt-pwsh")
-    ) is not None
-    assert _terminal_command_initializer_for_entry(
-        LaunchEntry(name="Copilot", type="terminal", command="copilot", cwd="{workspace}", shell="wt-pwsh")
-    ) is not None
-    assert _terminal_command_initializer_for_entry(
-        LaunchEntry(name="Pwsh", type="terminal", command="pwsh", cwd="{workspace}", shell="wt-pwsh")
-    ) is None
+    assert (
+        _terminal_command_initializer_for_entry(
+            LaunchEntry(name="OpenCode", type="terminal", command="opencode", cwd="{workspace}", shell="wt-pwsh")
+        )
+        is not None
+    )
+    assert (
+        _terminal_command_initializer_for_entry(
+            LaunchEntry(name="Claude", type="terminal", command="claude", cwd="{workspace}", shell="wt-pwsh")
+        )
+        is not None
+    )
+    assert (
+        _terminal_command_initializer_for_entry(
+            LaunchEntry(name="Copilot", type="terminal", command="copilot", cwd="{workspace}", shell="wt-pwsh")
+        )
+        is not None
+    )
+    assert (
+        _terminal_command_initializer_for_entry(
+            LaunchEntry(name="Pwsh", type="terminal", command="pwsh", cwd="{workspace}", shell="wt-pwsh")
+        )
+        is None
+    )
 
 
 def test_build_terminal_command_leaves_runtime_command_unchanged(tmp_path: Path):
@@ -382,9 +421,11 @@ def test_build_terminal_command_leaves_runtime_command_unchanged(tmp_path: Path)
     assert decoded_command.endswith("opencode")
 
 
+@pytest.mark.windows
 def test_launch_entry_expands_home_directory_in_app_args(monkeypatch, tmp_path: Path):
-    from desktop_manager.restore import launch_entry
     from pathlib import Path as PathlibPath
+
+    from desktop_manager.restore import launch_entry
 
     vscode_path = tmp_path / "Code.exe"
     vscode_path.write_text("", encoding="utf-8")
@@ -411,7 +452,9 @@ def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     runs: list[tuple[list[str], dict[str, str]]] = []
 
     monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
-    monkeypatch.setattr("desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"])
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"]
+    )
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.run",
         lambda args, **kwargs: runs.append((args, kwargs["env"])) or SimpleNamespace(returncode=0),
@@ -451,7 +494,9 @@ def test_terminal_command_initializer_runs_winget_upgrade_for_claude_once(monkey
 def test_resolve_update_commands_for_supported_tools(monkeypatch):
     from desktop_manager.restore import _resolve_opencode_update_command, _resolve_path_update_command
 
-    monkeypatch.setattr("desktop_manager.restore._resolve_opencode_baseline_binary", lambda: r"C:\baseline\opencode.exe")
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_opencode_baseline_binary", lambda: r"C:\baseline\opencode.exe"
+    )
     monkeypatch.setattr(
         "desktop_manager.restore._resolve_executable_on_path",
         lambda name: {
@@ -478,7 +523,9 @@ def test_launch_entry_runs_terminal_initializer_once_before_multiple_terminal_la
 
     monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
     monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", tmp_path / "opencode-init.lock")
-    monkeypatch.setattr("desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"])
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"]
+    )
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.run",
         lambda args, **_kwargs: init_runs.append(args) or SimpleNamespace(returncode=0),
@@ -522,8 +569,12 @@ def test_wait_for_window_by_process_skips_excluded_matches_until_fresh_handle(mo
     matches = iter([[101], [101], [101, 202]])
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: next(matches))
-    monkeypatch.setattr("desktop_manager.win32.choose_best_window_handle", lambda handles, *_args, **_kwargs: handles[-1])
+    monkeypatch.setattr(
+        "desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: next(matches)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.choose_best_window_handle", lambda handles, *_args, **_kwargs: handles[-1]
+    )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     assert wait_for_window_by_process("claude.exe", timeout_seconds=1.0, excluded_hwnds={101}) == 202
@@ -544,9 +595,13 @@ def test_wait_for_window_title_change_returns_updated_title(monkeypatch):
 def test_choose_best_window_handle_prefers_target_overlap(monkeypatch):
     monkeypatch.setattr(
         "desktop_manager.win32.window_bounds",
-        lambda hwnd: {10: Rect(left=0, top=0, width=300, height=300), 20: Rect(left=300, top=0, width=300, height=300)}[hwnd],
+        lambda hwnd: {10: Rect(left=0, top=0, width=300, height=300), 20: Rect(left=300, top=0, width=300, height=300)}[
+            hwnd
+        ],
     )
-    monkeypatch.setattr("desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=300, top=0, width=300, height=300))
+    monkeypatch.setattr(
+        "desktop_manager.win32.placement_rect_for", lambda _placement: Rect(left=300, top=0, width=300, height=300)
+    )
 
     chosen = choose_best_window_handle([10, 20], PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)))
 
@@ -560,7 +615,9 @@ def test_placement_rect_for_terminal_layout(monkeypatch):
         lambda *_args: Rect(left=0, top=0, width=1920, height=1080),
     )
 
-    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1))) == Rect(left=0, top=0, width=640, height=1080)
+    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=1))) == Rect(
+        left=0, top=0, width=640, height=1080
+    )
     assert placement_rect_for(
         PlacementSpec(
             screen=2,
@@ -575,9 +632,15 @@ def test_placement_rect_for_terminal_layout(monkeypatch):
             subdivide=PlacementLayout(mode="halves", slot=2, orientation="horizontal"),
         )
     ) == Rect(left=640, top=540, width=640, height=540)
-    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=3))) == Rect(left=1280, top=0, width=640, height=1080)
-    assert placement_rect_for(PlacementSpec(screen=3, layout=PlacementLayout(mode="quarters", slot=3))) == Rect(left=960, top=540, width=960, height=540)
-    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"))) == Rect(left=0, top=0, width=960, height=1080)
+    assert placement_rect_for(PlacementSpec(screen=2, layout=PlacementLayout(mode="thirds", slot=3))) == Rect(
+        left=1280, top=0, width=640, height=1080
+    )
+    assert placement_rect_for(PlacementSpec(screen=3, layout=PlacementLayout(mode="quarters", slot=3))) == Rect(
+        left=960, top=540, width=960, height=540
+    )
+    assert placement_rect_for(
+        PlacementSpec(screen=2, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"))
+    ) == Rect(left=0, top=0, width=960, height=1080)
     assert placement_rect_for(
         PlacementSpec(
             screen=1,

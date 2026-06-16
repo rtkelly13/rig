@@ -71,8 +71,12 @@ def test_validate_plan_command_reports_missing_config(tmp_path: Path):
     assert "Config not found" in result.stdout
 
 
-def test_validate_plan_command_reports_missing_installed_app(tmp_path: Path):
+def test_validate_plan_command_reports_missing_installed_app(monkeypatch, tmp_path: Path):
     from desktop_manager.cli import app
+
+    # Pin the detected monitor count so structural validation matches the
+    # single-screen plan regardless of how many monitors the host has.
+    monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
 
     runner = CliRunner()
     config = tmp_path / "workspace.json"
@@ -101,7 +105,7 @@ def test_validate_plan_command_reports_missing_installed_app(tmp_path: Path):
     result = runner.invoke(app, ["workspace", "validate-plan", "--config", str(config)])
 
     assert result.exit_code == 1
-    assert "app path does not exist" in str(result.exception)
+    assert "app path does not exist" in result.output
 
 
 def test_validate_plan_command_accepts_bare_executable_on_path(monkeypatch, tmp_path: Path):
@@ -201,4 +205,4 @@ def test_validate_plan_command_reports_missing_bare_executable(monkeypatch, tmp_
     result = runner.invoke(app, ["workspace", "validate-plan", "--config", str(config)])
 
     assert result.exit_code == 1
-    assert "Work/Claude Desktop: app path does not exist: claude.exe" in str(result.exception)
+    assert "Work/Claude Desktop: app path does not exist: claude.exe" in result.output

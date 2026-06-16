@@ -16,7 +16,7 @@ def test_render_startup_script_uses_repo_and_config_paths(tmp_path: Path):
 
     assert f'"{repo_root / "desktop-manager" / "workspace-startup-runner.cmd"}"' in script
     assert "startup-bootstrap.log" in script
-    assert "start \"Workspace Restore\" /min cmd /c" in script
+    assert 'start "Workspace Restore" /min cmd /c' in script
 
 
 def test_render_startup_script_can_include_close_flag(tmp_path: Path):

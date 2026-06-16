@@ -76,9 +76,7 @@ def _wait_diff_for_console(diff: str, previous_diff: str | None) -> str:
     if previous_diff is None:
         return diff
 
-    previous_sections = {
-        (desktop, screen): lines for desktop, screen, lines in _wait_diff_sections(previous_diff)
-    }
+    previous_sections = {(desktop, screen): lines for desktop, screen, lines in _wait_diff_sections(previous_diff)}
     changed_sections = [
         (desktop, screen, lines)
         for desktop, screen, lines in _wait_diff_sections(diff)
@@ -258,7 +256,6 @@ def restore(
     from desktop_manager.windows_workspace import (
         clear_virtual_desktop_event_callback,
         create_restore_run_logger,
-        current_workspace_status,
         load_plan,
         render_workspace_diff,
         restore_workspace_with_options,
@@ -333,7 +330,7 @@ def _wait_for_restore_success(
     max_checks: int = 18,
     checks_after_success: int = 3,
 ) -> bool:
-    from desktop_manager.windows_workspace import current_workspace_status, render_workspace_diff
+    from desktop_manager.windows_workspace import render_workspace_diff
 
     target_plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
 
@@ -447,7 +444,9 @@ def _filter_plan_to_screen(plan: WorkspacePlan, *, desktop: str | None, screen: 
             entry for entry in item.launch if entry.placement is not None and entry.placement.screen == screen
         ]
         filtered_windows = [window for window in item.captured_windows if window.screen_number == screen]
-        filtered_desktops.append(DesktopPlan(name=item.name, launch=filtered_entries, captured_windows=filtered_windows))
+        filtered_desktops.append(
+            DesktopPlan(name=item.name, launch=filtered_entries, captured_windows=filtered_windows)
+        )
     return WorkspacePlan(
         version=plan.version,
         workspace=plan.workspace,
@@ -595,11 +594,11 @@ def export_plan(
         raise typer.Exit(code=1)
 
     from desktop_manager.windows_workspace import (
-        clear_virtual_desktop_event_callback,
         capture_workspace_plan,
-        set_virtual_desktop_event_callback,
+        clear_virtual_desktop_event_callback,
         save_plan,
         save_plan_bundle,
+        set_virtual_desktop_event_callback,
     )
 
     config_path = config or _config_option()
@@ -638,8 +637,8 @@ def install_startup(
         raise typer.Exit(code=1)
 
     from desktop_manager.windows_workspace import (
-        render_startup_script,
         render_startup_runner_script,
+        render_startup_script,
         startup_folder_path,
     )
 

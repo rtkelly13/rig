@@ -3,7 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from desktop_manager.models import RestoreRunLogger
-from desktop_manager.windows_workspace import DesktopPlan, LaunchEntry, PlacementLayout, PlacementSpec, WindowSnapshot, WorkspacePlan
+from desktop_manager.windows_workspace import (
+    DesktopPlan,
+    LaunchEntry,
+    PlacementLayout,
+    PlacementSpec,
+    WindowSnapshot,
+    WorkspacePlan,
+)
 
 
 def test_wait_for_restore_success_tracks_success_through_final_check(monkeypatch):
@@ -105,7 +112,9 @@ def test_wait_for_restore_success_prints_console_safe_diff(monkeypatch):
     )
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_workspace_diff",
-        lambda plan, actual: "Workspace Diff\n\nWork\nScreen 1\n  actual:  🤖 Investigating error source [WindowsTerminal]",
+        lambda plan, actual: (
+            "Workspace Diff\n\nWork\nScreen 1\n  actual:  🤖 Investigating error source [WindowsTerminal]"
+        ),
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
@@ -303,7 +312,9 @@ def test_current_workspace_status_for_scope_uses_targeted_desktop_capture(monkey
     )
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.current_workspace_status_for_desktop_indexes",
-        lambda desktop_indexes: WorkspacePlan(desktops=[DesktopPlan(name=f"Desktop {index}") for index in desktop_indexes]),
+        lambda desktop_indexes: WorkspacePlan(
+            desktops=[DesktopPlan(name=f"Desktop {index}") for index in desktop_indexes]
+        ),
     )
 
     plan = WorkspacePlan(desktops=[DesktopPlan(name="Work"), DesktopPlan(name="Admin")])

@@ -14,7 +14,9 @@ def test_install_startup_writes_script(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: startup_dir)
-    monkeypatch.setattr("desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py")
+    monkeypatch.setattr(
+        "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
+    )
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_startup_script",
         lambda *_args, **_kwargs: "@echo off\n",
@@ -28,7 +30,9 @@ def test_install_startup_writes_script(monkeypatch, tmp_path: Path):
 
     assert result.exit_code == 0
     assert (startup_dir / "Workspace Restore.cmd").read_text(encoding="utf-8") == "@echo off\n"
-    assert (desktop_manager_dir / "workspace-startup-runner.cmd").read_text(encoding="utf-8") == "@echo off\nrem runner\n"
+    assert (desktop_manager_dir / "workspace-startup-runner.cmd").read_text(
+        encoding="utf-8"
+    ) == "@echo off\nrem runner\n"
 
 
 def test_install_startup_rejects_non_windows(monkeypatch):

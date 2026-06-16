@@ -6,8 +6,8 @@ from desktop_manager.windows_workspace import (
     LiveWindow,
     PlacementLayout,
     PlacementSpec,
-    current_workspace_status_for_desktop_indexes,
     current_workspace_status,
+    current_workspace_status_for_desktop_indexes,
 )
 
 

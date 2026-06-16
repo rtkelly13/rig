@@ -4,7 +4,7 @@ import time
 from typing import TYPE_CHECKING
 
 from desktop_manager.commands.workspace_commands import WorkspaceCommands
-from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, RestoreRunLogger, WorkspacePlan
+from desktop_manager.models import DesktopPlan, LaunchEntry, RestoreRunLogger, WorkspacePlan
 from desktop_manager.queries.workspace_queries import WorkspaceQueries
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution, RestoreExecutionPlan
 from desktop_manager.restore_planner import resolve_target_desktop_index
@@ -223,11 +223,14 @@ def _refresh_desktop_execution_plan(
 
     reusable_windows = queries.inventory_reusable_windows(excluded_hwnds=set())
     desktop_windows = [
-        window for window in reusable_windows if window.desktop_number == desktop_step.desktop_index or window.desktop_number is None
+        window
+        for window in reusable_windows
+        if window.desktop_number == desktop_step.desktop_index or window.desktop_number is None
     ]
     if logger is not None:
         logger.log(
-            f"Desktop {desktop_step.desktop_index} reusable inventory refresh collected {len(desktop_windows)} candidate window(s)"
+            f"Desktop {desktop_step.desktop_index} reusable inventory refresh collected "
+            f"{len(desktop_windows)} candidate window(s)"
         )
 
     remaining_windows = list(desktop_windows)
@@ -272,7 +275,11 @@ def _activate_desktop(
     logger: RestoreRunLogger | None,
     commands: WorkspaceCommands,
 ) -> None:
-    if target_desktop_index is None and previous_desktop_index is not None and desktop_step.desktop_index > previous_desktop_index:
+    if (
+        target_desktop_index is None
+        and previous_desktop_index is not None
+        and desktop_step.desktop_index > previous_desktop_index
+    ):
         commands.move_right(desktop_step.desktop_index - previous_desktop_index)
         if logger is not None:
             logger.log(f"Moved to desktop {desktop_step.desktop_index}")
@@ -312,7 +319,9 @@ def _execute_desktop_step(
         confirmed = commands.ensure_current_desktop_number(entry_step.desktop_index, settle_seconds=0.1)
         if logger is not None:
             anchor_status = "confirmed" if confirmed else "best-effort only"
-            logger.log(f"Desktop {entry_step.desktop_index} pre-entry check for {entry_step.entry.name}: {anchor_status}")
+            logger.log(
+                f"Desktop {entry_step.desktop_index} pre-entry check for {entry_step.entry.name}: {anchor_status}"
+            )
         if entry_step.action_kind == "reuse" and entry_step.reusable_window is not None:
             pending_second_pass_entries.extend(
                 _execute_reuse_step(
@@ -363,7 +372,8 @@ def _execute_reuse_step(
     if logger is not None:
         logger.log(
             f"Reusing window {reusable_window.hwnd} for {entry_step.entry.name} "
-            f"pid={reusable_window.pid or '?'} title={reusable_window.title!r} process={reusable_window.process_name!r} "
+            f"pid={reusable_window.pid or '?'} title={reusable_window.title!r} "
+            f"process={reusable_window.process_name!r} "
             f"desktop={reusable_window.desktop_number}"
         )
     try:
@@ -481,7 +491,9 @@ def _execute_launch_step(
             diagnostic_callback=_diagnostic_callback(logger),
         )
         if logger is not None and moved_to_desktop:
-            logger.log(f"Moved launched window for {entry.name} onto desktop {entry_step.desktop_index} before placement")
+            logger.log(
+                f"Moved launched window for {entry.name} onto desktop {entry_step.desktop_index} before placement"
+            )
         if logger is not None:
             logger.log(
                 f"Applied placement {entry.placement.to_dict()} to {entry.name} "
@@ -538,7 +550,8 @@ def _execute_desktop_with_retries(
             )
             if logger is not None:
                 logger.log(
-                    f"Retrying desktop {desktop_step.desktop_index}: attempt {attempt_index} of {_MAX_DESKTOP_RESTORE_ATTEMPTS}"
+                    f"Retrying desktop {desktop_step.desktop_index}: "
+                    f"attempt {attempt_index} of {_MAX_DESKTOP_RESTORE_ATTEMPTS}"
                 )
 
         pending_second_pass_entries = _execute_desktop_step(
@@ -569,7 +582,8 @@ def _execute_desktop_with_retries(
 
     if logger is not None:
         logger.log(
-            f"Desktop {desktop_step.desktop_index} incomplete after {_MAX_DESKTOP_RESTORE_ATTEMPTS} attempt(s); continuing"
+            f"Desktop {desktop_step.desktop_index} incomplete after "
+            f"{_MAX_DESKTOP_RESTORE_ATTEMPTS} attempt(s); continuing"
         )
     return pending_second_pass_entries
 

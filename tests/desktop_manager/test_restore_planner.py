@@ -54,7 +54,9 @@ def test_build_restore_execution_plan_reuses_wt_terminal() -> None:
         window_process_name="WindowsTerminal.exe",
         placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)),
     )
-    plan = WorkspacePlan(workspace=r"C:\code\personal\shared-utilities", desktops=[DesktopPlan(name="Work", launch=[entry])])
+    plan = WorkspacePlan(
+        workspace=r"C:\code\personal\shared-utilities", desktops=[DesktopPlan(name="Work", launch=[entry])]
+    )
     reusable_window = LiveWindow(
         hwnd=77,
         title="Workspace Terminal 1",

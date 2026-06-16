@@ -2,6 +2,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from desktop_manager.windows_workspace import resolve_versioned_path
 
 
@@ -58,6 +60,7 @@ def test_resolve_versioned_path_uses_where_for_bare_executable_name(monkeypatch)
     assert resolve_versioned_path("claude.exe") == expected
 
 
+@pytest.mark.windows
 def test_resolve_versioned_path_keeps_bare_executable_name_when_where_fails(monkeypatch):
     class CompletedProcess:
         returncode = 1

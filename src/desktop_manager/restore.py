@@ -130,7 +130,9 @@ def current_workspace_status_for_desktop_indexes(desktop_indexes: list[int]) -> 
 
     captured_by_index = {
         desktop_number: desktop
-        for desktop_number, desktop in zip(unique_indexes, _desktop_statuses_from_inventory(unique_indexes), strict=True)
+        for desktop_number, desktop in zip(
+            unique_indexes, _desktop_statuses_from_inventory(unique_indexes), strict=True
+        )
     }
     return WorkspacePlan(desktops=[captured_by_index[index] for index in desktop_indexes])
 
@@ -332,7 +334,8 @@ def restore_desktop_with_options(
             if logger is not None:
                 logger.log(
                     f"Reusing window {reusable_window.hwnd} for {entry.name} "
-                    f"pid={reusable_window.pid or '?'} title={reusable_window.title!r} process={reusable_window.process_name!r} "
+                    f"pid={reusable_window.pid or '?'} title={reusable_window.title!r} "
+                    f"process={reusable_window.process_name!r} "
                     f"desktop={reusable_window.desktop_number}"
                 )
             if not dry_run:
@@ -370,7 +373,9 @@ def restore_desktop_with_options(
             logger.log(action)
         if not dry_run:
             existing_process_handles: set[int] = set()
-            launch_token: str | None = _new_terminal_restore_token(entry) if _should_force_terminal_relaunch(entry) else None
+            launch_token: str | None = (
+                _new_terminal_restore_token(entry) if _should_force_terminal_relaunch(entry) else None
+            )
             if entry.window_process_name:
                 from desktop_manager.win32 import collect_windows_matching_process
 
@@ -583,9 +588,7 @@ def _wait_for_launched_entry_ready(
         if hwnd is None:
             raise RuntimeError(f"Could not detect launched window for {entry.name}")
         if logger is not None:
-            logger.log(
-                f"Detected launched window {hwnd} for {entry.name} after {time.monotonic() - started_at:.2f}s"
-            )
+            logger.log(f"Detected launched window {hwnd} for {entry.name} after {time.monotonic() - started_at:.2f}s")
         if entry.window_title:
             changed_title = wait_for_window_title_change(
                 hwnd,
@@ -990,13 +993,6 @@ def render_startup_script(
     script_path = repo_root / script_rel_path
     log_dir = workspace_logs_dir(config_path)
     bootstrap_log = log_dir / "startup-bootstrap.log"
-    close_arg = " --close" if close_existing else ""
-    strict_arg = " --strict" if strict else ""
-    relaunch_arg = " --relaunch" if relaunch else ""
-    restore_command = (
-        f'uv run --no-sync desktop-manager workspace restore --config "{config_path}"'
-        f"{close_arg}{strict_arg}{relaunch_arg}"
-    )
     return (
         f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
         'if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"\n'
@@ -1055,7 +1051,9 @@ def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_t
             for arg in (substitute_placeholders(item, substitutions) for item in entry.args)
             if arg
         ]
-        resolved_args = [str(Path(arg).expanduser()) if _extract_local_path_arg(arg) is not None else arg for arg in resolved_args]
+        resolved_args = [
+            str(Path(arg).expanduser()) if _extract_local_path_arg(arg) is not None else arg for arg in resolved_args
+        ]
         for arg in resolved_args:
             local_path_arg = _extract_local_path_arg(arg)
             if local_path_arg is not None:
@@ -1198,7 +1196,7 @@ def _terminal_command_name(command: str | None) -> str | None:
         parts = stripped.split(maxsplit=1)
     if not parts:
         return None
-    return Path(parts[0].strip('"\'')).name.casefold()
+    return Path(parts[0].strip("\"'")).name.casefold()
 
 
 def _ensure_terminal_command_initializer(initializer: TerminalCommandInitializer) -> None:
@@ -1218,7 +1216,7 @@ def _ensure_terminal_command_initializer(initializer: TerminalCommandInitializer
 
         msvcrt = _try_import_msvcrt()
         if msvcrt is None:
-            _TERMINAL_COMMAND_INIT_RESULTS[command_name] = initializer.initialize()
+            _TERMINAL_COMMAND_INIT_RESULTS[command_name] = _run_terminal_command_initializer(initializer)
             return
 
         while True:
@@ -1292,7 +1290,15 @@ def _resolve_opencode_baseline_binary() -> str | None:
         return None
 
     install_dir = Path(opencode_cmd).resolve().parent
-    baseline_binary = install_dir / "node_modules" / "opencode-ai" / "node_modules" / "opencode-windows-x64-baseline" / "bin" / "opencode.exe"
+    baseline_binary = (
+        install_dir
+        / "node_modules"
+        / "opencode-ai"
+        / "node_modules"
+        / "opencode-windows-x64-baseline"
+        / "bin"
+        / "opencode.exe"
+    )
     if baseline_binary.exists():
         return str(baseline_binary)
     return None

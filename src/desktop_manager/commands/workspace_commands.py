@@ -42,12 +42,16 @@ class WorkspaceCommands:
 
         return close_current_desktop_windows(preserved_hwnds=preserved_hwnds)
 
-    def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> tuple[bool, bool]:
+    def move_existing_window_to_entry(
+        self, window: LiveWindow, desktop_index: int, entry: LaunchEntry
+    ) -> tuple[bool, bool]:
         from desktop_manager.restore import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)
 
-    def launch_entry(self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None) -> None:
+    def launch_entry(
+        self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
+    ) -> None:
         from desktop_manager.restore import launch_entry
 
         launch_entry(entry, substitutions, restore_token=restore_token)
@@ -73,7 +77,7 @@ class WorkspaceCommands:
 
     def open_missing_path_fallbacks(
         self,
-        fallback_state: "RestoreFailureFallbacks",
+        fallback_state: RestoreFailureFallbacks,
         *,
         logger: RestoreRunLogger | None,
     ) -> list[str]:
@@ -96,7 +100,9 @@ class WorkspaceCommands:
 class RestoreCompatibilityCommands(WorkspaceCommands):
     """Command adapter that preserves existing monkeypatch points in tests."""
 
-    def launch_entry(self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None) -> None:
+    def launch_entry(
+        self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
+    ) -> None:
         from desktop_manager.restore import launch_entry
 
         if restore_token is None:
@@ -109,7 +115,9 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
                 raise
             launch_entry(entry, substitutions)
 
-    def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> tuple[bool, bool]:
+    def move_existing_window_to_entry(
+        self, window: LiveWindow, desktop_index: int, entry: LaunchEntry
+    ) -> tuple[bool, bool]:
         from desktop_manager.restore import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)

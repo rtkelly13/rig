@@ -238,7 +238,11 @@ def window_identity_match_score(
     score += _terminal_command_hint_score(entry, window_title)
 
     entry_name = entry.name.casefold()
-    if entry_name and entry_name in window_title and not (window_process_name and window_process_name.casefold() == "chrome.exe"):
+    if (
+        entry_name
+        and entry_name in window_title
+        and not (window_process_name and window_process_name.casefold() == "chrome.exe")
+    ):
         score += 25
 
     if _chrome_entry_requires_title_hint(entry, substitutions) and chrome_hint_score <= 0 and not target_title:

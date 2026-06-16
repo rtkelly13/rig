@@ -130,7 +130,9 @@ def test_audit_command_reports_clean_state(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: plan)
     monkeypatch.setattr("desktop_manager.windows_workspace.current_workspace_status", lambda desktop_count=None: plan)
-    monkeypatch.setattr("desktop_manager.windows_workspace.render_workspace_diff", lambda _plan, _actual: "Workspace Diff\nclean")
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.render_workspace_diff", lambda _plan, _actual: "Workspace Diff\nclean"
+    )
 
     result = runner.invoke(app, ["workspace", "audit", "--config", str(config)])
 
@@ -149,7 +151,10 @@ def test_audit_command_reports_drift(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.windows_workspace.load_plan", lambda _path: plan)
     monkeypatch.setattr("desktop_manager.windows_workspace.current_workspace_status", lambda desktop_count=None: plan)
-    monkeypatch.setattr("desktop_manager.windows_workspace.render_workspace_diff", lambda _plan, _actual: "Workspace Diff\nmissing: Terminal")
+    monkeypatch.setattr(
+        "desktop_manager.windows_workspace.render_workspace_diff",
+        lambda _plan, _actual: "Workspace Diff\nmissing: Terminal",
+    )
 
     result = runner.invoke(app, ["workspace", "audit", "--config", str(config)])
 

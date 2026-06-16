@@ -1,4 +1,3 @@
-import base64
 import json
 import sys
 from pathlib import Path
@@ -7,39 +6,26 @@ from types import SimpleNamespace
 import pytest
 
 from desktop_manager.plan import save_plan_bundle, substitute_placeholders
-from desktop_manager.restore import _launch_settle_delay_seconds, _should_poll_for_launch_readiness, claim_reusable_window, move_existing_window_to_entry
 from desktop_manager.visualization import window_identity_match_score
 from desktop_manager.windows_workspace import (
     SAMPLE_PLAN_TEMPLATE_PATH,
     DesktopPlan,
     LaunchEntry,
-    LiveWindow,
     PlacementLayout,
     PlacementSpec,
     Rect,
     WindowSnapshot,
     WorkspacePlan,
-    adjust_rect_for_window_frame,
-    apply_window_placement,
     build_bespoke_machine_plan,
     build_launch_entries_for_desktop,
     build_sample_plan,
     build_terminal_command,
-    capture_current_desktop_plan,
     captured_window_match_score,
-    choose_best_window_handle,
-    current_desktop_status,
-    current_window_handles_to_preserve,
     launch_entry,
     load_sample_plan_template,
-    match_reusable_window,
-    monitor_work_area_by_number,
     parse_plan_json,
-    placement_rect_for,
-    primary_monitor_work_area,
     render_planned_workspace_visualizer,
     render_workspace_diff,
-    reusable_window_match_score,
     validate_plan,
     validate_plan_structure,
     verify_plan,
@@ -538,10 +524,6 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
     }
 
 
-
-
-
-
 def test_validate_plan_accepts_bespoke_machine_plan(tmp_path: Path):
     plan = build_bespoke_machine_plan(tmp_path)
 
@@ -859,5 +841,3 @@ def test_render_planned_workspace_visualizer_shows_terminal_and_chrome_summaries
 
     assert "opens `opencode` in {workspace}" in output
     assert "opens Chrome profile Default" in output
-
-
