@@ -23,22 +23,35 @@
       "name": "Personal Terminal 1",
       "type": "terminal",
       "cwd": "{shared-utilities-root}",
-      "command": "opencode",
-      "summary": "Opens OpenCode for personal-side work in the personal workspace root.",
+      "command": "claude --model claude-sonnet-4-6 --allow-dangerously-skip-permissions",
+      "summary": "Opens Claude Code (Sonnet) for personal-side work in the personal workspace root.",
       "shell": "wt-pwsh",
       "delay_ms": 700,
       "window_title": "Personal Terminal 1",
       "placement": {
         "screen": 2,
         "layout": {
-          "mode": "full",
-          "slot": 1,
-          "orientation": null
-        },
-        "subdivide": {
-          "mode": "halves",
-          "slot": 1,
-          "orientation": "vertical"
+          "mode": "thirds",
+          "slot": 1
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Personal Terminal 1 (OpenCode)",
+      "type": "terminal",
+      "cwd": "{shared-utilities-root}",
+      "command": "opencode",
+      "summary": "Opens OpenCode for personal-side work. Disabled in favor of Claude Code.",
+      "disabled": true,
+      "shell": "wt-pwsh",
+      "delay_ms": 700,
+      "window_title": "Personal Terminal 1",
+      "placement": {
+        "screen": 2,
+        "layout": {
+          "mode": "thirds",
+          "slot": 1
         }
       },
       "window_process_name": "WindowsTerminal.exe"
@@ -47,22 +60,34 @@
       "name": "Personal Terminal 2",
       "type": "terminal",
       "cwd": "{shared-utilities-root}",
-      "command": "claude --allow-dangerously-skip-permissions",
-      "summary": "Opens Claude Code for personal-side work with skipped permissions.",
+      "command": "claude --model claude-sonnet-4-6 --allow-dangerously-skip-permissions",
+      "summary": "Opens Claude Code (Sonnet) for personal-side work with skipped permissions.",
       "shell": "wt-pwsh",
       "delay_ms": 700,
       "window_title": "Personal Terminal 2",
       "placement": {
         "screen": 2,
         "layout": {
-          "mode": "full",
-          "slot": 1,
-          "orientation": null
-        },
-        "subdivide": {
-          "mode": "halves",
-          "slot": 2,
-          "orientation": "vertical"
+          "mode": "thirds",
+          "slot": 2
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Personal Terminal 3",
+      "type": "terminal",
+      "cwd": "{shared-utilities-root}",
+      "command": "claude --model claude-opus-4-8 --allow-dangerously-skip-permissions",
+      "summary": "Opens Claude Code (Opus) for personal-side work with skipped permissions.",
+      "shell": "wt-pwsh",
+      "delay_ms": 700,
+      "window_title": "Personal Terminal 3",
+      "placement": {
+        "screen": 2,
+        "layout": {
+          "mode": "thirds",
+          "slot": 3
         }
       },
       "window_process_name": "WindowsTerminal.exe"

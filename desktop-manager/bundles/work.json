@@ -5,15 +5,34 @@
       "name": "Workspace Terminal 1",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "opencode",
-      "summary": "Opens OpenCode in the workspace root.",
+      "command": "claude --allow-dangerously-skip-permissions",
+      "summary": "Opens Claude Code in the workspace root.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 1",
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "thirds",
+          "mode": "quarters",
+          "slot": 1
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Workspace Terminal 1 (OpenCode)",
+      "type": "terminal",
+      "cwd": "{workspace-root}",
+      "command": "opencode",
+      "summary": "Opens OpenCode in the workspace root. Disabled in favor of Claude Code.",
+      "disabled": true,
+      "shell": "wt-pwsh",
+      "delay_ms": 500,
+      "window_title": "Workspace Terminal 1",
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "quarters",
           "slot": 1
         }
       },
@@ -23,21 +42,35 @@
       "name": "Workspace Terminal 2",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "copilot",
-      "summary": "Opens GitHub Copilot in the workspace root.",
+      "command": "claude --allow-dangerously-skip-permissions",
+      "summary": "Opens Claude Code in the workspace root.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 2",
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "thirds",
+          "mode": "quarters",
           "slot": 2
-        },
-        "subdivide": {
-          "mode": "halves",
-          "slot": 1,
-          "orientation": "horizontal"
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Workspace Terminal 2 (Copilot)",
+      "type": "terminal",
+      "cwd": "{workspace-root}",
+      "command": "copilot",
+      "summary": "Opens GitHub Copilot CLI in the workspace root. Disabled in favor of Claude Code.",
+      "disabled": true,
+      "shell": "wt-pwsh",
+      "delay_ms": 500,
+      "window_title": "Workspace Terminal 2",
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "quarters",
+          "slot": 2
         }
       },
       "window_process_name": "WindowsTerminal.exe"
@@ -54,13 +87,8 @@
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "thirds",
-          "slot": 2
-        },
-        "subdivide": {
-          "mode": "halves",
-          "slot": 2,
-          "orientation": "horizontal"
+          "mode": "quarters",
+          "slot": 3
         }
       },
       "window_process_name": "WindowsTerminal.exe"
@@ -77,8 +105,8 @@
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "thirds",
-          "slot": 3
+          "mode": "quarters",
+          "slot": 4
         }
       },
       "window_process_name": "WindowsTerminal.exe"

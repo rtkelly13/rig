@@ -169,7 +169,9 @@ def validate_plan_structure(
             issues.append(f"{desktop.name}: virtual desktop is empty")
 
         placed_entries = [
-            (entry, normalized_placement_rect(entry.placement)) for entry in desktop.launch if entry.placement
+            (entry, normalized_placement_rect(entry.placement))
+            for entry in desktop.launch
+            if entry.placement and not entry.disabled
         ]
         if not placed_entries:
             continue

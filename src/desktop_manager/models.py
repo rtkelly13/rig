@@ -286,6 +286,7 @@ class LaunchEntry:
     window_process_name: str | None = None
     summary: str | None = None
     notes: str | None = None
+    disabled: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -293,6 +294,8 @@ class LaunchEntry:
             "type": self.type,
             "delay_ms": self.delay_ms,
         }
+        if self.disabled:
+            data["disabled"] = True
         if self.shell:
             data["shell"] = self.shell
         if self.path:
@@ -336,6 +339,7 @@ class LaunchEntry:
             window_process_name=_optional_str(data.get("window_process_name")),
             summary=_optional_str(data.get("summary")),
             notes=_optional_str(data.get("notes")),
+            disabled=bool(data.get("disabled", False)),
         )
 
 

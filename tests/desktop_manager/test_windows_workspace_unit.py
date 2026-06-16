@@ -199,7 +199,7 @@ def test_window_identity_match_score_prefers_claude_terminal_command_hint():
     claude_entry = LaunchEntry(
         name="Personal Terminal 2",
         type="terminal",
-        command="claude --allow-dangerously-skip-permissions",
+        command="claude --model claude-sonnet-4-6 --allow-dangerously-skip-permissions",
         cwd="{personal-workspace}",
         shell="wt-pwsh",
         window_process_name="WindowsTerminal.exe",
@@ -506,7 +506,9 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "desktop_names": ["Work", "Admin", "Personal"],
         "work_terminal_names": [
             "Workspace Terminal 1",
+            "Workspace Terminal 1 (OpenCode)",
             "Workspace Terminal 2",
+            "Workspace Terminal 2 (Copilot)",
             "Workspace Terminal 3",
             "Workspace Terminal 4",
         ],
@@ -519,7 +521,9 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "personal_entries": [
             "Obsidian Vault",
             "Personal Terminal 1",
+            "Personal Terminal 1 (OpenCode)",
             "Personal Terminal 2",
+            "Personal Terminal 3",
             "Personal Browser",
             "VS Code Workspace",
             "Fork",

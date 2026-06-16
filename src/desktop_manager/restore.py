@@ -308,6 +308,8 @@ def restore_desktop_with_options(
             time.sleep(0.5)
 
     for entry in desktop.launch:
+        if entry.disabled:
+            continue
         if logger is not None and not dry_run:
             confirmed = ensure_current_desktop_number(desktop_index, settle_seconds=0.1)
             entry_status = "confirmed" if confirmed else "best-effort only"
@@ -886,6 +888,8 @@ def apply_second_pass_placements(
             continue
         actions.append(f"Desktop {desktop_index}: second-pass placement")
         for entry in desktop_entries:
+            if entry.disabled:
+                continue
             if entry.placement is None:
                 continue
             if entry.type == "terminal":
@@ -1172,7 +1176,7 @@ def _terminal_command_initializers() -> tuple[TerminalCommandInitializer, ...]:
         TerminalCommandInitializer(
             command_names=("claude", "claude.exe"),
             lock_path=_CLAUDE_INIT_LOCK_PATH,
-            resolve_update_command=lambda: _resolve_path_update_command("claude", "update"),
+            resolve_update_command=lambda: ["winget", "upgrade", "Anthropic.ClaudeCode"],
         ),
         TerminalCommandInitializer(
             command_names=("copilot", "copilot.exe"),
@@ -1262,7 +1266,7 @@ def _run_terminal_command_initializer(initializer: TerminalCommandInitializer) -
             check=False,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=120,
             env=_terminal_command_init_environment(),
         )
     except (OSError, subprocess.SubprocessError):

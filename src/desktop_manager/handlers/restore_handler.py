@@ -217,6 +217,7 @@ def _refresh_desktop_execution_plan(
                 action_kind="launch",
             )
             for entry in desktop_step.desktop.launch
+            if not entry.disabled
         ]
         return
 
@@ -231,6 +232,8 @@ def _refresh_desktop_execution_plan(
 
     remaining_windows = list(desktop_windows)
     for entry in desktop_step.desktop.launch:
+        if entry.disabled:
+            continue
         description = describe_launch(entry, substitutions)
         reusable_window, remaining_windows = claim_reusable_window(
             entry,

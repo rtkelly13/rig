@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from desktop_manager.models import LaunchEntry, LiveWindow, WorkspacePlan
+from desktop_manager.models import LiveWindow, WorkspacePlan
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution, RestoreExecutionPlan
 
 
@@ -34,6 +34,8 @@ def build_restore_execution_plan(
             continue
         entry_steps: list[PlannedEntryExecution] = []
         for entry in desktop.launch:
+            if entry.disabled:
+                continue
             description = describe_launch(entry, substitutions)
             reusable_window = None
             if diff_existing and not close_existing:

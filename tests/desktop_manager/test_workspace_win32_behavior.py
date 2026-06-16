@@ -428,6 +428,26 @@ def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     assert runs[0][0] == [r"C:\baseline\opencode.exe", "upgrade"]
 
 
+def test_terminal_command_initializer_runs_winget_upgrade_for_claude_once(monkeypatch, tmp_path: Path):
+    runs: list[list[str]] = []
+
+    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr(
+        "desktop_manager.restore.subprocess.run",
+        lambda args, **kwargs: runs.append(args) or SimpleNamespace(returncode=0),
+    )
+    monkeypatch.setattr("desktop_manager.restore._CLAUDE_INIT_LOCK_PATH", tmp_path / "claude-init.lock")
+
+    from desktop_manager.restore import _ensure_terminal_command_initializer, _terminal_command_initializers
+
+    initializer = next(i for i in _terminal_command_initializers() if "claude" in i.command_names)
+    _ensure_terminal_command_initializer(initializer)
+    _ensure_terminal_command_initializer(initializer)
+
+    assert len(runs) == 1
+    assert runs[0] == ["winget", "upgrade", "Anthropic.ClaudeCode"]
+
+
 def test_resolve_update_commands_for_supported_tools(monkeypatch):
     from desktop_manager.restore import _resolve_opencode_update_command, _resolve_path_update_command
 
