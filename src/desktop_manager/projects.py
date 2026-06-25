@@ -322,6 +322,33 @@ def collect_linked_projects() -> list[ProjectInfo]:
     return results
 
 
+def vscode_workspace_path() -> Path:
+    """Return the path to the generated multi-root VS Code workspace file."""
+    return get_repo_root() / "shared-utilities.code-workspace"
+
+
+def generate_vscode_workspace(output_path: Path | None = None) -> Path:
+    """Regenerate the multi-root ``.code-workspace`` from the linked projects.
+
+    The workspace opens the ``shared-utilities`` repo root plus every repo
+    currently linked in ``projects/``.  Linked repos are referenced by their
+    real sibling paths (``../<name>``) rather than the ``projects/`` junctions,
+    so VS Code does not show each repo twice (once nested under the root's
+    ``projects/`` tree and once as its own root folder).
+    """
+    repo_root = get_repo_root()
+    target = output_path or vscode_workspace_path()
+
+    folders: list[dict[str, str]] = [{"path": "."}]
+    for project in collect_linked_projects():
+        relative = os.path.relpath(project.path, repo_root).replace(os.sep, "/")
+        folders.append({"path": relative, "name": project.name})
+
+    workspace: dict[str, Any] = {"folders": folders, "settings": {}}
+    target.write_text(json.dumps(workspace, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
 def discover_unlinked_projects() -> list[ProjectInfo]:
     """Scan the peer directory for git repos not yet linked in ``projects/``.
 

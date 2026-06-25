@@ -861,6 +861,19 @@ def workspace_clone_project(
         console.print(action)
 
 
+@workspace_app.command(name="vscode")
+def workspace_vscode() -> None:
+    """Regenerate the multi-root VS Code workspace from the linked projects."""
+    from desktop_manager.projects import collect_linked_projects, generate_vscode_workspace
+
+    target = generate_vscode_workspace()
+    projects = collect_linked_projects()
+    console.print(f"[green]Wrote[/green] {target}")
+    console.print(f"[dim]Folders:[/dim] root + {len(projects)} linked project(s)")
+    for proj in projects:
+        console.print(f"  [green]+[/green] {proj.name}")
+
+
 # ---------------------------------------------------------------------------
 # Projects commands
 # ---------------------------------------------------------------------------

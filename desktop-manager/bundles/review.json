@@ -1,0 +1,73 @@
+{
+  "name": "Review",
+  "launch": [
+    {
+      "name": "VS Code Workspace",
+      "type": "command",
+      "command": "uv run --no-sync desktop-manager workspace vscode && \"{vscode-path}\" \"{shared-utilities-root}\\shared-utilities.code-workspace\"",
+      "cwd": "{shared-utilities-root}",
+      "summary": "Regenerates the multi-root workspace file, then opens it full-screen in VS Code for cross-repo code review.",
+      "delay_ms": 1600,
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "full",
+          "slot": 1
+        }
+      },
+      "window_process_name": "Code.exe",
+      "window_wait_timeout_ms": 30000
+    },
+    {
+      "name": "VS Code PRs To Review",
+      "type": "app",
+      "path": "{vscode-path}",
+      "args": [
+        "--new-window",
+        "{workspace-root}\\prs-to-review.md"
+      ],
+      "summary": "Opens the workspace prs-to-review checklist in a separate VS Code window.",
+      "delay_ms": 2200,
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "full",
+          "slot": 1
+        }
+      },
+      "window_process_name": "Code.exe"
+    },
+    {
+      "name": "Fork",
+      "type": "app",
+      "path": "{fork-path}",
+      "summary": "Opens Fork full-screen for inspecting branches and diffs while reviewing.",
+      "delay_ms": 1200,
+      "placement": {
+        "screen": 2,
+        "layout": {
+          "mode": "full",
+          "slot": 1
+        }
+      },
+      "window_process_name": "Fork.exe"
+    },
+    {
+      "name": "T3 Code",
+      "type": "app",
+      "path": "{t3code-path}",
+      "summary": "Disabled on the Review desktop in favour of standard code-review tooling.",
+      "disabled": true,
+      "delay_ms": 1200,
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
+        }
+      },
+      "window_process_name": "T3 Code (Alpha).exe"
+    }
+  ]
+}

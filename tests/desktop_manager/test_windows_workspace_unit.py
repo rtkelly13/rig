@@ -471,13 +471,15 @@ def test_load_sample_plan_template_creates_generic_layout(tmp_path: Path):
 def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
     plan = build_bespoke_machine_plan(tmp_path)
 
-    chrome_entries = [entry for entry in plan.desktops[0].launch if entry.name.startswith("Chrome - ")]
+    review = plan.desktops[0]
+    work = plan.desktops[1]
     assert {
         "desktop_names": [desktop.name for desktop in plan.desktops],
-        "work_terminal_names": [entry.name for entry in plan.desktops[0].launch if entry.type == "terminal"],
-        "admin_entries": [entry.name for entry in plan.desktops[1].launch],
-        "personal_entries": [entry.name for entry in plan.desktops[2].launch],
-        "chrome_entries": [{"name": entry.name, "profile": entry.args[-1]} for entry in chrome_entries],
+        "review_entries": [entry.name for entry in review.launch],
+        "review_disabled": [entry.name for entry in review.launch if entry.disabled],
+        "work_terminal_names": [entry.name for entry in work.launch if entry.type == "terminal"],
+        "admin_entries": [entry.name for entry in plan.desktops[2].launch],
+        "personal_entries": [entry.name for entry in plan.desktops[3].launch],
         "work_screen_3_entries": [
             {
                 "name": entry.name,
@@ -485,18 +487,25 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
                 "slot": entry.placement.layout.slot if entry.placement is not None else None,
                 "orientation": entry.placement.layout.orientation if entry.placement is not None else None,
             }
-            for entry in plan.desktops[0].launch
+            for entry in work.launch
             if entry.placement is not None and entry.placement.screen == 3
         ],
     } == {
-        "desktop_names": ["Work", "Admin", "Personal"],
+        "desktop_names": ["Review", "Work", "Admin", "Personal"],
+        "review_entries": [
+            "VS Code Workspace",
+            "VS Code PRs To Review",
+            "Fork",
+            "T3 Code",
+        ],
+        "review_disabled": ["T3 Code"],
         "work_terminal_names": [
             "Workspace Terminal 1",
-            "Workspace Terminal 1 (OpenCode)",
             "Workspace Terminal 2",
-            "Workspace Terminal 2 (Copilot)",
             "Workspace Terminal 3",
             "Workspace Terminal 4",
+            "Workspace Terminal 5",
+            "Workspace Terminal 6",
         ],
         "admin_entries": [
             "Admin Browser - Believe Profile",
@@ -507,19 +516,14 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "personal_entries": [
             "Obsidian Vault",
             "Personal Terminal 1",
-            "Personal Terminal 1 (OpenCode)",
             "Personal Terminal 2",
-            "Personal Terminal 3",
             "Personal Browser",
             "VS Code Workspace",
             "Fork",
         ],
-        "chrome_entries": [
-            {"name": "Chrome - Believe Profile", "profile": "--profile-directory={chrome-profile-believe}"},
-        ],
         "work_screen_3_entries": [
-            {"name": "Chrome - Believe Profile", "screen": 3, "slot": 1, "orientation": "vertical"},
-            {"name": "VS Code PRs To Review", "screen": 3, "slot": 2, "orientation": "vertical"},
+            {"name": "Workspace Terminal 5", "screen": 3, "slot": 1, "orientation": "vertical"},
+            {"name": "Workspace Terminal 6", "screen": 3, "slot": 2, "orientation": "vertical"},
         ],
     }
 
@@ -777,6 +781,55 @@ def test_render_workspace_diff_uses_restore_style_matching_labels():
     assert "status:  ok" in diff
     assert "missing:" not in diff
     assert "extra:" not in diff
+
+
+def test_render_workspace_diff_ignores_disabled_entries():
+    plan = WorkspacePlan(
+        desktops=[
+            DesktopPlan(
+                name="Review",
+                launch=[
+                    LaunchEntry(
+                        name="Fork",
+                        type="app",
+                        path=r"C:\Fork\Fork.exe",
+                        window_process_name="Fork.exe",
+                        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)),
+                    ),
+                    LaunchEntry(
+                        name="T3 Code",
+                        type="app",
+                        path=r"C:\T3\T3 Code (Alpha).exe",
+                        window_process_name="T3 Code (Alpha).exe",
+                        disabled=True,
+                        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)),
+                    ),
+                ],
+            )
+        ]
+    )
+    actual_plan = WorkspacePlan(
+        desktops=[
+            DesktopPlan(
+                name="Review",
+                captured_windows=[
+                    WindowSnapshot(
+                        title="Fork - Work",
+                        process_name="Fork.exe",
+                        screen_number=1,
+                        inferred_placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)),
+                    )
+                ],
+            )
+        ]
+    )
+
+    diff = render_workspace_diff(plan, actual_plan)
+
+    # The disabled T3 Code entry must not be treated as planned/missing.
+    assert "T3 Code" not in diff
+    assert "missing:" not in diff
+    assert "status:  ok" in diff
 
 
 def test_parse_plan_json_preserves_entry_summary():

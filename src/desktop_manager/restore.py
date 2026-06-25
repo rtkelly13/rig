@@ -414,6 +414,7 @@ def restore_desktop_with_options(
                     placement_started_at = time.monotonic()
                     _applied, moved_to_desktop = apply_window_placement(
                         entry,
+                        entry_window_wait_timeout_seconds(entry),
                         hwnd=ready_hwnd,
                         target_desktop_number=desktop_index,
                         excluded_hwnds=existing_process_handles,
@@ -544,6 +545,15 @@ def _log_post_entry_desktop_state(
 def _launch_settle_delay_seconds(entry: LaunchEntry) -> float:
     delay_seconds = max(entry.delay_ms, 0) / 1000
     return delay_seconds
+
+
+_DEFAULT_WINDOW_WAIT_TIMEOUT_SECONDS = 10.0
+
+
+def entry_window_wait_timeout_seconds(entry: LaunchEntry) -> float:
+    if entry.window_wait_timeout_ms is not None and entry.window_wait_timeout_ms > 0:
+        return entry.window_wait_timeout_ms / 1000
+    return _DEFAULT_WINDOW_WAIT_TIMEOUT_SECONDS
 
 
 def _should_poll_for_launch_readiness(entry: LaunchEntry) -> bool:

@@ -284,6 +284,7 @@ class LaunchEntry:
     placement: PlacementSpec | None = None
     window_title: str | None = None
     window_process_name: str | None = None
+    window_wait_timeout_ms: int | None = None
     summary: str | None = None
     notes: str | None = None
     disabled: bool = False
@@ -316,6 +317,8 @@ class LaunchEntry:
             data["window_title"] = self.window_title
         if self.window_process_name:
             data["window_process_name"] = self.window_process_name
+        if self.window_wait_timeout_ms is not None:
+            data["window_wait_timeout_ms"] = self.window_wait_timeout_ms
         return data
 
     @classmethod
@@ -337,6 +340,9 @@ class LaunchEntry:
             placement=PlacementSpec.from_dict(coerce_dict(raw_placement)) if isinstance(raw_placement, dict) else None,
             window_title=_optional_str(data.get("window_title")),
             window_process_name=_optional_str(data.get("window_process_name")),
+            window_wait_timeout_ms=(
+                int(data["window_wait_timeout_ms"]) if data.get("window_wait_timeout_ms") is not None else None
+            ),
             summary=_optional_str(data.get("summary")),
             notes=_optional_str(data.get("notes")),
             disabled=bool(data.get("disabled", False)),

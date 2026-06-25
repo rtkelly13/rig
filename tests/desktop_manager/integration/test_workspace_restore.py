@@ -507,7 +507,13 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
     assert launched[0] == "Workspace Terminal 1"
 
 
-def test_restore_workspace_can_reuse_preserved_invoking_window(monkeypatch, tmp_path: Path):
+def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
+    # The invoking window is the live Claude Code session that launched the
+    # restore.  It must be retained in place — not claimed as a workspace
+    # terminal slot and relocated — so the running session survives.  We model
+    # an idle WindowsTerminal that *looks* like a terminal entry but is the
+    # invoking session, and assert it is excluded from the reusable inventory
+    # and never moved, with the slot launched fresh instead.
     plan = build_sample_plan(tmp_path, terminal_count=1)
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
@@ -518,8 +524,9 @@ def test_restore_workspace_can_reuse_preserved_invoking_window(monkeypatch, tmp_
     inventory_excluded: list[set[int]] = []
 
     def fake_inventory_reusable_windows(*, excluded_hwnds=None):
-        inventory_excluded.append(set(excluded_hwnds or set()))
-        return [
+        excluded = set(excluded_hwnds or set())
+        inventory_excluded.append(excluded)
+        windows = [
             LiveWindow(
                 hwnd=918290,
                 title="Workspace Terminal 1",
@@ -528,6 +535,7 @@ def test_restore_workspace_can_reuse_preserved_invoking_window(monkeypatch, tmp_
                 screen_number=1,
             )
         ]
+        return [window for window in windows if window.hwnd not in excluded]
 
     monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
     monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
@@ -542,20 +550,34 @@ def test_restore_workspace_can_reuse_preserved_invoking_window(monkeypatch, tmp_
             ],
         ),
     )
+
+    moved: list[int] = []
+
     monkeypatch.setattr(
-        "desktop_manager.restore.move_existing_window_to_entry", lambda *_args, **_kwargs: (False, False)
+        "desktop_manager.restore.move_existing_window_to_entry",
+        lambda live_window, *_args, **_kwargs: moved.append(live_window.hwnd) or (False, False),
     )
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [918290])
+    monkeypatch.setattr("desktop_manager.win32.raise_window_to_front", lambda *_args, **_kwargs: None)
 
     launched: list[str] = []
 
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
+    monkeypatch.setattr(
+        "desktop_manager.restore.launch_entry", lambda entry, *_args, **_kwargs: launched.append(entry.name)
+    )
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "Claude")
+    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True, target_desktop="Work")
 
-    assert inventory_excluded == [set()]
-    assert actions[1].startswith("  - reuse window `Workspace Terminal 1`")
-    assert launched == []
+    # The invoking window's handle is excluded from the reusable inventory...
+    assert inventory_excluded == [{918290}]
+    # ...so it is never claimed/moved, and the slot is launched fresh instead.
+    assert moved == []
+    assert launched == ["Workspace Terminal 1"]
+    assert not any(action.startswith("  - reuse window `Workspace Terminal 1`") for action in actions)
 
 
 def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path: Path):
@@ -579,6 +601,7 @@ def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path
         "desktop_manager.win32.collect_windows_matching_process",
         lambda *_args, **_kwargs: [91],
     )
+    monkeypatch.setattr("desktop_manager.win32.raise_window_to_front", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.wait_for_window_for_entry",
@@ -628,6 +651,8 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
     monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.raise_window_to_front", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),

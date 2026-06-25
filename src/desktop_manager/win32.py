@@ -156,6 +156,33 @@ def move_window(hwnd: int, rect: Rect) -> None:
     )
 
 
+def raise_window_to_front(hwnd: int) -> None:
+    """Bring a window to the top of the z-order without stealing keyboard focus.
+
+    Placement happens early in a long restore; orphan windows (login prompts, auth
+    popups) can pop up afterwards and cover the tiled layout. Re-raising placed
+    windows as the final action on a desktop keeps them visible above those orphans.
+    """
+    ensure_windows()
+    import win32con
+    import win32gui
+
+    set_window_pos = cast(Callable[..., Any], win32gui.SetWindowPos)
+    try:
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOWNA)
+        set_window_pos(
+            hwnd,
+            win32con.HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+        )
+    except Exception:
+        return
+
+
 def switch_leftmost(steps: int) -> None:
     for _ in range(max(1, steps)):
         _send_virtual_desktop_hotkey("left", settle_seconds=0.08, reason="switch_leftmost")

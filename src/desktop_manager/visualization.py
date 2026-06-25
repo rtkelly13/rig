@@ -123,7 +123,7 @@ def render_workspace_diff(plan: WorkspacePlan, actual_plan: WorkspacePlan) -> st
             screen_entry_indexes = [
                 entry_index
                 for entry_index, entry in enumerate(planned_desktop.launch)
-                if entry.placement is not None and entry.placement.screen == screen_number
+                if entry.placement is not None and entry.placement.screen == screen_number and not entry.disabled
             ]
             screen_window_indexes = [
                 window_index
@@ -340,7 +340,7 @@ def _chrome_hints_for_url(url: str) -> list[str]:
 def _planned_names_by_screen(desktop: DesktopPlan) -> dict[int, list[str]]:
     result: dict[int, list[str]] = {}
     for entry in desktop.launch:
-        if entry.placement is None:
+        if entry.placement is None or entry.disabled:
             continue
         result.setdefault(entry.placement.screen, []).append(entry.name)
     return result
@@ -374,6 +374,8 @@ def _match_desktop_entries_to_windows(
 ) -> tuple[dict[int, int], dict[int, int]]:
     scored_matches: list[tuple[int, int, int]] = []
     for entry_index, entry in enumerate(planned_desktop.launch):
+        if entry.disabled:
+            continue
         for window_index, window in enumerate(actual_desktop.captured_windows):
             score = captured_window_match_score(entry, window, substitutions)
             if score > 0:

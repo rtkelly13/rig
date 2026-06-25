@@ -12,10 +12,11 @@
     "personal-root": "{code-root}\\personal",
     "shared-utilities-root": "{personal-root}\\shared-utilities",
     "chrome-user-data": "C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
-    "chrome-profile-believe": "Profile 3",
+    "chrome-profile-believe": "Profile 4",
     "chrome-profile-personal": "Profile 1",
     "chrome-path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "fork-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Fork\\current\\Fork.exe",
+    "t3code-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\t3code\\T3 Code (Alpha).exe",
     "onepassword-path": "C:\\Program Files\\WindowsApps\\Agilebits.1Password_8.12.8.26_x64__amwd9z03whsfe\\1Password.exe",
     "slack-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\slack\\app-4.48.102\\slack.exe",
     "obsidian-path": "C:\\Users\\ryan.kelly\\AppData\\Local\\Programs\\Obsidian\\Obsidian.exe",
@@ -28,6 +29,7 @@
   "personal-workspace": "{shared-utilities-root}",
   "bundle": {
     "desktops": [
+      { "path": "bundles/review.json" },
       { "path": "bundles/work.json" },
       { "path": "bundles/admin.json" },
       { "path": "bundles/personal.json" }

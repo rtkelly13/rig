@@ -221,7 +221,14 @@ def _refresh_desktop_execution_plan(
         ]
         return
 
-    reusable_windows = queries.inventory_reusable_windows(excluded_hwnds=set())
+    # Exclude the invoking window(s) — the foreground/console window of the
+    # process driving the restore, which is the live Claude Code session that
+    # launched it.  Without this, that session's WindowsTerminal window matches
+    # a terminal entry on process name + location and gets claimed as a
+    # workspace-terminal slot: it is then moved/repositioned (and closed in the
+    # close path), terminating the running session.  Keeping it out of the
+    # reusable inventory retains it in place.
+    reusable_windows = queries.inventory_reusable_windows(excluded_hwnds=preserved_hwnds)
     desktop_windows = [
         window
         for window in reusable_windows
@@ -436,7 +443,7 @@ def _execute_launch_step(
     fallback_state: RestoreFailureFallbacks | None,
     preserve_launch_signature: bool = False,
 ) -> list[LaunchEntry]:
-    from desktop_manager.restore import is_entry_target_confirmed
+    from desktop_manager.restore import entry_window_wait_timeout_seconds, is_entry_target_confirmed
 
     pending_second_pass_entries: list[LaunchEntry] = []
     entry = entry_step.entry
@@ -489,6 +496,7 @@ def _execute_launch_step(
             target_desktop_number=entry_step.desktop_index,
             excluded_hwnds=existing_process_handles,
             diagnostic_callback=_diagnostic_callback(logger),
+            timeout_seconds=entry_window_wait_timeout_seconds(entry),
         )
         if logger is not None and moved_to_desktop:
             logger.log(
@@ -573,6 +581,7 @@ def _execute_desktop_with_retries(
         if desktop_complete:
             if logger is not None:
                 logger.log(f"Desktop {desktop_step.desktop_index} completion check passed on attempt {attempt_index}")
+            _raise_planned_windows_on_desktop(desktop_step, commands=commands, logger=logger)
             return []
 
         if logger is not None:
@@ -585,7 +594,32 @@ def _execute_desktop_with_retries(
             f"Desktop {desktop_step.desktop_index} incomplete after "
             f"{_MAX_DESKTOP_RESTORE_ATTEMPTS} attempt(s); continuing"
         )
+    _raise_planned_windows_on_desktop(desktop_step, commands=commands, logger=logger)
     return pending_second_pass_entries
+
+
+def _raise_planned_windows_on_desktop(
+    desktop_step: PlannedDesktopExecution,
+    *,
+    commands: WorkspaceCommands,
+    logger: RestoreRunLogger | None,
+) -> None:
+    """Re-raise the desktop's planned windows so they sit above any orphan windows.
+
+    Placement happens early; auto-started apps and auth popups can grab the
+    foreground afterwards and cover the tiled layout. This runs as the final action
+    on the desktop, lifting every window whose process belongs to a planned entry.
+    """
+    process_names = {
+        entry.window_process_name
+        for entry in desktop_step.desktop.launch
+        if not entry.disabled and entry.window_process_name
+    }
+    if not process_names:
+        return
+    raised = commands.raise_windows_for_processes(process_names)
+    if logger is not None:
+        logger.log(f"Desktop {desktop_step.desktop_index} raised {raised} planned window(s) above orphan windows")
 
 
 def _verify_desktop_completion(

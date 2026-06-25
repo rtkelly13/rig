@@ -16,7 +16,7 @@ def test_find_launch_entry_returns_matching_desktop_and_entry(tmp_path: Path):
 
     desktop_index, desktop, entry = find_launch_entry(plan, "Work", "Workspace Terminal 1")
 
-    assert desktop_index == 1
+    assert desktop_index == 2
     assert desktop.name == "Work"
     assert entry.name == "Workspace Terminal 1"
 
@@ -26,5 +26,5 @@ def test_launch_single_entry_dry_run_reports_action(tmp_path: Path):
 
     actions = launch_single_entry(plan, "Work", "Workspace Terminal 1", dry_run=True)
 
-    assert actions[0] == "Desktop 1: Work"
+    assert actions[0] == "Desktop 2: Work"
     assert any("Workspace Terminal 1" in action for action in actions)

@@ -64,16 +64,39 @@ class WorkspaceCommands:
         target_desktop_number: int,
         excluded_hwnds: set[int] | None = None,
         diagnostic_callback: Callable[[str], None] | None = None,
+        timeout_seconds: float = 10.0,
     ) -> tuple[bool, bool]:
         from desktop_manager.win32 import apply_window_placement
 
         return apply_window_placement(
             entry,
+            timeout_seconds,
             hwnd=hwnd,
             target_desktop_number=target_desktop_number,
             excluded_hwnds=excluded_hwnds,
             diagnostic_callback=diagnostic_callback,
         )
+
+    def raise_window_to_front(self, hwnd: int) -> None:
+        from desktop_manager.win32 import raise_window_to_front
+
+        raise_window_to_front(hwnd)
+
+    def raise_windows_for_processes(self, process_names: set[str]) -> int:
+        """Raise every current-desktop window owned by one of the given processes.
+
+        Used as the final action on a desktop so planned windows sit above any
+        orphan windows (login prompts, auth popups, auto-started apps) that grabbed
+        the foreground mid-restore. Orphans belong to other processes and stay put.
+        """
+        from desktop_manager.win32 import collect_windows_matching_process, raise_window_to_front
+
+        raised = 0
+        for process_name in process_names:
+            for hwnd in collect_windows_matching_process(process_name.casefold(), current_desktop_only=True):
+                raise_window_to_front(hwnd)
+                raised += 1
+        return raised
 
     def open_missing_path_fallbacks(
         self,
@@ -130,11 +153,13 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
         target_desktop_number: int,
         excluded_hwnds: set[int] | None = None,
         diagnostic_callback: Callable[[str], None] | None = None,
+        timeout_seconds: float = 10.0,
     ) -> tuple[bool, bool]:
         from desktop_manager.win32 import apply_window_placement
 
         return apply_window_placement(
             entry,
+            timeout_seconds,
             hwnd=hwnd,
             target_desktop_number=target_desktop_number,
             excluded_hwnds=excluded_hwnds,

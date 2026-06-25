@@ -5,27 +5,8 @@
       "name": "Workspace Terminal 1",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions",
+      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 1\"",
       "summary": "Opens Claude Code in the workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 1",
-      "placement": {
-        "screen": 1,
-        "layout": {
-          "mode": "quarters",
-          "slot": 1
-        }
-      },
-      "window_process_name": "WindowsTerminal.exe"
-    },
-    {
-      "name": "Workspace Terminal 1 (OpenCode)",
-      "type": "terminal",
-      "cwd": "{workspace-root}",
-      "command": "opencode",
-      "summary": "Opens OpenCode in the workspace root. Disabled in favor of Claude Code.",
-      "disabled": true,
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 1",
@@ -42,27 +23,8 @@
       "name": "Workspace Terminal 2",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions",
+      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 2\"",
       "summary": "Opens Claude Code in the workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 2",
-      "placement": {
-        "screen": 1,
-        "layout": {
-          "mode": "quarters",
-          "slot": 2
-        }
-      },
-      "window_process_name": "WindowsTerminal.exe"
-    },
-    {
-      "name": "Workspace Terminal 2 (Copilot)",
-      "type": "terminal",
-      "cwd": "{workspace-root}",
-      "command": "copilot",
-      "summary": "Opens GitHub Copilot CLI in the workspace root. Disabled in favor of Claude Code.",
-      "disabled": true,
       "shell": "wt-pwsh",
       "delay_ms": 500,
       "window_title": "Workspace Terminal 2",
@@ -79,7 +41,7 @@
       "name": "Workspace Terminal 3",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions",
+      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 3\"",
       "summary": "Opens Claude Code in the workspace root with skipped permissions.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
@@ -97,7 +59,7 @@
       "name": "Workspace Terminal 4",
       "type": "terminal",
       "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions",
+      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 4\"",
       "summary": "Opens Claude Code in the workspace root with skipped permissions.",
       "shell": "wt-pwsh",
       "delay_ms": 500,
@@ -127,15 +89,14 @@
       "window_process_name": "Fork.exe"
     },
     {
-      "name": "Chrome - Believe Profile",
-      "type": "app",
-      "path": "{chrome-path}",
-      "args": [
-        "--user-data-dir={chrome-user-data}",
-        "--profile-directory={chrome-profile-believe}"
-      ],
-      "summary": "Opens Chrome with the believe profile.",
-      "delay_ms": 1400,
+      "name": "Workspace Terminal 5",
+      "type": "terminal",
+      "cwd": "{workspace-root}",
+      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 5\"",
+      "summary": "Opens Claude Code in the workspace root.",
+      "shell": "wt-pwsh",
+      "delay_ms": 500,
+      "window_title": "Workspace Terminal 5",
       "placement": {
         "screen": 3,
         "layout": {
@@ -144,17 +105,17 @@
           "orientation": "vertical"
         }
       },
-      "window_process_name": "chrome.exe"
+      "window_process_name": "WindowsTerminal.exe"
     },
     {
-      "name": "VS Code PRs To Review",
-      "type": "app",
-      "path": "{vscode-path}",
-      "args": [
-        "{bureau}\\prs-to-review.md"
-      ],
-      "summary": "Opens the prs-to-review markdown file in VS Code.",
-      "delay_ms": 1400,
+      "name": "Workspace Terminal 6",
+      "type": "terminal",
+      "cwd": "{workspace-root}",
+      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 6\"",
+      "summary": "Opens Claude Code in the workspace root.",
+      "shell": "wt-pwsh",
+      "delay_ms": 500,
+      "window_title": "Workspace Terminal 6",
       "placement": {
         "screen": 3,
         "layout": {
@@ -163,7 +124,7 @@
           "orientation": "vertical"
         }
       },
-      "window_process_name": "Code.exe"
+      "window_process_name": "WindowsTerminal.exe"
     }
   ]
 }

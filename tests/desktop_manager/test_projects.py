@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from desktop_manager.projects import (
     collect_linked_projects,
     discover_unlinked_projects,
     extract_repo_summary,
+    generate_vscode_workspace,
     infer_repo_name,
     link_project,
     load_managed_projects,
@@ -218,3 +220,30 @@ def test_sync_managed_projects_clones_and_links_missing_repo(monkeypatch, tmp_pa
         ("clone", "git@github.com:rtkelly13/obsidian-vault.git"),
         ("link", "obsidian-vault"),
     ]
+
+
+def test_generate_vscode_workspace_includes_root_and_sibling_repos(monkeypatch, tmp_path: Path) -> None:
+    repo_root = tmp_path / "shared-utilities"
+    repo_root.mkdir()
+    alpha = tmp_path / "alpha"
+    beta = tmp_path / "beta"
+
+    monkeypatch.setattr("desktop_manager.projects.get_repo_root", lambda: repo_root)
+    monkeypatch.setattr(
+        "desktop_manager.projects.collect_linked_projects",
+        lambda: [
+            ProjectInfo(name="alpha", path=alpha, summary="", is_linked=True),
+            ProjectInfo(name="beta", path=beta, summary="", is_linked=True),
+        ],
+    )
+
+    target = generate_vscode_workspace()
+
+    assert target == repo_root / "shared-utilities.code-workspace"
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert data["folders"] == [
+        {"path": "."},
+        {"path": "../alpha", "name": "alpha"},
+        {"path": "../beta", "name": "beta"},
+    ]
+    assert data["settings"] == {}
