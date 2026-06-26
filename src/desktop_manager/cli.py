@@ -720,6 +720,64 @@ def test_item(
         clear_virtual_desktop_event_callback()
 
 
+@workspace_app.command(name="restart-app")
+def restart_app(
+    name: str = typer.Option(..., "--name", help="Name of the launch entry/app to restart (e.g. Fork)."),
+    desktop: str | None = typer.Option(
+        None,
+        "--desktop",
+        help="Only restart matching entries on this desktop. Defaults to every desktop.",
+    ),
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Path to the workspace JSON plan.",
+    ),
+    graceful: bool = typer.Option(
+        False,
+        "--graceful",
+        help="Request a polite close first, then force-kill any survivors (default: force-kill immediately).",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without closing or launching."),
+) -> None:
+    """Force-close every window of an app type and re-open it in its planned placement."""
+    from desktop_manager.windows_workspace import (
+        clear_virtual_desktop_event_callback,
+        create_restore_run_logger,
+        load_plan,
+        restart_app_entries,
+        set_virtual_desktop_event_callback,
+    )
+
+    config_path = config or _config_option()
+    if not config_path.exists():
+        console.print(f"[red]Config not found:[/red] {config_path}")
+        raise typer.Exit(code=1)
+
+    plan = load_plan(config_path)
+    logger = None if dry_run else create_restore_run_logger(config_path)
+    set_virtual_desktop_event_callback(_virtual_desktop_event_callback(logger))
+    try:
+        actions = restart_app_entries(
+            plan,
+            name,
+            target_desktop=desktop,
+            graceful=graceful,
+            dry_run=dry_run,
+            logger=logger,
+        )
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+    finally:
+        clear_virtual_desktop_event_callback()
+
+    for action in actions:
+        console.print(_console_safe_text(action))
+    if logger is not None:
+        console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
+
+
 @workspace_app.command(name="launch-file")
 def launch_file(
     entry_file: Path = typer.Option(..., "--entry-file", help="Path to a JSON file containing one launch entry."),

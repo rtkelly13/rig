@@ -669,6 +669,71 @@ def collect_matching_windows(target: str, *, exact: bool = False, current_deskto
     return collector.handles
 
 
+def process_ids_for_process_name(target_process_name: str, *, current_desktop_only: bool = False) -> set[int]:
+    """Return the PIDs of every visible window whose owning process matches the name."""
+    ensure_windows()
+    import win32gui
+    import win32process
+
+    pids: set[int] = set()
+
+    def callback(hwnd: int, lparam: int) -> bool:
+        del lparam
+        if current_desktop_only and not is_window_on_current_desktop(hwnd):
+            return True
+        if not win32gui.IsWindowVisible(hwnd):
+            return True
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+        if pid == 0:
+            return True
+        process_name, _ = get_process_details(pid)
+        if process_name and process_name.casefold() == target_process_name:
+            pids.add(pid)
+        return True
+
+    win32gui.EnumWindows(callback, 0)
+    return pids
+
+
+def terminate_process_id(pid: int, *, exit_code: int = 1) -> bool:
+    """Forcefully terminate a process by PID. Returns True if the kill was issued."""
+    ensure_windows()
+    import win32api
+    import win32con
+
+    try:
+        handle = win32api.OpenProcess(win32con.PROCESS_TERMINATE, False, pid)
+    except Exception:
+        return False
+    try:
+        win32api.TerminateProcess(handle, exit_code)
+        return True
+    except Exception:
+        return False
+    finally:
+        win32api.CloseHandle(handle)
+
+
+def wait_for_process_exit(pid: int, timeout_seconds: float = 5.0) -> bool:
+    """Wait for a process to exit. Returns True once it has (or if it cannot be opened)."""
+    ensure_windows()
+    import win32api
+    import win32con
+    import win32event
+
+    try:
+        handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+    except Exception:
+        return True
+    try:
+        result = win32event.WaitForSingleObject(handle, int(max(timeout_seconds, 0.0) * 1000))
+        return result == win32event.WAIT_OBJECT_0
+    except Exception:
+        return False
+    finally:
+        win32api.CloseHandle(handle)
+
+
 def collect_windows_matching_process(target_process_name: str, *, current_desktop_only: bool = True) -> list[int]:
     ensure_windows()
     import win32gui

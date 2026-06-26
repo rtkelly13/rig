@@ -13,6 +13,7 @@ uv run desktop-manager workspace restore --strict
 uv run desktop-manager workspace restore
 uv run desktop-manager workspace restore --relaunch
 uv run desktop-manager workspace restore --dry-run
+uv run desktop-manager workspace restart-app --name Fork
 uv run desktop-manager workspace install-startup
 ```
 
@@ -32,6 +33,7 @@ uv run desktop-manager workspace install-startup
 - `{personal-workspace}` resolves to the personal project directory (e.g. `C:\code\personal\shared-utilities`).
 - The bespoke layout currently names desktops `Work`, `Admin`, and `Personal`.
 - Includes `uv run desktop-manager workspace test-item` for one-window launch and placement testing.
+- `uv run desktop-manager workspace restart-app --name Fork` force-closes every window of an app type (across all desktops) and re-opens each matching plan entry in its defined placement. Add `--graceful` to request a polite close before force-killing survivors, `--desktop <name>` to scope to one desktop, or `--dry-run` to preview.
 - Includes `uv run desktop-manager workspace validate-plan` to catch malformed plans before restore.
 - `uv run desktop-manager workspace restore --close` requests that visible windows on each desktop be closed before relaunching the planned workspace.
 - `uv run desktop-manager workspace restore --strict` fails fast if the plan leaves any targeted screen space uncovered.

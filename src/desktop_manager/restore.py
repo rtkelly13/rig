@@ -511,6 +511,119 @@ def launch_single_entry(
     return actions
 
 
+def find_launch_entries_by_name(
+    plan: WorkspacePlan, name: str, *, target_desktop: str | None = None
+) -> list[tuple[int, DesktopPlan, LaunchEntry]]:
+    """Return every (desktop_index, desktop, entry) whose entry name matches (case-insensitive)."""
+    target = name.casefold()
+    matches: list[tuple[int, DesktopPlan, LaunchEntry]] = []
+    for desktop_index, desktop in enumerate(plan.desktops, start=1):
+        if target_desktop is not None and desktop.name != target_desktop:
+            continue
+        for entry in desktop.launch:
+            if entry.name.casefold() == target:
+                matches.append((desktop_index, desktop, entry))
+    return matches
+
+
+def restart_app_entries(
+    plan: WorkspacePlan,
+    name: str,
+    *,
+    target_desktop: str | None = None,
+    graceful: bool = False,
+    dry_run: bool = False,
+    logger: RestoreRunLogger | None = None,
+    close_wait_seconds: float = 2.0,
+    exit_timeout_seconds: float = 5.0,
+) -> list[str]:
+    """Forcefully close every window of an app type, then re-open it in its planned placement.
+
+    The app is identified by launch-entry name (e.g. ``Fork``). Every matching entry is
+    re-launched and placed via the normal launch path so it lands in the right shape.
+    """
+    from desktop_manager.win32 import (
+        collect_windows_matching_process,
+        process_ids_for_process_name,
+        request_close_window,
+        terminate_process_id,
+        wait_for_process_exit,
+    )
+
+    matches = find_launch_entries_by_name(plan, name, target_desktop=target_desktop)
+    if not matches:
+        scope = f" on desktop `{target_desktop}`" if target_desktop is not None else ""
+        raise ValueError(f"No launch entries named `{name}`{scope} found in the plan.")
+
+    method = "graceful, then force-kill" if graceful else "force-kill"
+    entry_labels = ", ".join(f"{desktop.name}/{entry.name}" for _index, desktop, entry in matches)
+    actions: list[str] = [f"Restart app `{name}` ({len(matches)} entry(s): {entry_labels})"]
+    if logger is not None:
+        logger.log(f"Restart app {name} graceful={graceful} dry_run={dry_run} matches={entry_labels}")
+
+    process_names: list[str] = []
+    seen_processes: set[str] = set()
+    for _index, _desktop, entry in matches:
+        process_name = entry.window_process_name
+        if process_name and process_name.casefold() not in seen_processes:
+            seen_processes.add(process_name.casefold())
+            process_names.append(process_name)
+
+    if not process_names:
+        actions.append("  - WARNING: no window_process_name configured for these entries; cannot identify windows")
+
+    if dry_run:
+        for process_name in process_names:
+            pids = process_ids_for_process_name(process_name.casefold(), current_desktop_only=False)
+            actions.append(f"  - would close all `{process_name}` windows ({method}); {len(pids)} process(es) running")
+        for _index, desktop, entry in matches:
+            if entry.disabled:
+                actions.append(f"  - would skip disabled entry `{entry.name}` on {desktop.name}")
+            else:
+                actions.append(f"  - would relaunch `{entry.name}` on {desktop.name}")
+        return actions
+
+    pids_to_kill: set[int] = set()
+    for process_name in process_names:
+        pids_to_kill |= process_ids_for_process_name(process_name.casefold(), current_desktop_only=False)
+
+    if graceful and process_names:
+        handles: list[int] = []
+        for process_name in process_names:
+            handles += collect_windows_matching_process(process_name.casefold(), current_desktop_only=False)
+        for hwnd in handles:
+            request_close_window(hwnd)
+        actions.append(f"  - requested polite close for {len(handles)} window(s)")
+        if logger is not None:
+            logger.log(f"Requested WM_CLOSE for {len(handles)} window(s) of {name}")
+        time.sleep(close_wait_seconds)
+        survivors: set[int] = set()
+        for process_name in process_names:
+            survivors |= process_ids_for_process_name(process_name.casefold(), current_desktop_only=False)
+        pids_to_kill = survivors
+
+    killed = 0
+    for pid in pids_to_kill:
+        if terminate_process_id(pid):
+            killed += 1
+    for pid in pids_to_kill:
+        wait_for_process_exit(pid, timeout_seconds=exit_timeout_seconds)
+    actions.append(f"  - closed {killed} process(es) ({method})")
+    if logger is not None:
+        logger.log(f"Force-killed {killed} process(es) for {name}; pids={sorted(pids_to_kill)}")
+    if killed:
+        time.sleep(0.5)
+
+    for _index, desktop, entry in matches:
+        if entry.disabled:
+            actions.append(f"  - skip disabled entry `{entry.name}` on {desktop.name}")
+            continue
+        relaunch_actions = launch_single_entry(plan, desktop.name, entry.name, dry_run=False, logger=logger)
+        actions.extend(f"  {line}" for line in relaunch_actions)
+
+    return actions
+
+
 def _log_post_entry_desktop_state(
     entry: LaunchEntry,
     desktop: DesktopPlan,
