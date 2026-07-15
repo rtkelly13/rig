@@ -832,6 +832,37 @@ def test_render_workspace_diff_ignores_disabled_entries():
     assert "status:  ok" in diff
 
 
+def test_render_workspace_diff_omits_disabled_entries():
+    plan = WorkspacePlan(
+        desktops=[
+            DesktopPlan(
+                name="Review",
+                launch=[
+                    LaunchEntry(
+                        name="VS Code Workspace",
+                        type="app",
+                        path=r"C:\Code.exe",
+                        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=1)),
+                    ),
+                    LaunchEntry(
+                        name="T3 Code",
+                        type="app",
+                        path=r"C:\Code.exe",
+                        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=2)),
+                        disabled=True,
+                    ),
+                ],
+            )
+        ]
+    )
+    actual_plan = WorkspacePlan(desktops=[DesktopPlan(name="Review")])
+
+    diff = render_workspace_diff(plan, actual_plan)
+
+    assert "T3 Code" not in diff
+    assert "VS Code Workspace" in diff
+
+
 def test_parse_plan_json_preserves_entry_summary():
     plan = parse_plan_json(
         json.dumps(

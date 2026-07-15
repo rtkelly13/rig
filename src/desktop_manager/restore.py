@@ -319,11 +319,14 @@ def restore_desktop_with_options(
         action = describe_launch(entry, substitutions)
         reusable_window = None
         if diff_existing and not close_existing:
+            from desktop_manager.visualization import competing_sibling_titles
+
             reusable_window, reusable_windows = claim_reusable_window(
                 entry,
                 reusable_windows,
                 substitutions,
                 target_desktop_number=desktop_index,
+                competing_titles=competing_sibling_titles(desktop.launch, entry),
             )
 
         if reusable_window is not None:
@@ -821,6 +824,7 @@ def match_reusable_window(
     substitutions: dict[str, str],
     *,
     target_desktop_number: int | None = None,
+    competing_titles: frozenset[str] = frozenset(),
 ) -> LiveWindow | None:
     filtered_windows = windows
     if target_desktop_number is not None:
@@ -833,7 +837,13 @@ def match_reusable_window(
     best_window: LiveWindow | None = None
     best_score = 0
     for window in filtered_windows:
-        score = reusable_window_match_score(entry, window, substitutions, target_desktop_number=target_desktop_number)
+        score = reusable_window_match_score(
+            entry,
+            window,
+            substitutions,
+            target_desktop_number=target_desktop_number,
+            competing_titles=competing_titles,
+        )
         if score > best_score:
             best_score = score
             best_window = window
@@ -846,12 +856,14 @@ def claim_reusable_window(
     substitutions: dict[str, str],
     *,
     target_desktop_number: int | None = None,
+    competing_titles: frozenset[str] = frozenset(),
 ) -> tuple[LiveWindow | None, list[LiveWindow]]:
     matched_window = match_reusable_window(
         entry,
         windows,
         substitutions,
         target_desktop_number=target_desktop_number,
+        competing_titles=competing_titles,
     )
     if matched_window is None:
         return None, list(windows)
@@ -865,10 +877,11 @@ def reusable_window_match_score(
     substitutions: dict[str, str],
     *,
     target_desktop_number: int | None = None,
+    competing_titles: frozenset[str] = frozenset(),
 ) -> int:
     from desktop_manager.visualization import window_identity_match_score
 
-    score = window_identity_match_score(entry, window.title, window.process_name, substitutions)
+    score = window_identity_match_score(entry, window.title, window.process_name, substitutions, competing_titles)
     if score <= 0:
         return 0
 

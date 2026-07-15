@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from desktop_manager.restore import claim_reusable_window, move_existing_window_to_entry
+from desktop_manager.visualization import competing_sibling_titles
 from desktop_manager.windows_workspace import (
     LaunchEntry,
     LiveWindow,
@@ -446,3 +447,80 @@ def test_claim_reusable_window_removes_allocated_candidate(tmp_path: Path):
 
     assert selected is matched
     assert remaining == [other]
+
+
+def _vscode_entry(name: str, window_title: str, slot: int) -> LaunchEntry:
+    return LaunchEntry(
+        name=name,
+        type="app",
+        path=r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+        window_title=window_title,
+        window_process_name="Code.exe",
+        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=slot, orientation="vertical")),
+    )
+
+
+def test_competing_sibling_titles_excludes_own_title():
+    workspace = _vscode_entry("VS Code Workspace", "(Workspace)", slot=1)
+    prs = _vscode_entry("PRs To Review", "prs-to-review.md", slot=2)
+
+    assert competing_sibling_titles([workspace, prs], workspace) == frozenset({"prs-to-review.md"})
+    assert competing_sibling_titles([workspace, prs], prs) == frozenset({"(workspace)"})
+
+
+def test_reusable_window_match_score_rejects_window_owned_by_titled_sibling(tmp_path: Path):
+    """A VS Code Workspace entry must not grab a prs-to-review window on Code.exe alone."""
+    workspace = _vscode_entry("VS Code Workspace", "(Workspace)", slot=1)
+    prs = _vscode_entry("PRs To Review", "prs-to-review.md", slot=2)
+    prs_window = LiveWindow(
+        hwnd=70,
+        title="prs-to-review.md - shared-utilities - Visual Studio Code",
+        process_name="Code.exe",
+        desktop_number=1,
+        screen_number=1,
+    )
+    subs = {"workspace": str(tmp_path)}
+    competing = competing_sibling_titles([workspace, prs], workspace)
+
+    # Without the guard the process-name match would score this window for the Workspace entry.
+    assert reusable_window_match_score(workspace, prs_window, subs, target_desktop_number=1) > 0
+    assert (
+        reusable_window_match_score(
+            workspace, prs_window, subs, target_desktop_number=1, competing_titles=competing
+        )
+        == 0
+    )
+    # The rightful owner still matches.
+    prs_competing = competing_sibling_titles([workspace, prs], prs)
+    assert (
+        reusable_window_match_score(prs, prs_window, subs, target_desktop_number=1, competing_titles=prs_competing) > 0
+    )
+
+
+def test_claim_reusable_window_leaves_prs_window_for_its_owner(tmp_path: Path):
+    workspace = _vscode_entry("VS Code Workspace", "(Workspace)", slot=1)
+    prs = _vscode_entry("PRs To Review", "prs-to-review.md", slot=2)
+    entries = [workspace, prs]
+    prs_window = LiveWindow(
+        hwnd=71,
+        title="prs-to-review.md - shared-utilities - Visual Studio Code",
+        process_name="Code.exe",
+        desktop_number=1,
+        screen_number=1,
+    )
+    subs = {"workspace": str(tmp_path)}
+
+    remaining = [prs_window]
+    claimed: dict[str, LiveWindow | None] = {}
+    for entry in entries:
+        selected, remaining = claim_reusable_window(
+            entry,
+            remaining,
+            subs,
+            target_desktop_number=1,
+            competing_titles=competing_sibling_titles(entries, entry),
+        )
+        claimed[entry.name] = selected
+
+    assert claimed["VS Code Workspace"] is None
+    assert claimed["PRs To Review"] is prs_window

@@ -202,6 +202,7 @@ def _refresh_desktop_execution_plan(
     preserved_hwnds: set[int],
 ) -> None:
     from desktop_manager.restore import claim_reusable_window, describe_launch
+    from desktop_manager.visualization import competing_sibling_titles
 
     substitutions = plan.substitutions()
     desktop_step.entry_steps = []
@@ -250,6 +251,7 @@ def _refresh_desktop_execution_plan(
             remaining_windows,
             substitutions,
             target_desktop_number=desktop_step.desktop_index,
+            competing_titles=competing_sibling_titles(desktop_step.desktop.launch, entry),
         )
         desktop_step.entry_steps.append(
             PlannedEntryExecution(

@@ -23,6 +23,7 @@ def build_restore_execution_plan(
     reusable_windows: list[LiveWindow],
 ) -> tuple[RestoreExecutionPlan, list[LiveWindow]]:
     from desktop_manager.restore import claim_reusable_window, describe_launch
+    from desktop_manager.visualization import competing_sibling_titles
 
     target_desktop_index = resolve_target_desktop_index(plan, target_desktop)
     substitutions = plan.substitutions()
@@ -44,6 +45,7 @@ def build_restore_execution_plan(
                     remaining_reusable_windows,
                     substitutions,
                     target_desktop_number=desktop_index,
+                    competing_titles=competing_sibling_titles(desktop.launch, entry),
                 )
             if reusable_window is not None:
                 entry_steps.append(

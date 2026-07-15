@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -123,7 +124,7 @@ def render_workspace_diff(plan: WorkspacePlan, actual_plan: WorkspacePlan) -> st
             screen_entry_indexes = [
                 entry_index
                 for entry_index, entry in enumerate(planned_desktop.launch)
-                if entry.placement is not None and entry.placement.screen == screen_number and not entry.disabled
+                if not entry.disabled and entry.placement is not None and entry.placement.screen == screen_number
             ]
             screen_window_indexes = [
                 window_index
@@ -190,8 +191,13 @@ def truncate_text(value: str, limit: int) -> str:
     return value[: limit - 3] + "..."
 
 
-def captured_window_match_score(entry: LaunchEntry, window: WindowSnapshot, substitutions: dict[str, str]) -> int:
-    score = window_identity_match_score(entry, window.title, window.process_name, substitutions)
+def captured_window_match_score(
+    entry: LaunchEntry,
+    window: WindowSnapshot,
+    substitutions: dict[str, str],
+    competing_titles: frozenset[str] = frozenset(),
+) -> int:
+    score = window_identity_match_score(entry, window.title, window.process_name, substitutions, competing_titles)
     if score <= 0:
         return 0
 
@@ -211,15 +217,41 @@ def captured_window_match_score(entry: LaunchEntry, window: WindowSnapshot, subs
     return score
 
 
+def competing_sibling_titles(entries: Sequence[LaunchEntry], current: LaunchEntry) -> frozenset[str]:
+    """Casefolded window_titles of sibling entries, excluding the current entry's own title.
+
+    Used to stop a title-less (or differently-titled) entry from claiming a window that
+    plainly belongs to a sibling by title -- e.g. a VS Code "Workspace" entry grabbing a
+    "prs-to-review.md" window purely on a Code.exe process-name match.
+    """
+    own_title = (current.window_title or "").strip().casefold()
+    result: set[str] = set()
+    for other in entries:
+        if other is current:
+            continue
+        title = (other.window_title or "").strip().casefold()
+        if title and title != own_title:
+            result.add(title)
+    return frozenset(result)
+
+
 def window_identity_match_score(
     entry: LaunchEntry,
     window_title_value: str,
     window_process_name: str | None,
     substitutions: dict[str, str],
+    competing_titles: frozenset[str] = frozenset(),
 ) -> int:
     score = 0
     target_title = (entry.window_title or "").strip().casefold()
     window_title = window_title_value.casefold()
+
+    if competing_titles and window_title:
+        matches_own = bool(target_title) and target_title in window_title
+        matches_competing = any(sibling in window_title for sibling in competing_titles)
+        if matches_competing and not matches_own:
+            return 0
+
     chrome_hint_score = 0
     if target_title:
         if window_title == target_title:
@@ -340,7 +372,7 @@ def _chrome_hints_for_url(url: str) -> list[str]:
 def _planned_names_by_screen(desktop: DesktopPlan) -> dict[int, list[str]]:
     result: dict[int, list[str]] = {}
     for entry in desktop.launch:
-        if entry.placement is None or entry.disabled:
+        if entry.disabled or entry.placement is None:
             continue
         result.setdefault(entry.placement.screen, []).append(entry.name)
     return result
@@ -376,8 +408,9 @@ def _match_desktop_entries_to_windows(
     for entry_index, entry in enumerate(planned_desktop.launch):
         if entry.disabled:
             continue
+        competing_titles = competing_sibling_titles(planned_desktop.launch, entry)
         for window_index, window in enumerate(actual_desktop.captured_windows):
-            score = captured_window_match_score(entry, window, substitutions)
+            score = captured_window_match_score(entry, window, substitutions, competing_titles)
             if score > 0:
                 scored_matches.append((score, entry_index, window_index))
 
@@ -411,6 +444,8 @@ def _render_planned_desktop_summary(desktop: DesktopPlan, screens: list[DisplayA
     entries_by_screen: dict[int, list[LaunchEntry]] = {screen.screen_number: [] for screen in screens}
     unplaced_entries: list[LaunchEntry] = []
     for entry in desktop.launch:
+        if entry.disabled:
+            continue
         if entry.placement is None or entry.placement.screen not in entries_by_screen:
             unplaced_entries.append(entry)
             continue
