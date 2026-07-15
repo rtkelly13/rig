@@ -6,6 +6,9 @@ Provides subcommands for workspace restore, validation, status, and startup inst
 
 from __future__ import annotations
 
+import getpass
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -631,26 +634,27 @@ def install_startup(
     strict: bool = typer.Option(False, "--strict", help="Pass --strict to the restore command at startup."),
     relaunch: bool = typer.Option(False, "--relaunch", help="Pass --relaunch to the restore command at startup."),
 ) -> None:
-    """Install a Windows Startup folder script that restores the workspace at login."""
+    """Register a logon-triggered scheduled task that restores the workspace at login.
+
+    A scheduled task is used instead of a Startup-folder script because Windows
+    silently skips Startup-folder items on fast-startup boots, lock/unlock, and
+    RDP reconnects.
+    """
     if sys.platform != "win32":
         console.print("[red]Startup installation is only available on Windows.[/red]")
         raise typer.Exit(code=1)
 
     from desktop_manager.windows_workspace import (
+        STARTUP_TASK_NAME,
+        legacy_startup_script_paths,
         render_startup_runner_script,
-        render_startup_script,
+        render_startup_task_xml,
         startup_folder_path,
     )
 
     config_path = config or _config_option()
     repo_root = Path(__file__).resolve().parents[2]
-    script_content = render_startup_script(
-        repo_root,
-        config_path,
-        close_existing=close,
-        strict=strict,
-        relaunch=relaunch,
-    )
+
     runner_script_content = render_startup_runner_script(
         repo_root,
         config_path,
@@ -658,18 +662,45 @@ def install_startup(
         strict=strict,
         relaunch=relaunch,
     )
-
-    startup_dir = startup_folder_path()
-    startup_dir.mkdir(parents=True, exist_ok=True)
-    script_path = startup_dir / "Workspace Restore.cmd"
-    script_path.write_text(script_content, encoding="utf-8")
     runner_script_path = repo_root / "desktop-manager" / "workspace-startup-runner.cmd"
     runner_script_path.write_text(runner_script_content, encoding="utf-8")
 
-    console.print(f"[green]Installed startup script:[/green] {script_path}")
+    user_id = _current_user_id()
+    task_xml = render_startup_task_xml(repo_root, runner_script_path, user_id=user_id)
+    task_xml_path = repo_root / "desktop-manager" / "workspace-restore-task.xml"
+    task_xml_path.write_text(task_xml, encoding="utf-16")
+
+    result = subprocess.run(
+        ["schtasks", "/Create", "/TN", STARTUP_TASK_NAME, "/XML", str(task_xml_path), "/F"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        console.print(f"[red]Failed to register scheduled task '{STARTUP_TASK_NAME}'.[/red]")
+        console.print(_console_safe_text((result.stderr or result.stdout).strip()))
+        raise typer.Exit(code=1)
+
+    # Migrate away from the old Startup-folder launcher so it can't double-run.
+    removed: list[Path] = []
+    for legacy in legacy_startup_script_paths(startup_folder_path()):
+        if legacy.exists():
+            legacy.unlink()
+            removed.append(legacy)
+
+    console.print(f"[green]Registered scheduled task:[/green] {STARTUP_TASK_NAME} (at logon, {user_id})")
     console.print(f"[green]Installed startup runner:[/green] {runner_script_path}")
+    console.print(f"[dim]Task definition:[/dim] {task_xml_path}")
+    for path in removed:
+        console.print(f"[dim]Removed legacy launcher:[/dim] {path}")
     console.print(f"[dim]Config:[/dim] {config_path}")
     console.print(f"[dim]Repo root:[/dim] {repo_root}")
+
+
+def _current_user_id() -> str:
+    """Return ``DOMAIN\\user`` (or bare username) for the current interactive user."""
+    username = os.environ.get("USERNAME") or getpass.getuser()
+    domain = os.environ.get("USERDOMAIN")
+    return f"{domain}\\{username}" if domain else username
 
 
 @workspace_app.command(name="test-item")

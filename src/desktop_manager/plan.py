@@ -61,7 +61,13 @@ def create_restore_run_logger(config_path: Path, now: datetime | None = None) ->
 
 def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list[Path]:
     startup_dir = base_startup_folder or startup_folder_path()
-    return [startup_dir / "OpenCode Workspace Restore.cmd"]
+    # Both are superseded by the logon-triggered "Workspace Restore" scheduled
+    # task. "Workspace Restore.cmd" was the previous Startup-folder launcher,
+    # which Windows skipped on fast-startup/unlock/RDP logons.
+    return [
+        startup_dir / "OpenCode Workspace Restore.cmd",
+        startup_dir / "Workspace Restore.cmd",
+    ]
 
 
 def load_plan(path: Path, *, require_existing_paths: bool = False) -> WorkspacePlan:

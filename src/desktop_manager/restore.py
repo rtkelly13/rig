@@ -1104,26 +1104,84 @@ def describe_launch(entry: LaunchEntry, substitutions: dict[str, str]) -> str:
     return f"command `{entry.name}` -> {command}"
 
 
-def render_startup_script(
-    repo_root: Path,
-    config_path: Path,
-    *,
-    close_existing: bool = False,
-    strict: bool = False,
-    relaunch: bool = False,
-) -> str:
-    script_rel_path = Path("desktop-manager") / "workspace-startup-runner.cmd"
-    script_path = repo_root / script_rel_path
-    log_dir = workspace_logs_dir(config_path)
-    bootstrap_log = log_dir / "startup-bootstrap.log"
+STARTUP_TASK_NAME = "Workspace Restore"
+
+
+def _xml_escape(value: str) -> str:
     return (
-        f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
-        'if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"\n'
-        f'echo [%date% %time%] Startup restore begin >> "{bootstrap_log}"\n'
-        f'echo [%date% %time%] Startup restore invoking runner: "{script_path}" >> "{bootstrap_log}"\n'
-        f'start "Workspace Restore" /min cmd /c ""{script_path}""\n'
-        f'echo [%date% %time%] Startup restore launcher exit errorlevel=%errorlevel% >> "{bootstrap_log}"\n'
-        "endlocal\n"
+        value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def render_startup_task_xml(
+    repo_root: Path,
+    runner_script_path: Path,
+    *,
+    user_id: str,
+    delay: str = "PT30S",
+) -> str:
+    """Render Task Scheduler XML for a logon-triggered workspace restore.
+
+    A logon-triggered scheduled task is used instead of a Startup-folder script
+    because Windows silently skips Startup-folder items on fast-startup boots,
+    lock/unlock, and RDP reconnects. A logon trigger fires reliably across those
+    cases and adds a settle delay plus restart-on-failure. The task simply runs
+    the generated ``workspace-startup-runner.cmd`` as the interactive user.
+    """
+    escaped_runner = _xml_escape(str(runner_script_path))
+    escaped_repo = _xml_escape(str(repo_root))
+    escaped_user = _xml_escape(user_id)
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>\n'
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+        "  <RegistrationInfo>\n"
+        "    <Description>Restore the desktop workspace layout at logon.</Description>\n"
+        f"    <URI>\\{STARTUP_TASK_NAME}</URI>\n"
+        "  </RegistrationInfo>\n"
+        "  <Triggers>\n"
+        "    <LogonTrigger>\n"
+        "      <Enabled>true</Enabled>\n"
+        f"      <UserId>{escaped_user}</UserId>\n"
+        f"      <Delay>{delay}</Delay>\n"
+        "    </LogonTrigger>\n"
+        "  </Triggers>\n"
+        "  <Principals>\n"
+        '    <Principal id="Author">\n'
+        f"      <UserId>{escaped_user}</UserId>\n"
+        "      <LogonType>InteractiveToken</LogonType>\n"
+        "      <RunLevel>LeastPrivilege</RunLevel>\n"
+        "    </Principal>\n"
+        "  </Principals>\n"
+        "  <Settings>\n"
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
+        "    <AllowHardTerminate>true</AllowHardTerminate>\n"
+        "    <StartWhenAvailable>true</StartWhenAvailable>\n"
+        "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n"
+        "    <AllowStartOnDemand>true</AllowStartOnDemand>\n"
+        "    <Enabled>true</Enabled>\n"
+        "    <Hidden>false</Hidden>\n"
+        "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n"
+        "    <WakeToRun>false</WakeToRun>\n"
+        "    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>\n"
+        "    <Priority>7</Priority>\n"
+        "    <RestartOnFailure>\n"
+        "      <Interval>PT1M</Interval>\n"
+        "      <Count>3</Count>\n"
+        "    </RestartOnFailure>\n"
+        "  </Settings>\n"
+        '  <Actions Context="Author">\n'
+        "    <Exec>\n"
+        "      <Command>cmd.exe</Command>\n"
+        f'      <Arguments>/c "{escaped_runner}"</Arguments>\n'
+        f"      <WorkingDirectory>{escaped_repo}</WorkingDirectory>\n"
+        "    </Exec>\n"
+        "  </Actions>\n"
+        "</Task>\n"
     )
 
 
@@ -1181,8 +1239,16 @@ def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_t
             local_path_arg = _extract_local_path_arg(arg)
             if local_path_arg is not None:
                 _validate_launch_path_exists(local_path_arg, entry_name=entry.name, field_name="arg")
+        # Optional working directory for app launches. Some apps (e.g. Warp on
+        # Windows, which ignores warp:// launch configs) open their new window in
+        # the launching process's cwd, so setting this is the only way to open
+        # them in a specific directory.
+        app_cwd = substitute_placeholders(entry.cwd, substitutions) if entry.cwd else None
+        if app_cwd:
+            _validate_launch_path_exists(app_cwd, entry_name=entry.name, field_name="cwd")
         subprocess.Popen(
             [expanded_path, *resolved_args],
+            cwd=app_cwd or None,
             creationflags=_detached_creation_flags(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

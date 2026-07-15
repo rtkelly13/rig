@@ -2,76 +2,40 @@
   "name": "Work",
   "launch": [
     {
-      "name": "Workspace Terminal 1",
-      "type": "terminal",
+      "name": "Warp Workspace 1",
+      "type": "app",
+      "path": "{warp-path}",
       "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 1\"",
-      "summary": "Opens Claude Code in the workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 1",
+      "summary": "First of two side-by-side Warp sessions on screen 1, replacing the four Claude terminals. Each plain warp.exe launch opens a NEW window (verified 2026-07-03), and Warp honors the launch working directory on Windows even though it ignores warp:// launch configs — so `cwd` opens this window in the workspace root (its title becomes 'pwsh in workspace'). Warp still can't auto-run a command on Windows, so run `claude` yourself. Slot 1/slot 2 placement disambiguates the two warp.exe windows on restore.",
+      "delay_ms": 1500,
+      "window_title": "workspace",
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "quarters",
-          "slot": 1
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
         }
       },
-      "window_process_name": "WindowsTerminal.exe"
+      "window_process_name": "warp.exe"
     },
     {
-      "name": "Workspace Terminal 2",
-      "type": "terminal",
+      "name": "Warp Workspace 2",
+      "type": "app",
+      "path": "{warp-path}",
       "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 2\"",
-      "summary": "Opens Claude Code in the workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 2",
+      "summary": "Second side-by-side Warp session on screen 1. Plain warp.exe relaunch opens a distinct new window (Warp on Windows is not single-window on launch), placed in slot 2. `cwd` opens it in the workspace root; run `claude` yourself.",
+      "delay_ms": 1200,
+      "window_title": "workspace",
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "quarters",
-          "slot": 2
+          "mode": "halves",
+          "slot": 2,
+          "orientation": "vertical"
         }
       },
-      "window_process_name": "WindowsTerminal.exe"
-    },
-    {
-      "name": "Workspace Terminal 3",
-      "type": "terminal",
-      "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 3\"",
-      "summary": "Opens Claude Code in the workspace root with skipped permissions.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 3",
-      "placement": {
-        "screen": 1,
-        "layout": {
-          "mode": "quarters",
-          "slot": 3
-        }
-      },
-      "window_process_name": "WindowsTerminal.exe"
-    },
-    {
-      "name": "Workspace Terminal 4",
-      "type": "terminal",
-      "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 4\"",
-      "summary": "Opens Claude Code in the workspace root with skipped permissions.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 4",
-      "placement": {
-        "screen": 1,
-        "layout": {
-          "mode": "quarters",
-          "slot": 4
-        }
-      },
-      "window_process_name": "WindowsTerminal.exe"
+      "window_process_name": "warp.exe"
     },
     {
       "name": "Fork",
@@ -89,42 +53,20 @@
       "window_process_name": "Fork.exe"
     },
     {
-      "name": "Workspace Terminal 5",
-      "type": "terminal",
-      "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 5\"",
-      "summary": "Opens Claude Code in the workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 5",
+      "name": "Warp (Claude experiment)",
+      "type": "app",
+      "path": "{warp-path}",
+      "summary": "Full-screen Warp on screen 3, replacing the two halved Claude terminals, to experiment with managing several Claude sessions as Warp tabs. Launched plain (no new-window URI) so exactly one window opens and placement can resize it; passing a warp:// URI makes Warp spawn extra unplaced windows. Warp opens at its default directory, so run `claude` (and `cd` to the workspace root if needed) yourself: Warp on Windows can't auto-run a command on launch.",
+      "delay_ms": 1200,
       "placement": {
         "screen": 3,
         "layout": {
-          "mode": "halves",
+          "mode": "full",
           "slot": 1,
-          "orientation": "vertical"
+          "orientation": null
         }
       },
-      "window_process_name": "WindowsTerminal.exe"
-    },
-    {
-      "name": "Workspace Terminal 6",
-      "type": "terminal",
-      "cwd": "{workspace-root}",
-      "command": "claude --allow-dangerously-skip-permissions --remote-control \"Workspace 6\"",
-      "summary": "Opens Claude Code in the workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 500,
-      "window_title": "Workspace Terminal 6",
-      "placement": {
-        "screen": 3,
-        "layout": {
-          "mode": "halves",
-          "slot": 2,
-          "orientation": "vertical"
-        }
-      },
-      "window_process_name": "WindowsTerminal.exe"
+      "window_process_name": "warp.exe"
     }
   ]
 }

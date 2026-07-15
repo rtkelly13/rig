@@ -83,6 +83,7 @@ from desktop_manager.plan import (
     workspace_logs_dir,
 )
 from desktop_manager.restore import (
+    STARTUP_TASK_NAME,
     apply_second_pass_placements,
     build_terminal_command,
     capture_current_desktop_plan,
@@ -102,7 +103,7 @@ from desktop_manager.restore import (
     match_reusable_window,
     move_existing_window_to_entry,
     render_startup_runner_script,
-    render_startup_script,
+    render_startup_task_xml,
     resolve_versioned_path,
     restart_app_entries,
     restore_desktop_with_options,
@@ -243,8 +244,9 @@ __all__ = [
     "launch_single_entry",
     "match_reusable_window",
     "move_existing_window_to_entry",
-    "render_startup_script",
+    "render_startup_task_xml",
     "render_startup_runner_script",
+    "STARTUP_TASK_NAME",
     "resolve_versioned_path",
     "restart_app_entries",
     "restore_desktop_with_options",

@@ -20,42 +20,22 @@
       "window_process_name": "Obsidian.exe"
     },
     {
-      "name": "Personal Terminal 1",
-      "type": "terminal",
+      "name": "Personal Warp",
+      "type": "app",
+      "path": "{warp-path}",
       "cwd": "{shared-utilities-root}",
-      "command": "claude --model claude-opus-4-8 --allow-dangerously-skip-permissions --remote-control \"Personal 1\"",
-      "summary": "Opens Claude Code (Opus) for personal-side work in the personal workspace root.",
-      "shell": "wt-pwsh",
-      "delay_ms": 700,
-      "window_title": "Personal Terminal 1",
+      "summary": "Single Warp session for personal-side work on screen 2, replacing the two Claude terminals. Each plain warp.exe launch opens a new window; `cwd` opens it in the personal workspace root (title 'pwsh in shared-utilities'). Warp can't auto-run a command on Windows, so run `claude` yourself.",
+      "delay_ms": 1200,
+      "window_title": "shared-utilities",
       "placement": {
         "screen": 2,
         "layout": {
-          "mode": "halves",
+          "mode": "full",
           "slot": 1,
-          "orientation": "vertical"
+          "orientation": null
         }
       },
-      "window_process_name": "WindowsTerminal.exe"
-    },
-    {
-      "name": "Personal Terminal 2",
-      "type": "terminal",
-      "cwd": "{shared-utilities-root}",
-      "command": "claude --model claude-opus-4-8 --allow-dangerously-skip-permissions --remote-control \"Personal 2\"",
-      "summary": "Opens Claude Code (Opus) for personal-side work with skipped permissions.",
-      "shell": "wt-pwsh",
-      "delay_ms": 700,
-      "window_title": "Personal Terminal 2",
-      "placement": {
-        "screen": 2,
-        "layout": {
-          "mode": "halves",
-          "slot": 2,
-          "orientation": "vertical"
-        }
-      },
-      "window_process_name": "WindowsTerminal.exe"
+      "window_process_name": "warp.exe"
     },
     {
       "name": "Personal Browser",
