@@ -477,7 +477,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "desktop_names": [desktop.name for desktop in plan.desktops],
         "review_entries": [entry.name for entry in review.launch],
         "review_disabled": [entry.name for entry in review.launch if entry.disabled],
-        "work_terminal_names": [entry.name for entry in work.launch if entry.type == "terminal"],
+        "work_entries": [entry.name for entry in work.launch],
         "admin_entries": [entry.name for entry in plan.desktops[2].launch],
         "personal_entries": [entry.name for entry in plan.desktops[3].launch],
         "work_screen_3_entries": [
@@ -499,13 +499,11 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "T3 Code",
         ],
         "review_disabled": ["T3 Code"],
-        "work_terminal_names": [
-            "Workspace Terminal 1",
-            "Workspace Terminal 2",
-            "Workspace Terminal 3",
-            "Workspace Terminal 4",
-            "Workspace Terminal 5",
-            "Workspace Terminal 6",
+        "work_entries": [
+            "Warp Workspace 1",
+            "Warp Workspace 2",
+            "Fork",
+            "Warp (Claude experiment)",
         ],
         "admin_entries": [
             "Admin Browser - Believe Profile",
@@ -515,15 +513,13 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         ],
         "personal_entries": [
             "Obsidian Vault",
-            "Personal Terminal 1",
-            "Personal Terminal 2",
+            "Personal Warp",
             "Personal Browser",
             "VS Code Workspace",
             "Fork",
         ],
         "work_screen_3_entries": [
-            {"name": "Workspace Terminal 5", "screen": 3, "slot": 1, "orientation": "vertical"},
-            {"name": "Workspace Terminal 6", "screen": 3, "slot": 2, "orientation": "vertical"},
+            {"name": "Warp (Claude experiment)", "screen": 3, "slot": 1, "orientation": None},
         ],
     }
 
