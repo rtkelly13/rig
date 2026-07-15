@@ -6,6 +6,7 @@ Provides subcommands for workspace restore, validation, status, and startup inst
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
 import subprocess
@@ -24,6 +25,20 @@ projects_app = typer.Typer(name="projects", no_args_is_help=True, help="Project 
 app.add_typer(workspace_app)
 app.add_typer(projects_app)
 
+def _make_output_encoding_safe() -> None:
+    """Stop unencodable window titles from crashing redirected output.
+
+    When stdout is piped to a file (e.g. the startup restore log), Python uses
+    the locale encoding (cp1252 on Windows) with strict error handling, so a
+    window title containing a character like "✳" raises UnicodeEncodeError
+    mid-render and aborts the run. Degrade such characters instead.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError):
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+
+
+_make_output_encoding_safe()
 console = Console()
 
 
