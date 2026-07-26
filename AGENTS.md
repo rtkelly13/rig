@@ -101,3 +101,11 @@ docs/                    # General development documentation
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction
   - [visual-explainer](skills/visual-explainer/SKILL.md) — Interactive HTML visualizations
+
+
+## 🛑 Repository Conventions & Workflow Policy
+
+1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
+2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
+3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
+4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).

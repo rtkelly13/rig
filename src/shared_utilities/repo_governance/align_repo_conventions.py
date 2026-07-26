@@ -17,6 +17,7 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
 3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
 4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).
+5. **Local Temp & Worktree Directory**: All temporary files, local databases, scratch files, and git worktrees MUST go inside the root `/temp/` directory (gitignored).
 """
 
 def get_gh_repo_name(repo_path: pathlib.Path) -> Optional[str]:
@@ -128,9 +129,39 @@ def inspect_agents_md(repo_path: pathlib.Path) -> Dict[str, Any]:
 def inspect_ci_workflow(repo_path: pathlib.Path) -> Dict[str, Any]:
     """Inspects if .github/workflows/ contains a CI workflow file."""
     workflows_dir = repo_path / ".github" / "workflows"
-    if workflows_dir.exists() and any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml")):
+    if workflows_dir.exists() and (any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml"))):
         return {"status": "PRESENT", "is_aligned": True}
     return {"status": "MISSING", "is_aligned": False}
+
+def inspect_gitignore(repo_path: pathlib.Path) -> Dict[str, Any]:
+    """Inspects if root .gitignore includes /temp/ directory for local DBs and worktrees."""
+    gitignore_file = repo_path / ".gitignore"
+    if not gitignore_file.exists():
+        return {"status": "MISSING", "is_aligned": False}
+
+    content = gitignore_file.read_text(encoding="utf-8")
+    if "/temp" in content or "temp/" in content:
+        return {"status": "CONFIGURED", "is_aligned": True}
+
+    return {"status": "MISSING /temp/", "is_aligned": False}
+
+def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+    """Ensures root .gitignore includes /temp/ for local DBs, scratch files, and worktrees."""
+    gitignore_file = repo_path / ".gitignore"
+    expected_entry = "\n# Temporary files, local databases, scratch files, and git worktrees\n/temp/\ntemp/\n"
+
+    if gitignore_file.exists():
+        content = gitignore_file.read_text(encoding="utf-8")
+        if "/temp" in content or "temp/" in content:
+            return {"status": "already_configured"}
+        new_content = content + expected_entry
+    else:
+        new_content = expected_entry.lstrip()
+
+    if not dry_run:
+        gitignore_file.write_text(new_content, encoding="utf-8")
+
+    return {"status": "aligned", "file": str(gitignore_file)}
 
 def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> Dict[str, Any]:
     """Applies repo settings via gh repo edit (squash merge only, delete branch on merge)."""
@@ -357,17 +388,19 @@ def enforce(
     table.add_column("Branch Protection", style="bold")
     table.add_column("NPMRC Config", style="bold")
     table.add_column("AGENTS.md Config", style="bold")
+    table.add_column(".gitignore /temp/", style="bold")
 
     for target in targets:
         repo_name = get_gh_repo_name(target)
         if not repo_name:
-            table.add_row(target.name, "N/A", "skipped", "skipped", "skipped", "skipped")
+            table.add_row(target.name, "N/A", "skipped", "skipped", "skipped", "skipped", "skipped")
             continue
 
         repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
         prot_res = align_branch_protection(repo_name, allow_force_pushes=allow_force_push, dry_run=dry_run)
         npmrc_res = align_npmrc(target, dry_run=dry_run)
         agents_res = align_agents_md(target, dry_run=dry_run)
+        gitignore_res = align_gitignore(target, dry_run=dry_run)
 
         table.add_row(
             target.name,
@@ -375,7 +408,8 @@ def enforce(
             repo_res.get("status", "error"),
             prot_res.get("status", "error"),
             npmrc_res.get("status", "error"),
-            agents_res.get("status", "error")
+            agents_res.get("status", "error"),
+            gitignore_res.get("status", "error")
         )
 
     console.print(table)
