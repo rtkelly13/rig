@@ -18,6 +18,7 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
 4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).
 5. **Local Temp & Worktree Directory**: All temporary files, local databases, scratch files, and git worktrees MUST go inside the root `/temp/` directory (gitignored).
+6. **Gitignored Local TODO File**: A root `todo.md` file MUST exist for local task tracking and be gitignored.
 """
 
 def get_gh_repo_name(repo_path: pathlib.Path) -> Optional[str]:
@@ -134,27 +135,40 @@ def inspect_ci_workflow(repo_path: pathlib.Path) -> Dict[str, Any]:
     return {"status": "MISSING", "is_aligned": False}
 
 def inspect_gitignore(repo_path: pathlib.Path) -> Dict[str, Any]:
-    """Inspects if root .gitignore includes /temp/ directory for local DBs and worktrees."""
+    """Inspects if root .gitignore includes /temp/ directory and todo.md."""
     gitignore_file = repo_path / ".gitignore"
     if not gitignore_file.exists():
         return {"status": "MISSING", "is_aligned": False}
 
     content = gitignore_file.read_text(encoding="utf-8")
-    if "/temp" in content or "temp/" in content:
+    temp_ok = "/temp" in content or "temp/" in content
+    todo_ok = "todo.md" in content or "TODO.md" in content
+
+    if temp_ok and todo_ok:
         return {"status": "CONFIGURED", "is_aligned": True}
 
-    return {"status": "MISSING /temp/", "is_aligned": False}
+    return {"status": "MISSING /temp/ OR todo.md", "is_aligned": False}
 
 def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
-    """Ensures root .gitignore includes /temp/ for local DBs, scratch files, and worktrees."""
+    """Ensures root .gitignore includes /temp/ and todo.md."""
     gitignore_file = repo_path / ".gitignore"
-    expected_entry = "\n# Temporary files, local databases, scratch files, and git worktrees\n/temp/\ntemp/\n"
+    expected_entry = "\n# Temporary files, local databases, scratch files, and git worktrees\n/temp/\ntemp/\ntodo.md\nTODO.md\n"
 
     if gitignore_file.exists():
         content = gitignore_file.read_text(encoding="utf-8")
-        if "/temp" in content or "temp/" in content:
+        has_temp = "/temp" in content or "temp/" in content
+        has_todo = "todo.md" in content or "TODO.md" in content
+
+        if has_temp and has_todo:
             return {"status": "already_configured"}
-        new_content = content + expected_entry
+        
+        append_str = ""
+        if not has_temp:
+            append_str += "\n# Temporary files and git worktrees\n/temp/\ntemp/\n"
+        if not has_todo:
+            append_str += "\n# Local TODO file\ntodo.md\nTODO.md\n"
+
+        new_content = content + append_str
     else:
         new_content = expected_entry.lstrip()
 
@@ -162,6 +176,25 @@ def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str,
         gitignore_file.write_text(new_content, encoding="utf-8")
 
     return {"status": "aligned", "file": str(gitignore_file)}
+
+def inspect_todo_md(repo_path: pathlib.Path) -> Dict[str, Any]:
+    """Inspects if local root todo.md exists."""
+    todo_file = repo_path / "todo.md"
+    if todo_file.exists():
+        return {"status": "PRESENT", "is_aligned": True}
+    return {"status": "MISSING", "is_aligned": False}
+
+def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+    """Ensures root todo.md exists locally for task tracking."""
+    todo_file = repo_path / "todo.md"
+    if todo_file.exists():
+        return {"status": "already_exists"}
+
+    initial_content = f"# TODO: {repo_path.name.upper()}\n\n- [ ] Local tasks and notes (gitignored)\n"
+    if not dry_run:
+        todo_file.write_text(initial_content, encoding="utf-8")
+
+    return {"status": "aligned", "file": str(todo_file)}
 
 def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> Dict[str, Any]:
     """Applies repo settings via gh repo edit (squash merge only, delete branch on merge)."""
@@ -299,6 +332,8 @@ def status(
         prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
+        gitignore_res = inspect_gitignore(target)
+        todo_res = inspect_todo_md(target)
 
         settings_str = "[green]SQUASH+DELETE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
         
@@ -311,8 +346,10 @@ def status(
 
         npmrc_str = f"[green]{npmrc_res['status']}[/green]" if npmrc_res.get("is_aligned") else f"[red]{npmrc_res['status']}[/red]"
         agents_str = f"[green]{agents_res['status']}[/green]" if agents_res.get("is_aligned") else f"[red]{agents_res['status']}[/red]"
+        gitignore_str = f"[green]{gitignore_res['status']}[/green]" if gitignore_res.get("is_aligned") else f"[red]{gitignore_res['status']}[/red]"
+        todo_str = f"[green]{todo_res['status']}[/green]" if todo_res.get("is_aligned") else f"[red]{todo_res['status']}[/red]"
 
-        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned")
+        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned") and gitignore_res.get("is_aligned") and todo_res.get("is_aligned")
         overall_str = "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
 
         table.add_row(target.name, repo_name, settings_str, prot_str, npmrc_str, agents_str, overall_str)
@@ -344,8 +381,10 @@ def audit(
         prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
+        gitignore_res = inspect_gitignore(target)
+        todo_res = inspect_todo_md(target)
 
-        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned")
+        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned") and gitignore_res.get("is_aligned") and todo_res.get("is_aligned")
 
         if is_fully_aligned:
             console.print(f"[bold green]✓ {target.name} ({repo_name}): FULLY COMPLIANT[/bold green]")
@@ -360,6 +399,10 @@ def audit(
                 console.print(f"   - .npmrc status: {npmrc_res['status']}")
             if not agents_res.get("is_aligned"):
                 console.print(f"   - AGENTS.md status: {agents_res['status']}")
+            if not gitignore_res.get("is_aligned"):
+                console.print(f"   - .gitignore status: {gitignore_res['status']}")
+            if not todo_res.get("is_aligned"):
+                console.print(f"   - todo.md status: {todo_res['status']}")
 
     console.print("\n" + "=" * 50)
     if drift_count == 0:
@@ -377,7 +420,7 @@ def enforce(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
     allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection")
 ):
-    """Enforces conventions on target repositories (mutates repo settings, branch protection, .npmrc, and AGENTS.md)."""
+    """Enforces conventions on target repositories (mutates repo settings, branch protection, .npmrc, AGENTS.md, and todo.md)."""
     console.print(Panel.fit("[bold green]Repository Conventions: ENFORCE[/bold green]", border_style="green"))
     targets = resolve_target_directories(path, all)
 
@@ -389,11 +432,12 @@ def enforce(
     table.add_column("NPMRC Config", style="bold")
     table.add_column("AGENTS.md Config", style="bold")
     table.add_column(".gitignore /temp/", style="bold")
+    table.add_column("todo.md File", style="bold")
 
     for target in targets:
         repo_name = get_gh_repo_name(target)
         if not repo_name:
-            table.add_row(target.name, "N/A", "skipped", "skipped", "skipped", "skipped", "skipped")
+            table.add_row(target.name, "N/A", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped")
             continue
 
         repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
@@ -401,6 +445,7 @@ def enforce(
         npmrc_res = align_npmrc(target, dry_run=dry_run)
         agents_res = align_agents_md(target, dry_run=dry_run)
         gitignore_res = align_gitignore(target, dry_run=dry_run)
+        todo_res = align_todo_md(target, dry_run=dry_run)
 
         table.add_row(
             target.name,
@@ -409,7 +454,8 @@ def enforce(
             prot_res.get("status", "error"),
             npmrc_res.get("status", "error"),
             agents_res.get("status", "error"),
-            gitignore_res.get("status", "error")
+            gitignore_res.get("status", "error"),
+            todo_res.get("status", "error")
         )
 
     console.print(table)
