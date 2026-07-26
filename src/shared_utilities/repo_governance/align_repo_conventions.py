@@ -1,0 +1,388 @@
+import sys
+import json
+import subprocess
+import pathlib
+from typing import Optional, List, Dict, Any
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+console = Console()
+app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
+
+EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
+
+1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
+2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
+3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
+4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).
+"""
+
+def get_gh_repo_name(repo_path: pathlib.Path) -> Optional[str]:
+    """Retrieves full owner/repo string (e.g. rtkelly13/design-system) via gh CLI."""
+    try:
+        res = subprocess.run(
+            ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+            cwd=repo_path,
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        return res.stdout.strip()
+    except Exception:
+        return None
+
+def inspect_repo_settings(repo_name: str) -> Dict[str, Any]:
+    """Inspects current GitHub repo settings via gh CLI."""
+    try:
+        res = subprocess.run(
+            ["gh", "repo", "view", repo_name, "--json", "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        data = json.loads(res.stdout)
+        
+        delete_on_merge = data.get("deleteBranchOnMerge", False)
+        squash_only = (
+            data.get("squashMergeAllowed") is True and
+            data.get("mergeCommitAllowed") is False and
+            data.get("rebaseMergeAllowed") is False
+        )
+        
+        is_aligned = delete_on_merge and squash_only
+        return {
+            "delete_on_merge": delete_on_merge,
+            "squash_only": squash_only,
+            "is_aligned": is_aligned,
+            "raw": data
+        }
+    except Exception as e:
+        return {"error": str(e), "is_aligned": False}
+
+def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True) -> Dict[str, Any]:
+    """Inspects current branch protection settings via gh api."""
+    try:
+        res = subprocess.run(
+            ["gh", "api", f"repos/{repo_name}/branches/{branch}/protection"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        data = json.loads(res.stdout)
+        
+        linear_history = data.get("required_linear_history", {}).get("enabled", False)
+        reviews_enforced = "required_pull_request_reviews" in data
+        force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
+        
+        is_aligned = linear_history and reviews_enforced and (force_pushes_allowed == allow_force_pushes)
+        return {
+            "linear_history": linear_history,
+            "reviews_enforced": reviews_enforced,
+            "force_pushes_allowed": force_pushes_allowed,
+            "is_aligned": is_aligned,
+            "raw": data
+        }
+    except subprocess.CalledProcessError as e:
+        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+            return {
+                "linear_history": False,
+                "reviews_enforced": False,
+                "force_pushes_allowed": False,
+                "is_aligned": True,
+                "status": "N/A (Private Repo)"
+            }
+        return {
+            "linear_history": False,
+            "reviews_enforced": False,
+            "force_pushes_allowed": False,
+            "is_aligned": False
+        }
+
+def inspect_npmrc(repo_path: pathlib.Path) -> Dict[str, Any]:
+    """Inspects if .npmrc is present and configured for GitHub Packages."""
+    package_json = repo_path / "package.json"
+    if not package_json.exists():
+        return {"status": "N/A (No package.json)", "is_aligned": True}
+
+    npmrc_file = repo_path / ".npmrc"
+    if npmrc_file.exists():
+        content = npmrc_file.read_text(encoding="utf-8")
+        if "@rtkelly:registry=https://npm.pkg.github.com" in content:
+            return {"status": "CONFIGURED", "is_aligned": True}
+
+    return {"status": "MISSING / DRIFTED", "is_aligned": False}
+
+def inspect_agents_md(repo_path: pathlib.Path) -> Dict[str, Any]:
+    """Inspects if AGENTS.md exists and contains expected governance directives."""
+    agents_file = repo_path / "AGENTS.md"
+    if not agents_file.exists():
+        return {"status": "MISSING", "is_aligned": False}
+
+    content = agents_file.read_text(encoding="utf-8")
+    if "Repository Conventions & Workflow Policy" in content:
+        return {"status": "CONFIGURED", "is_aligned": True}
+    return {"status": "PARTIAL", "is_aligned": False}
+
+def inspect_ci_workflow(repo_path: pathlib.Path) -> Dict[str, Any]:
+    """Inspects if .github/workflows/ contains a CI workflow file."""
+    workflows_dir = repo_path / ".github" / "workflows"
+    if workflows_dir.exists() and any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml")):
+        return {"status": "PRESENT", "is_aligned": True}
+    return {"status": "MISSING", "is_aligned": False}
+
+def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> Dict[str, Any]:
+    """Applies repo settings via gh repo edit (squash merge only, delete branch on merge)."""
+    cmd = [
+        "gh", "repo", "edit", repo_name,
+        "--delete-branch-on-merge=true",
+        "--enable-squash-merge=true",
+        "--enable-merge-commit=false",
+        "--enable-rebase-merge=false"
+    ]
+    if dry_run:
+        return {"status": "dry_run", "command": " ".join(cmd)}
+    
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        return {"status": "success", "repo": repo_name}
+    except subprocess.CalledProcessError as e:
+        return {"status": "error", "error": e.stderr.strip()}
+
+def align_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False) -> Dict[str, Any]:
+    """Applies branch protection payload (blocking non-force direct pushes to main, enforcing linear history, allowing force pushes)."""
+    payload = {
+        "required_status_checks": {
+            "strict": True,
+            "contexts": []
+        },
+        "enforce_admins": False,
+        "required_pull_request_reviews": {
+            "dismiss_stale_reviews": True,
+            "require_code_owner_reviews": False,
+            "required_approving_review_count": 0
+        },
+        "restrictions": None,
+        "required_linear_history": True,
+        "allow_force_pushes": allow_force_pushes,
+        "allow_deletions": False,
+        "required_conversation_resolution": True
+    }
+
+    if dry_run:
+        return {"status": "dry_run", "branch": branch, "payload": payload}
+
+    try:
+        subprocess.run(
+            ["gh", "api", "-X", "PUT", f"repos/{repo_name}/branches/{branch}/protection", "--input", "-"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        return {"status": "success", "branch": branch}
+    except subprocess.CalledProcessError as e:
+        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+            return {"status": "skipped (private repo restriction)", "branch": branch}
+        return {"status": "error", "error": e.stderr.strip()}
+
+def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+    """Ensures .npmrc is configured for GitHub Packages if package.json is present."""
+    package_json = repo_path / "package.json"
+    if not package_json.exists():
+        return {"status": "skipped", "reason": "No package.json found"}
+
+    npmrc_file = repo_path / ".npmrc"
+    expected_line = "@rtkelly:registry=https://npm.pkg.github.com\n"
+
+    if npmrc_file.exists():
+        content = npmrc_file.read_text(encoding="utf-8")
+        if "@rtkelly:registry=https://npm.pkg.github.com" in content:
+            return {"status": "already_configured"}
+    else:
+        content = ""
+
+    new_content = expected_line + content
+    if not dry_run:
+        npmrc_file.write_text(new_content, encoding="utf-8")
+
+    return {"status": "aligned", "file": str(npmrc_file)}
+
+def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+    """Ensures AGENTS.md is present and contains expected governance directives."""
+    agents_file = repo_path / "AGENTS.md"
+    if not agents_file.exists():
+        content = f"# {repo_path.name.upper()}\n\n{EXPECTED_AGENTS_CONVENTIONS}"
+    else:
+        content = agents_file.read_text(encoding="utf-8")
+        if "Repository Conventions & Workflow Policy" not in content:
+            content = f"{content}\n\n{EXPECTED_AGENTS_CONVENTIONS}"
+
+    if not dry_run:
+        agents_file.write_text(content, encoding="utf-8")
+
+    return {"status": "aligned", "file": str(agents_file)}
+
+def resolve_target_directories(path: Optional[str], all_repos: bool) -> List[pathlib.Path]:
+    """Resolves local repository target paths."""
+    targets: List[pathlib.Path] = []
+    if all_repos:
+        base_dir = pathlib.Path("/Users/ryankelly/code/personal")
+        if base_dir.exists() and base_dir.is_dir():
+            for child in base_dir.iterdir():
+                if child.is_dir() and (child / ".git").exists():
+                    targets.append(child)
+    else:
+        target_path = pathlib.Path(path) if path else pathlib.Path.cwd()
+        if target_path.exists() and target_path.is_dir():
+            targets.append(target_path)
+    return targets
+
+@app.command()
+def status(
+    path: Optional[str] = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"),
+    allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection")
+):
+    """Inspects convention status across target repositories without mutating settings."""
+    console.print(Panel.fit("[bold cyan]Repository Conventions: STATUS / PLAN[/bold cyan]", border_style="cyan"))
+    targets = resolve_target_directories(path, all)
+
+    table = Table(title="Convention Status Overview")
+    table.add_column("Repository", style="bold white")
+    table.add_column("GitHub Name", style="dim")
+    table.add_column("Repo Settings", style="bold")
+    table.add_column("Branch Protection", style="bold")
+    table.add_column("NPMRC Status", style="bold")
+    table.add_column("AGENTS.md", style="bold")
+    table.add_column("Overall Alignment", style="bold")
+
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            table.add_row(target.name, "N/A", "-", "-", "-", "-", "[dim]NOT GITHUB REPO[/dim]")
+            continue
+
+        repo_res = inspect_repo_settings(repo_name)
+        prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
+        npmrc_res = inspect_npmrc(target)
+        agents_res = inspect_agents_md(target)
+
+        settings_str = "[green]SQUASH+DELETE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
+        
+        if prot_res.get("status") == "N/A (Private Repo)":
+            prot_str = "[yellow]N/A (Private Repo)[/yellow]"
+        elif prot_res.get("is_aligned"):
+            prot_str = "[green]PROTECTED (+FORCE_PUSH)[/green]" if allow_force_push else "[green]PROTECTED[/green]"
+        else:
+            prot_str = "[red]DRIFTED[/red]"
+
+        npmrc_str = f"[green]{npmrc_res['status']}[/green]" if npmrc_res.get("is_aligned") else f"[red]{npmrc_res['status']}[/red]"
+        agents_str = f"[green]{agents_res['status']}[/green]" if agents_res.get("is_aligned") else f"[red]{agents_res['status']}[/red]"
+
+        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned")
+        overall_str = "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
+
+        table.add_row(target.name, repo_name, settings_str, prot_str, npmrc_str, agents_str, overall_str)
+
+    console.print(table)
+
+@app.command()
+def audit(
+    path: Optional[str] = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"),
+    allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection")
+):
+    """Audits repository conventions for CI compliance. Exits with 0 if compliant, 1 if drift detected."""
+    console.print(Panel.fit("[bold yellow]Repository Conventions: AUDIT CHECK[/bold yellow]", border_style="yellow"))
+    targets = resolve_target_directories(path, all)
+
+    drift_count = 0
+    total_scanned = 0
+
+    for target in targets:
+        total_scanned += 1
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            console.print(f"[bold red]✗ {target.name}: Not linked to a GitHub remote[/bold red]")
+            drift_count += 1
+            continue
+
+        repo_res = inspect_repo_settings(repo_name)
+        prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
+        npmrc_res = inspect_npmrc(target)
+        agents_res = inspect_agents_md(target)
+
+        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned")
+
+        if is_fully_aligned:
+            console.print(f"[bold green]✓ {target.name} ({repo_name}): FULLY COMPLIANT[/bold green]")
+        else:
+            drift_count += 1
+            console.print(f"[bold yellow]⚠ {target.name} ({repo_name}): DRIFT DETECTED[/bold yellow]")
+            if not repo_res.get("is_aligned"):
+                console.print("   - Repo settings (squash merge / delete branch) not enforced")
+            if not prot_res.get("is_aligned"):
+                console.print(f"   - Branch protection on 'main' not enforced (allow_force_pushes={allow_force_push})")
+            if not npmrc_res.get("is_aligned"):
+                console.print(f"   - .npmrc status: {npmrc_res['status']}")
+            if not agents_res.get("is_aligned"):
+                console.print(f"   - AGENTS.md status: {agents_res['status']}")
+
+    console.print("\n" + "=" * 50)
+    if drift_count == 0:
+        console.print(f"[bold green]SUCCESS: All {total_scanned} repositories are fully compliant with conventions![/bold green]")
+        sys.exit(0)
+    else:
+        console.print(f"[bold red]AUDIT FAILED: {drift_count}/{total_scanned} repositories have configuration drift.[/bold red]")
+        console.print("[dim]Run align-repo-conventions enforce to apply fixes.[/dim]")
+        sys.exit(1)
+
+@app.command()
+def enforce(
+    path: Optional[str] = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(False, "--all", "-a", help="Enforce conventions across all personal repositories under /Users/ryankelly/code/personal/"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
+    allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection")
+):
+    """Enforces conventions on target repositories (mutates repo settings, branch protection, .npmrc, and AGENTS.md)."""
+    console.print(Panel.fit("[bold green]Repository Conventions: ENFORCE[/bold green]", border_style="green"))
+    targets = resolve_target_directories(path, all)
+
+    table = Table(title="Enforcement Execution")
+    table.add_column("Repository Path", style="bold white")
+    table.add_column("GitHub Repo", style="dim")
+    table.add_column("Repo Settings", style="bold")
+    table.add_column("Branch Protection", style="bold")
+    table.add_column("NPMRC Config", style="bold")
+    table.add_column("AGENTS.md Config", style="bold")
+
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            table.add_row(target.name, "N/A", "skipped", "skipped", "skipped", "skipped")
+            continue
+
+        repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
+        prot_res = align_branch_protection(repo_name, allow_force_pushes=allow_force_push, dry_run=dry_run)
+        npmrc_res = align_npmrc(target, dry_run=dry_run)
+        agents_res = align_agents_md(target, dry_run=dry_run)
+
+        table.add_row(
+            target.name,
+            repo_name,
+            repo_res.get("status", "error"),
+            prot_res.get("status", "error"),
+            npmrc_res.get("status", "error"),
+            agents_res.get("status", "error")
+        )
+
+    console.print(table)
+    console.print("\n[bold green]✓ Conventions Enforcement Complete![/bold green]")
+
+def main():
+    app()
+
+if __name__ == "__main__":
+    main()
