@@ -131,7 +131,9 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings", return_value={"is_aligned": True}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection", return_value={"is_aligned": True}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc", return_value={"status": "CONFIGURED", "is_aligned": True}), \
-         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "CONFIGURED", "is_aligned": True}):
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "CONFIGURED", "is_aligned": True}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore", return_value={"status": "CONFIGURED", "is_aligned": True}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md", return_value={"status": "PRESENT", "is_aligned": True}):
         result = runner.invoke(app, ["status", str(tmp_path)])
         assert result.exit_code == 0
         assert "STATUS / PLAN" in result.output
@@ -143,7 +145,9 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings", return_value={"is_aligned": False}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection", return_value={"is_aligned": True}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc", return_value={"status": "CONFIGURED", "is_aligned": True}), \
-         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "CONFIGURED", "is_aligned": True}):
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "CONFIGURED", "is_aligned": True}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore", return_value={"status": "CONFIGURED", "is_aligned": True}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md", return_value={"status": "PRESENT", "is_aligned": True}):
         result = runner.invoke(app, ["status", str(tmp_path)])
         assert result.exit_code == 0
         assert "DRIFTED" in result.output
@@ -154,7 +158,9 @@ def test_audit_command_success(tmp_path: pathlib.Path):
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings", return_value={"is_aligned": True}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection", return_value={"is_aligned": True}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc", return_value={"status": "CONFIGURED", "is_aligned": True}), \
-         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "CONFIGURED", "is_aligned": True}):
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "CONFIGURED", "is_aligned": True}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore", return_value={"status": "CONFIGURED", "is_aligned": True}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md", return_value={"status": "PRESENT", "is_aligned": True}):
         result = runner.invoke(app, ["audit", str(tmp_path)])
         assert result.exit_code == 0
         assert "FULLY COMPLIANT" in result.output
@@ -165,7 +171,9 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings", return_value={"is_aligned": False}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection", return_value={"is_aligned": False}), \
          patch("shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc", return_value={"status": "MISSING", "is_aligned": False}), \
-         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "MISSING", "is_aligned": False}):
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md", return_value={"status": "MISSING", "is_aligned": False}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore", return_value={"status": "MISSING", "is_aligned": False}), \
+         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md", return_value={"status": "MISSING", "is_aligned": False}):
         result = runner.invoke(app, ["audit", str(tmp_path)])
         assert result.exit_code == 1
         assert "AUDIT FAILED" in result.output
