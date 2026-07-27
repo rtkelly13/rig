@@ -3,6 +3,7 @@
 These tests exercise the pure rendering logic in restore_models.py —
 no OS, filesystem, or Windows API dependencies.
 """
+
 from __future__ import annotations
 
 from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow
@@ -11,6 +12,7 @@ from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntry
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _app_entry(name: str = "MyApp", path: str = r"C:\App.exe") -> LaunchEntry:
     return LaunchEntry(name=name, type="app", path=path)
@@ -337,9 +339,7 @@ class TestRenderActionsMixedScenarios:
         """target_desktop / target_desktop_index are metadata — not in render output."""
         desktop = _desktop("Work")
         plan = RestoreExecutionPlan(
-            desktops=[
-                PlannedDesktopExecution(desktop=desktop, desktop_index=1, close_existing=False)
-            ],
+            desktops=[PlannedDesktopExecution(desktop=desktop, desktop_index=1, close_existing=False)],
             target_desktop="Work",
             target_desktop_index=1,
         )

@@ -11,7 +11,6 @@ from desktop_manager.handlers.restore_handler import (
 )
 from desktop_manager.models import LaunchEntry
 
-
 # ---------------------------------------------------------------------------
 # _should_force_terminal_relaunch
 # ---------------------------------------------------------------------------
@@ -51,7 +50,7 @@ def test_should_force_terminal_relaunch_returns_false_for_plain_app() -> None:
 def test_new_terminal_restore_token_matches_expected_format() -> None:
     entry = LaunchEntry(name="My Terminal", type="terminal", shell="wt-pwsh")
     token = _new_terminal_restore_token(entry)
-    # Expected: "<slug>-<8 lowercase hex chars>"
+    # Token matches slug followed by 8 lowercase hex characters
     assert re.match(r"^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}$", token), f"Unexpected token: {token!r}"
 
 

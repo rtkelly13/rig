@@ -69,9 +69,7 @@ def test_install_startup_reports_schtasks_failure(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr(
-        "desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n"
-    )
+    monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n")
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_startup_runner_script", lambda *_a, **_k: "@echo off\n"
     )

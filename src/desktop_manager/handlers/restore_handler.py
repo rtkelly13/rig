@@ -3,7 +3,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
-from collections.abc import Callable
 
 from desktop_manager.commands.workspace_commands import WorkspaceCommands
 from desktop_manager.models import DesktopPlan, LaunchEntry, RestoreRunLogger, WorkspacePlan
@@ -312,9 +311,7 @@ def _activate_desktop(
         logger.log(f"Desktop {desktop_step.desktop_index} activation {activation_status} before restore")
     renamed = commands.rename_desktop(desktop_step.desktop_index, desktop_step.desktop.name)
     if logger is not None and not renamed:
-        logger.log(
-            f"Desktop {desktop_step.desktop_index} could not be renamed to '{desktop_step.desktop.name}'"
-        )
+        logger.log(f"Desktop {desktop_step.desktop_index} could not be renamed to '{desktop_step.desktop.name}'")
 
 
 def _execute_desktop_step(

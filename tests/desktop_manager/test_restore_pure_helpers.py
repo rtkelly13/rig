@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from desktop_manager.models import LaunchEntry, PlacementLayout, PlacementSpec
+from desktop_manager.models import LaunchEntry
 from desktop_manager.restore import (
     _build_missing_path_note,
     _is_missing_path_error,
@@ -14,7 +14,6 @@ from desktop_manager.restore import (
     describe_launch,
     normalize_missing_path_error_message,
 )
-
 
 # ---------------------------------------------------------------------------
 # _is_missing_path_error

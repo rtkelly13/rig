@@ -15,7 +15,6 @@ from desktop_manager.cli import (
 )
 from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, PlacementLayout, PlacementSpec, WorkspacePlan
 
-
 # ---------------------------------------------------------------------------
 # _console_safe_text
 # ---------------------------------------------------------------------------
@@ -34,7 +33,7 @@ class TestConsoleSafeText:
         assert result == "\u2018smart\u2019"
 
     def test_non_cp1252_chars_replaced(self) -> None:
-        # U+2603 (snowman) is not representable in cp1252
+        # Verify snowman character is replaced in cp1252 encoding
         result = _console_safe_text("Hello \u2603")
         assert result == "Hello ?"
 
@@ -129,7 +128,8 @@ class TestWaitDiffForConsole:
         assert "Admin" in result
         assert "  - admin2" in result
         # Work/Screen 1 did NOT change — should not appear in the filtered output
-        assert "Work" not in result
+        assert "Screen 1" not in result
+        assert "app1" not in result
 
     def test_no_changes_returns_original_diff_unchanged(self) -> None:
         diff = "Work\nScreen 1\n  - app1"
@@ -178,9 +178,7 @@ class TestFilterPlanToScreen:
     def test_filters_captured_windows_to_matching_screen(self) -> None:
         win_s1 = _make_window("Win1", screen=1)
         win_s2 = _make_window("Win2", screen=2)
-        plan = WorkspacePlan(
-            desktops=[DesktopPlan(name="Work", captured_windows=[win_s1, win_s2])]
-        )
+        plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", captured_windows=[win_s1, win_s2])])
 
         filtered = _filter_plan_to_screen(plan, desktop=None, screen=2)
 

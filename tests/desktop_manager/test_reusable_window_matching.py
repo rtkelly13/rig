@@ -485,9 +485,7 @@ def test_reusable_window_match_score_rejects_window_owned_by_titled_sibling(tmp_
     # Without the guard the process-name match would score this window for the Workspace entry.
     assert reusable_window_match_score(workspace, prs_window, subs, target_desktop_number=1) > 0
     assert (
-        reusable_window_match_score(
-            workspace, prs_window, subs, target_desktop_number=1, competing_titles=competing
-        )
+        reusable_window_match_score(workspace, prs_window, subs, target_desktop_number=1, competing_titles=competing)
         == 0
     )
     # The rightful owner still matches.

@@ -33,9 +33,7 @@ def _fake_install(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _stale_windows_apps_path() -> Path:
-    return Path(
-        r"C:\Program Files\WindowsApps\Agilebits.1Password_0.0.0.0_x64__amwd9z03whsfe\1Password.exe"
-    )
+    return Path(r"C:\Program Files\WindowsApps\Agilebits.1Password_0.0.0.0_x64__amwd9z03whsfe\1Password.exe")
 
 
 def test_appx_resolution_caches_and_skips_subprocess_on_second_call(tmp_path, monkeypatch):

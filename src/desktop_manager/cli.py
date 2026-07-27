@@ -16,7 +16,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import typer
-from collections.abc import Callable
 from rich.console import Console
 
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
@@ -26,6 +25,7 @@ workspace_app = typer.Typer(name="workspace", no_args_is_help=True, help="Window
 projects_app = typer.Typer(name="projects", no_args_is_help=True, help="Project discovery, linking, and management.")
 app.add_typer(workspace_app)
 app.add_typer(projects_app)
+
 
 def _make_output_encoding_safe() -> None:
     """Stop unencodable window titles from crashing redirected output.

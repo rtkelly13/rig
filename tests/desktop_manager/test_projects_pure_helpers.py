@@ -25,7 +25,6 @@ from desktop_manager.projects import (
     unlink_project,
 )
 
-
 # ---------------------------------------------------------------------------
 # _strip_markdown_inline
 # ---------------------------------------------------------------------------
@@ -218,9 +217,7 @@ class TestUnlinkProject:
         assert removed == link
         assert not link.exists()
 
-    def test_raises_file_not_found_for_missing_name(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_raises_file_not_found_for_missing_name(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         projects_dir = tmp_path / "projects"
         projects_dir.mkdir()
 
@@ -229,9 +226,7 @@ class TestUnlinkProject:
         with pytest.raises(FileNotFoundError, match="No linked project named 'ghost'"):
             unlink_project("ghost")
 
-    def test_raises_value_error_for_plain_directory(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_raises_value_error_for_plain_directory(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         projects_dir = tmp_path / "projects"
         projects_dir.mkdir()
         plain_dir = projects_dir / "plaindir"

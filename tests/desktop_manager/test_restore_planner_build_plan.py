@@ -17,7 +17,6 @@ import pytest
 from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, PlacementLayout, PlacementSpec, WorkspacePlan
 from desktop_manager.restore_planner import build_restore_execution_plan
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

@@ -6,12 +6,12 @@ no OS calls, no filesystem I/O (except via tmp_path), no Windows API.
 
 from __future__ import annotations
 
-import os
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from desktop_manager.models import DesktopPlan, WorkspacePlan
 from desktop_manager.plan import (
     _dedupe_file_name,
     _slugify_filename,
@@ -21,8 +21,6 @@ from desktop_manager.plan import (
     workspace_logs_dir,
 )
 from desktop_manager.restore_planner import resolve_target_desktop_index
-from desktop_manager.models import DesktopPlan, WorkspacePlan
-
 
 # ---------------------------------------------------------------------------
 # _slugify_filename

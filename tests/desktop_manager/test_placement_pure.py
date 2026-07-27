@@ -107,9 +107,7 @@ class TestValidatePlacementSpec:
         assert any("invalid layout mode" in e for e in errors)
 
     def test_halves_invalid_slot(self) -> None:
-        spec = PlacementSpec(
-            screen=1, layout=PlacementLayout(mode="halves", slot=3, orientation="vertical")
-        )
+        spec = PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=3, orientation="vertical"))
         errors = validate_placement_spec(spec, "Desk", "Entry")
         assert any("halves slot must be 1 or 2" in e for e in errors)
 
@@ -655,9 +653,7 @@ class TestValidatePlanStructure:
         assert any("empty" in i for i in issues)
 
     def test_full_coverage_one_screen_no_issues(self) -> None:
-        plan = WorkspacePlan(
-            desktops=[DesktopPlan(name="Work", launch=[self._entry("App", screen=1, mode="full")])]
-        )
+        plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[self._entry("App", screen=1, mode="full")])])
         issues = validate_plan_structure(plan, expected_screen_count=1)
         assert issues == []
 
@@ -678,9 +674,7 @@ class TestValidatePlanStructure:
         assert any("empty" in i for i in issues)
 
     def test_screen_number_exceeds_expected_count_reported(self) -> None:
-        plan = WorkspacePlan(
-            desktops=[DesktopPlan(name="Work", launch=[self._entry("App", screen=3)])]
-        )
+        plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[self._entry("App", screen=3)])])
         issues = validate_plan_structure(plan, expected_screen_count=2)
         assert any("exceeds expected screen count" in i for i in issues)
 
