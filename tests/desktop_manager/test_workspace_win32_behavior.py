@@ -251,6 +251,7 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
         current_desktop_only: bool = True,
         target_desktop_number: int | None = None,
         excluded_hwnds: set[int] | None = None,
+        single_instance: bool = False,
         diagnostic_callback=None,
     ) -> int:
         del (
@@ -260,6 +261,7 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
             current_desktop_only,
             target_desktop_number,
             excluded_hwnds,
+            single_instance,
             diagnostic_callback,
         )
         return 99
@@ -522,6 +524,7 @@ def test_launch_entry_runs_terminal_initializer_once_before_multiple_terminal_la
     popen_commands: list[list[str]] = []
 
     monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_THREADS", {})
     monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", tmp_path / "opencode-init.lock")
     monkeypatch.setattr(
         "desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"]
@@ -682,3 +685,20 @@ def test_primary_monitor_work_area_uses_monitor_work_rect(monkeypatch):
     monkeypatch.setitem(sys.modules, "win32con", fake_win32con)
 
     assert primary_monitor_work_area() == Rect(left=100, top=50, width=1920, height=1080)
+
+
+def test_rename_desktop_returns_false_when_pyvda_unavailable(monkeypatch):
+    """A missing/failed pyvda import must never abort a restore (returns False).
+
+    ``rename_desktop`` runs on every restore for desktop naming. Its pyvda import
+    lives inside the try/except so hosts without the win32 desktop layer (e.g. the
+    Linux CI runner, or a machine where the import fails) degrade to "not renamed"
+    instead of raising and aborting the whole restore.
+    """
+    from desktop_manager import win32
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    # Poison the import so `import pyvda` raises ImportError even where it exists.
+    monkeypatch.setitem(sys.modules, "pyvda", None)
+
+    assert win32.rename_desktop(1, "Review") is False

@@ -24,6 +24,7 @@ from desktop_manager.windows_workspace import (
     launch_entry,
     load_sample_plan_template,
     parse_plan_json,
+    rename_desktop,
     render_planned_workspace_visualizer,
     render_workspace_diff,
     validate_plan,
@@ -371,6 +372,57 @@ def test_launch_entry_rejects_missing_local_path_arg(tmp_path: Path, monkeypatch
         launch_entry(entry, {})
 
 
+def _install_fake_pyvda(monkeypatch, names: dict[int, str], *, rename_raises: bool = False):
+    class _FakeDesktop:
+        def __init__(self, number: int) -> None:
+            self.number = number
+
+        @property
+        def name(self) -> str:
+            return names.get(self.number, "")
+
+        def rename(self, value: str) -> None:
+            if rename_raises:
+                raise RuntimeError("rename failed")
+            names[self.number] = value
+
+    fake_pyvda = SimpleNamespace(VirtualDesktop=_FakeDesktop)
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+    return names
+
+
+def test_rename_desktop_sets_name(monkeypatch):
+    names = _install_fake_pyvda(monkeypatch, {1: ""})
+
+    assert rename_desktop(1, "Review") is True
+    assert names[1] == "Review"
+
+
+def test_rename_desktop_noops_when_already_named(monkeypatch):
+    calls: list[str] = []
+    names = _install_fake_pyvda(monkeypatch, {2: "Work"})
+
+    # Re-wrap rename to record whether it is called when the name already matches.
+    original = sys.modules["pyvda"].VirtualDesktop.rename
+
+    def _tracking_rename(self, value):
+        calls.append(value)
+        return original(self, value)
+
+    monkeypatch.setattr(sys.modules["pyvda"].VirtualDesktop, "rename", _tracking_rename)
+
+    assert rename_desktop(2, "Work") is True
+    assert calls == []
+    assert names[2] == "Work"
+
+
+def test_rename_desktop_returns_false_on_failure(monkeypatch):
+    _install_fake_pyvda(monkeypatch, {3: ""}, rename_raises=True)
+
+    assert rename_desktop(3, "Admin") is False
+
+
 def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
 
@@ -515,7 +567,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Obsidian Vault",
             "Personal Warp",
             "Personal Browser",
-            "VS Code Workspace",
+            "VS Code (shared-utilities)",
             "Fork",
         ],
         "work_screen_3_entries": [

@@ -27,6 +27,11 @@ class WorkspaceCommands:
 
         return ensure_current_desktop_number(desktop_index, settle_seconds=settle_seconds)
 
+    def rename_desktop(self, desktop_index: int, name: str) -> bool:
+        from desktop_manager.win32 import rename_desktop
+
+        return rename_desktop(desktop_index, name)
+
     def move_right(self, steps: int) -> None:
         from desktop_manager.win32 import move_right
 

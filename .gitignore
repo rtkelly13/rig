@@ -55,6 +55,8 @@ todo.md
 .ruff_cache/
 .mypy_cache/
 test_mcp_diag.py
+tmp-opencode-init.lock
+desktop-manager/workspace-restore-task.xml
 
 # Local TODO file
 TODO.md

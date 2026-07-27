@@ -285,6 +285,7 @@ class LaunchEntry:
     window_title: str | None = None
     window_process_name: str | None = None
     window_wait_timeout_ms: int | None = None
+    single_instance: bool = False
     summary: str | None = None
     notes: str | None = None
     disabled: bool = False
@@ -319,6 +320,8 @@ class LaunchEntry:
             data["window_process_name"] = self.window_process_name
         if self.window_wait_timeout_ms is not None:
             data["window_wait_timeout_ms"] = self.window_wait_timeout_ms
+        if self.single_instance:
+            data["single_instance"] = True
         return data
 
     @classmethod
@@ -343,6 +346,7 @@ class LaunchEntry:
             window_wait_timeout_ms=(
                 int(data["window_wait_timeout_ms"]) if data.get("window_wait_timeout_ms") is not None else None
             ),
+            single_instance=bool(data.get("single_instance", False)),
             summary=_optional_str(data.get("summary")),
             notes=_optional_str(data.get("notes")),
             disabled=bool(data.get("disabled", False)),

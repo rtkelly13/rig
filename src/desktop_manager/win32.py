@@ -262,6 +262,28 @@ def go_to_desktop_number(desktop_index: int) -> None:
     _record_virtual_desktop_change(before, after, reason=f"go_to_desktop_number target={desktop_index}")
 
 
+def rename_desktop(desktop_index: int, name: str) -> bool:
+    """Set the Windows name of the virtual desktop at ``desktop_index`` (1-based).
+
+    Windows periodically drops user-assigned virtual-desktop names (e.g. across
+    some updates and desktop add/remove churn), so restore re-applies the plan's
+    names on every run. Returns True if the desktop already had the target name
+    or was successfully renamed, False if the rename could not be applied — a
+    rename failure must never abort a restore.
+    """
+    try:
+        ensure_windows()
+        import pyvda  # pyright: ignore[reportMissingImports]
+
+        desktop = pyvda.VirtualDesktop(number=desktop_index)
+        if desktop.name == name:
+            return True
+        desktop.rename(name)
+        return pyvda.VirtualDesktop(number=desktop_index).name == name
+    except Exception:
+        return False
+
+
 def _anchor_to_desktop_via_hotkeys(desktop_index: int, *, settle_seconds: float) -> int | None:
     switch_leftmost(desktop_index + 2)
     anchored_desktop = get_current_desktop_number()
@@ -823,6 +845,7 @@ def wait_for_window_by_process(
     current_desktop_only: bool = True,
     target_desktop_number: int | None = None,
     excluded_hwnds: set[int] | None = None,
+    single_instance: bool = False,
     diagnostic_callback: Callable[[str], None] | None = None,
 ) -> int | None:
     ensure_windows()
@@ -843,6 +866,22 @@ def wait_for_window_by_process(
             if excluded_hwnds:
                 fresh_matches = [hwnd for hwnd in matches if hwnd not in excluded_hwnds]
                 if not fresh_matches:
+                    if single_instance:
+                        # A single-instance app (e.g. Slack, 1Password) re-focuses
+                        # its existing window instead of spawning a new one, so a
+                        # fresh hwnd never appears. Reuse the running window right
+                        # away rather than polling until the timeout expires.
+                        chosen = choose_best_window_handle(
+                            original_matches,
+                            target_placement,
+                            target_desktop_number=target_desktop_number,
+                        )
+                        if diagnostic_callback is not None:
+                            diagnostic_callback(
+                                f"Process target={process_name!r} is single-instance; reusing existing "
+                                f"window {chosen} from hwnds={original_matches}"
+                            )
+                        return chosen
                     if diagnostic_callback is not None:
                         diagnostic_callback(
                             f"Process target={process_name!r} only matched excluded "
@@ -1004,6 +1043,7 @@ def wait_for_window_for_entry(
             current_desktop_only=current_desktop_only,
             target_desktop_number=target_desktop_number,
             excluded_hwnds=excluded_hwnds,
+            single_instance=entry.single_instance,
             diagnostic_callback=diagnostic_callback,
         )
         if hwnd is not None:

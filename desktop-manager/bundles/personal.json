@@ -58,12 +58,13 @@
       "window_process_name": "chrome.exe"
     },
     {
-      "name": "VS Code Workspace",
+      "name": "VS Code (shared-utilities)",
       "type": "app",
       "path": "{vscode-path}",
       "args": [
-        "{shared-utilities-root}\\shared-utilities.code-workspace"
+        "{shared-utilities-root}"
       ],
+      "summary": "Opens the shared-utilities repo folder in its own VS Code window. Deliberately opens the folder rather than shared-utilities.code-workspace: the Review desktop owns that multi-root workspace file, and VS Code focuses the already-open workspace window instead of opening a second one, so two desktops opening the same .code-workspace collide onto one window. A plain folder window is a distinct VS Code window.",
       "delay_ms": 1200,
       "placement": {
         "screen": 3,

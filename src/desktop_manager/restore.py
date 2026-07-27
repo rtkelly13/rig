@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import shlex
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -43,6 +45,13 @@ class TerminalCommandInitializer:
 
 
 _TERMINAL_COMMAND_INIT_RESULTS: dict[str, bool] = {}
+_TERMINAL_COMMAND_INIT_THREADS: dict[str, threading.Thread] = {}
+_TERMINAL_COMMAND_INIT_STATE_LOCK = threading.Lock()
+# Upper bound on how long a terminal launch will wait for its background upgrade
+# to finish. Slightly above the upgrade subprocess timeout (120s) so a normal
+# completion always wins the race; if the upgrade overruns this, the terminal
+# launches against the current version rather than stalling logon.
+_TERMINAL_COMMAND_UPGRADE_WAIT_SECONDS = 180.0
 _OPENCODE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-opencode-init.lock"
 _CLAUDE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-claude-init.lock"
 _COPILOT_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-copilot-init.lock"
@@ -664,12 +673,26 @@ def _launch_settle_delay_seconds(entry: LaunchEntry) -> float:
 
 
 _DEFAULT_WINDOW_WAIT_TIMEOUT_SECONDS = 10.0
+_DEFAULT_TITLE_TAKEOVER_TIMEOUT_SECONDS = 15.0
 
 
 def entry_window_wait_timeout_seconds(entry: LaunchEntry) -> float:
     if entry.window_wait_timeout_ms is not None and entry.window_wait_timeout_ms > 0:
         return entry.window_wait_timeout_ms / 1000
     return _DEFAULT_WINDOW_WAIT_TIMEOUT_SECONDS
+
+
+def entry_title_takeover_timeout_seconds(entry: LaunchEntry) -> float:
+    """Ceiling for waiting on a terminal's UI to repaint its window title.
+
+    The wait returns the instant the title changes, so this only bounds the
+    case where the takeover never happens. Honors ``window_wait_timeout_ms`` so
+    a slow tool (OpenCode's banner can take ~10s) can be given more headroom and
+    a fast one can fail sooner, defaulting to the historical 15s.
+    """
+    if entry.window_wait_timeout_ms is not None and entry.window_wait_timeout_ms > 0:
+        return entry.window_wait_timeout_ms / 1000
+    return _DEFAULT_TITLE_TAKEOVER_TIMEOUT_SECONDS
 
 
 def _should_poll_for_launch_readiness(entry: LaunchEntry) -> bool:
@@ -719,7 +742,7 @@ def _wait_for_launched_entry_ready(
             changed_title = wait_for_window_title_change(
                 hwnd,
                 entry.window_title,
-                timeout_seconds=15.0,
+                timeout_seconds=entry_title_takeover_timeout_seconds(entry),
                 diagnostic_callback=_logger_callback(logger),
             )
             if changed_title is None:
@@ -1135,6 +1158,7 @@ def render_startup_task_xml(
     *,
     user_id: str,
     delay: str = "PT30S",
+    execution_time_limit: str = "PT20M",
 ) -> str:
     """Render Task Scheduler XML for a logon-triggered workspace restore.
 
@@ -1143,6 +1167,11 @@ def render_startup_task_xml(
     lock/unlock, and RDP reconnects. A logon trigger fires reliably across those
     cases and adds a settle delay plus restart-on-failure. The task simply runs
     the generated ``workspace-startup-runner.cmd`` as the interactive user.
+
+    ``execution_time_limit`` caps how long Task Scheduler lets the run take
+    before hard-terminating it (seen as result 0xC000013A). A cold-logon
+    restore that opens every window plus wait-for-success polling can take
+    ~7+ min, so the default is PT20M to leave generous headroom.
     """
     escaped_runner = _xml_escape(str(runner_script_path))
     escaped_repo = _xml_escape(str(repo_root))
@@ -1180,7 +1209,7 @@ def render_startup_task_xml(
         "    <Hidden>false</Hidden>\n"
         "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n"
         "    <WakeToRun>false</WakeToRun>\n"
-        "    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>\n"
+        f"    <ExecutionTimeLimit>{execution_time_limit}</ExecutionTimeLimit>\n"
         "    <Priority>7</Priority>\n"
         "    <RestartOnFailure>\n"
         "      <Interval>PT1M</Interval>\n"
@@ -1347,10 +1376,65 @@ def find_windows_terminal_executable() -> str:
     return "wt.exe"
 
 
+def start_terminal_command_upgrades_for_plan(plan: WorkspacePlan) -> None:
+    """Kick off CLI self-updates for the plan's terminals in the background.
+
+    Each tool's ``upgrade``/``update`` command is slow (``winget upgrade`` for
+    Claude Code alone can take ~40s) and previously ran synchronously right
+    before the matching terminal launched, serialising ~50s onto the logon
+    critical path. Starting them all in parallel up front means that by the time
+    each terminal is launched its upgrade is usually already finished, so the
+    pre-launch wait is cheap or free. The launch path still waits (see
+    :func:`_ensure_terminal_command_initialized`) so a terminal never starts
+    against a half-updated binary.
+    """
+    seen: set[str] = set()
+    for desktop in plan.desktops:
+        for entry in desktop.launch:
+            if entry.disabled:
+                continue
+            initializer = _terminal_command_initializer_for_entry(entry)
+            if initializer is None:
+                continue
+            command_name = initializer.command_names[0]
+            if command_name in seen:
+                continue
+            seen.add(command_name)
+            _start_terminal_command_initializer(initializer)
+
+
+def _start_terminal_command_initializer(initializer: TerminalCommandInitializer) -> None:
+    command_name = initializer.command_names[0]
+    with _TERMINAL_COMMAND_INIT_STATE_LOCK:
+        if command_name in _TERMINAL_COMMAND_INIT_RESULTS:
+            return
+        if command_name in _TERMINAL_COMMAND_INIT_THREADS:
+            return
+        thread = threading.Thread(
+            target=_ensure_terminal_command_initializer,
+            args=(initializer,),
+            name=f"terminal-upgrade-{command_name}",
+            daemon=True,
+        )
+        _TERMINAL_COMMAND_INIT_THREADS[command_name] = thread
+        thread.start()
+
+
 def _ensure_terminal_command_initialized(entry: LaunchEntry) -> None:
     initializer = _terminal_command_initializer_for_entry(entry)
     if initializer is None:
         return
+    command_name = initializer.command_names[0]
+
+    # If the upgrade was kicked off in the background up front, wait for it now --
+    # right before we launch the tool -- rather than launching a half-updated
+    # binary. The wait is bounded so a hung upgrade cannot stall logon forever.
+    with _TERMINAL_COMMAND_INIT_STATE_LOCK:
+        upgrade_thread = _TERMINAL_COMMAND_INIT_THREADS.get(command_name)
+    if upgrade_thread is not None:
+        upgrade_thread.join(timeout=_TERMINAL_COMMAND_UPGRADE_WAIT_SECONDS)
+        return
+
     _ensure_terminal_command_initializer(initializer)
 
 
@@ -1611,12 +1695,57 @@ def _resolve_executable_on_path(path: str) -> str | None:
     return None
 
 
-def _resolve_appx_path(expanded: Path) -> str | None:
-    """Resolve a WindowsApps path using Get-AppxPackage.
+def _appx_cache_path() -> Path:
+    appdata = os.environ.get("APPDATA")
+    base = Path(appdata) if appdata else Path.home() / ".config"
+    return base / "workspace-manager" / "appx-resolve-cache.json"
 
-    Given a path like ``C:\\Program Files\\WindowsApps\\MSTeams_<version>_x64__<hash>\\ms-teams.exe``,
-    extracts the package family name prefix (e.g. ``MSTeams``) and queries PowerShell
-    for the current install location.
+
+def _read_appx_cache(package_prefix: str) -> str | None:
+    """Return a previously resolved, still-existing install path for ``package_prefix``."""
+    try:
+        cache = json.loads(_appx_cache_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    cached = cache.get(package_prefix) if isinstance(cache, dict) else None
+    if isinstance(cached, str) and Path(cached).exists():
+        return cached
+    return None
+
+
+def _write_appx_cache(package_prefix: str, resolved: str) -> None:
+    """Persist a resolved install path so cold-logon restores skip the slow query."""
+    cache_path = _appx_cache_path()
+    try:
+        existing = json.loads(cache_path.read_text(encoding="utf-8"))
+        if not isinstance(existing, dict):
+            existing = {}
+    except (OSError, ValueError):
+        existing = {}
+    if existing.get(package_prefix) == resolved:
+        return
+    existing[package_prefix] = resolved
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _resolve_appx_path(expanded: Path) -> str | None:
+    """Resolve a WindowsApps path by package-name prefix, independent of version.
+
+    The version segment of a WindowsApps directory (e.g. the ``8.12.28.25`` in
+    ``Agilebits.1Password_8.12.28.25_x64__amwd9z03whsfe``) changes on every
+    auto-update, so the pinned path in a plan goes stale continually. Rather than
+    tracking the version, this extracts the stable package-name prefix (e.g.
+    ``Agilebits.1Password``) and resolves the *current* install location by prefix.
+
+    ``WindowsApps`` is ACL-protected against directory listing, so a filesystem
+    glob for the prefix returns nothing; ``Get-AppxPackage`` is the only reliable
+    prefix lookup. That is a PowerShell subprocess and is slow at cold logon, so a
+    successful result is cached to disk and reused on subsequent runs -- the query
+    only re-runs once the cached path stops existing (i.e. after the next update).
     """
     windows_apps_prefix = Path(r"C:\Program Files\WindowsApps")
     try:
@@ -1635,6 +1764,10 @@ def _resolve_appx_path(expanded: Path) -> str | None:
     # Extract the package name prefix (everything before the first underscore)
     package_prefix = versioned_dir.split("_")[0] if "_" in versioned_dir else versioned_dir
 
+    cached = _read_appx_cache(package_prefix)
+    if cached is not None:
+        return cached
+
     try:
         result = subprocess.run(
             [
@@ -1646,12 +1779,17 @@ def _resolve_appx_path(expanded: Path) -> str | None:
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            # Cold-logon restore: `powershell` startup + Get-AppxPackage enumeration
+            # regularly exceeds 10s, which timed out and fell back to the stale literal
+            # path (dumping a "Restore Error" note). 30s tolerates the cold-start cost so
+            # version drift degrades to a slower resolve rather than a hard failure.
+            timeout=30,
         )
         install_location = result.stdout.strip()
         if install_location:
             resolved = Path(install_location) / exe_subpath
             if resolved.exists():
+                _write_appx_cache(package_prefix, str(resolved))
                 return str(resolved)
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         pass

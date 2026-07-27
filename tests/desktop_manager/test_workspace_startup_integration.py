@@ -34,6 +34,24 @@ def test_render_startup_task_xml_uses_configurable_delay(tmp_path: Path):
     assert "<Delay>PT5S</Delay>" in xml
 
 
+def test_render_startup_task_xml_default_execution_time_limit(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    runner_path = repo_root / "runner.cmd"
+
+    xml = render_startup_task_xml(repo_root, runner_path, user_id="ryan")
+
+    assert "<ExecutionTimeLimit>PT20M</ExecutionTimeLimit>" in xml
+
+
+def test_render_startup_task_xml_uses_configurable_execution_time_limit(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    runner_path = repo_root / "runner.cmd"
+
+    xml = render_startup_task_xml(repo_root, runner_path, user_id="ryan", execution_time_limit="PT30M")
+
+    assert "<ExecutionTimeLimit>PT30M</ExecutionTimeLimit>" in xml
+
+
 def test_render_startup_task_xml_escapes_ampersands(tmp_path: Path):
     repo_root = tmp_path / "repo & tools"
     runner_path = repo_root / "runner.cmd"

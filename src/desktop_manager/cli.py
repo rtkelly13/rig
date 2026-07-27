@@ -711,6 +711,48 @@ def install_startup(
     console.print(f"[dim]Repo root:[/dim] {repo_root}")
 
 
+@workspace_app.command(name="name-desktops")
+def name_desktops(
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Path to the workspace JSON plan.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the names that would be applied without setting them."),
+) -> None:
+    """Apply each plan desktop's name to the matching Windows virtual desktop.
+
+    Windows periodically drops user-assigned desktop names; restore re-applies
+    them on every run, but this reapplies them on demand without a full restore.
+    """
+    if sys.platform != "win32":
+        console.print("[red]Desktop naming is only available on Windows.[/red]")
+        raise typer.Exit(code=1)
+
+    from desktop_manager.windows_workspace import load_plan
+
+    config_path = config or _config_option()
+    if not config_path.exists():
+        console.print(f"[red]Config not found:[/red] {config_path}")
+        raise typer.Exit(code=1)
+
+    plan = load_plan(config_path)
+    from desktop_manager.win32 import rename_desktop
+
+    failures = 0
+    for desktop_index, desktop in enumerate(plan.desktops, start=1):
+        if dry_run:
+            console.print(f"  Desktop {desktop_index} -> [bold]{desktop.name}[/bold]")
+            continue
+        if rename_desktop(desktop_index, desktop.name):
+            console.print(f"  [green]Desktop {desktop_index}[/green] -> {desktop.name}")
+        else:
+            failures += 1
+            console.print(f"  [red]Desktop {desktop_index}[/red] -> {desktop.name} (failed)")
+    if failures:
+        raise typer.Exit(code=1)
+
+
 def _current_user_id() -> str:
     """Return ``DOMAIN\\user`` (or bare username) for the current interactive user."""
     username = os.environ.get("USERNAME") or getpass.getuser()

@@ -83,6 +83,14 @@ def restore_workspace_with_options(
     if dry_run:
         return actions
 
+    # Kick off CLI self-updates in parallel up front so their combined runtime
+    # overlaps the rest of the restore instead of blocking each terminal launch.
+    from desktop_manager.restore import start_terminal_command_upgrades_for_plan
+
+    start_terminal_command_upgrades_for_plan(plan)
+    if logger is not None:
+        logger.log("Started terminal command upgrades in the background")
+
     fallback_state = RestoreFailureFallbacks()
     pending_second_pass_entries: dict[int, list[LaunchEntry]] = {}
 
@@ -300,6 +308,11 @@ def _activate_desktop(
     if logger is not None:
         activation_status = "confirmed" if confirmed else "best-effort only"
         logger.log(f"Desktop {desktop_step.desktop_index} activation {activation_status} before restore")
+    renamed = commands.rename_desktop(desktop_step.desktop_index, desktop_step.desktop.name)
+    if logger is not None and not renamed:
+        logger.log(
+            f"Desktop {desktop_step.desktop_index} could not be renamed to '{desktop_step.desktop.name}'"
+        )
 
 
 def _execute_desktop_step(
@@ -654,7 +667,12 @@ def _verify_desktop_completion(
         aliases=plan.aliases,
     )
     diff = render_workspace_diff(scoped_plan, WorkspacePlan(desktops=[actual_desktop]))
-    is_complete = all(token not in diff for token in ("missing:", "extra:", "misplaced:", "borrowed:"))
+    # Only planned entries that are absent (`missing:`) or in the wrong place
+    # (`misplaced:`) are fixable by another attempt. `extra:`/`borrowed:` denote
+    # orphan or foreign windows (Docker Desktop, stray browser tabs, an
+    # already-open Slack) that a retry can never resolve, so they must not force
+    # the desktop to burn all its attempts.
+    is_complete = all(token not in diff for token in ("missing:", "misplaced:"))
     return is_complete, diff
 
 
@@ -708,6 +726,8 @@ def _wait_for_launched_entry_ready(
     excluded_hwnds: set[int] | None = None,
     queries: WorkspaceQueries,
 ) -> int | None:
+    from desktop_manager.restore import entry_title_takeover_timeout_seconds
+
     started_at = time.monotonic()
     if _should_force_terminal_relaunch(entry):
         if logger is not None:
@@ -731,7 +751,7 @@ def _wait_for_launched_entry_ready(
             changed_title = queries.wait_for_window_title_change(
                 hwnd,
                 entry.window_title,
-                timeout_seconds=15.0,
+                timeout_seconds=entry_title_takeover_timeout_seconds(entry),
                 diagnostic_callback=_diagnostic_callback(logger),
             )
             if changed_title is None:

@@ -56,8 +56,10 @@
       "name": "Warp (Claude experiment)",
       "type": "app",
       "path": "{warp-path}",
-      "summary": "Full-screen Warp on screen 3, replacing the two halved Claude terminals, to experiment with managing several Claude sessions as Warp tabs. Launched plain (no new-window URI) so exactly one window opens and placement can resize it; passing a warp:// URI makes Warp spawn extra unplaced windows. Warp opens at its default directory, so run `claude` (and `cd` to the workspace root if needed) yourself: Warp on Windows can't auto-run a command on launch.",
+      "cwd": "{workspace-root}",
+      "summary": "Full-screen Warp on screen 3, replacing the two halved Claude terminals, to experiment with managing several Claude sessions as Warp tabs. Launched plain (no new-window URI) so exactly one window opens and placement can resize it; passing a warp:// URI makes Warp spawn extra unplaced windows. `cwd` opens this window in the workspace root — without it Warp inherits the launcher's cwd (e.g. System32 when the logon scheduled task starts it). Warp on Windows still can't auto-run a command on launch, so run `claude` yourself. Shares window_title 'workspace' with the two side-by-side Warp entries: all three windows are titled 'pwsh in workspace', so without a title this entry was disqualified from reuse (its window title contains a sibling's 'workspace' title) and relaunched a duplicate every restore attempt; the shared title anchor plus its distinct screen-3 placement lets reuse claim the right window.",
       "delay_ms": 1200,
+      "window_title": "workspace",
       "placement": {
         "screen": 3,
         "layout": {
