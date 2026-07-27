@@ -530,8 +530,10 @@ def unlink_project(name: str) -> Path:
         msg = f"No linked project named '{name}'"
         raise FileNotFoundError(msg)
 
-    if link_path.is_symlink() or _is_junction(link_path):
-        link_path.rmdir()  # junctions and symlinks are removed with rmdir on Windows
+    if link_path.is_symlink():
+        link_path.unlink()
+    elif _is_junction(link_path):
+        link_path.rmdir()  # junctions are removed with rmdir on Windows
     else:
         msg = f"'{link_path}' is not a symlink or junction — refusing to remove"
         raise ValueError(msg)
