@@ -1,8 +1,9 @@
-import sys
 import json
-import subprocess
 import pathlib
-from typing import Optional, List, Dict, Any
+import subprocess
+import sys
+from typing import Any
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
@@ -15,13 +16,14 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 
 1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
 2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
-3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
-4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).
-5. **Local Temp & Worktree Directory**: All temporary files, local databases, scratch files, and git worktrees MUST go inside the root `/temp/` directory (gitignored).
+3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging.
+4. **Direct Push Protection**: Direct pushes to `main` are blocked; PR mechanism required (force push allowed).
+5. **Local Temp & Worktree Directory**: All temporary files, databases, and worktrees go in `/temp/` (gitignored).
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
 """
 
-def get_gh_repo_name(repo_path: pathlib.Path) -> Optional[str]:
+
+def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
     """Retrieves full owner/repo string (e.g. rtkelly13/design-system) via gh CLI."""
     try:
         res = subprocess.run(
@@ -29,62 +31,63 @@ def get_gh_repo_name(repo_path: pathlib.Path) -> Optional[str]:
             cwd=repo_path,
             capture_output=True,
             text=True,
-            check=True
+            check=True,
         )
         return res.stdout.strip()
     except Exception:
         return None
 
-def inspect_repo_settings(repo_name: str) -> Dict[str, Any]:
+
+def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
     """Inspects current GitHub repo settings via gh CLI."""
     try:
         res = subprocess.run(
-            ["gh", "repo", "view", repo_name, "--json", "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"],
+            [
+                "gh",
+                "repo",
+                "view",
+                repo_name,
+                "--json",
+                "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
+            ],
             capture_output=True,
             text=True,
-            check=True
+            check=True,
         )
         data = json.loads(res.stdout)
-        
+
         delete_on_merge = data.get("deleteBranchOnMerge", False)
         squash_only = (
-            data.get("squashMergeAllowed") is True and
-            data.get("mergeCommitAllowed") is False and
-            data.get("rebaseMergeAllowed") is False
+            data.get("squashMergeAllowed") is True
+            and data.get("mergeCommitAllowed") is False
+            and data.get("rebaseMergeAllowed") is False
         )
-        
+
         is_aligned = delete_on_merge and squash_only
-        return {
-            "delete_on_merge": delete_on_merge,
-            "squash_only": squash_only,
-            "is_aligned": is_aligned,
-            "raw": data
-        }
+        return {"delete_on_merge": delete_on_merge, "squash_only": squash_only, "is_aligned": is_aligned, "raw": data}
     except Exception as e:
         return {"error": str(e), "is_aligned": False}
 
-def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True) -> Dict[str, Any]:
+
+def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True) -> dict[str, Any]:
     """Inspects current branch protection settings via gh api."""
     try:
         res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}/branches/{branch}/protection"],
-            capture_output=True,
-            text=True,
-            check=True
+            ["gh", "api", f"repos/{repo_name}/branches/{branch}/protection"], capture_output=True, text=True, check=True
         )
         data = json.loads(res.stdout)
-        
+
         linear_history = data.get("required_linear_history", {}).get("enabled", False)
         reviews_enforced = "required_pull_request_reviews" in data
         force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
-        
+
         is_aligned = linear_history and reviews_enforced and (force_pushes_allowed == allow_force_pushes)
         return {
             "linear_history": linear_history,
             "reviews_enforced": reviews_enforced,
             "force_pushes_allowed": force_pushes_allowed,
             "is_aligned": is_aligned,
-            "raw": data
+            "raw": data,
         }
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
@@ -93,16 +96,12 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
                 "reviews_enforced": False,
                 "force_pushes_allowed": False,
                 "is_aligned": True,
-                "status": "N/A (Private Repo)"
+                "status": "N/A (Private Repo)",
             }
-        return {
-            "linear_history": False,
-            "reviews_enforced": False,
-            "force_pushes_allowed": False,
-            "is_aligned": False
-        }
+        return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
 
-def inspect_npmrc(repo_path: pathlib.Path) -> Dict[str, Any]:
+
+def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if .npmrc is present and configured for GitHub Packages."""
     package_json = repo_path / "package.json"
     if not package_json.exists():
@@ -116,7 +115,8 @@ def inspect_npmrc(repo_path: pathlib.Path) -> Dict[str, Any]:
 
     return {"status": "MISSING / DRIFTED", "is_aligned": False}
 
-def inspect_agents_md(repo_path: pathlib.Path) -> Dict[str, Any]:
+
+def inspect_agents_md(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if AGENTS.md exists and contains expected governance directives."""
     agents_file = repo_path / "AGENTS.md"
     if not agents_file.exists():
@@ -127,14 +127,16 @@ def inspect_agents_md(repo_path: pathlib.Path) -> Dict[str, Any]:
         return {"status": "CONFIGURED", "is_aligned": True}
     return {"status": "PARTIAL", "is_aligned": False}
 
-def inspect_ci_workflow(repo_path: pathlib.Path) -> Dict[str, Any]:
+
+def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if .github/workflows/ contains a CI workflow file."""
     workflows_dir = repo_path / ".github" / "workflows"
     if workflows_dir.exists() and (any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml"))):
         return {"status": "PRESENT", "is_aligned": True}
     return {"status": "MISSING", "is_aligned": False}
 
-def inspect_gitignore(repo_path: pathlib.Path) -> Dict[str, Any]:
+
+def inspect_gitignore(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if root .gitignore includes /temp/ directory and TODO.md."""
     gitignore_file = repo_path / ".gitignore"
     if not gitignore_file.exists():
@@ -149,10 +151,14 @@ def inspect_gitignore(repo_path: pathlib.Path) -> Dict[str, Any]:
 
     return {"status": "MISSING /temp/ OR TODO.md", "is_aligned": False}
 
-def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+
+def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
     """Ensures root .gitignore includes /temp/ and TODO.md."""
     gitignore_file = repo_path / ".gitignore"
-    expected_entry = "\n# Temporary files, local databases, scratch files, and git worktrees\n/temp/\ntemp/\n\n# Local TODO file\nTODO.md\n"
+    expected_entry = (
+        "\n# Temporary files, databases, scratch files, and worktrees\n"
+        "/temp/\ntemp/\n\n# Local TODO file\nTODO.md\n"
+    )
 
     if gitignore_file.exists():
         content = gitignore_file.read_text(encoding="utf-8")
@@ -161,7 +167,7 @@ def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str,
 
         if has_temp and has_todo:
             return {"status": "already_configured"}
-        
+
         append_str = ""
         if not has_temp:
             append_str += "\n# Temporary files and git worktrees\n/temp/\ntemp/\n"
@@ -177,14 +183,16 @@ def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str,
 
     return {"status": "aligned", "file": str(gitignore_file)}
 
-def inspect_todo_md(repo_path: pathlib.Path) -> Dict[str, Any]:
+
+def inspect_todo_md(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if local root TODO.md exists (exact uppercase casing)."""
     todo_file = repo_path / "TODO.md"
     if todo_file.exists():
         return {"status": "PRESENT", "is_aligned": True}
     return {"status": "MISSING", "is_aligned": False}
 
-def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+
+def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
     """Ensures root TODO.md exists locally for task tracking (exact uppercase casing)."""
     todo_file = repo_path / "TODO.md"
     lowercase_todo = repo_path / "todo.md"
@@ -205,42 +213,46 @@ def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, A
 
     return {"status": "aligned", "file": str(todo_file)}
 
-def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> Dict[str, Any]:
+
+def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
     """Applies repo settings via gh repo edit (squash merge only, delete branch on merge)."""
     cmd = [
-        "gh", "repo", "edit", repo_name,
+        "gh",
+        "repo",
+        "edit",
+        repo_name,
         "--delete-branch-on-merge=true",
         "--enable-squash-merge=true",
         "--enable-merge-commit=false",
-        "--enable-rebase-merge=false"
+        "--enable-rebase-merge=false",
     ]
     if dry_run:
         return {"status": "dry_run", "command": " ".join(cmd)}
-    
+
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True)
         return {"status": "success", "repo": repo_name}
     except subprocess.CalledProcessError as e:
         return {"status": "error", "error": e.stderr.strip()}
 
-def align_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False) -> Dict[str, Any]:
-    """Applies branch protection payload (blocking non-force direct pushes to main, enforcing linear history, allowing force pushes)."""
+
+def align_branch_protection(
+    repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False
+) -> dict[str, Any]:
+    """Applies branch protection payload (blocking direct pushes, enforcing linear history)."""
     payload = {
-        "required_status_checks": {
-            "strict": True,
-            "contexts": []
-        },
+        "required_status_checks": {"strict": True, "contexts": []},
         "enforce_admins": False,
         "required_pull_request_reviews": {
             "dismiss_stale_reviews": True,
             "require_code_owner_reviews": False,
-            "required_approving_review_count": 0
+            "required_approving_review_count": 0,
         },
         "restrictions": None,
         "required_linear_history": True,
         "allow_force_pushes": allow_force_pushes,
         "allow_deletions": False,
-        "required_conversation_resolution": True
+        "required_conversation_resolution": True,
     }
 
     if dry_run:
@@ -252,7 +264,7 @@ def align_branch_protection(repo_name: str, branch: str = "main", allow_force_pu
             input=json.dumps(payload),
             capture_output=True,
             text=True,
-            check=True
+            check=True,
         )
         return {"status": "success", "branch": branch}
     except subprocess.CalledProcessError as e:
@@ -260,7 +272,8 @@ def align_branch_protection(repo_name: str, branch: str = "main", allow_force_pu
             return {"status": "skipped (private repo restriction)", "branch": branch}
         return {"status": "error", "error": e.stderr.strip()}
 
-def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+
+def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
     """Ensures .npmrc is configured for GitHub Packages if package.json is present."""
     package_json = repo_path / "package.json"
     if not package_json.exists():
@@ -282,7 +295,8 @@ def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any
 
     return {"status": "aligned", "file": str(npmrc_file)}
 
-def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str, Any]:
+
+def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
     """Ensures AGENTS.md is present and contains expected governance directives."""
     agents_file = repo_path / "AGENTS.md"
     if not agents_file.exists():
@@ -297,9 +311,10 @@ def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> Dict[str,
 
     return {"status": "aligned", "file": str(agents_file)}
 
-def resolve_target_directories(path: Optional[str], all_repos: bool) -> List[pathlib.Path]:
+
+def resolve_target_directories(path: str | None, all_repos: bool) -> list[pathlib.Path]:
     """Resolves local repository target paths."""
-    targets: List[pathlib.Path] = []
+    targets: list[pathlib.Path] = []
     if all_repos:
         base_dir = pathlib.Path("/Users/ryankelly/code/personal")
         if base_dir.exists() and base_dir.is_dir():
@@ -312,11 +327,16 @@ def resolve_target_directories(path: Optional[str], all_repos: bool) -> List[pat
             targets.append(target_path)
     return targets
 
+
 @app.command()
 def status(
-    path: Optional[str] = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"),
-    allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection")
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    allow_force_push: bool = typer.Option(
+        True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection"
+    ),
 ):
     """Inspects convention status across target repositories without mutating settings."""
     console.print(Panel.fit("[bold cyan]Repository Conventions: STATUS / PLAN[/bold cyan]", border_style="cyan"))
@@ -345,7 +365,7 @@ def status(
         todo_res = inspect_todo_md(target)
 
         settings_str = "[green]SQUASH+DELETE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
-        
+
         if prot_res.get("status") == "N/A (Private Repo)":
             prot_str = "[yellow]N/A (Private Repo)[/yellow]"
         elif prot_res.get("is_aligned"):
@@ -353,21 +373,43 @@ def status(
         else:
             prot_str = "[red]DRIFTED[/red]"
 
-        npmrc_str = f"[green]{npmrc_res['status']}[/green]" if npmrc_res.get("is_aligned") else f"[red]{npmrc_res['status']}[/red]"
-        agents_str = f"[green]{agents_res['status']}[/green]" if agents_res.get("is_aligned") else f"[red]{agents_res['status']}[/red]"
+        npmrc_str = (
+            f"[green]{npmrc_res['status']}[/green]"
+            if npmrc_res.get("is_aligned")
+            else f"[red]{npmrc_res['status']}[/red]"
+        )
+        agents_str = (
+            f"[green]{agents_res['status']}[/green]"
+            if agents_res.get("is_aligned")
+            else f"[red]{agents_res['status']}[/red]"
+        )
 
-        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned") and gitignore_res.get("is_aligned") and todo_res.get("is_aligned")
-        overall_str = "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
+        is_fully_aligned = (
+            repo_res.get("is_aligned")
+            and prot_res.get("is_aligned")
+            and npmrc_res.get("is_aligned")
+            and agents_res.get("is_aligned")
+            and gitignore_res.get("is_aligned")
+            and todo_res.get("is_aligned")
+        )
+        overall_str = (
+            "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
+        )
 
         table.add_row(target.name, repo_name, settings_str, prot_str, npmrc_str, agents_str, overall_str)
 
     console.print(table)
 
+
 @app.command()
 def audit(
-    path: Optional[str] = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"),
-    allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection")
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    allow_force_push: bool = typer.Option(
+        True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection"
+    ),
 ):
     """Audits repository conventions for CI compliance. Exits with 0 if compliant, 1 if drift detected."""
     console.print(Panel.fit("[bold yellow]Repository Conventions: AUDIT CHECK[/bold yellow]", border_style="yellow"))
@@ -391,7 +433,14 @@ def audit(
         gitignore_res = inspect_gitignore(target)
         todo_res = inspect_todo_md(target)
 
-        is_fully_aligned = repo_res.get("is_aligned") and prot_res.get("is_aligned") and npmrc_res.get("is_aligned") and agents_res.get("is_aligned") and gitignore_res.get("is_aligned") and todo_res.get("is_aligned")
+        is_fully_aligned = (
+            repo_res.get("is_aligned")
+            and prot_res.get("is_aligned")
+            and npmrc_res.get("is_aligned")
+            and agents_res.get("is_aligned")
+            and gitignore_res.get("is_aligned")
+            and todo_res.get("is_aligned")
+        )
 
         if is_fully_aligned:
             console.print(f"[bold green]✓ {target.name} ({repo_name}): FULLY COMPLIANT[/bold green]")
@@ -413,21 +462,33 @@ def audit(
 
     console.print("\n" + "=" * 50)
     if drift_count == 0:
-        console.print(f"[bold green]SUCCESS: All {total_scanned} repositories are fully compliant with conventions![/bold green]")
+        console.print(
+            f"[bold green]SUCCESS: All {total_scanned} repositories are fully compliant with conventions![/bold green]"
+        )
         sys.exit(0)
     else:
-        console.print(f"[bold red]AUDIT FAILED: {drift_count}/{total_scanned} repositories have configuration drift.[/bold red]")
+        console.print(
+            f"[bold red]AUDIT FAILED: {drift_count}/{total_scanned} repositories have configuration drift.[/bold red]"
+        )
         console.print("[dim]Run align-repo-conventions enforce to apply fixes.[/dim]")
         sys.exit(1)
 
+
 @app.command()
 def enforce(
-    path: Optional[str] = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(False, "--all", "-a", help="Enforce conventions across all personal repositories under /Users/ryankelly/code/personal/"),
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(
+        False,
+        "--all",
+        "-a",
+        help="Enforce conventions across all personal repositories under /Users/ryankelly/code/personal/",
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
-    allow_force_push: bool = typer.Option(True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection")
+    allow_force_push: bool = typer.Option(
+        True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection"
+    ),
 ):
-    """Enforces conventions on target repositories (mutates repo settings, branch protection, .npmrc, AGENTS.md, and TODO.md)."""
+    """Enforces conventions on target repositories (mutates repo settings, .npmrc, AGENTS.md, TODO.md)."""
     console.print(Panel.fit("[bold green]Repository Conventions: ENFORCE[/bold green]", border_style="green"))
     targets = resolve_target_directories(path, all)
 
@@ -462,14 +523,16 @@ def enforce(
             npmrc_res.get("status", "error"),
             agents_res.get("status", "error"),
             gitignore_res.get("status", "error"),
-            todo_res.get("status", "error")
+            todo_res.get("status", "error"),
         )
 
     console.print(table)
     console.print("\n[bold green]✓ Conventions Enforcement Complete![/bold green]")
 
+
 def main():
     app()
+
 
 if __name__ == "__main__":
     main()
