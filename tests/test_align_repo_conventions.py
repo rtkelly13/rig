@@ -128,7 +128,7 @@ def test_inspect_npmrc_no_package_json(tmp_path: pathlib.Path):
 
 def test_inspect_npmrc_configured(tmp_path: pathlib.Path):
     (tmp_path / "package.json").write_text("{}", encoding="utf-8")
-    (tmp_path / ".npmrc").write_text("@rtkelly:registry=https://npm.pkg.github.com\n", encoding="utf-8")
+    (tmp_path / ".npmrc").write_text("@rtkelly13:registry=https://npm.pkg.github.com\n", encoding="utf-8")
     res = inspect_npmrc(tmp_path)
     assert res["is_aligned"] is True
     assert res["status"] == "CONFIGURED"
@@ -146,7 +146,7 @@ def test_align_npmrc_creates_file(tmp_path: pathlib.Path):
     res = align_npmrc(tmp_path, dry_run=False)
     assert res["status"] == "aligned"
     assert (tmp_path / ".npmrc").exists()
-    assert "@rtkelly:registry=https://npm.pkg.github.com" in (tmp_path / ".npmrc").read_text(encoding="utf-8")
+    assert "@rtkelly13:registry=https://npm.pkg.github.com" in (tmp_path / ".npmrc").read_text(encoding="utf-8")
 
 
 def test_status_command_aligned(tmp_path: pathlib.Path):
