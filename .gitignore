@@ -60,3 +60,6 @@ desktop-manager/workspace-restore-task.xml
 
 # Local TODO file
 TODO.md
+
+coverage.json
+coverage_summary.md
