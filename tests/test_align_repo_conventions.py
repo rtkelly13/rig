@@ -91,7 +91,8 @@ def test_inspect_branch_protection_private_repo():
     with patch("subprocess.run", side_effect=err):
         res = inspect_branch_protection("rtkelly13/shared-utilities", "main")
         assert res["is_aligned"] is True
-        assert res["status"] == "N/A (Private Repo)"
+        assert res["status"] == "N/A (Private Repo - Setup via Web UI)"
+        assert res["url"] == "https://github.com/rtkelly13/shared-utilities/settings/branches"
 
 
 def test_align_github_repo_settings_execution():

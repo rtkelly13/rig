@@ -96,7 +96,8 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
                 "reviews_enforced": False,
                 "force_pushes_allowed": False,
                 "is_aligned": True,
-                "status": "N/A (Private Repo)",
+                "status": "N/A (Private Repo - Setup via Web UI)",
+                "url": f"https://github.com/{repo_name}/settings/branches",
             }
         return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
 
@@ -156,8 +157,7 @@ def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str,
     """Ensures root .gitignore includes /temp/ and TODO.md."""
     gitignore_file = repo_path / ".gitignore"
     expected_entry = (
-        "\n# Temporary files, databases, scratch files, and worktrees\n"
-        "/temp/\ntemp/\n\n# Local TODO file\nTODO.md\n"
+        "\n# Temporary files, databases, scratch files, and worktrees\n/temp/\ntemp/\n\n# Local TODO file\nTODO.md\n"
     )
 
     if gitignore_file.exists():
@@ -269,7 +269,11 @@ def align_branch_protection(
         return {"status": "success", "branch": branch}
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
-            return {"status": "skipped (private repo restriction)", "branch": branch}
+            return {
+                "status": "manual_setup_required (Web UI)",
+                "branch": branch,
+                "url": f"https://github.com/{repo_name}/settings/branches",
+            }
         return {"status": "error", "error": e.stderr.strip()}
 
 
@@ -502,6 +506,8 @@ def enforce(
     table.add_column(".gitignore /temp/", style="bold")
     table.add_column("TODO.md File", style="bold")
 
+    private_manual_links: dict[str, str] = {}
+
     for target in targets:
         repo_name = get_gh_repo_name(target)
         if not repo_name:
@@ -514,6 +520,9 @@ def enforce(
         agents_res = align_agents_md(target, dry_run=dry_run)
         gitignore_res = align_gitignore(target, dry_run=dry_run)
         todo_res = align_todo_md(target, dry_run=dry_run)
+
+        if "url" in prot_res:
+            private_manual_links[repo_name] = prot_res["url"]
 
         table.add_row(
             target.name,
@@ -528,6 +537,15 @@ def enforce(
 
     console.print(table)
     console.print("\n[bold green]✓ Conventions Enforcement Complete![/bold green]")
+
+    if private_manual_links:
+        console.print("\n[bold yellow]📌 Private Repository Branch Protection Web UI Setup Links[/bold yellow]")
+        console.print(
+            "[dim]GitHub REST API restricts branch protection API mutations on private repos for Free accounts.[/dim]"
+        )
+        console.print("[dim]Configure branch protection manually in Web UI (or upgrade to GitHub Pro/Team):[/dim]\n")
+        for r_name, url in private_manual_links.items():
+            console.print(f"  • [bold white]{r_name}[/bold white]: {url}")
 
 
 def main():
