@@ -9,8 +9,6 @@ Covers branches in:
 
 from __future__ import annotations
 
-import pytest
-
 from desktop_manager.models import LaunchEntry
 from desktop_manager.visualization import (
     _chrome_hints_for_url,
@@ -18,7 +16,6 @@ from desktop_manager.visualization import (
     expected_process_name,
     truncate_text,
 )
-
 
 # ---------------------------------------------------------------------------
 # _chrome_hints_for_url

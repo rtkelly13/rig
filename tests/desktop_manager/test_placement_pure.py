@@ -30,8 +30,6 @@ from desktop_manager.placement import (
     _horizontal_fraction,
     _horizontal_two_thirds,
     _looks_like_obsidian_vault_arg,
-    _normalized_rect_for_halves,
-    _normalized_rect_from_layout,
     _quarter_rect,
     _vertical_fraction,
     coverage_summary,
@@ -40,10 +38,9 @@ from desktop_manager.placement import (
     placement_spec,
     rect_similarity,
     resolve_screen_count,
-    validate_plan_structure,
     validate_placement_spec,
+    validate_plan_structure,
 )
-
 
 # ---------------------------------------------------------------------------
 # placement_spec factory

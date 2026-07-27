@@ -57,7 +57,7 @@ _CLAUDE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-claude-i
 _COPILOT_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-copilot-init.lock"
 
 
-def _logger_callback(logger: RestoreRunLogger | None):
+def _logger_callback(logger: RestoreRunLogger | None) -> Callable[[str], None] | None:
     if logger is None:
         return None
 

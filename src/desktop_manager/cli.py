@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import typer
@@ -46,7 +47,7 @@ def _console_safe_text(value: str) -> str:
     return value.encode("cp1252", errors="replace").decode("cp1252")
 
 
-def _virtual_desktop_event_callback(logger: RestoreRunLogger | None):
+def _virtual_desktop_event_callback(logger: RestoreRunLogger | None) -> Callable[[str], None]:
     def _callback(message: str) -> None:
         safe_message = _console_safe_text(message)
         console.print(f"[dim]{safe_message}[/dim]")

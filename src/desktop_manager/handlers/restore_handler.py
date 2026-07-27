@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from desktop_manager.commands.workspace_commands import WorkspaceCommands
@@ -795,7 +796,7 @@ def _log_post_entry_desktop_state(
         logger.log(f"STATE {line}")
 
 
-def _diagnostic_callback(logger: RestoreRunLogger | None):
+def _diagnostic_callback(logger: RestoreRunLogger | None) -> Callable[[str], None] | None:
     if logger is None:
         return None
 

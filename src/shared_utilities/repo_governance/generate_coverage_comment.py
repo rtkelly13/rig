@@ -6,7 +6,7 @@ import sys
 def generate_comment(json_path: str = "coverage.json", output_path: str = "coverage_summary.md"):
     p = pathlib.Path(json_path)
     if not p.exists():
-        print(f"Coverage JSON {json_path} not found.")
+        sys.stderr.write(f"Coverage JSON {json_path} not found.\n")
         sys.exit(0)
 
     data = json.loads(p.read_text(encoding="utf-8"))
@@ -48,7 +48,7 @@ def generate_comment(json_path: str = "coverage.json", output_path: str = "cover
     lines.append("> *Generated automatically by GitHub Actions CI via `shared-utilities` governance toolkit.*")
 
     pathlib.Path(output_path).write_text("\n".join(lines), encoding="utf-8")
-    print(f"Coverage markdown comment written to {output_path}")
+    sys.stderr.write(f"Coverage markdown comment written to {output_path}\n")
 
 
 if __name__ == "__main__":

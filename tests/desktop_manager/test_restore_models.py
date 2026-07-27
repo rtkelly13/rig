@@ -8,7 +8,6 @@ from __future__ import annotations
 from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution, RestoreExecutionPlan
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
