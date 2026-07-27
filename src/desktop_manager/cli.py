@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import typer
+from collections.abc import Callable
 from rich.console import Console
 
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
