@@ -488,7 +488,7 @@ def status(
 
         settings_str = "[green]SQUASH+DELETE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
 
-        if prot_res.get("status") == "N/A (Private Repo)":
+        if "N/A (Private Repo" in prot_res.get("status", ""):
             prot_str = "[yellow]N/A (Private Repo)[/yellow]"
         elif prot_res.get("is_aligned"):
             prot_str = "[green]PROTECTED (+FORCE_PUSH)[/green]" if allow_force_push else "[green]PROTECTED[/green]"
