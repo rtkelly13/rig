@@ -26,6 +26,9 @@ jobs:
   test:
     name: Tests & Coverage
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -35,11 +38,23 @@ jobs:
         run: uv sync --dev
       - name: Run tests with coverage
         run: |
-          uv run pytest --cov=src --cov-report=xml:coverage.xml --cov-report=term-missing -v
-      
+          uv run pytest --cov=src --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing -v
+
       - name: Enforce overall coverage threshold (>=40%)
         run: |
           uv run coverage report --fail-under=40
+
+      - name: Generate Sticky Coverage Comment Markdown
+        if: github.event_name == 'pull_request'
+        run: |
+          uv run python src/shared_utilities/repo_governance/generate_coverage_comment.py coverage.json coverage_summary.md
+
+      - name: Post/Update Sticky Coverage Comment on PR
+        uses: marocchino/sticky-pull-request-comment@v2
+        if: github.event_name == 'pull_request'
+        with:
+          header: code-coverage-report
+          path: coverage_summary.md
 
       - name: Upload PR coverage artifact
         uses: actions/upload-artifact@v4
