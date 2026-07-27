@@ -340,3 +340,58 @@ def test_enforce_command_execution(tmp_path: pathlib.Path):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
         assert result.exit_code == 0
         assert "Conventions Enforcement Complete" in result.output
+
+
+def test_verify_pr_checks_all_passing():
+    mock_checks = [
+        {"name": "Lint & Typecheck", "state": "SUCCESS", "bucket": "pass"},
+        {"name": "Tests & Coverage", "state": "SUCCESS", "bucket": "pass"},
+    ]
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = json.dumps(mock_checks)
+        result = runner.invoke(app, ["verify-pr-checks", "123"])
+        assert result.exit_code == 0
+        assert "All hardcoded required status checks passed" in result.output
+
+
+def test_verify_pr_checks_missing_hardcoded_check():
+    mock_checks = [
+        {"name": "Lint & Typecheck", "state": "SUCCESS", "bucket": "pass"},
+    ]
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = json.dumps(mock_checks)
+        result = runner.invoke(app, ["verify-pr-checks", "123"])
+        assert result.exit_code == 1
+        assert "BLOCKED" in result.output
+        assert "Tests & Coverage" in result.output
+
+
+def test_verify_pr_checks_failing_check():
+    mock_checks = [
+        {"name": "Lint & Typecheck", "state": "SUCCESS", "bucket": "pass"},
+        {"name": "Tests & Coverage", "state": "FAILURE", "bucket": "fail"},
+    ]
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = json.dumps(mock_checks)
+        result = runner.invoke(app, ["verify-pr-checks", "123"])
+        assert result.exit_code == 1
+        assert "BLOCKED" in result.output
+        assert "Tests & Coverage" in result.output
+
+
+def test_verify_pr_checks_pending_check():
+    mock_checks = [
+        {"name": "Lint & Typecheck", "state": "SUCCESS", "bucket": "pass"},
+        {"name": "Tests & Coverage", "state": "IN_PROGRESS", "bucket": "pending"},
+    ]
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = json.dumps(mock_checks)
+        result = runner.invoke(app, ["verify-pr-checks", "123"])
+        assert result.exit_code == 1
+        assert "BLOCKED" in result.output
+        assert "pending" in result.output
+

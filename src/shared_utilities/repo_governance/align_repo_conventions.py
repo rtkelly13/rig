@@ -12,6 +12,11 @@ from rich.table import Table
 console = Console()
 app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
 
+HARDCODED_REQUIRED_CHECKS = [
+    "Lint & Typecheck",
+    "Tests & Coverage",
+]
+
 EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
 
 1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
@@ -118,6 +123,16 @@ RULESET_PAYLOAD = {
                 "require_code_owner_review": False,
                 "require_last_push_approval": False,
                 "required_review_thread_resolution": True,
+            },
+        },
+        {
+            "type": "required_status_checks",
+            "parameters": {
+                "strict_required_status_checks_policy": True,
+                "required_status_checks": [
+                    {"context": "Lint & Typecheck"},
+                    {"context": "Tests & Coverage"},
+                ],
             },
         },
     ],
@@ -681,6 +696,53 @@ def enforce(
         console.print("[dim]Configure branch protection manually in Web UI (or upgrade to GitHub Pro/Team):[/dim]\n")
         for r_name, url in private_manual_links.items():
             console.print(f"  • [bold white]{r_name}[/bold white]: {url}")
+
+
+@app.command()
+def verify_pr_checks(pr: str = typer.Argument(..., help="PR number or branch name")) -> None:
+    """Strictly verifies that all hardcoded required CI status checks pass for a given PR before merging."""
+    res = subprocess.run(
+        ["gh", "pr", "checks", pr, "--json", "name,state,bucket"],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        console.print(f"[bold red]❌ Failed to fetch checks for PR {pr}: {res.stderr.strip()}[/bold red]")
+        sys.exit(1)
+
+    checks = json.loads(res.stdout)
+    check_map = {c.get("name"): c for c in checks}
+
+    missing = [name for name in HARDCODED_REQUIRED_CHECKS if name not in check_map]
+    if missing:
+        console.print(f"[bold red]❌ BLOCKED: PR {pr} is missing required hardcoded CI checks: {missing}[/bold red]")
+        console.print("[dim]Every PR must trigger and pass all hardcoded required checks before merging.[/dim]")
+        sys.exit(1)
+
+    failed = []
+    pending = []
+
+    for name in HARDCODED_REQUIRED_CHECKS:
+        chk = check_map[name]
+        bucket = chk.get("bucket")
+        if bucket in ("fail", "cancel"):
+            failed.append((name, chk.get("state")))
+        elif bucket == "pending":
+            pending.append((name, chk.get("state")))
+
+    if failed:
+        console.print(f"[bold red]❌ BLOCKED: Required CI check(s) failed for PR {pr}:[/bold red]")
+        for name, state in failed:
+            console.print(f"  • [red]{name}: {state}[/red]")
+        sys.exit(1)
+
+    if pending:
+        console.print(f"[bold yellow]⏳ BLOCKED: Required CI check(s) still pending for PR {pr}:[/bold yellow]")
+        for name, state in pending:
+            console.print(f"  • [yellow]{name}: {state}[/yellow]")
+        sys.exit(1)
+
+    console.print(f"[bold green]✓ All hardcoded required status checks passed for PR {pr}![/bold green]")
 
 
 def main():
