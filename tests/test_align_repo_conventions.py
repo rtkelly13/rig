@@ -13,10 +13,56 @@ from shared_utilities.repo_governance.align_repo_conventions import (
     get_gh_repo_name,
     inspect_branch_protection,
     inspect_npmrc,
+    inspect_repo_exists,
     inspect_repo_settings,
 )
 
 runner = CliRunner()
+
+
+def test_inspect_repo_exists_success(tmp_path: pathlib.Path):
+    (tmp_path / ".git").mkdir()
+    with (
+        patch(
+            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            return_value="rtkelly13/test-repo",
+        ),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.return_value = MagicMock(stdout="rtkelly13/test-repo\n", returncode=0)
+        res = inspect_repo_exists(tmp_path)
+        assert res["exists"] is True
+        assert res["status"] == "EXISTS"
+        assert res["repo_name"] == "rtkelly13/test-repo"
+
+
+def test_inspect_repo_exists_missing_local(tmp_path: pathlib.Path):
+    res = inspect_repo_exists(tmp_path)
+    assert res["exists"] is False
+    assert res["status"] == "MISSING_LOCAL"
+
+
+def test_inspect_repo_exists_not_linked(tmp_path: pathlib.Path):
+    (tmp_path / ".git").mkdir()
+    with patch("shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name", return_value=None):
+        res = inspect_repo_exists(tmp_path)
+        assert res["exists"] is False
+        assert res["status"] == "NOT_LINKED_TO_GITHUB"
+
+
+def test_inspect_repo_exists_not_found_on_github(tmp_path: pathlib.Path):
+    (tmp_path / ".git").mkdir()
+    err = subprocess.CalledProcessError(1, "gh", stderr="Could not resolve")
+    with (
+        patch(
+            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            return_value="rtkelly13/nonexistent",
+        ),
+        patch("subprocess.run", side_effect=err),
+    ):
+        res = inspect_repo_exists(tmp_path)
+        assert res["exists"] is False
+        assert res["status"] == "NOT_FOUND_ON_GITHUB"
 
 
 def test_get_gh_repo_name_success(tmp_path: pathlib.Path):
@@ -154,6 +200,10 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
+            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+        ),
+        patch(
             "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
@@ -192,6 +242,10 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
+            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+        ),
+        patch(
             "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
@@ -229,6 +283,10 @@ def test_audit_command_success(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
+            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+        ),
+        patch(
             "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
@@ -265,6 +323,10 @@ def test_audit_command_success(tmp_path: pathlib.Path):
 def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
+        patch(
+            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+        ),
         patch(
             "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
