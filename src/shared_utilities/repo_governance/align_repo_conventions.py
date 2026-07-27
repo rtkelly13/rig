@@ -110,7 +110,7 @@ def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
     npmrc_file = repo_path / ".npmrc"
     if npmrc_file.exists():
         content = npmrc_file.read_text(encoding="utf-8")
-        if "@rtkelly:registry=https://npm.pkg.github.com" in content:
+        if "@rtkelly13:registry=https://npm.pkg.github.com" in content:
             return {"status": "CONFIGURED", "is_aligned": True}
 
     return {"status": "MISSING / DRIFTED", "is_aligned": False}
@@ -280,11 +280,11 @@ def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any
         return {"status": "skipped", "reason": "No package.json found"}
 
     npmrc_file = repo_path / ".npmrc"
-    expected_line = "@rtkelly:registry=https://npm.pkg.github.com\n"
+    expected_line = "@rtkelly13:registry=https://npm.pkg.github.com\n"
 
     if npmrc_file.exists():
         content = npmrc_file.read_text(encoding="utf-8")
-        if "@rtkelly:registry=https://npm.pkg.github.com" in content:
+        if "@rtkelly13:registry=https://npm.pkg.github.com" in content:
             return {"status": "already_configured"}
     else:
         content = ""
