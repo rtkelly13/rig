@@ -107,36 +107,53 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
         return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
 
 
-RULESET_PAYLOAD = {
-    "name": "Main Branch Governance Ruleset",
-    "target": "branch",
-    "enforcement": "active",
-    "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
-    "rules": [
-        {"type": "deletion"},
-        {"type": "non_fast_forward"},
-        {
-            "type": "pull_request",
-            "parameters": {
-                "required_approving_review_count": 0,
-                "dismiss_stale_reviews_on_push": True,
-                "require_code_owner_review": False,
-                "require_last_push_approval": False,
-                "required_review_thread_resolution": True,
-            },
-        },
-        {
-            "type": "required_status_checks",
-            "parameters": {
-                "strict_required_status_checks_policy": True,
-                "required_status_checks": [
-                    {"context": "Lint & Typecheck"},
-                    {"context": "Tests & Coverage"},
-                ],
-            },
-        },
-    ],
+REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
+    "rtkelly13/shared-utilities": ["Lint & Typecheck", "Tests & Coverage"],
+    "rtkelly13/design-system": ["Build, Typecheck, Storybook & Visual Regression"],
+    "rtkelly13/blog": ["Build, test & publish coverage baseline"],
+    "rtkelly13/ynab-budget-companion": ["Build Frontend & Verify Backend"],
+    "rtkelly13/the-vault-system": ["Lint & Typecheck", "Tests & Coverage"],
+    "rtkelly13/blobflame": ["build"],
+    "Resultfinder/Resultful": ["build"],
+    "rtkelly13/ProcedureTextEditor": ["test"],
 }
+
+
+def get_required_checks_for_repo(repo_name: str) -> list[str]:
+    """Returns required status check names for a target repository."""
+    return REPO_REQUIRED_CHECKS_MAP.get(repo_name, ["Lint & Typecheck", "Tests & Coverage"])
+
+
+def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
+    """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks."""
+    req_checks = get_required_checks_for_repo(repo_name)
+    return {
+        "name": "Main Branch Governance Ruleset",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+        "rules": [
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {
+                "type": "pull_request",
+                "parameters": {
+                    "required_approving_review_count": 0,
+                    "dismiss_stale_reviews_on_push": True,
+                    "require_code_owner_review": False,
+                    "require_last_push_approval": False,
+                    "required_review_thread_resolution": True,
+                },
+            },
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": True,
+                    "required_status_checks": [{"context": c} for c in req_checks],
+                },
+            },
+        ],
+    }
 
 
 def inspect_github_ruleset(repo_name: str) -> dict[str, Any]:
@@ -174,7 +191,7 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any
     try:
         subprocess.run(
             ["gh", "api", "-X", cmd_type, api_endpoint, "--input", "-"],
-            input=json.dumps(RULESET_PAYLOAD),
+            input=json.dumps(build_ruleset_payload(repo_name)),
             capture_output=True,
             text=True,
             check=True,
@@ -699,10 +716,20 @@ def enforce(
 
 
 @app.command()
-def verify_pr_checks(pr: str = typer.Argument(..., help="PR number or branch name")) -> None:
-    """Strictly verifies that all hardcoded required CI status checks pass for a given PR before merging."""
+def verify_pr_checks(
+    pr: str = typer.Argument(..., help="PR number or branch name"),
+    repo: str | None = typer.Option(None, "--repo", "-r", help="Target GitHub repo (e.g. rtkelly13/design-system)"),
+) -> None:
+    """Strictly verifies that all repo-specific required CI status checks pass for a given PR before merging."""
+    target_repo = repo or get_gh_repo_name(pathlib.Path.cwd()) or "rtkelly13/shared-utilities"
+    required_checks = get_required_checks_for_repo(target_repo)
+
+    cmd = ["gh", "pr", "checks", pr, "--json", "name,state,bucket"]
+    if repo:
+        cmd.extend(["--repo", repo])
+
     res = subprocess.run(
-        ["gh", "pr", "checks", pr, "--json", "name,state,bucket"],
+        cmd,
         capture_output=True,
         text=True,
     )
@@ -713,16 +740,18 @@ def verify_pr_checks(pr: str = typer.Argument(..., help="PR number or branch nam
     checks = json.loads(res.stdout)
     check_map = {c.get("name"): c for c in checks}
 
-    missing = [name for name in HARDCODED_REQUIRED_CHECKS if name not in check_map]
+    missing = [name for name in required_checks if name not in check_map]
     if missing:
-        console.print(f"[bold red]❌ BLOCKED: PR {pr} is missing required hardcoded CI checks: {missing}[/bold red]")
-        console.print("[dim]Every PR must trigger and pass all hardcoded required checks before merging.[/dim]")
+        console.print(
+            f"[bold red]❌ BLOCKED: PR {pr} in {target_repo} is missing required CI checks: {missing}[/bold red]"
+        )
+        console.print("[dim]Every PR must trigger and pass all required checks before merging.[/dim]")
         sys.exit(1)
 
     failed = []
     pending = []
 
-    for name in HARDCODED_REQUIRED_CHECKS:
+    for name in required_checks:
         chk = check_map[name]
         bucket = chk.get("bucket")
         if bucket in ("fail", "cancel"):
