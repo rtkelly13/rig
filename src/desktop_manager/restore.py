@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import types
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -1530,7 +1531,7 @@ def _ensure_terminal_command_initializer(initializer: TerminalCommandInitializer
             lock_handle.close()
 
 
-def _try_import_msvcrt():
+def _try_import_msvcrt() -> types.ModuleType | None:
     try:
         import msvcrt
 
