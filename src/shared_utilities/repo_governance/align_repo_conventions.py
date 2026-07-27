@@ -102,6 +102,75 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
         return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
 
 
+RULESET_PAYLOAD = {
+    "name": "Main Branch Governance Ruleset",
+    "target": "branch",
+    "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+    "rules": [
+        {"type": "deletion"},
+        {"type": "non_fast_forward"},
+        {
+            "type": "pull_request",
+            "parameters": {
+                "required_approving_review_count": 0,
+                "dismiss_stale_reviews_on_push": True,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
+                "required_review_thread_resolution": True,
+            },
+        },
+    ],
+}
+
+
+def inspect_github_ruleset(repo_name: str) -> dict[str, Any]:
+    """Inspects if Main Branch Governance Ruleset exists and is active on GitHub."""
+    try:
+        res = subprocess.run(["gh", "api", f"repos/{repo_name}/rulesets"], capture_output=True, text=True, check=True)
+        rulesets = json.loads(res.stdout)
+        for r in rulesets:
+            if r.get("name") == "Main Branch Governance Ruleset" and r.get("enforcement") == "active":
+                return {"status": "ACTIVE", "is_aligned": True, "id": r.get("id")}
+        return {"status": "MISSING", "is_aligned": False}
+    except subprocess.CalledProcessError as e:
+        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+            return {"status": "N/A (Private Repo)", "is_aligned": True}
+        return {"status": "error", "is_aligned": False}
+
+
+def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
+    """Applies or updates Main Branch Governance Ruleset via gh api."""
+    existing = inspect_github_ruleset(repo_name)
+    if existing.get("status") == "ACTIVE":
+        return {"status": "already_active"}
+    if existing.get("status") == "N/A (Private Repo)":
+        return {"status": "skipped (private repo restriction)"}
+
+    cmd_type = "POST"
+    api_endpoint = f"repos/{repo_name}/rulesets"
+    if existing.get("id"):
+        cmd_type = "PUT"
+        api_endpoint = f"repos/{repo_name}/rulesets/{existing['id']}"
+
+    if dry_run:
+        return {"status": "dry_run", "action": cmd_type}
+
+    try:
+        subprocess.run(
+            ["gh", "api", "-X", cmd_type, api_endpoint, "--input", "-"],
+            input=json.dumps(RULESET_PAYLOAD),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {"status": "success", "ruleset": "Main Branch Governance Ruleset"}
+    except subprocess.CalledProcessError as e:
+        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+            return {"status": "skipped (private repo restriction)"}
+        return {"status": "error", "error": e.stderr.strip()}
+
+
 def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if .npmrc is present and configured for GitHub Packages."""
     package_json = repo_path / "package.json"
@@ -182,6 +251,55 @@ def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str,
         gitignore_file.write_text(new_content, encoding="utf-8")
 
     return {"status": "aligned", "file": str(gitignore_file)}
+
+
+PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
+# Enforced by align-repo-conventions
+# Prevents accidental direct pushes to main branch without explicit bypass
+
+while read local_ref local_oid remote_ref remote_oid
+do
+	if [ "$remote_ref" = "refs/heads/main" ]; then
+		if [ "$ALLOW_MAIN_PUSH" != "1" ]; then
+			echo "🛑 DIRECT PUSH TO MAIN BLOCKED by repository governance policy!"
+			echo "Push your changes to a feature branch and merge via PR (gh pr merge --squash)."
+			echo "Override for emergency push: ALLOW_MAIN_PUSH=1 git push origin main"
+			exit 1
+		fi
+	fi
+done
+
+exit 0
+"""
+
+
+def inspect_git_hooks(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if .git/hooks/pre-push is present and enforcing main push blocks."""
+    hook_file = repo_path / ".git" / "hooks" / "pre-push"
+    if hook_file.exists():
+        content = hook_file.read_text(encoding="utf-8")
+        if "DIRECT PUSH TO MAIN BLOCKED" in content:
+            return {"status": "ENFORCED", "is_aligned": True}
+    return {"status": "MISSING", "is_aligned": False}
+
+
+def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Installs protective pre-push hook into .git/hooks/pre-push."""
+    hooks_dir = repo_path / ".git" / "hooks"
+    if not hooks_dir.exists():
+        return {"status": "skipped", "reason": "No .git/hooks directory found"}
+
+    hook_file = hooks_dir / "pre-push"
+    if hook_file.exists():
+        content = hook_file.read_text(encoding="utf-8")
+        if "DIRECT PUSH TO MAIN BLOCKED" in content:
+            return {"status": "already_configured"}
+
+    if not dry_run:
+        hook_file.write_text(PRE_PUSH_HOOK_CONTENT, encoding="utf-8")
+        hook_file.chmod(0o755)
+
+    return {"status": "aligned", "file": str(hook_file)}
 
 
 def inspect_todo_md(repo_path: pathlib.Path) -> dict[str, Any]:
@@ -501,25 +619,40 @@ def enforce(
     table.add_column("GitHub Repo", style="dim")
     table.add_column("Repo Settings", style="bold")
     table.add_column("Branch Protection", style="bold")
+    table.add_column("GitHub Ruleset", style="bold")
     table.add_column("NPMRC Config", style="bold")
     table.add_column("AGENTS.md Config", style="bold")
     table.add_column(".gitignore /temp/", style="bold")
     table.add_column("TODO.md File", style="bold")
+    table.add_column("Pre-Push Hook", style="bold")
 
     private_manual_links: dict[str, str] = {}
 
     for target in targets:
         repo_name = get_gh_repo_name(target)
         if not repo_name:
-            table.add_row(target.name, "N/A", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped")
+            table.add_row(
+                target.name,
+                "N/A",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+            )
             continue
 
         repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
         prot_res = align_branch_protection(repo_name, allow_force_pushes=allow_force_push, dry_run=dry_run)
+        ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
         npmrc_res = align_npmrc(target, dry_run=dry_run)
         agents_res = align_agents_md(target, dry_run=dry_run)
         gitignore_res = align_gitignore(target, dry_run=dry_run)
         todo_res = align_todo_md(target, dry_run=dry_run)
+        hook_res = align_git_hooks(target, dry_run=dry_run)
 
         if "url" in prot_res:
             private_manual_links[repo_name] = prot_res["url"]
@@ -529,10 +662,12 @@ def enforce(
             repo_name,
             repo_res.get("status", "error"),
             prot_res.get("status", "error"),
+            ruleset_res.get("status", "error"),
             npmrc_res.get("status", "error"),
             agents_res.get("status", "error"),
             gitignore_res.get("status", "error"),
             todo_res.get("status", "error"),
+            hook_res.get("status", "error"),
         )
 
     console.print(table)

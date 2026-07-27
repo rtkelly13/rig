@@ -325,10 +325,18 @@ def test_enforce_command_execution(tmp_path: pathlib.Path):
             return_value={"status": "success"},
         ),
         patch(
+            "shared_utilities.repo_governance.align_repo_conventions.align_git_hooks",
+            return_value={"status": "success"},
+        ),
+        patch(
+            "shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset",
+            return_value={"status": "success"},
+        ),
+        patch(
             "shared_utilities.repo_governance.align_repo_conventions.align_npmrc",
             return_value={"status": "already_configured"},
         ),
     ):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
         assert result.exit_code == 0
-        assert "success" in result.output
+        assert "Conventions Enforcement Complete" in result.output
