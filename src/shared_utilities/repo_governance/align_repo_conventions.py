@@ -25,6 +25,7 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 4. **Direct Push Protection**: Direct pushes to `main` are blocked; PR mechanism required (force push allowed).
 5. **Local Temp & Worktree Directory**: All temporary files, databases, and worktrees go in `/temp/` (gitignored).
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
+7. **Auto-Merge Enabled**: PRs may enable auto-merge (squash) so they merge automatically once required checks pass.
 """
 
 
@@ -92,29 +93,33 @@ def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
     """Inspects current GitHub repo settings via gh CLI."""
     try:
         res = subprocess.run(
-            [
-                "gh",
-                "repo",
-                "view",
-                repo_name,
-                "--json",
-                "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
-            ],
+            ["gh", "api", f"repos/{repo_name}"],
             capture_output=True,
             text=True,
             check=True,
         )
         data = json.loads(res.stdout)
 
-        delete_on_merge = data.get("deleteBranchOnMerge", False)
+        delete_on_merge = data.get("delete_branch_on_merge", False)
         squash_only = (
-            data.get("squashMergeAllowed") is True
-            and data.get("mergeCommitAllowed") is False
-            and data.get("rebaseMergeAllowed") is False
+            data.get("allow_squash_merge") is True
+            and data.get("allow_merge_commit") is False
+            and data.get("allow_rebase_merge") is False
         )
 
-        is_aligned = delete_on_merge and squash_only
-        return {"delete_on_merge": delete_on_merge, "squash_only": squash_only, "is_aligned": is_aligned, "raw": data}
+        auto_merge = data.get("allow_auto_merge", False)
+        # GitHub silently ignores allow_auto_merge on private repos under Free plans
+        # (auto-merge requires branch protection, which is Pro-only for private repos).
+        auto_merge_ok = auto_merge or data.get("private", False)
+
+        is_aligned = delete_on_merge and squash_only and auto_merge_ok
+        return {
+            "delete_on_merge": delete_on_merge,
+            "squash_only": squash_only,
+            "auto_merge": auto_merge,
+            "is_aligned": is_aligned,
+            "raw": data,
+        }
     except Exception as e:
         return {"error": str(e), "is_aligned": False}
 
@@ -191,6 +196,7 @@ def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
         "rules": [
             {"type": "deletion"},
             {"type": "non_fast_forward"},
+            {"type": "required_linear_history"},
             {
                 "type": "pull_request",
                 "parameters": {
@@ -392,8 +398,7 @@ def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str,
 
 def inspect_todo_md(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if local root TODO.md exists (exact uppercase casing)."""
-    todo_file = repo_path / "TODO.md"
-    if todo_file.exists():
+    if any(p.name == "TODO.md" for p in repo_path.iterdir()):
         return {"status": "PRESENT", "is_aligned": True}
     return {"status": "MISSING", "is_aligned": False}
 
@@ -403,7 +408,10 @@ def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, A
     todo_file = repo_path / "TODO.md"
     lowercase_todo = repo_path / "todo.md"
 
-    if lowercase_todo.exists() and lowercase_todo != todo_file:
+    # On case-insensitive filesystems (macOS default), todo_file.exists() is true
+    # when only todo.md exists — compare the on-disk name to avoid deleting TODO.md.
+    actual_names = {p.name for p in repo_path.iterdir() if p.name.lower() == "todo.md"}
+    if "todo.md" in actual_names and "TODO.md" not in actual_names:
         if not dry_run:
             content = lowercase_todo.read_text(encoding="utf-8")
             todo_file.write_text(content, encoding="utf-8")
@@ -421,13 +429,14 @@ def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, A
 
 
 def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
-    """Applies repo settings via gh repo edit (squash merge only, delete branch on merge)."""
+    """Applies repo settings via gh repo edit (squash merge only, delete branch on merge, auto-merge)."""
     cmd = [
         "gh",
         "repo",
         "edit",
         repo_name,
         "--delete-branch-on-merge=true",
+        "--enable-auto-merge=true",
         "--enable-squash-merge=true",
         "--enable-merge-commit=false",
         "--enable-rebase-merge=false",
@@ -532,7 +541,7 @@ def resolve_target_directories(path: str | None, all_repos: bool) -> list[pathli
                 if child.is_dir() and (child / ".git").exists():
                     targets.append(child)
     else:
-        target_path = pathlib.Path(path) if path else pathlib.Path.cwd()
+        target_path = (pathlib.Path(path) if path else pathlib.Path.cwd()).resolve()
         if target_path.exists() and target_path.is_dir():
             targets.append(target_path)
     return targets
@@ -583,7 +592,7 @@ def status(
         gitignore_res = inspect_gitignore(target)
         todo_res = inspect_todo_md(target)
 
-        settings_str = "[green]SQUASH+DELETE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
+        settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
 
         if "N/A (Private Repo" in prot_res.get("status", ""):
             prot_str = "[yellow]N/A (Private Repo)[/yellow]"

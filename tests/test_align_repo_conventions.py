@@ -80,10 +80,11 @@ def test_get_gh_repo_name_failure(tmp_path: pathlib.Path):
 def test_inspect_repo_settings_aligned():
     mock_json = json.dumps(
         {
-            "deleteBranchOnMerge": True,
-            "squashMergeAllowed": True,
-            "mergeCommitAllowed": False,
-            "rebaseMergeAllowed": False,
+            "delete_branch_on_merge": True,
+            "allow_squash_merge": True,
+            "allow_merge_commit": False,
+            "allow_rebase_merge": False,
+            "allow_auto_merge": True,
         }
     )
     with patch("subprocess.run") as mock_run:
@@ -97,10 +98,11 @@ def test_inspect_repo_settings_aligned():
 def test_inspect_repo_settings_drifted():
     mock_json = json.dumps(
         {
-            "deleteBranchOnMerge": False,
-            "squashMergeAllowed": True,
-            "mergeCommitAllowed": True,
-            "rebaseMergeAllowed": False,
+            "delete_branch_on_merge": False,
+            "allow_squash_merge": True,
+            "allow_merge_commit": True,
+            "allow_rebase_merge": False,
+            "allow_auto_merge": True,
         }
     )
     with patch("subprocess.run") as mock_run:
