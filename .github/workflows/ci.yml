@@ -30,6 +30,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -56,6 +57,36 @@ jobs:
         with:
           header: code-coverage-report
           path: coverage_summary.md
+
+      - name: Download coverage baseline (main)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p baseline
+          run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&status=success&per_page=20" \
+            --jq '.workflow_runs[] | select(.name == "CI") | .id' | head -n 1 || true)"
+          if [ -n "${run_id}" ]; then
+            gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" --name coverage-main -D baseline || true
+          fi
+
+      - name: Generate coverage-diff comment
+        if: github.event_name == 'pull_request'
+        env:
+          BASELINE_BRANCH: main
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          uv run python .github/scripts/coverage_diff.py baseline/coverage.xml coverage.xml coverage_diff.md
+
+      - name: Post/Update sticky coverage-diff comment
+        uses: marocchino/sticky-pull-request-comment@v2
+        if: github.event_name == 'pull_request'
+        with:
+          header: coverage-diff
+          path: coverage_diff.md
 
       - name: Upload PR coverage artifact
         uses: actions/upload-artifact@v4
