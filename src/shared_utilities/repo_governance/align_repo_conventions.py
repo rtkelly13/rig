@@ -130,11 +130,18 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
         linear_history = data.get("required_linear_history", {}).get("enabled", False)
         reviews_enforced = "required_pull_request_reviews" in data
         force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
+        actual_checks = data.get("required_status_checks", {}).get("contexts") or []
+        expected_checks = get_required_checks_for_repo(repo_name)
+        checks_enforced = set(expected_checks).issubset(set(actual_checks))
 
-        is_aligned = linear_history and reviews_enforced and (force_pushes_allowed == allow_force_pushes)
+        is_aligned = (
+            linear_history and reviews_enforced and checks_enforced and (force_pushes_allowed == allow_force_pushes)
+        )
         return {
             "linear_history": linear_history,
             "reviews_enforced": reviews_enforced,
+            "checks_enforced": checks_enforced,
+            "required_checks": actual_checks,
             "force_pushes_allowed": force_pushes_allowed,
             "is_aligned": is_aligned,
             "raw": data,
@@ -154,13 +161,17 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
 
 REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly13/shared-utilities": ["Lint & Typecheck", "Tests & Coverage"],
-    "rtkelly13/design-system": ["Build, Typecheck, Storybook & Visual Regression"],
-    "rtkelly13/blog": ["Build, test & publish coverage baseline"],
+    "rtkelly13/design-system": [
+        "Build, Typecheck, Storybook & Visual Regression",
+        "Build & Publish PR Prerelease",
+    ],
+    "rtkelly13/blog": ["Build", "Type check (tsc)", "Unit tests + coverage", "Lint (biome)"],
     "rtkelly13/ynab-budget-companion": ["Build Frontend & Verify Backend"],
     "rtkelly13/the-vault-system": ["Lint & Typecheck", "Tests & Coverage"],
-    "rtkelly13/blobflame": ["build"],
+    "rtkelly13/mermaid-toolkit": ["PR checks"],
+    "rtkelly13/blobflags": ["build"],
     "Resultfinder/Resultful": ["build"],
-    "rtkelly13/ProcedureTextEditor": ["test"],
+    "rtkelly13/ProceduralGeneration3DMazes": ["test"],
 }
 
 
@@ -436,7 +447,7 @@ def align_branch_protection(
 ) -> dict[str, Any]:
     """Applies branch protection payload (blocking direct pushes, enforcing linear history)."""
     payload = {
-        "required_status_checks": {"strict": True, "contexts": []},
+        "required_status_checks": {"strict": True, "contexts": get_required_checks_for_repo(repo_name)},
         "enforce_admins": False,
         "required_pull_request_reviews": {
             "dismiss_stale_reviews": True,

@@ -115,6 +115,13 @@ def test_inspect_branch_protection_aligned():
             "required_linear_history": {"enabled": True},
             "required_pull_request_reviews": {},
             "allow_force_pushes": {"enabled": True},
+            "required_status_checks": {
+                "strict": True,
+                "contexts": [
+                    "Build, Typecheck, Storybook & Visual Regression",
+                    "Build & Publish PR Prerelease",
+                ],
+            },
         }
     )
     with patch("subprocess.run") as mock_run:
@@ -123,6 +130,24 @@ def test_inspect_branch_protection_aligned():
         assert res["is_aligned"] is True
         assert res["linear_history"] is True
         assert res["reviews_enforced"] is True
+        assert res["checks_enforced"] is True
+
+
+def test_inspect_branch_protection_empty_contexts_not_aligned():
+    """Protection with no required check contexts is the enforcement hole — must read as drift."""
+    mock_json = json.dumps(
+        {
+            "required_linear_history": {"enabled": True},
+            "required_pull_request_reviews": {},
+            "allow_force_pushes": {"enabled": True},
+            "required_status_checks": {"strict": True, "contexts": []},
+        }
+    )
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(stdout=mock_json)
+        res = inspect_branch_protection("rtkelly13/design-system", "main")
+        assert res["checks_enforced"] is False
+        assert res["is_aligned"] is False
 
 
 def test_inspect_branch_protection_missing():
