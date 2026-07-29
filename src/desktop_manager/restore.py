@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -811,6 +812,31 @@ def create_missing_path_fallback_entry(error_message: str, entries: list[LaunchE
         summary=f"Fallback for missing app: {primary_entry.name}",
     )
     return fallback_entry, note_path
+
+
+def open_monitor_shortfall_note(required: int, live: int) -> Path:
+    """Write and open a Notepad note explaining a skipped restore, then return its path.
+
+    Mirrors the missing-app fallback convention (a visible Notepad note instead of a
+    crash) so a cold-boot monitor shortfall degrades gracefully rather than raising.
+    """
+    note_dir = Path(tempfile.gettempdir()) / "workspace-manager"
+    note_dir.mkdir(parents=True, exist_ok=True)
+    note_path = note_dir / "workspace-restore-skipped.txt"
+    body = "\n".join(
+        [
+            "Workspace restore skipped",
+            "",
+            f"Plan needs {required} screens; only {live} detected.",
+            "",
+            "Reconnect displays (or wait for them to wake) and re-run:",
+            "  desktop-manager workspace restore",
+        ]
+    )
+    note_path.write_text(body + "\n", encoding="utf-8")
+    with contextlib.suppress(OSError):
+        subprocess.Popen(["notepad.exe", str(note_path)], creationflags=_detached_creation_flags())  # noqa: S607
+    return note_path
 
 
 def open_missing_path_fallbacks(

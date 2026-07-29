@@ -287,6 +287,21 @@ def restore(
         console.print(f"[red]Config not found:[/red] {config_path}")
         raise typer.Exit(code=1)
 
+    if not dry_run and desktop is None and screen is None:
+        from desktop_manager.placement import monitor_shortfall
+        from desktop_manager.plan import load_plan_context
+        from desktop_manager.restore import open_monitor_shortfall_note
+
+        shortfall = monitor_shortfall(load_plan_context(config_path))
+        if shortfall is not None:
+            required, live = shortfall
+            note_path = open_monitor_shortfall_note(required, live)
+            console.print(
+                f"[yellow]Workspace restore skipped:[/yellow] plan needs {required} screens, "
+                f"only {live} detected. Opened note {note_path}."
+            )
+            raise typer.Exit(code=0)
+
     plan = load_plan(config_path)
     plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
     logger = None if dry_run else create_restore_run_logger(config_path)

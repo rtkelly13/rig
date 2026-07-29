@@ -205,6 +205,32 @@ def validate_plan_structure(
     return issues
 
 
+def monitor_shortfall(plan: WorkspacePlan) -> tuple[int, int] | None:
+    """Return ``(required, live)`` when fewer monitors are live than the plan needs.
+
+    ``required`` is the highest screen index referenced by any placement -- the same
+    set :func:`validate_plan` checks against the detected monitor count. ``live`` is
+    that detected count. Returns ``None`` when the environment can satisfy the plan,
+    or when detection is unavailable (non-Windows / query failure), so the caller
+    falls through to normal validation rather than skipping.
+    """
+    from desktop_manager.win32 import monitor_work_areas
+
+    required = max(
+        (entry.placement.screen for desktop in plan.desktops for entry in desktop.launch if entry.placement),
+        default=0,
+    )
+    if required <= 1 or os.name != "nt":
+        return None
+    try:
+        live = len(monitor_work_areas())
+    except Exception:
+        return None
+    if 0 < live < required:
+        return required, live
+    return None
+
+
 def validate_placement_spec(
     placement: PlacementSpec, desktop_name: str, entry_name: str, monitor_count: int = 0
 ) -> list[str]:

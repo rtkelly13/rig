@@ -1,0 +1,86 @@
+"""Unit tests for graceful monitor-shortfall handling.
+
+Cover the pure decision function ``monitor_shortfall`` and the Notepad-note
+fallback ``open_monitor_shortfall_note``. Both run on any platform: the Windows
+branch is exercised by forcing ``os.name`` and stubbing the monitor query, and
+the note writer's ``notepad.exe`` launch is stubbed so nothing is spawned.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from desktop_manager.models import (
+    DesktopPlan,
+    LaunchEntry,
+    PlacementLayout,
+    PlacementSpec,
+    WorkspacePlan,
+)
+from desktop_manager.placement import monitor_shortfall
+from desktop_manager.restore import open_monitor_shortfall_note
+
+
+def _plan(*screens: int) -> WorkspacePlan:
+    launch = [
+        LaunchEntry(
+            name=f"App{index}",
+            type="app",
+            path="/usr/bin/app",
+            placement=PlacementSpec(screen=screen, layout=PlacementLayout(mode="full", slot=1)),
+        )
+        for index, screen in enumerate(screens, start=1)
+    ]
+    return WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=launch)])
+
+
+@pytest.mark.ci
+class TestMonitorShortfall:
+    def test_none_on_non_windows(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("os.name", "posix")
+        assert monitor_shortfall(_plan(1, 2, 3)) is None
+
+    def test_shortfall_when_fewer_live_than_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
+        assert monitor_shortfall(_plan(1, 2, 3)) == (3, 1)
+
+    def test_none_when_enough_monitors(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr(
+            "desktop_manager.win32.monitor_work_areas",
+            lambda: [(0, 0, 1, 1), (0, 0, 1, 1), (0, 0, 1, 1)],
+        )
+        assert monitor_shortfall(_plan(1, 2, 3)) is None
+
+    def test_none_for_single_screen_plan(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [])
+        assert monitor_shortfall(_plan(1)) is None
+
+    def test_none_when_detection_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("os.name", "nt")
+
+        def _boom() -> list[tuple[int, int, int, int]]:
+            raise RuntimeError("no display")
+
+        monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", _boom)
+        assert monitor_shortfall(_plan(1, 2)) is None
+
+
+@pytest.mark.ci
+class TestMonitorShortfallNote:
+    def test_note_written_with_counts_and_launch_suppressed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[list[str]] = []
+        monkeypatch.setattr(
+            "desktop_manager.restore.subprocess.Popen",
+            lambda args, **_kwargs: calls.append(args),
+        )
+        note_path = open_monitor_shortfall_note(required=3, live=1)
+        assert isinstance(note_path, Path)
+        content = note_path.read_text(encoding="utf-8")
+        assert "Workspace restore skipped" in content
+        assert "Plan needs 3 screens; only 1 detected." in content
+        assert calls and calls[0][0] == "notepad.exe"
