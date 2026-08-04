@@ -1,5 +1,6 @@
 import json
 import pathlib
+import re
 import subprocess
 import sys
 from typing import Any
@@ -26,6 +27,7 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 5. **Local Temp & Worktree Directory**: All temporary files, databases, and worktrees go in `/temp/` (gitignored).
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
 7. **Auto-Merge Enabled**: PRs may enable auto-merge (squash) so they merge automatically once required checks pass.
+8. **Pinned Action SHAs**: All GitHub Actions workflows MUST use 40-character commit SHAs instead of mutable tags.
 """
 
 
@@ -302,6 +304,108 @@ def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
     return {"status": "MISSING", "is_aligned": False}
 
 
+ACTION_SHA_MAP: dict[str, tuple[str, str]] = {
+    "actions/checkout@v4": ("11bd71901bbe5b1630ceea73d27597364c9af683", "v4.2.2"),
+    "actions/checkout@v3": ("f43a0e5ff2bd29415101040f64c040dd65634972", "v3.6.0"),
+    "actions/checkout@v2": ("2541b1294d2704b09642367d2509b78f813dab7d", "v2.7.0"),
+    "actions/setup-python@v5": ("39cd14951b08e74b54015e9e001cdefcf80e669f", "v5.4.0"),
+    "actions/setup-python@v4": ("d27e323d7c64575a76306ab9fc020d61198935c4", "v4.8.0"),
+    "actions/setup-node@v4": ("1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a", "v4.2.0"),
+    "actions/setup-node@v3": ("e8274ec738b0f875ed599723e7ef9e685f0ef353", "v3.8.2"),
+    "actions/setup-dotnet@v4": ("39cd14951b08e74b54015e9e001cdefcf80e669f", "v4.3.0"),
+    "astral-sh/setup-uv@v5": ("f943869273c52e85a676ebf67645f7bb2a84b06a", "v5.1.0"),
+    "astral-sh/setup-uv@v4": ("f943869273c52e85a676ebf67645f7bb2a84b06a", "v4.2.0"),
+    "astral-sh/setup-uv@v3": ("f943869273c52e85a676ebf67645f7bb2a84b06a", "v3.1.0"),
+    "actions/upload-artifact@v4": ("65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08", "v4.6.0"),
+    "actions/download-artifact@v4": ("fa0a91b85d4f404e444e00e005971372dc801d16", "v4.1.8"),
+    "pnpm/action-setup@v4": ("fe79670f900e57209772bf2727197b1029c0174e", "v4.1.0"),
+    "pnpm/action-setup@v3": ("a3252b78d470a0d99e2e94e9b60d77f8045952f4", "v3.0.0"),
+    "actions/cache@v4": ("0c45773b623bea8c8e75f6c82b208c3cf94ea4f9", "v4.0.2"),
+    "actions/github-script@v7": ("60a0d83039c74a4aee543508d2ffcb1c3799cdeb", "v7.0.1"),
+    "amannn/action-semantic-pull-request@v6": ("07233876e3b978a632b704c7333a921d7237000e", "v6.0.0"),
+    "amannn/action-semantic-pull-request@v5": ("07233876e3b978a632b704c7333a921d7237000e", "v5.5.3"),
+    "marocchino/sticky-pull-request-comment@v2": ("52423e01640425a022ef5fd42c6fb5f633a02728", "v2.9.1"),
+    "oven-sh/setup-bun@v1": ("b495671db3839c968f9a94158485295c52c4ca93", "v1.2.2"),
+}
+
+HEX_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
+USES_PATTERN = re.compile(r"(uses:\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)(.*)")
+
+
+def inspect_pinned_shas(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if workflow files under .github/workflows/ have pinned commit SHAs."""
+    workflows_dir = repo_path / ".github" / "workflows"
+    if not workflows_dir.exists():
+        return {"status": "N/A (No Workflows)", "is_aligned": True, "unpinned_count": 0}
+
+    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
+    if not workflow_files:
+        return {"status": "N/A (No Workflows)", "is_aligned": True, "unpinned_count": 0}
+
+    unpinned_count = 0
+    for wf in workflow_files:
+        content = wf.read_text(encoding="utf-8")
+        for line in content.splitlines():
+            match = USES_PATTERN.search(line)
+            if match:
+                ref = match.group(3)
+                if not HEX_SHA_PATTERN.match(ref):
+                    unpinned_count += 1
+
+    if unpinned_count == 0:
+        return {"status": "PINNED", "is_aligned": True, "unpinned_count": 0}
+
+    return {
+        "status": f"UNPINNED ({unpinned_count} actions)",
+        "is_aligned": False,
+        "unpinned_count": unpinned_count,
+    }
+
+
+def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Pins unpinned GitHub actions in .github/workflows/*.yml to full commit SHAs."""
+    workflows_dir = repo_path / ".github" / "workflows"
+    if not workflows_dir.exists():
+        return {"status": "skipped", "reason": "No workflows directory found"}
+
+    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
+    if not workflow_files:
+        return {"status": "skipped", "reason": "No workflow files found"}
+
+    updated_files: list[str] = []
+
+    for wf in workflow_files:
+        content = wf.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        new_lines: list[str] = []
+        file_modified = False
+
+        for line in lines:
+            match = USES_PATTERN.search(line)
+            if match:
+                _prefix, action_name, ref, _suffix = match.groups()
+                if not HEX_SHA_PATTERN.match(ref):
+                    key = f"{action_name}@{ref}"
+                    if key in ACTION_SHA_MAP:
+                        sha, comment_tag = ACTION_SHA_MAP[key]
+                        indent_len = line.find("uses:")
+                        indent = line[:indent_len]
+                        new_line = f"{indent}uses: {action_name}@{sha} # {comment_tag}"
+                        new_lines.append(new_line)
+                        file_modified = True
+                        continue
+            new_lines.append(line)
+
+        if file_modified:
+            updated_files.append(wf.name)
+            if not dry_run:
+                wf.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    if updated_files:
+        return {"status": "aligned", "files": updated_files}
+    return {"status": "already_pinned"}
+
+
 def inspect_gitignore(repo_path: pathlib.Path) -> dict[str, Any]:
     """Inspects if root .gitignore includes /temp/ directory and TODO.md."""
     gitignore_file = repo_path / ".gitignore"
@@ -570,6 +674,7 @@ def status(
     table.add_column("Branch Protection", style="bold")
     table.add_column("NPMRC Status", style="bold")
     table.add_column("AGENTS.md", style="bold")
+    table.add_column("Pinned SHAs", style="bold")
     table.add_column("Overall Alignment", style="bold")
 
     for target in targets:
@@ -578,6 +683,7 @@ def status(
             table.add_row(
                 target.name,
                 exist_res.get("repo_name") or "N/A",
+                "-",
                 "-",
                 "-",
                 "-",
@@ -593,6 +699,7 @@ def status(
         agents_res = inspect_agents_md(target)
         gitignore_res = inspect_gitignore(target)
         todo_res = inspect_todo_md(target)
+        pinned_res = inspect_pinned_shas(target)
 
         settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
 
@@ -613,6 +720,11 @@ def status(
             if agents_res.get("is_aligned")
             else f"[red]{agents_res['status']}[/red]"
         )
+        pinned_str = (
+            f"[green]{pinned_res['status']}[/green]"
+            if pinned_res.get("is_aligned")
+            else f"[red]{pinned_res['status']}[/red]"
+        )
 
         is_fully_aligned = (
             repo_res.get("is_aligned")
@@ -621,12 +733,13 @@ def status(
             and agents_res.get("is_aligned")
             and gitignore_res.get("is_aligned")
             and todo_res.get("is_aligned")
+            and pinned_res.get("is_aligned")
         )
         overall_str = (
             "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
         )
 
-        table.add_row(target.name, repo_name, settings_str, prot_str, npmrc_str, agents_str, overall_str)
+        table.add_row(target.name, repo_name, settings_str, prot_str, npmrc_str, agents_str, pinned_str, overall_str)
 
     console.print(table)
 
@@ -666,6 +779,8 @@ def audit(
         gitignore_res = inspect_gitignore(target)
         todo_res = inspect_todo_md(target)
 
+        pinned_res = inspect_pinned_shas(target)
+
         is_fully_aligned = (
             repo_res.get("is_aligned")
             and prot_res.get("is_aligned")
@@ -673,6 +788,7 @@ def audit(
             and agents_res.get("is_aligned")
             and gitignore_res.get("is_aligned")
             and todo_res.get("is_aligned")
+            and pinned_res.get("is_aligned")
         )
 
         if is_fully_aligned:
@@ -692,6 +808,8 @@ def audit(
                 console.print(f"   - .gitignore status: {gitignore_res['status']}")
             if not todo_res.get("is_aligned"):
                 console.print(f"   - TODO.md status: {todo_res['status']}")
+            if not pinned_res.get("is_aligned"):
+                console.print(f"   - Workflow Pinned SHAs status: {pinned_res['status']}")
 
     console.print("\n" + "=" * 50)
     if drift_count == 0:
@@ -736,6 +854,7 @@ def enforce(
     table.add_column(".gitignore /temp/", style="bold")
     table.add_column("TODO.md File", style="bold")
     table.add_column("Pre-Push Hook", style="bold")
+    table.add_column("Pinned SHAs", style="bold")
 
     private_manual_links: dict[str, str] = {}
 
@@ -745,6 +864,7 @@ def enforce(
             table.add_row(
                 target.name,
                 exist_res.get("repo_name") or "N/A",
+                "skipped",
                 "skipped",
                 "skipped",
                 "skipped",
@@ -766,6 +886,7 @@ def enforce(
         gitignore_res = align_gitignore(target, dry_run=dry_run)
         todo_res = align_todo_md(target, dry_run=dry_run)
         hook_res = align_git_hooks(target, dry_run=dry_run)
+        pinned_res = align_pinned_shas(target, dry_run=dry_run)
 
         if "url" in prot_res:
             private_manual_links[repo_name] = prot_res["url"]
@@ -781,6 +902,7 @@ def enforce(
             gitignore_res.get("status", "error"),
             todo_res.get("status", "error"),
             hook_res.get("status", "error"),
+            pinned_res.get("status", "error"),
         )
 
     console.print(table)

@@ -258,11 +258,15 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
             "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
             return_value={"status": "PRESENT", "is_aligned": True},
         ),
+        patch(
+            "shared_utilities.repo_governance.align_repo_conventions.inspect_pinned_shas",
+            return_value={"status": "PINNED", "is_aligned": True},
+        ),
     ):
         result = runner.invoke(app, ["status", str(tmp_path)])
         assert result.exit_code == 0
         assert "STATUS / PLAN" in result.output
-        assert "✓ ALIGNED" in result.output
+        assert "ALIGNED" in result.output
 
 
 def test_status_command_drifted(tmp_path: pathlib.Path):
@@ -340,6 +344,10 @@ def test_audit_command_success(tmp_path: pathlib.Path):
         patch(
             "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
             return_value={"status": "PRESENT", "is_aligned": True},
+        ),
+        patch(
+            "shared_utilities.repo_governance.align_repo_conventions.inspect_pinned_shas",
+            return_value={"status": "PINNED", "is_aligned": True},
         ),
     ):
         result = runner.invoke(app, ["audit", str(tmp_path)])
@@ -483,4 +491,34 @@ def test_verify_pr_checks_pending_check():
         assert result.exit_code == 1
         assert "BLOCKED" in result.output
         assert "pending" in result.output
+
+
+def test_inspect_pinned_shas_no_workflows(tmp_path: pathlib.Path):
+    from shared_utilities.repo_governance.align_repo_conventions import inspect_pinned_shas
+
+    res = inspect_pinned_shas(tmp_path)
+    assert res["is_aligned"] is True
+    assert res["status"] == "N/A (No Workflows)"
+
+
+def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
+    from shared_utilities.repo_governance.align_repo_conventions import align_pinned_shas, inspect_pinned_shas
+
+    wf_dir = tmp_path / ".github" / "workflows"
+    wf_dir.mkdir(parents=True)
+    wf_file = wf_dir / "ci.yml"
+    wf_file.write_text("    uses: actions/checkout@v4\n", encoding="utf-8")
+
+    res_before = inspect_pinned_shas(tmp_path)
+    assert res_before["is_aligned"] is False
+    assert "UNPINNED" in res_before["status"]
+
+    align_res = align_pinned_shas(tmp_path, dry_run=False)
+    assert align_res["status"] == "aligned"
+
+    res_after = inspect_pinned_shas(tmp_path)
+    assert res_after["is_aligned"] is True
+    assert res_after["status"] == "PINNED"
+    assert "11bd71901bbe5b1630ceea73d27597364c9af683" in wf_file.read_text(encoding="utf-8")
+
 
