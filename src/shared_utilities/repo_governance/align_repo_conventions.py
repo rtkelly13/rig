@@ -301,29 +301,16 @@ def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
     return {"status": "MISSING", "is_aligned": False}
 
 
-ACTION_SHA_MAP: dict[str, tuple[str, str]] = {
-    "actions/checkout@v4": ("11bd71901bbe5b1630ceea73d27597364c9af683", "v4.2.2"),
-    "actions/checkout@v3": ("f43a0e5ff2bd29415101040f64c040dd65634972", "v3.6.0"),
-    "actions/checkout@v2": ("2541b1294d2704b09642367d2509b78f813dab7d", "v2.7.0"),
-    "actions/setup-python@v5": ("39cd14951b08e74b54015e9e001cdefcf80e669f", "v5.4.0"),
-    "actions/setup-python@v4": ("d27e323d7c64575a76306ab9fc020d61198935c4", "v4.8.0"),
-    "actions/setup-node@v4": ("1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a", "v4.2.0"),
-    "actions/setup-node@v3": ("e8274ec738b0f875ed599723e7ef9e685f0ef353", "v3.8.2"),
-    "actions/setup-dotnet@v4": ("39cd14951b08e74b54015e9e001cdefcf80e669f", "v4.3.0"),
-    "astral-sh/setup-uv@v5": ("f943869273c52e85a676ebf67645f7bb2a84b06a", "v5.1.0"),
-    "astral-sh/setup-uv@v4": ("f943869273c52e85a676ebf67645f7bb2a84b06a", "v4.2.0"),
-    "astral-sh/setup-uv@v3": ("f943869273c52e85a676ebf67645f7bb2a84b06a", "v3.1.0"),
-    "actions/upload-artifact@v4": ("65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08", "v4.6.0"),
-    "actions/download-artifact@v4": ("fa0a91b85d4f404e444e00e005971372dc801d16", "v4.1.8"),
-    "pnpm/action-setup@v4": ("fe79670f900e57209772bf2727197b1029c0174e", "v4.1.0"),
-    "pnpm/action-setup@v3": ("a3252b78d470a0d99e2e94e9b60d77f8045952f4", "v3.0.0"),
-    "actions/cache@v4": ("0c45773b623bea8c8e75f6c82b208c3cf94ea4f9", "v4.0.2"),
-    "actions/github-script@v7": ("60a0d83039c74a4aee543508d2ffcb1c3799cdeb", "v7.0.1"),
-    "amannn/action-semantic-pull-request@v6": ("07233876e3b978a632b704c7333a921d7237000e", "v6.0.0"),
-    "amannn/action-semantic-pull-request@v5": ("07233876e3b978a632b704c7333a921d7237000e", "v5.5.3"),
-    "marocchino/sticky-pull-request-comment@v2": ("52423e01640425a022ef5fd42c6fb5f633a02728", "v2.9.1"),
-    "oven-sh/setup-bun@v1": ("b495671db3839c968f9a94158485295c52c4ca93", "v1.2.2"),
-}
+def load_action_sha_map() -> dict[str, tuple[str, str]]:
+    """Loads ACTION_SHA_MAP from action_shas.json file."""
+    json_path = pathlib.Path(__file__).parent / "action_shas.json"
+    if json_path.exists():
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        return {k: (v[0], v[1]) for k, v in data.items()}
+    return {}
+
+
+ACTION_SHA_MAP: dict[str, tuple[str, str]] = load_action_sha_map()
 
 HEX_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
 USES_PATTERN = re.compile(r"(uses:\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)(.*)")

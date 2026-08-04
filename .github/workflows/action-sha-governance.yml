@@ -1,0 +1,58 @@
+name: Action SHA Pinning Governance
+
+on:
+  schedule:
+    - cron: '0 0 * * 1' # Runs weekly on Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-and-pin-shas:
+    name: Check & Pin GitHub Action SHAs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout shared-utilities repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Check & Update Action SHA Map
+        run: |
+          uv run python -m shared_utilities.repo_governance.action_sha_updater
+
+      - name: Check for JSON map changes and create PR in shared-utilities
+        id: cpr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! git diff --quiet src/shared_utilities/repo_governance/action_shas.json; then
+            echo "Changes detected in action_shas.json"
+            branch="fix/update-action-shas-$(date +%Y%m%d)"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add src/shared_utilities/repo_governance/action_shas.json
+            git commit -m "fix(governance): update GitHub Action SHA pins map"
+            git push origin "$branch"
+            gh pr create --title "fix(governance): update GitHub Action SHA pins map" \
+                         --body "Automated update of GitHub Action SHAs and version tags in action_shas.json." \
+                         --head "$branch" \
+                         --base main
+          else
+            echo "No SHA map changes detected."
+          fi
+
+      - name: Align SHA Pinning Across All Personal Repositories
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv run python -m shared_utilities.repo_governance.align_repo_conventions enforce --all
