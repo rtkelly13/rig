@@ -66,11 +66,28 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 - Never revert unrelated user changes in the worktree.
 - Prefer targeted tests, lint, or type checks over broad full-repo runs when scope is small.
 
-## Browser Guidance
+## Browser Automation
+
+Use `agent-browser` (by Vercel Labs) for browser automation. See
+[`docs/agent-browser/README.md`](docs/agent-browser/README.md) for setup,
+profile configuration, connection approaches, and gotchas.
+
+Two named profiles are defined for agent-browser-only sessions:
+- **dev** (`~/.agent-browser-profiles/dev`) — default. Localhost, GitHub, personal projects.
+- **personal** (`~/.agent-browser-profiles/personal`) — personal services (banking, shopping, etc.).
+
+Run `agent-browser setup` once per machine to provision the env vars.
+See [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md) for
+profile-to-site mapping, session naming conventions, and startup pattern.
+
+## Web Research Guidance
 
 - Read local code and docs first.
 - Use browser or web-fetch tools only when the answer is not already in the workspace.
-- Follow `docs/agent-browser.md` for detailed browser usage guidance.
+- Prefer authoritative sources (official docs, vendor references) over blog posts or AI summaries.
+- Use the narrowest external source that can answer the question.
+- Summarize the external guidance used instead of pasting large excerpts.
+- If external guidance conflicts with the repository's current implementation, call out the mismatch.
 
 ## Review Standard
 
@@ -83,18 +100,22 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 ```
 src/
   desktop_manager/       # Windows workspace management (pyvda, win32 APIs)
+  shared_utilities/
+    agent_browser/       # agent-browser CLI: setup, launcher, named profiles
 tests/
   desktop_manager/       # Unit and integration tests
 desktop-manager/         # Design docs and workspace JSON configs
+docs/
+  agent-browser/         # agent-browser CLI guide + connection approach recipes
 skills/                  # Reusable agent skill definitions
-docs/                    # General development documentation
 .github/workflows/       # CI, coverage diff, repo assist, docs indexing
 ```
 
 ## Documentation Reference
 
 - **Agent Consistency**: `docs/agent-consistency.md`
-- **Browser Guidance**: `docs/agent-browser.md`
+- **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
+- **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
 - **Observability**: `docs/observability.md`
 - **The Vault System Context**: `docs/the-vault-system.md`

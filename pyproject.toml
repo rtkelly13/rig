@@ -18,6 +18,7 @@ dependencies = [
 desktop-manager = "desktop_manager.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
+agent-browser = "shared_utilities.agent_browser.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -30,7 +31,7 @@ required-environments = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/desktop_manager", "src/repo_health"]
+packages = ["src/desktop_manager", "src/repo_health", "src/shared_utilities"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -101,6 +102,7 @@ executionEnvironments = [
 ]
 strict = [
     "src/desktop_manager",
+    "src/shared_utilities",
 ]
 
 [tool.ty.environment]
