@@ -168,19 +168,16 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
 
 
 REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
-    "rtkelly13/shared-utilities": ["Lint & Typecheck", "Tests & Coverage"],
-    "rtkelly13/design-system": [
-        "Build, Typecheck, Storybook & Visual Regression",
-        "Build & Publish PR Prerelease",
-    ],
-    "rtkelly13/blog": ["Build", "Type check (tsc)", "Unit tests + coverage", "Lint (biome)"],
-    "rtkelly13/ynab-budget-companion": ["Build Frontend & Verify Backend"],
-    "rtkelly13/the-vault-system": ["Lint & Typecheck", "Tests & Coverage"],
-    "rtkelly13/mermaid-toolkit": ["PR checks"],
-    "rtkelly13/blobflags": ["build"],
-    "Resultfinder/Resultful": ["build"],
-    "rtkelly13/ProceduralGeneration3DMazes": ["test"],
-    "rtkelly13/Parquet.SourceGenerator": ["Comprehensive E2E PR Verification (.NET 8 & 9 + Native AOT)"],
+    "rtkelly13/shared-utilities": ["build", "pr-title"],
+    "rtkelly13/design-system": ["build", "pr-title"],
+    "rtkelly13/blog": ["build", "pr-title"],
+    "rtkelly13/ynab-budget-companion": ["build", "pr-title"],
+    "rtkelly13/the-vault-system": ["build", "pr-title"],
+    "rtkelly13/mermaid-toolkit": ["build", "pr-title"],
+    "rtkelly13/blobflags": ["build", "pr-title"],
+    "Resultfinder/Resultful": ["build", "pr-title"],
+    "rtkelly13/ProceduralGeneration3DMazes": ["build", "pr-title"],
+    "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],
 }
 
 

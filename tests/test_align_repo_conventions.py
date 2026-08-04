@@ -120,8 +120,8 @@ def test_inspect_branch_protection_aligned():
             "required_status_checks": {
                 "strict": True,
                 "contexts": [
-                    "Build, Typecheck, Storybook & Visual Regression",
-                    "Build & Publish PR Prerelease",
+                    "build",
+                    "pr-title",
                 ],
             },
         }
