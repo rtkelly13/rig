@@ -46,8 +46,8 @@
       "description": "AWS Batch-based map reduce experimentation repository."
     },
     {
-      "name": "Parquet.SourceGenertor",
-      "repo": "git@github.com:rtkelly13/Parquet.SourceGenertor.git",
+      "name": "Parquet.SourceGenerator",
+      "repo": "git@github.com:rtkelly13/Parquet.SourceGenerator.git",
       "description": "Parquet source generator project."
     }
   ]

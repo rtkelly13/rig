@@ -135,7 +135,8 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
         linear_history = data.get("required_linear_history", {}).get("enabled", False)
         reviews_enforced = "required_pull_request_reviews" in data
         force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
-        actual_checks = data.get("required_status_checks", {}).get("contexts") or []
+        raw_checks: list[Any] = data.get("required_status_checks", {}).get("contexts") or []
+        actual_checks: list[str] = [str(c) for c in raw_checks]
         expected_checks = get_required_checks_for_repo(repo_name)
         checks_enforced = set(expected_checks).issubset(set(actual_checks))
 
@@ -177,6 +178,7 @@ REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly13/blobflags": ["build"],
     "Resultfinder/Resultful": ["build"],
     "rtkelly13/ProceduralGeneration3DMazes": ["test"],
+    "rtkelly13/Parquet.SourceGenerator": ["Comprehensive E2E PR Verification (.NET 8 & 9 + Native AOT)"],
 }
 
 
@@ -827,16 +829,17 @@ def verify_pr_checks(
         console.print("[dim]Every PR must trigger and pass all required checks before merging.[/dim]")
         sys.exit(1)
 
-    failed = []
-    pending = []
+    failed: list[tuple[str, str]] = []
+    pending: list[tuple[str, str]] = []
 
     for name in required_checks:
         chk = check_map[name]
         bucket = chk.get("bucket")
+        state_str = str(chk.get("state") or "")
         if bucket in ("fail", "cancel"):
-            failed.append((name, chk.get("state")))
+            failed.append((name, state_str))
         elif bucket == "pending":
-            pending.append((name, chk.get("state")))
+            pending.append((name, state_str))
 
     if failed:
         console.print(f"[bold red]❌ BLOCKED: Required CI check(s) failed for PR {pr}:[/bold red]")
