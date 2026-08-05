@@ -167,22 +167,39 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
         return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
 
 
+# Required status check names, per repository.
+#
+# These are GitHub Actions *job* names — the check name is the job's `name:`, falling back to its
+# job id — and they must name a job in a workflow that triggers on `pull_request`. A required check
+# that no job reports is not a no-op: the ruleset is applied with `enforcement: active`, so every
+# pull request in that repo blocks forever on "N of N required status checks are expected", with
+# nothing anywhere naming the checks it is waiting for.
+#
+# So an entry here is a claim about what the repo's workflows actually do. Standardising a repo onto
+# `build` / `pr-title` means renaming its jobs and updating its entry *in the same change* — flipping
+# this map first brings the repo down until the workflows catch up.
 REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
-    "rtkelly13/shared-utilities": ["build", "pr-title"],
-    "rtkelly13/design-system": ["build", "pr-title"],
-    "rtkelly13/blog": ["build", "pr-title"],
-    "rtkelly13/ynab-budget-companion": ["build", "pr-title"],
-    "rtkelly13/the-vault-system": ["build", "pr-title"],
-    "rtkelly13/mermaid-toolkit": ["build", "pr-title"],
-    "rtkelly13/blobflags": ["build", "pr-title"],
-    "Resultfinder/Resultful": ["build", "pr-title"],
-    "rtkelly13/ProceduralGeneration3DMazes": ["build", "pr-title"],
+    "rtkelly13/shared-utilities": ["Lint & Typecheck", "Tests & Coverage"],
+    "rtkelly13/design-system": ["Build, Typecheck, Storybook & Visual Regression"],
+    "rtkelly13/blog": ["Build", "Type check (tsc)", "Unit tests + coverage", "Lint (biome)"],
+    "rtkelly13/ynab-budget-companion": ["Build Frontend & Verify Backend"],
+    "rtkelly13/the-vault-system": ["Lint & Typecheck", "Tests & Coverage"],
+    "rtkelly13/mermaid-toolkit": ["PR checks"],
+    "rtkelly13/blobflags": ["build"],
+    "Resultfinder/Resultful": ["build"],
+    "rtkelly13/ProceduralGeneration3DMazes": ["test"],
+    # Standardised: this repo's workflows really do declare jobs named `build` and `pr-title`.
     "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],
 }
 
 
 def get_required_checks_for_repo(repo_name: str) -> list[str]:
-    """Returns required status check names for a target repository."""
+    """Returns required status check names for a target repository.
+
+    An unregistered repo falls back to this project's own check names, which is only correct for a
+    repo shaped like this one. Enforcing that fallback against, say, a .NET or Node repo makes it
+    permanently unmergeable. Register a repo above before enforcing against it.
+    """
     return REPO_REQUIRED_CHECKS_MAP.get(repo_name, ["Lint & Typecheck", "Tests & Coverage"])
 
 

@@ -11,6 +11,7 @@ from shared_utilities.repo_governance.align_repo_conventions import (
     align_npmrc,
     app,
     get_gh_repo_name,
+    get_required_checks_for_repo,
     inspect_branch_protection,
     inspect_npmrc,
     inspect_repo_exists,
@@ -112,6 +113,11 @@ def test_inspect_repo_settings_drifted():
 
 
 def test_inspect_branch_protection_aligned():
+    # Derive the contexts from the map instead of restating them. This test is about the subset
+    # comparison in inspect_branch_protection, not about which checks design-system happens to
+    # require — and a literal here meant the map and this test could be changed together to agree
+    # on names no workflow actually reports, with nothing left to notice.
+    expected = get_required_checks_for_repo("rtkelly13/design-system")
     mock_json = json.dumps(
         {
             "required_linear_history": {"enabled": True},
@@ -119,10 +125,8 @@ def test_inspect_branch_protection_aligned():
             "allow_force_pushes": {"enabled": True},
             "required_status_checks": {
                 "strict": True,
-                "contexts": [
-                    "build",
-                    "pr-title",
-                ],
+                # The extra context keeps this honest as a subset check rather than an equality one.
+                "contexts": [*expected, "an-unrelated-check"],
             },
         }
     )

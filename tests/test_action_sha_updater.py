@@ -1,9 +1,8 @@
 from unittest.mock import MagicMock, patch
 
-import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.repo_governance.action_sha_updater import app, fetch_latest_release, update_map
+from shared_utilities.repo_governance.action_sha_updater import app, fetch_latest_release
 
 runner = CliRunner()
 

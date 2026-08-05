@@ -11,12 +11,25 @@ app = typer.Typer(help="Automate GitHub Action SHA map checking, updating, and c
 ACTION_MAP_FILE = "src/shared_utilities/repo_governance/action_shas.json"
 
 
+def _open_https(req: urllib.request.Request) -> Any:
+    """Opens a request, refusing any scheme other than https.
+
+    bandit flags urlopen (B310) because it will happily open file:// and custom schemes. Every URL
+    in this module is built from a fixed https://api.github.com prefix, so the finding is not a live
+    bug — but asserting the scheme keeps that true if the construction ever changes, and gives the
+    suppression below something real to stand on rather than silencing the rule on trust.
+    """
+    if not req.full_url.startswith("https://"):
+        raise ValueError(f"refusing to open non-https URL: {req.full_url}")
+    return urllib.request.urlopen(req)  # nosec B310 - scheme checked immediately above
+
+
 def fetch_latest_release(action_repo: str) -> tuple[str | None, str | None]:
     """Fetches the latest release tag and commit SHA for a given GitHub Action repository via GitHub REST API."""
     url = f"https://api.github.com/repos/{action_repo}/releases/latest"
     req = urllib.request.Request(url, headers={"User-Agent": "Antigravity-Agent"})
     try:
-        with urllib.request.urlopen(req) as resp:
+        with _open_https(req) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             tag_name = data.get("tag_name")
     except Exception:
@@ -27,7 +40,7 @@ def fetch_latest_release(action_repo: str) -> tuple[str | None, str | None]:
         url_tags = f"https://api.github.com/repos/{action_repo}/tags"
         req_tags = urllib.request.Request(url_tags, headers={"User-Agent": "Antigravity-Agent"})
         try:
-            with urllib.request.urlopen(req_tags) as resp:
+            with _open_https(req_tags) as resp:
                 tags = json.loads(resp.read().decode("utf-8"))
                 if tags:
                     tag_name = tags[0].get("name")
@@ -41,7 +54,7 @@ def fetch_latest_release(action_repo: str) -> tuple[str | None, str | None]:
     url_ref = f"https://api.github.com/repos/{action_repo}/commits/{tag_name}"
     req_ref = urllib.request.Request(url_ref, headers={"User-Agent": "Antigravity-Agent"})
     try:
-        with urllib.request.urlopen(req_ref) as resp:
+        with _open_https(req_ref) as resp:
             commit_data = json.loads(resp.read().decode("utf-8"))
             sha = commit_data.get("sha")
             return sha, tag_name
