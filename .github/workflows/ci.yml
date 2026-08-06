@@ -23,6 +23,20 @@ jobs:
         run: uv run pyright
       - name: Bandit Security Scan
         run: uv run bandit -r src/ -ll
+      # The preview gallery's CSS is Tailwind output that has to be committed,
+      # because the Python CLI inlines it and must work without Node. Verify the
+      # committed copy still matches the source rather than trusting it.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install style toolchain
+        run: pnpm install --frozen-lockfile
+      - name: Verify compiled gallery.css is current
+        run: pnpm css:check
 
   test:
     name: Tests & Coverage
@@ -38,6 +52,10 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --dev
+      # image_drift renders SVGs through headless Chromium. `uv sync` installs the
+      # playwright package but not its browsers, so its render tests would skip.
+      - name: Install Playwright Chromium
+        run: uv run playwright install --with-deps chromium
       - name: Run tests with coverage
         run: |
           uv run pytest --cov=src --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing -v

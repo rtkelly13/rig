@@ -63,3 +63,6 @@ TODO.md
 
 coverage.json
 coverage_summary.md
+
+# Node modules for the Tailwind build (the compiled CSS is committed).
+node_modules/

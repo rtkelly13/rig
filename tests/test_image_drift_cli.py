@@ -1,0 +1,147 @@
+"""Tests for the drift reconciler's templating and scoring layer.
+
+These cover the parts that do not need a browser: template rendering, escaping,
+composite scoring, and the tie-detection that stops the gallery presenting
+noise as a ranking.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from shared_utilities.image_drift import cli
+from shared_utilities.image_drift.svg_builder import FeatureRegion
+
+pytestmark = pytest.mark.ci
+
+
+REGIONS = [
+    FeatureRegion(key="alpha", label="Alpha & Ampersand", x0=0, y0=0, x1=10, y1=10),
+    FeatureRegion(key="beta", label="<beta>", x0=0, y0=0, x1=10, y1=10, ref_x0=5, ref_y0=5, ref_x1=9, ref_y1=9),
+]
+
+PIXEL = "data:image/png;base64,iVBORw0KGgo="
+
+
+def _candidate(
+    key: str = "a",
+    name: str = "Candidate A: Thing",
+    composite: float = 12.0,
+    *,
+    description: str = "A description",
+) -> dict[str, object]:
+    return {
+        "key": key,
+        "name": name,
+        "short_name": name.split(":", maxsplit=1)[0],
+        "description": description,
+        "composite_pct": composite,
+        "full_pct": composite - 1.0,
+        "per_feature": {region.key: composite for region in REGIONS},
+        "hero": PIXEL,
+        "feature_crops": {region.key: PIXEL for region in REGIONS},
+        "badge_class": cli._badge_class(composite),
+        "is_chosen": True,
+    }
+
+
+def _context(**overrides: object) -> dict[str, object]:
+    context: dict[str, object] = {
+        "project_name": "Parquet.SourceGenerator",
+        "reference_name": "icon.jpg",
+        "reference_hero": PIXEL,
+        "reference_crops": {region.key: PIXEL for region in REGIONS},
+        "regions": REGIONS,
+        "candidates": [_candidate()],
+        "tied": False,
+        "spread": 3.0,
+        "tie_threshold": cli.TIE_THRESHOLD_PCT,
+        "frame_weight": 50,
+        "feature_weight": 50,
+    }
+    context.update(overrides)
+    return context
+
+
+# ---------------------------------------------------------------------------
+# Templates
+# ---------------------------------------------------------------------------
+
+
+def test_template_directory_ships_with_the_package() -> None:
+    assert cli.TEMPLATE_DIR.is_dir()
+    names = {p.name for p in cli.TEMPLATE_DIR.iterdir()}
+    assert {"base.html.jinja", "wave_gallery.html.jinja", "gallery.css"} <= names
+
+
+@pytest.mark.parametrize("template", ["wave_gallery.html.jinja", "single_gallery.html.jinja"])
+def test_gallery_renders_self_contained_html(template: str) -> None:
+    """No external stylesheet or script: the file must open straight from disk."""
+    html = cli._render_gallery(template, _context())
+    assert html.startswith("<!DOCTYPE html>")
+    assert "<style>" in html
+    assert "<link" not in html
+    assert "<script" not in html
+    # CSS is inlined from gallery.css rather than linked.
+    assert "--color-ink" in html  # Tailwind @theme token
+
+
+def test_wave_gallery_includes_the_reference_hero() -> None:
+    """The original regression: the gallery scored fidelity without showing the source."""
+    html = cli._render_gallery("wave_gallery.html.jinja", _context())
+    assert "Canonical Reference" in html
+    assert "icon.jpg" in html
+    assert html.count(PIXEL) >= 2
+
+
+def test_labels_are_escaped_by_the_template() -> None:
+    """Region labels are plain text, so the template must do the escaping."""
+    html = cli._render_gallery("wave_gallery.html.jinja", _context())
+    assert "Alpha &amp; Ampersand" in html
+    assert "&lt;beta&gt;" in html
+    assert "<beta>" not in html
+
+
+def test_reference_box_override_is_flagged_in_the_matrix() -> None:
+    html = cli._render_gallery("wave_gallery.html.jinja", _context())
+    assert "reference box offset" in html
+
+
+def test_tie_banner_appears_only_when_tied() -> None:
+    tied = cli._render_gallery("wave_gallery.html.jinja", _context(tied=True, spread=0.1))
+    assert "statistically indistinguishable" in tied
+    assert "Default (tied)" in tied
+    assert "Best Match" not in tied
+
+    ranked = cli._render_gallery("wave_gallery.html.jinja", _context(tied=False, spread=3.0))
+    assert "statistically indistinguishable" not in ranked
+    assert "Best Match" in ranked
+
+
+def test_rendering_is_deterministic() -> None:
+    first = cli._render_gallery("wave_gallery.html.jinja", _context())
+    second = cli._render_gallery("wave_gallery.html.jinja", _context())
+    assert first == second
+
+
+def test_every_candidate_appears_in_the_feature_matrix() -> None:
+    candidates = [
+        _candidate(key="a", name="Candidate A: One", composite=10.0),
+        _candidate(key="b", name="Candidate B: Two", composite=20.0),
+    ]
+    html = cli._render_gallery("wave_gallery.html.jinja", _context(candidates=candidates))
+    for region in REGIONS:
+        assert region.label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") in html
+    assert html.count("Candidate A") >= len(REGIONS)
+    assert html.count("Candidate B") >= len(REGIONS)
+
+
+# ---------------------------------------------------------------------------
+# Badge thresholds (scoring itself is covered in test_image_drift_metrics.py)
+# ---------------------------------------------------------------------------
+
+
+def test_badge_class_thresholds() -> None:
+    assert cli._badge_class(10.0) == "badge-good"
+    assert cli._badge_class(25.0) == "badge-warn"
+    assert cli._badge_class(40.0) == "badge-bad"

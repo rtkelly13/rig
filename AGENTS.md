@@ -27,6 +27,14 @@ uv run ruff format src/
 # Type checking
 uv run pyright
 
+# Preview gallery styles (Tailwind 4, CSS-first config - no tailwind.config.js).
+# The compiled CSS is committed because the Python CLI inlines it and must work
+# without Node; rebuild it after touching templates or styles/gallery.src.css.
+pnpm install
+pnpm css:build      # -> src/shared_utilities/image_drift/templates/gallery.css
+pnpm css:check      # fails if the committed CSS is stale
+pnpm css:watch
+
 # Run tests
 uv run pytest
 uv run pytest tests/test_file.py -k "test_name"  # Single test
@@ -46,7 +54,7 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 
 ## Standards
 
-- **Package Manager**: `uv`
+- **Package Manager**: `uv` for Python, `pnpm` for the Tailwind build
 - **Lint/Format**: Ruff (strict rules), Pyright (strict type checking), Bandit (security)
 - **Workflow**:
   - All changes **MUST** be made via Pull Request (no direct pushes to `main`).

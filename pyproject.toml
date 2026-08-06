@@ -8,9 +8,14 @@ authors = [
 ]
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "jinja2>=3.1.6",
+    "numpy>=2.5.1",
+    "pillow>=12.3.0",
+    "playwright>=1.62.0",
     "pydantic>=2.12.5",
     "pyvda>=0.5.0; sys_platform == 'win32'",
     "rich>=14.2.0",
+    "svgwrite>=1.4.3",
     "typer>=0.21.1",
 ]
 
@@ -19,6 +24,7 @@ desktop-manager = "desktop_manager.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
 agent-browser = "shared_utilities.agent_browser.cli:main"
+image-reconcile = "shared_utilities.image_drift.cli:main"
 
 [build-system]
 requires = ["hatchling"]
