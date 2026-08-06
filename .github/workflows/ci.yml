@@ -19,6 +19,10 @@ jobs:
         run: uv sync --dev
       - name: Ruff Check
         run: uv run ruff check .
+      # `uv run status` checks formatting, so CI must too -- otherwise the repo's
+      # own health gate disagrees with the pipeline and main drifts unformatted.
+      - name: Ruff Format Check
+        run: uv run ruff format --check .
       - name: Pyright
         run: uv run pyright
       - name: Bandit Security Scan

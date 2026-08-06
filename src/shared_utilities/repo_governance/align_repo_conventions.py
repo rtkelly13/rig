@@ -766,9 +766,7 @@ def audit(
         total_scanned += 1
         exist_res = inspect_repo_exists(target)
         if not exist_res["exists"]:
-            console.print(
-                f"[bold red]✗ {target.name}: Repo check failed ({exist_res['status']})[/bold red]"
-            )
+            console.print(f"[bold red]✗ {target.name}: Repo check failed ({exist_res['status']})[/bold red]")
             drift_count += 1
             continue
 

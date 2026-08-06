@@ -10,6 +10,7 @@ Usage:
 PR context is read from the environment:
     BASELINE_BRANCH, PR_NUMBER, PR_SHA, RUN_URL
 """
+
 from __future__ import annotations
 
 import os
@@ -17,12 +18,19 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-CHANGED_THRESHOLD = 0.5       # pp; files with |delta| <= this are omitted
-REGRESSION_THRESHOLD = 2.0    # pp; files worse than this get a callout
+CHANGED_THRESHOLD = 0.5  # pp; files with |delta| <= this are omitted
+REGRESSION_THRESHOLD = 2.0  # pp; files worse than this get a callout
 
 GENERATED_MARKERS = (
-    ".git/", ".venv/", "venv/", "build/", "dist/", "node_modules/",
-    ".mypy_cache/", ".pytest_cache/", "site-packages/",
+    ".git/",
+    ".venv/",
+    "venv/",
+    "build/",
+    "dist/",
+    "node_modules/",
+    ".mypy_cache/",
+    ".pytest_cache/",
+    "site-packages/",
 )
 
 
@@ -85,13 +93,16 @@ def main():
 
     pr = parse_cobertura(pr_path)
     if pr is None:
-        write(out_path, (
-            "## Coverage Diff\n\n"
-            "Coverage diff is waiting for CI artifacts.\n\n"
-            "- Baseline artifact: `coverage-main`\n"
-            f"- PR artifact: `coverage-pr-{number}-{sha}`\n"
-            f"- Workflow run: {run_url}\n"
-        ))
+        write(
+            out_path,
+            (
+                "## Coverage Diff\n\n"
+                "Coverage diff is waiting for CI artifacts.\n\n"
+                "- Baseline artifact: `coverage-main`\n"
+                f"- PR artifact: `coverage-pr-{number}-{sha}`\n"
+                f"- Workflow run: {run_url}\n"
+            ),
+        )
         return
 
     baseline = parse_cobertura(baseline_path)  # None on the first PR / no baseline
@@ -103,11 +114,9 @@ def main():
         base_note = "- No `coverage-main` baseline artifact found yet; showing PR coverage only."
         baseline = {}
     else:
-        base_overall = pct(sum(v[0] for v in baseline.values()),
-                           sum(v[1] for v in baseline.values()))
+        base_overall = pct(sum(v[0] for v in baseline.values()), sum(v[1] for v in baseline.values()))
         delta = pr_overall - base_overall
-        overall_line = (f"**Overall coverage:** `{base_overall:.1f}%` -> "
-                        f"`{pr_overall:.1f}%` (`{delta:+.1f} pp`)")
+        overall_line = f"**Overall coverage:** `{base_overall:.1f}%` -> `{pr_overall:.1f}%` (`{delta:+.1f} pp`)"
         base_note = "- Compared only files present in the current checkout."
 
     rows = []
@@ -116,8 +125,9 @@ def main():
         pr_pct = pct(*pr[filename]) if filename in pr else 0.0
         rows.append((filename, base_pct, pr_pct, pr_pct - base_pct))
 
-    changed = sorted((r for r in rows if abs(r[3]) > CHANGED_THRESHOLD),
-                     key=lambda r: r[3])  # largest regression (most negative) first
+    changed = sorted(
+        (r for r in rows if abs(r[3]) > CHANGED_THRESHOLD), key=lambda r: r[3]
+    )  # largest regression (most negative) first
     regressions = [r for r in changed if r[3] < -REGRESSION_THRESHOLD]
 
     out = [
@@ -136,8 +146,7 @@ def main():
     out.append("")
     if regressions:
         out.append("### Regressions over 2.0 pp\n")
-        out += [f"- `{f}`: {b:.1f}% -> {p:.1f}% (`{d:+.1f} pp`)"
-                for f, b, p, d in regressions]
+        out += [f"- `{f}`: {b:.1f}% -> {p:.1f}% (`{d:+.1f} pp`)" for f, b, p, d in regressions]
         out.append("")
     out.append("### Notes\n")
     out.append(base_note)

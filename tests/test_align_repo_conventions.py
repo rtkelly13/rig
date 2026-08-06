@@ -524,5 +524,3 @@ def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
     assert res_after["is_aligned"] is True
     assert res_after["status"] == "PINNED"
     assert "11bd71901bbe5b1630ceea73d27597364c9af683" in wf_file.read_text(encoding="utf-8")
-
-
