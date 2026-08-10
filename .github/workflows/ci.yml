@@ -37,10 +37,17 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Install style toolchain
+      # One install covers every workspace package (see pnpm-workspace.yaml):
+      # the root Tailwind build and infra/vercel.
+      - name: Install Node toolchains
         run: pnpm install --frozen-lockfile
       - name: Verify compiled gallery.css is current
         run: pnpm css:check
+      # The Pulumi program is TypeScript in a Python-first repo, so nothing else
+      # in this pipeline would ever compile it. Without this it rots silently
+      # until someone runs `pulumi up` against live domains and finds out then.
+      - name: Typecheck infra/vercel
+        run: pnpm --filter infra-vercel typecheck
 
   test:
     name: Tests & Coverage

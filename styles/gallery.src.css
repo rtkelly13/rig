@@ -9,12 +9,23 @@
  * is deliberately no tailwind.config.js.
  */
 
-@import "tailwindcss";
+/* `source(none)` disables automatic content detection, so the only input is the
+ * @source below. Without it Tailwind scans the whole repo and any file that
+ * happens to contain a class-like string adds rules to the output — which, for
+ * a build artifact that is committed and checked byte-for-byte by `pnpm
+ * css:check`, means an unrelated file elsewhere in the repo turns CI red. */
+@import "tailwindcss" source(none);
 
 /* Automatic content detection skips files it cannot classify, so point it at
  * the Jinja templates explicitly. Without this the utility classes used in the
  * markup are never emitted. */
 @source "../src/shared_utilities/image_drift/templates/**/*.jinja";
+
+/* `_badge_class()` picks `badge-good`/`badge-warn`/`badge-bad` at runtime and
+ * passes the result to the template as `badge_class`, so those names appear
+ * nowhere in the markup. This file is the only place Tailwind can learn them —
+ * without it the severity badges render unstyled. */
+@source "../src/shared_utilities/image_drift/cli.py";
 
 /* Brand tokens become real utilities: `bg-ink`, `text-accent`, `border-edge`. */
 @theme {

@@ -116,7 +116,34 @@ desktop-manager/         # Design docs and workspace JSON configs
 docs/
   agent-browser/         # agent-browser CLI guide + connection approach recipes
 skills/                  # Reusable agent skill definitions
+infra/
+  vercel/                # Pulumi: Vercel projects + domains for ryankelly.dev sites
 .github/workflows/       # CI, coverage diff, repo assist, docs indexing
+```
+
+## Infrastructure — Vercel domains
+
+[`infra/vercel/`](infra/vercel/README.md) is a Pulumi (TypeScript) stack declaring the
+Vercel projects and domains behind the ryankelly.dev sites. It is self-contained — its
+own `package.json`, `tsconfig.json` and lockfile — and shares nothing with the Python
+toolchain beyond living in this repo.
+
+Two conventions matter before touching it:
+
+- **`sites.ts` is the registry; `index.ts` is a loop over it.** Adding a site should be
+  an edit to `sites.ts` and nothing else.
+- **`ownership: 'adopt'` for anything already serving traffic.** Adopted projects are
+  looked up by name, never declared, so `pulumi destroy` cannot take a live site with
+  it. `'manage'` is only for projects that do not exist yet.
+
+Build configuration is deliberately absent: Vercel reads `vercel.json` from each repo
+at build time and it overrides project settings, so declaring builds here too would
+leave two sources of truth with a silent winner.
+
+```bash
+cd infra/vercel && pnpm install
+pnpm typecheck                   # also runs in CI — nothing else compiles this
+pulumi preview
 ```
 
 ## Documentation Reference
