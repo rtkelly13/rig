@@ -82,6 +82,12 @@ export interface SiteSpec {
  * `buildCommand`/`outputDirectory` in both places leaves two sources of truth
  * with a silent winner. This stack owns identity, domains and env; the repos
  * own how they build.
+ *
+ * Adding an `ownership: 'manage'` entry for a project that does not exist yet
+ * makes the next `pulumi up` CREATE it, which is a louder thing than the adopts
+ * that make up most of this file. Preview before applying and check the create
+ * count is what you expect; if a `manage` entry is not meant to be applied yet,
+ * keep it out of this array until it is.
  */
 export const SITES: SiteSpec[] = [
   {
@@ -124,44 +130,11 @@ export const SITES: SiteSpec[] = [
     ],
     note: 'The blog at ryankelly.dev, plus the p1-p3 preview slots.',
   },
-];
-
-/**
- * Declared but deliberately not managed yet.
- *
- * `index.ts` loops over `SITES` only, so nothing here can be created by a
- * `pulumi up`. These two projects do not exist in Vercel — unlike everything in
- * `SITES`, applying them would CREATE resources rather than adopt existing
- * ones, so they are kept separate until that is the intended action. Moving an
- * entry into `SITES` is what arms it.
- */
-export const PLANNED: SiteSpec[] = [
-  {
-    key: 'design-system-storybook',
-    projectName: 'design-system-storybook',
-    ownership: 'manage',
-    repo: 'rtkelly13/design-system',
-    productionBranch: 'main',
-    nodeVersion: '22.x',
-    domains: [
-      { domain: 'design-system.ryankelly.dev' },
-      // Long-lived staging branch. It must exist and have deployed once before
-      // this domain resolves — Vercel needs a deployment to point at.
-      { domain: 'preview.design-system.ryankelly.dev', gitBranch: 'preview' },
-    ],
-    environmentVariables: [
-      {
-        // Composes the blog's Storybook into the sidebar. Baked into the
-        // manager bundle at build time, so changing it needs a redeploy.
-        key: 'STORYBOOK_REF_BLOG_URL',
-        value: 'https://blog-storybook.vercel.app',
-      },
-    ],
-    note: 'Design system Storybook, with the blog Storybook composed in.',
-  },
   {
     key: 'blog-storybook',
     projectName: 'blog-storybook',
+    // The one `manage` site: this project does not exist yet, so Pulumi creates
+    // it. Everything else here was adopted.
     ownership: 'manage',
     repo: 'rtkelly13/blog',
     productionBranch: 'main',
@@ -173,7 +146,58 @@ export const PLANNED: SiteSpec[] = [
     // Root Directory in the Build Step" ticked in the dashboard — the Storybook
     // build needs the whole repo. The Vercel provider does not expose that flag.
     rootDirectory: 'storybook-site',
-    domains: [],
-    note: 'Blog Storybook. Served on its generated *.vercel.app URL; composed into the design system.',
+    // A domain of our own rather than the generated *.vercel.app URL, which
+    // Vercel named `blog-storybook-theta` because the bare project name was
+    // taken and would name differently if this project were ever recreated.
+    // This is the URL the design system composes, so it is worth it being one
+    // we control and can read.
+    //
+    // ryankelly.dev is on Vercel's nameservers, so declaring the domain here is
+    // all that is needed — Vercel creates the DNS record itself.
+    domains: [{ domain: 'blog-storybook.ryankelly.dev' }],
+    note: 'Blog Storybook at blog-storybook.ryankelly.dev; composed into the design system.',
+  },
+  {
+    key: 'design-system-storybook',
+    projectName: 'design-system-storybook',
+    ownership: 'manage',
+    repo: 'rtkelly13/design-system',
+    productionBranch: 'main',
+    nodeVersion: '22.x',
+    domains: [
+      { domain: 'design-system.ryankelly.dev' },
+      // Long-lived staging branch, not a per-PR URL — a Vercel branch domain
+      // maps to exactly one branch. Promote work by merging it into `preview`.
+      //
+      // The branch has to EXIST before this resource can be created, not merely
+      // before the domain resolves: Vercel rejects the create outright with
+      // `git_branch_not_found`. So a new branch domain means pushing the branch
+      // first, otherwise the apply half-completes — the project and the other
+      // domains land and this one errors.
+      { domain: 'preview.design-system.ryankelly.dev', gitBranch: 'preview' },
+    ],
+    environmentVariables: [
+      {
+        // Composes the blog's Storybook into the sidebar. Baked into the
+        // manager bundle at build time, so changing it needs a redeploy.
+        //
+        // Points at blog-storybook's own domain, declared above, rather than a
+        // generated *.vercel.app name. Vercel named that one
+        // `blog-storybook-theta` because the bare project name was taken, and
+        // it could name a recreated project differently.
+        //
+        // Never a per-deployment URL: deployment protection 302s those to
+        // Vercel SSO, so the manager's cross-origin fetch of /index.json would
+        // get a redirect to a login page. The production alias and custom
+        // domains serve publicly; deployment URLs do not.
+        //
+        // Getting this wrong fails quietly — the ref renders as a
+        // permanently-erroring sidebar entry while both Storybooks are healthy
+        // served on their own.
+        key: 'STORYBOOK_REF_BLOG_URL',
+        value: 'https://blog-storybook.ryankelly.dev',
+      },
+    ],
+    note: 'Design system Storybook, with the blog Storybook composed in.',
   },
 ];
