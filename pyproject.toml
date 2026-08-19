@@ -25,6 +25,7 @@ help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
 agent-browser = "shared_utilities.agent_browser.cli:main"
 image-reconcile = "shared_utilities.image_drift.cli:main"
+repo-governance = "shared_utilities.repo_governance.align_repo_conventions:main"
 
 [build-system]
 requires = ["hatchling"]
