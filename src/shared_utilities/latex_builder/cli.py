@@ -1,12 +1,10 @@
-"""Local LaTeX Provisioning & Compilation Utility.
+from __future__ import annotations
 
-Mirrors the remote GitHub Actions XeLaTeX build environment locally on macOS / Linux.
-"""
-
+import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional
+
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -76,14 +74,15 @@ def doctor():
     console.print(table)
     if not all_ok:
         console.print(
-            "\n[bold yellow]Tip:[/bold yellow] Run [bold cyan]uv run latex setup[/bold cyan] to install BasicTeX and required packages via Homebrew."
+            "\n[bold yellow]Tip:[/bold yellow] Run [bold cyan]uv run latex setup[/bold cyan] "
+            "to install BasicTeX and required packages via Homebrew."
         )
     else:
         console.print("\n[bold green]✓ Local LaTeX environment is fully provisioned and ready.[/bold green]")
 
 
 @app.command()
-def setup():
+def setup() -> None:
     """Install BasicTeX and required LaTeX packages on macOS via Homebrew."""
     if not shutil.which("brew"):
         console.print("[bold red]Error:[/bold red] Homebrew (`brew`) is required to provision BasicTeX on macOS.")
@@ -99,10 +98,10 @@ def setup():
         os.environ["PATH"] = f"{tex_path}:{os.environ.get('PATH', '')}"
 
     console.print("[bold cyan]Updating tlmgr package database...[/bold cyan]")
-    try:
+    import contextlib
+
+    with contextlib.suppress(Exception):
         subprocess.run(["sudo", "tlmgr", "update", "--self"], check=False)
-    except Exception:
-        pass
 
     console.print(f"[bold cyan]Installing required LaTeX packages:[/bold cyan] {', '.join(REQUIRED_TLMGR_PACKAGES)}")
     try:
@@ -111,18 +110,18 @@ def setup():
         console.print("[bold green]✓ All LaTeX packages installed successfully.[/bold green]")
     except Exception as e:
         console.print(f"[bold red]Package installation failed:[/bold red] {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 @app.command()
 def build(
-    tex_file: Optional[Path] = typer.Option(
+    tex_file: Path | None = typer.Option(
         None,
         "--file",
         "-f",
         help="Path to .tex file (defaults to blog/cv/template.tex)",
     ),
-    output_pdf: Optional[Path] = typer.Option(
+    output_pdf: Path | None = typer.Option(
         None,
         "--output",
         "-o",
@@ -133,7 +132,7 @@ def build(
         "--sync-data/--no-sync-data",
         help="Regenerate template.tex from data/about/*.json before building",
     ),
-):
+) -> None:
     """Build and compile LaTeX CV locally using XeLaTeX, exactly like GitHub Actions."""
     blog_dir = get_blog_dir()
     cv_dir = blog_dir / "cv"
