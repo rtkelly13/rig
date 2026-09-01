@@ -57,6 +57,8 @@ src/shared_utilities/
 │   ├── providers/      # Homebrew and Winget package adapters
 │   ├── steps/          # System setup steps & AI tools
 │   │   └── ai_tools/   # Claude Code, OpenCode, browser profile, skills vendoring
+│   ├── doctor/         # Diagnostic health checks and status reporting
+│   ├── cli.py          # Unified Typer CLI entrypoint
 │   └── tool_manager.py # Tool installation orchestrator
 ├── repo_governance/    # Organization-wide GitHub policy engine
 ├── image_drift/        # Deterministic SVG renderer and drift detection

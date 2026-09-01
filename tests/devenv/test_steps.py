@@ -1,6 +1,7 @@
 """Tests for system setup steps (runtimes, git, fonts)."""
 
 from pathlib import Path
+
 import pytest
 
 from shared_utilities.devenv.config.models import GitIdentity

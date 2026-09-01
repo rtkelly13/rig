@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from unittest.mock import MagicMock
+
 import pytest
 
 from shared_utilities.devenv.config.models import SkillPluginSource
