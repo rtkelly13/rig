@@ -29,3 +29,5 @@ This directory contains the durable architectural ledger for `shared-utilities`.
 | **[0012](0012-strict-single-native-package-provider.md)** | Strict Single Native Package Provider per OS | Package Management | Accepted |
 | **[0013](0013-dynamic-python-runtime-resolution.md)** | Dynamic Project-Aware Python Runtime Resolution via `uv` | Runtime Provisioning | Accepted |
 | **[0014](0014-multi-identity-git-directory-routing.md)** | Multi-Identity Git Routing via Conditional Directory Includes | Git / SSH | Accepted |
+| **[0015](0015-non-destructive-ai-assistant-configuration.md)** | Non-Destructive AI Assistant Baseline Configuration | AI Coding Agents | Accepted |
+| **[0016](0016-plugin-based-skills-vendoring-and-mirroring.md)** | Plugin-Based Skills Vendoring and Global Directory Mirroring | Skills Subsystem | Accepted |
