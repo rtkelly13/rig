@@ -1,8 +1,10 @@
 # Architecture Decision Records (ADRs)
 
-This directory contains the durable architectural ledger for `shared-utilities`. It records the foundational repository-wide engineering decisions and standards.
+This directory contains the durable architectural ledger for `shared-utilities`. It records both the foundational repository-wide engineering decisions and the architecture of specific subsystems.
 
-## Foundational Repository Standards
+---
+
+## 1. Foundational Repository Standards
 
 | ADR | Title | Scope | Status |
 | :--- | :--- | :--- | :--- |
@@ -16,3 +18,12 @@ This directory contains the durable architectural ledger for `shared-utilities`.
 | **[0008](0008-visibility-aware-governance-policies.md)** | Intentional Visibility-Aware Policy Templating | Governance Engine | Accepted |
 | **[0009](0009-deterministic-svg-render-pipeline.md)** | Deterministic SVG Logo & Graphic Render Pipeline | Graphic Assets | Accepted |
 | **[0010](0010-spec-first-engineering.md)** | Spec-First Engineering and Socratic Alignment | Agent Pairing & Design | Accepted |
+
+---
+
+## 2. Development Environment Setup Engine (`devenv`)
+
+| ADR | Title | Scope | Status |
+| :--- | :--- | :--- | :--- |
+| **[0011](0011-development-environment-setup-engine.md)** | Development Environment Setup Engine (`devenv`) | Setup Architecture | Accepted |
+| **[0012](0012-strict-single-native-package-provider.md)** | Strict Single Native Package Provider per OS | Package Management | Accepted |
