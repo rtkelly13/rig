@@ -91,24 +91,27 @@ def update_cmd() -> None:
 @app.command("doctor")
 def doctor_cmd(
     check: bool = typer.Option(False, "--check", "-c", help="Run full code quality gates and test suite"),
+    full: bool = typer.Option(False, "--full", "-f", help="Run quality gates across the entire repository"),
 ) -> None:
     """Validate environment health across tools, runtimes, git, fonts, and AI assistants."""
     rc = run_doctor()
     if check:
         from .doctor.core import run_quality_checks
 
-        check_rc = run_quality_checks()
+        check_rc = run_quality_checks(full=full)
         if check_rc != 0:
             raise typer.Exit(code=check_rc)
     raise typer.Exit(code=rc)
 
 
 @app.command("check")
-def check_cmd() -> None:
-    """Run full repository verification: ruff linter/formatter, pyright typecheck, and pytest suite."""
+def check_cmd(
+    full: bool = typer.Option(False, "--full", "-f", help="Run quality gates across the entire repository"),
+) -> None:
+    """Run verification suite: ruff linter/formatter, pyright typecheck, and pytest suite."""
     from .doctor.core import run_quality_checks
 
-    rc = run_quality_checks()
+    rc = run_quality_checks(full=full)
     raise typer.Exit(code=rc)
 
 

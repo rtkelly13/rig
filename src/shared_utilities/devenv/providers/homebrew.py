@@ -14,17 +14,33 @@ console = Console()
 class HomebrewManager(PackageManager):
     """Manages packages via Homebrew (brew)."""
 
+    def __init__(self) -> None:
+        self._installed_cache: set[str] | None = None
+
     def name(self) -> str:
         return "brew"
 
     def is_available(self) -> bool:
         return shutil.which("brew") is not None
 
+    def get_installed_packages(self) -> set[str]:
+        """Fetch and cache all installed formulae and casks in a single invocation."""
+        if self._installed_cache is None:
+            if not self.is_available():
+                self._installed_cache = set()
+            else:
+                res = run_command(["brew", "list"])
+                if res.returncode == 0:
+                    self._installed_cache = {pkg.strip().lower() for pkg in res.stdout.split()}
+                else:
+                    self._installed_cache = set()
+        return self._installed_cache
+
     def is_installed(self, package_id: str) -> bool:
         if not self.is_available():
             return False
-        res = run_command(["brew", "list", package_id])
-        return res.returncode == 0
+        base_name = package_id.rsplit("/", maxsplit=1)[-1].lower()
+        return base_name in self.get_installed_packages()
 
     def install(self, package_id: str, silent: bool = True) -> bool:
         if not self.is_available():

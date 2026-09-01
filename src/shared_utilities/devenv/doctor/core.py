@@ -64,21 +64,22 @@ def run_doctor() -> int:
     if not py_ok:
         issues_found += 1
 
+    import importlib.metadata
+
     # Check uv, ruff, pyright, pytest
     toolchain_binaries = [
-        ("uv (Package Manager)", "uv"),
-        ("Ruff (Linter & Formatter)", "ruff"),
-        ("Pyright (Type Checker)", "pyright"),
-        ("pytest (Test Suite)", "pytest"),
+        ("uv (Package Manager)", "uv", "uv"),
+        ("Ruff (Linter & Formatter)", "ruff", "ruff"),
+        ("Pyright (Type Checker)", "pyright", "pyright"),
+        ("pytest (Test Suite)", "pytest", "pytest"),
     ]
 
-    for label, cmd in toolchain_binaries:
+    for label, pkg, cmd in toolchain_binaries:
         found_path = shutil.which(cmd)
         if found_path:
             try:
-                out = subprocess.run([cmd, "--version"], capture_output=True, text=True, check=False)
-                ver_str = out.stdout.strip() or out.stderr.strip()
-                p_table.add_row(label, "[green]✓ Available[/green]", ver_str.split("\n")[0])
+                ver_str = f"v{importlib.metadata.version(pkg)}"
+                p_table.add_row(label, "[green]✓ Available[/green]", f"{ver_str} ({found_path})")
             except Exception:
                 p_table.add_row(label, "[green]✓ Available[/green]", found_path)
         else:
@@ -146,16 +147,27 @@ def run_doctor() -> int:
     return 1
 
 
-def run_quality_checks() -> int:
-    """Run full repository quality gates: ruff, pyright, and pytest."""
+def run_quality_checks(full: bool = False) -> int:
+    """Run quality gates: ruff, pyright, and pytest."""
     console.print("\n[bold cyan]=== Running Python Quality Gates & Test Verification ===[/bold cyan]\n")
 
-    gates = [
-        ("Ruff Linter", ["uv", "run", "ruff", "check"]),
-        ("Ruff Formatter", ["uv", "run", "ruff", "format", "--check"]),
-        ("Pyright Typecheck", ["uv", "run", "pyright"]),
-        ("Pytest Test Suite", ["uv", "run", "pytest", "tests/devenv", "-q"]),
-    ]
+    if full:
+        gates = [
+            ("Ruff Linter", ["uv", "run", "ruff", "check"]),
+            ("Ruff Formatter", ["uv", "run", "ruff", "format", "--check"]),
+            ("Pyright Typecheck", ["uv", "run", "pyright"]),
+            ("Pytest Test Suite", ["uv", "run", "pytest", "-q"]),
+        ]
+    else:
+        gates = [
+            ("Ruff Linter", ["uv", "run", "ruff", "check", "src/shared_utilities/devenv", "tests/devenv"]),
+            (
+                "Ruff Formatter",
+                ["uv", "run", "ruff", "format", "--check", "src/shared_utilities/devenv", "tests/devenv"],
+            ),
+            ("Pyright Typecheck", ["uv", "run", "pyright", "src/shared_utilities/devenv", "tests/devenv"]),
+            ("Pytest Test Suite", ["uv", "run", "pytest", "tests/devenv", "-q"]),
+        ]
 
     q_table = Table(title="Repository Verification Suite", box=table_box(), show_header=True)
     q_table.add_column("Quality Gate", style="cyan")
