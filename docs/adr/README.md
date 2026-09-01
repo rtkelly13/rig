@@ -1,0 +1,18 @@
+# Architecture Decision Records (ADRs)
+
+This directory contains the durable architectural ledger for `shared-utilities`. It records the foundational repository-wide engineering decisions and standards.
+
+## Foundational Repository Standards
+
+| ADR | Title | Scope | Status |
+| :--- | :--- | :--- | :--- |
+| **[0001](0001-record-architecture-decisions.md)** | Record Architecture Decisions in `docs/adr/` | Repository-wide | Accepted |
+| **[0002](0002-uv-for-python-packaging.md)** | `uv` for Python Packaging and Execution | Python Tooling | Accepted |
+| **[0003](0003-pyright-strict-type-checking.md)** | Strict Standard Type Checking with Pyright | Python Modules | Accepted |
+| **[0004](0004-ruff-for-linting-and-formatting.md)** | `ruff` for Sub-Second Linting and Code Formatting | Python Modules | Accepted |
+| **[0005](0005-per-language-testing-stacks.md)** | Idiomatic Per-Language Testing Stacks | QA & Testing | Accepted |
+| **[0006](0006-gh-cli-for-github-workflows.md)** | GitHub CLI (`gh`) for Transport, Auth, and Automation | CI/CD & Workflows | Accepted |
+| **[0007](0007-pulumi-for-infrastructure-as-code.md)** | Pulumi for Declarative Infrastructure as Code | Cloud & Hosting | Accepted |
+| **[0008](0008-visibility-aware-governance-policies.md)** | Intentional Visibility-Aware Policy Templating | Governance Engine | Accepted |
+| **[0009](0009-deterministic-svg-render-pipeline.md)** | Deterministic SVG Logo & Graphic Render Pipeline | Graphic Assets | Accepted |
+| **[0010](0010-spec-first-engineering.md)** | Spec-First Engineering and Socratic Alignment | Agent Pairing & Design | Accepted |
