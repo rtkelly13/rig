@@ -10,6 +10,12 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from shared_utilities.repo_governance.check_names import (
+    PREFERRED_CHECK_NAMES,
+    discover_pr_check_names,
+    lint_check_name,
+)
+
 console = Console()
 app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
 
@@ -223,6 +229,10 @@ def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
                     "require_code_owner_review": False,
                     "require_last_push_approval": False,
                     "required_review_thread_resolution": True,
+                    # State every parameter: GitHub defaults anything omitted, so an undeclared one
+                    # is reset on every `enforce`. This one made design-system#69 unmergeable by
+                    # anyone with all checks green — see docs/repo-governance.md.
+                    "require_extra_approval_for_unattributed_changes": False,
                 },
             },
             {
@@ -233,6 +243,47 @@ def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
                 },
             },
         ],
+    }
+
+
+def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> dict[str, Any]:
+    """Checks a repo's required check names against its workflows on disk, and against the lexicon.
+
+    `missing` is drift — a required name no `pull_request` job declares — and is an error.
+    `warnings` is shape — a name that breaks the lexicon — and is advisory.
+    See docs/repo-governance.md.
+    """
+    required = get_required_checks_for_repo(repo_name)
+    declared = discover_pr_check_names(repo_path)
+    # An unregistered repo silently inherits this project's own check names, which fits only a repo
+    # shaped like this one. That fallback hid two broken repos; reported explicitly now.
+    registered = repo_name in REPO_REQUIRED_CHECKS_MAP
+
+    if not declared:
+        return {
+            "status": "no_pr_workflows",
+            "required": required,
+            "declared": {},
+            "missing": [],
+            "warnings": {},
+            "registered": registered,
+            # Nothing to compare against, so this cannot be called drift. A repo with no
+            # PR-triggered workflow at all is a separate problem from a misnamed check.
+            "is_aligned": True,
+        }
+
+    missing = [name for name in required if name not in declared]
+    warnings = {name: lint_check_name(name) for name in required}
+    warnings = {name: warns for name, warns in warnings.items() if warns}
+
+    return {
+        "status": "drift" if missing else ("warn" if warnings else "aligned"),
+        "required": required,
+        "declared": declared,
+        "missing": missing,
+        "warnings": warnings,
+        "registered": registered,
+        "is_aligned": not missing,
     }
 
 
@@ -779,6 +830,7 @@ def audit(
         todo_res = inspect_todo_md(target)
 
         pinned_res = inspect_pinned_shas(target)
+        names_res = inspect_check_names(target, repo_name)
 
         is_fully_aligned = (
             repo_res.get("is_aligned")
@@ -788,6 +840,7 @@ def audit(
             and gitignore_res.get("is_aligned")
             and todo_res.get("is_aligned")
             and pinned_res.get("is_aligned")
+            and names_res.get("is_aligned")
         )
 
         if is_fully_aligned:
@@ -809,6 +862,18 @@ def audit(
                 console.print(f"   - TODO.md status: {todo_res['status']}")
             if not pinned_res.get("is_aligned"):
                 console.print(f"   - Workflow Pinned SHAs status: {pinned_res['status']}")
+            if not names_res.get("is_aligned"):
+                console.print(f"   - Required check(s) no pull_request job declares: {names_res['missing']}")
+                console.print(
+                    f"     [dim]declared: {sorted(names_res['declared'])} — "
+                    "run 'repo-governance check-names' for detail[/dim]"
+                )
+
+        # Shape is advisory, so it is reported outside the drift block: a repo can be fully
+        # compliant and still carry a check name that will break the next time CI is touched.
+        if names_res.get("warnings"):
+            for name, warns in names_res["warnings"].items():
+                console.print(f"   [dim]· check name {name!r}: {'; '.join(warns)}[/dim]")
 
     console.print("\n" + "=" * 50)
     if drift_count == 0:
@@ -879,7 +944,23 @@ def enforce(
 
         repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
         prot_res = align_branch_protection(repo_name, allow_force_pushes=allow_force_push, dry_run=dry_run)
-        ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
+
+        # Refuse to push a required check no `pull_request` job declares — the one mutation here
+        # with no local undo, since recovery means editing the ruleset in the GitHub UI. Everything
+        # else on this row still runs. See docs/repo-governance.md.
+        names_res = inspect_check_names(target, repo_name)
+        if names_res["missing"]:
+            console.print(
+                f"[bold red]✗ {repo_name}: refusing to set required checks {names_res['missing']} — "
+                "no pull_request job declares them[/bold red]"
+            )
+            console.print(
+                f"   [dim]declared: {sorted(names_res['declared'])} — "
+                "run 'repo-governance check-names' and fix the map or the job name[/dim]"
+            )
+            ruleset_res = {"status": "blocked_stale_check_names"}
+        else:
+            ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
         npmrc_res = align_npmrc(target, dry_run=dry_run)
         agents_res = align_agents_md(target, dry_run=dry_run)
         gitignore_res = align_gitignore(target, dry_run=dry_run)
@@ -915,6 +996,95 @@ def enforce(
         console.print("[dim]Configure branch protection manually in Web UI (or upgrade to GitHub Pro/Team):[/dim]\n")
         for r_name, url in private_manual_links.items():
             console.print(f"  • [bold white]{r_name}[/bold white]: {url}")
+
+
+@app.command()
+def check_names(
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Check all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    strict: bool = typer.Option(
+        False, "--strict", help="Fail on badly-shaped names too, not just on names no job declares"
+    ),
+    lexicon: bool = typer.Option(False, "--lexicon", help="Print the preferred check-name lexicon and exit"),
+) -> None:
+    """Verifies required check names exist in the workflows, and warns on names that will drift.
+
+    Two findings. Drift — a required check that no `pull_request` job declares — always fails,
+    because enforcing it blocks every PR in that repo on a check which cannot report. Shape — a
+    name that breaks the lexicon — warns, and fails only under `--strict`, so aligned repos can be
+    held to the rule without the unaligned ones failing CI on day one.
+    """
+    if lexicon:
+        table = Table(title="Preferred check names (lowercase snake_case, max 2 words)")
+        table.add_column("Name", style="bold cyan")
+        table.add_column("Use for", style="white")
+        for name, meaning in PREFERRED_CHECK_NAMES.items():
+            table.add_row(name, meaning)
+        console.print(table)
+        return
+
+    console.print(Panel.fit("[bold cyan]Required Check Names: DRIFT & SHAPE[/bold cyan]", border_style="cyan"))
+    targets = resolve_target_directories(path, all)
+
+    drifted: list[str] = []
+    warned: list[str] = []
+
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            console.print(f"[yellow]? {target.name}: no GitHub remote, skipped[/yellow]")
+            continue
+
+        res = inspect_check_names(target, repo_name)
+
+        if res["status"] == "no_pr_workflows":
+            console.print(f"[dim]· {target.name} ({repo_name}): no pull_request workflows, skipped[/dim]")
+            continue
+
+        if res["missing"]:
+            drifted.append(repo_name)
+            console.print(f"[bold red]✗ {target.name} ({repo_name})[/bold red]")
+            if not res["registered"]:
+                console.print(
+                    "   [red]not in REPO_REQUIRED_CHECKS_MAP — the names below are an inherited "
+                    "default, not this repo's[/red]"
+                )
+            for name in res["missing"]:
+                console.print(f"   [red]required check {name!r} is declared by no pull_request job[/red]")
+            console.print(f"   [dim]declared: {sorted(res['declared'])}[/dim]")
+            console.print(f"   [dim]suggested map entry: {repo_name!r}: {sorted(res['declared'])}[/dim]")
+        elif res["warnings"]:
+            console.print(f"[bold yellow]⚠ {target.name} ({repo_name})[/bold yellow]")
+        else:
+            console.print(f"[bold green]✓ {target.name} ({repo_name}): {res['required']}[/bold green]")
+
+        for name, warns in res["warnings"].items():
+            warned.append(repo_name)
+            declared_at = res["declared"].get(name)
+            where = f" [{declared_at}]" if declared_at else ""
+            console.print(f"   [yellow]{name!r}{where}[/yellow]")
+            for warn in warns:
+                console.print(f"      [dim]- {warn}[/dim]")
+
+    console.print("\n" + "=" * 50)
+    if drifted:
+        console.print(f"[bold red]FAILED: {len(set(drifted))} repo(s) require a check no job declares.[/bold red]")
+        console.print("[dim]Rename the job and update REPO_REQUIRED_CHECKS_MAP in the same change.[/dim]")
+        sys.exit(1)
+    if warned and strict:
+        console.print(f"[bold red]FAILED (--strict): {len(set(warned))} repo(s) have badly-shaped names.[/bold red]")
+        console.print("[dim]See 'repo-governance check-names --lexicon' for the preferred names.[/dim]")
+        sys.exit(1)
+    if warned:
+        console.print(
+            f"[bold yellow]OK with warnings: {len(set(warned))} repo(s) have names that will drift.[/bold yellow]"
+        )
+        console.print("[dim]See 'repo-governance check-names --lexicon' for the preferred names.[/dim]")
+        sys.exit(0)
+    console.print("[bold green]SUCCESS: every required check is declared and well-named.[/bold green]")
+    sys.exit(0)
 
 
 @app.command()

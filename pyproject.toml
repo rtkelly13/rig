@@ -17,6 +17,7 @@ dependencies = [
     "rich>=14.2.0",
     "svgwrite>=1.4.3",
     "typer>=0.21.1",
+    "pyyaml>=6.0.2",
 ]
 
 [project.scripts]
@@ -55,6 +56,7 @@ markers = [
 [dependency-groups]
 dev = [
     "deepdiff>=8.6.1",
+    "types-pyyaml>=6.0.12",
     "pyright>=1.1.408",
     "ty>=0.0.24",
     "pytest>=9.0.2",

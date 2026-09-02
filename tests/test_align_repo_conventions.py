@@ -1,21 +1,31 @@
 import json
 import pathlib
 import subprocess
+import textwrap
 from unittest.mock import MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from shared_utilities.repo_governance.align_repo_conventions import (
+    REPO_REQUIRED_CHECKS_MAP,
     align_branch_protection,
     align_github_repo_settings,
     align_npmrc,
     app,
+    build_ruleset_payload,
     get_gh_repo_name,
     get_required_checks_for_repo,
     inspect_branch_protection,
+    inspect_check_names,
     inspect_npmrc,
     inspect_repo_exists,
     inspect_repo_settings,
+)
+from shared_utilities.repo_governance.check_names import (
+    discover_pr_check_names,
+    lint_check_name,
+    suggest_preferred_name,
 )
 
 runner = CliRunner()
@@ -524,3 +534,366 @@ def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
     assert res_after["is_aligned"] is True
     assert res_after["status"] == "PINNED"
     assert "11bd71901bbe5b1630ceea73d27597364c9af683" in wf_file.read_text(encoding="utf-8")
+
+
+# --- Required check names: shape, lexicon and drift ------------------------------------------
+
+
+class TestCheckNameShape:
+    """The lexicon rule: lowercase snake_case, at most two words, preferably a listed name."""
+
+    @pytest.mark.ci
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "ci",
+            "build",
+            "test",
+            "tests",
+            "lint",
+            "visual",
+            "pr_title",
+            "pr-checks",
+            "pr_checks",
+            "benchmark",
+            "deploy",
+            "action_shas",
+        ],
+    )
+    def test_lexicon_names_produce_no_warnings(self, name):
+        assert lint_check_name(name) == []
+
+    @pytest.mark.ci
+    def test_uppercase_is_flagged(self):
+        assert "not all lowercase" in lint_check_name("Build")
+
+    @pytest.mark.ci
+    @pytest.mark.parametrize("name", ["Lint & Typecheck", "PR checks", "unit-tests", "Lint (biome)"])
+    def test_non_snake_case_separators_are_flagged(self, name):
+        assert any("not snake_case" in w for w in lint_check_name(name))
+
+    @pytest.mark.ci
+    def test_more_than_two_words_is_flagged(self):
+        warnings = lint_check_name("build_and_test_all")
+        assert any("4 words, at most 2 allowed" in w for w in warnings)
+
+    @pytest.mark.ci
+    def test_two_words_is_allowed(self):
+        assert not any("words, at most" in w for w in lint_check_name("api_snapshot"))
+
+    @pytest.mark.ci
+    def test_the_name_that_actually_drifted_is_flagged(self):
+        """The regression this rule exists for — design-system's old required check."""
+        warnings = lint_check_name("Build, Typecheck, Unit Tests, Storybook & Visual Regression")
+        assert any("not all lowercase" in w for w in warnings)
+        assert any("7 words" in w for w in warnings)
+
+    @pytest.mark.ci
+    def test_off_lexicon_but_well_shaped_name_warns_without_shape_complaints(self):
+        warnings = lint_check_name("wibble")
+        assert warnings == ["not in the preferred lexicon (allowed, but prefer a listed name)"]
+
+    @pytest.mark.ci
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("Build", "build"),
+            ("Lint & Typecheck", "lint"),
+            ("Storybook & Visual Regression", "visual"),
+            ("Tests & Coverage", "coverage"),
+            ("PR Title", "pr_title"),
+        ],
+    )
+    def test_suggestions_point_at_the_lexicon(self, name, expected):
+        assert suggest_preferred_name(name) == expected
+
+    @pytest.mark.ci
+    def test_no_suggestion_for_an_unrelated_name(self):
+        assert suggest_preferred_name("wibble") is None
+
+
+class TestDiscoverPrCheckNames:
+    """The check name GitHub reports is a job's `name:`, falling back to its job id."""
+
+    @staticmethod
+    def _write(tmp_path, filename, body):
+        workflows = tmp_path / ".github" / "workflows"
+        workflows.mkdir(parents=True, exist_ok=True)
+        (workflows / filename).write_text(textwrap.dedent(body))
+        return tmp_path
+
+    @pytest.mark.ci
+    def test_job_name_wins_and_job_id_is_the_fallback(self, tmp_path):
+        repo = self._write(
+            tmp_path,
+            "ci.yml",
+            """
+            name: CI
+            on:
+              pull_request:
+                branches: [main]
+            jobs:
+              verify:
+                name: ci
+                runs-on: ubuntu-latest
+              unnamed:
+                runs-on: ubuntu-latest
+            """,
+        )
+        found = discover_pr_check_names(repo)
+        assert set(found) == {"ci", "unnamed"}
+        assert found["ci"] == "ci.yml :: verify"
+
+    @pytest.mark.ci
+    def test_on_is_read_despite_yaml_parsing_it_as_the_boolean_true(self, tmp_path):
+        """`on:` is a YAML 1.1 boolean, so safe_load keys it as True, not "on"."""
+        repo = self._write(
+            tmp_path,
+            "ci.yml",
+            """
+            on: [pull_request]
+            jobs:
+              verify:
+                name: ci
+            """,
+        )
+        assert "ci" in discover_pr_check_names(repo)
+
+    @pytest.mark.ci
+    def test_workflows_without_a_pull_request_trigger_are_ignored(self, tmp_path):
+        """A job that never runs on a PR can never satisfy a required check on one."""
+        repo = self._write(
+            tmp_path,
+            "publish.yml",
+            """
+            on:
+              push:
+                branches: [main]
+            jobs:
+              publish:
+                name: publish
+            """,
+        )
+        assert discover_pr_check_names(repo) == {}
+
+    @pytest.mark.ci
+    def test_unparseable_workflow_is_skipped_rather_than_raising(self, tmp_path):
+        repo = self._write(tmp_path, "broken.yml", "this: [is: not: valid: yaml")
+        self._write(
+            repo,
+            "ci.yml",
+            """
+            on: [pull_request]
+            jobs:
+              verify:
+                name: ci
+            """,
+        )
+        assert set(discover_pr_check_names(repo)) == {"ci"}
+
+    @pytest.mark.ci
+    def test_repo_without_a_workflows_directory_is_empty(self, tmp_path):
+        assert discover_pr_check_names(tmp_path) == {}
+
+
+class TestInspectCheckNames:
+    """The drift half: a required check no PR job declares blocks every PR in that repo."""
+
+    @staticmethod
+    def _repo(tmp_path, *job_names):
+        workflows = tmp_path / ".github" / "workflows"
+        workflows.mkdir(parents=True, exist_ok=True)
+        jobs = "".join(f"  job{i}:\n    name: {name}\n" for i, name in enumerate(job_names))
+        (workflows / "ci.yml").write_text(f"on: [pull_request]\njobs:\n{jobs}")
+        return tmp_path
+
+    @pytest.mark.ci
+    def test_declared_and_well_named_is_aligned(self, tmp_path):
+        repo = self._repo(tmp_path, "ci")
+        with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False):
+            res = inspect_check_names(repo, "o/r")
+        assert res["is_aligned"] is True
+        assert res["status"] == "aligned"
+        assert res["missing"] == []
+        assert res["warnings"] == {}
+
+    @pytest.mark.ci
+    def test_a_required_check_no_job_declares_is_drift(self, tmp_path):
+        """The exact design-system failure: the job was renamed, the map was not."""
+        repo = self._repo(tmp_path, "Build, Typecheck, Unit Tests, Storybook & Visual Regression")
+        with patch.dict(
+            REPO_REQUIRED_CHECKS_MAP,
+            {"o/r": ["Build, Typecheck, Storybook & Visual Regression"]},
+            clear=False,
+        ):
+            res = inspect_check_names(repo, "o/r")
+        assert res["is_aligned"] is False
+        assert res["status"] == "drift"
+        assert res["missing"] == ["Build, Typecheck, Storybook & Visual Regression"]
+
+    @pytest.mark.ci
+    def test_a_badly_shaped_name_warns_but_stays_aligned(self, tmp_path):
+        """Shape is advisory — most of these repos predate the rule."""
+        repo = self._repo(tmp_path, "Lint & Typecheck")
+        with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["Lint & Typecheck"]}, clear=False):
+            res = inspect_check_names(repo, "o/r")
+        assert res["is_aligned"] is True
+        assert res["status"] == "warn"
+        assert "Lint & Typecheck" in res["warnings"]
+
+    @pytest.mark.ci
+    def test_no_pr_workflows_is_not_called_drift(self, tmp_path):
+        with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False):
+            res = inspect_check_names(tmp_path, "o/r")
+        assert res["status"] == "no_pr_workflows"
+        assert res["is_aligned"] is True
+
+    @pytest.mark.ci
+    def test_an_unregistered_repo_is_reported_as_inheriting_the_fallback(self, tmp_path):
+        """How Resultful and Parquet.TypeProvider went unnoticed: they matched no key at all."""
+        repo = self._repo(tmp_path, "build", "pr-title")
+        res = inspect_check_names(repo, "owner/never-registered")
+        assert res["registered"] is False
+        assert res["is_aligned"] is False
+        assert res["missing"] == ["Lint & Typecheck", "Tests & Coverage"]
+
+
+class TestRequiredChecksMapMatchesReality:
+    """The map is a claim about what the workflows declare; these guard the claim's shape."""
+
+    @pytest.mark.ci
+    def test_design_system_requires_the_durable_aggregate_name(self):
+        assert REPO_REQUIRED_CHECKS_MAP["rtkelly13/design-system"] in (
+            ["ci"],
+            ["Build, Typecheck, Unit Tests, Storybook & Visual Regression"],
+        )
+
+    @pytest.mark.ci
+    def test_every_key_is_owner_slash_repo(self):
+        """`Resultfinder/Resultful` was a real key for a real repo under the wrong owner."""
+        for key in REPO_REQUIRED_CHECKS_MAP:
+            assert key.count("/") == 1, key
+            owner, name = key.split("/")
+            assert owner and name, key
+
+    @pytest.mark.ci
+    def test_no_repo_requires_the_same_check_twice(self):
+        for key, checks in REPO_REQUIRED_CHECKS_MAP.items():
+            assert len(checks) == len(set(checks)), key
+
+    @pytest.mark.ci
+    def test_no_repo_requires_an_empty_list_of_checks(self):
+        """A ruleset with no required checks is a ruleset that gates nothing."""
+        for key, checks in REPO_REQUIRED_CHECKS_MAP.items():
+            assert checks, key
+
+
+class TestEnforceRefusesStaleCheckNames:
+    """`enforce` is the only path that writes a required check name into a live ruleset."""
+
+    @pytest.mark.ci
+    def test_ruleset_is_not_written_when_a_required_check_is_undeclared(self, tmp_path):
+        workflows = tmp_path / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: [pull_request]\njobs:\n  verify:\n    name: something_else\n")
+
+        with (
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+                return_value=[tmp_path],
+            ),
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+                return_value={"exists": True, "repo_name": "o/r"},
+            ),
+            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset") as mock_ruleset,
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_npmrc"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_agents_md"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_gitignore"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_todo_md"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_git_hooks"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_pinned_shas"),
+        ):
+            result = CliRunner().invoke(app, ["enforce"])
+
+        mock_ruleset.assert_not_called()
+        assert "refusing to set required checks" in result.output
+
+    @pytest.mark.ci
+    def test_ruleset_is_written_when_the_required_check_is_declared(self, tmp_path):
+        workflows = tmp_path / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: [pull_request]\njobs:\n  verify:\n    name: ci\n")
+
+        with (
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+                return_value=[tmp_path],
+            ),
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+                return_value={"exists": True, "repo_name": "o/r"},
+            ),
+            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False),
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset",
+                return_value={"status": "created"},
+            ) as mock_ruleset,
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_npmrc"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_agents_md"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_gitignore"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_todo_md"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_git_hooks"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_pinned_shas"),
+        ):
+            CliRunner().invoke(app, ["enforce"])
+
+        mock_ruleset.assert_called_once()
+
+
+class TestRulesetPayloadDeclaresEveryPullRequestParameter:
+    """GitHub defaults any omitted rule parameter, so an undeclared one is reset on every enforce."""
+
+    @staticmethod
+    def _pr_params(repo_name="rtkelly13/design-system"):
+        payload = build_ruleset_payload(repo_name)
+        rule = next(r for r in payload["rules"] if r["type"] == "pull_request")
+        return rule["parameters"]
+
+    @pytest.mark.ci
+    def test_extra_approval_for_unattributed_changes_is_declared_false(self):
+        """Left undeclared, this made design-system#69 unmergeable by anyone with all checks green.
+
+        `Co-Authored-By` names a non-GitHub address, so the commit reads as having an unattributed
+        co-author and demands an extra approving review that no one can supply — the review count
+        is 0, the author cannot self-approve, and there are no bypass actors.
+        """
+        params = self._pr_params()
+        assert "require_extra_approval_for_unattributed_changes" in params
+        assert params["require_extra_approval_for_unattributed_changes"] is False
+
+    @pytest.mark.ci
+    def test_no_pull_request_parameter_is_left_to_a_github_default(self):
+        """A guard against re-introducing the same class of bug with a different parameter."""
+        expected = {
+            "required_approving_review_count",
+            "dismiss_stale_reviews_on_push",
+            "require_code_owner_review",
+            "require_last_push_approval",
+            "required_review_thread_resolution",
+            "require_extra_approval_for_unattributed_changes",
+        }
+        assert set(self._pr_params()) == expected
+
+    @pytest.mark.ci
+    def test_required_checks_in_the_payload_come_from_the_map(self):
+        payload = build_ruleset_payload("rtkelly13/design-system")
+        rule = next(r for r in payload["rules"] if r["type"] == "required_status_checks")
+        assert rule["parameters"]["required_status_checks"] == [
+            {"context": c} for c in REPO_REQUIRED_CHECKS_MAP["rtkelly13/design-system"]
+        ]
