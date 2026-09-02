@@ -180,13 +180,13 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
 # this map first brings the repo down until the workflows catch up.
 REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly13/shared-utilities": ["Lint & Typecheck", "Tests & Coverage"],
-    "rtkelly13/design-system": ["Build, Typecheck, Storybook & Visual Regression"],
+    "rtkelly13/design-system": ["Build, Typecheck, Unit Tests, Storybook & Visual Regression"],
     "rtkelly13/blog": ["Build", "Type check (tsc)", "Unit tests + coverage", "Lint (biome)"],
     "rtkelly13/ynab-budget-companion": ["Build Frontend & Verify Backend"],
     "rtkelly13/the-vault-system": ["Lint & Typecheck", "Tests & Coverage"],
     "rtkelly13/mermaid-toolkit": ["PR checks"],
     "rtkelly13/blobflags": ["build"],
-    "Resultfinder/Resultful": ["build"],
+    "Resultful/Resultful": ["build"],
     "rtkelly13/ProceduralGeneration3DMazes": ["test"],
     # Standardised: this repo's workflows really do declare jobs named `build` and `pr-title`.
     "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],
