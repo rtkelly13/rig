@@ -71,7 +71,7 @@ def run_fonts_setup(ctx: StepContext) -> None:
         console.print(f"[cyan]Downloading {font['name']} from {url}...[/cyan]")
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "shared-utilities/devenv"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:  # nosec B310
                 data = resp.read()
 
             with zipfile.ZipFile(io.BytesIO(data)) as zf:

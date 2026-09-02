@@ -25,6 +25,24 @@ settings**. Declaring `buildCommand` / `outputDirectory` / `framework` here as w
 would leave two sources of truth with a silent winner, so this stack deliberately
 declares none of them. Repos own how they build; this owns where they live.
 
+## Deploy Quota Governance (`ignoreCommand`)
+
+On Vercel Hobby accounts, there is a hard limit of **100 deployments per 24 hours**.
+Repositories with high commit frequency or multi-project setups (like main site + Storybook)
+can easily exhaust this quota if every push triggers preview builds.
+
+To govern preview builds:
+1. **Repo-level (Preferred)**: Add `ignoreCommand` to the repo's `vercel.json`:
+   ```json
+   {
+     "ignoreCommand": "bash -c 'if [[ \"$VERCEL_GIT_COMMIT_REF\" == \"main\" || \"$VERCEL_GIT_COMMIT_REF\" =~ ^slot/[0-9]+$ || \"$VERCEL_GIT_COMMIT_MESSAGE\" =~ \\[(deploy|preview)\\] ]]; then exit 1; else exit 0; fi'"
+   }
+   ```
+   - **Exit code `1`** (or non-zero) proceeds with the build (`main`, `slot/*`, or `[deploy]`/`[preview]` tag in commit message).
+   - **Exit code `0`** skips the build (feature branches, docs PRs, drafts).
+2. **Project-level (IaC)**: For managed projects, `ignoreCommand` can also be declared in `SiteSpec` in `sites.ts`.
+
+
 ## `manage` vs `adopt`
 
 Every site declares one:
@@ -89,8 +107,10 @@ The env values in the registry today are public URLs.
 
 | Site | Domains |
 | --- | --- |
-| `design-system-storybook` | `design-system.ryankelly.dev`, `preview.design-system.ryankelly.dev` (branch: `preview`) |
-| `blog-storybook` | none — served on its generated `*.vercel.app` URL, composed into the design system |
+| `blog` | `ryankelly.dev`, `blog.ryankelly.dev`, `p1.blog.ryankelly.dev`..`p3.blog.ryankelly.dev` (branches: `slot/1`..`slot/3`) |
+| `blog-storybook` | `blog-storybook.ryankelly.dev`, `p1.blog-storybook.ryankelly.dev`..`p3.blog-storybook.ryankelly.dev` (branches: `slot/1`..`slot/3`) |
+| `design-system-storybook` | `design-system.ryankelly.dev`, `p1.design-system.ryankelly.dev`..`p3.design-system.ryankelly.dev` (branches: `slot/1`..`slot/3`) |
+| `maze` | `maze.ryankelly.dev`, `p1.maze.ryankelly.dev`..`p3.maze.ryankelly.dev` |
 
 ### Before the first `pulumi up`
 

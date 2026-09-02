@@ -66,6 +66,13 @@ export interface SiteSpec {
    */
   rootDirectory?: string;
 
+  /**
+   * Command to determine whether to skip a build (Ignored Build Step).
+   * Exit code 1 proceeds with the build; exit code 0 skips/cancels it.
+   * Can also be declared inside each repo's `vercel.json` (recommended).
+   */
+  ignoreCommand?: string;
+
   nodeVersion?: string;
   domains: DomainSpec[];
   environmentVariables?: EnvVarSpec[];
@@ -101,34 +108,31 @@ export const SITES: SiteSpec[] = [
       // Production. The deploy script targets it with `--prod`, deliberately
       // stated rather than inferred from the ref.
       { domain: 'maze.ryankelly.dev' },
-      // Declared without `gitBranch`, matching what is live. The bisect flow
-      // re-points this with `vercel alias set` (deploy-vercel.ps1, ALIAS_PREVIEW),
-      // which retargets the deployment behind the domain — it does not change
-      // the project-domain attachment this resource owns, so Pulumi and the
-      // workflow are not fighting over the same field.
-      { domain: 'preview-maze.ryankelly.dev' },
+      // Preview slots p1-p3 (aliased on slot/1..3 workflow dispatch or push)
+      { domain: 'p1.maze.ryankelly.dev' },
+      { domain: 'p2.maze.ryankelly.dev' },
+      { domain: 'p3.maze.ryankelly.dev' },
     ],
-    note: 'Godot WebGL maze build. Deployed by workflow dispatch, not by git.',
+    note: 'Godot WebGL maze build. Deployed by workflow dispatch and slot pushes.',
   },
   {
     key: 'blog',
-    projectName: 'my-blog-0j5s',
+    projectName: 'blog',
     ownership: 'adopt',
     // Informational only — `adopt` looks the project up by name and never
-    // reconciles these. Recorded because the Vercel project name is generated
-    // and says nothing about what it serves.
+    // reconciles these.
     repo: 'rtkelly13/blog',
     productionBranch: 'main',
     domains: [
       { domain: 'ryankelly.dev' },
+      { domain: 'blog.ryankelly.dev' },
       { domain: 'www.ryankelly.dev', redirect: 'ryankelly.dev', redirectStatusCode: 308 },
-      // Preview slots. Each follows one long-lived branch; the schema-migration
-      // train rotates work through slot/1..3.
-      { domain: 'p1.ryankelly.dev', gitBranch: 'slot/1' },
-      { domain: 'p2.ryankelly.dev', gitBranch: 'slot/2' },
-      { domain: 'p3.ryankelly.dev', gitBranch: 'slot/3' },
+      // Scoped preview slots. The schema-migration train rotates work through slot/1..3.
+      { domain: 'p1.blog.ryankelly.dev', gitBranch: 'slot/1' },
+      { domain: 'p2.blog.ryankelly.dev', gitBranch: 'slot/2' },
+      { domain: 'p3.blog.ryankelly.dev', gitBranch: 'slot/3' },
     ],
-    note: 'The blog at ryankelly.dev, plus the p1-p3 preview slots.',
+    note: 'The blog at ryankelly.dev and blog.ryankelly.dev, plus p1-p3.blog preview slots.',
   },
   {
     key: 'blog-storybook',
@@ -154,8 +158,14 @@ export const SITES: SiteSpec[] = [
     //
     // ryankelly.dev is on Vercel's nameservers, so declaring the domain here is
     // all that is needed — Vercel creates the DNS record itself.
-    domains: [{ domain: 'blog-storybook.ryankelly.dev' }],
-    note: 'Blog Storybook at blog-storybook.ryankelly.dev; composed into the design system.',
+    domains: [
+      { domain: 'blog-storybook.ryankelly.dev' },
+      // Scoped Storybook preview slots matching blog preview slots
+      { domain: 'p1.blog-storybook.ryankelly.dev', gitBranch: 'slot/1' },
+      { domain: 'p2.blog-storybook.ryankelly.dev', gitBranch: 'slot/2' },
+      { domain: 'p3.blog-storybook.ryankelly.dev', gitBranch: 'slot/3' },
+    ],
+    note: 'Blog Storybook at blog-storybook.ryankelly.dev, plus p1-p3.blog-storybook preview slots.',
   },
   {
     key: 'design-system-storybook',
@@ -166,15 +176,10 @@ export const SITES: SiteSpec[] = [
     nodeVersion: '22.x',
     domains: [
       { domain: 'design-system.ryankelly.dev' },
-      // Long-lived staging branch, not a per-PR URL — a Vercel branch domain
-      // maps to exactly one branch. Promote work by merging it into `preview`.
-      //
-      // The branch has to EXIST before this resource can be created, not merely
-      // before the domain resolves: Vercel rejects the create outright with
-      // `git_branch_not_found`. So a new branch domain means pushing the branch
-      // first, otherwise the apply half-completes — the project and the other
-      // domains land and this one errors.
-      { domain: 'preview.design-system.ryankelly.dev', gitBranch: 'preview' },
+      // Scoped Design System preview slots
+      { domain: 'p1.design-system.ryankelly.dev', gitBranch: 'slot/1' },
+      { domain: 'p2.design-system.ryankelly.dev', gitBranch: 'slot/2' },
+      { domain: 'p3.design-system.ryankelly.dev', gitBranch: 'slot/3' },
     ],
     environmentVariables: [
       {

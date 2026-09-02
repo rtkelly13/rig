@@ -56,6 +56,7 @@ function projectIdFor(site: SiteSpec): pulumi.Input<string> {
     framework: undefined,
     nodeVersion: site.nodeVersion,
     rootDirectory: site.rootDirectory,
+    ignoreCommand: site.ignoreCommand,
     gitRepository: {
       type: 'github',
       repo: site.repo,
