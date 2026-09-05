@@ -16,6 +16,11 @@ from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
+from shared_utilities.repo_governance.license_manager import (
+    align_license,
+    audit_spdx_headers,
+    inspect_license,
+)
 from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
 
 console = Console()
@@ -1241,6 +1246,62 @@ def check_names(
         sys.exit(0)
     console.print("[bold green]SUCCESS: every required check is declared and well-named.[/bold green]")
     sys.exit(0)
+
+
+@app.command(name="license")
+def license_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    audit: bool = typer.Option(False, "--audit", help="Audit license without mutating"),
+    enforce: bool = typer.Option(False, "--enforce", help="Write/update canonical LICENSE file"),
+    spdx: bool = typer.Option(False, "--spdx", help="Scan source files for SPDX headers"),
+    license_type: str = typer.Option(
+        "MIT", "--type", "-t", help="Expected license type (MIT, Apache-2.0, BSD-3-Clause, Unlicense)"
+    ),
+    holder: str = typer.Option("Ryan Kelly", "--holder", help="Expected copyright holder"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+) -> None:
+    """Audits and enforces canonical open source licenses and SPDX headers."""
+    if not enforce:
+        audit = True
+
+    targets = resolve_target_directories(path, all)
+    console.print(Panel.fit(f"[bold cyan]License Governance ({license_type})[/bold cyan]", border_style="cyan"))
+
+    failures = 0
+    for target in targets:
+        repo_name = get_gh_repo_name(target) or target.name
+        if enforce:
+            changed, msg = align_license(target, license_type=license_type, copyright_holder=holder)
+            if changed:
+                console.print(f"[green]✓ {target.name} ({repo_name}): {msg}[/green]")
+            else:
+                console.print(f"[dim]· {target.name} ({repo_name}): {msg}[/dim]")
+        else:
+            res = inspect_license(target, expected_type=license_type, copyright_holder=holder)
+            if res.is_aligned:
+                console.print(f"[green]✓ {target.name} ({repo_name}): {res.detected_type} (valid)[/green]")
+            else:
+                failures += 1
+                console.print(f"[red]✗ {target.name} ({repo_name}): not aligned[/red]")
+                for d in res.details:
+                    console.print(f"   [dim]- {d}[/dim]")
+
+        if spdx:
+            spdx_res = audit_spdx_headers(target, expected_spdx_id=license_type)
+            if spdx_res.missing_spdx:
+                count = len(spdx_res.missing_spdx)
+                total = spdx_res.total_files
+                console.print(f"   [yellow]SPDX: {count}/{total} source files missing headers[/yellow]")
+            else:
+                console.print(f"   [green]SPDX: all {spdx_res.total_files} files compliant[/green]")
+
+    if audit and failures > 0:
+        console.print(f"\n[bold red]FAILED: {failures} repo(s) failed license compliance.[/bold red]")
+        sys.exit(1)
+    elif audit:
+        console.print("\n[bold green]SUCCESS: all inspected repos have valid licenses.[/bold green]")
 
 
 @app.command()
