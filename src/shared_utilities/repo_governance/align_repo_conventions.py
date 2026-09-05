@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -15,6 +16,7 @@ from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
+from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
 
 console = Console()
 app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
@@ -185,12 +187,12 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
 # `build` / `pr-title` means renaming its jobs and updating its entry *in the same change* — flipping
 # this map first brings the repo down until the workflows catch up.
 REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
-    "rtkelly13/shared-utilities": ["Lint & Typecheck", "Tests & Coverage"],
+    "rtkelly13/shared-utilities": ["ci"],
     "rtkelly13/design-system": ["ci"],
-    "rtkelly13/blog": ["Build", "Type check (tsc)", "Unit tests + coverage", "Lint (biome)"],
-    "rtkelly13/ynab-budget-companion": ["Build Frontend & Verify Backend"],
-    "rtkelly13/the-vault-system": ["Lint & Typecheck", "Tests & Coverage"],
-    "rtkelly13/mermaid-toolkit": ["PR checks"],
+    "rtkelly13/blog": ["pr-checks"],
+    "rtkelly13/ynab-budget-companion": ["ci"],
+    "rtkelly13/the-vault-system": ["ci"],
+    "rtkelly13/mermaid-toolkit": ["pr-checks"],
     "rtkelly13/blobflags": ["build"],
     "Resultful/Resultful": ["build"],
     "rtkelly13/ProceduralGeneration3DMazes": ["test"],
@@ -460,50 +462,64 @@ def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[st
 
 
 def inspect_gitignore(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if root .gitignore includes /temp/ directory and TODO.md."""
+    """Inspects whether the root .gitignore holds every configured entry.
+
+    The required entries come from `config/repo_policies.json`, resolved for
+    this repo's profile — see :mod:`.policy_config`.
+    """
+    entries = load_policy_config().gitignore_entries(repo_path.name)
+    if not entries:
+        return {"status": "NO POLICY", "is_aligned": True, "missing": []}
+
     gitignore_file = repo_path / ".gitignore"
     if not gitignore_file.exists():
-        return {"status": "MISSING", "is_aligned": False}
+        return {
+            "status": "MISSING",
+            "is_aligned": False,
+            "missing": [e.name for e in entries],
+        }
 
     content = gitignore_file.read_text(encoding="utf-8")
-    temp_ok = "/temp" in content or "temp/" in content
-    todo_ok = "TODO.md" in content
+    missing = [e for e in entries if not e.is_present(content)]
+    if not missing:
+        return {"status": "CONFIGURED", "is_aligned": True, "missing": []}
 
-    if temp_ok and todo_ok:
-        return {"status": "CONFIGURED", "is_aligned": True}
-
-    return {"status": "MISSING /temp/ OR TODO.md", "is_aligned": False}
+    listed = ", ".join(sorted(t for e in missing for t in e.write))
+    return {
+        "status": f"MISSING {listed}",
+        "is_aligned": False,
+        "missing": [e.name for e in missing],
+    }
 
 
 def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Ensures root .gitignore includes /temp/ and TODO.md."""
+    """Appends any configured .gitignore entries the file is missing.
+
+    Only missing entries are appended, so re-running is a no-op rather than a
+    source of duplicate lines.
+    """
+    entries = load_policy_config().gitignore_entries(repo_path.name)
+    if not entries:
+        return {"status": "no_policy"}
+
     gitignore_file = repo_path / ".gitignore"
-    expected_entry = (
-        "\n# Temporary files, databases, scratch files, and worktrees\n/temp/\ntemp/\n\n# Local TODO file\nTODO.md\n"
-    )
+    content = gitignore_file.read_text(encoding="utf-8") if gitignore_file.exists() else ""
 
-    if gitignore_file.exists():
-        content = gitignore_file.read_text(encoding="utf-8")
-        has_temp = "/temp" in content or "temp/" in content
-        has_todo = "TODO.md" in content
+    missing = [e for e in entries if not e.is_present(content)]
+    if not missing:
+        return {"status": "already_configured"}
 
-        if has_temp and has_todo:
-            return {"status": "already_configured"}
-
-        append_str = ""
-        if not has_temp:
-            append_str += "\n# Temporary files and git worktrees\n/temp/\ntemp/\n"
-        if not has_todo:
-            append_str += "\n# Local TODO file\nTODO.md\n"
-
-        new_content = content + append_str
-    else:
-        new_content = expected_entry.lstrip()
+    appended = "".join(e.render() for e in missing)
+    new_content = (content + appended) if content else appended.lstrip("\n")
 
     if not dry_run:
         gitignore_file.write_text(new_content, encoding="utf-8")
 
-    return {"status": "aligned", "file": str(gitignore_file)}
+    return {
+        "status": "aligned",
+        "file": str(gitignore_file),
+        "added": [e.name for e in missing],
+    }
 
 
 PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
@@ -690,15 +706,71 @@ def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str,
     return {"status": "aligned", "file": str(agents_file)}
 
 
-def resolve_target_directories(path: str | None, all_repos: bool) -> list[pathlib.Path]:
-    """Resolves local repository target paths."""
+#: Where sibling personal repos live. Derived from this checkout rather than
+#: hardcoded: this repo is cloned at ``<code root>/personal/shared-utilities``,
+#: so its grandparent is the folder holding the rest. ``PERSONAL_REPOS_DIR``
+#: overrides for unusual layouts.
+_PERSONAL_DIR_ENV = "PERSONAL_REPOS_DIR"
+
+
+def personal_repos_dir() -> pathlib.Path:
+    """Return the directory holding the personal repos."""
+    override = os.environ.get(_PERSONAL_DIR_ENV)
+    if override:
+        return pathlib.Path(override).expanduser()
+    return pathlib.Path(__file__).resolve().parents[3].parent
+
+
+def is_managed_repo(repo_path: pathlib.Path) -> tuple[bool, str]:
+    """Return ``(managed, reason)`` for *repo_path*.
+
+    Governance should not touch code you merely cloned. A checkout of someone
+    else's repo is indistinguishable from your own on disk, so the decision
+    comes from GitHub: forks and repos you cannot push to are out of scope
+    unless a profile names them explicitly.
+    """
+    from shared_utilities.repo_governance.branch_cleanup import repo_identity
+
+    identity = repo_identity(repo_path)
+    if not identity.resolved:
+        return False, "could not resolve origin"
+
+    cfg = load_policy_config()
+    decision = should_manage_repo(
+        rules=cfg.repo_selection(repo_path.name),
+        registered=cfg.is_registered(repo_path.name),
+        is_fork=identity.is_fork,
+        permission=identity.permission,
+    )
+    return decision.managed, decision.reason
+
+
+def resolve_target_directories(
+    path: str | None,
+    all_repos: bool,
+    *,
+    filter_unmanaged: bool = True,
+) -> list[pathlib.Path]:
+    """Resolves local repository target paths.
+
+    An ``--all`` sweep is filtered to managed repos (see :func:`is_managed_repo`)
+    and reports what it skipped. An explicit single path is *not* filtered —
+    naming a repo on the command line is itself an explicit act, and commands
+    that mutate carry their own guards.
+    """
     targets: list[pathlib.Path] = []
     if all_repos:
-        base_dir = pathlib.Path("/Users/ryankelly/code/personal")
+        base_dir = personal_repos_dir()
         if base_dir.exists() and base_dir.is_dir():
-            for child in base_dir.iterdir():
-                if child.is_dir() and (child / ".git").exists():
-                    targets.append(child)
+            for child in sorted(base_dir.iterdir()):
+                if not (child.is_dir() and (child / ".git").exists()):
+                    continue
+                if filter_unmanaged:
+                    managed, reason = is_managed_repo(child)
+                    if not managed:
+                        console.print(f"[dim]- {child.name}: not managed ({reason})[/dim]")
+                        continue
+                targets.append(child)
     else:
         target_path = (pathlib.Path(path) if path else pathlib.Path.cwd()).resolve()
         if target_path.exists() and target_path.is_dir():
@@ -997,6 +1069,89 @@ def enforce(
         console.print("[dim]Configure branch protection manually in Web UI (or upgrade to GitHub Pro/Team):[/dim]\n")
         for r_name, url in private_manual_links.items():
             console.print(f"  • [bold white]{r_name}[/bold white]: {url}")
+
+
+@app.command()
+def prune_branches(
+    path: str = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all_repos: bool = typer.Option(False, "--all", "-a", help="Prune across all personal repositories"),
+    apply: bool = typer.Option(False, "--apply", help="Actually delete. Without this, reports only."),
+    show_no_pr: bool = typer.Option(True, "--show-no-pr/--hide-no-pr", help="List branches that never had a PR"),
+) -> None:
+    """Deletes remote branches whose PR was merged. Dry run unless --apply.
+
+    `delete_branch_on_merge` only covers branches merged while it is switched
+    on; this clears the tail left behind. Branches with no PR at all are
+    reported but never deleted — that is where unmerged work lives.
+    """
+    from shared_utilities.repo_governance.branch_cleanup import delete_remote_branch, plan_cleanup
+
+    targets = resolve_target_directories(path, all_repos)
+    if not targets:
+        console.print("[yellow]No target repositories found.[/yellow]")
+        raise typer.Exit(code=0)
+
+    console.print(
+        Panel(
+            f"Branch Cleanup: {'APPLY' if apply else 'DRY RUN'}",
+            style="red" if apply else "cyan",
+        )
+    )
+
+    total_deletable = 0
+    total_deleted = 0
+    seen_slugs: dict[str, str] = {}
+
+    for repo_path in targets:
+        if not (repo_path / ".git").exists():
+            continue
+        plan = plan_cleanup(repo_path)
+
+        if plan.skipped:
+            console.print(f"[dim]- {plan.repo}: skipped ({plan.skipped})[/dim]")
+            continue
+
+        # Two checkouts of one remote produce identical plans; acting on both
+        # double-counts and makes the second pass operate on stale refs.
+        if plan.slug and plan.slug in seen_slugs:
+            console.print(f"[dim]- {plan.repo}: same remote as {seen_slugs[plan.slug]} ({plan.slug})[/dim]")
+            continue
+        if plan.slug:
+            seen_slugs[plan.slug] = plan.repo
+
+        deletable = plan.deletable
+        no_pr = plan.of("no-pr")
+        total_deletable += len(deletable)
+
+        if not deletable and not (show_no_pr and no_pr):
+            console.print(f"[green]✓[/green] {plan.repo}: nothing to prune")
+            continue
+
+        console.print(f"\n[bold white]{plan.repo}[/bold white]")
+
+        for verdict in deletable:
+            if apply:
+                result = delete_remote_branch(repo_path, verdict.branch)
+                if result["status"] == "deleted":
+                    total_deleted += 1
+                    console.print(f"  [red]✗ deleted[/red] {verdict.branch} [dim](PR #{verdict.pr})[/dim]")
+                else:
+                    console.print(f"  [yellow]! failed[/yellow] {verdict.branch}: {result.get('error', '')}")
+            else:
+                console.print(f"  [yellow]would delete[/yellow] {verdict.branch} [dim](PR #{verdict.pr} merged)[/dim]")
+
+        if show_no_pr and no_pr:
+            console.print(f"  [dim]{len(no_pr)} branch(es) with no PR — review manually, never auto-deleted:[/dim]")
+            for verdict in no_pr:
+                console.print(f"    [dim]· {verdict.branch}[/dim]")
+
+    console.print()
+    if apply:
+        console.print(f"[bold]Deleted {total_deleted}/{total_deletable} merged branch(es).[/bold]")
+    elif total_deletable:
+        console.print(f"[bold]{total_deletable} merged branch(es) would be deleted. Re-run with --apply.[/bold]")
+    else:
+        console.print("[bold green]No merged branches left behind.[/bold green]")
 
 
 @app.command()

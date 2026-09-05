@@ -8,7 +8,7 @@ on:
 
 jobs:
   lint:
-    name: Lint & Typecheck
+    name: lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +50,7 @@ jobs:
         run: pnpm --filter infra-vercel typecheck
 
   test:
-    name: Tests & Coverage
+    name: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -134,3 +134,17 @@ jobs:
           path: coverage.xml
           retention-days: 400
           overwrite: true
+
+  ci:
+    name: ci
+    if: always()
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all required jobs succeeded
+        run: |
+          if [ "${{ needs.lint.result }}" != "success" ] || [ "${{ needs.test.result }}" != "success" ]; then
+            echo "::error::One or more required jobs failed."
+            exit 1
+          fi
+          echo "All checks passed."

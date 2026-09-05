@@ -2,6 +2,58 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "personal-repo-policies",
   "version": "1.0.0",
+  "defaults": {
+    "description": "Applied to every repo unless a profile overrides the same key.",
+    "repo_selection": {
+      "description": "Which repos governance touches at all during an --all sweep. A repo named in any profile's `repos` list is always managed, whatever these say.",
+      "manage_forks": false,
+      "require_push_access": true
+    },
+    "gitignore_entries": [
+      {
+        "name": "temp",
+        "comment": "Temporary files, databases, scratch files, and worktrees",
+        "write": [
+          "/temp/",
+          "temp/"
+        ],
+        "satisfied_by": [
+          "/temp",
+          "temp/"
+        ]
+      },
+      {
+        "name": "todo",
+        "comment": "Local TODO file",
+        "write": [
+          "TODO.md"
+        ],
+        "satisfied_by": [
+          "TODO.md"
+        ]
+      }
+    ],
+    "repo_settings": {
+      "delete_branch_on_merge": true,
+      "allow_squash_merge": true,
+      "allow_merge_commit": false,
+      "allow_rebase_merge": false,
+      "allow_auto_merge": true
+    },
+    "branch_cleanup": {
+      "enabled": true,
+      "protected": [
+        "main",
+        "master",
+        "main-backup"
+      ],
+      "protect_open_pr_heads": true,
+      "protect_prefixes": [
+        "dependabot/",
+        "renovate/"
+      ]
+    }
+  },
   "profiles": {
     "public_open_source": {
       "description": "Standard policies for public, community-facing open source repositories.",
@@ -12,7 +64,10 @@
         "squash_merge_only",
         "pinned_action_shas"
       ],
-      "required_checks": ["build", "pr-title"],
+      "required_checks": [
+        "build",
+        "pr-title"
+      ],
       "repos": [
         "Parquet.TypeProvider",
         "Parquet.SourceGenerator",
@@ -27,7 +82,10 @@
         "gitignored_temp",
         "pinned_action_shas"
       ],
-      "required_checks": ["build", "pr-title"],
+      "required_checks": [
+        "build",
+        "pr-title"
+      ],
       "repos": [
         "the-vault-system",
         "the-vault-system-rewrite",

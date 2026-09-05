@@ -106,3 +106,96 @@ The live `design-system` ruleset is missing `required_linear_history` and `requi
 both of which `build_ruleset_payload` includes. So the live ruleset and the tool already disagree —
 the first `enforce` run against that repo will add both, which is why the required check name has to
 be correct *before* that happens.
+
+## Policy lives in config, not in Python
+
+`config/repo_policies.json` is the source of truth for what governance
+expects. It has two layers:
+
+- `defaults` — applies to every repo.
+- `profiles.<name>` — may override any `defaults` key, and lists the repos it
+  covers.
+
+Overrides **replace** rather than merge. A profile that declares
+`gitignore_entries` supplies the whole list. Deep merge reads as convenient
+until you need to *remove* an inherited entry and find you cannot.
+
+A repo in no profile still gets `defaults`, so governance applies to a new repo
+before anyone remembers to register it.
+
+Read it through `policy_config.load_policy_config()`; never re-parse the file.
+
+### `gitignore_entries`
+
+```json
+{
+  "name": "temp",
+  "comment": "Temporary files, databases, scratch files, and worktrees",
+  "write": ["/temp/", "temp/"],
+  "satisfied_by": ["/temp", "temp/"]
+}
+```
+
+`write` is appended when the entry is missing; `satisfied_by` is what counts as
+already present. They differ because one intent has several spellings — `/temp`
+and `temp/` both ignore the scratch directory, and appending a second spelling
+to a file that already has one is churn, not enforcement. Only missing entries
+are appended, so `enforce` is idempotent.
+
+## Which repos governance touches
+
+`defaults.repo_selection` decides whether a repo is in scope at all during an
+`--all` sweep:
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `manage_forks` | `false` | Forks are skipped. |
+| `require_push_access` | `true` | Repos you cannot push to are skipped. |
+
+**A repo named in any profile's `repos` list is always managed**, whatever
+those say. Listing a repo is a deliberate act; second-guessing it would make
+the config a suggestion.
+
+This exists because a clone of someone else's repo is indistinguishable from
+your own on disk. `personal/tailwind-nextjs-starter-blog` has `timlrx/...` as
+its origin, and before this filter a cleanup dry run happily proposed deleting
+30+ branches on that third party's repository.
+
+An explicit single path is **not** filtered — naming a repo on the command line
+is itself explicit. Mutating commands carry their own guards regardless.
+
+## Branch cleanup
+
+```bash
+repo-governance prune-branches                  # dry run, current repo
+repo-governance prune-branches --all            # dry run, every managed repo
+repo-governance prune-branches --apply          # actually delete
+```
+
+`delete_branch_on_merge` only covers branches merged while it is switched on.
+Branches merged before that, merged outside a PR, or left behind while the
+setting was off accumulate as dead refs it will never clear.
+
+**Merged-ness comes from GitHub, not git.** Under a squash-merge policy a
+branch's commits never become ancestors of `main`, so `git branch --merged`
+reports nothing — on a repo with 36 merged PRs it found zero. The PR that
+merged a branch is the only reliable record that it landed.
+
+Each branch gets one verdict:
+
+| Verdict | Meaning | Deleted? |
+| --- | --- | --- |
+| `merged` | A PR with this head ref was merged | Yes, with `--apply` |
+| `open-pr` | A PR with this head ref is still open | Never |
+| `no-pr` | No PR ever referenced it | **Never** — reported only |
+| `protected` | Named in `protected`, or under a `protect_prefixes` prefix | Never |
+
+`no-pr` is where genuinely unmerged work lives, so it is surfaced for review
+and never deleted. A branch with both a merged and an open PR has been reused;
+the open PR wins.
+
+`protect_prefixes` defaults to `dependabot/` and `renovate/` — bots create and
+retire their own branches, and deleting them just fights the bot.
+
+Two checkouts of one remote (a `-golden` copy, a `-rewrite` clone) produce
+identical plans, so the sweep dedupes by `owner/name` and reports the skip.

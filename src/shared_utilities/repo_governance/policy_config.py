@@ -1,0 +1,265 @@
+"""Load and resolve `config/repo_policies.json`.
+
+Governance rules live in that file, not in Python. A rule expressed as data can
+be read, diffed and changed without touching the enforcement code — and the
+same file already declares which repos belong to which profile, so keeping the
+rules beside it means one place to look.
+
+Resolution is two layers: `defaults` applies to every repo, and a profile may
+override any key wholesale. There is no deep merge — a profile that declares
+`gitignore_entries` replaces the default list rather than appending to it. Deep
+merge reads as convenient until you need to *remove* an inherited entry and
+find you cannot.
+
+A repo not listed in any profile still gets `defaults`. That is deliberate:
+governance should apply to a new repo before someone remembers to register it.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any, cast
+
+__all__ = [
+    "BranchCleanupRules",
+    "ManageDecision",
+    "RepoSelectionRules",
+    "should_manage_repo",
+    "GitignoreEntry",
+    "PolicyConfig",
+    "config_path",
+    "load_policy_config",
+]
+
+_CONFIG_RELATIVE = pathlib.Path("config") / "repo_policies.json"
+
+
+def config_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
+    """Return the policy config path.
+
+    Prefers *explicit*, then `config/repo_policies.json` relative to the
+    working directory, then the copy shipped in this repo — so the CLI works
+    from any directory without `--config`.
+    """
+    if explicit:
+        return pathlib.Path(explicit)
+    cwd_candidate = pathlib.Path.cwd() / _CONFIG_RELATIVE
+    if cwd_candidate.is_file():
+        return cwd_candidate
+    return pathlib.Path(__file__).parents[3] / _CONFIG_RELATIVE
+
+
+@dataclass(frozen=True)
+class GitignoreEntry:
+    """One required `.gitignore` rule.
+
+    ``write`` is what gets appended when the entry is missing; ``satisfied_by``
+    is what counts as already present. They differ because a single intent can
+    be spelled several ways — `/temp` and `temp/` both ignore the scratch
+    directory, and appending a second spelling to a file that already has one
+    is churn, not enforcement.
+    """
+
+    name: str
+    comment: str
+    write: tuple[str, ...]
+    satisfied_by: tuple[str, ...]
+
+    def is_present(self, gitignore_text: str) -> bool:
+        """Return True if any accepted spelling appears in *gitignore_text*."""
+        lines = {line.strip() for line in gitignore_text.splitlines()}
+        return any(token in lines or any(token in line for line in lines) for token in self.satisfied_by)
+
+    def render(self) -> str:
+        """Return the block to append when this entry is missing."""
+        body = "\n".join(self.write)
+        return f"\n# {self.comment}\n{body}\n"
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> GitignoreEntry:
+        write = tuple(str(x) for x in raw.get("write", []))
+        return cls(
+            name=str(raw.get("name") or (write[0] if write else "entry")),
+            comment=str(raw.get("comment") or ""),
+            write=write,
+            satisfied_by=tuple(str(x) for x in raw.get("satisfied_by", write)),
+        )
+
+
+@dataclass(frozen=True)
+class BranchCleanupRules:
+    """Which remote branches may be deleted once their work has landed."""
+
+    enabled: bool = True
+    #: Never deleted, whatever their merge state.
+    protected: tuple[str, ...] = ("main", "master")
+    #: Skip branches that still have an open PR.
+    protect_open_pr_heads: bool = True
+    #: Skip branches under these prefixes — bots recreate and manage their own.
+    protect_prefixes: tuple[str, ...] = ()
+
+    def is_protected(self, branch: str) -> bool:
+        """Return True if *branch* must never be deleted by cleanup."""
+        if branch in self.protected:
+            return True
+        return any(branch.startswith(prefix) for prefix in self.protect_prefixes)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> BranchCleanupRules:
+        return cls(
+            enabled=bool(raw.get("enabled", True)),
+            protected=tuple(str(x) for x in raw.get("protected", ("main", "master"))),
+            protect_open_pr_heads=bool(raw.get("protect_open_pr_heads", True)),
+            protect_prefixes=tuple(str(x) for x in raw.get("protect_prefixes", ())),
+        )
+
+
+@dataclass(frozen=True)
+class RepoSelectionRules:
+    """Whether governance should touch a repo at all.
+
+    A checkout of code you did not write is indistinguishable from your own on
+    disk, so an ``--all`` sweep will happily audit, and offer to mutate, a repo
+    you merely cloned. Selection is the gate that stops that: opt out of forks
+    and of anything you cannot push to, and require an explicit entry in a
+    profile to opt one back in.
+    """
+
+    manage_forks: bool = False
+    require_push_access: bool = True
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> RepoSelectionRules:
+        return cls(
+            manage_forks=bool(raw.get("manage_forks", False)),
+            require_push_access=bool(raw.get("require_push_access", True)),
+        )
+
+
+@dataclass(frozen=True)
+class ManageDecision:
+    """Whether a repo is in scope, and why not when it is not."""
+
+    managed: bool
+    reason: str = ""
+
+
+def should_manage_repo(
+    *,
+    rules: RepoSelectionRules,
+    registered: bool,
+    is_fork: bool,
+    permission: str,
+    push_permissions: frozenset[str] = frozenset({"ADMIN", "MAINTAIN", "WRITE"}),
+) -> ManageDecision:
+    """Decide whether governance applies. Pure — all facts are supplied.
+
+    An explicit profile entry wins over every other rule: listing a repo is a
+    deliberate act, and second-guessing it would make the config a suggestion.
+    """
+    if registered:
+        return ManageDecision(True)
+    if is_fork and not rules.manage_forks:
+        return ManageDecision(False, "fork (add it to a profile to manage it)")
+    if rules.require_push_access and permission.upper() not in push_permissions:
+        shown = permission or "unknown"
+        return ManageDecision(False, f"no push access ({shown.lower()})")
+    return ManageDecision(True)
+
+
+def _empty_raw() -> dict[str, Any]:
+    """Typed factory — bare ``dict`` resolves as ``dict[Unknown, Unknown]``."""
+    return {}
+
+
+@dataclass(frozen=True)
+class PolicyConfig:
+    """The parsed policy file, with per-repo resolution."""
+
+    raw: dict[str, Any] = field(default_factory=_empty_raw)
+
+    # -- profile lookup ---------------------------------------------------
+
+    def profile_for(self, repo: str) -> str | None:
+        """Return the profile name declaring *repo*, or None.
+
+        *repo* may be a bare name or an ``owner/name`` slug; only the last
+        segment is matched, since the config lists bare names.
+        """
+        bare = repo.rsplit("/", 1)[-1]
+        for name, profile in self._profiles().items():
+            if bare in (profile.get("repos") or []):
+                return str(name)
+        return None
+
+    def _profiles(self) -> dict[str, dict[str, Any]]:
+        """Return the profiles block, typed. The only place it is read raw."""
+        raw = self.raw.get("profiles")
+        return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
+
+    def _defaults(self) -> dict[str, Any]:
+        """Return the defaults block, typed."""
+        raw = self.raw.get("defaults")
+        return cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+
+    def _resolve(self, repo: str, key: str) -> Any:
+        """Return *key* for *repo*: profile value if present, else default."""
+        profile_name = self.profile_for(repo)
+        if profile_name:
+            profile = self._profiles().get(profile_name) or {}
+            if key in profile:
+                return profile[key]
+        return self._defaults().get(key)
+
+    # -- typed accessors --------------------------------------------------
+
+    def gitignore_entries(self, repo: str) -> tuple[GitignoreEntry, ...]:
+        """Return the `.gitignore` entries required of *repo*."""
+        raw = cast("list[dict[str, Any]]", self._resolve(repo, "gitignore_entries") or [])
+        return tuple(GitignoreEntry.from_dict(item) for item in raw)
+
+    def repo_settings(self, repo: str) -> dict[str, bool]:
+        """Return the expected GitHub repo settings for *repo*."""
+        raw = cast("dict[str, Any]", self._resolve(repo, "repo_settings") or {})
+        return {str(k): bool(v) for k, v in raw.items()}
+
+    def branch_cleanup(self, repo: str) -> BranchCleanupRules:
+        """Return the branch-cleanup rules for *repo*."""
+        raw = cast("dict[str, Any]", self._resolve(repo, "branch_cleanup") or {})
+        return BranchCleanupRules.from_dict(raw)
+
+    def repo_selection(self, repo: str) -> RepoSelectionRules:
+        """Return the selection rules for *repo*."""
+        raw = cast("dict[str, Any]", self._resolve(repo, "repo_selection") or {})
+        return RepoSelectionRules.from_dict(raw)
+
+    def is_registered(self, repo: str) -> bool:
+        """Return True if *repo* is named in a profile — an explicit opt-in."""
+        return self.profile_for(repo) is not None
+
+    def required_checks(self, repo: str) -> tuple[str, ...]:
+        """Return the profile's required check names for *repo*."""
+        raw = cast("list[Any]", self._resolve(repo, "required_checks") or [])
+        return tuple(str(x) for x in raw)
+
+
+@lru_cache(maxsize=8)
+def _load_cached(path_str: str) -> PolicyConfig:
+    path = pathlib.Path(path_str)
+    if not path.is_file():
+        return PolicyConfig(raw={})
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        return PolicyConfig(raw=cast("dict[str, Any]", parsed) if isinstance(parsed, dict) else {})
+    except (OSError, json.JSONDecodeError):
+        # A malformed policy file must not take the CLI down; callers fall back
+        # to built-in behaviour and the audit surfaces the drift.
+        return PolicyConfig(raw={})
+
+
+def load_policy_config(explicit: str | pathlib.Path | None = None) -> PolicyConfig:
+    """Load the policy config, cached per resolved path."""
+    return _load_cached(str(config_path(explicit).resolve()))
