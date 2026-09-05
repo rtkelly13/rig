@@ -21,6 +21,10 @@ from shared_utilities.repo_governance.license_manager import (
     audit_spdx_headers,
     inspect_license,
 )
+from shared_utilities.repo_governance.oss_templates import (
+    inspect_oss_templates,
+    sync_oss_templates,
+)
 from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
 
 console = Console()
@@ -1302,6 +1306,62 @@ def license_command(
         sys.exit(1)
     elif audit:
         console.print("\n[bold green]SUCCESS: all inspected repos have valid licenses.[/bold green]")
+
+
+@app.command(name="sync-templates")
+def sync_templates_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    audit: bool = typer.Option(False, "--audit", help="Audit templates without mutating"),
+    apply: bool = typer.Option(False, "--apply", help="Write/update community and issue templates"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview template writes without saving"),
+    email: str = typer.Option("ryan@ryankelly.dev", "--email", help="Contact email for Code of Conduct"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+) -> None:
+    """Audits and synchronizes GitHub Issue Forms, PR templates, and community health files."""
+    if not apply:
+        audit = True
+
+    targets = resolve_target_directories(path, all)
+    console.print(Panel.fit("[bold cyan]Community & Issue Templates[/bold cyan]", border_style="cyan"))
+
+    failures = 0
+    for target in targets:
+        repo_name = get_gh_repo_name(target) or target.name
+        ctx = {
+            "repo_name": target.name,
+            "repo_full_name": repo_name,
+            "contact_email": email,
+        }
+
+        if apply:
+            changed, messages = sync_oss_templates(target, context=ctx, dry_run=dry_run)
+            if changed:
+                console.print(f"[green]✓ {target.name} ({repo_name}):[/green]")
+                for m in messages:
+                    console.print(f"   [dim]• {m}[/dim]")
+            else:
+                console.print(f"[dim]· {target.name} ({repo_name}): all templates up to date[/dim]")
+        else:
+            res = inspect_oss_templates(target)
+            if res.is_fully_aligned:
+                console.print(
+                    f"[green]✓ {target.name} ({repo_name}): all {res.total_templates} templates present[/green]"
+                )
+            else:
+                failures += 1
+                missing_count = len(res.missing)
+                msg = f"! {target.name} ({repo_name}): missing {missing_count}/{res.total_templates} templates"
+                console.print(f"[yellow]{msg}[/yellow]")
+                for m in res.missing:
+                    console.print(f"   [dim]- {m}[/dim]")
+
+    if audit and failures > 0:
+        console.print(f"\n[bold yellow]Audit complete: {failures} repo(s) missing community templates.[/bold yellow]")
+        console.print("[dim]Run with --apply to write missing templates.[/dim]")
+    elif audit:
+        console.print("\n[bold green]SUCCESS: all inspected repos have complete community templates.[/bold green]")
 
 
 @app.command()
