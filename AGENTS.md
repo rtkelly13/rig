@@ -152,6 +152,7 @@ pulumi preview
 - **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
+- **Git Strategy**: [`docs/git/README.md`](docs/git/README.md) — stacking, splitting, landing, conflicts, worktrees
 - **Observability**: `docs/observability.md`
 - **The Vault System Context**: `docs/the-vault-system.md`
 - **Skills**:
