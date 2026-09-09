@@ -52,6 +52,22 @@
         "dependabot/",
         "renovate/"
       ]
+    },
+    "agents_md_hygiene": {
+      "description": "Machine-decidable half of docs/agent-consistency.md. Judgement calls are reported, not gated \u2014 see docs/agents-md-governance.md.",
+      "max_lines": 120,
+      "claude_md": "symlink",
+      "require": [
+        "description",
+        "package_manager",
+        "commands"
+      ],
+      "check_paths": true,
+      "report_only": [
+        "instruction-count",
+        "forcing-language",
+        "section-outlier"
+      ]
     }
   },
   "profiles": {
@@ -62,7 +78,8 @@
         "readme_ai_disclosure",
         "security_policy",
         "squash_merge_only",
-        "pinned_action_shas"
+        "pinned_action_shas",
+        "agents_md_hygiene"
       ],
       "required_checks": [
         "build",
@@ -73,14 +90,18 @@
         "Parquet.SourceGenerator",
         "Resultful",
         "blobflags"
-      ]
+      ],
+      "agents_md_hygiene": {
+        "max_lines": 90
+      }
     },
     "private_workspace": {
       "description": "Internal developer tooling and private personal workspaces.",
       "policies": [
         "squash_merge_only",
         "gitignored_temp",
-        "pinned_action_shas"
+        "pinned_action_shas",
+        "agents_md_hygiene"
       ],
       "required_checks": [
         "build",

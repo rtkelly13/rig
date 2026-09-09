@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import pathlib
@@ -11,6 +12,15 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from shared_utilities.repo_governance.agents_md_audit import (
+    GATING_CHECKS,
+    REPORT_ONLY_CHECKS,
+    WAIVER_FILENAME,
+    AuditResult,
+    Waiver,
+    audit_repo,
+    load_waivers,
+)
 from shared_utilities.repo_governance.check_names import (
     PREFERRED_CHECK_NAMES,
     discover_pr_check_names,
@@ -28,6 +38,8 @@ from shared_utilities.repo_governance.oss_templates import (
 from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
 
 console = Console()
+_SEVERITY_STYLES = {"error": "bold red", "warn": "yellow", "info": "dim"}
+
 app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
 
 HARDCODED_REQUIRED_CHECKS = [
@@ -1564,6 +1576,118 @@ def sync_policies(
                 console.print("    [green]✓ SECURITY.md[/green]")
 
     console.print("\n[bold green]✓ Multi-repo policy synchronization complete![/bold green]")
+
+
+@app.command(name="agents-audit")
+def agents_audit_command(
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit findings as JSON for an agent to act on"),
+    strict: bool = typer.Option(False, "--strict", help="Fail on warnings too, not only errors"),
+    write_waivers: bool = typer.Option(
+        False, "--write-waivers", help=f"Append a stub for every surviving finding to {WAIVER_FILENAME}"
+    ),
+) -> None:
+    """Audits AGENTS.md and the docs tree against the machine-decidable rules.
+
+    Only the deterministic half of `docs/agent-consistency.md` is gated here. Whether an
+    instruction belongs in the root file, whether it is vague, and whether two contradict each
+    other need judgement — `--json` exists so an agent can pick those up with that document as
+    its rubric.
+
+    A repo dismisses a finding by committing a waiver to `.agents-audit.json`. Waivers need a
+    reason, may carry an `expires` date, and are reported once they stop suppressing anything —
+    so the dismissal list cannot quietly become the ball of mud the rules exist to prevent.
+    `--write-waivers` emits the stubs with an empty reason, which the audit then fails on until
+    each one is justified.
+    """
+    # Repo selection narrates which repos it skipped. In `--json` mode stdout
+    # belongs to the payload, so that narration goes to stderr instead.
+    if json_output:
+        with contextlib.redirect_stdout(sys.stderr):
+            targets = resolve_target_directories(path, all)
+    else:
+        targets = resolve_target_directories(path, all)
+    config = load_policy_config()
+    results: list[AuditResult] = []
+
+    for target in targets:
+        rules = config.agents_md(target.name)
+        results.append(audit_repo(target, rules))
+
+    if json_output:
+        payload = {
+            "results": [r.model_dump(mode="json") for r in results],
+            "gating_checks": list(GATING_CHECKS),
+            "report_only_checks": list(REPORT_ONLY_CHECKS),
+            "rubric": "docs/agent-consistency.md",
+        }
+        # Plain stdout, not `console.print_json` — Rich adds ANSI colour and
+        # wrapping, which is the structured-output anti-pattern
+        # `docs/agent-consistency.md` § *Agent DX* warns about. This stream is
+        # for a machine.
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        _render_audit(results)
+
+    if write_waivers:
+        for target, result in zip(targets, results, strict=True):
+            written = _append_waiver_stubs(target, result)
+            if written:
+                console.print(
+                    f"[yellow]{target.name}: wrote {written} stub(s) to {WAIVER_FILENAME} — "
+                    f"fill in each `reason` or the audit stays red.[/yellow]"
+                )
+
+    failed = any(r.failed or (strict and r.findings) for r in results)
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def _render_audit(results: list[AuditResult]) -> None:
+    """Print one table per repo that has findings, plus the report-only metrics."""
+
+    for result in results:
+        if not result.findings and not result.suppressed:
+            console.print(f"[green]✓ {result.repo}: clean[/green]")
+            continue
+
+        table = Table(title=f"{result.repo} — AGENTS.md audit", title_style="bold")
+        table.add_column("Check", style="cyan", no_wrap=True)
+        table.add_column("Where", no_wrap=True)
+        table.add_column("Finding")
+        for finding in result.findings:
+            where = finding.path if finding.line is None else f"{finding.path}:{finding.line}"
+            table.add_row(
+                f"[{_SEVERITY_STYLES.get(finding.severity, 'white')}]{finding.check}[/]",
+                where,
+                finding.message,
+            )
+        console.print(table)
+
+        if result.suppressed:
+            console.print(f"  [dim]{len(result.suppressed)} finding(s) waived in {WAIVER_FILENAME}[/dim]")
+        metrics = ", ".join(f"{k} {v}" for k, v in result.metrics.items())
+        console.print(f"  [dim]metrics (not gated): {metrics}[/dim]\n")
+
+
+def _append_waiver_stubs(repo_path: pathlib.Path, result: AuditResult) -> int:
+    """Add an unreasoned stub per surviving finding. Returns how many were new."""
+    waiver_path = repo_path / WAIVER_FILENAME
+    existing = load_waivers(repo_path)
+    known = {w.key for w in existing.waivers}
+    additions = [
+        Waiver(check=f.check, path=f.path, reason="")
+        for f in result.findings
+        if f.key not in known and f.check in GATING_CHECKS
+    ]
+    if not additions:
+        return 0
+    existing.waivers.extend(additions)
+    waiver_path.write_text(json.dumps(existing.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8")
+    return len(additions)
 
 
 def main():

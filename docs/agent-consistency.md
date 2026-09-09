@@ -43,6 +43,42 @@ A perfect root `AGENTS.md` should ideally contain only:
 - **Symlink for Compatibility**: Use `ln -s AGENTS.md CLAUDE.md` to maintain a single source of truth across different agent tools.
 - **Ruthless Pruning**: Periodically remove redundant, vague, or obvious instructions.
 
+### 6. Where Content Belongs
+
+| Location | When |
+|---|---|
+| Root `AGENTS.md` | Relevant to **every single task** in the repo |
+| A separate doc | Relevant to one domain — TypeScript, testing, CI |
+| A nested `AGENTS.md` | Relevant only inside one package of a monorepo |
+
+The root file's job is to answer "what is this and how do I run it", then point. If an
+instruction would be wasted tokens on a task that does not touch its domain, it is not root
+content.
+
+### 7. Named Anti-Patterns
+
+The source guide calls these out explicitly; the last one is the easiest to commit by accident:
+
+- Contradictory instructions accumulating over time.
+- Stale file paths — the fastest-rotting content, and it *actively misleads* rather than merely
+  going quiet.
+- Vague or obvious instructions ("write clean code").
+- Redundant information the agent already knows.
+- **Overly prescriptive tone** — "always", "never", and all-caps forcing. Emphasis spent
+  everywhere is emphasis spent nowhere, and it reads as noise against the model's own
+  instructions.
+
+## Append-Only Alignment Causes Drift
+
+Learned here rather than from the source guide, and worth stating because our own tooling did
+it. `repo_governance.align_repo_conventions` appends its expected conventions block to
+`AGENTS.md` when a marker string is missing. A repo that has *rewritten* that section still
+lacks the marker, so the block is appended anyway — and the file ends up with two conventions
+sections that contradict each other. `rtkelly13/design-system` carried exactly that for months.
+
+An alignment step that can only detect **absence** cannot detect **divergence**. Any check that
+writes to `AGENTS.md` needs to compare what is there, not test for a substring.
+
 ## Agent DX (Developer Experience) vs Human DX
 
 As documented in [Rewrite Your CLI for AI Agents](https://justin.poehnelt.com/posts/rewrite-your-cli-for-ai-agents/), CLI tools must be built or adapted to serve agents predictably.

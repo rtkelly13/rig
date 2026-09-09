@@ -139,6 +139,46 @@ class RepoSelectionRules:
         )
 
 
+def _str_tuple(raw: Any, fallback: tuple[str, ...]) -> tuple[str, ...]:
+    """Coerce a config list of strings, falling back when absent or misshapen."""
+    if not isinstance(raw, list):
+        return fallback
+    return tuple(str(x) for x in cast("list[Any]", raw))
+
+
+@dataclass(frozen=True)
+class AgentsMdRules:
+    """Budgets and shape requirements for `AGENTS.md` and the docs tree.
+
+    Only the machine-decidable half of `docs/agent-consistency.md`. The rules
+    that need judgement — whether an instruction belongs in the root file,
+    whether it is vague, whether two contradict — are reported to an agent
+    instead; `docs/agents-md-governance.md` records why.
+    """
+
+    max_lines: int = 120
+    #: ``symlink`` | ``absent`` | ``any``. A copy drifts from its source, so the
+    #: estate default is a symlink or nothing at all.
+    claude_md: str = "any"
+    require: tuple[str, ...] = ("description", "package_manager", "commands")
+    check_paths: bool = True
+    report_only: tuple[str, ...] = ("instruction-count", "forcing-language", "section-outlier")
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> AgentsMdRules:
+        defaults = cls()
+        claude_md = str(raw.get("claude_md", defaults.claude_md))
+        if claude_md not in ("symlink", "absent", "any"):
+            claude_md = defaults.claude_md
+        return cls(
+            max_lines=int(raw.get("max_lines", defaults.max_lines)),
+            claude_md=claude_md,
+            require=_str_tuple(raw.get("require"), defaults.require),
+            check_paths=bool(raw.get("check_paths", defaults.check_paths)),
+            report_only=_str_tuple(raw.get("report_only"), defaults.report_only),
+        )
+
+
 @dataclass(frozen=True)
 class ManageDecision:
     """Whether a repo is in scope, and why not when it is not."""
@@ -244,6 +284,19 @@ class PolicyConfig:
         """Return the profile's required check names for *repo*."""
         raw = cast("list[Any]", self._resolve(repo, "required_checks") or [])
         return tuple(str(x) for x in raw)
+
+    def agents_md(self, repo: str) -> AgentsMdRules:
+        """Return the `AGENTS.md` hygiene rules for *repo*."""
+        raw = cast("dict[str, Any]", self._resolve(repo, "agents_md_hygiene") or {})
+        return AgentsMdRules.from_dict(raw)
+
+    def has_policy(self, repo: str, policy: str) -> bool:
+        """Return True if *repo*'s profile declares *policy* in its policies list."""
+        profile_name = self.profile_for(repo)
+        if not profile_name:
+            return False
+        profile = self._profiles().get(profile_name) or {}
+        return policy in cast("list[Any]", profile.get("policies") or [])
 
 
 @lru_cache(maxsize=8)
