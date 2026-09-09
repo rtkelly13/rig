@@ -25,6 +25,7 @@ from typing import Any, cast
 
 __all__ = [
     "BranchCleanupRules",
+    "EnvironmentPolicy",
     "ManageDecision",
     "RepoSelectionRules",
     "should_manage_repo",
@@ -114,6 +115,29 @@ class BranchCleanupRules:
             protected=tuple(str(x) for x in raw.get("protected", ("main", "master"))),
             protect_open_pr_heads=bool(raw.get("protect_open_pr_heads", True)),
             protect_prefixes=tuple(str(x) for x in raw.get("protect_prefixes", ())),
+        )
+
+
+@dataclass(frozen=True)
+class EnvironmentPolicy:
+    """A declared GitHub deployment environment and its approval gate.
+
+    ``reviewers`` are logins that must approve a workflow job referencing the
+    environment. GitHub returns 404 for protection-rule endpoints when the
+    account plan does not serve them; the sync surfaces that as
+    ``unavailable`` rather than pretending the gate exists.
+    """
+
+    name: str
+    wait_timer: int = 0
+    reviewers: tuple[str, ...] = ()
+
+    @classmethod
+    def from_dict(cls, name: str, raw: dict[str, Any]) -> EnvironmentPolicy:
+        return cls(
+            name=name,
+            wait_timer=int(raw.get("wait_timer") or 0),
+            reviewers=tuple(str(x) for x in raw.get("reviewers", [])),
         )
 
 
@@ -275,6 +299,16 @@ class PolicyConfig:
         """Return the selection rules for *repo*."""
         raw = cast("dict[str, Any]", self._resolve(repo, "repo_selection") or {})
         return RepoSelectionRules.from_dict(raw)
+
+    def environments(self, repo: str) -> dict[str, EnvironmentPolicy]:
+        """Return the declared deployment environments for *repo*, keyed by name.
+
+        An empty dict means "declare nothing" — no environment is created and
+        none is reported as drift. Environments are opt-in per profile because
+        most repos in the estate do not publish.
+        """
+        raw = cast("dict[str, Any]", self._resolve(repo, "environments") or {})
+        return {str(name): EnvironmentPolicy.from_dict(str(name), body or {}) for name, body in raw.items()}
 
     def is_registered(self, repo: str) -> bool:
         """Return True if *repo* is named in a profile — an explicit opt-in."""

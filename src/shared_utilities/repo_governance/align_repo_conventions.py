@@ -36,6 +36,10 @@ from shared_utilities.repo_governance.oss_templates import (
     sync_oss_templates,
 )
 from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
+from shared_utilities.repo_governance.release_environments import (
+    fetch_current_environments,
+    sync_repo_environments,
+)
 
 console = Console()
 _SEVERITY_STYLES = {"error": "bold red", "warn": "yellow", "info": "dim"}
@@ -1416,6 +1420,64 @@ def sync_templates_command(
         console.print("[dim]Run with --apply to write missing templates.[/dim]")
     elif audit:
         console.print("\n[bold green]SUCCESS: all inspected repos have complete community templates.[/bold green]")
+
+
+@app.command(name="environments")
+def environments_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    audit: bool = typer.Option(False, "--audit", help="Audit environments without mutating"),
+    apply: bool = typer.Option(False, "--apply", help="Create/update declared environments on GitHub"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview environment changes without applying"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+) -> None:
+    """Audits and synchronizes GitHub deployment environments declared in the profile.
+
+    Environments are the approval gate release workflows point at. A repo whose
+    profile declares none is skipped — most repos in the estate do not publish.
+    """
+    if not apply:
+        audit = True
+
+    targets = resolve_target_directories(path, all)
+    console.print(Panel.fit("[bold cyan]GitHub Deployment Environment Governance[/bold cyan]", border_style="cyan"))
+
+    cfg = load_policy_config()
+    failures = 0
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            console.print(f"[yellow]? {target.name}: no GitHub remote, skipped[/yellow]")
+            continue
+
+        desired = cfg.environments(repo_name)
+        if not desired:
+            console.print(f"[dim]· {target.name} ({repo_name}): declares no environments, skipped[/dim]")
+            continue
+
+        if apply:
+            actions, messages = sync_repo_environments(repo_name, desired, dry_run=dry_run)
+            if actions:
+                console.print(f"[green]✓ {target.name} ({repo_name}):[/green]")
+                for m in messages:
+                    console.print(f"   [dim]• {m}[/dim]")
+            else:
+                console.print(f"[dim]· {target.name} ({repo_name}): environments up to date[/dim]")
+        else:
+            current = fetch_current_environments(repo_name)
+            missing = sorted(set(desired) - set(current))
+            if missing:
+                failures += 1
+                console.print(f"[yellow]! {target.name} ({repo_name}): missing {', '.join(missing)}[/yellow]")
+            else:
+                console.print(f"[green]✓ {target.name} ({repo_name}): {', '.join(sorted(desired))} present[/green]")
+
+    if audit and failures > 0:
+        console.print(f"\n[bold yellow]Audit complete: {failures} repo(s) missing declared environments.[/bold yellow]")
+        console.print("[dim]Run with --apply to synchronize.[/dim]")
+    elif audit:
+        console.print("\n[bold green]SUCCESS: all inspected repos have their declared environments.[/bold green]")
 
 
 @app.command()

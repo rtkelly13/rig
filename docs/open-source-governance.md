@@ -35,6 +35,7 @@ repo-governance <subcommand> [TARGET_DIR] [OPTIONS]
 | **`license`** | Audit and enforce canonical licenses & SPDX headers | Yes (`--enforce`) | `--audit`, `--enforce`, `--spdx`, `--type`, `--all` |
 | **`sync-templates`** | Deploy issue forms, PR template, CONTRIBUTING, and CoC | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--all` |
 | **`sync-labels`** | Synchronize standard GitHub label taxonomy and hex colors | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--all` |
+| **`environments`** | Create/verify declared GitHub deployment environments (e.g. `release`) | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--all` |
 | **`issue-triage`** | Terminal dashboard for open issues across the estate | No | `--all`, `--repo`, `--label`, `--json` |
 | **`pr-triage`** | Terminal dashboard for open PRs with automated batch actions | Yes (with flags) | `--all`, `--repo`, `--update-behind`, `--merge-ready`, `--json` |
 

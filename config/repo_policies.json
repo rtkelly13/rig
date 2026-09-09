@@ -85,6 +85,11 @@
         "build",
         "pr-title"
       ],
+      "environments": {
+        "release": {
+          "wait_timer": 0
+        }
+      },
       "repos": [
         "Parquet.TypeProvider",
         "Parquet.SourceGenerator",
