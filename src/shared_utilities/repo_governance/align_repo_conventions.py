@@ -699,20 +699,62 @@ def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any
     return {"status": "aligned", "file": str(npmrc_file)}
 
 
+#: The heading that marks the governance-owned conventions block.
+AGENTS_CONVENTIONS_HEADING = "## 🛑 Repository Conventions & Workflow Policy"
+
+
+def _conventions_present(content: str) -> bool:
+    """Return True if the governance-owned conventions section already exists.
+
+    Tests only for the heading. The previous condition also required the string
+    ``TODO.md`` to appear, which conflated *absent* with *divergent*: a repo that
+    had rewritten the section — keeping the heading but wording rule 6
+    differently, or dropping it — failed the substring test and had the whole
+    expected block appended after its own. `rtkelly13/design-system` and this
+    repo both carried two contradictory conventions sections as a result, which
+    is precisely the "contradictory instructions accumulating over time"
+    anti-pattern `docs/agent-consistency.md` names.
+    """
+    return AGENTS_CONVENTIONS_HEADING in content or "Repository Conventions & Workflow Policy" in content
+
+
 def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Ensures AGENTS.md is present and contains expected governance directives."""
+    """Ensures AGENTS.md exists and declares the governance conventions section.
+
+    Creates the file when missing and appends the expected block when the section
+    is genuinely absent. When the section is present but does not match, this
+    **reports and does not write** — a second copy is never appended. Divergence
+    is a decision a human made; overwriting it silently is worse than leaving it,
+    and `repo-governance agents-audit` reports the diff.
+    """
     agents_file = repo_path / "AGENTS.md"
+
     if not agents_file.exists():
-        content = f"# {repo_path.name.upper()}\n\n{EXPECTED_AGENTS_CONVENTIONS}"
-    else:
-        content = agents_file.read_text(encoding="utf-8")
-        if "Repository Conventions & Workflow Policy" not in content or "TODO.md" not in content:
-            content = f"{content}\n\n{EXPECTED_AGENTS_CONVENTIONS}"
+        if not dry_run:
+            agents_file.write_text(
+                f"# {repo_path.name.upper()}\n\n{EXPECTED_AGENTS_CONVENTIONS}",
+                encoding="utf-8",
+            )
+        return {"status": "created", "file": str(agents_file)}
 
-    if not dry_run:
-        agents_file.write_text(content, encoding="utf-8")
+    content = agents_file.read_text(encoding="utf-8")
 
-    return {"status": "aligned", "file": str(agents_file)}
+    if not _conventions_present(content):
+        if not dry_run:
+            agents_file.write_text(f"{content}\n\n{EXPECTED_AGENTS_CONVENTIONS}", encoding="utf-8")
+        return {"status": "appended", "file": str(agents_file)}
+
+    if EXPECTED_AGENTS_CONVENTIONS.strip() not in content:
+        return {
+            "status": "divergent",
+            "file": str(agents_file),
+            "reason": (
+                "The conventions section exists but does not match the expected block. "
+                "Left as-is — run `repo-governance agents-audit` to review it."
+            ),
+        }
+
+    return {"status": "already_configured", "file": str(agents_file)}
 
 
 #: Where sibling personal repos live. Derived from this checkout rather than

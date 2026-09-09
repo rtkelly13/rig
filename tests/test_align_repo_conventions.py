@@ -8,7 +8,10 @@ import pytest
 from typer.testing import CliRunner
 
 from shared_utilities.repo_governance.align_repo_conventions import (
+    AGENTS_CONVENTIONS_HEADING,
+    EXPECTED_AGENTS_CONVENTIONS,
     REPO_REQUIRED_CHECKS_MAP,
+    align_agents_md,
     align_branch_protection,
     align_github_repo_settings,
     align_npmrc,
@@ -897,3 +900,64 @@ class TestRulesetPayloadDeclaresEveryPullRequestParameter:
         assert rule["parameters"]["required_status_checks"] == [
             {"context": c} for c in REPO_REQUIRED_CHECKS_MAP["rtkelly13/design-system"]
         ]
+
+
+# ---------------------------------------------------------------------------
+# align_agents_md — append only when genuinely absent
+# ---------------------------------------------------------------------------
+
+
+def test_align_agents_md_creates_a_missing_file(tmp_path: pathlib.Path):
+    res = align_agents_md(tmp_path)
+    assert res["status"] == "created"
+    assert AGENTS_CONVENTIONS_HEADING in (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+
+
+def test_align_agents_md_appends_when_the_section_is_absent(tmp_path: pathlib.Path):
+    (tmp_path / "AGENTS.md").write_text("# thing\n\nJust a description.\n", encoding="utf-8")
+    res = align_agents_md(tmp_path)
+    assert res["status"] == "appended"
+    assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8").count("Repository Conventions") == 1
+
+
+def test_align_agents_md_leaves_a_divergent_section_alone(tmp_path: pathlib.Path):
+    """The regression. A rewritten section must not have the expected block appended.
+
+    Previously the condition also required the string `TODO.md`, so a repo that
+    reworded rule 6 looked *absent* rather than *divergent* and ended up with two
+    contradictory conventions sections.
+    """
+    own = textwrap.dedent(
+        """\
+        # thing
+
+        A description.
+
+        ## 🛑 Repository Conventions & Workflow Policy
+
+        1. **Squash Merge Only**: yes.
+        2. **Our Own Rule**: something this repo decided.
+        """
+    )
+    agents = tmp_path / "AGENTS.md"
+    agents.write_text(own, encoding="utf-8")
+
+    res = align_agents_md(tmp_path)
+
+    assert res["status"] == "divergent"
+    after = agents.read_text(encoding="utf-8")
+    assert after == own, "a divergent section must be left byte-identical"
+    assert after.count("Repository Conventions & Workflow Policy") == 1
+
+
+def test_align_agents_md_is_idempotent_on_the_expected_block(tmp_path: pathlib.Path):
+    (tmp_path / "AGENTS.md").write_text(f"# thing\n\nA description.\n\n{EXPECTED_AGENTS_CONVENTIONS}", encoding="utf-8")
+    assert align_agents_md(tmp_path)["status"] == "already_configured"
+
+
+def test_align_agents_md_dry_run_writes_nothing(tmp_path: pathlib.Path):
+    agents = tmp_path / "AGENTS.md"
+    agents.write_text("# thing\n\nA description.\n", encoding="utf-8")
+    res = align_agents_md(tmp_path, dry_run=True)
+    assert res["status"] == "appended"
+    assert "Repository Conventions" not in agents.read_text(encoding="utf-8")
