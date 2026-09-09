@@ -26,6 +26,10 @@ from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
+from shared_utilities.repo_governance.label_taxonomy import (
+    inspect_repo_labels,
+    sync_repo_labels,
+)
 from shared_utilities.repo_governance.license_manager import (
     align_license,
     audit_spdx_headers,
@@ -1308,6 +1312,56 @@ def check_names(
         sys.exit(0)
     console.print("[bold green]SUCCESS: every required check is declared and well-named.[/bold green]")
     sys.exit(0)
+
+
+@app.command(name="sync-labels")
+def sync_labels_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    audit: bool = typer.Option(False, "--audit", help="Audit labels without mutating"),
+    apply: bool = typer.Option(False, "--apply", help="Create and update labels on GitHub"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview label changes without applying"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+) -> None:
+    """Audits and synchronizes the standard GitHub label taxonomy."""
+    if not apply:
+        audit = True
+
+    targets = resolve_target_directories(path, all)
+    console.print(Panel.fit("[bold cyan]GitHub Label Taxonomy Governance[/bold cyan]", border_style="cyan"))
+
+    failures = 0
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            console.print(f"[yellow]? {target.name}: no GitHub remote, skipped[/yellow]")
+            continue
+
+        if apply:
+            changed, messages = sync_repo_labels(repo_name, dry_run=dry_run)
+            if changed:
+                console.print(f"[green]✓ {target.name} ({repo_name}):[/green]")
+                for m in messages:
+                    console.print(f"   [dim]• {m}[/dim]")
+            else:
+                console.print(f"[dim]· {target.name} ({repo_name}): all labels up to date[/dim]")
+        else:
+            res = inspect_repo_labels(repo_name)
+            if res.is_fully_aligned:
+                console.print(f"[green]✓ {target.name} ({repo_name}): all {res.total_standard} labels aligned[/green]")
+            else:
+                failures += 1
+                msg = f"! {target.name} ({repo_name}): {len(res.missing)} missing, {len(res.mismatched)} mismatched"
+                console.print(f"[yellow]{msg}[/yellow]")
+                for diff in res.differences:
+                    console.print(f"   [dim]- {diff.label_name} ({diff.action}: {diff.details})[/dim]")
+
+    if audit and failures > 0:
+        console.print(f"\n[bold yellow]Audit complete: {failures} repo(s) drifted from label taxonomy.[/bold yellow]")
+        console.print("[dim]Run with --apply to synchronize labels.[/dim]")
+    elif audit:
+        console.print("\n[bold green]SUCCESS: all inspected repos match standard label taxonomy.[/bold green]")
 
 
 @app.command(name="license")
