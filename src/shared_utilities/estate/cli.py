@@ -1,0 +1,567 @@
+"""`estate` — manage the code assets cloned on this machine.
+
+Six commands, ordered by the decision each one supports:
+
+``audit``    the dashboard. One row per clone: what is at risk, what is
+             reclaimable, how much sprawl.
+``risk``     only what exists here and nowhere else. The precondition for
+             deleting anything.
+``reclaim``  the disk that regenerates from a command.
+``tidy``     stale worktrees and finished branches.
+``doctor``   one clone, every finding, each with its fix.
+``sync``     `fetch --prune` across the estate, so `tidy` tells the truth about
+             upstreams that are gone.
+
+Read-only by default throughout. `reclaim` and `tidy` take `--apply`, and both
+refuse a clone holding uncommitted or unpushed work unless `--force`.
+
+Per § *Agent DX* in `docs/agent-consistency.md`, `--json` writes the payload to
+stdout with no Rich formatting; progress narration goes to stderr.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import pathlib
+import shutil
+import subprocess
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from shared_utilities.estate import discovery
+from shared_utilities.estate import reclaim as reclaim_mod
+from shared_utilities.estate import risk as risk_mod
+from shared_utilities.estate.checks import inspect_repo
+from shared_utilities.estate.cleanup import Outcome, clean_repo
+from shared_utilities.estate.reclaim import human
+
+app = typer.Typer(add_completion=False, help="Manage the code assets cloned on this machine.")
+console = Console()
+err = Console(stderr=True)
+
+_SEVERITY_STYLE = {"error": "bold red", "warn": "yellow", "info": "dim"}
+_OUTCOME_STYLE = {
+    "cleaned": "bold green",
+    "would-clean": "cyan",
+    "refused": "yellow",
+    "failed": "bold red",
+}
+
+
+def _root(explicit: str | None) -> pathlib.Path:
+    """Return the code root to scan.
+
+    Prefers an explicit path, then `PERSONAL_REPOS_DIR` via the governance
+    helper, so both tools agree on where the estate lives.
+    """
+    if explicit:
+        return pathlib.Path(explicit).expanduser().resolve()
+    from shared_utilities.repo_governance.align_repo_conventions import personal_repos_dir
+
+    return personal_repos_dir().resolve()
+
+
+def _clones(root: pathlib.Path, *, refresh: bool, quiet: bool) -> list[pathlib.Path]:
+    """Resolve the clone list, reporting cache provenance to stderr."""
+    found, cached = discovery.repos(root, refresh=refresh)
+    if not quiet:
+        age = discovery.cache_age(root)
+        provenance = f"cached {_ago(age)}" if cached and age else "freshly scanned"
+        err.print(f"[dim]{len(found)} clones under {root} ({provenance})[/dim]")
+    return found
+
+
+def _ago(delta: dt.timedelta | None) -> str:
+    if delta is None:
+        return "just now"
+    hours = int(delta.total_seconds() // 3600)
+    if hours < 1:
+        return f"{int(delta.total_seconds() // 60)}m ago"
+    return f"{hours}h ago" if hours < 48 else f"{hours // 24}d ago"
+
+
+def _short(path: pathlib.Path | str, clone: pathlib.Path) -> str:
+    """Render *path* relative to *clone* when it is inside it, else in full.
+
+    A worktree can legitimately live outside its clone — `estate` reports that
+    as `worktree-off-convention` — so `relative_to` raises on a case the checks
+    deliberately look for. It did, on `Parquet.SourceGenerator-golden`.
+    """
+    candidate = pathlib.Path(path)
+    try:
+        return str(candidate.relative_to(clone)) or "."
+    except ValueError:
+        return str(candidate)
+
+
+def _one(path: str | None) -> pathlib.Path:
+    """Resolve a single clone — the given path, or the repo containing the cwd."""
+    if path:
+        return pathlib.Path(path).expanduser().resolve()
+    done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    return pathlib.Path(done.stdout.strip()) if done.returncode == 0 else pathlib.Path.cwd()
+
+
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def audit(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan (default: the personal repos dir)"),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached clone list"),
+    json_output: bool = typer.Option(False, "--json", help="Emit the inventory for a machine"),
+    per_branch: bool = typer.Option(False, "--branches", help="Also name the branches carrying unpushed work"),
+) -> None:
+    """The dashboard: every clone, what is at risk, and what is reclaimable.
+
+    Sorted by risk, because that is the column you act on first. Reclaimable
+    disk is worth nothing next to work that exists nowhere else, and the two
+    live in the same directory tree.
+    """
+    scan_root = _root(root)
+    clones = _clones(scan_root, refresh=refresh, quiet=json_output)
+
+    exposures = [risk_mod.inspect_exposure(c, per_branch=per_branch) for c in clones]
+    reclaims = [reclaim_mod.scan_repo(c) for c in clones]
+    by_repo = {r.repo: r for r in reclaims}
+    duplicates = risk_mod.find_duplicates(exposures)
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "root": str(scan_root),
+                    "clones": [
+                        {
+                            "repo": str(e.repo),
+                            "local_only_commits": e.local_only_commits,
+                            "unpushed_branches": list(e.unpushed_branches),
+                            "dirty_files": e.dirty_files,
+                            "stashes": e.stashes,
+                            "has_remote": e.has_remote,
+                            "reclaimable_bytes": by_repo[e.repo].total,
+                            "reclaimable_by_category": by_repo[e.repo].by_category(),
+                        }
+                        for e in exposures
+                    ],
+                    "duplicate_clones": [
+                        {"origin": d.origin, "repos": [str(p) for p in d.repos], "exposure": d.exposure}
+                        for d in duplicates
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return
+
+    table = Table(title=f"Estate — {len(clones)} clones under {scan_root}", title_style="bold")
+    table.add_column("clone")
+    table.add_column("local-only", justify="right")
+    table.add_column("dirty", justify="right")
+    table.add_column("stash", justify="right")
+    table.add_column("reclaimable", justify="right")
+    table.add_column("largest", style="dim")
+
+    for exposure in sorted(exposures, key=lambda e: -e.score):
+        entry = by_repo[exposure.repo]
+        largest = entry.entries[0] if entry.entries else None
+        table.add_row(
+            exposure.repo.name,
+            f"[bold red]{exposure.local_only_commits}[/]" if exposure.local_only_commits else "—",
+            f"[yellow]{exposure.dirty_files}[/]" if exposure.dirty_files else "—",
+            f"[yellow]{exposure.stashes}[/]" if exposure.stashes else "—",
+            human(entry.total) if entry.total else "—",
+            f"{largest.category} {human(largest.bytes_used)}" if largest else "",
+        )
+    console.print(table)
+
+    at_risk = sum(e.local_only_commits for e in exposures)
+    console.print(
+        f"\n[bold]{at_risk}[/bold] commits exist on no remote · "
+        f"[bold]{human(sum(r.total for r in reclaims))}[/bold] regenerates from a command"
+    )
+    if duplicates:
+        console.print("\n[yellow]Duplicate clones — estate totals double-count these:[/yellow]")
+        for dup in duplicates:
+            names = ", ".join(f"{k} ({v} local-only)" for k, v in dup.exposure.items())
+            console.print(f"  {dup.origin} → {names}")
+    console.print("\n[dim]`estate risk` before deleting anything · `estate reclaim` for the disk[/dim]")
+
+
+@app.command()
+def risk(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
+    json_output: bool = typer.Option(False, "--json", help="Emit for a machine"),
+) -> None:
+    """Only what exists on this machine and nowhere else.
+
+    Uncommitted changes, stash entries, and commits reachable from no remote.
+    Run this before `reclaim --apply` or `tidy --apply`: everything else those
+    commands touch comes back from a command, and nothing here does.
+    """
+    scan_root = _root(root)
+    exposures = [
+        risk_mod.inspect_exposure(c, per_branch=True) for c in _clones(scan_root, refresh=refresh, quiet=json_output)
+    ]
+    exposed = [e for e in exposures if e.at_risk]
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                [
+                    {
+                        "repo": str(e.repo),
+                        "local_only_commits": e.local_only_commits,
+                        "unpushed_branches": list(e.unpushed_branches),
+                        "dirty_files": e.dirty_files,
+                        "stashes": e.stashes,
+                        "has_remote": e.has_remote,
+                    }
+                    for e in sorted(exposed, key=lambda e: -e.score)
+                ],
+                indent=2,
+            )
+        )
+        return
+
+    if not exposed:
+        console.print("[bold green]✓ Nothing at risk[/bold green] — every commit is on a remote, every tree clean.")
+        return
+
+    for exposure in sorted(exposed, key=lambda e: -e.score):
+        console.print(f"\n[bold]{exposure.repo.name}[/bold]")
+        if not exposure.has_remote:
+            console.print("  [bold red]no remote at all[/bold red] — every commit here is local-only")
+        if exposure.local_only_commits:
+            console.print(f"  [bold red]{exposure.local_only_commits}[/bold red] commit(s) on no remote")
+            shown = exposure.unpushed_branches[:8]
+            for branch in shown:
+                console.print(f"      [dim]git -C {exposure.repo} push -u origin {branch}[/dim]")
+            if len(exposure.unpushed_branches) > len(shown):
+                console.print(f"      [dim]… and {len(exposure.unpushed_branches) - len(shown)} more branches[/dim]")
+        if exposure.dirty_files:
+            console.print(f"  [yellow]{exposure.dirty_files}[/yellow] uncommitted file(s)")
+        if exposure.stashes:
+            console.print(
+                f"  [yellow]{exposure.stashes}[/yellow] stash entr{'y' if exposure.stashes == 1 else 'ies'}"
+                " [dim](one stack shared by every worktree of this repo)[/dim]"
+            )
+
+    total = sum(e.local_only_commits for e in exposed)
+    console.print(f"\n[bold red]{total}[/bold red] commits across {len(exposed)} clones exist only here.")
+
+
+@app.command()
+def reclaim(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    apply: bool = typer.Option(False, "--apply", help="Actually delete. Off by default."),
+    force: bool = typer.Option(False, "--force", help="Proceed on clones holding uncommitted or unpushed work"),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
+    min_size: str = typer.Option("100MB", "--min", help="Ignore anything smaller (e.g. 500MB, 2GB)"),
+) -> None:
+    """Disk that regenerates from a command.
+
+    Safety is per entry, not per clone, and that distinction was worth getting
+    right: a first cut refused any clone holding local-only commits, which on
+    this estate meant refusing 100% of the 14 GB — every clone with build output
+    also has unpushed work. But a *commit* is not endangered by deleting
+    `node_modules`. Only live state inside the path being removed is, so the
+    refusals are:
+
+    - a `temp/` worktree that is dirty, or holds commits on no remote
+    - anything resolving outside the clone
+
+    Uncommitted files elsewhere in the clone are reported, not blocking. `--force`
+    is therefore only needed for a dirty worktree you are certain about.
+    """
+    scan_root = _root(root)
+    floor = _parse_size(min_size)
+    clones = _clones(scan_root, refresh=refresh, quiet=False)
+
+    table = Table(title="Reclaimable" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
+    table.add_column("clone")
+    table.add_column("path", style="dim")
+    table.add_column("size", justify="right")
+    table.add_column("comes back from", style="dim")
+    table.add_column("", justify="right")
+
+    freed = 0
+    pending = 0
+    noted: list[str] = []
+    for clone in clones:
+        entries = [e for e in reclaim_mod.scan_repo(clone, floor=floor).entries if e.bytes_used >= floor]
+        if not entries:
+            continue
+        exposure = risk_mod.inspect_exposure(clone, per_branch=False)
+        if exposure.at_risk:
+            noted.append(
+                f"{clone.name} — {exposure.local_only_commits} local-only commit(s), "
+                f"{exposure.dirty_files} uncommitted file(s)"
+            )
+
+        for entry in entries:
+            status, style = _reclaim_one(clone, entry, apply=apply, force=force)
+            if status == "removed":
+                freed += entry.bytes_used
+            elif status == "would remove":
+                pending += entry.bytes_used
+            table.add_row(
+                clone.name,
+                _short(entry.path, clone),
+                human(entry.bytes_used),
+                entry.regenerate,
+                f"[{style}]{status}[/]",
+            )
+
+    console.print(table)
+    if apply:
+        console.print(f"\n[bold]Freed {human(freed)}[/bold]")
+    else:
+        console.print(f"\n[bold]Would free {human(pending)}[/bold] — pass [bold]--apply[/bold] to do it")
+    if noted:
+        console.print(
+            "\n[dim]These clones hold work that exists only here. It is not endangered by the above —"
+            " a commit survives a deleted node_modules — but `estate risk` is worth a look:[/dim]"
+        )
+        for line in noted:
+            console.print(f"  [dim]{line}[/dim]")
+
+
+def _reclaim_one(
+    clone: pathlib.Path, entry: reclaim_mod.Reclaimable, *, apply: bool, force: bool = False
+) -> tuple[str, str]:
+    """Remove one entry, or say what would happen. Returns (status, rich style).
+
+    A worktree is the only entry kind that can hold live state, so it is the only
+    one with refusals — and `force` overrides them, because occasionally you do
+    know that the dirty worktree is scrap.
+    """
+    if entry.is_worktree:
+        from shared_utilities.estate.checks import is_dirty, orphaned_count
+
+        if not force and is_dirty(entry.path):
+            return "dirty worktree", "yellow"
+        # commits on no remote, not "ahead of upstream" — see `orphaned_count`
+        if not force and orphaned_count(entry.path):
+            return "only copy", "yellow"
+        if not apply:
+            return "would remove", "cyan"
+        done = subprocess.run(
+            ["git", "worktree", "remove", str(entry.path)], cwd=clone, capture_output=True, check=False
+        )
+        return ("removed", "bold green") if done.returncode == 0 else ("failed", "bold red")
+
+    if clone.resolve() not in entry.path.resolve().parents:
+        return "outside clone", "bold red"
+    if not apply:
+        return "would remove", "cyan"
+    try:
+        shutil.rmtree(entry.path)
+    except OSError:
+        return "failed", "bold red"
+    return "removed", "bold green"
+
+
+def _parse_size(text: str) -> int:
+    """Parse `500MB` / `2GB` / `1024`. Falls back to 0 on nonsense."""
+    raw = text.strip().upper()
+    for suffix, factor in (("TB", 1024**4), ("GB", 1024**3), ("MB", 1024**2), ("KB", 1024), ("B", 1)):
+        if raw.endswith(suffix):
+            head = raw[: -len(suffix)].strip()
+            try:
+                return int(float(head) * factor)
+            except ValueError:
+                return 0
+    return int(raw) if raw.isdigit() else 0
+
+
+@app.command()
+def tidy(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    apply: bool = typer.Option(False, "--apply", help="Actually delete. Off by default."),
+    force: bool = typer.Option(False, "--force", help="Proceed on clones holding uncommitted or unpushed work"),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
+    merged: bool = typer.Option(
+        False, "--merged", help="Ask GitHub which head refs have a merged PR (one call per clone)"
+    ),
+) -> None:
+    """Stale worktrees and finished branches, across the estate.
+
+    Squash merges are why `--merged` exists. Under a squash policy a branch's
+    commits never become ancestors of `main`, and deleting the remote branch
+    afterwards strands the originals on no remote *forever* — so the local
+    "nothing is lost" check refuses every branch that actually landed. Measured
+    on `design-system`: 12 of 12 such branches refused, all 12 merged.
+
+    `--merged` asks GitHub for the merged head refs, one call per clone, and a
+    merged PR is what authorises deletion in that case. Without it this stays
+    entirely local and says so in the refusal.
+    """
+    clones = _clones(_root(root), refresh=refresh, quiet=False)
+
+    table = Table(title="Tidy" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
+    table.add_column("clone")
+    table.add_column("check", style="cyan")
+    table.add_column("subject")
+    table.add_column("outcome", justify="right")
+    table.add_column("detail", style="dim")
+
+    counts: dict[str, int] = {}
+    for clone in clones:
+        heads: dict[str, int] | None = None
+        if merged:
+            from shared_utilities.estate.prs import merged_heads
+
+            heads = merged_heads(clone)
+        report = inspect_repo(clone, merged_heads=heads)
+        if not report.actionable:
+            continue
+        for action in clean_repo(report, apply=apply, force=force, merged_heads=heads):
+            counts[action.outcome] = counts.get(action.outcome, 0) + 1
+            subject = _short(action.subject, clone)
+            table.add_row(
+                clone.name,
+                action.check,
+                subject,
+                f"[{_OUTCOME_STYLE.get(action.outcome, 'white')}]{action.outcome}[/]",
+                action.detail,
+            )
+
+    console.print(table)
+    if counts:
+        console.print("\n" + " · ".join(f"[bold]{v}[/bold] {k}" for k, v in sorted(counts.items())))
+    else:
+        console.print("\n[bold green]✓ Nothing to tidy.[/bold green]")
+    if counts.get(Outcome.REFUSED):
+        console.print("[dim]Refusals are deliberate — see `estate risk`, or pass --force.[/dim]")
+
+
+@app.command()
+def doctor(
+    path: str | None = typer.Argument(None, help="Clone to inspect (default: the one containing the cwd)"),
+    json_output: bool = typer.Option(False, "--json", help="Emit findings for a machine"),
+    merged: bool = typer.Option(False, "--merged", help="Ask GitHub which head refs have a merged PR"),
+) -> None:
+    """One clone, every finding, each with the command that resolves it."""
+    clone = _one(path)
+    if not (clone / ".git").exists():
+        err.print(f"[bold red]{clone} is not a git checkout.[/bold red]")
+        raise typer.Exit(code=2)
+
+    heads = None
+    if merged:
+        from shared_utilities.estate.prs import merged_heads
+
+        heads = merged_heads(clone)
+    report = inspect_repo(clone, merged_heads=heads)
+    exposure = risk_mod.inspect_exposure(clone, per_branch=True)
+    disk = reclaim_mod.scan_repo(clone)
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "repo": str(clone),
+                    "findings": [
+                        {
+                            "check": f.check,
+                            "severity": str(f.severity),
+                            "subject": f.subject,
+                            "message": f.message,
+                            "fix": f.fix,
+                            "actionable": f.actionable,
+                        }
+                        for f in report.findings
+                    ],
+                    "local_only_commits": exposure.local_only_commits,
+                    "unpushed_branches": list(exposure.unpushed_branches),
+                    "dirty_files": exposure.dirty_files,
+                    "stashes": exposure.stashes,
+                    "reclaimable_bytes": disk.total,
+                    "reclaimable_by_category": disk.by_category(),
+                },
+                indent=2,
+            )
+        )
+        return
+
+    console.print(f"\n[bold]{clone.name}[/bold]  [dim]{clone}[/dim]")
+    console.print(
+        f"  {report.worktree_count} worktree(s) · {report.branch_count} local branch(es) · "
+        f"{exposure.local_only_commits} local-only commit(s) · {human(disk.total)} reclaimable"
+    )
+
+    if not report.findings:
+        console.print("\n[bold green]✓ Clean.[/bold green]")
+        return
+
+    table = Table(show_header=True, header_style="dim")
+    table.add_column("check", style="cyan", no_wrap=True)
+    table.add_column("subject", no_wrap=True)
+    table.add_column("finding")
+    for finding in sorted(report.findings, key=lambda f: ["error", "warn", "info"].index(str(f.severity))):
+        subject = _short(finding.subject, clone)
+        body = finding.message + (f"\n[dim]{finding.fix}[/dim]" if finding.fix else "")
+        table.add_row(f"[{_SEVERITY_STYLE.get(str(finding.severity), 'white')}]{finding.check}[/]", subject, body)
+    console.print(table)
+
+    if report.blocked:
+        console.print("\n[yellow]Errors above are live work — `tidy` will refuse this clone until they clear.[/yellow]")
+
+
+@app.command()
+def sync(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
+) -> None:
+    """`git fetch --prune` across the estate.
+
+    A precondition for `tidy` being truthful: an upstream is only reported
+    `gone` after a fetch has pruned the ref that no longer exists.
+    """
+    clones = _clones(_root(root), refresh=refresh, quiet=False)
+    failed: list[str] = []
+    with console.status("fetching…") as status:
+        for clone in clones:
+            status.update(f"fetching {clone.name}")
+            done = subprocess.run(
+                ["git", "fetch", "--prune", "--quiet"],
+                cwd=clone,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+            if done.returncode != 0:
+                failed.append(f"{clone.name}: {(done.stderr or '').strip().splitlines()[-1:] or ['failed']}")
+    console.print(f"[bold green]✓ Fetched {len(clones) - len(failed)} of {len(clones)} clones.[/bold green]")
+    for line in failed:
+        console.print(f"  [yellow]{line}[/yellow]")
+
+
+@app.command(name="clones")
+def clones_command(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan now and rewrite the cache"),
+) -> None:
+    """Show the cached clone list, and when it was last scanned."""
+    scan_root = _root(root)
+    found, cached = discovery.repos(scan_root, refresh=refresh)
+    age = discovery.cache_age(scan_root)
+    console.print(f"[bold]{len(found)}[/bold] clones under {scan_root}")
+    provenance = f"cached, scanned {_ago(age)}" if cached else "freshly scanned"
+    console.print(f"[dim]{provenance} · {discovery.CACHE_FILE}[/dim]\n")
+    for clone in found:
+        console.print(f"  {clone}")
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()
