@@ -26,6 +26,11 @@ from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
+from shared_utilities.repo_governance.issue_triage import (
+    IssueItem,
+    build_triage_dashboard,
+    fetch_repo_issues,
+)
 from shared_utilities.repo_governance.label_taxonomy import (
     inspect_repo_labels,
     sync_repo_labels,
@@ -1532,6 +1537,81 @@ def environments_command(
         console.print("[dim]Run with --apply to synchronize.[/dim]")
     elif audit:
         console.print("\n[bold green]SUCCESS: all inspected repos have their declared environments.[/bold green]")
+
+
+@app.command(name="issue-triage")
+def issue_triage_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    repo: str | None = typer.Option(None, "--repo", "-r", help="Target GitHub repo (e.g. rtkelly13/design-system)"),
+    label: str | None = typer.Option(None, "--label", "-l", help="Filter issues by label"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output triage findings as JSON"),
+) -> None:
+    """Terminal dashboard for open issues across the estate categorized into actionable buckets."""
+    repos_to_scan: list[str] = []
+    if repo:
+        repos_to_scan.append(repo)
+    else:
+        targets = resolve_target_directories(path, all)
+        for target in targets:
+            name = get_gh_repo_name(target)
+            if name and name not in repos_to_scan:
+                repos_to_scan.append(name)
+
+    all_issues: list[IssueItem] = []
+    for r in repos_to_scan:
+        all_issues.extend(fetch_repo_issues(r, label=label))
+
+    dashboard = build_triage_dashboard(all_issues)
+
+    if json_output:
+        typer.echo(json.dumps(dashboard.model_dump(mode="json"), indent=2))
+        return
+
+    title = f"Open Source Issue Triage: {dashboard.total_issues} Open Issues Across {len(repos_to_scan)} Repos"
+    console.print(Panel.fit(f"[bold cyan]{title}[/bold cyan]", border_style="cyan"))
+
+    # 1. Needs Triage
+    console.print(
+        f"\n[bold red]🚨 NEEDS TRIAGE (No type label and 0 responses) ({len(dashboard.needs_triage)})[/bold red]"
+    )
+    if not dashboard.needs_triage:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.needs_triage:
+        author_str = f" by @{item.author}" if item.author else ""
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title}{author_str}")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 2. Active Bugs
+    console.print(f"\n[bold red]🐛 ACTIVE BUGS ({len(dashboard.active_bugs)})[/bold red]")
+    if not dashboard.active_bugs:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.active_bugs:
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title} [red][type: bug][/red]")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 3. Community
+    console.print(f"\n[bold magenta]🙋 COMMUNITY / GOOD FIRST ISSUE ({len(dashboard.community)})[/bold magenta]")
+    if not dashboard.community:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.community:
+        lbls = [label_name for label_name in item.labels if label_name.lower() in ("good first issue", "help wanted")]
+        tag_str = f" [{', '.join(lbls)}]" if lbls else ""
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title}[magenta]{tag_str}[/magenta]")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 4. Stale Repro
+    console.print(f"\n[bold yellow]💤 STALE WAITING ON REPRO (> 14 days) ({len(dashboard.stale_repro)})[/bold yellow]")
+    if not dashboard.stale_repro:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.stale_repro:
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title} [yellow][status: needs-repro][/yellow]")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    if dashboard.other:
+        console.print(f"\n[dim]Other open issues (already triaged): {len(dashboard.other)}[/dim]")
 
 
 @app.command()
