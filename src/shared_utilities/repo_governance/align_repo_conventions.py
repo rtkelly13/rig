@@ -45,6 +45,13 @@ from shared_utilities.repo_governance.oss_templates import (
     sync_oss_templates,
 )
 from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
+from shared_utilities.repo_governance.pr_triage import (
+    PRItem,
+    build_pr_triage_dashboard,
+    fetch_repo_prs,
+    merge_ready_pr,
+    update_behind_pr,
+)
 from shared_utilities.repo_governance.release_environments import (
     fetch_current_environments,
     sync_repo_environments,
@@ -1612,6 +1619,112 @@ def issue_triage_command(
 
     if dashboard.other:
         console.print(f"\n[dim]Other open issues (already triaged): {len(dashboard.other)}[/dim]")
+
+
+@app.command(name="pr-triage")
+def pr_triage_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    repo: str | None = typer.Option(None, "--repo", "-r", help="Target GitHub repo (e.g. rtkelly13/design-system)"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    update_behind: bool = typer.Option(False, "--update-behind", help="Update branch for PRs behind main"),
+    merge_ready: bool = typer.Option(False, "--merge-ready", help="Squash and merge PRs that are ready"),
+    json_output: bool = typer.Option(False, "--json", help="Output PR triage findings as JSON"),
+) -> None:
+    """Terminal dashboard for open PRs with automated batch actions."""
+    repos_to_scan: list[str] = []
+    if repo:
+        repos_to_scan.append(repo)
+    else:
+        targets = resolve_target_directories(path, all)
+        for target in targets:
+            name = get_gh_repo_name(target)
+            if name and name not in repos_to_scan:
+                repos_to_scan.append(name)
+
+    all_prs: list[PRItem] = []
+    for r in repos_to_scan:
+        all_prs.extend(fetch_repo_prs(r))
+
+    dashboard = build_pr_triage_dashboard(all_prs)
+
+    if json_output:
+        typer.echo(json.dumps(dashboard.model_dump(mode="json"), indent=2))
+        return
+
+    title = f"Open Source Pull Request Triage: {dashboard.total_prs} Open PRs Across {len(repos_to_scan)} Repos"
+    console.print(Panel.fit(f"[bold cyan]{title}[/bold cyan]", border_style="cyan"))
+
+    # 1. Ready
+    console.print(f"\n[bold green]🟢 READY TO MERGE ({len(dashboard.ready)})[/bold green]")
+    if not dashboard.ready:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.ready:
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title} (branch: {item.head_branch})")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 2. Behind
+    console.print(f"\n[bold yellow]🟡 BEHIND MAIN ({len(dashboard.behind)})[/bold yellow]")
+    if not dashboard.behind:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.behind:
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title} (branch: {item.head_branch})")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 3. Blocked
+    console.print(f"\n[bold red]🔴 BLOCKED / FAILING ({len(dashboard.blocked)})[/bold red]")
+    if not dashboard.blocked:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.blocked:
+        reasons: list[str] = []
+        if item.is_draft:
+            reasons.append("draft")
+        if item.mergeable == "CONFLICTING":
+            reasons.append("conflict")
+        if item.failed_checks:
+            reasons.append(f"failing: {', '.join(item.failed_checks)}")
+        if item.missing_required_checks:
+            reasons.append(f"missing: {', '.join(item.missing_required_checks)}")
+        reason_str = f" [{', '.join(reasons)}]" if reasons else ""
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title}[red]{reason_str}[/red]")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 4. Pending
+    console.print(f"\n[bold cyan]⏳ IN FLIGHT / PENDING ({len(dashboard.pending)})[/bold cyan]")
+    if not dashboard.pending:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.pending:
+        pending_str = f" [pending: {', '.join(item.pending_checks)}]" if item.pending_checks else ""
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title}[cyan]{pending_str}[/cyan]")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # 5. Stale
+    console.print(f"\n[bold magenta]💤 STALE / IDLE (> 14 days) ({len(dashboard.stale)})[/bold magenta]")
+    if not dashboard.stale:
+        console.print("  [dim]None[/dim]")
+    for item in dashboard.stale:
+        console.print(f"  • [bold]{item.short_ref}[/bold]: {item.title}")
+        console.print(f"    [dim]{item.url}[/dim]")
+
+    # Batch Actions
+    if update_behind and dashboard.behind:
+        console.print("\n[bold yellow]── Updating behind branches ──[/bold yellow]")
+        for item in dashboard.behind:
+            ok, msg = update_behind_pr(item)
+            if ok:
+                console.print(f"  [green]✓ {msg}[/green]")
+            else:
+                console.print(f"  [red]✗ {msg}[/red]")
+
+    if merge_ready and dashboard.ready:
+        console.print("\n[bold green]── Merging ready PRs ──[/bold green]")
+        for item in dashboard.ready:
+            ok, msg = merge_ready_pr(item)
+            if ok:
+                console.print(f"  [green]✓ {msg}[/green]")
+            else:
+                console.print(f"  [red]✗ {msg}[/red]")
 
 
 @app.command()
