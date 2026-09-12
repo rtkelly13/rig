@@ -56,6 +56,7 @@ from shared_utilities.repo_governance.release_environments import (
     fetch_current_environments,
     sync_repo_environments,
 )
+from shared_utilities.repo_governance.vercel_gating import audit_projects
 
 console = Console()
 _SEVERITY_STYLES = {"error": "bold red", "warn": "yellow", "info": "dim"}
@@ -1997,6 +1998,86 @@ def _append_waiver_stubs(repo_path: pathlib.Path, result: AuditResult) -> int:
     existing.waivers.extend(additions)
     waiver_path.write_text(json.dumps(existing.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8")
     return len(additions)
+
+
+@app.command(name="vercel-gating")
+def vercel_gating_command(
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(False, "--all", "-a", help="Check every Vercel project in the team, not just this repo's"),
+    days: int | None = typer.Option(None, "--days", help="Window for observed deployments (default: config)"),
+) -> None:
+    """Audits that Vercel-linked repos do not *create* deployments for branch pushes.
+
+    The Hobby quota is spent when a deployment is created, not when it builds, so
+    ``ignoreCommand`` skipping is not gating — see docs/repo-governance.md.
+    """
+    cfg = load_policy_config()
+    if path and not pathlib.Path(path).expanduser().exists():
+        named = personal_repos_dir() / pathlib.Path(path).name
+        if (named / ".git").exists():
+            path = str(named)
+    target_dirs = resolve_target_directories(path, all)
+    if path and not target_dirs:
+        console.print(f"[bold red]❌ No repository found at {path}[/bold red]")
+        raise typer.Exit(2)
+    only_repo = None if all or not target_dirs else target_dirs[0].name
+
+    rules = cfg.vercel_gating(only_repo or "")
+    team_id = rules.team_id or os.environ.get("VERCEL_TEAM_ID", "")
+    if not team_id:
+        console.print("[bold red]❌ No Vercel team id: set defaults.vercel.team_id or VERCEL_TEAM_ID[/bold red]")
+        raise typer.Exit(2)
+    window = days if days else rules.window_days
+
+    try:
+        results = audit_projects(
+            team_id=team_id,
+            window_days=window,
+            repos_dir=personal_repos_dir(),
+            only_repo=only_repo,
+        )
+    except RuntimeError as exc:
+        console.print(f"[bold red]❌ {exc}[/bold red]")
+        raise typer.Exit(2) from exc
+
+    if not results:
+        console.print(f"[yellow]No linked Vercel projects for {only_repo or 'the team'}[/yellow]")
+        raise typer.Exit(0)
+
+    table = Table(title=f"Vercel deployment-creation gating (window: {window}d)")
+    table.add_column("Project", style="bold white")
+    table.add_column("Repo", style="dim")
+    table.add_column("Creates on push")
+    table.add_column("vercel.json gate")
+    table.add_column("Verdict", style="bold")
+
+    errors = 0
+    for facts, findings in results:
+        errors += sum(1 for f in findings if f.severity == "error")
+        deny_all = any(p in ("*", "**") for p in (facts.deny or ()))
+        if facts.allow is None:
+            gate = "—"
+        else:
+            gate = f"{len(facts.allow)} allowed / {'deny-all' if deny_all else 'NO FALLBACK'}"
+        create = {"enabled": "all branches", "disabled": "off"}.get(facts.create_deployments or "", "legacy")
+        error_rules = [f.rule for f in findings if f.severity == "error"]
+        warn_rules = [f.rule for f in findings if f.severity == "warn"]
+        if error_rules:
+            verdict = "[red]" + "; ".join(error_rules) + "[/red]"
+        elif warn_rules:
+            verdict = "[yellow]" + "; ".join(warn_rules) + "[/yellow]"
+        else:
+            verdict = "[green]✓ gated[/green]"
+        table.add_row(facts.name, facts.repo or "—", create, gate, verdict)
+    console.print(table)
+
+    for facts, findings in results:
+        for finding in findings:
+            style = _SEVERITY_STYLES.get(finding.severity, "white")
+            console.print(f"  [{style}]{finding.rule}[/{style}] {facts.name}: {finding.detail}")
+
+    if errors:
+        raise typer.Exit(1)
 
 
 def main():

@@ -28,6 +28,7 @@ __all__ = [
     "EnvironmentPolicy",
     "ManageDecision",
     "RepoSelectionRules",
+    "VercelGatingRules",
     "should_manage_repo",
     "GitignoreEntry",
     "PolicyConfig",
@@ -204,6 +205,26 @@ class AgentsMdRules:
 
 
 @dataclass(frozen=True)
+class VercelGatingRules:
+    """Account facts for the Vercel deployment-creation audit.
+
+    The audit itself is driven by the Vercel API, not the config — but the team id
+    is an account fact that should be written down in one place rather than
+    exported into the environment of whoever remembers it.
+    """
+
+    team_id: str = ""
+    window_days: int = 3
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> VercelGatingRules:
+        return cls(
+            team_id=str(raw.get("team_id") or ""),
+            window_days=int(raw.get("window_days") or 3),
+        )
+
+
+@dataclass(frozen=True)
 class ManageDecision:
     """Whether a repo is in scope, and why not when it is not."""
 
@@ -323,6 +344,11 @@ class PolicyConfig:
         """Return the `AGENTS.md` hygiene rules for *repo*."""
         raw = cast("dict[str, Any]", self._resolve(repo, "agents_md_hygiene") or {})
         return AgentsMdRules.from_dict(raw)
+
+    def vercel_gating(self, repo: str) -> VercelGatingRules:
+        """Return the Vercel account facts used by the creation-gate audit."""
+        raw = cast("dict[str, Any]", self._resolve(repo, "vercel") or {})
+        return VercelGatingRules.from_dict(raw)
 
     def has_policy(self, repo: str, policy: str) -> bool:
         """Return True if *repo*'s profile declares *policy* in its policies list."""
