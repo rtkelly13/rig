@@ -44,6 +44,10 @@ from shared_utilities.repo_governance.oss_templates import (
     inspect_oss_templates,
     sync_oss_templates,
 )
+from shared_utilities.repo_governance.pages_manager import (
+    align_pages,
+    inspect_pages,
+)
 from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
 from shared_utilities.repo_governance.pr_triage import (
     PRItem,
@@ -1545,6 +1549,72 @@ def environments_command(
         console.print("[dim]Run with --apply to synchronize.[/dim]")
     elif audit:
         console.print("\n[bold green]SUCCESS: all inspected repos have their declared environments.[/bold green]")
+
+
+@app.command(name="pages")
+def pages_command(
+    path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    audit: bool = typer.Option(False, "--audit", help="Audit GitHub Pages configuration without mutating"),
+    apply: bool = typer.Option(False, "--apply", help="Enforce GitHub Pages configuration on GitHub"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview Pages changes without applying"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+) -> None:
+    """Audits and synchronizes GitHub Pages and custom domain configuration declared in the profile."""
+    if not apply:
+        audit = True
+
+    targets = resolve_target_directories(path, all)
+    console.print(Panel.fit("[bold cyan]GitHub Pages Governance[/bold cyan]", border_style="cyan"))
+
+    cfg = load_policy_config()
+    failures = 0
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if not repo_name:
+            console.print(f"[yellow]? {target.name}: no GitHub remote, skipped[/yellow]")
+            continue
+
+        policy = cfg.pages(repo_name)
+        if not policy or not policy.enabled:
+            console.print(f"[dim]· {target.name} ({repo_name}): Pages not enabled in profile, skipped[/dim]")
+            continue
+
+        if apply:
+            res = align_pages(repo_name, policy, dry_run=dry_run)
+            status = res.get("status")
+            cname_str = policy.cname or "default domain"
+            if status == "aligned":
+                console.print(f"[dim]· {target.name} ({repo_name}): Pages up to date ({cname_str})[/dim]")
+            elif status == "dry_run":
+                console.print(
+                    f"[yellow]~ {target.name} ({repo_name}): would configure Pages: {res.get('actions')}[/yellow]"
+                )
+            elif status == "success":
+                console.print(
+                    f"[green]✓ {target.name} ({repo_name}): Pages configured: {res.get('actions_taken')}[/green]"
+                )
+            else:
+                failures += 1
+                err = res.get("error")
+                console.print(f"[bold red]✗ {target.name} ({repo_name}): failed to align Pages ({err})[/bold red]")
+        else:
+            current = inspect_pages(repo_name, expected=policy)
+            if current.get("is_aligned"):
+                cname_str = current.get("cname") or "default domain"
+                console.print(f"[green]✓ {target.name} ({repo_name}): Pages aligned ({cname_str})[/green]")
+            else:
+                failures += 1
+                reasons = ", ".join(current.get("drift_reasons", [])) or "not aligned"
+                console.print(f"[yellow]! {target.name} ({repo_name}): Pages drift detected: {reasons}[/yellow]")
+
+    if audit and failures > 0:
+        console.print(f"\n[bold yellow]Audit complete: {failures} repo(s) have Pages drift.[/bold yellow]")
+        console.print("[dim]Run with --apply to synchronize.[/dim]")
+        raise typer.Exit(1)
+    elif audit:
+        console.print("\n[bold green]SUCCESS: all inspected repos have aligned Pages configurations.[/bold green]")
 
 
 @app.command(name="issue-triage")

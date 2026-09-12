@@ -27,6 +27,7 @@ __all__ = [
     "BranchCleanupRules",
     "EnvironmentPolicy",
     "ManageDecision",
+    "PagesPolicy",
     "RepoSelectionRules",
     "VercelGatingRules",
     "should_manage_repo",
@@ -225,6 +226,25 @@ class VercelGatingRules:
 
 
 @dataclass(frozen=True)
+class PagesPolicy:
+    """GitHub Pages configuration policy for a repository."""
+
+    enabled: bool = False
+    build_type: str = "workflow"  # "workflow" (GitHub Actions) or "legacy"
+    cname: str | None = None
+    https_enforced: bool = True
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> PagesPolicy:
+        return cls(
+            enabled=bool(raw.get("enabled", False)),
+            build_type=str(raw.get("build_type") or "workflow"),
+            cname=str(raw.get("cname")) if raw.get("cname") else None,
+            https_enforced=bool(raw.get("https_enforced", True)),
+        )
+
+
+@dataclass(frozen=True)
 class ManageDecision:
     """Whether a repo is in scope, and why not when it is not."""
 
@@ -349,6 +369,11 @@ class PolicyConfig:
         """Return the Vercel account facts used by the creation-gate audit."""
         raw = cast("dict[str, Any]", self._resolve(repo, "vercel") or {})
         return VercelGatingRules.from_dict(raw)
+
+    def pages(self, repo: str) -> PagesPolicy:
+        """Return the GitHub Pages policy for *repo*."""
+        raw = cast("dict[str, Any]", self._resolve(repo, "pages") or {})
+        return PagesPolicy.from_dict(raw)
 
     def has_policy(self, repo: str, policy: str) -> bool:
         """Return True if *repo*'s profile declares *policy* in its policies list."""

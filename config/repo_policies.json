@@ -124,6 +124,24 @@
         "notes-old-clone",
         "shared-utilities"
       ]
+    },
+    "documentation_portal": {
+      "description": "Public documentation portals deployed to GitHub Pages with custom domains.",
+      "policies": [
+        "squash_merge_only",
+        "pinned_action_shas",
+        "agents_md_hygiene",
+        "github_pages"
+      ],
+      "pages": {
+        "enabled": true,
+        "build_type": "workflow",
+        "cname": "docs.ryankelly.dev",
+        "https_enforced": true
+      },
+      "repos": [
+        "docs.ryankelly.dev"
+      ]
     }
   }
 }
