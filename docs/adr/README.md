@@ -31,3 +31,12 @@ This directory contains the durable architectural ledger for `shared-utilities`.
 | **[0014](0014-multi-identity-git-directory-routing.md)** | Multi-Identity Git Routing via Conditional Directory Includes | Git / SSH | Accepted |
 | **[0015](0015-non-destructive-ai-assistant-configuration.md)** | Non-Destructive AI Assistant Baseline Configuration | AI Coding Agents | Accepted |
 | **[0016](0016-plugin-based-skills-vendoring-and-mirroring.md)** | Plugin-Based Skills Vendoring and Global Directory Mirroring | Skills Subsystem | Accepted |
+
+---
+
+## 3. Estate & Virtual Monorepo Management (`workspace`)
+
+| ADR | Title | Scope | Status |
+| :--- | :--- | :--- | :--- |
+| **[0017](0017-virtual-monorepo-estate-workspace-cli.md)** | Virtual Monorepo Estate Management via `workspace` CLI | Estate Orchestration | Accepted |
+
