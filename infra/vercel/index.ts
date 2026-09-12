@@ -1,6 +1,7 @@
 import * as pulumi from '@pulumi/pulumi';
 import * as vercel from '@pulumiverse/vercel';
-import { domainResourceName, envResourceName, projectResourceName } from './naming';
+import { DNS_RECORDS } from './dns';
+import { dnsResourceName, domainResourceName, envResourceName, projectResourceName } from './naming';
 import { type SiteSpec, SITES } from './sites';
 
 /**
@@ -51,10 +52,9 @@ function projectIdFor(site: SiteSpec): pulumi.Input<string> {
   const project = new vercel.Project(projectResourceName(site.key), {
     name: site.projectName,
     teamId,
-    // Left unset on purpose: each repo's `vercel.json` declares its framework
-    // (`null` for the static Storybooks) and takes precedence regardless.
-    framework: undefined,
+    framework: site.framework,
     nodeVersion: site.nodeVersion,
+    serverlessFunctionRegion: site.serverlessFunctionRegion,
     rootDirectory: site.rootDirectory,
     ignoreCommand: site.ignoreCommand,
     gitRepository: {
@@ -102,5 +102,24 @@ for (const site of selected) {
   };
 }
 
+const dnsSummary: Record<string, string> = {};
+
+if (!only) {
+  for (const record of DNS_RECORDS) {
+    new vercel.DnsRecord(dnsResourceName(record.domain, record.name, record.type), {
+      domain: record.domain,
+      teamId,
+      name: record.name,
+      type: record.type,
+      value: record.value,
+      ttl: record.ttl ?? 60,
+      comment: record.comment,
+    });
+    dnsSummary[`${record.name}.${record.domain}`] = `${record.type} -> ${record.value}`;
+  }
+}
+
 export const sites = summary;
+export const dns = dnsSummary;
 export const managedSiteCount = selected.length;
+

@@ -32,3 +32,9 @@ export function domainResourceName(siteKey: string, domain: string): string {
 export function envResourceName(siteKey: string, key: string): string {
   return `${siteKey}-env-${key.toLowerCase()}`;
 }
+
+/** The `vercel.DnsRecord` resource name for an external DNS record. */
+export function dnsResourceName(domain: string, name: string, type: string): string {
+  return `dns-${resourceSuffix(domain)}-${name}-${type.toLowerCase()}`;
+}
+

@@ -74,6 +74,8 @@ export interface SiteSpec {
   ignoreCommand?: string;
 
   nodeVersion?: string;
+  framework?: string;
+  serverlessFunctionRegion?: string;
   domains: DomainSpec[];
   environmentVariables?: EnvVarSpec[];
 
@@ -118,11 +120,12 @@ export const SITES: SiteSpec[] = [
   {
     key: 'blog',
     projectName: 'blog',
-    ownership: 'adopt',
-    // Informational only — `adopt` looks the project up by name and never
-    // reconciles these.
+    ownership: 'manage',
     repo: 'rtkelly13/blog',
-    productionBranch: 'main',
+    productionBranch: 'production',
+    nodeVersion: '24.x',
+    framework: 'nextjs',
+    serverlessFunctionRegion: 'iad1',
     domains: [
       { domain: 'ryankelly.dev' },
       { domain: 'blog.ryankelly.dev' },
@@ -141,7 +144,7 @@ export const SITES: SiteSpec[] = [
     // it. Everything else here was adopted.
     ownership: 'manage',
     repo: 'rtkelly13/blog',
-    productionBranch: 'main',
+    productionBranch: 'production',
     nodeVersion: '22.x',
     // Reads `storybook-site/vercel.json` so the blog's own root `vercel.json`
     // (which deploys the Next.js site) does not apply here.
@@ -172,7 +175,7 @@ export const SITES: SiteSpec[] = [
     projectName: 'design-system-storybook',
     ownership: 'manage',
     repo: 'rtkelly13/design-system',
-    productionBranch: 'main',
+    productionBranch: 'production',
     nodeVersion: '22.x',
     domains: [
       { domain: 'design-system.ryankelly.dev' },
