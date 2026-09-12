@@ -11,6 +11,8 @@ from shared_utilities.workspace.engine import (
     audit_estate,
     clean_estate_item,
     load_managed_specs,
+    sync_estate_code_workspace,
+    sync_estate_router,
 )
 from shared_utilities.workspace.models import (
     EstateItem,
@@ -150,3 +152,39 @@ def test_cli_audit_strict(mock_estate: tuple[pathlib.Path, pathlib.Path]):
         ["audit", "--root", str(estate_dir), "--config", str(config_file), "--strict"],
     )
     assert res.exit_code == 1
+
+
+def test_sync_engine_router_and_workspace(mock_estate: tuple[pathlib.Path, pathlib.Path]):
+    estate_dir, config_file = mock_estate
+    specs = load_managed_specs(config_file)
+
+    agents_path, claude_path = sync_estate_router(estate_dir, specs)
+    assert agents_path.is_file()
+    assert claude_path.is_symlink()
+    assert claude_path.resolve() == agents_path.resolve()
+
+    content = agents_path.read_text(encoding="utf-8")
+    assert "Personal code estate virtual monorepo" in content
+    assert "my-managed-app" in content
+
+    ws_file = sync_estate_code_workspace(estate_dir, specs)
+    assert ws_file.is_file()
+    ws_data = json.loads(ws_file.read_text(encoding="utf-8"))
+    assert "folders" in ws_data
+    # Only present folders should be included
+    folder_names = [f["name"] for f in ws_data["folders"]]
+    assert "my-managed-app" in folder_names
+    assert "missing-app" not in folder_names
+
+
+def test_cli_sync(mock_estate: tuple[pathlib.Path, pathlib.Path]):
+    estate_dir, config_file = mock_estate
+    res = runner.invoke(
+        app,
+        ["sync", "--root", str(estate_dir), "--config", str(config_file)],
+    )
+    assert res.exit_code == 0
+    assert "Estate orchestration successfully synchronized" in res.stdout
+    assert (estate_dir / "AGENTS.md").is_file()
+    assert (estate_dir / "CLAUDE.md").is_symlink()
+    assert (estate_dir / "personal.code-workspace").is_file()

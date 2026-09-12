@@ -18,6 +18,8 @@ from shared_utilities.workspace.engine import (
     clean_estate_item,
     estate_root_path,
     load_managed_specs,
+    sync_estate_code_workspace,
+    sync_estate_router,
 )
 
 app = typer.Typer(
@@ -167,6 +169,30 @@ def clean_command(
             console.print(f"  [green]{msg}[/green]")
         else:
             console.print(f"  [red]{msg}[/red]")
+
+
+@app.command(name="sync")
+def sync_command(
+    root: str | None = typer.Option(None, "--root", "-r", help="Path to personal estate root directory"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json registry file"),
+) -> None:
+    """Synchronize root AGENTS.md, CLAUDE.md symlink, and personal.code-workspace."""
+    estate_dir = estate_root_path(root)
+    cfg_path = pathlib.Path(config).resolve() if config else None
+    specs = load_managed_specs(cfg_path)
+
+    console.print(f"[bold cyan]Synchronizing estate orchestration in {estate_dir}...[/bold cyan]\n")
+
+    # 1. Sync AGENTS.md and symlink CLAUDE.md
+    agents_path, claude_path = sync_estate_router(estate_dir, specs)
+    console.print(f"  ✓ Generated [green]{agents_path.name}[/green] ({len(specs)} managed projects mapped)")
+    console.print(f"  ✓ Updated symlink [green]{claude_path.name}[/green] -> [dim]{agents_path.name}[/dim]")
+
+    # 2. Sync personal.code-workspace
+    code_ws_path = sync_estate_code_workspace(estate_dir, specs)
+    console.print(f"  ✓ Synchronized [green]{code_ws_path.name}[/green]")
+
+    console.print("\n[bold green]Estate orchestration successfully synchronized.[/bold green]")
 
 
 def main() -> None:

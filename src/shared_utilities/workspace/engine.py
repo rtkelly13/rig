@@ -242,3 +242,106 @@ def clean_estate_item(
         return True, f"Removed {item.name}"
     except Exception as exc:
         return False, f"Failed to remove {item.name}: {exc}"
+
+
+def generate_root_agents_md(specs: list[ManagedRepoSpec]) -> str:
+    """Generates the content for the estate root AGENTS.md router according to ADR 0017."""
+    lines: list[str] = [
+        "# AGENTS.md",
+        "",
+        "Personal code estate virtual monorepo (`/Users/ryankelly/code/personal`).",
+        "",
+        "This repository root is a **progressive-disclosure router**. Individual project context, commands,",
+        "and coding standards live in each child repository's localized `AGENTS.md`.",
+        "",
+        "## Estate Governance & Tooling",
+        "",
+        "- **Tooling & Orchestration Source**: All cross-repo tooling, CLI automation, and workspace management",
+        "  reside in `shared-utilities`. Use `uv run workspace <command>` for estate management.",
+        "- **Invariants**: Nothing exists in `/Users/ryankelly/code/personal/` without the `workspace` CLI",
+        "  managing it.",
+        "- **Python Execution**: Always use `uv run` or `uv`. Never run bare `python` or `python3`.",
+        "- **Git Conventions**: Linear history with PR squash-and-merge; never commit directly to primary branches.",
+        "",
+        "## Domain Map & Managed Repositories",
+        "",
+        "| Repository | Domain | Description | Scope Guide |",
+        "|---|---|---|---|",
+    ]
+
+    for spec in specs:
+        if not spec.enabled:
+            continue
+        domain = spec.domain or "General"
+        desc = spec.description or "-"
+        guide = f"[{spec.name}/AGENTS.md](./{spec.name}/AGENTS.md)"
+        lines.append(f"| [`{spec.name}`](./{spec.name}) | {domain} | {desc} | {guide} |")
+
+    lines.extend(
+        [
+            "",
+            "## Working Rules for Agents",
+            "",
+            "1. **Navigate to the target repo**: When tasked with work on an application or library, inspect that",
+            "   repo's local `AGENTS.md` and README for its specific tech stack, test runner, and guidelines.",
+            "2. **Maintain Estate Cleanliness**: Do not create arbitrary scratch folders or files in the estate root.",
+            "   Use `shared-utilities/temp/` or in-repo scratch areas.",
+            "3. **Synchronize Changes**: If adding a new repository to the estate, register it in",
+            "   `shared-utilities/config/managed-projects.json` and run `uv run workspace sync`.",
+            "",
+        ]
+    )
+
+    return "\n".join(lines)
+
+
+def sync_estate_router(
+    estate_dir: pathlib.Path,
+    specs: list[ManagedRepoSpec],
+) -> tuple[pathlib.Path, pathlib.Path]:
+    """Writes root AGENTS.md and symlinks CLAUDE.md in the estate root directory."""
+    agents_md_path = estate_dir / "AGENTS.md"
+    claude_md_path = estate_dir / "CLAUDE.md"
+
+    content = generate_root_agents_md(specs)
+    agents_md_path.write_text(content, encoding="utf-8")
+
+    # Symlink CLAUDE.md -> AGENTS.md for compatibility
+    if claude_md_path.is_symlink() or claude_md_path.exists():
+        claude_md_path.unlink()
+    claude_md_path.symlink_to("AGENTS.md")
+
+    return agents_md_path, claude_md_path
+
+
+def sync_estate_code_workspace(
+    estate_dir: pathlib.Path,
+    specs: list[ManagedRepoSpec],
+) -> pathlib.Path:
+    """Generates and updates personal.code-workspace with all active managed repositories."""
+    workspace_file = estate_dir / "personal.code-workspace"
+    folders: list[dict[str, str]] = []
+
+    # Preserve present folders in sorted order
+    for spec in sorted(specs, key=lambda s: s.name.lower()):
+        if not spec.enabled:
+            continue
+        target_path = estate_dir / spec.name
+        if target_path.exists():
+            folders.append({"name": spec.name, "path": spec.name})
+
+    existing_settings: dict[str, Any] = {}
+    if workspace_file.is_file():
+        try:
+            raw = json.loads(workspace_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and "settings" in raw and isinstance(raw["settings"], dict):
+                existing_settings = cast("dict[str, Any]", raw["settings"])
+        except Exception:
+            pass
+
+    payload = {
+        "folders": folders,
+        "settings": existing_settings,
+    }
+    workspace_file.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return workspace_file
