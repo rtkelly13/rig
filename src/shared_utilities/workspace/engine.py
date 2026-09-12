@@ -1,0 +1,244 @@
+"""Core engine for virtual monorepo estate auditing, inspection, and cleanup.
+
+Enforces the architectural invariant (ADR 0017) that nothing exists in the
+personal folder (/Users/ryankelly/code/personal/) without the CLI managing it.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import shutil
+import subprocess
+from typing import Any, cast
+
+from shared_utilities.workspace.models import (
+    EstateItem,
+    EstateItemKind,
+    ManagedRepoSpec,
+    WorkspaceAuditResult,
+)
+
+DEFAULT_ESTATE_ROOT = pathlib.Path("/Users/ryankelly/code/personal")
+CONFIG_RELATIVE_PATH = pathlib.Path("config") / "managed-projects.json"
+
+# File or directory names recognized as root workspace orchestration assets
+KNOWN_SYSTEM_ENTRIES = frozenset(
+    {
+        ".claude",
+        ".DS_Store",
+        "personal.code-workspace",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "TODO.md",
+    }
+)
+
+
+def estate_root_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
+    """Returns the code estate root (defaults to personal folder)."""
+    if explicit:
+        return pathlib.Path(explicit).resolve()
+    # Check parent directory of shared-utilities if running in local clone
+    repo_root = pathlib.Path(__file__).resolve().parents[3]
+    if repo_root.parent.exists() and (repo_root.parent / "shared-utilities").exists():
+        return repo_root.parent.resolve()
+    return DEFAULT_ESTATE_ROOT
+
+
+def config_file_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
+    """Locates managed-projects.json registry file."""
+    if explicit:
+        return pathlib.Path(explicit).resolve()
+    repo_root = pathlib.Path(__file__).resolve().parents[3]
+    candidate = repo_root / CONFIG_RELATIVE_PATH
+    if candidate.is_file():
+        return candidate
+    return pathlib.Path.cwd() / CONFIG_RELATIVE_PATH
+
+
+def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec]:
+    """Loads all managed repository specifications from JSON configuration."""
+    cfg = path or config_file_path()
+    if not cfg.is_file():
+        return []
+    try:
+        raw = json.loads(cfg.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return []
+        raw_dict = cast("dict[str, object]", raw)
+        items = raw_dict.get("projects", [])
+        if not isinstance(items, list):
+            return []
+        specs: list[ManagedRepoSpec] = []
+        for item in cast("list[object]", items):
+            if not isinstance(item, dict):
+                continue
+            entry = cast("dict[str, Any]", item)
+            specs.append(
+                ManagedRepoSpec(
+                    name=str(entry.get("name", "")),
+                    repo=str(entry.get("repo", "")),
+                    description=str(entry.get("description", "")),
+                    domain=str(entry.get("domain", "")),
+                    branch=str(entry.get("branch")) if entry.get("branch") is not None else None,
+                    enabled=bool(entry.get("enabled", True)),
+                )
+            )
+        return specs
+    except Exception:
+        return []
+
+
+def get_git_remote_url(repo_path: pathlib.Path) -> str | None:
+    """Retrieves origin remote URL for a local git clone."""
+    try:
+        res = subprocess.run(
+            ["git", "config", "--get", "remote.origin.url"],
+            cwd=repo_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        url = res.stdout.strip()
+        return url or None
+    except Exception:
+        return None
+
+
+def audit_estate(
+    root: pathlib.Path | None = None,
+    specs: list[ManagedRepoSpec] | None = None,
+) -> WorkspaceAuditResult:
+    """Audits the estate root directory against declared managed specifications."""
+    estate_dir = root or estate_root_path()
+    managed_specs = specs if specs is not None else load_managed_specs()
+    managed_names = {s.name for s in managed_specs if s.enabled}
+
+    result = WorkspaceAuditResult(estate_root=estate_dir)
+
+    if not estate_dir.exists() or not estate_dir.is_dir():
+        return result
+
+    discovered_names: set[str] = set()
+
+    for item in sorted(estate_dir.iterdir(), key=lambda p: p.name.lower()):
+        result.total_items += 1
+        name = item.name
+
+        # 1. Known workspace orchestration system entries
+        if name in KNOWN_SYSTEM_ENTRIES:
+            result.known_system_items.append(
+                EstateItem(
+                    name=name,
+                    path=item,
+                    kind=EstateItemKind.KNOWN_SYSTEM,
+                    is_dir=item.is_dir(),
+                    detail="Workspace orchestration file/directory",
+                )
+            )
+            continue
+
+        if item.is_dir():
+            git_path = item / ".git"
+            if git_path.exists():
+                if git_path.is_dir():
+                    # It is a standalone git clone
+                    remote_url = get_git_remote_url(item)
+                    if name in managed_names:
+                        discovered_names.add(name)
+                        result.managed_repos.append(
+                            EstateItem(
+                                name=name,
+                                path=item,
+                                kind=EstateItemKind.MANAGED_REPO,
+                                is_dir=True,
+                                remote_url=remote_url,
+                                detail="Registered managed repository",
+                            )
+                        )
+                    else:
+                        result.unmanaged_items.append(
+                            EstateItem(
+                                name=name,
+                                path=item,
+                                kind=EstateItemKind.UNMANAGED_REPO,
+                                is_dir=True,
+                                remote_url=remote_url,
+                                detail="Git clone not registered in managed-projects.json",
+                            )
+                        )
+                else:
+                    # git file -> linked worktree (e.g. Parquet.SourceGenerator-golden)
+                    result.linked_worktrees.append(
+                        EstateItem(
+                            name=name,
+                            path=item,
+                            kind=EstateItemKind.LINKED_WORKTREE,
+                            is_dir=True,
+                            detail="Linked git worktree sibling",
+                        )
+                    )
+            else:
+                # Directory without .git
+                result.unmanaged_items.append(
+                    EstateItem(
+                        name=name,
+                        path=item,
+                        kind=EstateItemKind.UNMANAGED_DIR,
+                        is_dir=True,
+                        detail="Directory not a git repository and unmanaged",
+                    )
+                )
+        else:
+            # File that is not in KNOWN_SYSTEM_ENTRIES
+            result.unmanaged_items.append(
+                EstateItem(
+                    name=name,
+                    path=item,
+                    kind=EstateItemKind.UNMANAGED_FILE,
+                    is_dir=False,
+                    detail="Orphaned unmanaged file in personal directory root",
+                )
+            )
+
+    # Check for missing managed repos
+    for spec in managed_specs:
+        if spec.enabled and spec.name not in discovered_names:
+            expected_path = estate_dir / spec.name
+            if not expected_path.exists():
+                result.missing_managed_repos.append(spec)
+
+    return result
+
+
+def clean_estate_item(
+    item: EstateItem,
+    *,
+    dry_run: bool = False,
+) -> tuple[bool, str]:
+    """Purges or removes an unmanaged item from the estate directory."""
+    if item.kind in {EstateItemKind.MANAGED_REPO, EstateItemKind.KNOWN_SYSTEM}:
+        return False, f"Refused: {item.name} is a managed or system item"
+
+    if dry_run:
+        return True, f"[dry-run] Would remove {item.kind.value}: {item.path}"
+
+    try:
+        if item.is_dir:
+            # For git clones, ensure safety: check if there are unpushed/uncommitted changes
+            if item.kind == EstateItemKind.UNMANAGED_REPO:
+                res = subprocess.run(
+                    ["git", "status", "--porcelain"],
+                    cwd=item.path,
+                    capture_output=True,
+                    text=True,
+                )
+                if res.stdout.strip():
+                    return False, f"Refused to delete dirty unmanaged repo: {item.name}"
+            shutil.rmtree(item.path)
+        else:
+            item.path.unlink()
+        return True, f"Removed {item.name}"
+    except Exception as exc:
+        return False, f"Failed to remove {item.name}: {exc}"

@@ -28,6 +28,7 @@ status = "repo_health.cli:main"
 agent-browser = "shared_utilities.agent_browser.cli:main"
 image-reconcile = "shared_utilities.image_drift.cli:main"
 repo-governance = "shared_utilities.repo_governance.align_repo_conventions:main"
+workspace = "shared_utilities.workspace.cli:main"
 devenv = "shared_utilities.devenv.cli:main"
 latex = "shared_utilities.latex_builder.cli:main"
 
