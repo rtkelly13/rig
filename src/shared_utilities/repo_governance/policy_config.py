@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, cast
@@ -55,31 +56,69 @@ def config_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
     return pathlib.Path(__file__).parents[3] / _CONFIG_RELATIVE
 
 
+def _is_gitignore_token_satisfied(token: str, lines: set[str]) -> bool:
+    """Checks if a gitignore token is satisfied by existing lines in gitignore."""
+    if token in lines:
+        return True
+    # Synonyms for temp directories:
+    if token in {"temp/", "/temp/", "temp", "/temp"} and any(
+        t in lines for t in ("temp/", "/temp/", "temp", "/temp", ".temp/", "/.temp/")
+    ):
+        return True
+    # Synonyms for todo tracking:
+    return token in {"TODO.md", "todo.md"} and "[Tt][Oo][Dd][Oo].md" in lines
+
+
 @dataclass(frozen=True)
 class GitignoreEntry:
-    """One required `.gitignore` rule.
+    """One required `.gitignore` rule or rule group.
 
     ``write`` is what gets appended when the entry is missing; ``satisfied_by``
-    is what counts as already present. They differ because a single intent can
-    be spelled several ways — `/temp` and `temp/` both ignore the scratch
-    directory, and appending a second spelling to a file that already has one
-    is churn, not enforcement.
+    is what counts as already present.
+
+    When ``match_mode`` is ``"any"`` (default), having any accepted spelling in
+    ``satisfied_by`` marks the entire entry as satisfied.
+    When ``match_mode`` is ``"all"``, every line in ``write`` is checked individually;
+    only the missing lines are reported and appended.
     """
 
     name: str
     comment: str
     write: tuple[str, ...]
     satisfied_by: tuple[str, ...]
+    match_mode: str = "any"
+
+    def missing_lines(self, gitignore_text: str) -> list[str]:
+        """Return the lines from write that are not satisfied by gitignore_text."""
+        lines = {line.split("#")[0].strip() for line in gitignore_text.splitlines()}
+        lines.discard("")
+
+        if self.match_mode == "all":
+            missing: list[str] = []
+            for item in self.write:
+                if not _is_gitignore_token_satisfied(item, lines):
+                    missing.append(item)
+            return missing
+
+        # For any-mode, matching any acceptable token satisfies the entire entry
+        if any(_is_gitignore_token_satisfied(token, lines) for token in self.satisfied_by):
+            return []
+        return list(self.write)
 
     def is_present(self, gitignore_text: str) -> bool:
-        """Return True if any accepted spelling appears in *gitignore_text*."""
-        lines = {line.strip() for line in gitignore_text.splitlines()}
-        return any(token in lines or any(token in line for line in lines) for token in self.satisfied_by)
+        """Return True if this entry is considered satisfied by *gitignore_text*."""
+        return len(self.missing_lines(gitignore_text)) == 0
+
+    def render_missing(self, missing: Sequence[str]) -> str:
+        """Return the block to append when one or more entries are missing."""
+        if not missing:
+            return ""
+        body = "\n".join(missing)
+        return f"\n# {self.comment}\n{body}\n"
 
     def render(self) -> str:
         """Return the block to append when this entry is missing."""
-        body = "\n".join(self.write)
-        return f"\n# {self.comment}\n{body}\n"
+        return self.render_missing(self.write)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> GitignoreEntry:
@@ -89,6 +128,7 @@ class GitignoreEntry:
             comment=str(raw.get("comment") or ""),
             write=write,
             satisfied_by=tuple(str(x) for x in raw.get("satisfied_by", write)),
+            match_mode=str(raw.get("match_mode", "any")),
         )
 
 

@@ -528,7 +528,7 @@ def _human(size: int) -> str:
 
 
 def check_repo_state(repo: pathlib.Path) -> list[Finding]:
-    """Report stashes and a detached HEAD on the checkout itself."""
+    """Report stashes, a detached HEAD, and common gitignore drift on the checkout itself."""
     findings: list[Finding] = []
 
     stashes = [line for line in _git(["stash", "list"], repo).splitlines() if line.strip()]
@@ -556,6 +556,33 @@ def check_repo_state(repo: pathlib.Path) -> list[Finding]:
                 message="Detached HEAD in the main checkout.",
             )
         )
+
+    seen_inodes: set[tuple[int, int]] = set()
+    for todo_name in ("TODO.md", "todo.md"):
+        todo_file = repo / todo_name
+        if todo_file.is_file():
+            try:
+                st = todo_file.stat()
+                file_id = (st.st_dev, st.st_ino)
+                if file_id in seen_inodes:
+                    continue
+                seen_inodes.add(file_id)
+            except OSError:
+                pass
+
+            if not _is_ignored(repo, todo_file):
+                findings.append(
+                    Finding(
+                        check="todo-not-ignored",
+                        severity=Severity.WARN,
+                        subject=todo_name,
+                        message=(
+                            f"Local task file `{todo_name}` exists but is not gitignored, "
+                            "so it can be committed by accident."
+                        ),
+                        fix=f"echo '{todo_name}' >> {repo / '.gitignore'}",
+                    )
+                )
 
     return findings
 

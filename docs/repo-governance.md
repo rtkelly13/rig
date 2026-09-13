@@ -273,3 +273,40 @@ cross a slash — a deny-all written `'*': false` would wave `feat/portal`
 straight through. `'**: false'` is the fallback; `slot/*` deliberately allows
 numbered preview slots. Unlisted branches default to *creating*, per Vercel's
 own docs, so an allowlist without the deny-all is decoration.
+
+## Common .gitignore Governance
+
+Estate convention rules 5 and 6 require root `/temp/` and local `TODO.md` to be gitignored across all repos.
+However, differences in authoring conventions and case sensitivity between operating systems lead to silent leaks:
+- On Linux and case-sensitive filesystems, `TODO.md` in `.gitignore` does **not** ignore `todo.md`.
+- Glob patterns like `*.todo.md` do not match `todo.md` or `TODO.md`.
+- Unignored local task files or scratch worktrees can easily be committed by mistake.
+
+### The rule
+
+Every managed repository in the estate must ignore:
+1. `temp/` (along with synonyms `/temp/`, `.temp/`) for scratch worktrees and databases.
+2. Both `TODO.md` and `todo.md` for local task tracking.
+
+### Tooling
+
+```bash
+# Audit all repos in the virtual monorepo estate
+uv run workspace gitignore audit
+uv run workspace gitignore audit --strict
+
+# Synchronize missing patterns across all repos (or a specific repo)
+uv run workspace gitignore sync --dry-run
+uv run workspace gitignore sync
+uv run workspace gitignore sync --repo Parquet.TypeProvider
+
+# Full estate orchestration sync automatically aligns gitignores
+uv run workspace sync
+
+# Direct repo-governance command
+uv run repo-governance gitignore [path] [--all] [--apply] [--dry-run]
+
+# Local repo hygiene check (flags any unignored TODO.md / todo.md files)
+uv run estate doctor
+```
+

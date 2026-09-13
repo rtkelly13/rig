@@ -14,6 +14,7 @@ from shared_utilities.estate.checks import (
     Finding,
     Severity,
     check_branches,
+    check_repo_state,
     check_temp,
     check_worktrees,
     inspect_repo,
@@ -486,3 +487,20 @@ def test_no_path_through_estate_deletes_a_dirty_worktree(repo: pathlib.Path) -> 
     assert verdict.outcome is Outcome.FAILED
     assert "modified or untracked" in verdict.detail
     assert tree.is_dir(), "the worktree and its changes survive"
+
+
+def test_check_repo_state_flags_unignored_todo_file(repo: pathlib.Path) -> None:
+    (repo / "TODO.md").write_text("# Tasks\n", encoding="utf-8")
+    findings = check_repo_state(repo)
+    todo_findings = [f for f in findings if f.check == "todo-not-ignored"]
+    assert len(todo_findings) == 1
+    assert todo_findings[0].subject == "TODO.md"
+
+
+def test_check_repo_state_passes_when_todo_ignored(repo: pathlib.Path) -> None:
+    (repo / "TODO.md").write_text("# Tasks\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("TODO.md\n", encoding="utf-8")
+    findings = check_repo_state(repo)
+    todo_findings = [f for f in findings if f.check == "todo-not-ignored"]
+    assert len(todo_findings) == 0
+

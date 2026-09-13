@@ -13,6 +13,10 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from shared_utilities.repo_governance.gitignore_manager import (
+    audit_estate_gitignores,
+    sync_estate_gitignores,
+)
 from shared_utilities.workspace.engine import (
     audit_estate,
     clean_estate_item,
@@ -28,6 +32,12 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
 )
+gitignore_app = typer.Typer(
+    name="gitignore",
+    help="Audit and synchronize common .gitignore rules across estate repositories.",
+    no_args_is_help=True,
+)
+app.add_typer(gitignore_app, name="gitignore")
 console = Console()
 
 
@@ -171,12 +181,110 @@ def clean_command(
             console.print(f"  [red]{msg}[/red]")
 
 
+@gitignore_app.command(name="audit")
+def gitignore_audit_command(
+    root: str | None = typer.Option(None, "--root", "-r", help="Path to personal estate root directory"),
+    repo: str | None = typer.Option(None, "--repo", help="Check only this repository name"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json registry file"),
+    json_output: bool = typer.Option(False, "--json", help="Output audit report as JSON"),
+    strict: bool = typer.Option(False, "--strict", help="Fail with non-zero exit code if drift is detected"),
+) -> None:
+    """Audit common .gitignore rules across estate repositories."""
+    estate_dir = estate_root_path(root)
+    cfg_path = pathlib.Path(config).resolve() if config else None
+    specs = load_managed_specs(cfg_path)
+    target_names = [repo] if repo else [s.name for s in specs]
+
+    results = audit_estate_gitignores(estate_dir, repos=target_names)
+    has_drift = any(not r.get("is_aligned") for r in results)
+
+    if json_output:
+        typer.echo(json.dumps(results, indent=2))
+        if strict and has_drift:
+            raise typer.Exit(1)
+        return
+
+    console.print(Panel.fit(f"[bold cyan]Estate .gitignore Audit: {estate_dir}[/bold cyan]", border_style="cyan"))
+
+    table = Table(title="Managed Repositories .gitignore Alignment")
+    table.add_column("Repository", style="bold white")
+    table.add_column("Status", style="bold")
+    table.add_column("Missing Patterns")
+
+    for r in results:
+        status = str(r.get("status", "unknown"))
+        missing = r.get("missing_lines", [])
+        details = ", ".join(missing) if missing else "[dim]None (Compliant)[/dim]"
+        style = "green" if r.get("is_aligned") else "yellow"
+        table.add_row(r["repo_name"], f"[{style}]{status}[/{style}]", details)
+
+    console.print(table)
+
+    if has_drift:
+        console.print("\n[yellow]Run 'workspace gitignore sync' or 'workspace sync' to align missing rules.[/yellow]")
+        if strict:
+            raise typer.Exit(1)
+    else:
+        console.print("\n[bold green]✓ All repositories have compliant common .gitignore entries.[/bold green]")
+
+
+@gitignore_app.command(name="sync")
+def gitignore_sync_command(
+    root: str | None = typer.Option(None, "--root", "-r", help="Path to personal estate root directory"),
+    repo: str | None = typer.Option(None, "--repo", help="Synchronize only this repository name"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json registry file"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
+    json_output: bool = typer.Option(False, "--json", help="Output sync results as JSON"),
+) -> None:
+    """Synchronize common .gitignore rules across estate repositories."""
+    estate_dir = estate_root_path(root)
+    cfg_path = pathlib.Path(config).resolve() if config else None
+    specs = load_managed_specs(cfg_path)
+    target_names = [repo] if repo else [s.name for s in specs]
+
+    results = sync_estate_gitignores(estate_dir, repos=target_names, dry_run=dry_run)
+
+    if json_output:
+        typer.echo(json.dumps(results, indent=2))
+        return
+
+    mode_title = "DRY-RUN" if dry_run else "APPLY"
+    console.print(
+        Panel.fit(f"[bold cyan]Estate .gitignore Sync ({mode_title}): {estate_dir}[/bold cyan]", border_style="cyan")
+    )
+
+    table = Table(title="Synchronization Results")
+    table.add_column("Repository", style="bold white")
+    table.add_column("Action", style="bold")
+    table.add_column("Patterns Added")
+
+    for r in results:
+        status = str(r.get("status", "unknown"))
+        added = r.get("added", [])
+        details = ", ".join(added) if added else "[dim]None (already compliant)[/dim]"
+        style = "green" if status == "aligned" else "dim"
+        table.add_row(r["repo_name"], f"[{style}]{status}[/{style}]", details)
+
+    console.print(table)
+    updated_count = sum(1 for r in results if r.get("status") == "aligned")
+    if updated_count > 0:
+        action_verb = "Would update" if dry_run else "Updated"
+        console.print(
+            f"\n[bold green]✓ {action_verb} .gitignore in {updated_count} repository/repositories.[/bold green]"
+        )
+    else:
+        console.print("\n[bold green]✓ All repositories already have compliant .gitignore files.[/bold green]")
+
+
 @app.command(name="sync")
 def sync_command(
     root: str | None = typer.Option(None, "--root", "-r", help="Path to personal estate root directory"),
     config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json registry file"),
+    gitignore: bool = typer.Option(
+        True, "--gitignore/--no-gitignore", help="Synchronize common gitignores across managed projects"
+    ),
 ) -> None:
-    """Synchronize root AGENTS.md, CLAUDE.md symlink, and personal.code-workspace."""
+    """Synchronize root AGENTS.md, CLAUDE.md symlink, personal.code-workspace, and common gitignores."""
     estate_dir = estate_root_path(root)
     cfg_path = pathlib.Path(config).resolve() if config else None
     specs = load_managed_specs(cfg_path)
@@ -191,6 +299,19 @@ def sync_command(
     # 2. Sync personal.code-workspace
     code_ws_path = sync_estate_code_workspace(estate_dir, specs)
     console.print(f"  ✓ Synchronized [green]{code_ws_path.name}[/green]")
+
+    # 3. Sync common .gitignore entries across managed repositories
+    if gitignore:
+        managed_names = [s.name for s in specs]
+        results = sync_estate_gitignores(estate_dir, repos=managed_names, dry_run=False)
+        updated = [r["repo_name"] for r in results if r.get("status") == "aligned"]
+        if updated:
+            console.print(
+                f"  ✓ Synchronized [green].gitignore[/green] across {len(results)} repos "
+                f"({len(updated)} updated: {', '.join(updated)})"
+            )
+        else:
+            console.print(f"  ✓ Verified [green].gitignore[/green] across {len(results)} repos (all compliant)")
 
     console.print("\n[bold green]Estate orchestration successfully synchronized.[/bold green]")
 

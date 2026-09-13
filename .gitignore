@@ -41,6 +41,7 @@ nul
 # Project specific
 projects/
 temp/
+skills/vendored/
 *.log
 .env
 .env.*

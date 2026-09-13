@@ -19,18 +19,25 @@
         ],
         "satisfied_by": [
           "/temp",
-          "temp/"
-        ]
+          "temp/",
+          "/temp/",
+          ".temp/",
+          "/.temp/"
+        ],
+        "match_mode": "any"
       },
       {
         "name": "todo",
-        "comment": "Local TODO file",
+        "comment": "Local TODO files",
         "write": [
-          "TODO.md"
+          "TODO.md",
+          "todo.md"
         ],
         "satisfied_by": [
-          "TODO.md"
-        ]
+          "TODO.md",
+          "todo.md"
+        ],
+        "match_mode": "all"
       }
     ],
     "repo_settings": {

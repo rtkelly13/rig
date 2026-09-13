@@ -26,6 +26,10 @@ from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
+from shared_utilities.repo_governance.gitignore_manager import (
+    align_gitignore,
+    inspect_gitignore,
+)
 from shared_utilities.repo_governance.issue_triage import (
     IssueItem,
     build_triage_dashboard,
@@ -505,67 +509,6 @@ def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[st
     if updated_files:
         return {"status": "aligned", "files": updated_files}
     return {"status": "already_pinned"}
-
-
-def inspect_gitignore(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects whether the root .gitignore holds every configured entry.
-
-    The required entries come from `config/repo_policies.json`, resolved for
-    this repo's profile — see :mod:`.policy_config`.
-    """
-    entries = load_policy_config().gitignore_entries(repo_path.name)
-    if not entries:
-        return {"status": "NO POLICY", "is_aligned": True, "missing": []}
-
-    gitignore_file = repo_path / ".gitignore"
-    if not gitignore_file.exists():
-        return {
-            "status": "MISSING",
-            "is_aligned": False,
-            "missing": [e.name for e in entries],
-        }
-
-    content = gitignore_file.read_text(encoding="utf-8")
-    missing = [e for e in entries if not e.is_present(content)]
-    if not missing:
-        return {"status": "CONFIGURED", "is_aligned": True, "missing": []}
-
-    listed = ", ".join(sorted(t for e in missing for t in e.write))
-    return {
-        "status": f"MISSING {listed}",
-        "is_aligned": False,
-        "missing": [e.name for e in missing],
-    }
-
-
-def align_gitignore(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Appends any configured .gitignore entries the file is missing.
-
-    Only missing entries are appended, so re-running is a no-op rather than a
-    source of duplicate lines.
-    """
-    entries = load_policy_config().gitignore_entries(repo_path.name)
-    if not entries:
-        return {"status": "no_policy"}
-
-    gitignore_file = repo_path / ".gitignore"
-    content = gitignore_file.read_text(encoding="utf-8") if gitignore_file.exists() else ""
-
-    missing = [e for e in entries if not e.is_present(content)]
-    if not missing:
-        return {"status": "already_configured"}
-
-    appended = "".join(e.render() for e in missing)
-    new_content = (content + appended) if content else appended.lstrip("\n")
-
-    if not dry_run:
-        gitignore_file.write_text(new_content, encoding="utf-8")
-
-    return {
-        "status": "aligned",
-        "file": str(gitignore_file),
-        "added": [e.name for e in missing],
-    }
 
 
 PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
@@ -2147,6 +2090,75 @@ def vercel_gating_command(
             console.print(f"  [{style}]{finding.rule}[/{style}] {facts.name}: {finding.detail}")
 
     if errors:
+        raise typer.Exit(1)
+
+
+@app.command(name="gitignore")
+def gitignore_command(
+    path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
+    all: bool = typer.Option(
+        False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
+    ),
+    apply: bool = typer.Option(False, "--apply", help="Apply missing gitignore entries. Without this, audits only."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+) -> None:
+    """Audit or synchronize common .gitignore rules across repositories."""
+    targets = resolve_target_directories(path, all)
+    if not targets:
+        console.print("[bold red]❌ No target repositories found.[/bold red]")
+        raise typer.Exit(2)
+
+    results: list[dict[str, Any]] = []
+    has_drift = False
+
+    for target in targets:
+        if apply:
+            res = align_gitignore(target, dry_run=dry_run)
+            res["repo_name"] = target.name
+            res["repo_path"] = str(target)
+            results.append(res)
+        else:
+            res = inspect_gitignore(target)
+            res["repo_name"] = target.name
+            res["repo_path"] = str(target)
+            if not res.get("is_aligned"):
+                has_drift = True
+            results.append(res)
+
+    if json_output:
+        typer.echo(json.dumps(results, indent=2))
+        if not apply and has_drift:
+            raise typer.Exit(1)
+        return
+
+    mode_title = "ENFORCE (APPLY)" if apply else "AUDIT"
+    if apply and dry_run:
+        mode_title = "ENFORCE (DRY-RUN)"
+    console.print(Panel.fit(f"[bold cyan]Common .gitignore: {mode_title}[/bold cyan]", border_style="cyan"))
+
+    table = Table(title="Repository .gitignore Status")
+    table.add_column("Repository", style="bold white")
+    table.add_column("Status", style="bold")
+    table.add_column("Details")
+
+    for r in results:
+        status = str(r.get("status", "unknown"))
+        if apply:
+            added = r.get("added", [])
+            details = f"Added: {', '.join(added)}" if added else "Already configured"
+            style = "green" if status in ("aligned", "already_configured") else "red"
+        else:
+            missing = r.get("missing_lines", [])
+            details = f"Missing: {', '.join(missing)}" if missing else "Fully compliant"
+            style = "green" if r.get("is_aligned") else "yellow"
+        table.add_row(r["repo_name"], f"[{style}]{status}[/{style}]", details)
+
+    console.print(table)
+    if not apply and has_drift:
+        console.print(
+            "\n[yellow]Run 'repo-governance gitignore --apply' or 'workspace gitignore sync' to fix.[/yellow]"
+        )
         raise typer.Exit(1)
 
 
