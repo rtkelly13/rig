@@ -133,7 +133,7 @@ class TestGitignoreEntry:
             satisfied_by=("/temp", "temp/"),
         )
         base.update(over)
-        return GitignoreEntry(**base)
+        return GitignoreEntry.from_dict(base)
 
     def test_present_when_any_spelling_matches(self):
         """One intent, several spellings — appending a second is churn."""

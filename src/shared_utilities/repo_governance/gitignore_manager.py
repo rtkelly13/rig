@@ -24,20 +24,26 @@ __all__ = [
 ]
 
 
-def inspect_gitignore(repo_path: pathlib.Path, config: PolicyConfig | None = None) -> dict[str, Any]:
+def inspect_gitignore(
+    repo_path: pathlib.Path,
+    config: PolicyConfig | None = None,
+    languages: Sequence[str] | None = None,
+) -> dict[str, Any]:
     """Inspects whether the root .gitignore holds every configured entry.
 
     The required entries come from `config/repo_policies.json`, resolved for
-    this repo's profile — see :mod:`.policy_config`.
+    this repo's profile and detected or selected languages.
     """
     cfg = config or load_policy_config()
-    entries = cfg.gitignore_entries(repo_path.name)
+    resolved_languages = cfg.resolve_languages(repo_path.name, repo_path=repo_path, explicit_languages=languages)
+    entries = cfg.gitignore_entries(repo_path.name, repo_path=repo_path, languages=resolved_languages)
     gitignore_file = repo_path / ".gitignore"
 
     if not entries:
         return {
             "status": "NO POLICY",
             "is_aligned": True,
+            "languages": list(resolved_languages),
             "missing": [],
             "missing_lines": [],
             "file": str(gitignore_file),
@@ -48,6 +54,7 @@ def inspect_gitignore(repo_path: pathlib.Path, config: PolicyConfig | None = Non
         return {
             "status": "MISSING",
             "is_aligned": False,
+            "languages": list(resolved_languages),
             "missing": [e.name for e in entries],
             "missing_lines": missing_lines,
             "file": str(gitignore_file),
@@ -67,6 +74,7 @@ def inspect_gitignore(repo_path: pathlib.Path, config: PolicyConfig | None = Non
         return {
             "status": "CONFIGURED",
             "is_aligned": True,
+            "languages": list(resolved_languages),
             "missing": [],
             "missing_lines": [],
             "file": str(gitignore_file),
@@ -76,6 +84,7 @@ def inspect_gitignore(repo_path: pathlib.Path, config: PolicyConfig | None = Non
     return {
         "status": f"MISSING {listed}",
         "is_aligned": False,
+        "languages": list(resolved_languages),
         "missing": [e.name for e in missing_entries],
         "missing_lines": missing_lines,
         "file": str(gitignore_file),
@@ -86,6 +95,7 @@ def align_gitignore(
     repo_path: pathlib.Path,
     dry_run: bool = False,
     config: PolicyConfig | None = None,
+    languages: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Appends any configured .gitignore entries the file is missing.
 
@@ -93,13 +103,15 @@ def align_gitignore(
     source of duplicate lines.
     """
     cfg = config or load_policy_config()
-    entries = cfg.gitignore_entries(repo_path.name)
+    resolved_languages = cfg.resolve_languages(repo_path.name, repo_path=repo_path, explicit_languages=languages)
+    entries = cfg.gitignore_entries(repo_path.name, repo_path=repo_path, languages=resolved_languages)
     gitignore_file = repo_path / ".gitignore"
 
     if not entries:
         return {
             "status": "no_policy",
             "file": str(gitignore_file),
+            "languages": list(resolved_languages),
             "added": [],
         }
 
@@ -115,6 +127,7 @@ def align_gitignore(
         return {
             "status": "already_configured",
             "file": str(gitignore_file),
+            "languages": list(resolved_languages),
             "added": [],
         }
 
@@ -128,6 +141,7 @@ def align_gitignore(
     return {
         "status": "aligned",
         "file": str(gitignore_file),
+        "languages": list(resolved_languages),
         "added": added_lines,
     }
 
@@ -156,13 +170,14 @@ def audit_estate_gitignores(
     estate_root: pathlib.Path,
     repos: Sequence[str] | None = None,
     config: PolicyConfig | None = None,
+    languages: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Audits common .gitignore alignment across repositories in the estate."""
     targets = _discover_repos(estate_root, repos)
     results: list[dict[str, Any]] = []
 
     for target in targets:
-        inspection = inspect_gitignore(target, config=config)
+        inspection = inspect_gitignore(target, config=config, languages=languages)
         results.append(
             {
                 "repo_name": target.name,
@@ -179,13 +194,14 @@ def sync_estate_gitignores(
     repos: Sequence[str] | None = None,
     dry_run: bool = False,
     config: PolicyConfig | None = None,
+    languages: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Synchronizes common .gitignore rules across repositories in the estate."""
     targets = _discover_repos(estate_root, repos)
     results: list[dict[str, Any]] = []
 
     for target in targets:
-        alignment = align_gitignore(target, dry_run=dry_run, config=config)
+        alignment = align_gitignore(target, dry_run=dry_run, config=config, languages=languages)
         results.append(
             {
                 "repo_name": target.name,

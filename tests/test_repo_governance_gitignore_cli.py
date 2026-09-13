@@ -52,3 +52,25 @@ def test_repo_governance_gitignore_audit_and_apply_cli(tmp_path: pathlib.Path):
     res_audit_ok = runner.invoke(app, ["gitignore", str(repo)])
     assert res_audit_ok.exit_code == 0
     assert "CONFIGURED" in res_audit_ok.output
+
+
+@pytest.mark.ci
+def test_repo_governance_gitignore_with_language_option(tmp_path: pathlib.Path):
+    repo = tmp_path / "node-repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+
+    gi = repo / ".gitignore"
+    gi.write_text("TODO.md\ntodo.md\ntemp/\n", encoding="utf-8")
+
+    # Audit with -l node flags missing node_modules
+    res = runner.invoke(app, ["gitignore", str(repo), "-l", "node", "--json"])
+    assert res.exit_code != 0
+    data = json.loads(res.output)
+    assert data[0]["languages"] == ["node"]
+    assert "node_modules/" in data[0]["missing_lines"]
+
+    # Apply aligns node_modules/
+    res_apply = runner.invoke(app, ["gitignore", str(repo), "-l", "node", "--apply"])
+    assert res_apply.exit_code == 0
+    assert "node_modules/" in gi.read_text(encoding="utf-8")

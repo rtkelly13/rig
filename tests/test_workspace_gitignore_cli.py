@@ -86,3 +86,32 @@ def test_workspace_gitignore_audit_and_sync_cli(tmp_path: pathlib.Path):
     )
     assert res_audit_after.exit_code == 0
     assert "All repositories have compliant common .gitignore entries" in res_audit_after.output
+
+
+@pytest.mark.ci
+def test_workspace_gitignore_cli_with_language_option(tmp_path: pathlib.Path):
+    estate_root = tmp_path / "estate"
+    estate_root.mkdir()
+
+    repo = estate_root / "py-repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    (repo / ".gitignore").write_text("TODO.md\ntodo.md\ntemp/\n", encoding="utf-8")
+
+    cfg_file = tmp_path / "managed.json"
+    cfg_file.write_text(
+        json.dumps({"projects": [{"name": "py-repo", "repo": "git@github.com:rtkelly13/py-repo.git"}]}),
+        encoding="utf-8",
+    )
+
+    # Audit with explicit --language python flags missing python tools
+    res = runner.invoke(
+        app,
+        ["gitignore", "audit", "--root", str(estate_root), "--config", str(cfg_file), "-l", "python", "--json"],
+    )
+    assert res.exit_code == 0
+    data = json.loads(res.output)
+    assert len(data) == 1
+    assert data[0]["languages"] == ["python"]
+    assert not data[0]["is_aligned"]
+    assert "__pycache__/" in data[0]["missing_lines"]

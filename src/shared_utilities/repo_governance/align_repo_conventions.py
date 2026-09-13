@@ -9,6 +9,7 @@ from typing import Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -2099,6 +2100,9 @@ def gitignore_command(
     all: bool = typer.Option(
         False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
     ),
+    language: str | None = typer.Option(
+        None, "--language", "-l", help="Language preset(s) to enforce (e.g. 'python', 'dotnet', 'node')"
+    ),
     apply: bool = typer.Option(False, "--apply", help="Apply missing gitignore entries. Without this, audits only."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -2109,17 +2113,18 @@ def gitignore_command(
         console.print("[bold red]❌ No target repositories found.[/bold red]")
         raise typer.Exit(2)
 
+    languages = [part.strip() for part in language.split(",") if part.strip()] if language else None
     results: list[dict[str, Any]] = []
     has_drift = False
 
     for target in targets:
         if apply:
-            res = align_gitignore(target, dry_run=dry_run)
+            res = align_gitignore(target, dry_run=dry_run, languages=languages)
             res["repo_name"] = target.name
             res["repo_path"] = str(target)
             results.append(res)
         else:
-            res = inspect_gitignore(target)
+            res = inspect_gitignore(target, languages=languages)
             res["repo_name"] = target.name
             res["repo_path"] = str(target)
             if not res.get("is_aligned"):
@@ -2139,11 +2144,13 @@ def gitignore_command(
 
     table = Table(title="Repository .gitignore Status")
     table.add_column("Repository", style="bold white")
+    table.add_column("Languages", style="cyan")
     table.add_column("Status", style="bold")
     table.add_column("Details")
 
     for r in results:
         status = str(r.get("status", "unknown"))
+        langs = ", ".join(r.get("languages", [])) or "[dim]common[/dim]"
         if apply:
             added = r.get("added", [])
             details = f"Added: {', '.join(added)}" if added else "Already configured"
@@ -2152,7 +2159,7 @@ def gitignore_command(
             missing = r.get("missing_lines", [])
             details = f"Missing: {', '.join(missing)}" if missing else "Fully compliant"
             style = "green" if r.get("is_aligned") else "yellow"
-        table.add_row(r["repo_name"], f"[{style}]{status}[/{style}]", details)
+        table.add_row(r["repo_name"], langs, f"[{style}]{escape(status)}[/{style}]", escape(details))
 
     console.print(table)
     if not apply and has_drift:

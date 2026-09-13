@@ -14,15 +14,17 @@
         "name": "temp",
         "comment": "Temporary files, databases, scratch files, and worktrees",
         "write": [
-          "/temp/",
-          "temp/"
+          "temp/",
+          ".temp/"
         ],
         "satisfied_by": [
           "/temp",
           "temp/",
           "/temp/",
           ".temp/",
-          "/.temp/"
+          "/.temp/",
+          "temp",
+          ".temp"
         ],
         "match_mode": "any"
       },
@@ -40,6 +42,7 @@
         "match_mode": "all"
       }
     ],
+    "languages": [],
     "repo_settings": {
       "delete_branch_on_merge": true,
       "allow_squash_merge": true,
@@ -148,6 +151,286 @@
       },
       "repos": [
         "docs.ryankelly.dev"
+      ]
+    }
+  },
+  "language_presets": {
+    "python": {
+      "name": "Python",
+      "aliases": [
+        "py"
+      ],
+      "detect_files": [
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "requirements.txt",
+        "uv.lock",
+        "Pipfile"
+      ],
+      "gitignore_entries": [
+        {
+          "name": "python_bytecode",
+          "comment": "Python bytecode and cache",
+          "write": [
+            "__pycache__/",
+            "*.py[cod]",
+            "*$py.class"
+          ],
+          "satisfied_by": [
+            "__pycache__/",
+            "*.py[cod]",
+            "*$py.class"
+          ],
+          "match_mode": "any"
+        },
+        {
+          "name": "python_virtualenv",
+          "comment": "Python virtual environments",
+          "write": [
+            ".venv/",
+            "venv/"
+          ],
+          "satisfied_by": [
+            ".venv/",
+            "venv/",
+            ".venv",
+            "venv",
+            "env/",
+            "env",
+            "ENV/",
+            "ENV"
+          ],
+          "match_mode": "any"
+        },
+        {
+          "name": "python_tools",
+          "comment": "Python testing, linting, and coverage tool caches",
+          "write": [
+            ".pytest_cache/",
+            ".ruff_cache/",
+            ".mypy_cache/",
+            ".coverage"
+          ],
+          "satisfied_by": [
+            ".pytest_cache/",
+            ".ruff_cache/",
+            ".mypy_cache/",
+            ".pyright/",
+            ".coverage",
+            "htmlcov/"
+          ],
+          "match_mode": "any"
+        },
+        {
+          "name": "python_build",
+          "comment": "Python build and packaging artifacts",
+          "write": [
+            "build/",
+            "dist/",
+            "*.egg-info/"
+          ],
+          "satisfied_by": [
+            "dist/",
+            "build/",
+            "*.egg-info/",
+            "dist",
+            "build"
+          ],
+          "match_mode": "any"
+        }
+      ]
+    },
+    "dotnet": {
+      "name": ".NET / C# / F#",
+      "aliases": [
+        "csharp",
+        "fsharp",
+        "c#",
+        "f#",
+        ".net",
+        "cs",
+        "fs"
+      ],
+      "detect_files": [
+        "*.sln",
+        "*.slnx",
+        "*.csproj",
+        "*.fsproj",
+        "*.vbproj",
+        "Directory.Build.props"
+      ],
+      "gitignore_entries": [
+        {
+          "name": "dotnet_build",
+          "comment": ".NET build artifacts",
+          "write": [
+            "bin/",
+            "obj/"
+          ],
+          "satisfied_by": [
+            "bin/",
+            "obj/",
+            "[Bb]in/",
+            "[Oo]bj/",
+            "**/bin",
+            "**/obj"
+          ],
+          "match_mode": "all"
+        },
+        {
+          "name": "dotnet_tools",
+          "comment": ".NET IDE and developer tooling files",
+          "write": [
+            "*.user",
+            "*.suo",
+            ".vs/"
+          ],
+          "satisfied_by": [
+            "*.user",
+            "*.suo",
+            ".vs/",
+            "*.userprefs",
+            "*.DotSettings.user"
+          ],
+          "match_mode": "any"
+        },
+        {
+          "name": "dotnet_diagnostics",
+          "comment": "MSBuild binary logs",
+          "write": [
+            "*.binlog"
+          ],
+          "satisfied_by": [
+            "*.binlog"
+          ],
+          "match_mode": "any"
+        }
+      ]
+    },
+    "node": {
+      "name": "Node / TypeScript",
+      "aliases": [
+        "typescript",
+        "javascript",
+        "ts",
+        "js"
+      ],
+      "detect_files": [
+        "package.json",
+        "tsconfig.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "package-lock.json"
+      ],
+      "gitignore_entries": [
+        {
+          "name": "node_dependencies",
+          "comment": "Node dependencies",
+          "write": [
+            "node_modules/"
+          ],
+          "satisfied_by": [
+            "node_modules/",
+            "node_modules",
+            "/node_modules",
+            "**/node_modules"
+          ],
+          "match_mode": "all"
+        },
+        {
+          "name": "node_build",
+          "comment": "Node and TypeScript build outputs and caches",
+          "write": [
+            "dist/",
+            "*.tsbuildinfo"
+          ],
+          "satisfied_by": [
+            "dist/",
+            "dist",
+            "build/",
+            "out/",
+            ".next/",
+            "*.tsbuildinfo",
+            ".turbo/"
+          ],
+          "match_mode": "any"
+        },
+        {
+          "name": "node_tools",
+          "comment": "Node package manager debug logs",
+          "write": [
+            "npm-debug.log*",
+            "yarn-debug.log*",
+            "yarn-error.log*",
+            "pnpm-debug.log*"
+          ],
+          "satisfied_by": [
+            "npm-debug.log*",
+            "yarn-debug.log*",
+            "yarn-error.log*",
+            "pnpm-debug.log*",
+            "*.log"
+          ],
+          "match_mode": "any"
+        }
+      ]
+    },
+    "godot": {
+      "name": "Godot",
+      "aliases": [],
+      "detect_files": [
+        "project.godot"
+      ],
+      "gitignore_entries": [
+        {
+          "name": "godot_cache",
+          "comment": "Godot 4 project cache",
+          "write": [
+            ".godot/"
+          ],
+          "satisfied_by": [
+            ".godot/",
+            ".godot"
+          ],
+          "match_mode": "all"
+        },
+        {
+          "name": "godot_mono",
+          "comment": "Godot Mono / .NET files",
+          "write": [
+            ".mono/"
+          ],
+          "satisfied_by": [
+            ".mono/",
+            ".mono"
+          ],
+          "match_mode": "any"
+        }
+      ]
+    },
+    "rust": {
+      "name": "Rust",
+      "aliases": [
+        "rs"
+      ],
+      "detect_files": [
+        "Cargo.toml",
+        "Cargo.lock"
+      ],
+      "gitignore_entries": [
+        {
+          "name": "rust_build",
+          "comment": "Rust Cargo build output",
+          "write": [
+            "target/"
+          ],
+          "satisfied_by": [
+            "target/",
+            "/target/"
+          ],
+          "match_mode": "all"
+        }
       ]
     }
   }

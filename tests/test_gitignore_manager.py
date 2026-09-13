@@ -221,3 +221,90 @@ def test_estate_batch_audit_and_sync(tmp_path: pathlib.Path):
     # Re-audit verifies all aligned
     audit_after = audit_estate_gitignores(tmp_path, config=policy)
     assert all(r["is_aligned"] for r in audit_after)
+
+
+@pytest.mark.ci
+def test_gitignore_token_satisfaction_permutations():
+    from shared_utilities.repo_governance.policy_config import _is_gitignore_token_satisfied
+
+    # Trailing/leading slash permutations
+    assert _is_gitignore_token_satisfied("bin/", {"bin"})
+    assert _is_gitignore_token_satisfied("bin/", {"/bin/"})
+    assert _is_gitignore_token_satisfied("bin/", {"**/bin"})
+    assert _is_gitignore_token_satisfied("bin/", {"[Bb]in/"})
+    assert _is_gitignore_token_satisfied("obj/", {"[Oo]bj/"})
+    assert _is_gitignore_token_satisfied("node_modules/", {"node_modules"})
+    assert _is_gitignore_token_satisfied("node_modules/", {"/node_modules"})
+    assert _is_gitignore_token_satisfied(".DS_Store", {".DS_Store*"})
+    assert _is_gitignore_token_satisfied(".DS_Store", {"**/.DS_Store"})
+    assert _is_gitignore_token_satisfied(".venv/", {"venv/"})
+    assert _is_gitignore_token_satisfied("temp/", {".temp/"})
+    assert _is_gitignore_token_satisfied("temp/", {"/temp/"})
+
+
+@pytest.mark.ci
+def test_language_detection_and_preset_alignment(tmp_path: pathlib.Path):
+    repo = tmp_path / "dotnet-repo"
+    repo.mkdir()
+    (repo / "MyApp.slnx").write_text("", encoding="utf-8")
+
+    # Inspect without .gitignore detects dotnet and flags missing rules
+    inspection = inspect_gitignore(repo)
+    assert "dotnet" in inspection["languages"]
+    assert not inspection["is_aligned"]
+    assert "bin/" in inspection["missing_lines"]
+    assert "*.binlog" in inspection["missing_lines"]
+    assert "TODO.md" in inspection["missing_lines"]
+    assert "temp/" in inspection["missing_lines"]
+
+    # Align creates .gitignore with standard tools and temp folder
+    align_res = align_gitignore(repo)
+    assert align_res["status"] == "aligned"
+    assert "dotnet" in align_res["languages"]
+    content = (repo / ".gitignore").read_text(encoding="utf-8")
+    assert "bin/" in content
+    assert "*.binlog" in content
+    assert "temp/" in content
+    assert "TODO.md" in content
+
+    # Subsequent inspection passes
+    inspection_after = inspect_gitignore(repo)
+    assert inspection_after["status"] == "CONFIGURED"
+    assert inspection_after["is_aligned"]
+
+
+@pytest.mark.ci
+def test_split_monorepo_multi_language_detection(tmp_path: pathlib.Path):
+    repo = tmp_path / "fullstack-app"
+    repo.mkdir()
+    backend = repo / "backend"
+    backend.mkdir()
+    (backend / "pyproject.toml").write_text("[project]\nname = 'api'\n", encoding="utf-8")
+    frontend = repo / "frontend"
+    frontend.mkdir()
+    (frontend / "package.json").write_text("{}", encoding="utf-8")
+
+    inspection = inspect_gitignore(repo)
+    assert "python" in inspection["languages"]
+    assert "node" in inspection["languages"]
+    assert not inspection["is_aligned"]
+    # Python tools
+    assert "__pycache__/" in inspection["missing_lines"]
+    # Node tools
+    assert "node_modules/" in inspection["missing_lines"]
+
+
+@pytest.mark.ci
+def test_explicit_language_override(tmp_path: pathlib.Path):
+    repo = tmp_path / "custom-repo"
+    repo.mkdir()
+
+    # Pass explicit language 'python' to a blank repo
+    inspection = inspect_gitignore(repo, languages=["python"])
+    assert inspection["languages"] == ["python"]
+    assert "__pycache__/" in inspection["missing_lines"]
+
+    # Pass alias 'csharp'
+    inspection_cs = inspect_gitignore(repo, languages=["csharp"])
+    assert inspection_cs["languages"] == ["dotnet"]
+    assert "bin/" in inspection_cs["missing_lines"]

@@ -17,6 +17,7 @@ governance should apply to a new repo before someone remembers to register it.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import pathlib
 from collections.abc import Sequence
@@ -27,6 +28,7 @@ from typing import Any, cast
 __all__ = [
     "BranchCleanupRules",
     "EnvironmentPolicy",
+    "LanguagePreset",
     "ManageDecision",
     "PagesPolicy",
     "RepoSelectionRules",
@@ -60,13 +62,54 @@ def _is_gitignore_token_satisfied(token: str, lines: set[str]) -> bool:
     """Checks if a gitignore token is satisfied by existing lines in gitignore."""
     if token in lines:
         return True
+
+    # Slashes and glob permutations (e.g. "bin/" matches "bin", "/bin/", "**/bin", "**/bin/")
+    stripped = token.strip("/")
+    if stripped:
+        candidates = {
+            token,
+            stripped,
+            f"{stripped}/",
+            f"/{stripped}",
+            f"/{stripped}/",
+            f"**/{stripped}",
+            f"**/{stripped}/",
+            f"*/{stripped}",
+            f"*/{stripped}/",
+        }
+        if any(c in lines for c in candidates):
+            return True
+
     # Synonyms for temp directories:
-    if token in {"temp/", "/temp/", "temp", "/temp"} and any(
-        t in lines for t in ("temp/", "/temp/", "temp", "/temp", ".temp/", "/.temp/")
+    if stripped in {"temp", ".temp"}:
+        temp_synonyms = {"temp", "temp/", "/temp", "/temp/", ".temp", ".temp/", "/.temp", "/.temp/"}
+        if any(t in lines for t in temp_synonyms):
+            return True
+
+    # Synonyms for todo tracking:
+    if token in {"TODO.md", "todo.md"} and "[Tt][Oo][Dd][Oo].md" in lines:
+        return True
+
+    # Synonyms for .NET build outputs:
+    if stripped == "bin" and any(t in lines for t in ("[Bb]in", "[Bb]in/", "**/bin", "**/bin/", "/bin/")):
+        return True
+    if stripped == "obj" and any(t in lines for t in ("[Oo]bj", "[Oo]bj/", "**/obj", "**/obj/", "/obj/")):
+        return True
+
+    # Synonyms for OS metadata:
+    if token == ".DS_Store" and any(t in lines for t in (".DS_Store", ".DS_Store*", "**/.DS_Store", "*/.DS_Store")):
+        return True
+
+    # Synonyms for node_modules:
+    if stripped == "node_modules" and any(
+        t in lines for t in ("node_modules", "node_modules/", "/node_modules", "/node_modules/", "**/node_modules")
     ):
         return True
-    # Synonyms for todo tracking:
-    return token in {"TODO.md", "todo.md"} and "[Tt][Oo][Dd][Oo].md" in lines
+
+    # Synonyms for Python virtual environments:
+    return stripped in {"venv", ".venv"} and any(
+        t in lines for t in (".venv", ".venv/", "venv", "venv/", "env", "env/", "ENV", "ENV/")
+    )
 
 
 @dataclass(frozen=True)
@@ -129,6 +172,32 @@ class GitignoreEntry:
             write=write,
             satisfied_by=tuple(str(x) for x in raw.get("satisfied_by", write)),
             match_mode=str(raw.get("match_mode", "any")),
+        )
+
+
+@dataclass(frozen=True)
+class LanguagePreset:
+    """A configured language profile containing file detection and gitignore rules."""
+
+    id: str
+    name: str
+    aliases: tuple[str, ...] = ()
+    detect_files: tuple[str, ...] = ()
+    gitignore_entries: tuple[GitignoreEntry, ...] = ()
+
+    def matches_file(self, filename: str) -> bool:
+        """Return True if filename matches any pattern in detect_files."""
+        return any(pattern == filename or fnmatch.fnmatch(filename, pattern) for pattern in self.detect_files)
+
+    @classmethod
+    def from_dict(cls, preset_id: str, raw: dict[str, Any]) -> LanguagePreset:
+        entries_raw = cast("list[dict[str, Any]]", raw.get("gitignore_entries", []))
+        return cls(
+            id=preset_id,
+            name=str(raw.get("name") or preset_id),
+            aliases=tuple(str(x).lower() for x in raw.get("aliases", [])),
+            detect_files=tuple(str(x) for x in raw.get("detect_files", [])),
+            gitignore_entries=tuple(GitignoreEntry.from_dict(item) for item in entries_raw),
         )
 
 
@@ -361,10 +430,107 @@ class PolicyConfig:
 
     # -- typed accessors --------------------------------------------------
 
-    def gitignore_entries(self, repo: str) -> tuple[GitignoreEntry, ...]:
-        """Return the `.gitignore` entries required of *repo*."""
+    def language_presets(self) -> dict[str, LanguagePreset]:
+        """Return available language presets keyed by preset ID."""
+        raw = self.raw.get("language_presets")
+        if not isinstance(raw, dict):
+            return {}
+        raw_dict = cast("dict[str, dict[str, Any]]", raw)
+        return {str(k): LanguagePreset.from_dict(str(k), v) for k, v in raw_dict.items()}
+
+    def detect_languages(self, repo_path: pathlib.Path) -> tuple[str, ...]:
+        """Detect language presets based on files present in the repo root or depth-1 dirs."""
+        if not repo_path.is_dir():
+            return ()
+        presets = self.language_presets()
+        if not presets:
+            return ()
+
+        try:
+            candidates: list[str] = [child.name for child in repo_path.iterdir() if not child.name.startswith(".git")]
+            # Also check immediate subdirectories (depth 1) for split full-stack repos (e.g. backend/, frontend/, src/)
+            ignore_dirs = (".", "node_modules", "temp", "vendor", "dist", "bin", "obj")
+            for child in repo_path.iterdir():
+                if child.is_dir() and not child.name.startswith(ignore_dirs):
+                    try:
+                        for grandchild in child.iterdir():
+                            candidates.append(grandchild.name)
+                    except OSError:
+                        pass
+        except OSError:
+            return ()
+
+        detected: list[str] = []
+        for preset_id, preset in presets.items():
+            if any(preset.matches_file(fname) for fname in candidates):
+                detected.append(preset_id)
+        return tuple(detected)
+
+    def normalize_language(self, lang: str) -> str:
+        """Resolve a language alias or name to its canonical preset ID."""
+        cleaned = lang.strip().lower()
+        presets = self.language_presets()
+        if cleaned in presets:
+            return cleaned
+        for preset_id, preset in presets.items():
+            if cleaned == preset.name.lower() or cleaned in preset.aliases:
+                return preset_id
+        return cleaned
+
+    def resolve_languages(
+        self,
+        repo: str,
+        repo_path: pathlib.Path | None = None,
+        explicit_languages: Sequence[str] | None = None,
+    ) -> tuple[str, ...]:
+        """Resolve languages for a repo: explicit arg > repo policy > auto-detect."""
+        if explicit_languages:
+            resolved: list[str] = []
+            for lang in explicit_languages:
+                for part in lang.split(","):
+                    norm = self.normalize_language(part)
+                    if norm and norm not in resolved:
+                        resolved.append(norm)
+            return tuple(resolved)
+
+        configured = self._resolve(repo, "languages")
+        if isinstance(configured, list) and configured:
+            raw_list = cast("list[Any]", configured)
+            return tuple(self.normalize_language(str(x)) for x in raw_list)
+
+        if repo_path and repo_path.is_dir():
+            return self.detect_languages(repo_path)
+
+        return ()
+
+    def gitignore_entries(
+        self,
+        repo: str,
+        repo_path: pathlib.Path | None = None,
+        languages: Sequence[str] | None = None,
+    ) -> tuple[GitignoreEntry, ...]:
+        """Return the `.gitignore` entries required of *repo*.
+
+        Combines default/profile base entries with language-specific entries
+        for resolved languages.
+        """
         raw = cast("list[dict[str, Any]]", self._resolve(repo, "gitignore_entries") or [])
-        return tuple(GitignoreEntry.from_dict(item) for item in raw)
+        entries = list(GitignoreEntry.from_dict(item) for item in raw)
+        seen_names = {e.name for e in entries}
+
+        resolved_langs = self.resolve_languages(repo, repo_path=repo_path, explicit_languages=languages)
+        presets = self.language_presets()
+
+        for lang in resolved_langs:
+            preset = presets.get(lang)
+            if not preset:
+                continue
+            for entry in preset.gitignore_entries:
+                if entry.name not in seen_names:
+                    entries.append(entry)
+                    seen_names.add(entry.name)
+
+        return tuple(entries)
 
     def repo_settings(self, repo: str) -> dict[str, bool]:
         """Return the expected GitHub repo settings for *repo*."""
