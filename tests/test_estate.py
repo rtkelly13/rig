@@ -503,4 +503,3 @@ def test_check_repo_state_passes_when_todo_ignored(repo: pathlib.Path) -> None:
     findings = check_repo_state(repo)
     todo_findings = [f for f in findings if f.check == "todo-not-ignored"]
     assert len(todo_findings) == 0
-

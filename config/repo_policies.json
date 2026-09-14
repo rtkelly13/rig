@@ -150,7 +150,7 @@
         "https_enforced": true
       },
       "repos": [
-        "docs.ryankelly.dev"
+        "docs"
       ]
     }
   },

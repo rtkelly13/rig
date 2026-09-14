@@ -14,7 +14,7 @@ from shared_utilities.repo_governance.policy_config import PagesPolicy
 
 def test_inspect_pages_enabled_and_aligned():
     mock_stdout = """{
-        "url": "https://api.github.com/repos/rtkelly13/docs.ryankelly.dev/pages",
+        "url": "https://api.github.com/repos/rtkelly13/docs/pages",
         "status": "built",
         "cname": "docs.ryankelly.dev",
         "custom_404": false,
@@ -31,7 +31,7 @@ def test_inspect_pages_enabled_and_aligned():
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_stdout, returncode=0)
-        res = inspect_pages("rtkelly13/docs.ryankelly.dev", expected=expected_policy)
+        res = inspect_pages("rtkelly13/docs", expected=expected_policy)
 
     assert res["enabled"] is True
     assert res["cname"] == "docs.ryankelly.dev"
@@ -57,7 +57,7 @@ def test_inspect_pages_drift_cname():
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_stdout, returncode=0)
-        res = inspect_pages("rtkelly13/docs.ryankelly.dev", expected=expected_policy)
+        res = inspect_pages("rtkelly13/docs", expected=expected_policy)
 
     assert res["enabled"] is True
     assert res["is_aligned"] is False
@@ -79,7 +79,7 @@ def test_inspect_pages_disabled_404():
     )
 
     with patch("subprocess.run", side_effect=err):
-        res = inspect_pages("rtkelly13/docs.ryankelly.dev", expected=expected_policy)
+        res = inspect_pages("rtkelly13/docs", expected=expected_policy)
 
     assert res["enabled"] is False
     assert res["is_aligned"] is False
@@ -98,13 +98,13 @@ def test_align_pages_dry_run_when_disabled():
         "shared_utilities.repo_governance.pages_manager.inspect_pages",
         return_value={"enabled": False, "is_aligned": False, "drift_reasons": ["Pages is disabled"]},
     ):
-        res = align_pages("rtkelly13/docs.ryankelly.dev", policy, dry_run=True)
+        res = align_pages("rtkelly13/docs", policy, dry_run=True)
 
     assert res["status"] == "dry_run"
     assert len(res["actions"]) == 2
-    assert "POST repos/rtkelly13/docs.ryankelly.dev/pages" in res["actions"][0]
+    assert "POST repos/rtkelly13/docs/pages" in res["actions"][0]
     assert "-f build_type=workflow" in res["actions"][0]
-    assert "PUT repos/rtkelly13/docs.ryankelly.dev/pages" in res["actions"][1]
+    assert "PUT repos/rtkelly13/docs/pages" in res["actions"][1]
     assert "-f cname=docs.ryankelly.dev" in res["actions"][1]
 
 
@@ -124,7 +124,7 @@ def test_align_pages_execute_flow():
         patch("subprocess.run") as mock_run,
     ):
         mock_run.return_value = MagicMock(returncode=0)
-        res = align_pages("rtkelly13/docs.ryankelly.dev", policy, dry_run=False)
+        res = align_pages("rtkelly13/docs", policy, dry_run=False)
 
     assert res["status"] == "success"
     assert mock_run.call_count == 2
@@ -135,7 +135,7 @@ def test_cli_pages_command():
     with (
         patch(
             "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
-            return_value="rtkelly13/docs.ryankelly.dev",
+            return_value="rtkelly13/docs",
         ),
         patch("shared_utilities.repo_governance.align_repo_conventions.inspect_pages") as mock_inspect,
     ):

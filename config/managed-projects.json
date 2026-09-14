@@ -73,8 +73,8 @@
       "domain": "Personal Finance & Full-Stack Application"
     },
     {
-      "name": "docs.ryankelly.dev",
-      "repo": "local/docs.ryankelly.dev",
+      "name": "docs",
+      "repo": "git@github.com:rtkelly13/docs.git",
       "description": "Multi-project Parquet documentation portal and API reference catalog.",
       "domain": "Documentation Portals"
     },
