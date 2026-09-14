@@ -18,6 +18,7 @@ from shared_utilities.repo_governance.gitignore_manager import (
     audit_estate_gitignores,
     sync_estate_gitignores,
 )
+from shared_utilities.skills.cli import skills_cli
 from shared_utilities.workspace.engine import (
     audit_estate,
     clean_estate_item,
@@ -33,6 +34,7 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
 )
+app.add_typer(skills_cli, name="skills")
 gitignore_app = typer.Typer(
     name="gitignore",
     help="Audit and synchronize common .gitignore rules across estate repositories.",

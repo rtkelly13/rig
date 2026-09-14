@@ -1,0 +1,258 @@
+[
+  {
+    "name": "mattpocock-skills",
+    "url": "https://github.com/mattpocock/skills.git",
+    "folder_name": "skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "codebase-design",
+      "domain-modeling",
+      "tdd",
+      "code-review",
+      "grilling",
+      "grill-me",
+      "prototype",
+      "research",
+      "resolving-merge-conflicts",
+      "retro",
+      "setup-pre-commit",
+      "triage",
+      "wait-what",
+      "wayfinder",
+      "wizard",
+      "writing-beats",
+      "writing-for-agents",
+      "writing-fragments",
+      "writing-shape",
+      "git-guardrails-claude-code"
+    ]
+  },
+  {
+    "name": "pstack",
+    "url": "https://github.com/poteto/pstack.git",
+    "folder_name": "pstack",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "architect",
+      "arena",
+      "blast-radius",
+      "bro",
+      "figure-it-out",
+      "how",
+      "why",
+      "teach",
+      "interrogate",
+      "recall",
+      "reflect",
+      "setup-pstack",
+      "show-me-your-work",
+      "swarm",
+      "technical-writing",
+      "typescript-best-practices",
+      "unslop",
+      "principle-boundary-discipline",
+      "principle-build-the-lever",
+      "principle-make-operations-idempotent",
+      "principle-minimize-reader-load",
+      "principle-subtract-before-you-add",
+      "principle-type-system-discipline"
+    ]
+  },
+  {
+    "name": "visual-explainer",
+    "url": "https://github.com/nicobailon/visual-explainer.git",
+    "folder_name": "visual-explainer",
+    "branch": "main",
+    "skills_subdir": "plugins",
+    "allowlist": [
+      "visual-explainer"
+    ]
+  },
+  {
+    "name": "superpowers",
+    "url": "https://github.com/obra/superpowers.git",
+    "folder_name": "superpowers",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "subagent-driven-development",
+      "dispatching-parallel-agents",
+      "systematic-debugging",
+      "verification-before-completion",
+      "writing-plans",
+      "executing-plans",
+      "using-git-worktrees",
+      "finishing-a-development-branch"
+    ]
+  },
+  {
+    "name": "anthropics-skills",
+    "url": "https://github.com/anthropics/skills.git",
+    "folder_name": "anthropics-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "frontend-design",
+      "skill-creator",
+      "mcp-builder",
+      "webapp-testing"
+    ]
+  },
+  {
+    "name": "agent-chisels",
+    "url": "https://github.com/lhohan/agent-chisels.git",
+    "folder_name": "agent-chisels",
+    "branch": "main",
+    "skills_subdir": "agentfiles/shared/skills",
+    "allowlist": [
+      "evaluate-skills"
+    ]
+  },
+  {
+    "name": "awesome-skills",
+    "url": "https://github.com/sickn33/agentic-awesome-skills.git",
+    "folder_name": "awesome-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "obsidian-markdown",
+      "obsidian-bases",
+      "json-canvas",
+      "obsidian-cli",
+      "anti-ui-slop",
+      "react-best-practices",
+      "web-design-guidelines",
+      "cron-doctor",
+      "audit-skills",
+      "react-patterns",
+      "react-component-performance",
+      "ui-ux-pro-max",
+      "tailwind-patterns",
+      "schema-markup",
+      "seo-structure-architect",
+      "seo-fundamentals",
+      "programmatic-seo",
+      "saas-multi-tenant",
+      "stripe-integration",
+      "auth-implementation-patterns",
+      "inngest",
+      "postgres-best-practices",
+      "landing-page-generator",
+      "pricing-strategy",
+      "onboarding-cro",
+      "analytics-product",
+      "observability-engineer",
+      "grafana-dashboards",
+      "python-testing-patterns",
+      "api-design-principles"
+    ]
+  },
+  {
+    "name": "agent-browser",
+    "url": "https://github.com/vercel-labs/agent-browser.git",
+    "folder_name": "agent-browser",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "agent-browser"
+    ]
+  },
+  {
+    "name": "react-doctor",
+    "url": "https://github.com/millionco/react-doctor.git",
+    "folder_name": "react-doctor",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "react-doctor",
+      "improve-react"
+    ]
+  },
+  {
+    "name": "vercel-agent-skills",
+    "url": "https://github.com/vercel-labs/agent-skills.git",
+    "folder_name": "vercel-agent-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "composition-patterns",
+      "react-view-transitions",
+      "deploy-to-vercel",
+      "vercel-cli-with-tokens",
+      "vercel-optimize"
+    ]
+  },
+  {
+    "name": "dotnet-skills",
+    "url": "https://github.com/Aaronontheweb/dotnet-skills.git",
+    "folder_name": "dotnet-skills",
+    "branch": "master",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "csharp-type-design-performance",
+      "csharp-concurrency-patterns",
+      "csharp-coding-standards",
+      "csharp-nullable-reference-types",
+      "efcore-patterns",
+      "database-performance",
+      "testcontainers",
+      "opentelementry-dotnet-instrumentation",
+      "csharp-api-design",
+      "snapshot-testing",
+      "crap-analysis"
+    ]
+  },
+  {
+    "name": "elastic-agent-skills",
+    "url": "https://github.com/elastic/agent-skills.git",
+    "folder_name": "elastic-agent-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "elasticsearch-query-optimization",
+      "elasticsearch-cluster-health",
+      "elasticsearch-index-design",
+      "elasticsearch-esql",
+      "service-reliability",
+      "sre-triage"
+    ]
+  },
+  {
+    "name": "redis-agent-skills",
+    "url": "https://github.com/redis/agent-skills.git",
+    "folder_name": "redis-agent-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "redis-observability",
+      "redis-core",
+      "redis-connections",
+      "redis-search"
+    ]
+  },
+  {
+    "name": "dash0-agent-skills",
+    "url": "https://github.com/dash0hq/agent-skills.git",
+    "folder_name": "dash0-agent-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "otel-collector",
+      "otel-instrumentation",
+      "otel-semantic-conventions"
+    ]
+  },
+  {
+    "name": "planetscale-database-skills",
+    "url": "https://github.com/planetscale/database-skills.git",
+    "folder_name": "planetscale-database-skills",
+    "branch": "main",
+    "skills_subdir": "skills",
+    "allowlist": [
+      "mysql",
+      "postgres"
+    ]
+  }
+]

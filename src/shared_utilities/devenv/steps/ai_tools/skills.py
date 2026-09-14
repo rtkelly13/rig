@@ -190,7 +190,14 @@ def discover_skills(search_paths: Sequence[Path] | None = None) -> list[SkillMan
         if cwd_skills.is_dir():
             candidate_paths.append(("workspace", cwd_skills))
 
-        # 2. User personal custom overrides (~/.config/devenv/skills)
+        # 2. Canonical shared-utilities repository skills
+        canonical_skills = Path(__file__).resolve().parents[5] / "skills"
+        if canonical_skills.is_dir() and (
+            not cwd_skills.is_dir() or canonical_skills.resolve() != cwd_skills.resolve()
+        ):
+            candidate_paths.append(("shared-utilities", canonical_skills))
+
+        # 3. User personal custom overrides (~/.config/devenv/skills)
         user_custom = Path.home() / ".config" / "devenv" / "skills"
         if user_custom.is_dir():
             candidate_paths.append(("user-custom", user_custom))

@@ -1,0 +1,477 @@
+"""Core engine for AI agent skill discovery, symlink synchronization, and auditing."""
+
+from __future__ import annotations
+
+import fnmatch
+import shutil
+from collections.abc import Sequence
+from pathlib import Path
+
+from pydantic import TypeAdapter
+
+from shared_utilities.skills.models import (
+    CLI_SYSTEM_DISPLAY_NAMES,
+    DEFAULT_PRIMARY_SYSTEMS,
+    CliSystem,
+    SkillManifest,
+    SkillsAuditReport,
+    SystemSkillStatus,
+)
+
+
+def get_canonical_repo_skills_dir() -> Path:
+    """Returns the skills/ directory inside the shared-utilities repository."""
+    # src/shared_utilities/skills/engine.py -> repo root is parents[3]
+    repo_root = Path(__file__).resolve().parents[3]
+    return repo_root / "skills"
+
+
+def get_canonical_estate_allowlist_path() -> Path:
+    """Returns the path to config/skills-allowlist.json inside shared-utilities."""
+    repo_root = Path(__file__).resolve().parents[3]
+    return repo_root / "config" / "skills-allowlist.json"
+
+
+def load_estate_allowlist(allowlist_path: Path | None = None) -> list[str] | None:
+    """Loads the estate-wide skill allowlist if configured, otherwise returns None."""
+    target = allowlist_path or get_canonical_estate_allowlist_path()
+    if not target.is_file():
+        return None
+    try:
+        adapter = TypeAdapter(list[str])
+        return adapter.validate_json(target.read_bytes())
+    except Exception:
+        return None
+
+
+def is_skill_allowed(skill_name: str, allowlist: Sequence[str] | None) -> bool:
+    """Check whether a skill name matches an allowlist pattern."""
+    if allowlist is None or "*" in allowlist:
+        return True
+    return any(fnmatch.fnmatch(skill_name, pat) for pat in allowlist)
+
+
+def get_canonical_disabled_skills_path() -> Path:
+    """Returns the path to config/disabled-skills.json inside shared-utilities."""
+    repo_root = Path(__file__).resolve().parents[3]
+    return repo_root / "config" / "disabled-skills.json"
+
+
+def load_disabled_skills(disabled_path: Path | None = None) -> list[str]:
+    """Loads list of disabled skill names/patterns from config/disabled-skills.json."""
+    target = disabled_path or get_canonical_disabled_skills_path()
+    if not target.is_file():
+        return []
+    try:
+        adapter = TypeAdapter(list[str])
+        return adapter.validate_json(target.read_bytes())
+    except Exception:
+        return []
+
+
+def save_disabled_skills(disabled_skills: Sequence[str], disabled_path: Path | None = None) -> Path:
+    """Saves sorted unique list of disabled skill names to config/disabled-skills.json."""
+    target = disabled_path or get_canonical_disabled_skills_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    unique_sorted = sorted({s.strip() for s in disabled_skills if s.strip()})
+    adapter = TypeAdapter(list[str])
+    data = adapter.dump_json(unique_sorted, indent=2)
+    target.write_bytes(data + b"\n")
+    return target
+
+
+def is_skill_disabled(skill_name: str, disabled_list: Sequence[str] | None) -> bool:
+    """Check whether a skill name matches any disabled pattern."""
+    if not disabled_list:
+        return False
+    return any(fnmatch.fnmatch(skill_name, pat) for pat in disabled_list)
+
+
+def disable_skills(skill_names: Sequence[str], disabled_path: Path | None = None) -> list[str]:
+    """Mark one or more skills as disabled in config/disabled-skills.json."""
+    current = set(load_disabled_skills(disabled_path))
+    newly_disabled: list[str] = []
+    for name in skill_names:
+        clean = name.strip()
+        if clean and clean not in current:
+            current.add(clean)
+            newly_disabled.append(clean)
+    save_disabled_skills(list(current), disabled_path)
+    return newly_disabled
+
+
+def enable_skills(skill_names: Sequence[str], disabled_path: Path | None = None) -> list[str]:
+    """Re-enable one or more skills by removing them from config/disabled-skills.json."""
+    current = set(load_disabled_skills(disabled_path))
+    newly_enabled: list[str] = []
+    for name in skill_names:
+        clean = name.strip()
+        matched = {item for item in current if fnmatch.fnmatch(item, clean) or item == clean}
+        if matched:
+            current -= matched
+            newly_enabled.extend(matched)
+    save_disabled_skills(list(current), disabled_path)
+    return sorted(newly_enabled)
+
+
+def get_system_directory(system: CliSystem, home: Path | None = None) -> Path:
+    """Returns the canonical global skills directory for a given CLI system."""
+    base_home = home or Path.home()
+    match system:
+        case CliSystem.OPENCODE:
+            return base_home / ".config" / "opencode" / "skills"
+        case CliSystem.CLAUDE:
+            return base_home / ".claude" / "skills"
+        case CliSystem.CODEX:
+            return base_home / ".codex" / "skills"
+        case CliSystem.ANTIGRAVITY:
+            return base_home / ".gemini" / "config" / "skills"
+        case CliSystem.AGENTS:
+            return base_home / ".agents" / "skills"
+
+
+def parse_skill_frontmatter(skill_md: Path) -> tuple[str, str]:
+    """Extract name and description from SKILL.md YAML frontmatter."""
+    default_name = skill_md.parent.name
+    default_desc = "Custom AI agent skill"
+
+    if not skill_md.is_file():
+        return default_name, default_desc
+
+    try:
+        content = skill_md.read_text(encoding="utf-8", errors="replace")
+        if content.startswith("---"):
+            parts = content.split("---", 2)
+            if len(parts) >= 3:
+                frontmatter = parts[1]
+                name = default_name
+                desc = default_desc
+                for line in frontmatter.splitlines():
+                    line = line.strip()
+                    if line.startswith("name:"):
+                        name = line.replace("name:", "").strip().strip("'\"")
+                    elif line.startswith("description:"):
+                        desc = line.replace("description:", "").strip().strip("'\"")
+                return name, desc
+    except Exception:
+        pass
+
+    return default_name, default_desc
+
+
+def discover_all_skills(
+    search_paths: Sequence[Path] | None = None,
+    allowlist: Sequence[str] | None = None,
+    use_estate_allowlist: bool = True,
+    disabled_skills: Sequence[str] | None = None,
+    use_disabled_skills: bool = True,
+    include_disabled: bool = False,
+) -> list[SkillManifest]:
+    """Discover all skills across sources with silent strict priority.
+
+    Priority hierarchy (first seen wins):
+    1. Explicit search paths (if passed)
+    2. Local workspace repository skills (`./skills`)
+    3. Shared utilities repository skills (`shared-utilities/skills`)
+    4. User custom overrides (`~/.config/devenv/skills`)
+    5. Local external/community clones (`~/code/external/skills` or vendored plugins)
+    """
+    effective_allowlist = allowlist
+    if effective_allowlist is None and use_estate_allowlist:
+        effective_allowlist = load_estate_allowlist()
+
+    effective_disabled = disabled_skills
+    if effective_disabled is None and use_disabled_skills:
+        effective_disabled = load_disabled_skills()
+
+    skills: list[SkillManifest] = []
+    seen_names: set[str] = set()
+
+    candidate_sources: list[tuple[str, Path]] = []
+
+    if search_paths is not None:
+        candidate_sources.extend((p.name, p) for p in search_paths)
+    else:
+        # 1. Local workspace repository skills (if present and distinct)
+        cwd_skills = Path.cwd() / "skills"
+        canonical_skills = get_canonical_repo_skills_dir()
+
+        if cwd_skills.is_dir() and cwd_skills.resolve() != canonical_skills.resolve():
+            candidate_sources.append(("workspace", cwd_skills))
+
+        # 2. Canonical shared-utilities skills
+        if canonical_skills.is_dir():
+            candidate_sources.append(("shared-utilities", canonical_skills))
+
+        # 3. User personal custom overrides
+        user_custom = Path.home() / ".config" / "devenv" / "skills"
+        if user_custom.is_dir():
+            candidate_sources.append(("user-custom", user_custom))
+
+        # 5. Vendored plugins store
+        vendors_dir = Path.home() / ".config" / "devenv" / "vendors"
+        if vendors_dir.is_dir():
+            for vendor_folder in sorted(vendors_dir.iterdir()):
+                if vendor_folder.is_dir() and not vendor_folder.name.startswith("."):
+                    candidate_sources.append((vendor_folder.name, vendor_folder))
+
+    ignored_subdirs = frozenset({"node_modules", "dist", "build", "temp", ".git", "__pycache__"})
+
+    for source_name, source_dir in candidate_sources:
+        if not source_dir.is_dir():
+            continue
+
+        for skill_md in sorted(source_dir.rglob("SKILL.md")):
+            rel_parts = skill_md.relative_to(source_dir).parts
+            if any(part in ignored_subdirs or part.startswith(".") for part in rel_parts):
+                continue
+
+            folder = skill_md.parent
+            name, desc = parse_skill_frontmatter(skill_md)
+
+            effective_source = source_name
+            if "vendored" in skill_md.parts:
+                v_idx = skill_md.parts.index("vendored")
+                if len(skill_md.parts) > v_idx + 1:
+                    effective_source = skill_md.parts[v_idx + 1]
+
+            if name not in seen_names:
+                name_allowed = is_skill_allowed(name, effective_allowlist)
+                folder_allowed = is_skill_allowed(folder.name, effective_allowlist)
+                if not name_allowed and not folder_allowed:
+                    continue
+
+                disabled = False
+                if effective_disabled:
+                    name_disabled = is_skill_disabled(name, effective_disabled)
+                    folder_disabled = is_skill_disabled(folder.name, effective_disabled)
+                    disabled = name_disabled or folder_disabled
+
+                if disabled and not include_disabled:
+                    continue
+
+                skills.append(
+                    SkillManifest(
+                        name=name,
+                        description=desc,
+                        folder_path=folder.resolve(),
+                        skill_md_path=skill_md.resolve(),
+                        source_name=effective_source,
+                        is_enabled=not disabled,
+                    )
+                )
+                seen_names.add(name)
+
+    return skills
+
+
+def audit_skill_symlinks(
+    systems: Sequence[CliSystem] | None = None,
+    home: Path | None = None,
+    search_paths: Sequence[Path] | None = None,
+    allowlist: Sequence[str] | None = None,
+    use_estate_allowlist: bool = True,
+    disabled_skills: Sequence[str] | None = None,
+    use_disabled_skills: bool = True,
+) -> SkillsAuditReport:
+    """Audit the current symlink state across the specified AI agent CLI systems."""
+    target_systems = list(systems or DEFAULT_PRIMARY_SYSTEMS)
+    effective_allowlist = allowlist
+    if effective_allowlist is None and use_estate_allowlist:
+        effective_allowlist = load_estate_allowlist()
+
+    effective_disabled = disabled_skills
+    if effective_disabled is None and use_disabled_skills:
+        effective_disabled = load_disabled_skills()
+
+    discovered = discover_all_skills(
+        search_paths,
+        allowlist=effective_allowlist,
+        use_estate_allowlist=False,
+        disabled_skills=effective_disabled,
+        use_disabled_skills=False,
+        include_disabled=False,
+    )
+    catalog = {s.name: s for s in discovered}
+
+    report = SkillsAuditReport(
+        discovered_skills=discovered,
+        allowlist_active=effective_allowlist is not None,
+        disabled_skills=list(effective_disabled) if effective_disabled else [],
+    )
+
+    for sys in target_systems:
+        target_dir = get_system_directory(sys, home=home)
+        display = CLI_SYSTEM_DISPLAY_NAMES.get(sys, sys.value)
+
+        status = SystemSkillStatus(
+            system=sys,
+            display_name=display,
+            target_dir=target_dir,
+            dir_exists=target_dir.is_dir(),
+        )
+
+        if not target_dir.is_dir():
+            status.missing_skills = list(catalog.keys())
+            report.systems[sys] = status
+            continue
+
+        present_names: set[str] = set()
+
+        for item in sorted(target_dir.iterdir()):
+            name = item.name
+            if name.startswith("."):
+                continue
+
+            present_names.add(name)
+            status.total_links += 1
+
+            if not item.is_symlink():
+                status.collisions.append(name)
+                continue
+
+            try:
+                resolved = item.resolve(strict=True)
+            except (OSError, ValueError):
+                # Symlink target does not exist (broken)
+                status.broken_links.append(name)
+                continue
+
+            if name not in catalog:
+                # Symlink points to valid folder, but not in our active catalog
+                status.stale_links.append(name)
+            else:
+                expected = catalog[name].folder_path
+                if resolved == expected:
+                    status.valid_links.append(name)
+                else:
+                    status.drifted_links.append(name)
+
+        # Check for missing skills
+        for expected_name in sorted(catalog.keys()):
+            if expected_name not in present_names:
+                status.missing_skills.append(expected_name)
+
+        report.systems[sys] = status
+
+    return report
+
+
+def sync_skill_symlinks(
+    systems: Sequence[CliSystem] | None = None,
+    prune: bool = True,
+    dry_run: bool = False,
+    home: Path | None = None,
+    search_paths: Sequence[Path] | None = None,
+    allowlist: Sequence[str] | None = None,
+    use_estate_allowlist: bool = True,
+    disabled_skills: Sequence[str] | None = None,
+    use_disabled_skills: bool = True,
+) -> dict[CliSystem, int]:
+    """Ensure all discovered skills are symlinked to each target CLI system.
+
+    Returns mapping of system -> number of active links provisioned.
+    """
+    target_systems = list(systems or DEFAULT_PRIMARY_SYSTEMS)
+    effective_allowlist = allowlist
+    if effective_allowlist is None and use_estate_allowlist:
+        effective_allowlist = load_estate_allowlist()
+
+    effective_disabled = disabled_skills
+    if effective_disabled is None and use_disabled_skills:
+        effective_disabled = load_disabled_skills()
+
+    discovered = discover_all_skills(
+        search_paths,
+        allowlist=effective_allowlist,
+        use_estate_allowlist=False,
+        disabled_skills=effective_disabled,
+        use_disabled_skills=False,
+        include_disabled=False,
+    )
+    results: dict[CliSystem, int] = {}
+
+    for sys in target_systems:
+        target_dir = get_system_directory(sys, home=home)
+        active_names = {s.name for s in discovered}
+        installed_count = 0
+
+        if not dry_run:
+            target_dir.mkdir(parents=True, exist_ok=True)
+
+        for skill in discovered:
+            dest_link = target_dir / skill.name
+            if dry_run:
+                installed_count += 1
+                continue
+
+            # Check existing entry
+            if dest_link.is_symlink() or dest_link.exists():
+                try:
+                    if dest_link.is_symlink() and dest_link.resolve() == skill.folder_path:
+                        installed_count += 1
+                        continue
+                except (OSError, ValueError):
+                    pass
+
+                # Remove stale or invalid symlink / collision
+                if dest_link.is_dir() and not dest_link.is_symlink():
+                    shutil.rmtree(dest_link)
+                else:
+                    dest_link.unlink()
+
+            try:
+                dest_link.symlink_to(skill.folder_path, target_is_directory=True)
+                installed_count += 1
+            except OSError:
+                # Windows fallback without Developer Mode symlink permission
+                shutil.copytree(skill.folder_path, dest_link)
+                installed_count += 1
+
+        # Prune stale or broken symlinks if requested
+        if prune and target_dir.is_dir() and not dry_run:
+            for item in target_dir.iterdir():
+                if item.name.startswith("."):
+                    continue
+                if item.name not in active_names:
+                    if item.is_symlink() or item.is_file():
+                        item.unlink()
+                    elif item.is_dir():
+                        shutil.rmtree(item)
+
+        results[sys] = installed_count
+
+    return results
+
+
+def prune_broken_skill_symlinks(
+    systems: Sequence[CliSystem] | None = None,
+    dry_run: bool = False,
+    home: Path | None = None,
+) -> dict[CliSystem, int]:
+    """Scan target CLI systems and delete any broken/dangling symlinks.
+
+    Returns mapping of system -> number of broken symlinks pruned.
+    """
+    target_systems = list(systems or DEFAULT_PRIMARY_SYSTEMS)
+    pruned: dict[CliSystem, int] = {}
+
+    for sys in target_systems:
+        target_dir = get_system_directory(sys, home=home)
+        count = 0
+        if not target_dir.is_dir():
+            pruned[sys] = 0
+            continue
+
+        for item in target_dir.iterdir():
+            if item.is_symlink():
+                try:
+                    item.resolve(strict=True)
+                except (OSError, ValueError):
+                    count += 1
+                    if not dry_run:
+                        item.unlink()
+
+        pruned[sys] = count
+
+    return pruned
