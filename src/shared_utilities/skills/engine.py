@@ -6,8 +6,10 @@ import fnmatch
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from pydantic import TypeAdapter
+from yaml import YAMLError, safe_load
 
 from shared_utilities.skills.models import (
     CLI_SYSTEM_DISPLAY_NAMES,
@@ -140,20 +142,26 @@ def parse_skill_frontmatter(skill_md: Path) -> tuple[str, str]:
 
     try:
         content = skill_md.read_text(encoding="utf-8", errors="replace")
-        if content.startswith("---"):
-            parts = content.split("---", 2)
-            if len(parts) >= 3:
-                frontmatter = parts[1]
-                name = default_name
-                desc = default_desc
-                for line in frontmatter.splitlines():
-                    line = line.strip()
-                    if line.startswith("name:"):
-                        name = line.replace("name:", "").strip().strip("'\"")
-                    elif line.startswith("description:"):
-                        desc = line.replace("description:", "").strip().strip("'\"")
-                return name, desc
-    except Exception:
+        if not content.startswith("---"):
+            return default_name, default_desc
+
+        parts = content.split("---", 2)
+        if len(parts) < 3:
+            return default_name, default_desc
+
+        loaded_metadata = safe_load(parts[1])
+        if not isinstance(loaded_metadata, dict):
+            return default_name, default_desc
+        metadata = cast(dict[str, object], loaded_metadata)
+
+        name = metadata.get("name", default_name)
+        desc = metadata.get("description", default_desc)
+        if not isinstance(name, str) or not name.strip():
+            name = default_name
+        if not isinstance(desc, str) or not desc.strip():
+            desc = default_desc
+        return name.strip().strip("'\""), " ".join(desc.split())
+    except (OSError, UnicodeError, YAMLError):
         pass
 
     return default_name, default_desc
@@ -177,7 +185,9 @@ def discover_all_skills(
     5. Local external/community clones (`~/code/external/skills` or vendored plugins)
     """
     effective_allowlist = allowlist
-    if effective_allowlist is None and use_estate_allowlist:
+    # Explicit search paths are test/embedding inputs and retain their historical
+    # unfiltered behavior unless the caller supplies an allowlist directly.
+    if effective_allowlist is None and use_estate_allowlist and search_paths is None:
         effective_allowlist = load_estate_allowlist()
 
     effective_disabled = disabled_skills
@@ -277,7 +287,7 @@ def audit_skill_symlinks(
     """Audit the current symlink state across the specified AI agent CLI systems."""
     target_systems = list(systems or DEFAULT_PRIMARY_SYSTEMS)
     effective_allowlist = allowlist
-    if effective_allowlist is None and use_estate_allowlist:
+    if effective_allowlist is None and use_estate_allowlist and search_paths is None:
         effective_allowlist = load_estate_allowlist()
 
     effective_disabled = disabled_skills
@@ -374,7 +384,7 @@ def sync_skill_symlinks(
     """
     target_systems = list(systems or DEFAULT_PRIMARY_SYSTEMS)
     effective_allowlist = allowlist
-    if effective_allowlist is None and use_estate_allowlist:
+    if effective_allowlist is None and use_estate_allowlist and search_paths is None:
         effective_allowlist = load_estate_allowlist()
 
     effective_disabled = disabled_skills
@@ -442,6 +452,34 @@ def sync_skill_symlinks(
         results[sys] = installed_count
 
     return results
+
+
+def install_skill_link(name: str, folder_path: Path, target_dir: Path, dry_run: bool = False) -> bool:
+    """Install one skill link using the same idempotent rules as catalog sync."""
+    if dry_run:
+        return True
+
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest_link = target_dir / name
+        if dest_link.is_symlink() or dest_link.exists():
+            try:
+                if dest_link.is_symlink() and dest_link.resolve() == folder_path.resolve():
+                    return True
+            except (OSError, ValueError):
+                pass
+            if dest_link.is_dir() and not dest_link.is_symlink():
+                shutil.rmtree(dest_link)
+            else:
+                dest_link.unlink()
+
+        try:
+            dest_link.symlink_to(folder_path, target_is_directory=True)
+        except OSError:
+            shutil.copytree(folder_path, dest_link)
+        return True
+    except (OSError, shutil.Error):
+        return False
 
 
 def prune_broken_skill_symlinks(

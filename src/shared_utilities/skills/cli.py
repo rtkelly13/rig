@@ -138,21 +138,38 @@ def sync_command(
         "-s",
         help="Specific CLI systems to sync (opencode, claude, codex, antigravity, all)",
     ),
-    prune: bool = typer.Option(
-        True,
+    prune: bool | None = typer.Option(
+        None,
         "--prune/--no-prune",
-        help="Automatically remove stale or broken symlinks not in active catalog",
+        help="Remove links outside the selected catalog (defaults off for --only, on otherwise)",
     ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
         help="Preview links without modifying disk",
     ),
+    include_hidden: bool = typer.Option(
+        False,
+        "--all",
+        help="Temporarily include every vendored skill; does not change the permanent allowlist",
+    ),
+    only: list[str] = typer.Option(
+        None,
+        "--only",
+        help="Temporarily provision named skills; repeat the option for multiple skills",
+    ),
 ) -> None:
-    """Synchronize skill symlinks across OpenCode, Claude, Codex, and Antigravity."""
+    """Synchronize skill symlinks across supported agent CLIs."""
+    if include_hidden and only:
+        console.print("[red]Use either --all or --only, not both.[/red]")
+        raise typer.Exit(code=2)
+
     target_systems = _resolve_systems(system)
-    skills = discover_all_skills()
+    selected_allowlist = only or None
+    use_estate_allowlist = not include_hidden and not only
+    skills = discover_all_skills(allowlist=selected_allowlist, use_estate_allowlist=use_estate_allowlist)
     disabled_skills = load_disabled_skills()
+    effective_prune = (not bool(only)) if prune is None else prune
 
     if dry_run:
         console.print("[bold yellow]Running in dry-run mode (no changes will be applied)[/bold yellow]\n")
@@ -161,7 +178,7 @@ def sync_command(
         f" [dim]({len(disabled_skills)} excluded per config/disabled-skills.json)[/dim]" if disabled_skills else ""
     )
     console.print(
-        f"[bold cyan]Reconciling {len(skills)} declared skills{disabled_msg} across "
+        f"[bold cyan]Reconciling {len(skills)} selected skills{disabled_msg} across "
         f"{len(target_systems)} CLI system(s):[/bold cyan]"
     )
     for s in target_systems:
@@ -171,8 +188,10 @@ def sync_command(
 
     results = sync_skill_symlinks(
         systems=target_systems,
-        prune=prune,
+        prune=effective_prune,
         dry_run=dry_run,
+        allowlist=selected_allowlist,
+        use_estate_allowlist=use_estate_allowlist,
     )
 
     for s, count in results.items():

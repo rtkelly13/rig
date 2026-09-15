@@ -69,6 +69,31 @@ def test_discover_skills_priority_and_filtering(mock_skills_env):
 
 
 @pytest.mark.ci
+def test_estate_allowlist_is_applied_by_default(tmp_path: Path):
+    sources_dir = tmp_path / "skills"
+    for name in ("kept", "excluded"):
+        folder = sources_dir / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {name}\n---\n",
+            encoding="utf-8",
+        )
+
+    allowlist = tmp_path / "skills-allowlist.json"
+    allowlist.write_text('["kept"]', encoding="utf-8")
+
+    from shared_utilities.skills import engine
+
+    discovered = discover_all_skills(
+        search_paths=[sources_dir],
+        allowlist=engine.load_estate_allowlist(allowlist),
+        use_estate_allowlist=False,
+    )
+
+    assert [skill.name for skill in discovered] == ["kept"]
+
+
+@pytest.mark.ci
 def test_sync_and_audit_symlinks(mock_skills_env):
     sources_dir, fake_home = mock_skills_env
     systems = [CliSystem.OPENCODE, CliSystem.CLAUDE, CliSystem.CODEX, CliSystem.ANTIGRAVITY]
@@ -150,6 +175,14 @@ def test_workspace_skills_cli():
     res_status = runner.invoke(app, ["skills", "status"])
     assert res_status.exit_code == 0
     assert "AI Agent Skills Symlink Verification" in res_status.output
+
+    res_targeted = runner.invoke(app, ["skills", "sync", "--only", "react-best-practices", "--dry-run", "-s", "claude"])
+    assert res_targeted.exit_code == 0
+    assert "selected skills" in res_targeted.output
+
+    res_all = runner.invoke(app, ["skills", "sync", "--all", "--dry-run", "-s", "claude"])
+    assert res_all.exit_code == 0
+    assert "selected skills" in res_all.output
 
     # 2. Test list command
     res_list = runner.invoke(app, ["skills", "list"])

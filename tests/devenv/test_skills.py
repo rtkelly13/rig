@@ -32,6 +32,32 @@ def test_parse_skill_frontmatter(tmp_path: Path):
 
 
 @pytest.mark.ci
+def test_parse_skill_frontmatter_supports_yaml_block_descriptions(tmp_path: Path):
+    skill_file = tmp_path / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: block-skill\ndescription: >\n  A folded description\n  with multiple lines.\n---\n",
+        encoding="utf-8",
+    )
+
+    name, desc = parse_skill_frontmatter(skill_file)
+
+    assert name == "block-skill"
+    assert desc == "A folded description with multiple lines."
+
+
+@pytest.mark.ci
+def test_legacy_discovery_uses_canonical_parser(tmp_path: Path):
+    skill_dir = tmp_path / "tdd"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: tdd\ndescription: >\n  Canonical metadata parser\n---\n",
+        encoding="utf-8",
+    )
+
+    assert discover_skills([tmp_path])[0].description == "Canonical metadata parser"
+
+
+@pytest.mark.ci
 def test_plugin_source_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake_config_path = tmp_path / "devenv" / "config.json"
     monkeypatch.setattr("shared_utilities.devenv.config.loader.CONFIG_PATH", fake_config_path)
