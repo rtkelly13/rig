@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "skills": {"allowlist_file": "skills-allowlist.json"},
+  "commands": {
+    "safe": [
+      {"pattern": "uv run help", "rationale": "Read command documentation."},
+      {"pattern": "uv run status*", "rationale": "Inspect repository health."},
+      {"pattern": "uv run pytest*", "rationale": "Run validation tests."},
+      {"pattern": "uv run ruff check*", "rationale": "Run static lint checks."},
+      {"pattern": "uv run pyright*", "rationale": "Run type checks."},
+      {"pattern": "pnpm test*", "rationale": "Run project tests."},
+      {"pattern": "pnpm typecheck*", "rationale": "Run TypeScript checks."},
+      {"pattern": "pnpm lint", "rationale": "Run lint checks."},
+      {"pattern": "pnpm check*", "rationale": "Run project checks."},
+      {"pattern": "pnpm ci", "rationale": "Run a project CI validation suite."},
+      {"pattern": "git status*", "rationale": "Inspect working tree state."},
+      {"pattern": "git diff*", "rationale": "Inspect changes."},
+      {"pattern": "git log*", "rationale": "Inspect history."},
+      {"pattern": "workspace skills status", "rationale": "Audit skill links."},
+      {"pattern": "workspace skills list*", "rationale": "Inspect the skill catalog."},
+      {"pattern": "workspace policy *", "rationale": "Inspect or evaluate estate policy."}
+    ],
+    "local": [
+      {"pattern": "uv run ruff format*", "rationale": "Writes formatting changes."},
+      {"pattern": "pnpm build*", "rationale": "Writes build artifacts."},
+      {"pattern": "pnpm format*", "rationale": "Writes formatting changes."},
+      {"pattern": "pnpm test:*watch*", "rationale": "Starts a long-running watcher."},
+      {"pattern": "pnpm test:*e2e*", "rationale": "Launches browser/system interactions."},
+      {"pattern": "pnpm test:*coverage*", "rationale": "Writes coverage artifacts."},
+      {"pattern": "pnpm lint:*fix*", "rationale": "Writes lint fixes."},
+      {"pattern": "pnpm dev*", "rationale": "Starts a development server."},
+      {"pattern": "pnpm start*", "rationale": "Starts a server."},
+      {"pattern": "pnpm serve*", "rationale": "Starts a server."},
+      {"pattern": "workspace skills sync*", "rationale": "Changes global skill links."},
+      {"pattern": "workspace skills update*", "rationale": "Updates vendored skill sources."}
+    ],
+    "external": [
+      {"pattern": "git push*", "rationale": "Changes a remote repository."},
+      {"pattern": "pnpm publish*", "rationale": "Publishes a package."},
+      {"pattern": "pnpm deploy*", "rationale": "May change a deployed environment."},
+      {"pattern": "pulumi destroy*", "rationale": "Destroys infrastructure."},
+      {"pattern": "workspace projects clone*", "rationale": "Creates an external repository clone."}
+    ],
+    "denied": [
+      {"pattern": "git reset --hard*", "rationale": "Discards tracked changes."},
+      {"pattern": "git clean -fd*", "rationale": "Deletes untracked files."},
+      {"pattern": "rm -rf *", "rationale": "Broad deletion requires an explicit, reviewed exception."}
+    ]
+  }
+}

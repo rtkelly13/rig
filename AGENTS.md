@@ -158,6 +158,8 @@ pulumi preview
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction
   - [visual-explainer](skills/visual-explainer/SKILL.md) — Interactive HTML visualizations
+  - [Skills catalog](docs/skills-catalog.md) — Curated skill families and overlap decisions
+  - [CLI allowlists](config/cli-allowlists.json) — Estate-wide command policy
 
 
 ## 🛑 Repository Conventions & Workflow Policy

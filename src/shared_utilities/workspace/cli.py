@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from shared_utilities.policy.cli import policy_cli
 from shared_utilities.repo_governance.gitignore_manager import (
     audit_estate_gitignores,
     sync_estate_gitignores,
@@ -35,6 +36,7 @@ app = typer.Typer(
     add_completion=False,
 )
 app.add_typer(skills_cli, name="skills")
+app.add_typer(policy_cli, name="policy")
 gitignore_app = typer.Typer(
     name="gitignore",
     help="Audit and synchronize common .gitignore rules across estate repositories.",
