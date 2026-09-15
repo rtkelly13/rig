@@ -23,7 +23,18 @@ uv run workspace skills sync --all --dry-run
 ```
 
 `--only` is additive and does not prune the normal catalog. `--all` exposes every discovered
-skill and uses normal mirroring; use `--dry-run` first when expanding the catalog.
+skill and uses normal mirroring; use `--dry-run` first when expanding the catalog. Both options
+are reversible overlays recorded in `~/.config/devenv/skill-activations.json`; run
+`workspace skills deactivate --all` after the targeted pass to restore the curated catalog.
+
+Equivalent explicit commands are available when the intent should be visible in automation:
+
+```bash
+uv run workspace skills activate --only react-best-practices
+uv run workspace skills deactivate --only react-best-practices
+uv run workspace skills activate --all
+uv run workspace skills deactivate --all
+```
 
 ## Family review
 

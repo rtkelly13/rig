@@ -8,9 +8,12 @@ from rich.panel import Panel
 from rich.table import Table
 
 from shared_utilities.skills.engine import (
+    activate_skills,
     audit_skill_symlinks,
+    deactivate_skills,
     discover_all_skills,
     load_disabled_skills,
+    load_skill_activation_state,
     prune_broken_skill_symlinks,
     sync_skill_symlinks,
 )
@@ -79,6 +82,13 @@ def status_command(
         )
     else:
         console.print("[dim]Verifying config: 0 skills disabled in [cyan]config/disabled-skills.json[/cyan][/dim]\n")
+
+    activations = load_skill_activation_state()
+    if activations:
+        console.print(
+            f"[dim]Temporary overlay: {len(activations)} skill(s) active; "
+            "run [cyan]workspace skills deactivate --all[/cyan] to restore the curated catalog.[/dim]\n"
+        )
 
     table = Table(show_header=True, header_style="bold")
     table.add_column("CLI System", style="cyan", no_wrap=True)
@@ -165,6 +175,25 @@ def sync_command(
         raise typer.Exit(code=2)
 
     target_systems = _resolve_systems(system)
+    if include_hidden or only:
+        try:
+            results = activate_skills(
+                only or [],
+                systems=target_systems,
+                all_skills=include_hidden,
+                dry_run=dry_run,
+            )
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=2) from exc
+        selection = "all discovered" if include_hidden else ", ".join(only)
+        console.print(f"[bold cyan]Activating {selection} as a reversible skill overlay:[/bold cyan]")
+        for target, count in results.items():
+            console.print(f"  [green]{CLI_SYSTEM_DISPLAY_NAMES.get(target, target.value)}[/green]: {count} link(s)")
+        if not dry_run:
+            console.print("[dim]Run 'workspace skills deactivate --all' to restore the curated catalog.[/dim]")
+        return
+
     selected_allowlist = only or None
     use_estate_allowlist = not include_hidden and not only
     skills = discover_all_skills(allowlist=selected_allowlist, use_estate_allowlist=use_estate_allowlist)
@@ -202,6 +231,42 @@ def sync_command(
     console.print()
     if not dry_run:
         console.print("[bold green]✓ Symlink synchronization complete across all requested systems![/bold green]")
+
+
+@skills_cli.command(name="activate")
+def activate_command(
+    system: list[str] = typer.Option(None, "--system", "-s", help="Target CLI systems."),
+    only: list[str] = typer.Option(None, "--only", help="Skill names to expose; repeat for multiple skills."),
+    all_skills: bool = typer.Option(False, "--all", help="Expose every discovered skill."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview links without changing disk."),
+) -> None:
+    """Activate a temporary skill overlay that can later be deactivated."""
+    if all_skills == bool(only):
+        console.print("[red]Choose exactly one of --only or --all.[/red]")
+        raise typer.Exit(code=2)
+    try:
+        results = activate_skills(only or [], systems=_resolve_systems(system), all_skills=all_skills, dry_run=dry_run)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    for target, count in results.items():
+        console.print(f"{CLI_SYSTEM_DISPLAY_NAMES.get(target, target.value)}: {count} link(s)")
+
+
+@skills_cli.command(name="deactivate")
+def deactivate_command(
+    system: list[str] = typer.Option(None, "--system", "-s", help="Target CLI systems."),
+    only: list[str] = typer.Option(None, "--only", help="Overlay names to remove; repeat for multiple skills."),
+    all_skills: bool = typer.Option(False, "--all", help="Remove every recorded overlay."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview removals without changing disk."),
+) -> None:
+    """Remove temporary skill links and restore the curated catalog."""
+    if all_skills == bool(only):
+        console.print("[red]Choose exactly one of --only or --all.[/red]")
+        raise typer.Exit(code=2)
+    results = deactivate_skills(only or [], systems=_resolve_systems(system), all_skills=all_skills, dry_run=dry_run)
+    for target, count in results.items():
+        console.print(f"{CLI_SYSTEM_DISPLAY_NAMES.get(target, target.value)}: removed {count} link(s)")
 
 
 @skills_cli.command(name="prune")

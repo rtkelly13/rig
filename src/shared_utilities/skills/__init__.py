@@ -2,10 +2,13 @@
 
 from shared_utilities.skills.cli import skills_cli
 from shared_utilities.skills.engine import (
+    activate_skills,
     audit_skill_symlinks,
+    deactivate_skills,
     discover_all_skills,
     get_canonical_repo_skills_dir,
     get_system_directory,
+    load_skill_activation_state,
     prune_broken_skill_symlinks,
     sync_skill_symlinks,
 )
@@ -46,9 +49,12 @@ __all__ = [
     "SkillsAuditReport",
     "SystemSkillStatus",
     "audit_skill_symlinks",
+    "activate_skills",
+    "deactivate_skills",
     "discover_all_skills",
     "get_canonical_repo_skills_dir",
     "get_system_directory",
+    "load_skill_activation_state",
     "prune_broken_skill_symlinks",
     "skills_cli",
     "sync_skill_symlinks",

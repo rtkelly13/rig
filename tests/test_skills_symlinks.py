@@ -176,13 +176,13 @@ def test_workspace_skills_cli():
     assert res_status.exit_code == 0
     assert "AI Agent Skills Symlink Verification" in res_status.output
 
-    res_targeted = runner.invoke(app, ["skills", "sync", "--only", "react-best-practices", "--dry-run", "-s", "claude"])
+    res_targeted = runner.invoke(app, ["skills", "sync", "--only", "skills-sync", "--dry-run", "-s", "claude"])
     assert res_targeted.exit_code == 0
-    assert "selected skills" in res_targeted.output
+    assert "reversible skill overlay" in res_targeted.output
 
     res_all = runner.invoke(app, ["skills", "sync", "--all", "--dry-run", "-s", "claude"])
     assert res_all.exit_code == 0
-    assert "selected skills" in res_all.output
+    assert "all discovered" in res_all.output
 
     # 2. Test list command
     res_list = runner.invoke(app, ["skills", "list"])
@@ -471,6 +471,60 @@ def test_disabled_skills_loading_saving_and_filtering(tmp_path: Path):
         use_disabled_skills=False,
     )
     assert (opencode_dir / "alpha").is_symlink()
+
+
+@pytest.mark.ci
+def test_skill_activation_overlay_is_reversible_and_idempotent(tmp_path: Path):
+    from shared_utilities.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
+
+    sources_dir = tmp_path / "skills"
+    for name in ["curated", "hidden"]:
+        folder = sources_dir / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
+    home = tmp_path / "home"
+
+    activate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
+    activate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
+
+    link = home / ".config" / "opencode" / "skills" / "hidden"
+    assert link.is_symlink()
+    assert load_skill_activation_state(home) == ["hidden"]
+
+    deactivate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
+
+    assert not link.exists()
+    assert load_skill_activation_state(home) == []
+
+
+@pytest.mark.ci
+def test_deactivating_one_system_keeps_other_system_overlay_state(tmp_path: Path):
+    from shared_utilities.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
+
+    sources_dir = tmp_path / "skills"
+    skill = sources_dir / "hidden"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: hidden\n---\n", encoding="utf-8")
+    home = tmp_path / "home"
+    systems = [CliSystem.OPENCODE, CliSystem.CLAUDE]
+
+    activate_skills(["hidden"], systems=systems, home=home, search_paths=[sources_dir])
+    deactivate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
+
+    assert not (home / ".config" / "opencode" / "skills" / "hidden").exists()
+    assert (home / ".claude" / "skills" / "hidden").is_symlink()
+    assert load_skill_activation_state(home) == ["hidden"]
+
+    deactivate_skills(["hidden"], systems=[CliSystem.CLAUDE], home=home, search_paths=[sources_dir])
+    assert load_skill_activation_state(home) == []
+
+
+@pytest.mark.ci
+def test_skill_activation_rejects_unknown_names(tmp_path: Path):
+    from shared_utilities.skills.engine import activate_skills
+
+    with pytest.raises(ValueError, match="Unknown skill"):
+        activate_skills(["missing"], systems=[CliSystem.OPENCODE], home=tmp_path / "home", search_paths=[tmp_path])
 
 
 @pytest.mark.ci

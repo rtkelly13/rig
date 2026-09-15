@@ -80,6 +80,8 @@ def command_prefix(pattern: str) -> tuple[list[str], bool] | None:
     """Convert a policy glob into a native command prefix and wildcard flag."""
     wildcard = pattern.rstrip().endswith("*")
     text = pattern.rstrip()[:-1].rstrip() if wildcard else pattern.strip()
+    if "*" in text or "?" in text:
+        return None
     try:
         tokens = shlex.split(text)
     except ValueError:

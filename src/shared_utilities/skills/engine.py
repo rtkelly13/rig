@@ -82,6 +82,141 @@ def save_disabled_skills(disabled_skills: Sequence[str], disabled_path: Path | N
     return target
 
 
+def get_skill_activation_state_path(home: Path | None = None) -> Path:
+    """Return the user-local ledger for temporary hidden skill activations."""
+    base_home = home or Path.home()
+    return base_home / ".config" / "devenv" / "skill-activations.json"
+
+
+def load_skill_activation_state(home: Path | None = None) -> list[str]:
+    """Load names activated outside the checked-in catalog."""
+    target = get_skill_activation_state_path(home)
+    if not target.is_file():
+        return []
+    try:
+        raw = TypeAdapter(list[str]).validate_json(target.read_bytes())
+    except Exception:
+        return []
+    return sorted(set(raw))
+
+
+def _save_skill_activation_state(names: Sequence[str], home: Path | None = None) -> None:
+    target = get_skill_activation_state_path(home)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(TypeAdapter(list[str]).dump_json(sorted(set(names)), indent=2) + b"\n")
+
+
+def _resolve_activation_names(
+    names: Sequence[str],
+    all_skills: bool,
+    search_paths: Sequence[Path] | None = None,
+) -> tuple[list[str], list[SkillManifest]]:
+    discovered = discover_all_skills(
+        search_paths=search_paths,
+        allowlist=None,
+        use_estate_allowlist=False,
+        include_disabled=False,
+    )
+    by_name = {skill.name: skill for skill in discovered}
+    if all_skills:
+        return sorted(by_name), discovered
+    selected = sorted({name.strip() for name in names if name.strip()})
+    unknown = [name for name in selected if name not in by_name]
+    if unknown:
+        raise ValueError(f"Unknown skill(s): {', '.join(unknown)}")
+    return selected, discovered
+
+
+def activate_skills(
+    names: Sequence[str],
+    systems: Sequence[CliSystem] | None = None,
+    home: Path | None = None,
+    all_skills: bool = False,
+    dry_run: bool = False,
+    search_paths: Sequence[Path] | None = None,
+) -> dict[CliSystem, int]:
+    """Add a reversible overlay of selected hidden skills to each target system."""
+    selected, _discovered = _resolve_activation_names(names, all_skills, search_paths)
+    allowlist = load_estate_allowlist()
+    overlay = [name for name in selected if not is_skill_allowed(name, allowlist)]
+    results = sync_skill_symlinks(
+        systems=systems,
+        prune=False,
+        dry_run=dry_run,
+        home=home,
+        search_paths=search_paths,
+        allowlist=selected,
+        use_estate_allowlist=False,
+    )
+    if not dry_run:
+        _save_skill_activation_state([*load_skill_activation_state(home), *overlay], home)
+    return results
+
+
+def deactivate_skills(
+    names: Sequence[str],
+    systems: Sequence[CliSystem] | None = None,
+    home: Path | None = None,
+    all_skills: bool = False,
+    dry_run: bool = False,
+    search_paths: Sequence[Path] | None = None,
+) -> dict[CliSystem, int]:
+    """Remove selected overlay links without touching user-owned or base links."""
+    activated = load_skill_activation_state(home)
+    requested = activated if all_skills else sorted({name.strip() for name in names if name.strip()})
+    selected = [name for name in requested if name in activated]
+    discovered = discover_all_skills(
+        search_paths=search_paths,
+        allowlist=None,
+        use_estate_allowlist=False,
+        include_disabled=True,
+    )
+    targets = {skill.name: skill.folder_path for skill in discovered}
+    results: dict[CliSystem, int] = {}
+    for system in systems or DEFAULT_PRIMARY_SYSTEMS:
+        target_dir = get_system_directory(system, home=home)
+        removed = 0
+        if target_dir.is_dir():
+            for name in selected:
+                link = target_dir / name
+                expected = targets.get(name)
+                if expected is None or not link.is_symlink():
+                    continue
+                try:
+                    if link.resolve(strict=True) != expected:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                removed += 1
+                if not dry_run:
+                    link.unlink()
+        results[system] = removed
+    if not dry_run:
+        remaining: list[str] = []
+        for name in activated:
+            if name not in selected:
+                remaining.append(name)
+                continue
+            expected = targets.get(name)
+            if expected is None:
+                continue
+            still_active = False
+            for system in CliSystem:
+                link = get_system_directory(system, home=home) / name
+                if not link.is_symlink():
+                    continue
+                try:
+                    still_active = link.resolve(strict=True) == expected
+                except (OSError, ValueError):
+                    still_active = False
+                if still_active:
+                    break
+            if still_active:
+                remaining.append(name)
+        _save_skill_activation_state(remaining, home)
+    return results
+
+
 def is_skill_disabled(skill_name: str, disabled_list: Sequence[str] | None) -> bool:
     """Check whether a skill name matches any disabled pattern."""
     if not disabled_list:
