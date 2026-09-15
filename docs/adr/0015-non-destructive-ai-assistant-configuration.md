@@ -17,6 +17,10 @@ Apply non-destructive union merges when configuring AI coding tools:
 Run `uv run workspace policy sync --dry-run` to preview projections. The generated files are
 adapters for each harness; `config/cli-allowlists.json` remains the source of truth.
 
+For agent execution, use `uv run workspace policy exec -- uv run pytest` (with command arguments
+before the `--` separator). The wrapper executes direct argv only. Local and external commands
+need `--approve`; denied commands cannot be overridden by this wrapper.
+
 ## Consequences
 - Reduces confirmation friction during AI pair programming sessions.
 - Guaranteed safety against configuration data loss.

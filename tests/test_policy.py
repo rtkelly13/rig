@@ -1,12 +1,14 @@
 """Tests for estate-wide command policy evaluation."""
 
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
 from shared_utilities.policy.engine import audit_project_commands, check_command, load_policy, summarize_history
 from shared_utilities.policy.models import CommandRisk, ProjectionStatus
 from shared_utilities.policy.projections import project_native_permissions
+from shared_utilities.policy.runner import parse_direct_command, run_policy_command
 
 
 @pytest.mark.ci
@@ -95,3 +97,32 @@ def test_composed_shell_commands_are_denied_before_policy_matching():
 
     assert check_command("uv run pytest tests && git push", policy) is CommandRisk.DENIED
     assert check_command("uv run pytest $(printf hidden)", policy) is CommandRisk.DENIED
+
+
+@pytest.mark.ci
+def test_direct_command_parser_rejects_shell_composition():
+    with pytest.raises(ValueError, match="shell operators"):
+        parse_direct_command(["uv", "run", "pytest", "&&", "git", "push"])
+    with pytest.raises(ValueError, match="shell operators"):
+        parse_direct_command(["uv", "run", "pytest", "$(touch", "marker)"])
+
+
+@pytest.mark.ci
+def test_policy_runner_requires_approval_and_uses_argv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    calls: list[tuple[list[str], Path | None, bool]] = []
+
+    def fake_run(command: list[str], *, cwd: Path | None, check: bool, shell: bool) -> CompletedProcess[str]:
+        calls.append((command, cwd, shell))
+        return CompletedProcess(command, 7)
+
+    monkeypatch.setattr("shared_utilities.policy.runner.subprocess.run", fake_run)
+
+    with pytest.raises(PermissionError, match="require --approve"):
+        run_policy_command(["uv", "run", "ruff", "format"], cwd=tmp_path)
+    with pytest.raises(PermissionError, match="denied"):
+        run_policy_command(["git", "reset", "--hard", "HEAD"], approve=True, cwd=tmp_path)
+
+    result = run_policy_command(["uv", "run", "pytest", "tests"], cwd=tmp_path)
+
+    assert result == 7
+    assert calls == [(["uv", "run", "pytest", "tests"], tmp_path, False)]
