@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from shared_utilities.policy.engine import audit_project_commands, check_command, load_policy, summarize_history
-from shared_utilities.policy.models import CommandRisk
+from shared_utilities.policy.models import CommandRisk, ProjectionStatus
+from shared_utilities.policy.projections import project_native_permissions
 
 
 @pytest.mark.ci
@@ -48,3 +49,49 @@ def test_history_summary_does_not_expose_raw_commands(tmp_path: Path):
     counts = summarize_history(history)
 
     assert counts == {"uv validation": 1, "pnpm validation": 1}
+
+
+@pytest.mark.ci
+def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_path: Path):
+    home = tmp_path / "home"
+    claude = home / ".claude" / "settings.json"
+    claude.parent.mkdir(parents=True)
+    claude.write_text('{"model":"custom","permissions":{"allow":["Bash(custom *)"]}}\n', encoding="utf-8")
+    opencode = home / ".config" / "opencode" / "opencode.json"
+    opencode.parent.mkdir(parents=True)
+    opencode.write_text('{"provider":{"custom":{"api":"keep"}}}\n', encoding="utf-8")
+    codex = home / ".codex" / "rules" / "default.rules"
+    codex.parent.mkdir(parents=True)
+    codex.write_text('prefix_rule(pattern=["custom"], decision="allow")\n', encoding="utf-8")
+
+    first = project_native_permissions(load_policy(), home=home)
+
+    assert [item.status for item in first] == [
+        ProjectionStatus.APPLIED,
+        ProjectionStatus.APPLIED,
+        ProjectionStatus.APPLIED,
+        ProjectionStatus.UNSUPPORTED,
+    ]
+    assert '"model": "custom"' in claude.read_text(encoding="utf-8")
+    assert "Bash(uv run pytest:*)" in claude.read_text(encoding="utf-8")
+    assert '"api": "keep"' in opencode.read_text(encoding="utf-8")
+    assert '"uv run pytest *": "allow"' in opencode.read_text(encoding="utf-8")
+    assert 'pattern=["custom"]' in codex.read_text(encoding="utf-8")
+    assert "BEGIN shared-utilities policy" in codex.read_text(encoding="utf-8")
+
+    second = project_native_permissions(load_policy(), home=home)
+
+    assert [item.status for item in second] == [
+        ProjectionStatus.UNCHANGED,
+        ProjectionStatus.UNCHANGED,
+        ProjectionStatus.UNCHANGED,
+        ProjectionStatus.UNSUPPORTED,
+    ]
+
+
+@pytest.mark.ci
+def test_composed_shell_commands_are_denied_before_policy_matching():
+    policy = load_policy()
+
+    assert check_command("uv run pytest tests && git push", policy) is CommandRisk.DENIED
+    assert check_command("uv run pytest $(printf hidden)", policy) is CommandRisk.DENIED

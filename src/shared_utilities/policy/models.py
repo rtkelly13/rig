@@ -24,6 +24,16 @@ class CommandRisk(StrEnum):
     DENIED = "denied"
 
 
+class ProjectionStatus(StrEnum):
+    """Outcome of projecting policy into one agent's native configuration."""
+
+    APPLIED = "applied"
+    UNCHANGED = "unchanged"
+    DRY_RUN = "dry-run"
+    UNSUPPORTED = "unsupported"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class CommandRule:
     """A glob pattern and its policy tier."""
@@ -51,3 +61,13 @@ class Policy:
 
     skills_allowlist: list[str] = field(default_factory=_empty_strings)
     command_rules: list[CommandRule] = field(default_factory=_empty_rules)
+
+
+@dataclass(frozen=True)
+class ProjectionResult:
+    """Result of one native permission projection."""
+
+    system: str
+    path: Path | None
+    status: ProjectionStatus
+    detail: str

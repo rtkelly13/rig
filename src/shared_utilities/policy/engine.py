@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import re
+import shlex
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -66,6 +67,8 @@ def check_command(command: str, policy: Policy | None = None) -> CommandRisk:
     commands are denied so a new command cannot silently bypass review.
     """
     normalized = " ".join(command.strip().split())
+    if not _is_direct_command(normalized):
+        return CommandRisk.DENIED
     matches = [rule for rule in (policy or load_policy()).command_rules if fnmatch.fnmatch(normalized, rule.pattern)]
     if not matches:
         return CommandRisk.DENIED
@@ -76,6 +79,20 @@ def check_command(command: str, policy: Policy | None = None) -> CommandRisk:
         CommandRisk.SAFE: 0,
     }
     return max(matches, key=lambda rule: (precedence[rule.risk], len(rule.pattern))).risk
+
+
+def _is_direct_command(command: str) -> bool:
+    """Reject shell composition before glob policy matching can hide it."""
+    if not command or any(marker in command for marker in ("$(", "`", "\n", "\r")):
+        return False
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    control_tokens = {";", "&", "&&", "|", "||", ">", ">>", "<", "<<"}
+    return bool(tokens) and not any(token in control_tokens for token in tokens)
 
 
 def _command_risk(name: str, invocation: str) -> CommandRisk:
