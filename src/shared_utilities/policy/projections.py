@@ -61,7 +61,7 @@ def get_native_projection(system: str, home: Path | None = None) -> NativeProjec
                 return NativeProjection(system, candidate)
         return NativeProjection(system, config_dir / "opencode.json")
     if system == "antigravity":
-        return NativeProjection(system, None)
+        return NativeProjection(system, base_home / ".gemini" / "antigravity-cli" / "settings.json")
     raise ValueError(f"Unknown native permission system: {system}")
 
 
@@ -95,7 +95,7 @@ def _rules_for(policy: Policy, risk: CommandRisk) -> list[tuple[list[str], bool]
 
 def _render_json_config(system: str, data: dict[str, Any], policy: Policy) -> dict[str, Any]:
     rendered = cast(dict[str, Any], json.loads(json.dumps(data)))
-    if system == "claude":
+    if system in {"claude", "antigravity"}:
         raw_permissions = rendered.get("permissions")
         if raw_permissions is None:
             permissions: dict[str, Any] = {}
@@ -120,14 +120,24 @@ def _render_json_config(system: str, data: dict[str, Any], policy: Policy) -> di
             deny = cast(list[Any], raw_deny)
         else:
             raise ValueError("permissions.deny must be an array")
-        _merge_unique(
-            allow,
-            [_claude_rule(prefix, wildcard) for prefix, wildcard in _rules_for(policy, CommandRisk.SAFE)],
-        )
-        _merge_unique(
-            deny,
-            [_claude_rule(prefix, wildcard) for prefix, wildcard in _rules_for(policy, CommandRisk.DENIED)],
-        )
+        if system == "claude":
+            _merge_unique(
+                allow,
+                [_claude_rule(prefix, wildcard) for prefix, wildcard in _rules_for(policy, CommandRisk.SAFE)],
+            )
+            _merge_unique(
+                deny,
+                [_claude_rule(prefix, wildcard) for prefix, wildcard in _rules_for(policy, CommandRisk.DENIED)],
+            )
+        else:
+            _merge_unique(
+                allow,
+                _antigravity_rules(policy, CommandRisk.SAFE),
+            )
+            _merge_unique(
+                deny,
+                _antigravity_rules(policy, CommandRisk.DENIED),
+            )
         return rendered
 
     if system == "opencode":
@@ -186,6 +196,17 @@ def _claude_rule(prefix: list[str], wildcard: bool) -> str:
 def _opencode_rule(prefix: list[str], wildcard: bool) -> str:
     command = " ".join(prefix)
     return f"{command} *" if wildcard else command
+
+
+def _antigravity_rules(policy: Policy, risk: CommandRisk) -> list[str]:
+    rules: list[str] = []
+    network_prefixes = {("git", "push"), ("git", "fetch"), ("git", "ls-remote")}
+    for prefix, _wildcard in _rules_for(policy, risk):
+        cmd = " ".join(prefix)
+        rules.append(f"command({cmd})")
+        if tuple(prefix) in network_prefixes or risk is CommandRisk.DENIED:
+            rules.append(f"unsandboxed({cmd})")
+    return rules
 
 
 def _codex_rule(prefix: list[str], decision: str, rationale: str) -> str:

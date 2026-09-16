@@ -10,8 +10,7 @@ AI coding assistants (Claude Code, OpenCode, Codex) require safe baseline permis
 Apply non-destructive union merges when configuring AI coding tools:
 - `~/.claude/settings.json`: Merges missing safe commands into `permissions.allow` without modifying personal preferences or keys.
 - `~/.config/opencode/opencode.json`: Merges granular `permission.bash` rules while preserving existing keys.
-- `~/.codex/rules/default.rules`: Replaces only the marked `shared-utilities` rule block and preserves user rules outside it.
-- `~/.gemini`: No command allowlist is generated for AGY because the installed CLI exposes only session-wide permission flags, not a persistent native rule file.
+- `~/.gemini/antigravity-cli/settings.json`: Merges missing safe commands into `permissions.allow` (including `unsandboxed` for network actions like `git push`) and denied commands into `permissions.deny`.
 - `~/.agent-browser-profiles/`: Provisions isolated `dev` and `personal` browser data directories with shell environment helpers.
 
 Run `uv run workspace policy sync --dry-run` to preview projections. The generated files are

@@ -18,8 +18,15 @@ def test_policy_classifies_validation_and_dangerous_commands():
     assert check_command("uv run pytest tests/test_policy.py", policy) is CommandRisk.SAFE
     assert check_command("pnpm build", policy) is CommandRisk.LOCAL
     assert check_command("pnpm test:watch", policy) is CommandRisk.LOCAL
-    assert check_command("git push origin main", policy) is CommandRisk.EXTERNAL
+    assert check_command("pnpm publish", policy) is CommandRisk.EXTERNAL
+    assert check_command("git push origin main", policy) is CommandRisk.SAFE
+    assert check_command("git fetch --all", policy) is CommandRisk.SAFE
+    assert check_command("git branch -a", policy) is CommandRisk.SAFE
+    assert check_command("git show HEAD", policy) is CommandRisk.SAFE
+    assert check_command("git rev-parse --show-toplevel", policy) is CommandRisk.SAFE
+    assert check_command("git worktree list", policy) is CommandRisk.SAFE
     assert check_command("git reset --hard HEAD", policy) is CommandRisk.DENIED
+    assert check_command("git branch -D old-branch", policy) is CommandRisk.DENIED
     assert check_command("unknown-tool do-something", policy) is CommandRisk.DENIED
 
 
@@ -65,6 +72,9 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
     codex = home / ".codex" / "rules" / "default.rules"
     codex.parent.mkdir(parents=True)
     codex.write_text('prefix_rule(pattern=["custom"], decision="allow")\n', encoding="utf-8")
+    antigravity = home / ".gemini" / "antigravity-cli" / "settings.json"
+    antigravity.parent.mkdir(parents=True)
+    antigravity.write_text('{"theme":"dark","permissions":{"allow":["command(custom)"]}}\n', encoding="utf-8")
 
     first = project_native_permissions(load_policy(), home=home)
 
@@ -72,7 +82,7 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
         ProjectionStatus.APPLIED,
         ProjectionStatus.APPLIED,
         ProjectionStatus.APPLIED,
-        ProjectionStatus.UNSUPPORTED,
+        ProjectionStatus.APPLIED,
     ]
     assert '"model": "custom"' in claude.read_text(encoding="utf-8")
     assert "Bash(uv run pytest:*)" in claude.read_text(encoding="utf-8")
@@ -80,6 +90,14 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
     assert '"uv run pytest *": "allow"' in opencode.read_text(encoding="utf-8")
     assert 'pattern=["custom"]' in codex.read_text(encoding="utf-8")
     assert "BEGIN shared-utilities policy" in codex.read_text(encoding="utf-8")
+    assert '"theme": "dark"' in antigravity.read_text(encoding="utf-8")
+    assert "command(custom)" in antigravity.read_text(encoding="utf-8")
+    assert "command(git push)" in antigravity.read_text(encoding="utf-8")
+    assert "unsandboxed(git push)" in antigravity.read_text(encoding="utf-8")
+    assert "command(git fetch)" in antigravity.read_text(encoding="utf-8")
+    assert "unsandboxed(git fetch)" in antigravity.read_text(encoding="utf-8")
+    assert "command(git reset --hard)" in antigravity.read_text(encoding="utf-8")
+    assert "unsandboxed(git reset --hard)" in antigravity.read_text(encoding="utf-8")
 
     second = project_native_permissions(load_policy(), home=home)
 
@@ -87,7 +105,7 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
         ProjectionStatus.UNCHANGED,
         ProjectionStatus.UNCHANGED,
         ProjectionStatus.UNCHANGED,
-        ProjectionStatus.UNSUPPORTED,
+        ProjectionStatus.UNCHANGED,
     ]
 
 

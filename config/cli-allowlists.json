@@ -16,9 +16,24 @@
       {"pattern": "git status*", "rationale": "Inspect working tree state."},
       {"pattern": "git diff*", "rationale": "Inspect changes."},
       {"pattern": "git log*", "rationale": "Inspect history."},
+      {"pattern": "git show*", "rationale": "Inspect commit objects and diffs."},
+      {"pattern": "git fetch*", "rationale": "Fetch remote repository refs and objects."},
+      {"pattern": "git branch*", "rationale": "Inspect local and remote branches."},
+      {"pattern": "git rev-parse*", "rationale": "Inspect repository metadata and commit references."},
+      {"pattern": "git worktree list*", "rationale": "Inspect active worktrees."},
+      {"pattern": "git remote*", "rationale": "Inspect configured remotes."},
+      {"pattern": "git ls-files*", "rationale": "Inspect tracked and untracked file status."},
+      {"pattern": "git ls-remote*", "rationale": "Inspect remote references."},
+      {"pattern": "git blame*", "rationale": "Inspect line-by-line file history."},
+      {"pattern": "git stash list*", "rationale": "Inspect stashed changes."},
+      {"pattern": "git shortlog*", "rationale": "Summarize commit history."},
+      {"pattern": "git merge-base*", "rationale": "Inspect common ancestors between branches."},
+      {"pattern": "git cat-file*", "rationale": "Inspect repository objects and contents."},
+      {"pattern": "git tag*", "rationale": "Inspect repository tags."},
       {"pattern": "workspace skills status", "rationale": "Audit skill links."},
       {"pattern": "workspace skills list*", "rationale": "Inspect the skill catalog."},
-      {"pattern": "workspace policy *", "rationale": "Inspect or evaluate estate policy."}
+      {"pattern": "workspace policy *", "rationale": "Inspect or evaluate estate policy."},
+      {"pattern": "git push*", "rationale": "Branches require pull requests and status checks before merge."}
     ],
     "local": [
       {"pattern": "uv run ruff format*", "rationale": "Writes formatting changes."},
@@ -35,7 +50,6 @@
       {"pattern": "workspace skills update*", "rationale": "Updates vendored skill sources."}
     ],
     "external": [
-      {"pattern": "git push*", "rationale": "Changes a remote repository."},
       {"pattern": "pnpm publish*", "rationale": "Publishes a package."},
       {"pattern": "pnpm deploy*", "rationale": "May change a deployed environment."},
       {"pattern": "pulumi destroy*", "rationale": "Destroys infrastructure."},
@@ -44,6 +58,7 @@
     "denied": [
       {"pattern": "git reset --hard*", "rationale": "Discards tracked changes."},
       {"pattern": "git clean -fd*", "rationale": "Deletes untracked files."},
+      {"pattern": "git branch -D*", "rationale": "Force-deleting branches requires explicit confirmation."},
       {"pattern": "rm -rf *", "rationale": "Broad deletion requires an explicit, reviewed exception."}
     ]
   }
