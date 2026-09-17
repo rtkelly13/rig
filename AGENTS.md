@@ -149,6 +149,7 @@ pulumi preview
 ## Documentation Reference
 
 - **Agent Consistency**: `docs/agent-consistency.md`
+- **Bootable Install Media (Windows)**: [`docs/bootable-usb-windows.md`](docs/bootable-usb-windows.md) — rewriting Ubuntu LTS install sticks
 - **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
