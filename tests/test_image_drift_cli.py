@@ -145,3 +145,19 @@ def test_badge_class_thresholds() -> None:
     assert cli._badge_class(10.0) == "badge-good"
     assert cli._badge_class(25.0) == "badge-warn"
     assert cli._badge_class(40.0) == "badge-bad"
+
+
+def test_vectorize_cli_produces_svg(tmp_path: Path) -> None:
+    from PIL import Image
+    from typer.testing import CliRunner
+
+    runner = CliRunner()
+    input_png = tmp_path / "input.png"
+    Image.new("RGB", (64, 64), (10, 100, 200)).save(input_png)
+    out_svg = tmp_path / "out.svg"
+
+    res = runner.invoke(cli.app, ["vectorize", "--image", str(input_png), "--output", str(out_svg), "--no-compare"])
+    assert res.exit_code == 0
+    assert out_svg.exists()
+    assert "<svg" in out_svg.read_text(encoding="utf-8")
+

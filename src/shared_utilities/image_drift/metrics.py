@@ -48,6 +48,8 @@ class DriftResult:
     """Outcome of comparing one render against the reference."""
 
     rmse_pct: float
+    ssim: float = 1.0
+    psnr_db: float = float("inf")
     grid: list[GridCell] = field(default_factory=list)
 
     @property
@@ -68,13 +70,51 @@ def _as_array(image: Image.Image) -> np.ndarray[Any, Any]:
     return np.array(image, dtype=np.float32)
 
 
+def compute_ssim(arr1: np.ndarray[Any, Any], arr2: np.ndarray[Any, Any]) -> float:
+    """Compute mean Structural Similarity Index (SSIM) between two normalized images [0..255]."""
+    if arr1.ndim == 3 and arr1.shape[2] == 3:
+        g1 = 0.299 * arr1[:, :, 0] + 0.587 * arr1[:, :, 1] + 0.114 * arr1[:, :, 2]
+        g2 = 0.299 * arr2[:, :, 0] + 0.587 * arr2[:, :, 1] + 0.114 * arr2[:, :, 2]
+    else:
+        g1, g2 = arr1, arr2
+
+    c1 = (0.01 * 255.0) ** 2
+    c2 = (0.03 * 255.0) ** 2
+
+    h, w = g1.shape[:2]
+    bh, bw = max(1, h // 16), max(1, w // 16)
+
+    scores: list[float] = []
+    for y in range(0, h - bh + 1, bh):
+        for x in range(0, w - bw + 1, bw):
+            p1 = g1[y : y + bh, x : x + bw]
+            p2 = g2[y : y + bh, x : x + bw]
+            m1, m2 = float(np.mean(p1)), float(np.mean(p2))
+            var1, var2 = float(np.var(p1)), float(np.var(p2))
+            cov = float(np.mean((p1 - m1) * (p2 - m2)))
+            denom = (m1**2 + m2**2 + c1) * (var1 + var2 + c2)
+            if denom > 0:
+                ssim_block = ((2 * m1 * m2 + c1) * (2 * cov + c2)) / denom
+                scores.append(ssim_block)
+
+    return float(np.mean(scores)) if scores else 1.0
+
+
+def compute_psnr(arr1: np.ndarray[Any, Any], arr2: np.ndarray[Any, Any]) -> float:
+    """Compute Peak Signal-to-Noise Ratio (PSNR) in decibels."""
+    mse = float(np.mean((arr1 - arr2) ** 2))
+    if mse <= 1e-10:
+        return float("inf")
+    return float(20.0 * np.log10(255.0 / np.sqrt(mse)))
+
+
 def compute_drift(
     reference_path: Path,
     render_path: Path,
     diff_output_path: Path | None = None,
     crop_bbox: tuple[int, int, int, int] | None = None,
 ) -> DriftResult:
-    """Pixel-by-pixel RMSE plus a spatial error grid.
+    """Pixel-by-pixel RMSE, SSIM, PSNR plus a spatial error grid.
 
     A diff heatmap is written only when `diff_output_path` is given, so callers
     cannot leave stray artefacts in the working directory by accident.
@@ -89,6 +129,8 @@ def compute_drift(
     abs_diff = np.abs(arr_ref - arr_render)
     mean_diff = np.mean(abs_diff, axis=2)
     rmse_pct = float(np.sqrt(np.mean(abs_diff**2)) / 255.0 * 100.0)
+    ssim = compute_ssim(arr_ref, arr_render)
+    psnr_db = compute_psnr(arr_ref, arr_render)
 
     height, width, _ = arr_ref.shape
     cell_h, cell_w = max(1, height // GRID_SIZE), max(1, width // GRID_SIZE)
@@ -115,7 +157,7 @@ def compute_drift(
         diff_output_path.parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(visual).save(diff_output_path)
 
-    return DriftResult(rmse_pct=rmse_pct, grid=grid)
+    return DriftResult(rmse_pct=rmse_pct, ssim=ssim, psnr_db=psnr_db, grid=grid)
 
 
 def score_candidate(

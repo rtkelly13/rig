@@ -147,3 +147,24 @@ def test_separated_scores_are_rankable() -> None:
 
 def test_empty_scores_are_treated_as_tied() -> None:
     assert is_tie([]) == (True, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# SSIM & PSNR
+# ---------------------------------------------------------------------------
+
+
+def test_identical_images_have_unit_ssim_and_infinite_psnr(tmp_path: Path) -> None:
+    same = _solid(tmp_path / "a.png", (100, 150, 200))
+    result = compute_drift(same, same)
+    assert result.ssim == pytest.approx(1.0)
+    assert result.psnr_db == float("inf")
+
+
+def test_different_images_have_lower_ssim_and_finite_psnr(tmp_path: Path) -> None:
+    img1 = _solid(tmp_path / "img1.png", (0, 0, 0))
+    img2 = _solid(tmp_path / "img2.png", (255, 255, 255))
+    result = compute_drift(img1, img2)
+    assert result.ssim < 0.1
+    assert result.psnr_db == pytest.approx(0.0, abs=0.1)
+

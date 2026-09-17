@@ -245,3 +245,31 @@ def size_ladder(image: Image.Image, sizes: Sequence[int] = (128, 64, 32)) -> Ima
     """
     panels = [Panel(zoom(thumbnail(image, size), max(1, 128 // size)), f"{size}px") for size in sizes]
     return contact_sheet(panels, cell=128, columns=len(panels))
+
+
+def comparison_sheet(
+    reference: Image.Image,
+    render: Image.Image,
+    diff_heatmap: Image.Image | None = None,
+    rmse_pct: float | None = None,
+    ssim: float | None = None,
+    cell: int = 500,
+) -> Image.Image:
+    """Generate a high-fidelity 3-panel comparative diagnostic sheet: [Reference | Render | Diff Heatmap]."""
+    panels: list[Panel] = [
+        Panel(reference, "Reference", highlight=True),
+        Panel(render, "Rendered Candidate"),
+    ]
+    if diff_heatmap is not None:
+        diff_label = "Diff Heatmap"
+        metrics_parts: list[str] = []
+        if rmse_pct is not None:
+            metrics_parts.append(f"RMSE: {rmse_pct:.2f}%")
+        if ssim is not None:
+            metrics_parts.append(f"SSIM: {ssim:.3f}")
+        if metrics_parts:
+            diff_label += f" ({', '.join(metrics_parts)})"
+        panels.append(Panel(diff_heatmap, diff_label))
+
+    return contact_sheet(panels, cell=cell, columns=len(panels), gap=16, label_height=26)
+

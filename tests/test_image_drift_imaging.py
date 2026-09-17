@@ -14,6 +14,7 @@ from PIL import Image
 from shared_utilities.image_drift.imaging import (
     NORMALISED_SIZE,
     Panel,
+    comparison_sheet,
     contact_sheet,
     crop,
     data_uri,
@@ -143,3 +144,14 @@ def test_feature_sheet_puts_the_reference_first() -> None:
 def test_size_ladder_shows_every_requested_size() -> None:
     ladder = size_ladder(_solid(), sizes=(128, 64, 32))
     assert ladder.width == 3 * 128 + 4 * 12
+
+
+def test_comparison_sheet_creates_three_panel_layout() -> None:
+    ref = _solid(100, (200, 0, 0))
+    rnd = _solid(100, (0, 200, 0))
+    diff = _solid(100, (0, 0, 200))
+    sheet = comparison_sheet(ref, rnd, diff, rmse_pct=4.5, ssim=0.98, cell=100)
+    # 3 panels across
+    assert sheet.width == 3 * 100 + 4 * 16
+    assert sheet.height == 100 + 26 + 2 * 16
+

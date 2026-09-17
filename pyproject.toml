@@ -18,6 +18,7 @@ dependencies = [
     "svgwrite>=1.4.3",
     "typer>=0.21.1",
     "pyyaml>=6.0.2",
+    "vtracer>=0.6.15",
 ]
 
 [project.scripts]

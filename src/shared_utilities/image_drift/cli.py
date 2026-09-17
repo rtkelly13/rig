@@ -33,6 +33,7 @@ from shared_utilities.image_drift.imaging import (
     Panel as SheetPanel,
 )
 from shared_utilities.image_drift.imaging import (
+    comparison_sheet,
     contact_sheet,
     crop,
     data_uri,
@@ -295,19 +296,38 @@ def compare(
     reference: Annotated[
         Path, typer.Option("--reference", "-r", help="Path to reference image (JPG/PNG)")
     ] = DEFAULT_REFERENCE,
-    svg: Annotated[Path, typer.Option("--svg", "-s", help="Path to target SVG file")] = DEFAULT_LOGO,
+    svg: Annotated[Path | None, typer.Option("--svg", "-s", help="Path to target SVG file")] = None,
+    render: Annotated[
+        Path | None,
+        typer.Option("--render", help="Path to pre-rendered image (alternative to --svg)"),
+    ] = None,
     feature: Annotated[str | None, typer.Option("--feature", "-f", help="Optional feature region name")] = None,
     output_diff: Annotated[
         Path | None,
         typer.Option("--output-diff", "-d", help="Write a diff heatmap PNG here (off by default)."),
     ] = None,
+    output_sheet: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-sheet",
+            help="Write a 3-panel comparative diagnostic sheet [Reference | Render | Diff].",
+        ),
+    ] = None,
     builder_module: Annotated[
         Path, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
     ] = DEFAULT_BUILDER_MODULE,
 ) -> None:
-    """Run pixel-by-pixel drift comparison."""
-    if not reference.exists() or not svg.exists():
-        console.print("[bold red]Error:[/] Reference image or SVG file does not exist.")
+    """Run pixel-by-pixel drift, SSIM, and PSNR comparison."""
+    if not reference.exists():
+        console.print(f"[bold red]Error:[/] Reference image '{reference}' does not exist.")
+        raise typer.Exit(code=1)
+
+    target_svg = svg or (DEFAULT_LOGO if render is None else None)
+    if render is None and target_svg is not None and not target_svg.exists():
+        console.print(f"[bold red]Error:[/] SVG file '{target_svg}' does not exist.")
+        raise typer.Exit(code=1)
+    if render is not None and not render.exists():
+        console.print(f"[bold red]Error:[/] Render image '{render}' does not exist.")
         raise typer.Exit(code=1)
 
     builder = _load_builder_module(builder_module)
@@ -320,11 +340,25 @@ def compare(
             raise typer.Exit(code=1)
         crop_bbox = regions[feature].bbox
 
-    rendered_png = svg.parent / f"_rendered_{svg.stem}.png"
-    render_svg(svg, rendered_png)
+    temp_rendered_png: Path | None = None
+    if render is not None:
+        rendered_png = render
+    elif target_svg is not None:
+        rendered_png = target_svg.parent / f"_rendered_{target_svg.stem}.png"
+        temp_rendered_png = rendered_png
+        render_svg(target_svg, rendered_png)
+    else:
+        console.print("[bold red]Error:[/] Either --svg or --render must be specified.")
+        raise typer.Exit(code=1)
+
+    temp_diff_png: Path | None = None
+    diff_path = output_diff
+    if diff_path is None and output_sheet is not None:
+        diff_path = rendered_png.parent / f"_diff_{rendered_png.stem}.png"
+        temp_diff_png = diff_path
 
     try:
-        result = compute_drift(reference, rendered_png, output_diff, crop_bbox)
+        result = compute_drift(reference, rendered_png, diff_path, crop_bbox)
 
         title_suffix = f" (Isolated Feature: {feature})" if feature else ""
         table = Table(title=f"Top Spatial Drift Regions{title_suffix}")
@@ -340,9 +374,12 @@ def compare(
                 f"{cell.error:.2f}",
             )
 
+        psnr_str = f"{result.psnr_db:.1f} dB" if result.psnr_db != float("inf") else "∞"
         console.print(
             Panel(
-                f"[bold cyan]Pixel Drift Result:[/] [yellow]{result.rmse_pct:.2f}%[/] RMSE{title_suffix}",
+                f"[bold cyan]Pixel Drift Result:[/] [yellow]{result.rmse_pct:.2f}%[/] RMSE | "
+                f"[green]{result.ssim * 100.0:.2f}%[/] SSIM ({result.ssim:.3f}) | "
+                f"[magenta]{psnr_str}[/] PSNR{title_suffix}",
                 title="Drift Summary",
             )
         )
@@ -357,12 +394,151 @@ def compare(
                 feature_table.add_row(fr.key, f"{pct:.2f}%")
             console.print(feature_table)
 
-        if output_diff:
-            console.print(f"\n[green]✓ Diff heatmap saved to:[/] {output_diff.resolve()}")
+        if output_diff and diff_path:
+            console.print(f"\n[green]✓ Diff heatmap saved to:[/] {diff_path.resolve()}")
+
+        if output_sheet and diff_path and diff_path.exists():
+            ref_img = load_normalised(reference)
+            rnd_img = load_normalised(rendered_png)
+            d_img = load_normalised(diff_path)
+            sheet = comparison_sheet(
+                ref_img, rnd_img, d_img, rmse_pct=result.rmse_pct, ssim=result.ssim
+            )
+            output_sheet.parent.mkdir(parents=True, exist_ok=True)
+            sheet.save(output_sheet)
+            console.print(f"[green]✓ Comparison sheet saved to:[/] {output_sheet.resolve()}")
 
     finally:
-        if rendered_png.exists():
-            rendered_png.unlink()
+        if temp_rendered_png and temp_rendered_png.exists():
+            temp_rendered_png.unlink()
+        if temp_diff_png and temp_diff_png.exists():
+            temp_diff_png.unlink()
+
+
+@app.command()
+def vectorize(
+    image: Annotated[Path, typer.Option("--image", "-i", help="Path to input raster image (PNG/JPG)")],
+    output: Annotated[Path, typer.Option("--output", "-o", help="Path to output SVG file")] = Path("vectorized.svg"),
+    mode: Annotated[
+        str,
+        typer.Option(
+            "--mode",
+            "-m",
+            help="Vectorization geometry mode: 'polygon' (isometric/sharp edges) or 'spline' (curves)",
+        ),
+    ] = "polygon",
+    color_precision: Annotated[
+        int,
+        typer.Option(
+            "--color-precision",
+            "-c",
+            help="Color precision bits (1-8). Default 5 for clean, low-drift SVGs.",
+        ),
+    ] = 5,
+    layer_difference: Annotated[
+        int,
+        typer.Option("--layer-difference", "-l", help="Color difference threshold between layers. Default 20."),
+    ] = 20,
+    filter_speckle: Annotated[
+        int,
+        typer.Option("--filter-speckle", help="Discard noise speckles below this pixel area"),
+    ] = 4,
+    corner_threshold: Annotated[
+        int,
+        typer.Option("--corner-threshold", help="Corner smoothness threshold in degrees"),
+    ] = 60,
+    length_threshold: Annotated[
+        float,
+        typer.Option("--length-threshold", help="Minimum segment length threshold"),
+    ] = 4.0,
+    max_iterations: Annotated[
+        int,
+        typer.Option("--max-iterations", help="Curve fitting iteration limit"),
+    ] = 10,
+    path_precision: Annotated[
+        int,
+        typer.Option("--path-precision", help="Coordinate decimal precision (1-3)"),
+    ] = 2,
+    hierarchical: Annotated[
+        str,
+        typer.Option("--hierarchical", help="'stacked' (layered) or 'cutout' (non-overlapping)"),
+    ] = "stacked",
+    compare_result: Annotated[
+        bool,
+        typer.Option("--compare/--no-compare", help="Immediately render and score output SVG against input image"),
+    ] = True,
+    output_sheet: Annotated[
+        Path | None,
+        typer.Option("--output-sheet", help="Optional path to write a 3-panel comparative diagnostic sheet"),
+    ] = None,
+) -> None:
+    """Deterministically vectorize a raster PNG/JPG to SVG using the VisionCortex VTracer engine."""
+    if not image.exists():
+        console.print(f"[bold red]Error:[/] Image file '{image}' does not exist.")
+        raise typer.Exit(code=1)
+
+    import vtracer  # pyright: ignore[reportMissingTypeStubs]
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    msg = (
+        f"[cyan]⚡ Vectorizing[/] [bold]{image.name}[/] "
+        f"[cyan]in mode='{mode}', CP={color_precision}, LD={layer_difference}...[/]"
+    )
+    console.print(msg)
+
+    vtracer.convert_image_to_svg_py(
+        str(image.resolve()),
+        str(output.resolve()),
+        colormode="color",
+        hierarchical=hierarchical,
+        mode=mode,
+        filter_speckle=filter_speckle,
+        color_precision=color_precision,
+        layer_difference=layer_difference,
+        corner_threshold=corner_threshold,
+        length_threshold=length_threshold,
+        max_iterations=max_iterations,
+        path_precision=path_precision,
+    )
+    svg_size_kb = output.stat().st_size / 1024.0
+    console.print(f"[bold green]✓ Vectorized SVG written to:[/] {output.resolve()} ({svg_size_kb:.1f} KB)")
+
+    if compare_result:
+        temp_png = output.parent / f"_temp_rendered_{output.stem}.png"
+        render_svg(output, temp_png)
+        temp_diff: Path | None = None
+        diff_path = None
+        if output_sheet:
+            temp_diff = output.parent / f"_temp_diff_{output.stem}.png"
+            diff_path = temp_diff
+
+        try:
+            res = compute_drift(image, temp_png, diff_output_path=diff_path)
+            psnr_str = f"{res.psnr_db:.1f} dB" if res.psnr_db != float("inf") else "∞"
+            console.print(
+                Panel(
+                    f"[bold cyan]Extraction Quality:[/] [yellow]{res.rmse_pct:.2f}%[/] RMSE | "
+                    f"[green]{res.ssim * 100.0:.2f}%[/] SSIM ({res.ssim:.3f}) | "
+                    f"[magenta]{psnr_str}[/] PSNR\n"
+                    f"[bold cyan]Deterministic SVG Size:[/] [green]{svg_size_kb:.1f} KB[/]",
+                    title="Vectorization Scoring",
+                )
+            )
+            if output_sheet and diff_path and diff_path.exists():
+                ref_img = load_normalised(image)
+                rnd_img = load_normalised(temp_png)
+                d_img = load_normalised(diff_path)
+                sheet = comparison_sheet(
+                    ref_img, rnd_img, d_img, rmse_pct=res.rmse_pct, ssim=res.ssim
+                )
+                output_sheet.parent.mkdir(parents=True, exist_ok=True)
+                sheet.save(output_sheet)
+                console.print(f"[green]✓ Comparison sheet saved to:[/] {output_sheet.resolve()}")
+        finally:
+            if temp_png.exists():
+                temp_png.unlink()
+            if temp_diff and temp_diff.exists():
+                temp_diff.unlink()
 
 
 @dataclass
