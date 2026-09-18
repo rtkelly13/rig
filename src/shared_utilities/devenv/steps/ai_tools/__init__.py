@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from rich.console import Console
 from rich.table import Table
 
@@ -11,6 +13,7 @@ from .agent_browser import setup_agent_browser_profiles
 from .claude_code import setup_claude_code
 from .discovery import detect_installed_agents
 from .estate_rules import setup_estate_rules
+from .obsidian_plugins import setup_obsidian_plugins
 from .opencode import setup_opencode
 from .skills import install_skills_globally
 
@@ -51,6 +54,12 @@ def run_ai_tools_setup(ctx: StepContext) -> None:
     # 5. Estate-wide agent rules for ~/code/personal
     setup_estate_rules(dry_run=ctx.dry_run)
 
-    # 6. Global Custom Skills Installation
+    # 6. Obsidian plugins for the agent-facing vault
+    vault = Path.home() / "code" / "personal" / "obsidian-vault"
+    if (vault / ".obsidian").is_dir():
+        console.print("\n[cyan]Installing Obsidian plugins...[/cyan]")
+        setup_obsidian_plugins(vault, dry_run=ctx.dry_run)
+
+    # 7. Global Custom Skills Installation
     console.print("\n[cyan]Provisioning Custom Skills Globally...[/cyan]")
     install_skills_globally(dry_run=ctx.dry_run)
