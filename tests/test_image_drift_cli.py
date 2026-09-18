@@ -162,3 +162,13 @@ def test_vectorize_cli_produces_svg(tmp_path: Path) -> None:
     assert res.exit_code == 0
     assert out_svg.exists()
     assert "<svg" in out_svg.read_text(encoding="utf-8")
+
+
+def test_cli_benchmark_commands_help() -> None:
+    """CLI benchmark subcommands should be executable and show help."""
+    from typer.testing import CliRunner
+
+    runner = CliRunner()
+    for cmd in ["build-benchmarks", "verify-benchmarks", "verify-bidirectional"]:
+        result = runner.invoke(cli.app, [cmd, "--help"])
+        assert result.exit_code == 0, f"'{cmd} --help' failed"

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="100%" height="100%">
+  <defs>
+    <!-- Top Face Gradient: Cyan to Azure -->
+    <linearGradient id="prism-top" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F5FF" />
+      <stop offset="50%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0369A1" />
+    </linearGradient>
+
+    <!-- Left Face Gradient: Radiant Violet to Cobalt -->
+    <linearGradient id="prism-left" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C084FC" />
+      <stop offset="60%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+
+    <!-- Right Face Gradient: Solar Amber to Crimson Flame -->
+    <linearGradient id="prism-right" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="40%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#B91C1C" />
+    </linearGradient>
+
+    <!-- Inset Cavity Gradient -->
+    <linearGradient id="prism-core" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1000" height="1000" fill="#0B0F19" />
+
+  <!-- Archetype 4: Continuous Gradients -->
+  <g id="gradient-prism">
+    <!-- Top Rhombus Face -->
+    <polygon points="500,120 846,320 500,520 154,320" fill="url(#prism-top)" stroke="#0B0F19" stroke-width="4" stroke-linejoin="round" />
+
+    <!-- Left Rhombus Face -->
+    <polygon points="154,320 500,520 500,900 154,700" fill="url(#prism-left)" stroke="#0B0F19" stroke-width="4" stroke-linejoin="round" />
+
+    <!-- Right Rhombus Face -->
+    <polygon points="500,520 846,320 846,700 500,900" fill="url(#prism-right)" stroke="#0B0F19" stroke-width="4" stroke-linejoin="round" />
+
+    <!-- Inner Floating Inset Hexagon -->
+    <polygon points="500,320 673,420 673,620 500,720 327,620 327,420" fill="url(#prism-core)" stroke="#0B0F19" stroke-width="6" stroke-linejoin="round" />
+  </g>
+</svg>

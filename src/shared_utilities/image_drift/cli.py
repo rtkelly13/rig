@@ -1111,6 +1111,147 @@ def _build_single_gallery(builder: Builder, reference: Path, ref_hero_b64: str, 
     )
 
 
+@app.command(name="verify-bidirectional")
+def verify_bidirectional_cmd(
+    reference: Annotated[
+        Path,
+        typer.Option("--reference", "-r", help="Path to ground-truth reference raster PNG."),
+    ] = Path("assets/testing/01-monochrome-geometry.png"),
+    svg: Annotated[
+        Path,
+        typer.Option("--svg", "-s", help="Path to candidate vector SVG file."),
+    ] = Path("assets/testing/01-monochrome-geometry.svg"),
+    output_sheet: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-sheet",
+            help="Optional path to write a 5-panel comparative bidirectional contact sheet.",
+        ),
+    ] = None,
+    scales: Annotated[
+        str,
+        typer.Option(
+            "--scales",
+            help="Comma-separated pixel dimensions for multi-resolution scale invariance checks (e.g. 1000,500,180).",
+        ),
+    ] = "1000,500,180",
+) -> None:
+    """Run bidirectional verification (Raster -> Vector -> Raster) across multiple resolutions."""
+    from shared_utilities.image_drift.bidirectional import run_bidirectional_verification
+
+    if not reference.exists():
+        console.print(f"[bold red]Error:[/] Reference image '{reference}' does not exist.")
+        raise typer.Exit(code=1)
+    if not svg.exists():
+        console.print(f"[bold red]Error:[/] SVG file '{svg}' does not exist.")
+        raise typer.Exit(code=1)
+
+    parsed_scales = tuple(int(s.strip()) for s in scales.split(",") if s.strip())
+    report = run_bidirectional_verification(
+        reference_path=reference,
+        svg_path=svg,
+        output_sheet_path=output_sheet,
+        scales=parsed_scales,
+    )
+
+    console.print(report.build_summary_table())
+    if not report.passed:
+        console.print("[bold red]✗ Bidirectional verification failed: loss exceeds strict identity thresholds.[/]")
+        raise typer.Exit(code=1)
+
+    console.print("[bold green]✓ Bidirectional verification passed: high-fidelity reversible representation.[/]")
+
+
+@app.command(name="build-benchmarks")
+def build_benchmarks_cmd(
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output-dir",
+            "-o",
+            help="Directory where benchmark archetype SVGs and reference PNGs are written.",
+        ),
+    ] = Path("assets/testing"),
+    render: Annotated[
+        bool,
+        typer.Option(
+            "--render/--no-render",
+            help="Whether to render 1000x1000 reference PNGs via Chromium.",
+        ),
+    ] = True,
+) -> None:
+    """Build standardized geometric benchmark archetypes inside assets/testing/."""
+    from shared_utilities.image_drift.benchmarks import generate_benchmark_assets
+
+    archetypes = generate_benchmark_assets(output_dir=output_dir, render=render)
+    console.print(
+        f"[bold green]✓ Successfully generated {len(archetypes)} benchmark archetypes in:[/] {output_dir.resolve()}"
+    )
+
+
+@app.command(name="verify-benchmarks")
+def verify_benchmarks_cmd(
+    directory: Annotated[
+        Path,
+        typer.Option(
+            "--dir",
+            "-d",
+            help="Directory containing benchmark archetype files.",
+        ),
+    ] = Path("assets/testing"),
+) -> None:
+    """Run bidirectional verification across all benchmark archetypes and print scorecard."""
+    from shared_utilities.image_drift.benchmarks import ARCHETYPES
+    from shared_utilities.image_drift.bidirectional import run_bidirectional_verification
+
+    table = Table(
+        title="Vectorization Benchmark Archetype Scorecard",
+        title_style="bold magenta",
+        header_style="bold cyan",
+    )
+    table.add_column("Archetype", style="bold")
+    table.add_column("Category")
+    table.add_column("SSIM", justify="right")
+    table.add_column("RMSE", justify="right")
+    table.add_column("PSNR", justify="right")
+    table.add_column("Status", justify="center")
+
+    all_passed = True
+    for arch in ARCHETYPES:
+        svg_path = directory / arch.svg_filename
+        png_path = directory / arch.png_filename
+        if not svg_path.exists() or not png_path.exists():
+            table.add_row(arch.id, arch.name, "-", "-", "-", "[yellow]MISSING[/]")
+            all_passed = False
+            continue
+
+        report = run_bidirectional_verification(
+            reference_path=png_path,
+            svg_path=svg_path,
+            scales=(500,),
+        )
+        passed = (
+            report.forward.ssim >= (arch.target_ssim / 100.0) - 0.02
+            and report.forward.rmse_pct <= arch.target_rmse_pct + 1.0
+        )
+        status_str = "[bold green]PASS[/]" if passed else "[bold red]FAIL[/]"
+        if not passed:
+            all_passed = False
+
+        table.add_row(
+            arch.id,
+            arch.name,
+            f"{report.forward.ssim * 100:.2f}% (tgt {arch.target_ssim:.1f}%)",
+            f"{report.forward.rmse_pct:.2f}% (tgt {arch.target_rmse_pct:.1f}%)",
+            f"{report.forward.psnr_db:.1f} dB",
+            status_str,
+        )
+
+    console.print(table)
+    if not all_passed:
+        raise typer.Exit(code=1)
+
+
 def main() -> None:
     app()
 
