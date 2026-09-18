@@ -167,4 +167,3 @@ def test_different_images_have_lower_ssim_and_finite_psnr(tmp_path: Path) -> Non
     result = compute_drift(img1, img2)
     assert result.ssim < 0.1
     assert result.psnr_db == pytest.approx(0.0, abs=0.1)
-

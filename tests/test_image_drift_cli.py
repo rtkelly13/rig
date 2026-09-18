@@ -162,4 +162,3 @@ def test_vectorize_cli_produces_svg(tmp_path: Path) -> None:
     assert res.exit_code == 0
     assert out_svg.exists()
     assert "<svg" in out_svg.read_text(encoding="utf-8")
-

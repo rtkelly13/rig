@@ -272,4 +272,3 @@ def comparison_sheet(
         panels.append(Panel(diff_heatmap, diff_label))
 
     return contact_sheet(panels, cell=cell, columns=len(panels), gap=16, label_height=26)
-

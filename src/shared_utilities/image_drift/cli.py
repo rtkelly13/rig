@@ -410,9 +410,7 @@ def compare(
             ref_img = load_normalised(reference)
             rnd_img = load_normalised(rendered_png)
             d_img = load_normalised(diff_path)
-            sheet = comparison_sheet(
-                ref_img, rnd_img, d_img, rmse_pct=result.rmse_pct, ssim=result.ssim
-            )
+            sheet = comparison_sheet(ref_img, rnd_img, d_img, rmse_pct=result.rmse_pct, ssim=result.ssim)
             output_sheet.parent.mkdir(parents=True, exist_ok=True)
             sheet.save(output_sheet)
             console.print(f"[green]✓ Comparison sheet saved to:[/] {output_sheet.resolve()}")
@@ -422,6 +420,19 @@ def compare(
             temp_rendered_png.unlink()
         if temp_diff_png and temp_diff_png.exists():
             temp_diff_png.unlink()
+
+
+@app.command()
+def refine(
+    iterations: Annotated[
+        int, typer.Option("--iterations", "-i", help="Number of refinement optimization passes.")
+    ] = 3,
+) -> None:
+    """Run the deterministic refinement engine to iteratively optimize vector geometry and gradients."""
+    from shared_utilities.image_drift.refine_engine import LogoRefinementEngine
+
+    engine = LogoRefinementEngine(repo_root=REPO_ROOT)
+    engine.run_refinement(iterations=iterations)
 
 
 @app.command()
@@ -537,9 +548,7 @@ def vectorize(
                 ref_img = load_normalised(image)
                 rnd_img = load_normalised(temp_png)
                 d_img = load_normalised(diff_path)
-                sheet = comparison_sheet(
-                    ref_img, rnd_img, d_img, rmse_pct=res.rmse_pct, ssim=res.ssim
-                )
+                sheet = comparison_sheet(ref_img, rnd_img, d_img, rmse_pct=res.rmse_pct, ssim=res.ssim)
                 output_sheet.parent.mkdir(parents=True, exist_ok=True)
                 sheet.save(output_sheet)
                 console.print(f"[green]✓ Comparison sheet saved to:[/] {output_sheet.resolve()}")

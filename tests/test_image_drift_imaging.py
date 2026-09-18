@@ -154,4 +154,3 @@ def test_comparison_sheet_creates_three_panel_layout() -> None:
     # 3 panels across
     assert sheet.width == 3 * 100 + 4 * 16
     assert sheet.height == 100 + 26 + 2 * 16
-
