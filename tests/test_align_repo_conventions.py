@@ -518,6 +518,15 @@ def test_inspect_pinned_shas_no_workflows(tmp_path: pathlib.Path):
     assert res["status"] == "N/A (No Workflows)"
 
 
+def _sha_map() -> dict[str, list[str]]:
+    """The pinned-SHA map the aligner actually writes from."""
+    import json
+    from importlib.resources import files
+
+    raw = files("shared_utilities.repo_governance").joinpath("action_shas.json").read_text(encoding="utf-8")
+    return json.loads(raw)
+
+
 def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
     from shared_utilities.repo_governance.align_repo_conventions import align_pinned_shas, inspect_pinned_shas
 
@@ -536,7 +545,12 @@ def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
     res_after = inspect_pinned_shas(tmp_path)
     assert res_after["is_aligned"] is True
     assert res_after["status"] == "PINNED"
-    assert "11bd71901bbe5b1630ceea73d27597364c9af683" in wf_file.read_text(encoding="utf-8")
+
+    # Read the expected SHA from the map rather than hardcoding it. A weekly job
+    # regenerates action_shas.json, so a literal here breaks on every rotation —
+    # which is how six of those PRs piled up unmerged.
+    expected_sha, _version = _sha_map()["actions/checkout@v4"]
+    assert expected_sha in wf_file.read_text(encoding="utf-8")
 
 
 # --- Required check names: shape, lexicon and drift ------------------------------------------
