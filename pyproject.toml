@@ -8,6 +8,10 @@ authors = [
 ]
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "mdformat>=0.7.0",
+    "httpx>=0.28.0",
+    "obsidiantools>=0.11.0",
+    "python-frontmatter>=1.0.0",
     "jinja2>=3.1.6",
     "numpy>=2.5.1",
     "pillow>=12.3.0",
@@ -28,6 +32,8 @@ help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
 agent-browser = "shared_utilities.agent_browser.cli:main"
 image-reconcile = "shared_utilities.image_drift.cli:main"
+vault = "shared_utilities.obsidian.cli:main"
+md-lint = "shared_utilities.obsidian.cli:md_lint_entry"
 repo-governance = "shared_utilities.repo_governance.align_repo_conventions:main"
 workspace = "shared_utilities.workspace.cli:main"
 devenv = "shared_utilities.devenv.cli:main"
