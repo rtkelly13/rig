@@ -10,6 +10,7 @@ from ...engine.registry import step
 from .agent_browser import setup_agent_browser_profiles
 from .claude_code import setup_claude_code
 from .discovery import detect_installed_agents
+from .estate_rules import setup_estate_rules
 from .opencode import setup_opencode
 from .skills import install_skills_globally
 
@@ -47,6 +48,9 @@ def run_ai_tools_setup(ctx: StepContext) -> None:
     # 4. Configure agent-browser profiles
     setup_agent_browser_profiles(dry_run=ctx.dry_run)
 
-    # 5. Global Custom Skills Installation
+    # 5. Estate-wide agent rules for ~/code/personal
+    setup_estate_rules(dry_run=ctx.dry_run)
+
+    # 6. Global Custom Skills Installation
     console.print("\n[cyan]Provisioning Custom Skills Globally...[/cyan]")
     install_skills_globally(dry_run=ctx.dry_run)

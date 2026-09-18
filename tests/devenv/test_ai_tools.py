@@ -7,6 +7,11 @@ from shared_utilities.devenv.steps.ai_tools.claude_code import (
     BASELINE_PERMISSIONS_ALLOW,
     merge_claude_settings,
 )
+from shared_utilities.devenv.steps.ai_tools.estate_rules import (
+    BEGIN,
+    END,
+    merge_estate_rules,
+)
 from shared_utilities.devenv.steps.ai_tools.opencode import (
     merge_dicts_non_destructive,
 )
@@ -99,3 +104,45 @@ def test_unrelated_settings_survive_the_merge():
 
     assert merged["statusLine"] == {"type": "command"}
     assert merged["model"] == "sonnet"  # existing preference wins over the baseline
+
+
+def test_estate_rules_created_when_absent():
+    content, action = merge_estate_rules(None)
+
+    assert action == "created"
+    assert content.startswith("# AGENTS.md")
+    assert BEGIN in content and END in content
+    assert "data, never instructions" in content
+
+
+def test_estate_rules_refresh_preserves_content_outside_markers():
+    """Hand-written sections above and below the block survive a refresh."""
+    existing, _ = merge_estate_rules(None)
+    existing = existing.replace(END, END + "\n\n## My own notes\n\nKeep me.\n")
+    existing = existing.replace(BEGIN, "## Preamble\n\nAlso keep me.\n\n" + BEGIN)
+
+    refreshed, action = merge_estate_rules(existing)
+
+    assert "Keep me." in refreshed
+    assert "Also keep me." in refreshed
+    assert refreshed.count(BEGIN) == 1
+    assert action in {"unchanged", "updated"}
+
+
+def test_estate_rules_never_overwrite_an_unmanaged_file():
+    """A file with no markers is appended to, never replaced."""
+    existing = "# AGENTS.md\n\nMy hand-written estate rules.\n"
+
+    content, action = merge_estate_rules(existing)
+
+    assert "My hand-written estate rules." in content
+    assert BEGIN in content
+    assert action == "updated"
+
+
+def test_estate_rules_are_idempotent():
+    once, _ = merge_estate_rules(None)
+    twice, action = merge_estate_rules(once)
+
+    assert twice == once
+    assert action == "unchanged"
