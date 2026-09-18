@@ -44,6 +44,18 @@ from shared_utilities.image_drift.imaging import (
     screenshot_page,
     thumbnail,
 )
+from shared_utilities.image_drift.labs_builder import (
+    DEFAULT_VARIANT as _DEFAULT_VARIANT_KEY,
+)
+from shared_utilities.image_drift.labs_builder import (
+    FEATURE_REGIONS as _DEFAULT_FEATURE_REGIONS,
+)
+from shared_utilities.image_drift.labs_builder import (
+    VARIANTS as _DEFAULT_VARIANTS,
+)
+from shared_utilities.image_drift.labs_builder import (
+    build_svg_logo as _default_build_svg_logo,
+)
 from shared_utilities.image_drift.metrics import (
     FRAME_WEIGHT,
     TIE_THRESHOLD_PCT,
@@ -53,29 +65,27 @@ from shared_utilities.image_drift.metrics import (
 
 # FeatureRegion is the shared contract type — always imported from svg_builder.
 from shared_utilities.image_drift.svg_builder import (
-    DEFAULT_VARIANT as _DEFAULT_VARIANT_KEY,
-)
-from shared_utilities.image_drift.svg_builder import (
-    FEATURE_REGIONS as _DEFAULT_FEATURE_REGIONS,
-)
-from shared_utilities.image_drift.svg_builder import (
-    VARIANTS as _DEFAULT_VARIANTS,
-)
-from shared_utilities.image_drift.svg_builder import (
     FeatureRegion,
     variant_style,
-)
-from shared_utilities.image_drift.svg_builder import (
-    build_svg_logo as _default_build_svg_logo,
 )
 
 app = typer.Typer(help="Deterministic SVG Image Drift Reconciler & Visual Feature Extraction Engine")
 console = Console()
 
 _THIS_MODULE = Path(__file__).resolve()
-DEFAULT_BUILDER_MODULE = _THIS_MODULE.parent / "svg_builder.py"
-DEFAULT_REFERENCE = _THIS_MODULE.parent / "icon.jpg"
-DEFAULT_LOGO = Path("/Users/ryankelly/code/personal/Parquet.SourceGenerator/docs/assets/logo.svg")
+
+
+def _repo_root() -> Path:
+    for candidate in _THIS_MODULE.parents:
+        if (candidate / "pyproject.toml").exists():
+            return candidate
+    return Path.cwd()
+
+
+REPO_ROOT = _repo_root()
+DEFAULT_BUILDER_MODULE = _THIS_MODULE.parent / "labs_builder.py"
+DEFAULT_REFERENCE = REPO_ROOT / "assets" / "rtkelly-labs.png"
+DEFAULT_LOGO = REPO_ROOT / "assets" / "rtkelly-labs.svg"
 
 
 def _scratch_root() -> Path:
@@ -96,15 +106,14 @@ SCRATCH_DIR = _scratch_root()
 DEFAULT_OUTPUT_DIR = SCRATCH_DIR / "logo-preview"
 TEMPLATE_DIR = _THIS_MODULE.parent / "templates"
 
-PROJECT_NAME = "Parquet.SourceGenerator"
+PROJECT_NAME = "rtkelly-labs"
 
 # Sizes shown in choose mode. A logo's small-size legibility is the decisive
 # question and cannot be judged from one large render.
 CHOICE_SIZES = (128, 64, 32)
 
-# Committed page assets live under docs/assets; regenerable preview output does
-# not (see DEFAULT_OUTPUT_DIR).
-DEFAULT_FAVICON_DIR = DEFAULT_LOGO.parent / "favicon"
+# Committed page assets live under assets/
+DEFAULT_FAVICON_DIR = REPO_ROOT / "assets"
 FAVICON_MASTER_SIZE = 512
 FAVICON_PNG_SIZES = (512, 180, 48, 32, 16)
 FAVICON_ICO_SIZES = (48, 32, 16)
