@@ -7,6 +7,8 @@ noise as a ranking.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from shared_utilities.image_drift import cli

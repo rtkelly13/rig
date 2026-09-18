@@ -106,6 +106,24 @@ def get_git_remote_url(repo_path: pathlib.Path) -> str | None:
         return None
 
 
+def normalize_git_url(url: str | None) -> str | None:
+    """Normalizes git URL for comparison (handling git@, https://, ssh://, trailing .git)."""
+    if not url:
+        return None
+    cleaned = url.strip()
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    if cleaned.startswith("git@"):
+        cleaned = cleaned[4:].replace(":", "/", 1)
+    elif cleaned.startswith("https://"):
+        cleaned = cleaned[8:]
+    elif cleaned.startswith("http://"):
+        cleaned = cleaned[7:]
+    elif cleaned.startswith("ssh://git@"):
+        cleaned = cleaned[10:].replace(":", "/", 1)
+    return cleaned.lower().strip("/")
+
+
 def audit_estate(
     root: pathlib.Path | None = None,
     specs: list[ManagedRepoSpec] | None = None,
@@ -146,17 +164,37 @@ def audit_estate(
                     # It is a standalone git clone
                     remote_url = get_git_remote_url(item)
                     if name in managed_names:
-                        discovered_names.add(name)
-                        result.managed_repos.append(
-                            EstateItem(
-                                name=name,
-                                path=item,
-                                kind=EstateItemKind.MANAGED_REPO,
-                                is_dir=True,
-                                remote_url=remote_url,
-                                detail="Registered managed repository",
+                        spec = next((s for s in managed_specs if s.name == name), None)
+                        remote_mismatch = False
+                        if spec and spec.repo and remote_url and not spec.repo.startswith("local/"):
+                            norm_remote = normalize_git_url(remote_url)
+                            norm_spec = normalize_git_url(spec.repo)
+                            if norm_remote and norm_spec and norm_remote != norm_spec:
+                                remote_mismatch = True
+
+                        if remote_mismatch and spec:
+                            result.unmanaged_items.append(
+                                EstateItem(
+                                    name=name,
+                                    path=item,
+                                    kind=EstateItemKind.UNMANAGED_REPO,
+                                    is_dir=True,
+                                    remote_url=remote_url,
+                                    detail=f"Remote URL mismatch: local '{remote_url}' != declared '{spec.repo}'",
+                                )
                             )
-                        )
+                        else:
+                            discovered_names.add(name)
+                            result.managed_repos.append(
+                                EstateItem(
+                                    name=name,
+                                    path=item,
+                                    kind=EstateItemKind.MANAGED_REPO,
+                                    is_dir=True,
+                                    remote_url=remote_url,
+                                    detail="Registered managed repository",
+                                )
+                            )
                     else:
                         result.unmanaged_items.append(
                             EstateItem(

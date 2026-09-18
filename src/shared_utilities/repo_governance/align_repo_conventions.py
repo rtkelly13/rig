@@ -53,7 +53,11 @@ from shared_utilities.repo_governance.pages_manager import (
     align_pages,
     inspect_pages,
 )
-from shared_utilities.repo_governance.policy_config import load_policy_config, should_manage_repo
+from shared_utilities.repo_governance.policy_config import (
+    PolicyConfig,
+    load_policy_config,
+    should_manage_repo,
+)
 from shared_utilities.repo_governance.pr_triage import (
     PRItem,
     build_pr_triage_dashboard,
@@ -148,6 +152,88 @@ def inspect_repo_exists(repo_path: pathlib.Path) -> dict[str, Any]:
             "repo_name": repo_name,
             "message": f"GitHub repository {repo_name} does not exist or is inaccessible: {e.stderr.strip()}",
         }
+
+
+def inspect_repo_owner(
+    repo_path: pathlib.Path | None = None,
+    repo_name: str | None = None,
+    config: PolicyConfig | None = None,
+) -> dict[str, Any]:
+    """Inspects whether the repository owner/organization conforms to governance policies."""
+    cfg = config or load_policy_config()
+
+    full_name = repo_name
+    if not full_name and repo_path:
+        full_name = get_gh_repo_name(repo_path)
+
+    if not full_name:
+        return {
+            "status": "UNKNOWN_OWNER",
+            "actual_owner": None,
+            "expected_owner": None,
+            "allowed_owners": (),
+            "is_aligned": False,
+            "message": "Could not determine repository owner",
+        }
+
+    parts = full_name.split("/", 1)
+    if len(parts) == 2:
+        actual_owner, bare_name = parts
+    else:
+        actual_owner = None
+        bare_name = full_name
+
+    if not actual_owner:
+        return {
+            "status": "UNKNOWN_OWNER",
+            "actual_owner": None,
+            "expected_owner": None,
+            "allowed_owners": (),
+            "is_aligned": False,
+            "message": f"Could not determine owner from repository slug '{full_name}'",
+        }
+
+    lookup_key = repo_path.name if repo_path else bare_name
+    expected = cfg.expected_owner(lookup_key)
+    if expected is None and lookup_key != bare_name:
+        expected = cfg.expected_owner(bare_name)
+
+    allowed = cfg.allowed_owners(lookup_key)
+    if not allowed and lookup_key != bare_name:
+        allowed = cfg.allowed_owners(bare_name)
+
+    actual_lower = actual_owner.lower()
+    expected_lower = expected.lower() if expected else None
+    allowed_lower = {o.lower() for o in allowed}
+
+    if expected_lower and actual_lower != expected_lower:
+        return {
+            "status": "WRONG_OWNER",
+            "actual_owner": actual_owner,
+            "expected_owner": expected,
+            "allowed_owners": allowed,
+            "is_aligned": False,
+            "message": f"Expected owner '{expected}', but repo is owned by '{actual_owner}'",
+        }
+
+    if allowed_lower and actual_lower not in allowed_lower:
+        return {
+            "status": "UNAUTHORIZED_OWNER",
+            "actual_owner": actual_owner,
+            "expected_owner": expected,
+            "allowed_owners": allowed,
+            "is_aligned": False,
+            "message": f"Owner '{actual_owner}' is not in allowed owners ({', '.join(allowed)})",
+        }
+
+    return {
+        "status": "ALIGNED",
+        "actual_owner": actual_owner,
+        "expected_owner": expected,
+        "allowed_owners": allowed,
+        "is_aligned": True,
+        "message": f"Owner '{actual_owner}' is authorized",
+    }
 
 
 def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
@@ -823,16 +909,18 @@ def status(
     """Inspects convention status across target repositories without mutating settings."""
     console.print(Panel.fit("[bold cyan]Repository Conventions: STATUS / PLAN[/bold cyan]", border_style="cyan"))
     targets = resolve_target_directories(path, all)
+    cfg = load_policy_config()
 
     table = Table(title="Convention Status Overview")
     table.add_column("Repository", style="bold white")
     table.add_column("GitHub Name", style="dim")
+    table.add_column("Owner", style="bold")
     table.add_column("Repo Settings", style="bold")
     table.add_column("Branch Protection", style="bold")
     table.add_column("NPMRC Status", style="bold")
     table.add_column("AGENTS.md", style="bold")
     table.add_column("Pinned SHAs", style="bold")
-    table.add_column("Overall Alignment", style="bold")
+    table.add_column("Overall Alignment", style="bold", no_wrap=True)
 
     for target in targets:
         exist_res = inspect_repo_exists(target)
@@ -845,11 +933,13 @@ def status(
                 "-",
                 "-",
                 "-",
+                "-",
                 f"[dim]{exist_res['status']}[/dim]",
             )
             continue
 
         repo_name = exist_res["repo_name"]
+        owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
         repo_res = inspect_repo_settings(repo_name)
         prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
         npmrc_res = inspect_npmrc(target)
@@ -857,6 +947,12 @@ def status(
         gitignore_res = inspect_gitignore(target)
         todo_res = inspect_todo_md(target)
         pinned_res = inspect_pinned_shas(target)
+
+        owner_str = (
+            f"[green]✓ {owner_res['actual_owner']}[/green]"
+            if owner_res.get("is_aligned")
+            else f"[red]✗ {owner_res.get('actual_owner') or 'N/A'}[/red]"
+        )
 
         settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
 
@@ -884,7 +980,8 @@ def status(
         )
 
         is_fully_aligned = (
-            repo_res.get("is_aligned")
+            owner_res.get("is_aligned")
+            and repo_res.get("is_aligned")
             and prot_res.get("is_aligned")
             and npmrc_res.get("is_aligned")
             and agents_res.get("is_aligned")
@@ -896,7 +993,17 @@ def status(
             "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
         )
 
-        table.add_row(target.name, repo_name, settings_str, prot_str, npmrc_str, agents_str, pinned_str, overall_str)
+        table.add_row(
+            target.name,
+            repo_name,
+            owner_str,
+            settings_str,
+            prot_str,
+            npmrc_str,
+            agents_str,
+            pinned_str,
+            overall_str,
+        )
 
     console.print(table)
 
@@ -914,6 +1021,7 @@ def audit(
     """Audits repository conventions for CI compliance. Exits with 0 if compliant, 1 if drift detected."""
     console.print(Panel.fit("[bold yellow]Repository Conventions: AUDIT CHECK[/bold yellow]", border_style="yellow"))
     targets = resolve_target_directories(path, all)
+    cfg = load_policy_config()
 
     drift_count = 0
     total_scanned = 0
@@ -927,6 +1035,7 @@ def audit(
             continue
 
         repo_name = exist_res["repo_name"]
+        owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
         repo_res = inspect_repo_settings(repo_name)
         prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
         npmrc_res = inspect_npmrc(target)
@@ -938,7 +1047,8 @@ def audit(
         names_res = inspect_check_names(target, repo_name)
 
         is_fully_aligned = (
-            repo_res.get("is_aligned")
+            owner_res.get("is_aligned")
+            and repo_res.get("is_aligned")
             and prot_res.get("is_aligned")
             and npmrc_res.get("is_aligned")
             and agents_res.get("is_aligned")
@@ -953,6 +1063,8 @@ def audit(
         else:
             drift_count += 1
             console.print(f"[bold yellow]⚠ {target.name} ({repo_name}): DRIFT DETECTED[/bold yellow]")
+            if not owner_res.get("is_aligned"):
+                console.print(f"   - Repository owner/org governance failure: {owner_res.get('message')}")
             if not repo_res.get("is_aligned"):
                 console.print("   - Repo settings (squash merge / delete branch) not enforced")
             if not prot_res.get("is_aligned"):
@@ -1011,6 +1123,7 @@ def enforce(
     """Enforces conventions on target repositories (mutates repo settings, .npmrc, AGENTS.md, TODO.md)."""
     console.print(Panel.fit("[bold green]Repository Conventions: ENFORCE[/bold green]", border_style="green"))
     targets = resolve_target_directories(path, all)
+    cfg = load_policy_config()
 
     table = Table(title="Enforcement Execution")
     table.add_column("Repository Path", style="bold white")
@@ -1046,6 +1159,26 @@ def enforce(
             continue
 
         repo_name = exist_res["repo_name"]
+        owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
+        if not owner_res.get("is_aligned"):
+            console.print(
+                f"[bold red]✗ {repo_name}: refusing to enforce conventions — "
+                f"owner governance failure: {owner_res['message']}[/bold red]"
+            )
+            table.add_row(
+                target.name,
+                repo_name,
+                "blocked_owner_governance",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+                "skipped",
+            )
+            continue
 
         repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
         prot_res = align_branch_protection(repo_name, allow_force_pushes=allow_force_push, dry_run=dry_run)

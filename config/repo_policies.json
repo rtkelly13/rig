@@ -4,6 +4,11 @@
   "version": "1.0.0",
   "defaults": {
     "description": "Applied to every repo unless a profile overrides the same key.",
+    "expected_owner": "rtkelly13",
+    "allowed_owners": [
+      "rtkelly13",
+      "rtkelly-labs"
+    ],
     "repo_selection": {
       "description": "Which repos governance touches at all during an --all sweep. A repo named in any profile's `repos` list is always managed, whatever these say.",
       "manage_forks": false,
@@ -151,6 +156,33 @@
       },
       "repos": [
         "docs"
+      ]
+    },
+    "rtkelly_labs": {
+      "description": "Experimental architecture, tools, and research repositories under the rtkelly-labs organization.",
+      "expected_owner": "rtkelly-labs",
+      "allowed_owners": [
+        "rtkelly-labs"
+      ],
+      "policies": [
+        "squash_merge_only",
+        "pinned_action_shas",
+        "agents_md_hygiene"
+      ],
+      "required_checks": [
+        "build",
+        "pr-title"
+      ],
+      "repos": [
+        ".github"
+      ]
+    }
+  },
+  "repo_overrides": {
+    "Resultful": {
+      "expected_owner": "Resultful",
+      "allowed_owners": [
+        "Resultful"
       ]
     }
   },

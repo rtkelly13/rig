@@ -414,13 +414,22 @@ class PolicyConfig:
         raw = self.raw.get("profiles")
         return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
 
+    def _repo_overrides(self) -> dict[str, dict[str, Any]]:
+        """Return the repo_overrides block, typed."""
+        raw = self.raw.get("repo_overrides")
+        return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
+
     def _defaults(self) -> dict[str, Any]:
         """Return the defaults block, typed."""
         raw = self.raw.get("defaults")
         return cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
 
     def _resolve(self, repo: str, key: str) -> Any:
-        """Return *key* for *repo*: profile value if present, else default."""
+        """Return *key* for *repo*: repo override if present, else profile value if present, else default."""
+        bare = repo.rsplit("/", 1)[-1]
+        repo_cfg = self._repo_overrides().get(bare)
+        if repo_cfg and key in repo_cfg:
+            return repo_cfg[key]
         profile_name = self.profile_for(repo)
         if profile_name:
             profile = self._profiles().get(profile_name) or {}
@@ -429,6 +438,18 @@ class PolicyConfig:
         return self._defaults().get(key)
 
     # -- typed accessors --------------------------------------------------
+
+    def allowed_owners(self, repo: str) -> tuple[str, ...]:
+        """Return allowed GitHub owners/orgs for this repo/profile."""
+        owners = cast("list[Any] | tuple[Any, ...] | None", self._resolve(repo, "allowed_owners"))
+        if isinstance(owners, (list, tuple)):
+            return tuple(str(o) for o in owners)
+        return ("rtkelly13", "rtkelly-labs")
+
+    def expected_owner(self, repo: str) -> str | None:
+        """Return specific expected owner/org if explicitly configured."""
+        owner = self._resolve(repo, "expected_owner")
+        return str(owner) if owner else None
 
     def language_presets(self) -> dict[str, LanguagePreset]:
         """Return available language presets keyed by preset ID."""

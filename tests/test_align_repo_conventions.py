@@ -807,9 +807,9 @@ class TestEnforceRefusesStaleCheckNames:
             ),
             patch(
                 "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
-                return_value={"exists": True, "repo_name": "o/r"},
+                return_value={"exists": True, "repo_name": "rtkelly13/r"},
             ),
-            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False),
+            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch("shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset") as mock_ruleset,
             patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
             patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
@@ -838,9 +838,9 @@ class TestEnforceRefusesStaleCheckNames:
             ),
             patch(
                 "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
-                return_value={"exists": True, "repo_name": "o/r"},
+                return_value={"exists": True, "repo_name": "rtkelly13/r"},
             ),
-            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False),
+            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch(
                 "shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset",
                 return_value={"status": "created"},
