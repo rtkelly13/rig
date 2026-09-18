@@ -53,6 +53,16 @@ BASELINE_PERMISSION_PREFERENCES: dict[str, Any] = {
     "defaultMode": "acceptEdits",
 }
 
+# MCP servers that need no credentials and no per-machine paths. Servers requiring
+# an API key or a vault path are registered per-machine via `claude mcp add`, not
+# baselined here — a baseline is only for what is safe on every machine.
+BASELINE_MCP_SERVERS: dict[str, Any] = {
+    "chrome-devtools": {
+        "command": "npx",
+        "args": ["-y", "chrome-devtools-mcp@latest"],
+    },
+}
+
 
 def get_claude_settings_path() -> Path:
     """Return ~/.claude/settings.json path."""
@@ -101,6 +111,18 @@ def merge_claude_settings(existing: dict[str, Any]) -> tuple[dict[str, Any], lis
         if key not in merged:
             merged[key] = val
             changes.append(f"+ {key}: {val!r}")
+
+    # mcpServers — union by server name. An existing server is never modified, even
+    # if its definition differs from the baseline: ADR 0015 exists because clobbering
+    # a hand-configured server destroys credentials that cannot be regenerated here.
+    raw_servers = merged.get("mcpServers")
+    servers: dict[str, Any] = cast(dict[str, Any], raw_servers) if isinstance(raw_servers, dict) else {}
+    if BASELINE_MCP_SERVERS or servers:
+        merged["mcpServers"] = servers
+    for name, config in BASELINE_MCP_SERVERS.items():
+        if name not in servers:
+            servers[name] = cast(dict[str, Any], json.loads(json.dumps(config)))
+            changes.append(f"+ mcpServers.{name}")
 
     return merged, changes
 
