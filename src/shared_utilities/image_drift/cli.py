@@ -435,6 +435,28 @@ def refine(
     engine.run_refinement(iterations=iterations)
 
 
+@app.command(name="export-avatar")
+def export_avatar(
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            "-o",
+            help="Directory where avatar and icon cuts are saved (defaults to assets/).",
+        ),
+    ] = None,
+) -> None:
+    """Export production avatar cuts for the free GitHub organization rtkelly-labs.
+
+    Generates 500x500 and 180x180 avatar PNGs and multi-resolution favicons
+    for https://github.com/rtkelly-labs using high-precision Lanczos downsampling.
+    """
+    from shared_utilities.image_drift.refine_engine import LogoRefinementEngine
+
+    engine = LogoRefinementEngine(repo_root=REPO_ROOT)
+    engine.export_production_avatar_cuts(output_dir=output_dir)
+
+
 @app.command()
 def vectorize(
     image: Annotated[Path, typer.Option("--image", "-i", help="Path to input raster image (PNG/JPG)")],

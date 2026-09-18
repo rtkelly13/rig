@@ -76,3 +76,31 @@ def test_cli_refine_command() -> None:
     result = runner.invoke(cli.app, ["refine", "--help"])
     assert result.exit_code == 0
     assert "deterministic refinement engine" in result.output.lower()
+
+
+def test_cli_export_avatar_command() -> None:
+    """CLI export-avatar command should be executable and mention rtkelly-labs."""
+    result = runner.invoke(cli.app, ["export-avatar", "--help"])
+    assert result.exit_code == 0
+    assert "rtkelly-labs" in result.output.lower()
+    assert "500x500" in result.output.lower()
+
+
+def test_export_production_avatar_cuts_custom_dir(tmp_path: Path) -> None:
+    """export_production_avatar_cuts should export all cuts into specified output directory."""
+    engine = LogoRefinementEngine(repo_root=cli.REPO_ROOT)
+    engine.export_production_avatar_cuts(output_dir=tmp_path)
+
+    assert (tmp_path / "avatar-500x500.png").exists()
+    assert (tmp_path / "avatar-180x180.png").exists()
+    assert (tmp_path / "apple-touch-icon.png").exists()
+    assert (tmp_path / "favicon-32x32.png").exists()
+    assert (tmp_path / "favicon-16x16.png").exists()
+    assert (tmp_path / "favicon-48.png").exists()
+    assert (tmp_path / "favicon-512.png").exists()
+    assert (tmp_path / "favicon.ico").exists()
+
+    with Image.open(tmp_path / "avatar-500x500.png") as im:
+        assert im.size == (500, 500)
+    with Image.open(tmp_path / "avatar-180x180.png") as im:
+        assert im.size == (180, 180)

@@ -48,3 +48,23 @@ uv run image-reconcile compare \
   --svg assets/logo.svg \
   --output-sheet temp/comparison-sheet.png
 ```
+
+### Deterministic Refinement Engine
+```bash
+uv run image-reconcile refine --iterations 3
+```
+
+### Export Avatar Cuts for GitHub Organization `rtkelly-labs`
+```bash
+uv run image-reconcile export-avatar [--output-dir assets/]
+```
+
+## 4. GitHub Organization Profile Avatar (`rtkelly-labs`)
+
+The avatar script and export pipeline (`image-reconcile export-avatar` / `image-reconcile refine`) are specifically designated for the free GitHub organization **`rtkelly-labs`** ([github.com/rtkelly-labs](https://github.com/rtkelly-labs)):
+
+- **Primary Profile Avatar**: `assets/avatar-500x500.png` (500×500 px Lanczos downsampling, optimal for GitHub organization profile display).
+- **Square Web & Mobile Cuts**: `assets/avatar-180x180.png` and `assets/apple-touch-icon.png` (180×180 px).
+- **Web Favicons**: `assets/favicon-{16,32,48,512}.png` and multi-resolution `assets/favicon.ico` (16/32/48 px).
+- **Native Scalable Identity**: `assets/rtkelly-labs.svg` (10.5 KB clean CAD vector with zero staircase aliasing and calibrated lighting).
+

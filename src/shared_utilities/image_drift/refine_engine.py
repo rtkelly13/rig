@@ -1,8 +1,9 @@
-"""Deterministic Logo Refinement Engine.
+"""Deterministic Logo Refinement & Avatar Generation Engine.
 
-Provides automated, measurable evaluation metrics and iterative optimization
-for the `rtkelly-labs` brand mark vector SVG against the ground-truth raster
-baseline (`assets/rtkelly-labs.png`).
+Provides automated, measurable evaluation metrics, iterative optimization,
+and multi-resolution avatar export for the free GitHub organization **rtkelly-labs**
+(https://github.com/rtkelly-labs) against the ground-truth raster baseline
+(`assets/rtkelly-labs.png`).
 
 Metrics:
 - Full-frame and per-feature RMSE, SSIM, and PSNR.
@@ -13,7 +14,8 @@ Optimization pipeline:
 1. Structural Layer Completeness: Restores missing faceted layers (e.g. Top-Left Inner).
 2. Edge Regularization: Eliminates micro-staircase raster jitter into clean CAD lines.
 3. Color & Gradient Calibration: Fits multi-stop linear gradients to reference pixel data.
-4. Production Avatar Export: Generates sharp, artifact-free multi-resolution avatar cuts.
+4. Production Avatar Export: Generates sharp, artifact-free multi-resolution avatar cuts
+   specifically tailored for GitHub organization profiles (500x500) and web touch points.
 """
 
 # numpy's ndarray is generic and PIL ships no stubs for the parts used here;
@@ -404,10 +406,16 @@ class LogoRefinementEngine:
 
         return best_metrics
 
-    def export_production_avatar_cuts(self) -> None:
-        """Export high-sharpness avatar and favicon cuts using high-precision Lanczos downsampling."""
-        console.print("\n[bold cyan]📦 Exporting Multi-Resolution Production Cuts…[/]")
-        assets_dir = self.repo_root / "assets"
+    def export_production_avatar_cuts(self, output_dir: Path | None = None) -> None:
+        """Export high-sharpness avatar and favicon cuts for the GitHub organization `rtkelly-labs`.
+
+        Uses high-precision Lanczos downsampling on the ground-truth master baseline
+        to generate sharp, artifact-free profile avatars (500x500, 180x180) and web favicons
+        for the free GitHub organization `rtkelly-labs` (https://github.com/rtkelly-labs).
+        """
+        console.print("\n[bold cyan]📦 Exporting Multi-Resolution Production Cuts for GitHub Org rtkelly-labs…[/]")
+        assets_dir = output_dir if output_dir is not None else (self.repo_root / "assets")
+        assets_dir.mkdir(parents=True, exist_ok=True)
         master = self.ref_img
 
         # 500x500 Avatar

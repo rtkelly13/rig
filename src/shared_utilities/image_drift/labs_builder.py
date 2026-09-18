@@ -1,8 +1,9 @@
-"""Native Vector SVG Generator for the rtkelly-labs brand mark.
+"""Native Vector SVG Generator for the rtkelly-labs brand mark and GitHub organization avatar.
 
-Synthesizes the resolution-independent vector logo with clean CAD isometric
-facets, native multi-stop linear gradients, zero staircase aliasing, and an SVG
-drop-shadow filter for the central crossover beam. Conforms to the BuilderModule
+Synthesizes the resolution-independent vector logo and avatar assets for the free
+GitHub organization **rtkelly-labs** (https://github.com/rtkelly-labs) with clean CAD
+isometric facets, native multi-stop linear gradients, zero staircase aliasing, and an
+SVG drop-shadow filter for the central crossover beam. Conforms to the BuilderModule
 protocol expected by the image-reconcile CLI harness.
 """
 
