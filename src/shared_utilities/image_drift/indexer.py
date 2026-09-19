@@ -1,0 +1,411 @@
+"""Asset Studio asset indexer, catalog generator, and naming regularizer."""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+# Regex pattern matching standardized snapshot file naming:
+# {project}__{run_id}__{step_idx:02d}_{step_name}__{timestamp}.{ext}
+SNAPSHOT_NAME_PATTERN = re.compile(
+    r"^(?P<project>[a-zA-Z0-9_\-]+)__(?P<run_id>[a-zA-Z0-9_\-]+)__(?P<step_idx>\d+)_(?P<step_name>[a-zA-Z0-9_\-]+)__(?P<timestamp>[a-zA-Z0-9_]+)\.(?P<ext>svg|png|json)$"
+)
+
+
+@dataclass(frozen=True)
+class SnapshotParsedToken:
+    """Parsed components of a standardized snapshot filename."""
+
+    project: str
+    run_id: str
+    step_idx: int
+    step_name: str
+    timestamp: str
+    extension: str
+
+
+def parse_snapshot_filename(filename: str) -> SnapshotParsedToken | None:
+    """Validate and extract metadata tokens from a snapshot filename."""
+    m = SNAPSHOT_NAME_PATTERN.match(filename)
+    if not m:
+        return None
+    return SnapshotParsedToken(
+        project=m.group("project"),
+        run_id=m.group("run_id"),
+        step_idx=int(m.group("step_idx")),
+        step_name=m.group("step_name"),
+        timestamp=m.group("timestamp"),
+        extension=m.group("ext"),
+    )
+
+
+@dataclass(frozen=True)
+class ReferenceAsset:
+    """A historical or approved ground-truth reference image."""
+
+    sequence_number: int
+    path: Path
+    filename: str
+    description: str = ""
+    is_primary: bool = False
+    role: str = "historical"
+
+
+@dataclass
+class ProductionCut:
+    """An exported production asset cut (SVG master, raster master, avatar, favicon)."""
+
+    cut_type: str
+    path: Path
+    filename: str
+    size_bytes: int = 0
+    width: int | None = None
+    height: int | None = None
+    format: str = ""
+    purpose: str = ""
+    description: str = ""
+
+
+@dataclass
+class SnapshotStep:
+    """An individual step or variation within an experimental pipeline run."""
+
+    project: str
+    run_id: str
+    step_idx: int
+    step_name: str
+    timestamp: str
+    svg_path: Path | None = None
+    png_path: Path | None = None
+    metadata_path: Path | None = None
+    metrics: dict[str, Any] = field(default_factory=dict[str, Any])
+    notes: str = ""
+
+
+@dataclass
+class VariationRun:
+    """A named sequence of pipeline steps stored in the git-ignored variations directory."""
+
+    run_id: str
+    project: str
+    steps: list[SnapshotStep] = field(default_factory=list[SnapshotStep])
+    created_at: str = ""
+
+
+@dataclass
+class ProjectAssetCatalog:
+    """Comprehensive catalog of production cuts, references, and variations for a project."""
+
+    name: str
+    asset_dir: Path
+    reference_dir: Path
+    master_svg: Path | None = None
+    master_png: Path | None = None
+    primary_reference: ReferenceAsset | None = None
+    references: list[ReferenceAsset] = field(default_factory=list[ReferenceAsset])
+    production_cuts: list[ProductionCut] = field(default_factory=list[ProductionCut])
+    variation_runs: list[VariationRun] = field(default_factory=list[VariationRun])
+
+
+class AssetIndexer:
+    """Indexes assets directories and ephemeral variations into structured project catalogs."""
+
+    def __init__(self, assets_root: Path, variations_root: Path) -> None:
+        self.assets_root = assets_root
+        self.variations_root = variations_root
+
+    def list_projects(self) -> list[str]:
+        """List all managed project subdirectories under assets root."""
+        if not self.assets_root.exists():
+            return []
+        projects: list[str] = []
+        for item in sorted(self.assets_root.iterdir()):
+            if item.is_dir() and not item.name.startswith((".", "_")) and item.name not in ("testing", "temp"):
+                projects.append(item.name)
+        return projects
+
+    def index_project(self, project_name: str) -> ProjectAssetCatalog:
+        """Scan and index all assets, references, and variations for a specific project."""
+        proj_dir = self.assets_root / project_name
+        ref_dir = proj_dir / "reference"
+
+        master_svg: Path | None = None
+        master_png: Path | None = None
+        production_cuts: list[ProductionCut] = []
+        references: list[ReferenceAsset] = []
+        variation_runs: list[VariationRun] = []
+        primary_ref: ReferenceAsset | None = None
+
+        if proj_dir.exists():
+            # Check for canonical production cuts CSV specification
+            cuts_dir = proj_dir / "production-cuts" if (proj_dir / "production-cuts").is_dir() else proj_dir
+            cuts_csv = cuts_dir / "production-cuts.csv"
+            if not cuts_csv.exists():
+                cuts_csv = cuts_dir / "cuts.csv"
+
+            if cuts_csv.exists():
+                # Derive production cuts strictly from CSV specification
+                with cuts_csv.open("r", encoding="utf-8") as f:
+                    reader = csv.DictReader(f)
+                    for row in reader:
+                        fname = row.get("filename", "").strip()
+                        if not fname:
+                            continue
+                        cut_file = cuts_dir / fname
+                        size = cut_file.stat().st_size if cut_file.exists() else 0
+                        ctype = row.get("cut_type", "raster").strip()
+                        w_str = row.get("width", "").strip()
+                        h_str = row.get("height", "").strip()
+                        width_val = int(w_str) if w_str.isdigit() else None
+                        height_val = int(h_str) if h_str.isdigit() else None
+                        fmt_val = row.get("format", cut_file.suffix.lstrip(".")).strip()
+                        purpose_val = row.get("purpose", "").strip()
+                        desc_val = row.get("description", "").strip()
+
+                        if ctype in ("master_svg", "svg") and (master_svg is None or "master" in ctype):
+                            master_svg = cut_file
+                        if ctype in ("master_png", "cut_1000") and master_png is None:
+                            master_png = cut_file
+
+                        production_cuts.append(
+                            ProductionCut(
+                                cut_type=ctype,
+                                path=cut_file,
+                                filename=fname,
+                                size_bytes=size,
+                                width=width_val,
+                                height=height_val,
+                                format=fmt_val,
+                                purpose=purpose_val,
+                                description=desc_val,
+                            )
+                        )
+
+                if master_svg is None or not master_svg.exists():
+                    for cand in [
+                        proj_dir / f"{project_name}.svg",
+                        proj_dir / f"{project_name}-diamond.svg",
+                        cuts_dir / f"{project_name}.svg",
+                        cuts_dir / f"{project_name}-diamond.svg",
+                    ]:
+                        if cand.exists():
+                            master_svg = cand
+                            break
+
+                if master_png is None or not master_png.exists():
+                    for cand in [
+                        cuts_dir / f"{project_name}-logo-1000x1000.png",
+                        cuts_dir / f"{project_name}-1000x1000.png",
+                        proj_dir / f"{project_name}-logo-1000x1000.png",
+                        proj_dir / f"{project_name}-1000x1000.png",
+                    ]:
+                        if cand.exists():
+                            master_png = cand
+                            break
+
+                cut_order = {
+                    "cut_2000": 1,
+                    "master_png": 2,
+                    "cut_1000": 2,
+                    "master_svg": 3,
+                    "svg": 3,
+                    "avatar": 4,
+                    "apple_touch": 5,
+                    "favicon_svg": 6,
+                    "favicon": 7,
+                    "reference_raster": 8,
+                    "raster": 9,
+                }
+                production_cuts.sort(key=lambda c: (cut_order.get(c.cut_type, 99), c.filename))
+            else:
+                # Fallback to directory scanning if no CSV specification exists
+                for file in sorted(proj_dir.iterdir()):
+                    if not file.is_file() or file.name.startswith("."):
+                        continue
+
+                    size = file.stat().st_size
+                    if file.suffix.lower() == ".svg":
+                        if file.name == f"{project_name}.svg" or file.name.endswith("-diamond.svg"):
+                            master_svg = file
+                        production_cuts.append(
+                            ProductionCut(cut_type="svg", path=file, filename=file.name, size_bytes=size)
+                        )
+                    elif file.suffix.lower() == ".png":
+                        if "2000x2000" in file.name or "2000px" in file.name:
+                            production_cuts.append(
+                                ProductionCut(cut_type="cut_2000", path=file, filename=file.name, size_bytes=size)
+                            )
+                        elif "1000x1000" in file.name or "1000px" in file.name:
+                            master_png = file
+                            production_cuts.append(
+                                ProductionCut(cut_type="master_png", path=file, filename=file.name, size_bytes=size)
+                            )
+                        elif "avatar" in file.name:
+                            production_cuts.append(
+                                ProductionCut(cut_type="avatar", path=file, filename=file.name, size_bytes=size)
+                            )
+                        elif "favicon" in file.name or "apple-touch" in file.name:
+                            production_cuts.append(
+                                ProductionCut(cut_type="favicon", path=file, filename=file.name, size_bytes=size)
+                            )
+                        elif file.name == f"{project_name}.png":
+                            # Legacy root reference fallback
+                            production_cuts.append(
+                                ProductionCut(
+                                    cut_type="reference_raster",
+                                    path=file,
+                                    filename=file.name,
+                                    size_bytes=size,
+                                )
+                            )
+                        else:
+                            production_cuts.append(
+                                ProductionCut(cut_type="raster", path=file, filename=file.name, size_bytes=size)
+                            )
+                    elif file.suffix.lower() == ".ico":
+                        production_cuts.append(
+                            ProductionCut(cut_type="favicon", path=file, filename=file.name, size_bytes=size)
+                        )
+
+                # Prioritize cuts: 2000px -> 1000px -> SVG -> avatar -> raster -> favicon
+                cut_order = {
+                    "cut_2000": 1,
+                    "master_png": 2,
+                    "svg": 3,
+                    "avatar": 4,
+                    "reference_raster": 5,
+                    "raster": 6,
+                    "favicon": 7,
+                }
+                production_cuts.sort(key=lambda c: (cut_order.get(c.cut_type, 99), c.filename))
+
+            # Scan reference directory
+            if ref_dir.exists():
+                manifest_file = ref_dir / "manifest.json"
+                if manifest_file.exists():
+                    try:
+                        with manifest_file.open("r", encoding="utf-8") as f:
+                            mdata = json.load(f)
+                        primary_name = mdata.get("primary", "").strip()
+                        for item in mdata.get("references", []):
+                            fname = item.get("filename", "").strip()
+                            if not fname:
+                                continue
+                            ref_path = ref_dir / fname
+                            seq_num = int(item.get("sequence_number", 99))
+                            role = item.get("role", "historical")
+                            desc = item.get("description", "")
+                            is_prim = (fname == primary_name) or (role == "primary")
+                            references.append(
+                                ReferenceAsset(
+                                    sequence_number=seq_num,
+                                    path=ref_path,
+                                    filename=fname,
+                                    description=desc,
+                                    is_primary=is_prim,
+                                    role="primary" if is_prim else role,
+                                )
+                            )
+                    except Exception:
+                        pass
+
+                manifest_filenames = {r.filename for r in references}
+                seq_counter = 1
+                for ref_file in sorted(ref_dir.iterdir()):
+                    if (
+                        not ref_file.is_file()
+                        or ref_file.name.startswith(".")
+                        or ref_file.suffix.lower() in (".md", ".json")
+                    ):
+                        continue
+                    if ref_file.name in manifest_filenames:
+                        continue
+
+                    # Extract sequence number from prefix (e.g. 01-..., 02-...)
+                    match = re.match(r"^(\d+)-", ref_file.name)
+                    if match:
+                        seq_num = int(match.group(1))
+                    else:
+                        seq_num = 90 + seq_counter
+                        seq_counter += 1
+
+                    references.append(
+                        ReferenceAsset(
+                            sequence_number=seq_num,
+                            path=ref_file,
+                            filename=ref_file.name,
+                            description=ref_file.stem,
+                            is_primary=False,
+                            role="historical",
+                        )
+                    )
+                references.sort(key=lambda r: r.sequence_number)
+                primary_ref = next((r for r in references if r.is_primary), None)
+                if primary_ref is None and references:
+                    primary_ref = next((r for r in references if r.sequence_number == 1), references[0])
+
+        # Scan variation runs under variations_root / project_name
+        proj_var_dir = self.variations_root / project_name
+        if proj_var_dir.exists():
+            for run_dir in sorted(proj_var_dir.iterdir()):
+                if not run_dir.is_dir() or run_dir.name.startswith("."):
+                    continue
+
+                steps_dict: dict[tuple[int, str], SnapshotStep] = {}
+                for f in sorted(run_dir.iterdir()):
+                    parsed = parse_snapshot_filename(f.name)
+                    if not parsed:
+                        continue
+
+                    key = (parsed.step_idx, parsed.step_name)
+                    if key not in steps_dict:
+                        steps_dict[key] = SnapshotStep(
+                            project=parsed.project,
+                            run_id=parsed.run_id,
+                            step_idx=parsed.step_idx,
+                            step_name=parsed.step_name,
+                            timestamp=parsed.timestamp,
+                        )
+
+                    step_obj = steps_dict[key]
+                    if parsed.extension == "svg":
+                        step_obj.svg_path = f
+                    elif parsed.extension == "png":
+                        step_obj.png_path = f
+                    elif parsed.extension == "json":
+                        step_obj.metadata_path = f
+                        try:
+                            meta = json.loads(f.read_text(encoding="utf-8"))
+                            step_obj.metrics = meta.get("metrics", meta)
+                            step_obj.notes = meta.get("notes", "")
+                        except Exception:
+                            pass
+
+                sorted_steps = sorted(steps_dict.values(), key=lambda s: s.step_idx)
+                variation_runs.append(
+                    VariationRun(
+                        run_id=run_dir.name,
+                        project=project_name,
+                        steps=sorted_steps,
+                    )
+                )
+
+        return ProjectAssetCatalog(
+            name=project_name,
+            asset_dir=proj_dir,
+            reference_dir=ref_dir,
+            master_svg=master_svg,
+            master_png=master_png,
+            primary_reference=primary_ref,
+            references=references,
+            production_cuts=production_cuts,
+            variation_runs=variation_runs,
+        )
+
+    def index_all(self) -> dict[str, ProjectAssetCatalog]:
+        """Index all managed projects."""
+        return {p: self.index_project(p) for p in self.list_projects()}

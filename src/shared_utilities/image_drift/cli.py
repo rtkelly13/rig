@@ -15,10 +15,15 @@ and preview generation without any code changes here.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import importlib.util
+import inspect
+import json
 import shutil
 import sys
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Protocol, runtime_checkable
 
@@ -33,6 +38,7 @@ from shared_utilities.image_drift.imaging import (
     Panel as SheetPanel,
 )
 from shared_utilities.image_drift.imaging import (
+    chromium_available,
     comparison_sheet,
     contact_sheet,
     crop,
@@ -59,6 +65,8 @@ from shared_utilities.image_drift.labs_builder import (
 from shared_utilities.image_drift.metrics import (
     FRAME_WEIGHT,
     TIE_THRESHOLD_PCT,
+    CandidateScore,
+    DriftResult,
     compute_drift,
     score_candidate,
 )
@@ -83,9 +91,93 @@ def _repo_root() -> Path:
 
 
 REPO_ROOT = _repo_root()
-DEFAULT_BUILDER_MODULE = _THIS_MODULE.parent / "labs_builder.py"
-DEFAULT_REFERENCE = REPO_ROOT / "assets" / "rtkelly-labs.png"
-DEFAULT_LOGO = REPO_ROOT / "assets" / "rtkelly-labs.svg"
+ASSETS_DIR = REPO_ROOT / "assets"
+
+
+@dataclass(frozen=True)
+class ProjectConfig:
+    """Configuration mapping for a managed brand asset project."""
+
+    name: str
+    asset_dir: Path
+    reference_path: Path
+    svg_path: Path
+    builder_module: Path
+    default_variant: str = "master"
+
+
+def _resolve_canonical_reference(asset_dir: Path, candidates: list[str]) -> Path:
+    ref_dir = asset_dir / "reference"
+    manifest_file = ref_dir / "manifest.json"
+    if manifest_file.exists():
+        try:
+            with manifest_file.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            prim = data.get("primary", "").strip()
+            if prim:
+                if (ref_dir / prim).exists():
+                    return ref_dir / prim
+                if (asset_dir / prim).exists():
+                    return asset_dir / prim
+        except (OSError, ValueError) as exc:
+            console.print(f"[yellow]Warning:[/] Ignoring unreadable reference manifest {manifest_file}: {exc}")
+
+    for cand_name in candidates:
+        if (ref_dir / cand_name).exists():
+            return ref_dir / cand_name
+        if (asset_dir / cand_name).exists():
+            return asset_dir / cand_name
+    return ref_dir / candidates[0]
+
+
+PROJECTS: dict[str, ProjectConfig] = {
+    "rtkelly-labs": ProjectConfig(
+        name="rtkelly-labs",
+        asset_dir=ASSETS_DIR / "rtkelly-labs",
+        reference_path=_resolve_canonical_reference(
+            ASSETS_DIR / "rtkelly-labs",
+            ["02-smooth-crossover-baseline.jpg", "rtkelly-labs.png"],
+        ),
+        svg_path=ASSETS_DIR / "rtkelly-labs" / "rtkelly-labs.svg",
+        builder_module=_THIS_MODULE.parent / "labs_builder.py",
+    ),
+    "parquet-source-generator": ProjectConfig(
+        name="parquet-source-generator",
+        asset_dir=ASSETS_DIR / "parquet-source-generator",
+        reference_path=_resolve_canonical_reference(
+            ASSETS_DIR / "parquet-source-generator",
+            ["02-simplified-cad-baseline.jpg", "parquet-diamond.png"],
+        ),
+        svg_path=ASSETS_DIR / "parquet-source-generator" / "parquet-diamond.svg",
+        builder_module=_THIS_MODULE.parent / "diamond_parquet_builder.py",
+    ),
+}
+
+DEFAULT_PROJECT = "rtkelly-labs"
+
+PROJECT_ALIASES: dict[str, str] = {
+    "rtkelly-labs": "rtkelly-labs",
+    "labs": "rtkelly-labs",
+    "parquet-source-generator": "parquet-source-generator",
+    "parquet": "parquet-source-generator",
+    "diamond": "parquet-source-generator",
+}
+
+
+def resolve_project(name: str | None = None) -> ProjectConfig:
+    """Resolve a project key or alias to its canonical ProjectConfig."""
+    raw = (name or DEFAULT_PROJECT).strip().lower()
+    canonical = PROJECT_ALIASES.get(raw, raw)
+    if canonical not in PROJECTS:
+        known = ", ".join(sorted(PROJECTS.keys()))
+        console.print(f"[bold red]Error:[/] Unknown project '{name}'. Available projects: {known}")
+        raise typer.Exit(code=1)
+    return PROJECTS[canonical]
+
+
+DEFAULT_BUILDER_MODULE = PROJECTS["rtkelly-labs"].builder_module
+DEFAULT_REFERENCE = PROJECTS["rtkelly-labs"].reference_path
+DEFAULT_LOGO = PROJECTS["rtkelly-labs"].svg_path
 
 
 def _scratch_root() -> Path:
@@ -112,8 +204,8 @@ PROJECT_NAME = "rtkelly-labs"
 # question and cannot be judged from one large render.
 CHOICE_SIZES = (128, 64, 32)
 
-# Committed page assets live under assets/
-DEFAULT_FAVICON_DIR = REPO_ROOT / "assets"
+# Committed page assets live under assets/rtkelly-labs/
+DEFAULT_FAVICON_DIR = ASSETS_DIR / "rtkelly-labs"
 FAVICON_MASTER_SIZE = 512
 FAVICON_PNG_SIZES = (512, 180, 48, 32, 16)
 FAVICON_ICO_SIZES = (48, 32, 16)
@@ -129,6 +221,14 @@ class BuilderModule(Protocol):
     def build_svg_logo(self, output_path: Path, variant: str = ...) -> None: ...
 
 
+def _accepts_variant(build: Any) -> bool:
+    """Whether a builder's `build_svg_logo` takes a `variant` keyword."""
+    try:
+        return "variant" in inspect.signature(build).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 @dataclass(frozen=True)
 class Builder:
     """A loaded builder module's public surface."""
@@ -137,16 +237,19 @@ class Builder:
     build: Any
     variants: dict[str, dict[str, object]]
     default_variant: str | None
+    accepts_variant: bool = True
 
     def render(self, output_path: Path, variant: str | None) -> None:
-        """Build an SVG, tolerating builders that take no `variant` argument."""
-        if variant is None:
+        """Build an SVG, tolerating builders that take no `variant` argument.
+
+        Support is decided by inspecting the signature rather than by catching
+        TypeError, so a TypeError raised *inside* a builder propagates instead
+        of being retried as a default-variant render.
+        """
+        if variant is None or not self.accepts_variant:
             self.build(output_path)
             return
-        try:
-            self.build(output_path, variant=variant)
-        except TypeError:
-            self.build(output_path)
+        self.build(output_path, variant=variant)
 
 
 def _default_builder() -> Builder:
@@ -155,6 +258,7 @@ def _default_builder() -> Builder:
         build=_default_build_svg_logo,
         variants=_DEFAULT_VARIANTS,
         default_variant=_DEFAULT_VARIANT_KEY,
+        accepts_variant=_accepts_variant(_default_build_svg_logo),
     )
 
 
@@ -200,6 +304,7 @@ def _load_builder_module(module_path: Path) -> Builder:
         build=build_fn,
         variants=getattr(mod, "VARIANTS", {}),
         default_variant=getattr(mod, "DEFAULT_VARIANT", None),
+        accepts_variant=_accepts_variant(build_fn),
     )
     console.print(
         f"[green]✓ Loaded builder module:[/] [bold]{module_path.name}[/] "
@@ -218,14 +323,22 @@ def _feature_boxes(regions: list[FeatureRegion]) -> dict[str, tuple[int, int, in
 
 @app.command()
 def build(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     variant: Annotated[
         str | None,
         typer.Option("--variant", "-v", help="Builder variant key. Defaults to the builder's own default."),
     ] = None,
-    svg: Annotated[Path, typer.Option("--svg", "-s", help="Path where the SVG will be written.")] = DEFAULT_LOGO,
+    svg: Annotated[Path | None, typer.Option("--svg", "-s", help="Path where the SVG will be written.")] = None,
     builder_module: Annotated[
-        Path, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
-    ] = DEFAULT_BUILDER_MODULE,
+        Path | None, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
+    ] = None,
     list_variants: Annotated[
         bool, typer.Option("--list-variants", help="List the builder's variants and exit.")
     ] = False,
@@ -234,7 +347,10 @@ def build(
 
     Running this twice with the same arguments produces byte-identical output.
     """
-    builder = _load_builder_module(builder_module)
+    cfg = resolve_project(project)
+    target_svg = svg or cfg.svg_path
+    b_mod = builder_module or cfg.builder_module
+    builder = _load_builder_module(b_mod)
 
     if list_variants:
         table = Table(title="Builder Variants")
@@ -252,9 +368,9 @@ def build(
         raise typer.Exit(code=1)
 
     chosen = variant or builder.default_variant
-    builder.render(svg, chosen)
+    builder.render(target_svg, chosen)
     label = chosen or "builder default"
-    console.print(f"[green]✓ Built[/] [bold cyan]{label}[/] [green]→[/] {svg.resolve()}")
+    console.print(f"[green]✓ Built[/] [bold cyan]{label}[/] [green]→[/] {target_svg.resolve()}")
 
 
 @app.command(name="extract-feature")
@@ -262,6 +378,14 @@ def extract_feature(
     image: Annotated[Path, typer.Option("--image", "-i", help="Path to reference or rendered image")],
     feature: Annotated[str, typer.Option("--feature", "-f", help="Pre-defined feature region")],
     output: Annotated[Path, typer.Option("--output", "-o", help="Output PNG path for extracted feature crop")],
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     reference_box: Annotated[
         bool,
         typer.Option(
@@ -270,15 +394,17 @@ def extract_feature(
         ),
     ] = False,
     builder_module: Annotated[
-        Path, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
-    ] = DEFAULT_BUILDER_MODULE,
+        Path | None, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
+    ] = None,
 ) -> None:
     """Extract an isolated sub-region element crop from an image for fast independent analysis."""
     if not image.exists():
         console.print(f"[bold red]Error:[/] Image file '{image}' does not exist.")
         raise typer.Exit(code=1)
 
-    regions = _feature_map(_load_builder_module(builder_module).feature_regions)
+    cfg = resolve_project(project)
+    b_mod = builder_module or cfg.builder_module
+    regions = _feature_map(_load_builder_module(b_mod).feature_regions)
     if feature not in regions:
         console.print(f"[bold red]Error:[/] Unknown feature region '{feature}'. Available: {list(regions)}")
         raise typer.Exit(code=1)
@@ -300,12 +426,80 @@ def extract_feature(
     console.print(f"[green]✨ Extracted feature region '[bold cyan]{feature}[/]' to:[/] {output.resolve()}")
 
 
+def _render_diagnostics_report(report: Any) -> None:
+    """Render a Rich formatted report for decomposed drift diagnostics."""
+    diag_table = Table(title="[ DECOMPOSED_DRIFT_DIAGNOSTICS ]", border_style="cyan")
+    diag_table.add_column("Channel / Axis", style="bold cyan")
+    diag_table.add_column("Measurement", justify="right")
+    diag_table.add_column("Interpretation & Architectural Guidance", style="dim")
+
+    diag_table.add_row(
+        "Total Pixel Drift",
+        f"{report.total_rmse_pct:.2f}% RMSE",
+        f"PSNR: {report.psnr_db:.1f} dB, SSIM: {report.ssim * 100.0:.2f}%",
+    )
+    diag_table.add_row(
+        "Luminance / Geometry Error (Y)",
+        f"{report.luminance_rmse_pct:.2f}%",
+        "Measures edge contour and vertex shape displacement",
+    )
+    diag_table.add_row(
+        "Chrominance / Color Error (CbCr)",
+        f"{report.chrominance_rmse_pct:.2f}%",
+        f"Color/Geometry ratio: {report.color_to_geometry_ratio:.2f}x",
+    )
+    diag_table.add_row(
+        "Edge Field Correlation",
+        f"{report.edge_correlation:.1f}%",
+        "Sobel gradient tangent alignment along contours",
+    )
+    bias_label = "DILATION (+)" if report.boundary_dilation_bias > 0 else "EROSION (-)"
+    diag_table.add_row(
+        "Boundary Contour Bias",
+        f"{report.boundary_dilation_bias:+.2f} ({bias_label})",
+        "Feature thickness relative to raster ground-truth",
+    )
+    console.print(diag_table)
+
+    if report.hotspots:
+        hot_table = Table(title="[ LOCALIZED_ERROR_HOTSPOTS ]", border_style="yellow")
+        hot_table.add_column("Rank", justify="center")
+        hot_table.add_column("Coordinate Box (X, Y)", justify="left")
+        hot_table.add_column("Error", justify="right")
+        hot_table.add_column("Dominant Cause", style="bold")
+        hot_table.add_column("Localized Guidance", style="dim")
+        for h in report.hotspots:
+            hot_table.add_row(
+                f"#{h.rank}",
+                f"X:[{h.x0}..{h.x1}], Y:[{h.y0}..{h.y1}]",
+                f"{h.error_pct:.2f}%",
+                h.dominant_mode,
+                h.summary,
+            )
+        console.print(hot_table)
+
+    rec_lines = "\n".join(f"• {rec}" for rec in report.recommendations)
+    console.print(Panel(rec_lines, title="[ ACTIONABLE_BUILDER_REFINEMENTS ]", border_style="green"))
+
+
 @app.command()
 def compare(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     reference: Annotated[
-        Path, typer.Option("--reference", "-r", help="Path to reference image (JPG/PNG)")
-    ] = DEFAULT_REFERENCE,
-    svg: Annotated[Path | None, typer.Option("--svg", "-s", help="Path to target SVG file")] = None,
+        Path | None,
+        typer.Option("--reference", "-r", help="Path to reference image (JPG/PNG). Defaults to project reference."),
+    ] = None,
+    svg: Annotated[
+        Path | None,
+        typer.Option("--svg", "-s", help="Path to target SVG file. Defaults to project SVG."),
+    ] = None,
     render: Annotated[
         Path | None,
         typer.Option("--render", help="Path to pre-rendered image (alternative to --svg)"),
@@ -323,15 +517,27 @@ def compare(
         ),
     ] = None,
     builder_module: Annotated[
-        Path, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
-    ] = DEFAULT_BUILDER_MODULE,
+        Path | None, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
+    ] = None,
+    decompose: Annotated[
+        bool,
+        typer.Option(
+            "--decompose",
+            "-D",
+            help="Decompose drift into structural/geometric vs chromatic/color channels with reasoning guidance.",
+        ),
+    ] = False,
 ) -> None:
     """Run pixel-by-pixel drift, SSIM, and PSNR comparison."""
-    if not reference.exists():
-        console.print(f"[bold red]Error:[/] Reference image '{reference}' does not exist.")
+    cfg = resolve_project(project)
+    ref_path = reference or cfg.reference_path
+    target_svg = svg or (cfg.svg_path if render is None else None)
+    b_mod = builder_module or cfg.builder_module
+
+    if not ref_path.exists():
+        console.print(f"[bold red]Error:[/] Reference image '{ref_path}' does not exist.")
         raise typer.Exit(code=1)
 
-    target_svg = svg or (DEFAULT_LOGO if render is None else None)
     if render is None and target_svg is not None and not target_svg.exists():
         console.print(f"[bold red]Error:[/] SVG file '{target_svg}' does not exist.")
         raise typer.Exit(code=1)
@@ -339,7 +545,7 @@ def compare(
         console.print(f"[bold red]Error:[/] Render image '{render}' does not exist.")
         raise typer.Exit(code=1)
 
-    builder = _load_builder_module(builder_module)
+    builder = _load_builder_module(b_mod)
     regions = _feature_map(builder.feature_regions)
 
     crop_bbox = None
@@ -367,7 +573,7 @@ def compare(
         temp_diff_png = diff_path
 
     try:
-        result = compute_drift(reference, rendered_png, diff_path, crop_bbox)
+        result = compute_drift(ref_path, rendered_png, diff_path, crop_bbox)
 
         title_suffix = f" (Isolated Feature: {feature})" if feature else ""
         table = Table(title=f"Top Spatial Drift Regions{title_suffix}")
@@ -389,7 +595,7 @@ def compare(
                 f"[bold cyan]Pixel Drift Result:[/] [yellow]{result.rmse_pct:.2f}%[/] RMSE | "
                 f"[green]{result.ssim * 100.0:.2f}%[/] SSIM ({result.ssim:.3f}) | "
                 f"[magenta]{psnr_str}[/] PSNR{title_suffix}",
-                title="Drift Summary",
+                title=f"Drift Summary — {cfg.name}",
             )
         )
         console.print(table)
@@ -399,15 +605,21 @@ def compare(
             feature_table.add_column("Feature", style="bold cyan")
             feature_table.add_column("RMSE", justify="right")
             for fr in builder.feature_regions:
-                pct = compute_drift(reference, rendered_png, crop_bbox=fr.bbox).rmse_pct
+                pct = compute_drift(ref_path, rendered_png, crop_bbox=fr.bbox).rmse_pct
                 feature_table.add_row(fr.key, f"{pct:.2f}%")
             console.print(feature_table)
+
+        if decompose:
+            from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
+
+            diag_report = analyze_decomposed_drift(ref_path, rendered_png)
+            _render_diagnostics_report(diag_report)
 
         if output_diff and diff_path:
             console.print(f"\n[green]✓ Diff heatmap saved to:[/] {diff_path.resolve()}")
 
         if output_sheet and diff_path and diff_path.exists():
-            ref_img = load_normalised(reference)
+            ref_img = load_normalised(ref_path)
             rnd_img = load_normalised(rendered_png)
             d_img = load_normalised(diff_path)
             sheet = comparison_sheet(ref_img, rnd_img, d_img, rmse_pct=result.rmse_pct, ssim=result.ssim)
@@ -420,6 +632,70 @@ def compare(
             temp_rendered_png.unlink()
         if temp_diff_png and temp_diff_png.exists():
             temp_diff_png.unlink()
+
+
+@app.command(name="diagnose")
+def diagnose(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
+    reference: Annotated[
+        Path | None,
+        typer.Option("--reference", "-r", help="Path to reference image (JPG/PNG). Defaults to project reference."),
+    ] = None,
+    svg: Annotated[
+        Path | None,
+        typer.Option("--svg", "-s", help="Path to target SVG file. Defaults to project SVG."),
+    ] = None,
+    render: Annotated[
+        Path | None,
+        typer.Option("--render", help="Path to pre-rendered image (alternative to --svg)"),
+    ] = None,
+    size: Annotated[
+        int,
+        typer.Option("--size", help="Canvas size for rendering and evaluation (default 1000)."),
+    ] = 1000,
+) -> None:
+    """Decompose visual drift into structural/geometric vs chromatic/color channels with actionable guidance."""
+    from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
+
+    cfg = resolve_project(project)
+    ref_path = reference or cfg.reference_path
+    target_svg = svg or (cfg.svg_path if render is None else None)
+
+    if not ref_path.exists():
+        console.print(f"[bold red]Error:[/] Reference image '{ref_path}' does not exist.")
+        raise typer.Exit(code=1)
+
+    if render is None and target_svg is not None and not target_svg.exists():
+        console.print(f"[bold red]Error:[/] SVG file '{target_svg}' does not exist.")
+        raise typer.Exit(code=1)
+    if render is not None and not render.exists():
+        console.print(f"[bold red]Error:[/] Render image '{render}' does not exist.")
+        raise typer.Exit(code=1)
+
+    temp_rendered_png: Path | None = None
+    if render is not None:
+        rendered_png = render
+    elif target_svg is not None:
+        rendered_png = target_svg.parent / f"_rendered_{target_svg.stem}_{size}px.png"
+        temp_rendered_png = rendered_png
+        render_svg(target_svg, rendered_png, width=size, height=size)
+    else:
+        console.print("[bold red]Error:[/] Either --svg or --render must be specified.")
+        raise typer.Exit(code=1)
+
+    try:
+        report = analyze_decomposed_drift(ref_path, rendered_png, canvas_size=size)
+        _render_diagnostics_report(report)
+    finally:
+        if temp_rendered_png and temp_rendered_png.exists():
+            temp_rendered_png.unlink()
 
 
 @app.command()
@@ -437,24 +713,100 @@ def refine(
 
 @app.command(name="export-avatar")
 def export_avatar(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     output_dir: Annotated[
         Path | None,
         typer.Option(
             "--output-dir",
             "-o",
-            help="Directory where avatar and icon cuts are saved (defaults to assets/).",
+            help="Directory where avatar and icon cuts are saved (defaults to assets/<project>/production-cuts/).",
         ),
     ] = None,
 ) -> None:
-    """Export production avatar cuts for the free GitHub organization rtkelly-labs.
+    """Export production avatar cuts (500x500, 180x180, favicons) for a project identity.
 
-    Generates 500x500 and 180x180 avatar PNGs and multi-resolution favicons
-    for https://github.com/rtkelly-labs using high-precision Lanczos downsampling.
+    Routes cuts to assets/<project>/production-cuts/ (or --output-dir if specified).
     """
-    from shared_utilities.image_drift.refine_engine import LogoRefinementEngine
+    cfg = resolve_project(project)
+    target_dir = output_dir or (cfg.asset_dir / "production-cuts")
+    target_dir.mkdir(parents=True, exist_ok=True)
 
-    engine = LogoRefinementEngine(repo_root=REPO_ROOT)
-    engine.export_production_avatar_cuts(output_dir=output_dir)
+    if cfg.name == "parquet-source-generator":
+        from shared_utilities.image_drift.diamond_parquet_builder import export_diamond_cuts
+
+        export_diamond_cuts(output_dir=target_dir)
+        console.print(f"[bold green]✓ Exported Parquet.SourceGenerator cuts to:[/] {target_dir.resolve()}")
+    else:
+        from shared_utilities.image_drift.refine_engine import LogoRefinementEngine
+
+        engine = LogoRefinementEngine(repo_root=REPO_ROOT)
+        engine.export_production_avatar_cuts(output_dir=target_dir)
+        console.print(f"[bold green]✓ Exported rtkelly-labs cuts to:[/] {target_dir.resolve()}")
+
+
+@app.command(name="verify-bidirectional")
+def verify_bidirectional_cmd(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
+    reference: Annotated[
+        Path | None,
+        typer.Option("--reference", "-r", help="Path to ground-truth reference raster PNG."),
+    ] = None,
+    svg: Annotated[
+        Path | None,
+        typer.Option("--svg", "-s", help="Path to candidate vector SVG file."),
+    ] = None,
+    output_sheet: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-sheet",
+            help="Optional path to write a 5-panel comparative bidirectional contact sheet.",
+        ),
+    ] = None,
+    scales: Annotated[
+        str,
+        typer.Option(
+            "--scales",
+            help="Comma-separated pixel dimensions for multi-resolution scale invariance checks (e.g. 1000,500,180).",
+        ),
+    ] = "1000,500,180",
+) -> None:
+    """Run bidirectional verification quantifying forward extraction fidelity and reverse cycle consistency."""
+    from shared_utilities.image_drift.bidirectional import run_bidirectional_verification
+
+    cfg = resolve_project(project)
+    ref_path = reference or cfg.reference_path
+    svg_path = svg or cfg.svg_path
+    sheet_path = output_sheet or (SCRATCH_DIR / f"{cfg.name}_bidirectional_sheet.png")
+
+    parsed_scales = tuple(int(s.strip()) for s in scales.split(",") if s.strip())
+    report = run_bidirectional_verification(
+        reference_path=ref_path,
+        svg_path=svg_path,
+        output_sheet_path=sheet_path,
+        scales=parsed_scales,
+    )
+    console.print(report.build_summary_table())
+    if sheet_path and sheet_path.exists():
+        console.print(f"[bold green]✓ Bidirectional contact sheet saved to:[/] {sheet_path.resolve()}")
+
+    if not report.passed:
+        console.print("[bold red]❌ Bidirectional verification failed quality gates.[/]")
+        raise typer.Exit(code=1)
+    console.print("[bold green]✓ Bidirectional verification passed all quality gates.[/]")
 
 
 @app.command()
@@ -596,52 +948,79 @@ class _Candidate:
 
 @app.command()
 def favicon(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     output_dir: Annotated[
-        Path, typer.Option("--output-dir", "-o", help="Directory for the favicon SVG and raster set.")
-    ] = DEFAULT_FAVICON_DIR,
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            "-o",
+            help="Directory for the favicon SVG and raster set (defaults to assets/<project>/production-cuts/).",
+        ),
+    ] = None,
     variant: Annotated[str, typer.Option("--variant", "-v", help="Builder variant to rasterise.")] = "favicon",
     builder_module: Annotated[
-        Path, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
-    ] = DEFAULT_BUILDER_MODULE,
+        Path | None, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
+    ] = None,
 ) -> None:
     """Emit the small-size logo cut plus the raster set a docs site needs.
 
     Below roughly 48px the full logo's emblems become smudges and its circuit
     turns to mud, so the favicon is a distinct variant -- fewer, heavier marks --
     rather than the same drawing scaled down.
+
+    Routes cuts to assets/<project>/production-cuts/ (or --output-dir if given),
+    so exported cuts never pollute the project root.
     """
-    builder = _load_builder_module(builder_module)
+    cfg = resolve_project(project)
+    target_dir = output_dir or (cfg.asset_dir / "production-cuts")
+    b_mod = builder_module or cfg.builder_module
+    builder = _load_builder_module(b_mod)
     if builder.variants and variant not in builder.variants:
         console.print(f"[bold red]Error:[/] Unknown variant '{variant}'. Available: {list(builder.variants)}")
         raise typer.Exit(code=1)
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    svg_path = output_dir / "favicon.svg"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    svg_path = target_dir / "favicon.svg"
     builder.render(svg_path, variant)
     console.print(f"[green]✓ SVG[/] {svg_path.name}")
 
     # Rasterise once at high resolution, then downsample with a good filter.
     # Rendering tiny sizes directly makes the browser scale the glow badly.
-    master = output_dir / "_favicon_master.png"
+    master = target_dir / "_favicon_master.png"
     render_svg(svg_path, master, FAVICON_MASTER_SIZE, FAVICON_MASTER_SIZE)
     try:
         source = load_normalised(master, FAVICON_MASTER_SIZE)
         for size in FAVICON_PNG_SIZES:
             name = "apple-touch-icon.png" if size == APPLE_TOUCH_SIZE else f"favicon-{size}.png"
-            thumbnail(source, size).save(output_dir / name)
+            thumbnail(source, size).save(target_dir / name)
             console.print(f"[green]✓ PNG[/] {name}")
-        ico_path = output_dir / "favicon.ico"
+        ico_path = target_dir / "favicon.ico"
         thumbnail(source, max(FAVICON_ICO_SIZES)).save(ico_path, sizes=[(size, size) for size in FAVICON_ICO_SIZES])
         console.print(f"[green]✓ ICO[/] {ico_path.name} ({', '.join(str(s) for s in FAVICON_ICO_SIZES)})")
     finally:
         if master.exists():
             master.unlink()
 
-    console.print(f"\n[bold green]✅ Favicon set written to:[/] {output_dir.resolve()}")
+    console.print(f"\n[bold green]✅ Favicon set written to:[/] {target_dir.resolve()}")
 
 
 @app.command(name="contact-sheet")
 def contact_sheet_command(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     feature: Annotated[
         str | None,
         typer.Option("--feature", "-f", help="Feature region to crop. Omitted, uses the whole logo."),
@@ -649,28 +1028,30 @@ def contact_sheet_command(
     output: Annotated[Path, typer.Option("--output", "-o", help="Where to write the sheet PNG.")] = Path(
         "contact_sheet.png"
     ),
-    reference: Annotated[
-        Path, typer.Option("--reference", "-r", help="Canonical reference image.")
-    ] = DEFAULT_REFERENCE,
+    reference: Annotated[Path | None, typer.Option("--reference", "-r", help="Canonical reference image.")] = None,
     variants: Annotated[
         str | None,
         typer.Option("--variants", help="Comma-separated variant keys. Omitted, uses all of them."),
     ] = None,
     cell: Annotated[int, typer.Option("--cell", help="Pixel size of each panel.")] = 200,
     builder_module: Annotated[
-        Path, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
-    ] = DEFAULT_BUILDER_MODULE,
+        Path | None, typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module.")
+    ] = None,
 ) -> None:
     """Compose a reference-vs-candidates comparison sheet as a single PNG.
 
     The same composition the preview gallery uses, available standalone so
     inspecting a detail does not mean writing another throwaway script.
     """
-    if not reference.exists():
-        console.print(f"[bold red]Error:[/] Reference image '{reference}' does not exist.")
+    cfg = resolve_project(project)
+    ref_path = reference or cfg.reference_path
+    b_mod = builder_module or cfg.builder_module
+    builder = _load_builder_module(b_mod)
+
+    if not ref_path.exists():
+        console.print(f"[bold red]Error:[/] Reference image '{ref_path}' does not exist.")
         raise typer.Exit(code=1)
 
-    builder = _load_builder_module(builder_module)
     regions = _feature_map(builder.feature_regions)
     if feature is not None and feature not in regions:
         console.print(f"[bold red]Error:[/] Unknown feature '{feature}'. Available: {list(regions)}")
@@ -686,7 +1067,7 @@ def contact_sheet_command(
     scratch = output.parent / "_sheet_tmp"
     scratch.mkdir(parents=True, exist_ok=True)
     try:
-        ref_img = load_normalised(reference)
+        ref_img = load_normalised(ref_path)
         panels = [
             SheetPanel(
                 crop(ref_img, region.ref_bbox) if region else ref_img,
@@ -697,6 +1078,7 @@ def contact_sheet_command(
         for key in keys:
             cand_svg = scratch / f"sheet_{key}.svg"
             cand_png = scratch / f"sheet_{key}.png"
+
             builder.render(cand_svg, key)
             render_svg(cand_svg, cand_png)
             image = load_normalised(cand_png)
@@ -715,18 +1097,26 @@ def contact_sheet_command(
 
 @app.command(name="build-preview")
 def build_preview(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
+        ),
+    ] = DEFAULT_PROJECT,
     builder_module: Annotated[
-        Path,
+        Path | None,
         typer.Option("--builder-module", "-B", help="Path to the SVG builder Python module."),
-    ] = DEFAULT_BUILDER_MODULE,
+    ] = None,
     svg: Annotated[
-        Path,
+        Path | None,
         typer.Option("--svg", "-s", help="Path where the target SVG file will be written."),
-    ] = DEFAULT_LOGO,
+    ] = None,
     reference: Annotated[
-        Path,
+        Path | None,
         typer.Option("--reference", "-r", help="Path to the canonical reference image to diff against."),
-    ] = DEFAULT_REFERENCE,
+    ] = None,
     output_dir: Annotated[
         Path,
         typer.Option("--output-dir", "-o", help="Directory where preview.html and screenshot.png are written."),
@@ -764,17 +1154,22 @@ def build_preview(
     ] = False,
 ) -> None:
     """Render every candidate, score it against the reference, and build the gallery."""
-    if not reference.exists():
-        console.print(f"[bold red]Error:[/] Reference image '{reference}' does not exist.")
+    cfg = resolve_project(project)
+    b_mod = builder_module or cfg.builder_module
+    target_svg = svg or cfg.svg_path
+    ref_path = reference or cfg.reference_path
+
+    if not ref_path.exists():
+        console.print(f"[bold red]Error:[/] Reference image '{ref_path}' does not exist.")
         raise typer.Exit(code=1)
 
-    builder = _load_builder_module(builder_module)
+    builder = _load_builder_module(b_mod)
     output_dir.mkdir(parents=True, exist_ok=True)
     tmp = output_dir / "_preview_tmp"
     tmp.mkdir(exist_ok=True)
 
-    ref_img = load_normalised(reference)
-    ref_hero_b64 = data_uri(reference, mime_for(reference))
+    ref_img = load_normalised(ref_path)
+    ref_hero_b64 = data_uri(ref_path, mime_for(ref_path))
 
     if variants:
         keys = [key.strip() for key in variants.split(",")]
@@ -790,11 +1185,13 @@ def build_preview(
 
     try:
         if mode == "choose":
-            html = _build_choose_gallery(builder, reference, ref_img, ref_hero_b64, builder.default_variant, tmp)
+            html = _build_choose_gallery(builder, ref_path, ref_img, ref_hero_b64, builder.default_variant, tmp)
         elif waves and builder.variants:
-            html = _build_wave_gallery(builder, reference, ref_img, ref_hero_b64, svg, tmp, lock_winner=lock_winner)
+            html = _build_wave_gallery(
+                builder, ref_path, ref_img, ref_hero_b64, target_svg, tmp, lock_winner=lock_winner
+            )
         else:
-            html = _build_single_gallery(builder, reference, ref_hero_b64, svg, tmp)
+            html = _build_single_gallery(builder, ref_path, ref_hero_b64, target_svg, tmp)
 
         preview_html = output_dir / "preview.html"
         preview_html.write_text(html, encoding="utf-8")
@@ -1111,57 +1508,6 @@ def _build_single_gallery(builder: Builder, reference: Path, ref_hero_b64: str, 
     )
 
 
-@app.command(name="verify-bidirectional")
-def verify_bidirectional_cmd(
-    reference: Annotated[
-        Path,
-        typer.Option("--reference", "-r", help="Path to ground-truth reference raster PNG."),
-    ] = Path("assets/testing/01-monochrome-geometry.png"),
-    svg: Annotated[
-        Path,
-        typer.Option("--svg", "-s", help="Path to candidate vector SVG file."),
-    ] = Path("assets/testing/01-monochrome-geometry.svg"),
-    output_sheet: Annotated[
-        Path | None,
-        typer.Option(
-            "--output-sheet",
-            help="Optional path to write a 5-panel comparative bidirectional contact sheet.",
-        ),
-    ] = None,
-    scales: Annotated[
-        str,
-        typer.Option(
-            "--scales",
-            help="Comma-separated pixel dimensions for multi-resolution scale invariance checks (e.g. 1000,500,180).",
-        ),
-    ] = "1000,500,180",
-) -> None:
-    """Run bidirectional verification (Raster -> Vector -> Raster) across multiple resolutions."""
-    from shared_utilities.image_drift.bidirectional import run_bidirectional_verification
-
-    if not reference.exists():
-        console.print(f"[bold red]Error:[/] Reference image '{reference}' does not exist.")
-        raise typer.Exit(code=1)
-    if not svg.exists():
-        console.print(f"[bold red]Error:[/] SVG file '{svg}' does not exist.")
-        raise typer.Exit(code=1)
-
-    parsed_scales = tuple(int(s.strip()) for s in scales.split(",") if s.strip())
-    report = run_bidirectional_verification(
-        reference_path=reference,
-        svg_path=svg,
-        output_sheet_path=output_sheet,
-        scales=parsed_scales,
-    )
-
-    console.print(report.build_summary_table())
-    if not report.passed:
-        console.print("[bold red]✗ Bidirectional verification failed: loss exceeds strict identity thresholds.[/]")
-        raise typer.Exit(code=1)
-
-    console.print("[bold green]✓ Bidirectional verification passed: high-fidelity reversible representation.[/]")
-
-
 @app.command(name="build-benchmarks")
 def build_benchmarks_cmd(
     output_dir: Annotated[
@@ -1252,9 +1598,830 @@ def verify_benchmarks_cmd(
         raise typer.Exit(code=1)
 
 
+@app.command(name="serve")
+def serve_command(
+    port: Annotated[
+        int,
+        typer.Option(
+            "--port",
+            "-p",
+            help="Port to bind the Asset Studio HTTP server to.",
+        ),
+    ] = 8080,
+    host: Annotated[
+        str,
+        typer.Option(
+            "--host",
+            "-h",
+            help="Host address to bind the Asset Studio HTTP server to.",
+        ),
+    ] = "127.0.0.1",
+    open_browser: Annotated[
+        bool,
+        typer.Option(
+            "--open/--no-open",
+            help="Automatically open Asset Studio in the default web browser.",
+        ),
+    ] = True,
+    assets_dir: Annotated[
+        Path,
+        typer.Option(
+            "--assets-dir",
+            help="Directory containing project assets.",
+        ),
+    ] = Path("assets"),
+    variations_dir: Annotated[
+        Path,
+        typer.Option(
+            "--variations-dir",
+            help="Directory for ephemeral snapshots and variations (git-ignored).",
+        ),
+    ] = Path("temp/variations"),
+) -> None:
+    """Launch the local Asset Studio interactive web workbench and agent feedback dashboard."""
+    import webbrowser
+
+    from shared_utilities.image_drift.server import StudioServer
+
+    server_url = f"http://{host}:{port}"
+    console.print(
+        Panel(
+            f"[bold cyan]Asset Studio // Estate Visual Workbench[/]\n\n"
+            f"Server running at: [bold green]{server_url}[/]\n"
+            f"Assets Root: [dim]{assets_dir.resolve()}[/]\n"
+            f"Variations Root (Git-Ignored): [dim]{variations_dir.resolve()}[/]\n\n"
+            f"[dim]Press Ctrl+C to terminate the server.[/]",
+            border_style="cyan",
+            title="[ ASSET_STUDIO.exe ]",
+        )
+    )
+
+    server = StudioServer(
+        host=host,
+        port=port,
+        assets_root=assets_dir.resolve(),
+        variations_root=variations_dir.resolve(),
+    )
+
+    if open_browser:
+        with contextlib.suppress(Exception):
+            webbrowser.open(server_url)
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Shutting down Asset Studio server...[/]")
+        server.shutdown()
+        server.server_close()
+
+
+@app.command(name="snapshot")
+def snapshot_command(
+    project: Annotated[
+        str,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Project brand name to snapshot (e.g. rtkelly-labs, parquet-source-generator).",
+        ),
+    ],
+    name: Annotated[
+        str,
+        typer.Option(
+            "--name",
+            "-n",
+            help="Name of the snapshot step (e.g. initial-geometry, shadow-refinement).",
+        ),
+    ],
+    run_id: Annotated[
+        str,
+        typer.Option(
+            "--run-id",
+            "-r",
+            help="Variation run identifier grouping this sequence.",
+        ),
+    ] = "run-1",
+    step_idx: Annotated[
+        int,
+        typer.Option(
+            "--step-idx",
+            "-s",
+            help="Integer index of the step within the variation run.",
+        ),
+    ] = 1,
+    svg_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--svg",
+            help="Path to an SVG file to snapshot. Defaults to project master SVG.",
+        ),
+    ] = None,
+    notes: Annotated[
+        str,
+        typer.Option(
+            "--notes",
+            help="Descriptive notes or design rationale for this step.",
+        ),
+    ] = "",
+    variations_dir: Annotated[
+        Path,
+        typer.Option(
+            "--variations-dir",
+            help="Directory for ephemeral snapshots and variations (git-ignored).",
+        ),
+    ] = Path("temp/variations"),
+) -> None:
+    """Capture an ephemeral vector pipeline snapshot into git-ignored temp/variations/."""
+    from shared_utilities.image_drift.snapshots import SnapshotManager
+
+    # Resolve svg source
+    svg_content: str | None = None
+    if svg_path and svg_path.exists():
+        svg_content = svg_path.read_text(encoding="utf-8")
+    else:
+        # Check assets/<project>/<project>.svg
+        default_svg = Path("assets") / project / f"{project}.svg"
+        if default_svg.exists():
+            svg_content = default_svg.read_text(encoding="utf-8")
+        else:
+            # Check diamond / other names
+            candidates = list((Path("assets") / project).glob("*.svg"))
+            if candidates:
+                svg_content = candidates[0].read_text(encoding="utf-8")
+
+    if svg_content is None:
+        console.print(f"[bold red]Error:[/] Could not find an SVG to snapshot for project '{project}'.")
+        raise typer.Exit(code=1)
+
+    manager = SnapshotManager(variations_root=variations_dir.resolve())
+    step = manager.capture_step(
+        project=project,
+        run_id=run_id,
+        step_idx=step_idx,
+        step_name=name,
+        svg_content=svg_content,
+        notes=notes,
+    )
+
+    console.print(
+        Panel(
+            f"[bold green]Snapshot Captured Successfully![/]\n\n"
+            f"Project: [cyan]{step.project}[/]\n"
+            f"Run ID: [cyan]{step.run_id}[/]\n"
+            f"Step {step.step_idx}: [cyan]{step.step_name}[/]\n"
+            f"Timestamp: [dim]{step.timestamp}[/]\n"
+            f"SVG File: [dim]{step.svg_path}[/]\n"
+            f"Metadata: [dim]{step.metadata_path}[/]",
+            title="[ SNAPSHOT_MANAGER ]",
+            border_style="green",
+        )
+    )
+
+
+@app.command(name="simplify")
+def simplify_command(
+    svg_path: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to canonical SVG file to simplify and optimize.",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            readable=True,
+        ),
+    ],
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Destination output path for simplified SVG (defaults to sidecar or in-place).",
+        ),
+    ] = None,
+    tolerance: Annotated[
+        float,
+        typer.Option(
+            "--tolerance",
+            "-t",
+            help="Geometric error tolerance in pixels for RDP and Bézier knot decimation.",
+        ),
+    ] = 0.5,
+    min_ssim: Annotated[
+        float,
+        typer.Option(
+            "--min-ssim",
+            help="Minimum allowed visual SSIM threshold against unsimplified render.",
+        ),
+    ] = 0.995,
+    max_rmse: Annotated[
+        float,
+        typer.Option(
+            "--max-rmse",
+            help="Maximum allowed visual RMSE % drift against unsimplified render.",
+        ),
+    ] = 1.0,
+    in_place: Annotated[
+        bool,
+        typer.Option(
+            "--in-place",
+            "-i",
+            help="Overwrite input SVG directly with optimized output.",
+        ),
+    ] = False,
+    snapshot: Annotated[
+        bool,
+        typer.Option(
+            "--snapshot",
+            "-s",
+            help="Publish optimization candidate into Asset Studio variations tree.",
+        ),
+    ] = False,
+    project: Annotated[
+        str | None,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Project name for Asset Studio snapshot (defaults to parent dir name).",
+        ),
+    ] = None,
+    variations_dir: Annotated[
+        Path,
+        typer.Option(
+            "--variations-dir",
+            help="Directory for ephemeral snapshots and variations (git-ignored).",
+        ),
+    ] = Path("temp/variations"),
+) -> None:
+    """Multi-pass SVG simplification: geometric decimation, Scour scrubbing,
+    SVGO minification, and visual drift gating.
+    """
+    from shared_utilities.image_drift.simplifier.pipeline import (
+        DriftGateNotMetError,
+        optimize_svg_with_drift_gate,
+    )
+    from shared_utilities.image_drift.snapshots import SnapshotManager
+
+    if in_place:
+        target_output = svg_path
+    elif output:
+        target_output = output
+    else:
+        target_output = svg_path.with_name(f"{svg_path.stem}.optimized.svg")
+
+    console.print(f"[cyan]⚡ Running multi-pass SVG simplification on:[/] [bold]{svg_path}[/]")
+    console.print(f"  Tolerance Budget: [yellow]±{tolerance}px[/] | Target SSIM: [green]≥{min_ssim}[/]")
+
+    try:
+        out_file, report = optimize_svg_with_drift_gate(
+            svg_path=svg_path,
+            output_path=target_output,
+            tolerance=tolerance,
+            min_ssim=min_ssim,
+            max_rmse=max_rmse,
+        )
+    except DriftGateNotMetError as exc:
+        console.print(f"[bold red]✗ Drift gate not met:[/] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    table = Table(title="[ SVG_SIMPLIFICATION_REPORT ]", border_style="cyan")
+    table.add_column("Metric", style="dim")
+    table.add_column("Original", justify="right")
+    table.add_column("Optimized", justify="right")
+    table.add_column("Change", justify="right", style="bold green")
+
+    table.add_row(
+        "File Size",
+        f"{report.original_size_bytes:,} B",
+        f"{report.final_size_bytes:,} B",
+        f"-{report.size_reduction_pct:.1f}%",
+    )
+    table.add_row(
+        "Path Node Count",
+        f"{report.original_node_count:,}",
+        f"{report.final_node_count:,}",
+        f"-{report.node_reduction_pct:.1f}%",
+    )
+    ssim_val = f"{report.ssim:.4f}" if report.ssim is not None else "N/A"
+    psnr_val = f"{report.psnr_db:.2f} dB" if report.psnr_db is not None else "N/A"
+    rmse_val = f"{report.rmse_pct:.3f}%" if report.rmse_pct is not None else "N/A"
+    table.add_row("Visual SSIM", "-", ssim_val, "PASS" if (report.ssim or 0) >= min_ssim else "WARN")
+    table.add_row("Visual PSNR", "-", psnr_val, "-")
+    table.add_row("Visual RMSE", "-", rmse_val, "PASS" if (report.rmse_pct or 0) <= max_rmse else "WARN")
+    table.add_row("Active Tolerance", f"±{tolerance}px", f"±{report.tolerance:.4f}px", "-")
+
+    console.print(table)
+
+    if not report.gate_passed:
+        # Previously this printed a WARN row and exited 0, so a caller could not
+        # tell a met budget from a missed one.
+        console.print(
+            f"[bold red]✗ Drift gate not met[/] after backoff: "
+            f"SSIM {report.ssim} (need ≥{min_ssim}), RMSE {report.rmse_pct}% (need ≤{max_rmse}%). "
+            f"Candidate written to [bold]{out_file}[/] for inspection, but it is not fit to promote."
+        )
+        raise typer.Exit(code=1)
+
+    console.print(f"[bold green]✓[/] Wrote optimized SVG to: [bold]{out_file}[/]")
+
+    if snapshot:
+        proj_name = project or svg_path.parent.name
+        manager = SnapshotManager(variations_root=variations_dir.resolve())
+        step = manager.capture_step(
+            project=proj_name,
+            run_id="simplification-run",
+            step_idx=1,
+            step_name="svg-optimized",
+            svg_content=report.output_svg,
+            notes=(
+                f"Automated multi-pass simplification (tolerance={report.tolerance:.2f}px, "
+                f"SSIM={ssim_val}, -{report.size_reduction_pct}% bytes)"
+            ),
+            metrics={
+                "ssim": report.ssim,
+                "psnr": report.psnr_db,
+                "rmse": report.rmse_pct,
+                "cand_size": report.final_size_bytes,
+            },
+        )
+        svg_filename: str = step.svg_path.name if step.svg_path is not None else step.step_name
+        msg = f"[cyan]✓ Snapshot published to Asset Studio for project [[bold]{proj_name}[/]]:[/] {svg_filename}"
+        console.print(msg)
+
+
 def main() -> None:
     app()
 
 
 if __name__ == "__main__":
     main()
+
+
+def _score_svg(
+    svg_text: str,
+    reference: Path,
+    regions: list[FeatureRegion],
+    scratch: Path,
+    label: str,
+) -> tuple[CandidateScore, DriftResult, Path]:
+    """Render `svg_text` and score it against `reference` in one pass.
+
+    Every candidate and the incumbent go through this same function so their
+    figures are comparable: `score_candidate` normalises onto a fixed canvas, so
+    scores from different passes or sizes are not.
+    """
+    scratch.mkdir(parents=True, exist_ok=True)
+    svg_path = scratch / f"{label}.svg"
+    png_path = scratch / f"{label}.png"
+    svg_path.write_text(svg_text, encoding="utf-8")
+    render_svg(svg_path, png_path)
+    score = score_candidate(reference, png_path, _feature_boxes(regions))
+    drift = compute_drift(reference, png_path)
+    return score, drift, svg_path
+
+
+@app.command()
+def explore(
+    project: Annotated[str, typer.Option("--project", "-p", help="Target project brand.")] = DEFAULT_PROJECT,
+    preset: Annotated[str, typer.Option("--preset", help="Explorer preset to start from.")] = "baseline",
+    param: Annotated[
+        list[str] | None,
+        typer.Option("--param", help="Override one parameter as KEY=VALUE. Repeatable."),
+    ] = None,
+    sweep: Annotated[
+        list[str] | None,
+        typer.Option("--sweep", help="Sweep a parameter as KEY=A,B,C. Repeatable; combinations are crossed."),
+    ] = None,
+    max_candidates: Annotated[int, typer.Option("--max-candidates", help="Cap on the sweep product.")] = 24,
+    run_id: Annotated[str | None, typer.Option("--run-id", help="Snapshot run id. Defaults to a timestamp.")] = None,
+    variations_dir: Annotated[Path, typer.Option("--variations-dir", help="Git-ignored snapshot root.")] = Path(
+        "temp/variations"
+    ),
+) -> None:
+    """Propose parametric candidates and score them against the incumbent master.
+
+    Read-only with respect to `assets/` and the packaged builder assets: every
+    candidate lands in the git-ignored variations tree. Promotion is a separate,
+    explicit step.
+
+    Exit codes: 0 a candidate beat the incumbent, 2 none did, 1 an error.
+    """
+    from itertools import product
+
+    from shared_utilities.image_drift import labs_parametric
+    from shared_utilities.image_drift.promotion import evaluate_promotion
+    from shared_utilities.image_drift.snapshots import SnapshotManager
+
+    cfg = resolve_project(project)
+    if not chromium_available():
+        console.print("[bold red]Error:[/] Chromium is required to score candidates. Install it, then re-run.")
+        raise typer.Exit(code=1)
+    if preset not in labs_parametric.PRESETS:
+        known = ", ".join(sorted(labs_parametric.PRESETS))
+        console.print(f"[bold red]Error:[/] Unknown preset '{preset}'. Available: {known}")
+        raise typer.Exit(code=1)
+
+    base = labs_parametric.PRESETS[preset]
+    try:
+        if param:
+            base = base.with_overrides(dict(item.split("=", 1) for item in param))
+        axes: dict[str, list[str]] = {}
+        for item in sweep or []:
+            key, values = item.split("=", 1)
+            axes[key] = [v.strip() for v in values.split(",") if v.strip()]
+    except (KeyError, ValueError) as exc:
+        console.print(f"[bold red]Error:[/] Bad parameter: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    combos: list[dict[str, str]] = [{}]
+    if axes:
+        keys = list(axes)
+        combos = [dict(zip(keys, values, strict=True)) for values in product(*(axes[k] for k in keys))]
+    if len(combos) > max_candidates:
+        console.print(f"[bold red]Error:[/] Sweep yields {len(combos)} candidates, over --max-candidates.")
+        raise typer.Exit(code=1)
+
+    rid = run_id or f"explore-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
+    manager = SnapshotManager(variations_root=variations_dir.resolve())
+    scratch = SCRATCH_DIR / "explore" / rid
+    regions = labs_parametric.FEATURE_REGIONS
+
+    incumbent_svg = cfg.svg_path.read_text(encoding="utf-8")
+    inc_score, inc_drift, _ = _score_svg(incumbent_svg, cfg.reference_path, regions, scratch, "incumbent")
+    manager.capture_step(
+        project=cfg.name,
+        run_id=rid,
+        step_idx=0,
+        step_name="incumbent",
+        svg_content=incumbent_svg,
+        metrics={"composite_pct": inc_score.composite_pct, "ssim": inc_drift.ssim},
+        notes="current governed master",
+    )
+    console.print(
+        f"[cyan]Incumbent:[/] composite [bold]{inc_score.composite_pct:.3f}%[/] · SSIM [bold]{inc_drift.ssim:.4f}[/]"
+    )
+
+    table = Table(title=f"[ PARAMETRIC_EXPLORATION — {rid} ]", border_style="cyan")
+    table.add_column("#", justify="right")
+    table.add_column("Overrides")
+    table.add_column("Composite", justify="right")
+    table.add_column("SSIM", justify="right")
+    table.add_column("Verdict", justify="center")
+
+    winners: list[int] = []
+    for idx, overrides in enumerate(combos, start=1):
+        try:
+            params = base.with_overrides(overrides) if overrides else base
+        except (KeyError, ValueError) as exc:
+            console.print(f"[bold red]Error:[/] Bad sweep value: {exc}")
+            raise typer.Exit(code=1) from exc
+
+        svg_text = labs_parametric.generate_svg(params=params)
+        score, drift, _ = _score_svg(svg_text, cfg.reference_path, regions, scratch, f"candidate-{idx}")
+        verdict = evaluate_promotion(inc_score, inc_drift, score, drift)
+        manager.capture_step(
+            project=cfg.name,
+            run_id=rid,
+            step_idx=idx,
+            step_name=f"candidate-{idx}",
+            svg_content=svg_text,
+            metrics={
+                "composite_pct": score.composite_pct,
+                "ssim": drift.ssim,
+                "promotable": verdict.promotable,
+            },
+            notes=f"preset={preset} overrides={overrides or '{}'}",
+        )
+        if verdict.promotable:
+            winners.append(idx)
+        table.add_row(
+            str(idx),
+            ", ".join(f"{k}={v}" for k, v in overrides.items()) or f"preset:{preset}",
+            f"{score.composite_pct:.3f}%",
+            f"{drift.ssim:.4f}",
+            "[green]PROMOTABLE[/]" if verdict.promotable else "[dim]rejected[/]",
+        )
+
+    console.print(table)
+    console.print(f"Snapshots: [bold]{(variations_dir / cfg.name / rid).resolve()}[/]")
+
+    if not winners:
+        console.print("[yellow]No candidate beat the incumbent. The master stands.[/]")
+        raise typer.Exit(code=2)
+    console.print(
+        f"[bold green]✓[/] Promotable candidates: {winners}. "
+        f"Review, then: [bold]image-reconcile promote -p {cfg.name} --run-id {rid} --candidate <N> --confirm[/]"
+    )
+
+
+@app.command()
+def promote(
+    project: Annotated[str, typer.Option("--project", "-p", help="Target project brand.")] = DEFAULT_PROJECT,
+    run_id: Annotated[str, typer.Option("--run-id", help="Exploration run holding the candidate.")] = "",
+    candidate: Annotated[int, typer.Option("--candidate", help="Candidate step index within the run.")] = 0,
+    confirm: Annotated[bool, typer.Option("--confirm", help="Actually write the new master.")] = False,
+    variations_dir: Annotated[Path, typer.Option("--variations-dir", help="Git-ignored snapshot root.")] = Path(
+        "temp/variations"
+    ),
+) -> None:
+    """Replace the governed master with an explored candidate that beats it.
+
+    The gate is re-run live against the current master rather than trusted from
+    the run's stored report: scores are only comparable within a single scoring
+    pass, and the master may have moved since the exploration.
+
+    Exit codes: 0 promoted, 2 the candidate does not (or no longer) win, 1 an error.
+    """
+    from shared_utilities.image_drift.labs_builder import (
+        BUILDER_ASSETS,
+        build_svg_logo,
+        manifest,
+        reload_builder_assets,
+    )
+    from shared_utilities.image_drift.promotion import evaluate_promotion
+    from shared_utilities.image_drift.snapshots import SnapshotManager
+
+    cfg = resolve_project(project)
+    if not run_id:
+        console.print("[bold red]Error:[/] --run-id is required.")
+        raise typer.Exit(code=1)
+    if not chromium_available():
+        console.print("[bold red]Error:[/] Chromium is required to re-run the gate. Install it, then re-run.")
+        raise typer.Exit(code=1)
+
+    manager = SnapshotManager(variations_root=variations_dir.resolve())
+    run = manager.get_run(cfg.name, run_id)
+    if run is None:
+        console.print(f"[bold red]Error:[/] No run '{run_id}' for project '{cfg.name}'.")
+        raise typer.Exit(code=1)
+    step = next((s for s in run.steps if s.step_idx == candidate and s.svg_path), None)
+    if step is None or step.svg_path is None:
+        console.print(f"[bold red]Error:[/] Run '{run_id}' has no candidate {candidate} with an SVG.")
+        raise typer.Exit(code=1)
+
+    candidate_svg = step.svg_path.read_text(encoding="utf-8")
+    incumbent_svg = cfg.svg_path.read_text(encoding="utf-8")
+    scratch = SCRATCH_DIR / "promote" / run_id
+    regions = _DEFAULT_FEATURE_REGIONS
+
+    inc_score, inc_drift, _ = _score_svg(incumbent_svg, cfg.reference_path, regions, scratch, "incumbent")
+    cand_score, cand_drift, _ = _score_svg(candidate_svg, cfg.reference_path, regions, scratch, "candidate")
+    verdict = evaluate_promotion(inc_score, inc_drift, cand_score, cand_drift)
+
+    console.print(
+        f"[cyan]Incumbent:[/] composite {inc_score.composite_pct:.3f}% · SSIM {inc_drift.ssim:.4f}\n"
+        f"[cyan]Candidate:[/] composite {cand_score.composite_pct:.3f}% · SSIM {cand_drift.ssim:.4f}"
+    )
+    if not verdict.promotable:
+        console.print("[bold red]✗ Candidate does not beat the incumbent:[/]")
+        for reason in verdict.reasons:
+            console.print(f"  · {reason}")
+        raise typer.Exit(code=2)
+
+    master_file = BUILDER_ASSETS / str(manifest()["variants"]["master"]["file"])
+    if not confirm:
+        console.print(
+            "[yellow]Dry run.[/] Would replace:\n"
+            f"  {master_file}\n  {cfg.svg_path}\n"
+            "Re-run with [bold]--confirm[/] to write."
+        )
+        raise typer.Exit(code=1)
+
+    backup = (variations_dir / cfg.name / run_id / "incumbent-backup.svg").resolve()
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    backup.write_text(incumbent_svg, encoding="utf-8")
+
+    master_file.write_text(candidate_svg, encoding="utf-8")
+    data = manifest()
+    data["variants"]["master"]["sha256"] = hashlib.sha256(master_file.read_bytes()).hexdigest()
+    data["variants"]["master"]["promoted_from"] = {"run_id": run_id, "candidate": candidate, "notes": step.notes}
+    (BUILDER_ASSETS / "manifest.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    # Keep the committed asset in lockstep with the packaged master.
+    reload_builder_assets()
+    build_svg_logo(cfg.svg_path, variant="master")
+
+    console.print(
+        f"[bold green]✓ Promoted.[/] Incumbent backed up to {backup}\n"
+        f"Review before committing:\n  git diff -- {master_file} {cfg.svg_path}\n"
+        f"Then regenerate cuts: [bold]image-reconcile export-avatar -p {cfg.name}[/]"
+    )
+
+
+@app.command()
+def edges(
+    project: Annotated[str, typer.Option("--project", "-p", help="Target project brand.")] = DEFAULT_PROJECT,
+    svg: Annotated[
+        Path | None, typer.Option("--svg", "-s", help="SVG to analyse. Defaults to the project master.")
+    ] = None,
+    axes: Annotated[
+        str,
+        typer.Option(
+            "--axes", help="Comma-separated canonical edge angles. Default is the pointy-top hexagonal lattice."
+        ),
+    ] = "0,30,60,90,120,150",
+    angle_tol: Annotated[
+        float, typer.Option("--angle-tol", help="Max degrees off-axis still treated as jitter to snap.")
+    ] = 6.0,
+    min_segment: Annotated[
+        float, typer.Option("--min-segment", help="Segments shorter than this are stepping artefacts.")
+    ] = 5.0,
+    limit: Annotated[int, typer.Option("--limit", help="How many individual defects to list.")] = 10,
+    min_conformance: Annotated[
+        float | None,
+        typer.Option(
+            "--min-conformance",
+            help="Exit non-zero if axis conformance falls below this percentage. For use as a CI ratchet.",
+        ),
+    ] = None,
+    fix: Annotated[
+        Path | None, typer.Option("--fix", help="Write a regularized copy to this path and score it.")
+    ] = None,
+) -> None:
+    """Report how well a mark's edges conform to its canonical axes.
+
+    A traced mark inherits the tracer's stepping: edges land a degree or two
+    off the true isometric axis and short jogs appear where it stepped around a
+    pixel corner. Both read as jagged edges at high zoom. This measures that
+    directly, rather than inferring it from drift against the reference.
+
+    Note that conformance and drift are *different* axes of quality. The
+    reference raster has imperfect edges of its own, so snapping to exact axes
+    usually costs a little SSIM while making the mark geometrically correct.
+    That trade is a design decision, which is why --fix scores but never
+    promotes.
+    """
+    from shared_utilities.image_drift.edge_regularity import analyze_edges, regularize_svg
+
+    cfg = resolve_project(project)
+    target = svg or cfg.svg_path
+    if not target.exists():
+        console.print(f"[bold red]Error:[/] SVG '{target}' does not exist.")
+        raise typer.Exit(code=1)
+
+    try:
+        axis_tuple = tuple(float(a.strip()) for a in axes.split(",") if a.strip())
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/] Bad --axes value: {exc}")
+        raise typer.Exit(code=1) from exc
+    if not axis_tuple:
+        console.print("[bold red]Error:[/] --axes must name at least one angle.")
+        raise typer.Exit(code=1)
+
+    source = target.read_text(encoding="utf-8")
+    report = analyze_edges(source, axes=axis_tuple, angle_tol=angle_tol, min_segment=min_segment)
+
+    table = Table(title=f"[ EDGE_REGULARITY — {target.name} ]", border_style="cyan")
+    table.add_column("Measure", style="dim")
+    table.add_column("Value", justify="right")
+    table.add_column("Meaning")
+    table.add_row(
+        "Axis conformance",
+        f"{report.axis_conformance_pct:.1f}%",
+        f"edge length lying on {'/'.join(f'{a:g}°' for a in axis_tuple)}",
+    )
+    table.add_row("Total edges", str(report.total_edges), "polygon segments examined")
+    table.add_row(
+        "Micro segments", str(report.count("micro_segment")), f"shorter than {min_segment:g}px — tracer stepping"
+    )
+    table.add_row("Off-axis edges", str(report.count("off_axis")), f"within {angle_tol:g}° of an axis but not on it")
+    table.add_row("Staircase runs", str(report.count("staircase")), "short alternating jogs along one line")
+    console.print(table)
+
+    if report.defects and limit > 0:
+        console.print("\n[bold]Worst offenders[/] (by deviation, then length):")
+        ranked = sorted(report.defects, key=lambda d: (-abs(d.deviation), -d.length))
+        for defect in ranked[:limit]:
+            console.print(f"  · {defect.describe()}")
+
+    if min_conformance is not None and report.axis_conformance_pct < min_conformance:
+        console.print(
+            f"\n[bold red]✗ Axis conformance {report.axis_conformance_pct:.2f}% "
+            f"is below the required {min_conformance:.2f}%.[/]"
+        )
+        raise typer.Exit(code=1)
+
+    if fix is None:
+        return
+
+    fixed_text = regularize_svg(source, axes=axis_tuple, angle_tol=angle_tol, min_segment=min_segment)
+    fix.parent.mkdir(parents=True, exist_ok=True)
+    fix.write_text(fixed_text, encoding="utf-8")
+    after = analyze_edges(fixed_text, axes=axis_tuple, angle_tol=angle_tol, min_segment=min_segment)
+
+    console.print(
+        f"\n[bold green]✓[/] Wrote regularized SVG to [bold]{fix}[/]\n"
+        f"  Axis conformance: {report.axis_conformance_pct:.1f}% → "
+        f"[bold]{after.axis_conformance_pct:.1f}%[/]\n"
+        f"  Micro segments:   {report.count('micro_segment')} → {after.count('micro_segment')}\n"
+        f"  Off-axis edges:   {report.count('off_axis')} → {after.count('off_axis')}"
+    )
+
+    if chromium_available():
+        scratch = SCRATCH_DIR / "edges"
+        regions = _load_builder_module(cfg.builder_module).feature_regions
+        before_score, before_drift, _ = _score_svg(source, cfg.reference_path, regions, scratch, "before")
+        after_score, after_drift, _ = _score_svg(fixed_text, cfg.reference_path, regions, scratch, "after")
+        console.print(
+            f"  Drift vs reference: SSIM {before_drift.ssim:.4f} → {after_drift.ssim:.4f}, "
+            f"composite {before_score.composite_pct:.3f}% → {after_score.composite_pct:.3f}%"
+        )
+        if after_drift.ssim < before_drift.ssim:
+            console.print(
+                "  [yellow]Fidelity fell.[/] The reference raster's own edges are not exactly on-axis, "
+                "so geometric correctness and reference fidelity pull apart here. Judge by eye, not by SSIM."
+            )
+    console.print("\n[dim]Nothing was promoted. Review, then use `promote` if you want this to become the master.[/]")
+
+
+@app.command()
+def pathways(
+    project: Annotated[str, typer.Option("--project", "-p", help="Target project brand.")] = DEFAULT_PROJECT,
+    only: Annotated[str | None, typer.Option("--only", help="Comma-separated pathway keys. Defaults to all.")] = None,
+    axes: Annotated[str, typer.Option("--axes", help="Canonical edge angles, comma-separated.")] = "0,30,60,90,120,150",
+    out_dir: Annotated[
+        Path | None, typer.Option("--out-dir", help="Write each pathway's SVG here for inspection.")
+    ] = None,
+) -> None:
+    """Build the mark by every available pathway and compare them on both axes.
+
+    Fidelity and geometric correctness pull against each other: the trace wins
+    on drift because it followed the reference's pixels, and loses on edge
+    quality for exactly the same reason. Rather than pick one, this builds each
+    candidate and puts the trade in one table.
+
+    Nothing is promoted. Use `promote` for that.
+    """
+    from shared_utilities.image_drift.edge_regularity import analyze_edges
+    from shared_utilities.image_drift.pathways import PATHWAYS, PathwayContext
+
+    cfg = resolve_project(project)
+    try:
+        axis_tuple = tuple(float(a.strip()) for a in axes.split(",") if a.strip())
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/] Bad --axes value: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    keys = [k.strip() for k in only.split(",")] if only else list(PATHWAYS)
+    unknown = [k for k in keys if k not in PATHWAYS]
+    if unknown:
+        console.print(f"[bold red]Error:[/] Unknown pathway(s) {unknown}. Available: {list(PATHWAYS)}")
+        raise typer.Exit(code=1)
+
+    scoring = chromium_available()
+    if not scoring:
+        console.print("[yellow]Chromium unavailable:[/] reporting edge quality only; drift columns omitted.")
+
+    scratch = SCRATCH_DIR / "pathways"
+    regions = _load_builder_module(cfg.builder_module).feature_regions
+    master_svg = cfg.svg_path.read_text(encoding="utf-8")
+
+    def objective(svg_text: str) -> float:
+        score, _, _ = _score_svg(svg_text, cfg.reference_path, regions, scratch, "fit")
+        return score.composite_pct
+
+    ctx = PathwayContext(
+        master_svg=master_svg,
+        reference_path=cfg.reference_path,
+        axes=axis_tuple,
+        score=objective if scoring else None,
+    )
+
+    table = Table(title=f"[ PATHWAYS — {cfg.name} ]", border_style="cyan")
+    table.add_column("Pathway", style="bold cyan")
+    table.add_column("Conformance", justify="right")
+    table.add_column("Edges", justify="right")
+    table.add_column("Defects", justify="right")
+    if scoring:
+        table.add_column("SSIM", justify="right")
+        table.add_column("Composite", justify="right")
+
+    for key in keys:
+        pathway = PATHWAYS[key]
+        if pathway.needs_scoring and not scoring:
+            console.print(f"[dim]Skipping '{key}': needs a renderer.[/]")
+            continue
+        console.print(f"[dim]Building {key}…[/]")
+        svg_text = pathway.generate(ctx)
+        report = analyze_edges(svg_text, axes=axis_tuple)
+        defects = report.count("micro_segment") + report.count("off_axis") + report.count("staircase")
+        row = [
+            pathway.name,
+            f"{report.axis_conformance_pct:.1f}%",
+            str(report.total_edges),
+            str(defects),
+        ]
+        if scoring:
+            score, drift, _ = _score_svg(svg_text, cfg.reference_path, regions, scratch, f"pathway-{key}")
+            row += [f"{drift.ssim:.4f}", f"{score.composite_pct:.3f}%"]
+        table.add_row(*row)
+
+        if out_dir is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"{cfg.name}-{key}.svg").write_text(svg_text, encoding="utf-8")
+
+    console.print(table)
+    if out_dir is not None:
+        console.print(f"Candidates written to [bold]{out_dir.resolve()}[/]")
+    console.print(
+        "\n[dim]Nothing promoted. Higher conformance is cleaner geometry; higher SSIM is closer to the reference.[/]"
+    )

@@ -25,7 +25,7 @@ When that happens, this repository should keep only a short pointer to the new h
 
 ## Current Contents
 
-This repository currently contains desktop workspace management tooling, shared governance assets, helper scripts, and small standalone files that support personal development workflows.
+This repository currently contains desktop workspace management tooling, the brand-asset and image-drift harness, repository governance automation, shared assets, helper scripts, and small standalone files that support personal development workflows.
 
 ## Installation
 
@@ -59,6 +59,28 @@ uv run desktop-manager workspace validate-plan --config desktop-manager/workspac
 # Preview a restore without launching anything
 uv run desktop-manager workspace restore --config desktop-manager/workspace-plan.bundle.json --dry-run
 ```
+
+### Image Reconcile (`image-reconcile`)
+
+Generate, score, and export the managed brand marks under [`assets/`](assets/). Drift is
+measured against a committed reference baseline, so a visual change cannot land unnoticed.
+
+```bash
+# Regenerate a brand mark from its builder
+uv run image-reconcile build -p rtkelly-labs
+
+# Score it against the primary baseline
+uv run image-reconcile compare -p rtkelly-labs --render
+
+# Export every declared production cut
+uv run image-reconcile export-avatar -p rtkelly-labs
+
+# Browse assets, variations, and diffs in the Asset Studio workbench
+uv run image-reconcile serve
+```
+
+See [`docs/brand-assets.md`](docs/brand-assets.md) for the governing model, thresholds, and the
+promotion gate that protects the traced masters.
 
 ## Development
 

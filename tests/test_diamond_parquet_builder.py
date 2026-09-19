@@ -56,8 +56,10 @@ def test_build_svg_logo_produces_pure_vector(tmp_path: Path) -> None:
 def test_drift_metrics_against_reference(tmp_path: Path) -> None:
     """Rendered diamond SVG must achieve high fidelity against the baseline raster."""
     repo_root = Path(__file__).resolve().parents[1]
-    svg_path = repo_root / "assets" / "parquet-diamond.svg"
-    ref_path = repo_root / "assets" / "parquet-diamond.png"
+    svg_path = repo_root / "assets" / "parquet-source-generator" / "parquet-diamond.svg"
+    ref_path = repo_root / "assets" / "parquet-source-generator" / "reference" / "02-simplified-cad-baseline.jpg"
+    if not ref_path.exists():
+        ref_path = repo_root / "assets" / "parquet-source-generator" / "reference" / "parquet-diamond.png"
 
     assert svg_path.exists(), f"Missing SVG asset: {svg_path}"
     assert ref_path.exists(), f"Missing reference asset: {ref_path}"

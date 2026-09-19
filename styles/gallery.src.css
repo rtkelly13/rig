@@ -23,9 +23,14 @@
 
 /* `_badge_class()` picks `badge-good`/`badge-warn`/`badge-bad` at runtime and
  * passes the result to the template as `badge_class`, so those names appear
- * nowhere in the markup. This file is the only place Tailwind can learn them —
- * without it the severity badges render unstyled. */
-@source "../src/shared_utilities/image_drift/cli.py";
+ * nowhere in the markup and Tailwind cannot learn them by scanning.
+ *
+ * Safelist them by name rather than scanning cli.py. Scanning a Python module
+ * for class names means its *prose* feeds the stylesheet: a docstring that
+ * happens to contain a word like "fixed" or "table" silently adds a utility to
+ * this committed, byte-compared artifact and turns CI red for an unrelated
+ * edit. Naming the three classes is precise and cannot drift. */
+@source inline("badge-good badge-warn badge-bad");
 
 /* Brand tokens become real utilities: `bg-ink`, `text-accent`, `border-edge`. */
 @theme {

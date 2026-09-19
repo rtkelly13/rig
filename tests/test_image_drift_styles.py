@@ -119,3 +119,26 @@ def test_package_manifest_pins_pnpm_and_tailwind_four() -> None:
     assert '"packageManager": "pnpm@' in manifest
     assert '"tailwindcss": "^4' in manifest
     assert (REPO_ROOT / "pnpm-lock.yaml").exists()
+
+
+def test_tailwind_does_not_scan_python_sources() -> None:
+    """Prose in a Python module must not be able to add CSS utilities.
+
+    gallery.css is committed and byte-compared by `pnpm css:check`. Scanning a
+    .py file for class names means its docstrings feed the stylesheet: the word
+    "fixed" in an unrelated CLI docstring once added `.fixed{position:fixed}`
+    and turned CI red. Runtime class names are safelisted by name instead.
+    """
+    source = SOURCE.read_text(encoding="utf-8")
+    scanned = re.findall(r'@source\s+"([^"]+)"', source)
+    assert not [s for s in scanned if s.endswith(".py")], (
+        f"gallery.src.css scans Python sources {scanned}; safelist the class names with "
+        "@source inline(...) instead so prose cannot leak into the stylesheet."
+    )
+
+
+def test_runtime_badge_classes_are_compiled() -> None:
+    """The safelist must still cover every class `_badge_class` can return."""
+    compiled = COMPILED.read_text(encoding="utf-8")
+    for name in ("badge-good", "badge-warn", "badge-bad"):
+        assert f".{name}{{" in compiled, f"{name} missing from gallery.css; check the @source inline safelist"

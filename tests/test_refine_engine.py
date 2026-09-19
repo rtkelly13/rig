@@ -80,10 +80,13 @@ def test_cli_refine_command() -> None:
 
 def test_cli_export_avatar_command() -> None:
     """CLI export-avatar command should be executable and mention rtkelly-labs."""
+    import re
+
     result = runner.invoke(cli.app, ["export-avatar", "--help"])
     assert result.exit_code == 0
-    assert "rtkelly-labs" in result.output.lower()
-    assert "500x500" in result.output.lower()
+    clean_output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", result.output).lower()
+    assert "rtkelly-labs" in clean_output
+    assert "500x500" in clean_output
 
 
 def test_export_production_avatar_cuts_custom_dir(tmp_path: Path) -> None:
@@ -94,8 +97,8 @@ def test_export_production_avatar_cuts_custom_dir(tmp_path: Path) -> None:
     assert (tmp_path / "avatar-500x500.png").exists()
     assert (tmp_path / "avatar-180x180.png").exists()
     assert (tmp_path / "apple-touch-icon.png").exists()
-    assert (tmp_path / "favicon-32x32.png").exists()
-    assert (tmp_path / "favicon-16x16.png").exists()
+    assert (tmp_path / "favicon-32.png").exists()
+    assert (tmp_path / "favicon-16.png").exists()
     assert (tmp_path / "favicon-48.png").exists()
     assert (tmp_path / "favicon-512.png").exists()
     assert (tmp_path / "favicon.ico").exists()

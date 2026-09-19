@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="midnight">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Asset Studio // Estate Visual Workbench</title>
+  <link rel="stylesheet" href="/static/design_system/theme.css">
+  <link rel="stylesheet" href="/static/design_system/styles.css">
+  <link rel="stylesheet" href="/static/studio.css">
+</head>
+<body class="studio-body">
+  <header class="studio-header">
+    <div class="header-brand">
+      <span class="brand-badge">[ ASSET_STUDIO.exe ]</span>
+      <span class="brand-subtitle">Estate Asset Visualizer</span>
+    </div>
+    <div class="header-controls">
+      <div class="control-group">
+        <label for="project-select">PROJECT:</label>
+        <select id="project-select" class="ds-select"></select>
+      </div>
+      <div class="control-group">
+        <label>VIEW MODE:</label>
+        <div class="button-toggle-group">
+          <button id="mode-side-by-side" class="ds-btn ds-btn-active" data-mode="side-by-side">[ SIDE_BY_SIDE ]</button>
+          <button id="mode-split-slider" class="ds-btn" data-mode="split-slider">[ SPLIT_SLIDER ]</button>
+          <button id="mode-diff-heatmap" class="ds-btn" data-mode="diff-heatmap">[ DIFF_HEATMAP ]</button>
+          <button id="mode-diagnostics" class="ds-btn" data-mode="diagnostics">[ DIAGNOSTICS ]</button>
+        </div>
+      </div>
+      <div class="control-group">
+        <label>ZOOM:</label>
+        <div class="button-toggle-group">
+          <button class="ds-btn zoom-btn" data-zoom="1">100%</button>
+          <button class="ds-btn zoom-btn ds-btn-active" data-zoom="2">200%</button>
+          <button class="ds-btn zoom-btn" data-zoom="4">400%</button>
+          <button class="ds-btn zoom-btn" data-zoom="8">800%</button>
+        </div>
+      </div>
+      <button id="btn-quick-snapshot" class="ds-btn ds-btn-accent">[ + SNAPSHOT_STEP ]</button>
+      <span id="studio-status" class="studio-status"></span>
+    </div>
+  </header>
+
+  <div class="studio-layout">
+    <!-- Sidebar: Asset Catalog -->
+    <aside class="studio-sidebar">
+      <div class="sidebar-section">
+        <h3 class="section-heading">[ REFERENCE_SEQUENCE ]</h3>
+        <ul id="reference-list" class="asset-tree-list"></ul>
+      </div>
+
+      <div class="sidebar-section">
+        <h3 class="section-heading">[ PRODUCTION_CUTS ]</h3>
+        <ul id="cuts-list" class="asset-tree-list"></ul>
+      </div>
+
+      <div class="sidebar-section">
+        <h3 class="section-heading">[ VARIATIONS_&_SNAPSHOTS ]</h3>
+        <div id="variations-tree" class="variations-container"></div>
+      </div>
+    </aside>
+
+    <!-- Main Comparison Workbench -->
+    <main class="studio-main">
+      <!-- Top Metrics Strip -->
+      <div class="metrics-strip">
+        <div class="metric-chip">
+          <span class="metric-label">REFERENCE:</span>
+          <span id="metric-ref-name" class="metric-value">-</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">CANDIDATE:</span>
+          <span id="metric-cand-name" class="metric-value">-</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">SSIM:</span>
+          <span id="metric-ssim" class="metric-value accent-cyan">-</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">PSNR:</span>
+          <span id="metric-psnr" class="metric-value accent-cyan">-</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">RMSE:</span>
+          <span id="metric-rmse" class="metric-value accent-amber">-</span>
+        </div>
+        <div class="metric-chip" title="Luminance structural error (grayscale silhouette / geometry)">
+          <span class="metric-label">LUM:</span>
+          <span id="metric-lum" class="metric-value accent-amber">-</span>
+        </div>
+        <div class="metric-chip" title="Chrominance error (color / palette drift)">
+          <span class="metric-label">CHROM:</span>
+          <span id="metric-chrom" class="metric-value accent-cyan">-</span>
+        </div>
+        <div class="metric-chip" title="High-frequency Sobel gradient edge correlation">
+          <span class="metric-label">EDGE:</span>
+          <span id="metric-edge" class="metric-value accent-cyan">-</span>
+        </div>
+        <div class="metric-chip" title="Boundary dilation (+) or erosion (-)">
+          <span class="metric-label">BIAS:</span>
+          <span id="metric-bias" class="metric-value accent-gray">-</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">CAND SIZE:</span>
+          <span id="metric-size" class="metric-value accent-green">-</span>
+        </div>
+      </div>
+
+      <!-- Comparison Viewport -->
+      <div id="workbench-viewport" class="workbench-viewport mode-side-by-side">
+        <!-- Panel 1: Reference View -->
+        <div class="workbench-panel panel-reference">
+          <div class="panel-header">
+            <span class="panel-title">[ REFERENCE_BASELINE ]</span>
+            <span id="panel-ref-info" class="panel-info"></span>
+          </div>
+          <div class="pan-zoom-container" id="container-reference">
+            <div class="pan-zoom-stage">
+              <img id="img-reference" class="workbench-image" src="" alt="Reference Image" draggable="false">
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel 2: Candidate View -->
+        <div class="workbench-panel panel-candidate">
+          <div class="panel-header">
+            <span class="panel-title">[ ACTIVE_CANDIDATE ]</span>
+            <span id="panel-cand-info" class="panel-info"></span>
+          </div>
+          <div class="pan-zoom-container" id="container-candidate">
+            <div class="pan-zoom-stage">
+              <img id="img-candidate" class="workbench-image" src="" alt="Candidate Image" draggable="false">
+            </div>
+          </div>
+        </div>
+
+        <!-- Split Slider Overlay (hidden in side-by-side mode) -->
+        <div id="split-slider-container" class="split-slider-container" style="display: none;">
+          <div class="slider-image-under">
+            <div class="pan-zoom-stage">
+              <img id="slider-img-candidate" class="workbench-image" src="" alt="Candidate Under" draggable="false">
+            </div>
+          </div>
+          <div id="slider-clip-overlay" class="slider-image-over">
+            <div class="pan-zoom-stage">
+              <img id="slider-img-reference" class="workbench-image" src="" alt="Reference Over" draggable="false">
+            </div>
+          </div>
+          <div id="slider-divider" class="slider-divider">
+            <div class="slider-handle"></div>
+          </div>
+        </div>
+
+        <!-- Diff Heatmap View (hidden by default) -->
+        <div id="diff-heatmap-container" class="diff-heatmap-container" style="display: none;">
+          <div class="panel-header">
+            <span class="panel-title">[ QUANTITATIVE_DIFF_HEATMAP ]</span>
+            <span class="panel-info">Pixel variance amplified 4x</span>
+          </div>
+          <div class="pan-zoom-container" id="container-heatmap">
+            <div class="pan-zoom-stage">
+              <img id="img-heatmap" class="workbench-image" src="" alt="Diff Heatmap" draggable="false">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Decomposed Diagnostics & Hotspots Drawer -->
+      <div id="diagnostics-drawer" class="diagnostics-drawer" style="display: none;">
+        <div class="diagnostics-header">
+          <span class="diagnostics-title">[ DECOMPOSED_DRIFT_DIAGNOSTICS ]</span>
+          <span id="diagnostics-mode" class="diagnostics-mode-badge">BALANCED</span>
+        </div>
+        <div class="diagnostics-body">
+          <div class="diagnostics-hotspots">
+            <div class="diagnostics-subtitle">SPATIAL ERROR HOTSPOTS:</div>
+            <div id="diagnostics-hotspots-list" class="hotspots-list">-</div>
+          </div>
+          <div class="diagnostics-recommendations">
+            <div class="diagnostics-subtitle">BUILDER REASONING GUIDANCE:</div>
+            <ul id="diagnostics-recs-list" class="recs-list">-</ul>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/studio.js"></script>
+</body>
+</html>

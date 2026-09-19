@@ -153,22 +153,16 @@ pulumi preview
 - **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
+- **Brand Assets & Image Drift**: [`docs/brand-assets.md`](docs/brand-assets.md) — **authoritative** for asset layout, thresholds, and the promotion gate
+- **Image Vectorization Harness**: [`docs/image-vectorization-harness.md`](docs/image-vectorization-harness.md)
+- **SVG Simplification & Reverse Engineering**: [`docs/svg-simplification-and-reverse-engineering.md`](docs/svg-simplification-and-reverse-engineering.md)
 - **Git Strategy**: [`docs/git/README.md`](docs/git/README.md) — stacking, splitting, landing, conflicts, worktrees
 - **Observability**: `docs/observability.md`
 - **The Vault System Context**: `docs/the-vault-system.md`
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction
-  - [visual-explainer](skills/visual-explainer/SKILL.md) — Interactive HTML visualizations
   - [Skills catalog](docs/skills-catalog.md) — Curated skill families and overlap decisions
   - [CLI allowlists](config/cli-allowlists.json) — Estate-wide command policy
-
-
-## 🛑 Repository Conventions & Workflow Policy
-
-1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
-2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
-3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
-4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).
 
 
 ## 🛑 Repository Conventions & Workflow Policy
@@ -181,3 +175,15 @@ pulumi preview
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
 
 - **Local clone hygiene** — `estate audit` ([docs/estate.md](./docs/estate.md)).
+
+## Brand Asset & Production Cuts Invariants
+
+- **Strict CSV Derivation**: The production cuts for any managed brand asset project **MUST ALWAYS** be derived strictly from `production-cuts.csv` situated within that project's `production-cuts/` folder.
+- **Production Cuts Folder Isolation**: All exported production raster cuts (avatars, icons, 1000px/2000px renders, favicons) and their governing `production-cuts.csv` manifest must live inside `assets/<project>/production-cuts/`. Loose cut files must not pollute the project root.
+- **Rogue File Exclusion**: Any file present in `production-cuts/` that is not explicitly declared in `production-cuts.csv` is untracked noise, ignored by the catalog indexer, and excluded from distribution.
+- **Dual Co-Refinement & Diagnostics**: Vector simplification must be guided by decomposed visual drift diagnostics (`image-reconcile diagnose` / Asset Studio `[ DIAGNOSTICS ]`), attributing differences orthogonally between Luminance (geometry/edges) and Chrominance (palette/tint).
+- **The Traced Master Is Authoritative**: `src/shared_utilities/image_drift/builder_assets/<project>/master.svg` is the source of truth; `assets/<project>/<project>.svg` is build output kept byte-identical by test. The master may **only** be changed by `image-reconcile promote`, which requires the candidate to beat the incumbent on score.
+- **Variants Never Fall Back Silently**: A builder asked for an undeclared variant raises `UnknownVariantError`. A silent fallback to the default ships a wrong drawing that looks like a right one.
+
+See [`docs/brand-assets.md`](docs/brand-assets.md) and [ADR 0018](docs/adr/0018-brand-asset-governance.md) for the full model.
+

@@ -55,6 +55,7 @@ from shared_utilities.image_drift.svg_builder import (
     touches_hexagon,
     variant_style,
 )
+from shared_utilities.image_drift.variants import UnknownVariantError
 
 pytestmark = pytest.mark.ci
 
@@ -73,11 +74,14 @@ def test_build_is_byte_identical_across_runs(tmp_path: Path, variant: str) -> No
     assert first.read_bytes() == second.read_bytes()
 
 
-def test_unknown_variant_falls_back_to_default(tmp_path: Path) -> None:
-    unknown, default = tmp_path / "u.svg", tmp_path / "d.svg"
-    build_svg_logo(unknown, variant="no-such-variant")
-    build_svg_logo(default, variant=DEFAULT_VARIANT)
-    assert unknown.read_bytes() == default.read_bytes()
+def test_unknown_variant_raises(tmp_path: Path) -> None:
+    """An undeclared variant must raise, not silently render the default.
+
+    A silent fallback returns a wrong drawing that looks like a right one --
+    exactly how the rtkelly-labs favicon shipped as a scaled-down master.
+    """
+    with pytest.raises(UnknownVariantError):
+        build_svg_logo(tmp_path / "unknown.svg", variant="no-such-variant")
 
 
 def test_build_creates_missing_parent_directories(tmp_path: Path) -> None:

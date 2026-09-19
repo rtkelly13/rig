@@ -172,3 +172,109 @@ def test_cli_benchmark_commands_help() -> None:
     for cmd in ["build-benchmarks", "verify-benchmarks", "verify-bidirectional"]:
         result = runner.invoke(cli.app, [cmd, "--help"])
         assert result.exit_code == 0, f"'{cmd} --help' failed"
+
+
+# ---------------------------------------------------------------------------
+# Project Path Routing & Registry
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_project_canonical_and_aliases() -> None:
+    """Project resolution must correctly map canonical names and aliases to existing paths."""
+    labs = cli.resolve_project("rtkelly-labs")
+    assert labs.name == "rtkelly-labs"
+    assert labs.asset_dir.is_dir()
+    assert labs.reference_path.exists()
+    assert labs.svg_path.exists()
+    assert labs.builder_module.exists()
+
+    # Alias check
+    assert cli.resolve_project("labs") == labs
+
+    parquet = cli.resolve_project("parquet-source-generator")
+    assert parquet.name == "parquet-source-generator"
+    assert parquet.asset_dir.is_dir()
+    assert parquet.reference_path.exists()
+    assert parquet.svg_path.exists()
+    assert parquet.builder_module.exists()
+
+    # Alias checks
+    assert cli.resolve_project("parquet") == parquet
+    assert cli.resolve_project("diamond") == parquet
+
+
+def test_resolve_project_unknown_exits() -> None:
+    """Resolving an unrecognized project must raise typer.Exit(code=1)."""
+    with pytest.raises(cli.typer.Exit):
+        cli.resolve_project("non-existent-project")
+
+
+def test_cli_subcommands_expose_project_option() -> None:
+    """All key subcommands must expose the --project / -p option for path routing."""
+    import re
+
+    from typer.testing import CliRunner
+
+    runner = CliRunner()
+    for cmd in ["compare", "export-avatar", "verify-bidirectional", "build", "favicon"]:
+        result = runner.invoke(cli.app, [cmd, "--help"])
+        assert result.exit_code == 0, f"'{cmd} --help' failed with code {result.exit_code}"
+        clean_output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", result.output)
+        assert "--project" in clean_output, f"'{cmd}' missing --project option in {clean_output}"
+        assert "-p" in clean_output, f"'{cmd}' missing -p option in {clean_output}"
+
+
+def test_cli_serve_subcommand_help() -> None:
+    """The 'serve' command must expose --port, --host, and --open options."""
+    import re
+
+    from typer.testing import CliRunner
+
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["serve", "--help"])
+    assert result.exit_code == 0
+    clean_output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", result.output)
+    assert "--port" in clean_output
+    assert "--host" in clean_output
+    assert "--open" in clean_output or "--no-open" in clean_output
+
+
+def test_cli_snapshot_subcommand_execution(tmp_path: Path) -> None:
+    """The 'snapshot' command captures an ephemeral variation to the variations dir."""
+    from typer.testing import CliRunner
+
+    assets_dir = tmp_path / "assets"
+    variations_dir = tmp_path / "temp" / "variations"
+
+    proj_dir = assets_dir / "test-brand"
+    proj_dir.mkdir(parents=True)
+    svg_file = proj_dir / "test-brand.svg"
+    svg_file.write_text("<svg viewBox='0 0 100 100'></svg>")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "snapshot",
+            "--project",
+            "test-brand",
+            "--name",
+            "step-alpha",
+            "--run-id",
+            "iteration-1",
+            "--svg",
+            str(svg_file),
+            "--variations-dir",
+            str(variations_dir),
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Snapshot Captured Successfully" in result.output
+
+    # Verify captured files
+    run_dir = variations_dir / "test-brand" / "iteration-1"
+    assert run_dir.exists()
+    svgs = list(run_dir.glob("*.svg"))
+    assert len(svgs) == 1
+    jsons = list(run_dir.glob("*.json"))
+    assert len(jsons) == 1

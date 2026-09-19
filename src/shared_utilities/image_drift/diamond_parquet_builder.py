@@ -15,6 +15,7 @@ from PIL import Image
 
 from shared_utilities.image_drift.imaging import render_svg
 from shared_utilities.image_drift.svg_builder import FeatureRegion
+from shared_utilities.image_drift.variants import resolve_variant
 
 FEATURE_REGIONS: list[FeatureRegion] = [
     FeatureRegion(key="diamond_tile", label="Diamond Tile", x0=65, y0=65, x1=445, y1=445),
@@ -856,14 +857,22 @@ _FAVICON_SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 </svg>"""
 
 
-def generate_svg(variant: str = DEFAULT_VARIANT) -> str:
-    """Generate the SVG XML string for the specified brand mark variant."""
-    if variant == "favicon":
-        return _FAVICON_SVG_TEMPLATE
-    return _MASTER_SVG_TEMPLATE
+_TEMPLATES: dict[str, str] = {
+    "master": _MASTER_SVG_TEMPLATE,
+    "favicon": _FAVICON_SVG_TEMPLATE,
+}
 
 
-def build_svg_logo(output_path: Path, variant: str = DEFAULT_VARIANT) -> None:
+def generate_svg(variant: str | None = DEFAULT_VARIANT) -> str:
+    """Generate the SVG XML string for the specified brand mark variant.
+
+    Raises:
+        UnknownVariantError: If `variant` is not declared in `VARIANTS`.
+    """
+    return _TEMPLATES[resolve_variant(variant, VARIANTS, DEFAULT_VARIANT)]
+
+
+def build_svg_logo(output_path: Path, variant: str | None = DEFAULT_VARIANT) -> None:
     """Build the resolution-independent vector logo at the specified output path."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     svg_text = generate_svg(variant=variant)
@@ -872,7 +881,7 @@ def build_svg_logo(output_path: Path, variant: str = DEFAULT_VARIANT) -> None:
 
 def export_diamond_cuts(output_dir: Path | None = None) -> dict[str, Path]:
     """Export multi-resolution production cuts (master, 500x500 avatar, 180x180 touch, and favicon suite)."""
-    out_dir = output_dir or (Path(__file__).resolve().parents[3] / "assets" / "diamond_cuts")
+    out_dir = output_dir or (Path(__file__).resolve().parents[3] / "assets" / "parquet-source-generator")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     master_svg = out_dir / "parquet-diamond.svg"
@@ -881,21 +890,25 @@ def export_diamond_cuts(output_dir: Path | None = None) -> dict[str, Path]:
     master_png = out_dir / "parquet-diamond-1000x1000.png"
     render_svg(master_svg, master_png, 1000, 1000)
 
+    cut_2000 = out_dir / "parquet-diamond-2000x2000.png"
+    render_svg(master_svg, cut_2000, 2000, 2000)
+
     img = Image.open(master_png).convert("RGBA")
     results: dict[str, Path] = {
         "svg": master_svg,
         "master_png": master_png,
+        "cut_2000": cut_2000,
     }
 
     # 500x500 Avatar Cut
     av500 = img.resize((500, 500), Image.Resampling.LANCZOS)
-    p500 = out_dir / "parquet-diamond-avatar-500x500.png"
+    p500 = out_dir / "avatar-500x500.png"
     av500.save(p500)
     results["avatar_500"] = p500
 
     # 180x180 Touch & Web Cut
     av180 = img.resize((180, 180), Image.Resampling.LANCZOS)
-    p180 = out_dir / "parquet-diamond-avatar-180x180.png"
+    p180 = out_dir / "avatar-180x180.png"
     av180.save(p180)
     results["avatar_180"] = p180
 

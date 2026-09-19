@@ -55,6 +55,7 @@ from shared_utilities.image_drift.svg_builder import (
     strip_unused_root_attributes,
     variant_style,
 )
+from shared_utilities.image_drift.variants import resolve_variant
 
 DEFAULT_VARIANT = "rhombille_reference"
 
@@ -498,7 +499,7 @@ def build_svg_logo(
     variant: str = DEFAULT_VARIANT,
 ) -> None:
     """Build the hexagon-and-circuit logo for `variant` at `output_path`."""
-    config = VARIANTS.get(variant, VARIANTS[DEFAULT_VARIANT])
+    config = VARIANTS[resolve_variant(variant, VARIANTS, DEFAULT_VARIANT)]
     tiling = str(config["tiling"])
     cell = float(config["cell"])  # pyright: ignore[reportArgumentType]
     style = variant_style(config)

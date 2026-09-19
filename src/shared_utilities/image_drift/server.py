@@ -1,0 +1,440 @@
+"""Local HTTP Server and REST API for Asset Studio visual workbench."""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import tempfile
+import urllib.parse
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
+from shared_utilities.image_drift.indexer import (
+    AssetIndexer,
+    ProjectAssetCatalog,
+)
+from shared_utilities.image_drift.metrics import compute_drift
+from shared_utilities.image_drift.snapshots import SnapshotManager
+
+
+class StudioRequestHandler(BaseHTTPRequestHandler):
+    """HTTP request handler routing REST API calls and static file delivery."""
+
+    # These class-level attributes are set by StudioServer
+    assets_root: Path
+    variations_root: Path
+    templates_dir: Path
+    feedback_file: Path
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Suppress standard HTTP server access logging to keep terminal output clean."""
+        # Can be overridden or enabled with verbose flags if desired
+
+    def _send_json(self, data: Any, status: int = 200) -> None:
+        payload = json.dumps(data, indent=2).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _send_file(self, file_path: Path, content_type: str | None = None) -> None:
+        if not file_path.exists() or not file_path.is_file():
+            self.send_error(404, f"File Not Found: {file_path.name}")
+            return
+
+        ctype = content_type or mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+        content = file_path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _resolve_asset_path(self, raw_path: str) -> Path | None:
+        """Resolve a media/assets or media/variations URL or relative path to a real path."""
+        decoded = urllib.parse.unquote(raw_path.strip())
+
+        if decoded.startswith("/media/assets/"):
+            rel = decoded[len("/media/assets/") :]
+            candidate = (self.assets_root / rel).resolve()
+            if candidate.is_relative_to(self.assets_root) and candidate.exists():
+                return candidate
+        elif decoded.startswith("/media/variations/"):
+            rel = decoded[len("/media/variations/") :]
+            candidate = (self.variations_root / rel).resolve()
+            if candidate.is_relative_to(self.variations_root) and candidate.exists():
+                return candidate
+        else:
+            # Try direct relative to assets_root, then variations_root
+            candidate = (self.assets_root / decoded).resolve()
+            if candidate.is_relative_to(self.assets_root) and candidate.exists():
+                return candidate
+            candidate = (self.variations_root / decoded).resolve()
+            if candidate.is_relative_to(self.variations_root) and candidate.exists():
+                return candidate
+
+        return None
+
+    def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> dict[str, Any]:
+        """Convert a ProjectAssetCatalog into a JSON-serializable dictionary with URLs."""
+        return {
+            "name": catalog.name,
+            "master_svg": (f"/media/assets/{catalog.name}/{catalog.master_svg.name}" if catalog.master_svg else None),
+            "master_png": (f"/media/assets/{catalog.name}/{catalog.master_png.name}" if catalog.master_png else None),
+            "references": [
+                {
+                    "sequence_number": ref.sequence_number,
+                    "filename": ref.filename,
+                    "description": ref.description,
+                    "url": f"/media/assets/{catalog.name}/reference/{ref.filename}",
+                }
+                for ref in catalog.references
+            ],
+            "production_cuts": [
+                {
+                    "cut_type": cut.cut_type,
+                    "filename": cut.filename,
+                    "size_bytes": cut.size_bytes,
+                    "width": cut.width,
+                    "height": cut.height,
+                    "format": cut.format,
+                    "purpose": cut.purpose,
+                    "description": cut.description,
+                    "url": (
+                        f"/media/assets/{cut.path.relative_to(self.assets_root).as_posix()}"
+                        if cut.path.is_relative_to(self.assets_root)
+                        else f"/media/assets/{catalog.name}/{cut.filename}"
+                    ),
+                }
+                for cut in catalog.production_cuts
+            ],
+            "variation_runs": [
+                {
+                    "run_id": run.run_id,
+                    "project": run.project,
+                    "steps": [
+                        {
+                            "step_idx": step.step_idx,
+                            "step_name": step.step_name,
+                            "timestamp": step.timestamp,
+                            "svg_url": (
+                                f"/media/variations/{catalog.name}/{run.run_id}/{step.svg_path.name}"
+                                if step.svg_path
+                                else None
+                            ),
+                            "png_url": (
+                                f"/media/variations/{catalog.name}/{run.run_id}/{step.png_path.name}"
+                                if step.png_path
+                                else None
+                            ),
+                            "metrics": step.metrics,
+                            "notes": step.notes,
+                        }
+                        for step in run.steps
+                    ],
+                }
+                for run in catalog.variation_runs
+            ],
+        }
+
+    def do_GET(self) -> None:
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+
+        # 1. Main Dashboard HTML
+        if path in ("", "/", "/index.html"):
+            index_path = self.templates_dir / "index.html"
+            self._send_file(index_path, "text/html; charset=utf-8")
+            return
+
+        # 2. Static Assets (CSS, JS, Fonts)
+        if path.startswith("/static/"):
+            rel_path = path[len("/static/") :]
+            target = (self.templates_dir / rel_path).resolve()
+            if target.is_relative_to(self.templates_dir) and target.exists() and target.is_file():
+                self._send_file(target)
+                return
+            self.send_error(404, f"Static file not found: {rel_path}")
+            return
+
+        # 3. Media Assets
+        if path.startswith("/media/assets/"):
+            rel_path = urllib.parse.unquote(path[len("/media/assets/") :])
+            target = (self.assets_root / rel_path).resolve()
+            if target.is_relative_to(self.assets_root) and target.exists() and target.is_file():
+                self._send_file(target)
+                return
+            self.send_error(404, f"Asset not found: {rel_path}")
+            return
+
+        # 4. Media Variations (ephemeral)
+        if path.startswith("/media/variations/"):
+            rel_path = urllib.parse.unquote(path[len("/media/variations/") :])
+            target = (self.variations_root / rel_path).resolve()
+            if target.is_relative_to(self.variations_root) and target.exists() and target.is_file():
+                self._send_file(target)
+                return
+            self.send_error(404, f"Variation not found: {rel_path}")
+            return
+
+        # 5. REST API: /api/projects
+        if path == "/api/projects":
+            indexer = AssetIndexer(assets_root=self.assets_root, variations_root=self.variations_root)
+            catalogs = indexer.index_all()
+            self._send_json({"projects": [self._serialize_catalog(cat) for cat in catalogs.values()]})
+            return
+
+        # 6. REST API: /api/project/<name>
+        if path.startswith("/api/project/"):
+            project_name = path[len("/api/project/") :]
+            indexer = AssetIndexer(assets_root=self.assets_root, variations_root=self.variations_root)
+            catalog = indexer.index_project(project_name)
+            self._send_json(self._serialize_catalog(catalog))
+            return
+
+        # 7. REST API: /api/diff
+        if path == "/api/diff":
+            query_params = urllib.parse.parse_qs(parsed_url.query)
+            ref_raw = query_params.get("ref", [None])[0]
+            cand_raw = query_params.get("cand", [None])[0]
+
+            if not ref_raw or not cand_raw:
+                self._send_json({"error": "Missing 'ref' or 'cand' query parameter"}, status=400)
+                return
+
+            ref_path = self._resolve_asset_path(ref_raw)
+            cand_path = self._resolve_asset_path(cand_raw)
+
+            if not ref_path or not cand_path:
+                self._send_json(
+                    {
+                        "error": "Could not resolve ref or cand image path",
+                        "ref": ref_raw,
+                        "cand": cand_raw,
+                    },
+                    status=404,
+                )
+                return
+
+            # If candidate is SVG, check for corresponding PNG raster in the same directory
+            cand_raster = cand_path
+            if cand_path.suffix.lower() == ".svg":
+                # Look for a companion png
+                companion = cand_path.with_suffix(".png")
+                if companion.exists():
+                    cand_raster = companion
+                else:
+                    # Look for 1000x1000.png or 2000x2000.png in candidate directory
+                    proj_pngs = list(cand_path.parent.glob("*1000x1000.png")) or list(
+                        cand_path.parent.glob("*2000x2000.png")
+                    )
+                    if proj_pngs:
+                        cand_raster = proj_pngs[0]
+
+            ref_raster = ref_path
+            if ref_path.suffix.lower() == ".svg":
+                companion = ref_path.with_suffix(".png")
+                if companion.exists():
+                    ref_raster = companion
+
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp_diff:
+                    tmp_diff_path = Path(tmp_diff.name)
+
+                drift = compute_drift(
+                    reference_path=ref_raster,
+                    render_path=cand_raster,
+                    diff_output_path=tmp_diff_path,
+                )
+
+                diff_bytes = tmp_diff_path.read_bytes()
+                tmp_diff_path.unlink(missing_ok=True)
+
+                diff_base64 = base64.b64encode(diff_bytes).decode("ascii")
+                diff_data_uri = f"data:image/png;base64,{diff_base64}"
+
+                cand_size = cand_path.stat().st_size
+                ref_size = ref_path.stat().st_size
+
+                decomp_data: dict[str, Any] | None = None
+                try:
+                    decomp_report = analyze_decomposed_drift(
+                        reference_path=ref_raster,
+                        render_path=cand_raster,
+                    )
+                    decomp_data = {
+                        "luminance_rmse_pct": round(decomp_report.luminance_rmse_pct, 2),
+                        "chrominance_rmse_pct": round(decomp_report.chrominance_rmse_pct, 2),
+                        "color_to_geometry_ratio": round(decomp_report.color_to_geometry_ratio, 2),
+                        "edge_correlation": round(decomp_report.edge_correlation, 1),
+                        "boundary_dilation_bias": round(decomp_report.boundary_dilation_bias, 3),
+                        "hotspots": [
+                            {
+                                "rank": h.rank,
+                                "x0": h.x0,
+                                "y0": h.y0,
+                                "x1": h.x1,
+                                "y1": h.y1,
+                                "error_pct": round(h.error_pct, 2),
+                                "dominant_mode": h.dominant_mode,
+                                "summary": h.summary,
+                            }
+                            for h in decomp_report.hotspots
+                        ],
+                        "recommendations": decomp_report.recommendations,
+                    }
+                except Exception:
+                    decomp_data = None
+
+                self._send_json(
+                    {
+                        "rmse_pct": round(drift.rmse_pct, 2),
+                        "ssim": round(drift.ssim, 4),
+                        "psnr_db": round(drift.psnr_db, 2) if drift.psnr_db != float("inf") else 999.0,
+                        "diff_heatmap_data": diff_data_uri,
+                        "ref_size_bytes": ref_size,
+                        "cand_size_bytes": cand_size,
+                        "decomposed": decomp_data,
+                    }
+                )
+            except Exception as exc:
+                self._send_json({"error": f"Error computing drift: {exc}"}, status=500)
+            return
+
+        self.send_error(404, f"Endpoint not found: {path}")
+
+    def do_POST(self) -> None:
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+
+        # 1. Capture snapshot step
+        if path == "/api/snapshot":
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_length).decode("utf-8")
+                payload = json.loads(body)
+
+                project = payload.get("project")
+                run_id = payload.get("run_id")
+                step_idx = int(payload.get("step_idx", 1))
+                step_name = payload.get("step_name", "checkpoint")
+                svg_content = payload.get("svg_content")
+                metrics = payload.get("metrics", {})
+                notes = payload.get("notes", "")
+
+                if not project or not run_id:
+                    self._send_json({"error": "Missing project or run_id"}, status=400)
+                    return
+
+                manager = SnapshotManager(variations_root=self.variations_root)
+                step = manager.capture_step(
+                    project=project,
+                    run_id=run_id,
+                    step_idx=step_idx,
+                    step_name=step_name,
+                    svg_content=svg_content,
+                    metrics=metrics,
+                    notes=notes,
+                )
+
+                self._send_json(
+                    {
+                        "status": "ok",
+                        "step": {
+                            "step_idx": step.step_idx,
+                            "step_name": step.step_name,
+                            "timestamp": step.timestamp,
+                            "svg_path": str(step.svg_path) if step.svg_path else None,
+                            "metadata_path": str(step.metadata_path) if step.metadata_path else None,
+                        },
+                    }
+                )
+            except Exception as exc:
+                self._send_json({"error": f"Failed to capture snapshot: {exc}"}, status=500)
+            return
+
+        # 2. Record human feedback for agent
+        if path == "/api/feedback":
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_length).decode("utf-8")
+                payload = json.loads(body)
+
+                project = payload.get("project", "unknown-project")
+                reference = payload.get("reference", "")
+                candidate = payload.get("candidate", "")
+                region = payload.get("region", "Overall")
+                issue = payload.get("issue", "General")
+                verdict = payload.get("verdict", "NEEDS_ITERATION")
+                notes = payload.get("notes", "")
+                prompt = payload.get("prompt", "")
+
+                now_utc = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+                feedback_block = (
+                    f"\n## [{now_utc}] {project} // {region}\n"
+                    f"- **Verdict**: {verdict}\n"
+                    f"- **Reference**: `{reference}`\n"
+                    f"- **Candidate**: `{candidate}`\n"
+                    f"- **Focus Region**: {region}\n"
+                    f"- **Issue**: {issue}\n"
+                    f"- **Human Notes**: {notes}\n\n"
+                    f"### Actionable Prompt for Agent:\n"
+                    f"```\n{prompt}\n```\n\n---\n"
+                )
+
+                self.feedback_file.parent.mkdir(parents=True, exist_ok=True)
+                if not self.feedback_file.exists():
+                    header = (
+                        "# Asset Studio Agent Feedback Log\n\n"
+                        "> Captured from the local visual workbench. Use these instructions "
+                        "for iterative CAD / SVG vector refinements.\n\n"
+                    )
+                    self.feedback_file.write_text(header + feedback_block, encoding="utf-8")
+                else:
+                    with self.feedback_file.open("a", encoding="utf-8") as f:
+                        f.write(feedback_block)
+
+                self._send_json({"status": "ok", "path": str(self.feedback_file)})
+            except Exception as exc:
+                self._send_json({"error": f"Failed to record feedback: {exc}"}, status=500)
+            return
+
+        self.send_error(404, f"Endpoint not found: {path}")
+
+
+class StudioServer(ThreadingHTTPServer):
+    """Threading HTTP Server running Asset Studio."""
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8080,
+        assets_root: Path | None = None,
+        variations_root: Path | None = None,
+        templates_dir: Path | None = None,
+        feedback_file: Path | None = None,
+    ) -> None:
+        # Determine defaults relative to project structure
+        module_dir = Path(__file__).parent
+        pkg_root = module_dir.parent.parent.parent  # shared-utilities repo root
+
+        self.assets_root = assets_root or (pkg_root / "assets")
+        self.variations_root = variations_root or (pkg_root / "temp" / "variations")
+        self.templates_dir = templates_dir or (module_dir / "templates")
+        self.feedback_file = feedback_file or (pkg_root / "temp" / "agent_feedback.md")
+
+        # Configure RequestHandler class variables
+        StudioRequestHandler.assets_root = self.assets_root
+        StudioRequestHandler.variations_root = self.variations_root
+        StudioRequestHandler.templates_dir = self.templates_dir
+        StudioRequestHandler.feedback_file = self.feedback_file
+
+        super().__init__((host, port), StudioRequestHandler)

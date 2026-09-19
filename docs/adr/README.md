@@ -39,4 +39,4 @@ This directory contains the durable architectural ledger for `shared-utilities`.
 | ADR | Title | Scope | Status |
 | :--- | :--- | :--- | :--- |
 | **[0017](0017-virtual-monorepo-estate-workspace-cli.md)** | Virtual Monorepo Estate Management via `workspace` CLI | Estate Orchestration | Accepted |
-
+| **[0018](0018-brand-asset-governance.md)** | Brand Asset Governance & the Traced-Master Promotion Gate | Graphic Assets | Accepted |

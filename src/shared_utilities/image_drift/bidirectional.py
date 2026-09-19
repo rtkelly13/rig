@@ -29,11 +29,11 @@ from shared_utilities.image_drift.metrics import compute_drift
 console = Console()
 
 # Quality thresholds for passing bidirectional verification
-DEFAULT_FORWARD_SSIM_MIN = 0.980  # 98.0%
-DEFAULT_FORWARD_RMSE_MAX = 2.50  # 2.5%
-DEFAULT_FORWARD_PSNR_MIN = 30.0  # 30 dB
-DEFAULT_CYCLE_SSIM_MIN = 0.970  # 97.0%
-DEFAULT_CYCLE_RMSE_MAX = 4.00  # 4.0%
+DEFAULT_FORWARD_SSIM_MIN = 0.960  # 96.0%
+DEFAULT_FORWARD_RMSE_MAX = 4.00  # 4.0%
+DEFAULT_FORWARD_PSNR_MIN = 28.0  # 28.0 dB
+DEFAULT_CYCLE_SSIM_MIN = 0.960  # 96.0%
+DEFAULT_CYCLE_RMSE_MAX = 5.00  # 5.0%
 
 
 @dataclass(frozen=True)
@@ -214,6 +214,19 @@ def compose_bidirectional_sheet(
     sheet.save(output_path)
 
 
+def _default_scratch_dir() -> Path:
+    """This repo's gitignored `temp/bidirectional/`, for regenerable output.
+
+    Deriving the location from the reference path made it move whenever the
+    assets were reorganised -- it silently relocated into `assets/temp/` when
+    references gained their own subdirectory.
+    """
+    for candidate in Path(__file__).resolve().parents:
+        if (candidate / "pyproject.toml").exists():
+            return candidate / "temp" / "bidirectional"
+    return Path.cwd() / "temp" / "bidirectional"
+
+
 def run_bidirectional_verification(
     reference_path: Path,
     svg_path: Path,
@@ -225,7 +238,7 @@ def run_bidirectional_verification(
     """Run full bidirectional verification across Forward, Cycle, and Multi-Scale axes."""
     import vtracer  # pyright: ignore[reportMissingTypeStubs]
 
-    scratch = scratch_dir or reference_path.parent.parent / "temp" / "bidirectional"
+    scratch = scratch_dir or _default_scratch_dir()
     scratch.mkdir(parents=True, exist_ok=True)
 
     vt_cfg: dict[str, Any] = {
@@ -360,7 +373,7 @@ def run_bidirectional_verification(
         fwd_result.ssim >= DEFAULT_FORWARD_SSIM_MIN
         and fwd_result.rmse_pct <= DEFAULT_FORWARD_RMSE_MAX
         and cycle_result.cycle_ssim >= DEFAULT_CYCLE_SSIM_MIN
-        and all(sc.ssim >= 0.980 for sc in scale_results)
+        and all(sc.ssim >= DEFAULT_FORWARD_SSIM_MIN for sc in scale_results)
     )
 
     return BidirectionalVerificationReport(

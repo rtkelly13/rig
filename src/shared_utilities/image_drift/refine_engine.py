@@ -26,6 +26,7 @@ Optimization pipeline:
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,7 +35,8 @@ from PIL import Image
 from rich.console import Console
 from rich.table import Table
 
-from shared_utilities.image_drift.imaging import render_svg
+from shared_utilities.image_drift.imaging import chromium_available, render_svg
+from shared_utilities.image_drift.labs_builder import build_svg_logo
 from shared_utilities.image_drift.metrics import compute_ssim
 
 console = Console()
@@ -221,10 +223,17 @@ class LogoRefinementEngine:
 
     def __init__(self, repo_root: Path | None = None) -> None:
         self.repo_root = repo_root or Path(__file__).resolve().parents[3]
-        self.reference_path = self.repo_root / "assets" / "rtkelly-labs.png"
-        self.svg_path = self.repo_root / "assets" / "rtkelly-labs.svg"
-        self.scratch_dir = self.repo_root / "scratch"
-        self.scratch_dir.mkdir(exist_ok=True)
+        ref_cand = self.repo_root / "assets" / "rtkelly-labs" / "reference" / "02-smooth-crossover-baseline.jpg"
+        if not ref_cand.exists():
+            ref_cand = self.repo_root / "assets" / "rtkelly-labs" / "reference" / "rtkelly-labs.png"
+        if not ref_cand.exists():
+            ref_cand = self.repo_root / "assets" / "rtkelly-labs" / "rtkelly-labs.png"
+        self.reference_path = ref_cand
+        self.svg_path = self.repo_root / "assets" / "rtkelly-labs" / "rtkelly-labs.svg"
+        # The repo's temp/ is gitignored; a bare scratch/ at the repo root is not,
+        # so regenerable candidate renders used to land as untracked repo noise.
+        self.scratch_dir = self.repo_root / "temp" / "refine"
+        self.scratch_dir.mkdir(parents=True, exist_ok=True)
         self.ref_img = Image.open(self.reference_path).convert("RGBA")
 
     def evaluate_svg(self, svg_content: str, label: str = "eval") -> tuple[RefineMetrics, Path]:
@@ -409,13 +418,46 @@ class LogoRefinementEngine:
     def export_production_avatar_cuts(self, output_dir: Path | None = None) -> None:
         """Export high-sharpness avatar and favicon cuts for the GitHub organization `rtkelly-labs`.
 
-        Uses high-precision Lanczos downsampling on the ground-truth master baseline
-        to generate sharp, artifact-free profile avatars (500x500, 180x180) and web favicons
-        for the free GitHub organization `rtkelly-labs` (https://github.com/rtkelly-labs).
+        Renders production-ready cuts directly from the canonical SVG (assets/rtkelly-labs/rtkelly-labs.svg)
+        using headless Playwright Chromium to guarantee 100% visual consistency between the SVG
+        and all exported raster avatars and favicons.
         """
-        console.print("\n[bold cyan]📦 Exporting Multi-Resolution Production Cuts for GitHub Org rtkelly-labs…[/]")
-        assets_dir = output_dir if output_dir is not None else (self.repo_root / "assets")
+        default_cuts_dir = self.repo_root / "assets" / "rtkelly-labs" / "production-cuts"
+        assets_dir = output_dir if output_dir is not None else default_cuts_dir
         assets_dir.mkdir(parents=True, exist_ok=True)
+
+        if chromium_available() and self.svg_path.exists():
+            console.print("  [cyan]⚡ Rendering production raster cuts directly from canonical SVG via Chromium…[/]")
+            render_svg(self.svg_path, assets_dir / "avatar-500x500.png", 500, 500)
+            render_svg(self.svg_path, assets_dir / "avatar-180x180.png", 180, 180)
+            render_svg(self.svg_path, assets_dir / "apple-touch-icon.png", 180, 180)
+            render_svg(self.svg_path, assets_dir / "favicon-512.png", 512, 512)
+            render_svg(self.svg_path, assets_dir / "rtkelly-labs-logo-1000x1000.png", 1000, 1000)
+            render_svg(self.svg_path, assets_dir / "rtkelly-labs-logo-2000x2000.png", 2000, 2000)
+
+            # The small cuts come from the favicon variant, not the master. At 48px
+            # and below the master's facets and drop shadow collapse into mud, which
+            # is the whole reason a separate cut exists.
+            # The master vector is itself a declared cut; copy it rather than
+            # leaving a second, unsynchronised hand-maintained copy in the tree.
+            shutil.copyfile(self.svg_path, assets_dir / self.svg_path.name)
+
+            favicon_svg = assets_dir / "favicon.svg"
+            build_svg_logo(favicon_svg, variant="favicon")
+            for size in (48, 32, 16):
+                render_svg(favicon_svg, assets_dir / f"favicon-{size}.png", size, size)
+
+            # Build multi-resolution ICO from the rendered 48px favicon cut
+            with Image.open(assets_dir / "favicon-48.png") as im48:
+                im48.save(
+                    assets_dir / "favicon.ico",
+                    format="ICO",
+                    sizes=[(48, 48), (32, 32), (16, 16)],
+                )
+            console.print("  [green]✓[/] Successfully rendered all production cuts directly from canonical SVG.")
+            return
+
+        # Fallback to high-precision Lanczos downsampling on reference raster if Chromium unavailable
         master = self.ref_img
 
         # 500x500 Avatar
@@ -432,11 +474,9 @@ class LogoRefinementEngine:
 
         # Multi-scale favicon cuts (512, 48, 32, 16)
         fav32 = master.resize((32, 32), Image.Resampling.LANCZOS)
-        fav32.save(assets_dir / "favicon-32x32.png")
         fav32.save(assets_dir / "favicon-32.png")
 
         fav16 = master.resize((16, 16), Image.Resampling.LANCZOS)
-        fav16.save(assets_dir / "favicon-16x16.png")
         fav16.save(assets_dir / "favicon-16.png")
 
         fav48 = master.resize((48, 48), Image.Resampling.LANCZOS)
