@@ -158,10 +158,21 @@ def test_sync_engine_router_and_workspace(mock_estate: tuple[pathlib.Path, pathl
     estate_dir, config_file = mock_estate
     specs = load_managed_specs(config_file)
 
-    agents_path, claude_path = sync_estate_router(estate_dir, specs)
+    agents_path = sync_estate_router(estate_dir, specs)
     assert agents_path.is_file()
-    assert claude_path.is_symlink()
-    assert claude_path.resolve() == agents_path.resolve()
+    # Claude Code reads AGENTS.md natively; no CLAUDE.md shim is generated.
+    assert not (estate_dir / "CLAUDE.md").exists()
+
+    # A pre-existing symlink is cleaned up, so repeated syncs converge on absent.
+    (estate_dir / "CLAUDE.md").symlink_to("AGENTS.md")
+    sync_estate_router(estate_dir, specs)
+    assert not (estate_dir / "CLAUDE.md").is_symlink()
+
+    # A real CLAUDE.md is somebody's content - never delete it.
+    (estate_dir / "CLAUDE.md").write_text("# hand written\n", encoding="utf-8")
+    sync_estate_router(estate_dir, specs)
+    assert (estate_dir / "CLAUDE.md").is_file()
+    (estate_dir / "CLAUDE.md").unlink()
 
     content = agents_path.read_text(encoding="utf-8")
     assert "Personal code estate virtual monorepo" in content
@@ -186,5 +197,5 @@ def test_cli_sync(mock_estate: tuple[pathlib.Path, pathlib.Path]):
     assert res.exit_code == 0
     assert "Estate orchestration successfully synchronized" in res.stdout
     assert (estate_dir / "AGENTS.md").is_file()
-    assert (estate_dir / "CLAUDE.md").is_symlink()
+    assert not (estate_dir / "CLAUDE.md").exists()
     assert (estate_dir / "personal.code-workspace").is_file()

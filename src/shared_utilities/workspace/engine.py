@@ -336,20 +336,25 @@ def generate_root_agents_md(specs: list[ManagedRepoSpec]) -> str:
 def sync_estate_router(
     estate_dir: pathlib.Path,
     specs: list[ManagedRepoSpec],
-) -> tuple[pathlib.Path, pathlib.Path]:
-    """Writes root AGENTS.md and symlinks CLAUDE.md in the estate root directory."""
+) -> pathlib.Path:
+    """Writes the root AGENTS.md, and removes any CLAUDE.md compatibility symlink.
+
+    Claude Code reads AGENTS.md natively from v2.1.277, so the symlink is no longer
+    needed. It is actively harmful to leave one lying around: when both files are
+    present the default `claude-md-or-agents-md` mode prefers CLAUDE.md, so a stale
+    or diverged copy silently shadows AGENTS.md instead of supplementing it.
+    """
     agents_md_path = estate_dir / "AGENTS.md"
     claude_md_path = estate_dir / "CLAUDE.md"
 
     content = generate_root_agents_md(specs)
     agents_md_path.write_text(content, encoding="utf-8")
 
-    # Symlink CLAUDE.md -> AGENTS.md for compatibility
-    if claude_md_path.is_symlink() or claude_md_path.exists():
+    # Only remove a link we would have created; never delete someone's real file.
+    if claude_md_path.is_symlink():
         claude_md_path.unlink()
-    claude_md_path.symlink_to("AGENTS.md")
 
-    return agents_md_path, claude_md_path
+    return agents_md_path
 
 
 def sync_estate_code_workspace(

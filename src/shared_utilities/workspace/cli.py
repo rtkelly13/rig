@@ -301,17 +301,16 @@ def sync_command(
         True, "--gitignore/--no-gitignore", help="Synchronize common gitignores across managed projects"
     ),
 ) -> None:
-    """Synchronize root AGENTS.md, CLAUDE.md symlink, personal.code-workspace, and common gitignores."""
+    """Synchronize root AGENTS.md, personal.code-workspace, and common gitignores."""
     estate_dir = estate_root_path(root)
     cfg_path = pathlib.Path(config).resolve() if config else None
     specs = load_managed_specs(cfg_path)
 
     console.print(f"[bold cyan]Synchronizing estate orchestration in {estate_dir}...[/bold cyan]\n")
 
-    # 1. Sync AGENTS.md and symlink CLAUDE.md
-    agents_path, claude_path = sync_estate_router(estate_dir, specs)
+    # 1. Sync AGENTS.md (read natively by Claude Code; no CLAUDE.md shim)
+    agents_path = sync_estate_router(estate_dir, specs)
     console.print(f"  ✓ Generated [green]{agents_path.name}[/green] ({len(specs)} managed projects mapped)")
-    console.print(f"  ✓ Updated symlink [green]{claude_path.name}[/green] -> [dim]{agents_path.name}[/dim]")
 
     # 2. Sync personal.code-workspace
     code_ws_path = sync_estate_code_workspace(estate_dir, specs)

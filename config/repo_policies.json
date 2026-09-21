@@ -71,7 +71,7 @@
     "agents_md_hygiene": {
       "description": "Machine-decidable half of docs/agent-consistency.md. Judgement calls are reported, not gated \u2014 see docs/agents-md-governance.md.",
       "max_lines": 120,
-      "claude_md": "symlink",
+      "claude_md": "absent",
       "require": [
         "description",
         "package_manager",

@@ -40,7 +40,7 @@ passes or names the line that failed.
 | **Pointer integrity** | progressive disclosure | Every relative link in `AGENTS.md` and `docs/**/*.md` resolves. Progressive disclosure is worthless if the pointers rot, and this is the one check that makes the pattern safe to adopt |
 | **No duplicate headings** | contradictory instructions | Two `## 🛑 Repository Conventions` sections. Would have caught the drift above the day it happened |
 | **Conventions block equality** | — | Compare the governance-owned block to what is there, rather than testing for a substring. Report a diff; never append a second copy |
-| **`CLAUDE.md` shape** | single source of truth | Must be a symlink to `AGENTS.md`, or absent. Three conventions across five repos is two too many |
+| **`CLAUDE.md` shape** | single source of truth | Must be **absent**. Claude Code reads `AGENTS.md` natively from v2.1.277, and when both exist the default mode prefers `CLAUDE.md` — so any copy, pointer stub or symlink shadows `AGENTS.md` rather than supplementing it |
 | **Path liveness** | staleness poison | Path-shaped strings that no longer exist. Requires a directory separator to qualify, so bare suffixes like `.test.ts` are not treated as paths — a naive version of this check produced 10 false positives out of 14 |
 | **Required root content** | essential root content | A one-line description, a package-manager statement, and a commands section are present |
 | **No generation markers** | no auto-generation | `<!-- generated`, `Auto-generated`, or an `init`-tool banner |
@@ -179,9 +179,12 @@ Still outstanding, in order:
    fixed repo can be re-broken. One-line condition change plus a diff report.
 2. **Clear the 20 errors**, which are mostly `required-content` — nine repos have no commands
    section, so an agent cannot learn how to build them from the root file.
-3. **`CLAUDE.md` normalisation** — the policy default is now `symlink`, and two repos are
-   copies. `blog/CLAUDE.md` carries its own 27 lines, so that one is a content decision, not
-   just a filesystem one.
+3. **`CLAUDE.md` normalisation** — **done.** The policy default is now `absent`. Claude Code
+   v2.1.277 reads `AGENTS.md` natively, and on the default `claude-md-or-agents-md` mode a
+   present `CLAUDE.md` *wins*, so the pointer stubs in `blog` and `shared-utilities` were
+   shadowing 6.2KB and 9.9KB of `AGENTS.md` respectively rather than redirecting to it. All
+   three (both stubs and the estate-root symlink) were removed, and `sync_estate_router` no
+   longer generates one.
 4. **Wire it into CI**, once the errors are cleared, so it gates rather than reports.
 5. **Land the agent rubric** — a `/agents-audit` command that feeds `--json` plus
    `agent-consistency.md` to an agent for the judgement calls in §3.

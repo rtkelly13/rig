@@ -40,7 +40,7 @@ A perfect root `AGENTS.md` should ideally contain only:
 ### 5. Maintenance & Hygiene
 
 - **No Auto-Generation**: Never use scripts to auto-generate `AGENTS.md`. They prioritize comprehensiveness over restraint.
-- **Symlink for Compatibility**: Use `ln -s AGENTS.md CLAUDE.md` to maintain a single source of truth across different agent tools.
+- **No `CLAUDE.md`**: Claude Code reads `AGENTS.md` natively (v2.1.277+), and prefers `CLAUDE.md` over it when both exist. A copy, stub or symlink therefore *shadows* `AGENTS.md`. Keep `AGENTS.md` as the only instruction file.
 - **Ruthless Pruning**: Periodically remove redundant, vague, or obvious instructions.
 
 ### 6. Where Content Belongs
