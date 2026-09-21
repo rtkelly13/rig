@@ -6,7 +6,9 @@ installation themselves.
 
 ## Catalog policy
 
-`config/upstream-skills.json` controls what is vendored locally. `config/skills-allowlist.json`
+`config/upstream-skills.json` controls what is vendored locally — **6 upstream families**, all
+harness-focused, since the domain families (dotnet, elastic, redis, dash0, planetscale, vercel,
+react-doctor, awesome-skills, visual-explainer) now live in the vault library instead. `config/skills-allowlist.json`
 controls what is exposed globally to agent CLIs. This separation keeps source packages available
 without loading every description into every agent's skill catalog.
 
@@ -22,7 +24,9 @@ in every repository. That is the budget this catalog spends.
    Postgres/MySQL, React, Tailwind, SEO, Vercel, Obsidian) live in the Obsidian vault as an
    OpenKnowledge project under `.agents/skills/`, installed into no editor host. They cost no
    baseline context and are read on demand through the `open-knowledge` MCP `skills` tool.
-3. **Dormant** — vendored but in neither tier; reachable via the activation overlay below.
+3. **Dormant** — the remaining ~24 harness-adjacent skills from the vendored families
+   (`wizard`, `arena`, `retro`, `prototype`, …): vendored but not exposed, reachable via the
+   activation overlay below, and promotable into the baseline without re-adding a vendor.
 
 Trimming the baseline from 125 mirrored skills to 33 cut the per-session skill preamble from
 ~41.8KB (~10,400 tokens) to ~8.9KB (~2,234 tokens).

@@ -9,7 +9,18 @@ A unified, multi-agent skill synchronization and vendoring system across the fou
 
 ## Architectural Overview
 
-This system provides a **single source of truth** for agent skills in `shared-utilities`, distributing skills globally via symlinks while keeping version control clean:
+This system owns the **harness baseline** — the ~33 skills that help the coding harness itself work,
+mirrored globally via symlinks from `shared-utilities` while keeping version control clean.
+
+> **It is no longer the only skill store.** The ~96 *domain* skills (.NET, Redis, Elasticsearch,
+> OpenTelemetry, Postgres/MySQL, React, Tailwind, SEO, Vercel, Obsidian) live in the Obsidian vault
+> as an OpenKnowledge project under `.agents/skills/`, installed into **no** editor host. They cost
+> no session context and are read on demand with `mcp__open-knowledge__skills({})` then
+> `skills({ name })`. Do not re-add a domain family here to make one reachable — that reintroduces
+> the per-session cost this split exists to remove. See `docs/skills-catalog.md`.
+
+The boundary: **if a skill is useful on a task in any repository, it belongs in the baseline; if it
+is useful only when a particular technology is in play, it belongs in the vault library.**
 
 ```
                                   ┌──────────────────────────────┐
