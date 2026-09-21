@@ -559,3 +559,82 @@ def test_cli_declarative_disabled_skills_verification(tmp_path: Path, monkeypatc
     res_sync = runner.invoke(app, ["skills", "sync", "--dry-run", "-s", "claude"])
     assert res_sync.exit_code == 0
     assert "excluded per config/disabled-skills.json" in res_sync.stdout
+
+
+@pytest.mark.ci
+def test_prune_never_removes_agent_owned_directories(mock_skills_env):
+    """A real directory in the target belongs to the CLI, not to this system.
+
+    Claude Code keeps its own ``synced`` bucket in ~/.claude/skills; an earlier
+    prune implementation rmtree'd any entry it did not recognise.
+    """
+    sources_dir, fake_home = mock_skills_env
+    systems = [CliSystem.CLAUDE]
+
+    sync_skill_symlinks(systems=systems, dry_run=False, home=fake_home, search_paths=[sources_dir])
+    claude_dir = get_system_directory(CliSystem.CLAUDE, home=fake_home)
+
+    # Agent-owned state: a real directory plus a real file, neither of them skills.
+    synced = claude_dir / "synced"
+    synced.mkdir()
+    (synced / "bucket-abc123").write_text("agent state", encoding="utf-8")
+    loose_file = claude_dir / "index.json"
+    loose_file.write_text("{}", encoding="utf-8")
+
+    sync_skill_symlinks(systems=systems, prune=True, home=fake_home, search_paths=[sources_dir])
+
+    assert synced.is_dir() and not synced.is_symlink()
+    assert (synced / "bucket-abc123").read_text(encoding="utf-8") == "agent state"
+    assert loose_file.is_file()
+    assert (claude_dir / "tdd").exists()
+
+
+@pytest.mark.ci
+def test_prune_still_removes_stale_and_dangling_links(mock_skills_env):
+    """Guarding real entries must not weaken the mirror guarantee for links."""
+    sources_dir, fake_home = mock_skills_env
+    systems = [CliSystem.CLAUDE]
+
+    sync_skill_symlinks(systems=systems, dry_run=False, home=fake_home, search_paths=[sources_dir])
+    claude_dir = get_system_directory(CliSystem.CLAUDE, home=fake_home)
+
+    dangling = claude_dir / "dangling-skill"
+    dangling.symlink_to(sources_dir / "gone")
+
+    external = fake_home / "external-skill"
+    external.mkdir()
+    stale = claude_dir / "stale-skill"
+    stale.symlink_to(external)
+
+    sync_skill_symlinks(systems=systems, prune=True, home=fake_home, search_paths=[sources_dir])
+
+    assert not dangling.is_symlink()
+    assert not stale.is_symlink()
+    assert external.is_dir()  # only the link goes, never the target
+    assert (claude_dir / "tdd").exists()
+
+
+@pytest.mark.ci
+def test_audit_ignores_agent_owned_entries_but_flags_shadowing(mock_skills_env):
+    """Agent-owned state is not a collision; a real dir shadowing a skill is."""
+    sources_dir, fake_home = mock_skills_env
+    systems = [CliSystem.CLAUDE]
+
+    sync_skill_symlinks(systems=systems, dry_run=False, home=fake_home, search_paths=[sources_dir])
+    claude_dir = get_system_directory(CliSystem.CLAUDE, home=fake_home)
+
+    (claude_dir / "synced").mkdir()
+
+    report = audit_skill_symlinks(systems=systems, home=fake_home, search_paths=[sources_dir])
+    status = report.systems[CliSystem.CLAUDE]
+    assert status.collisions == []
+    assert status.is_healthy
+
+    # Now shadow a real catalog name with a directory: that IS a collision.
+    (claude_dir / "tdd").unlink()
+    (claude_dir / "tdd").mkdir()
+
+    report = audit_skill_symlinks(systems=systems, home=fake_home, search_paths=[sources_dir])
+    status = report.systems[CliSystem.CLAUDE]
+    assert status.collisions == ["tdd"]
+    assert not status.is_healthy

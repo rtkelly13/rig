@@ -468,12 +468,18 @@ def audit_skill_symlinks(
             if name.startswith("."):
                 continue
 
+            if not item.is_symlink():
+                # A real file or directory is agent-owned state (Claude Code's
+                # ``synced`` bucket, for one). It is only a collision when it
+                # shadows a name the catalog wants to link.
+                if name in catalog:
+                    present_names.add(name)
+                    status.total_links += 1
+                    status.collisions.append(name)
+                continue
+
             present_names.add(name)
             status.total_links += 1
-
-            if not item.is_symlink():
-                status.collisions.append(name)
-                continue
 
             try:
                 resolved = item.resolve(strict=True)
@@ -500,6 +506,17 @@ def audit_skill_symlinks(
         report.systems[sys] = status
 
     return report
+
+
+def is_prunable_entry(item: Path) -> bool:
+    """Whether a target-directory entry is a link this system may remove.
+
+    Only symlinks are prunable. A real file or directory in an agent's skills
+    directory belongs to that agent - Claude Code keeps its own ``synced``
+    bucket there - and pruning it would destroy state this system never created.
+    A dangling symlink is prunable: only a removed source could have produced it.
+    """
+    return item.is_symlink()
 
 
 def sync_skill_symlinks(
@@ -573,16 +590,13 @@ def sync_skill_symlinks(
                 shutil.copytree(skill.folder_path, dest_link)
                 installed_count += 1
 
-        # Prune stale or broken symlinks if requested
+        # Prune only the links this system owns; leave foreign entries alone.
         if prune and target_dir.is_dir() and not dry_run:
             for item in target_dir.iterdir():
-                if item.name.startswith("."):
+                if item.name.startswith(".") or item.name in active_names:
                     continue
-                if item.name not in active_names:
-                    if item.is_symlink() or item.is_file():
-                        item.unlink()
-                    elif item.is_dir():
-                        shutil.rmtree(item)
+                if is_prunable_entry(item):
+                    item.unlink()
 
         results[sys] = installed_count
 

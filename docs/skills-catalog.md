@@ -10,9 +10,25 @@ installation themselves.
 controls what is exposed globally to agent CLIs. This separation keeps source packages available
 without loading every description into every agent's skill catalog.
 
-The initial allowlist exposes 77 skills. It keeps the core planning, review, testing, browser,
-React, .NET, database, observability, Redis, SEO, and deployment workflows while excluding
-specialized or broad skills that compete with a retained alternative.
+### Three tiers
+
+Every skill description in a CLI's skills directory is loaded into the preamble of every session
+in every repository. That is the budget this catalog spends.
+
+1. **Harness baseline** — `config/skills-allowlist.json`, currently **33 skills**, mirrored
+   globally. Only skills that help the coding harness itself work well: planning, review, TDD,
+   debugging, worktrees, writing, and estate tooling. Nothing domain-specific.
+2. **Vault library** — the ~96 domain skills (.NET, EF Core, Redis, Elasticsearch, OpenTelemetry,
+   Postgres/MySQL, React, Tailwind, SEO, Vercel, Obsidian) live in the Obsidian vault as an
+   OpenKnowledge project under `.agents/skills/`, installed into no editor host. They cost no
+   baseline context and are read on demand through the `open-knowledge` MCP `skills` tool.
+3. **Dormant** — vendored but in neither tier; reachable via the activation overlay below.
+
+Trimming the baseline from 125 mirrored skills to 33 cut the per-session skill preamble from
+~41.8KB (~10,400 tokens) to ~8.9KB (~2,234 tokens).
+
+A skill belongs in the baseline only if it would help on a task in *any* repository. If it is
+useful only when a particular technology is in play, it belongs in the vault library.
 
 For a targeted pass, temporarily expose hidden skills without editing the permanent allowlist:
 
