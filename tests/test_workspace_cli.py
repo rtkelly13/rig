@@ -199,3 +199,26 @@ def test_cli_sync(mock_estate: tuple[pathlib.Path, pathlib.Path]):
     assert (estate_dir / "AGENTS.md").is_file()
     assert not (estate_dir / "CLAUDE.md").exists()
     assert (estate_dir / "personal.code-workspace").is_file()
+
+
+@pytest.mark.ci
+def test_root_agents_md_carries_the_estate_invariants(mock_estate: tuple[pathlib.Path, pathlib.Path]):
+    """The root AGENTS.md is fully regenerated, so every rule must live in the generator.
+
+    Rules 4 and 5 were once hand-appended to the file and would have been silently
+    destroyed by the next `workspace sync`.
+    """
+    estate_dir, config_file = mock_estate
+    specs = load_managed_specs(config_file)
+
+    agents_path = sync_estate_router(estate_dir, specs)
+    content = agents_path.read_text(encoding="utf-8")
+
+    assert "Brand Asset & Production Cuts Invariant" in content
+    assert "production-cuts.csv" in content
+    assert "Domain Skills Live in the Vault" in content
+    assert "mcp__open-knowledge__skills" in content
+
+    # Regenerating is idempotent: the invariants survive a second sync.
+    sync_estate_router(estate_dir, specs)
+    assert agents_path.read_text(encoding="utf-8") == content
