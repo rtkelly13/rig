@@ -26,6 +26,8 @@ dependencies = [
     "shapely>=2.0.0",
     "vtracer>=0.6.15",
     "defusedxml>=0.7.1",
+    "typesafe-sdk>=0.7.2",
+    "duckdb>=1.5.5",
 ]
 
 [project.scripts]

@@ -1,0 +1,265 @@
+"""Jev System One video evaluation with incremental semantic caching and TSV ledger recording."""
+
+from __future__ import annotations
+
+import csv
+import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from shared_utilities.obsidian.commands.youtube.paths import (
+    find_vault_indexed_video_ids,
+    get_api_key,
+    get_triage_cache_path,
+    get_triage_tsv_path,
+    get_youtube_data_dir,
+)
+from shared_utilities.obsidian.commands.youtube.taxonomy import (
+    ACTION_CHOICES,
+    DOMAIN_CHOICES,
+    QUALITY_LEVELS,
+    TIME_SENSITIVITY,
+    determine_action,
+    determine_action_with_reason,
+)
+from shared_utilities.obsidian.config import Config
+from shared_utilities.tracing import init_tracing, span, submit
+
+console = Console()
+
+
+def triage_videos(
+    source: str = typer.Option("watch_later.json", help="Source JSON file in data/youtube/ to triage"),
+    sample: int | None = typer.Option(None, help="Number of items to sample for triage"),
+    workers: int = typer.Option(10, help="Concurrent workers for Jev classification"),
+    apply: bool = typer.Option(False, "--apply", help="Write decisions to data/youtube_triage.tsv"),
+    force: bool = typer.Option(False, "--force", help="Bypass cache and force re-evaluating with Jev"),
+) -> None:
+    """Run Jev System One question battery over extracted videos with incremental caching."""
+    from typesafe_sdk import Choice, Noul, Score, TypeSafeClient
+
+    init_tracing("vault-youtube")
+    with span("triage_videos", source=source, apply=apply):
+        data_dir = get_youtube_data_dir()
+        src_path = data_dir / source
+        if not src_path.exists():
+            console.print(f"[red]Source file not found: {src_path}[/red]. Run 'vault youtube fetch' first.")
+            raise typer.Exit(1)
+
+        cfg = Config()
+
+        # Load watch history to detect watched status
+        history_path = data_dir / "watch_history.json"
+        watched_ids: set[str] = set()
+        if history_path.exists():
+            try:
+                h_data = json.loads(history_path.read_text(encoding="utf-8"))
+                for entry in h_data.get("entries") or []:
+                    if entry and entry.get("id"):
+                        watched_ids.add(entry["id"])
+            except Exception:
+                pass
+
+        # Scan existing vault notes for already-indexed video IDs
+        indexed_in_vault = find_vault_indexed_video_ids(cfg.vault_path)
+        console.print(f"[cyan]Loaded {len(watched_ids)} watched video IDs from history.[/cyan]")
+        console.print(f"[cyan]Found {len(indexed_in_vault)} video IDs already referenced in Vault.[/cyan]")
+
+        # Load incremental Jev cache
+        cache_path = get_triage_cache_path()
+        cache: dict[str, dict[str, Any]] = {}
+        if cache_path.exists():
+            try:
+                cache = json.loads(cache_path.read_text(encoding="utf-8"))
+                console.print(f"[cyan]Loaded {len(cache)} cached Jev evaluations.[/cyan]")
+            except Exception:
+                cache = {}
+
+        # Load target video entries
+        data = json.loads(src_path.read_text(encoding="utf-8"))
+        raw_entries = data.get("entries") or []
+        if sample:
+            raw_entries = raw_entries[:sample]
+
+        # Separate cached entries from entries needing Jev evaluation
+        needed_entries: list[dict[str, Any]] = []
+        final_results: list[dict[str, Any]] = []
+
+        for entry in raw_entries:
+            if not entry:
+                continue
+            v_id = entry.get("id") or ""
+            if not v_id:
+                continue
+            if v_id in cache and not force:
+                # Reuse cached semantic evaluation, update dynamic flags (watched, in_vault)
+                cached_res = dict(cache[v_id])
+                cached_res["watched"] = "yes" if v_id in watched_ids else "no"
+                cached_res["in_vault"] = "yes" if v_id in indexed_in_vault else "no"
+                act, reason = determine_action_with_reason(
+                    is_watched=(cached_res["watched"] == "yes"),
+                    quality=float(cached_res.get("quality", 0.0)),
+                    time_sensitivity=cached_res.get("time_sensitivity", "ephemeral"),
+                    raw_action=cached_res.get("action", "keep_to_watch"),
+                    domain=cached_res.get("domain", ""),
+                    title=cached_res.get("title", ""),
+                    channel=cached_res.get("channel", ""),
+                )
+                cached_res["action"] = act
+                cached_res["reason"] = reason
+                final_results.append(cached_res)
+            else:
+                needed_entries.append(entry)
+
+        console.print(
+            f"[bold green]Triaging {len(raw_entries)} videos:[/bold green] "
+            f"[cyan]{len(final_results)} from cache[/cyan], "
+            f"[yellow]{len(needed_entries)} new evaluations needed via Jev[/yellow]."
+        )
+
+        if needed_entries:
+            api_key = get_api_key()
+            client = TypeSafeClient(api_key=api_key)
+
+            def classify_video(client: TypeSafeClient, entry: dict[str, Any]) -> dict[str, Any]:
+                video_id = entry.get("id") or ""
+                title = entry.get("title") or "Unknown"
+                channel = entry.get("uploader") or entry.get("channel") or "Unknown"
+                duration = int(entry.get("duration") or 0) // 60
+                is_watched = video_id in watched_ids
+                is_in_vault = video_id in indexed_in_vault
+
+                doc = f"Video Title: {title}\nChannel: {channel}\nDuration: {duration} mins\nWatched: {is_watched}"
+
+                res = client.system_one(
+                    state={"document": doc},
+                    questions={
+                        "time_sensitivity": Choice(
+                            instructions="How time-sensitive is the knowledge or content in this video?",
+                            criteria=TIME_SENSITIVITY,
+                        ),
+                        "still_current": Noul(
+                            instructions="Is this video likely still accurate, relevant, or worth watching today?"
+                        ),
+                        "domain": Choice(
+                            instructions="Which primary domain does this video best belong to?",
+                            criteria=DOMAIN_CHOICES,
+                        ),
+                        "quality": Score(
+                            instructions=(
+                                "How substantive, well-crafted, and intellectually or "
+                                "practically valuable is this video?"
+                            ),
+                            criteria=QUALITY_LEVELS,
+                        ),
+                        "action": Choice(
+                            instructions=(
+                                "Given watch status, substance, and lasting value, what is the best triage action?"
+                            ),
+                            criteria=ACTION_CHOICES,
+                        ),
+                    },
+                )
+
+                ans = res.answers
+                time_sens = ans["time_sensitivity"].choice
+                qual_val = ans["quality"].score
+                raw_action = ans["action"].choice
+                calibrated_action, action_reason = determine_action_with_reason(
+                    is_watched=is_watched,
+                    quality=qual_val,
+                    time_sensitivity=time_sens,
+                    raw_action=raw_action,
+                    domain=ans["domain"].choice,
+                    title=title,
+                    channel=channel,
+                )
+
+                return {
+                    "id": video_id,
+                    "title": title,
+                    "channel": channel,
+                    "duration_min": duration,
+                    "url": f"https://www.youtube.com/watch?v={video_id}",
+                    "watched": "yes" if is_watched else "no",
+                    "in_vault": "yes" if is_in_vault else "no",
+                    "time_sensitivity": time_sens,
+                    "still_current": f"{ans['still_current'].noul:.2f}",
+                    "domain": ans["domain"].choice,
+                    "quality": qual_val,
+                    "action": calibrated_action,
+                    "confidence": f"{ans['action'].confidence:.2f}",
+                    "reason": action_reason,
+                }
+
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = {submit(executor, classify_video, client, e): e for e in needed_entries}
+                processed = 0
+                for fut in as_completed(futures):
+                    try:
+                        res = fut.result()
+                        final_results.append(res)
+                        cache[res["id"]] = res
+                        processed += 1
+                        act = res["action"].upper()
+                        console.print(
+                            f"  [{len(final_results)}/{len(raw_entries)}] [{act}] "
+                            f"{res['title'][:45]} ({res['domain']}, {res['time_sensitivity']})"
+                        )
+                        if processed % 50 == 0:
+                            cache_path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+                    except Exception as err:
+                        console.print(f"[red]Error triaging item:[/red] {err}")
+
+            # Final update cache file
+            cache_path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+
+        # Summary table
+        table = Table(title="YouTube Triage Summary")
+        table.add_column("Action", style="bold")
+        table.add_column("Count", justify="right")
+        table.add_column("Percentage", justify="right")
+
+        action_counts: dict[str, int] = {}
+        for r in final_results:
+            action_counts[r["action"]] = action_counts.get(r["action"], 0) + 1
+
+        total = len(final_results) or 1
+        for act, cnt in sorted(action_counts.items(), key=lambda x: -x[1]):
+            table.add_row(act, str(cnt), f"{cnt / total * 100:.1f}%")
+
+        console.print(table)
+
+        if apply:
+            tsv_path = get_triage_tsv_path()
+            existing_ledger: dict[str, dict[str, Any]] = {}
+            if tsv_path.exists():
+                try:
+                    with tsv_path.open(encoding="utf-8") as f:
+                        for row in csv.DictReader(f, delimiter="\t"):
+                            if row.get("id"):
+                                existing_ledger[row["id"]] = row
+                except Exception:
+                    pass
+
+            for r in final_results:
+                existing_ledger[r["id"]] = r
+
+            fieldnames = [
+                "id", "title", "channel", "duration_min", "url", "watched",
+                "in_vault", "time_sensitivity", "still_current", "domain",
+                "quality", "action", "confidence", "reason",
+            ]
+            with tsv_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter="\t", extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(existing_ledger.values())
+            console.print(
+                f"\n[green]✓ Triage ledger updated at {tsv_path} ({len(existing_ledger)} total entries)[/green]"
+            )
+        else:
+            console.print("\n[dim]Dry run complete. Pass --apply to write data/youtube_triage.tsv[/dim]")

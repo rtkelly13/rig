@@ -55,6 +55,7 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 ## Standards
 
 - **Package Manager**: `uv` for Python, `pnpm` for the Tailwind build
+- **Local Relational & Analytics Database**: DuckDB (`duckdb`). Always prefer DuckDB for local analytics, structured ledger querying, and cross-referencing high-volume JSON/metadata feeds to prevent repetitive API calls.
 - **Lint/Format**: Ruff (strict rules), Pyright (strict type checking), Bandit (security)
 - **Workflow**:
   - All changes **MUST** be made via Pull Request (no direct pushes to `main`).
@@ -65,6 +66,7 @@ Mark tests so the CI-safe subset can be run without external dependencies:
   - **Pyright**: Strict-mode type checking.
   - **Bandit**: Automated security scanning.
   - **Pytest**: Coverage-enforced testing.
+
 
 ## Working Rules
 
