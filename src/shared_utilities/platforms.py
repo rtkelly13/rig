@@ -1,0 +1,121 @@
+"""Which operating systems a tool supports, detected one way everywhere.
+
+Two kinds of platform check exist, and each has one spelling:
+
+- **Capability gates** answer "does this command run here at all?". Decorate the
+  command with :func:`requires`. It refuses cleanly off-platform, tags the command's
+  ``--help`` text, and records the platforms on the function so tooling (the README
+  table, the entry-point smoke test) can list Windows-only commands without reading
+  their bodies.
+- **Low-level branches** inside code that already knows it may run anywhere (path
+  semantics, process flags) test ``sys.platform == "win32"`` literally. Pyright
+  narrows on that exact expression, which is what makes ``ctypes.windll`` and
+  ``winreg`` type-check; a helper function would hide it. Never ``os.name`` or
+  ``platform.system()``: :func:`get_current_platform` reads ``sys.platform`` too.
+"""
+
+from __future__ import annotations
+
+import functools
+import sys
+from collections.abc import Callable
+from enum import StrEnum
+from typing import Any, TypeVar, cast
+
+import click
+import typer
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+PLATFORMS_ATTR = "__platforms__"
+
+
+class Platform(StrEnum):
+    """Supported operating systems."""
+
+    WINDOWS = "Windows"
+    MACOS = "macOS"
+    LINUX = "Linux"
+    UNKNOWN = "Unknown"
+
+
+def get_current_platform() -> Platform:
+    """Detect the operating system this process runs on.
+
+    Reads ``sys.platform``, the same value the low-level branches test, so one
+    monkeypatch of ``sys.platform`` moves both kinds of check together.
+    """
+    if sys.platform == "win32":
+        return Platform.WINDOWS
+    if sys.platform == "darwin":
+        return Platform.MACOS
+    if sys.platform.startswith("linux"):
+        return Platform.LINUX
+    return Platform.UNKNOWN
+
+
+def platform_label(platforms: tuple[Platform, ...]) -> str:
+    """Human label for a set of platforms: ``Windows``, ``Windows/macOS``."""
+    return "/".join(p.value for p in platforms)
+
+
+def supported_platforms(func: Callable[..., Any]) -> tuple[Platform, ...] | None:
+    """The platforms a :func:`requires`-decorated function declared, else None (portable)."""
+    value: object = getattr(func, PLATFORMS_ATTR, None)
+    if not isinstance(value, tuple):
+        return None
+    return tuple(p for p in cast(tuple[object, ...], value) if isinstance(p, Platform))
+
+
+def requires(*platforms: Platform) -> Callable[[F], F]:
+    """Mark a CLI command as running only on ``platforms``.
+
+    Off-platform the command prints ``<name> is only available on <platforms>.`` to
+    stderr and exits 1, instead of failing later with an import error or traceback.
+    The first docstring line gains a ``[Windows only]`` suffix so ``--help`` shows it.
+    Apply it under the Typer ``@app.command`` decorator.
+    """
+    if not platforms:
+        raise ValueError("requires() needs at least one platform")
+    declared = tuple(platforms)
+    label = platform_label(declared)
+
+    def decorator(func: F) -> F:
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            if get_current_platform() not in declared:
+                typer.echo(f"{_command_name(func)} is only available on {label}.", err=True)
+                raise typer.Exit(code=1)
+            return func(*args, **kwargs)
+
+        wrapper.__doc__ = _tag_doc(func.__doc__, label)
+        setattr(wrapper, PLATFORMS_ATTR, declared)
+        return wrapper  # type: ignore[return-value]
+
+    return decorator
+
+
+def _command_name(func: Callable[..., Any]) -> str:
+    """The name the user typed (``status``), falling back to the function name."""
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None and ctx.info_name:
+        return ctx.info_name
+    return func.__name__.removesuffix("_cmd").replace("_", "-")
+
+
+def _tag_doc(doc: str | None, label: str) -> str:
+    tag = f"[{label} only]"
+    if not doc:
+        return tag
+    first, sep, rest = doc.partition("\n")
+    return f"{first.rstrip()} {tag}{sep}{rest}"
+
+
+__all__ = [
+    "PLATFORMS_ATTR",
+    "Platform",
+    "get_current_platform",
+    "platform_label",
+    "requires",
+    "supported_platforms",
+]

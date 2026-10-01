@@ -19,6 +19,7 @@ from desktop_manager.claude_sessions.discovery import (
     process_is_alive,
 )
 from desktop_manager.claude_sessions.plan import assign_slots, is_idle_shell_title
+from shared_utilities.platforms import Platform, requires
 
 claude_sessions_app = typer.Typer(
     name="claude-sessions",
@@ -202,6 +203,7 @@ def _desktops() -> list[dict[str, object]]:
 
 
 @claude_sessions_app.command(name="terminals")
+@requires(Platform.WINDOWS)
 def terminals_cmd(
     as_json: bool = typer.Option(False, "--json", help="Desktops, windows, screen slots and tabs, for the skill."),
 ) -> None:
@@ -237,6 +239,7 @@ def terminals_cmd(
 
 
 @claude_sessions_app.command(name="place")
+@requires(Platform.WINDOWS)
 def place_cmd(
     hwnd: int = typer.Argument(..., help="Window handle, from `terminals`."),
     screen: int = typer.Option(..., "--screen", min=1, help="Monitor number, as in the workspace plan."),
@@ -274,6 +277,7 @@ def _resolve(ids: list[str], found: Discovery) -> list[SessionRecord]:
 
 
 @claude_sessions_app.command(name="recover")
+@requires(Platform.WINDOWS)
 def recover_cmd(
     session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),  # noqa: B008
     all_sessions: bool = typer.Option(False, "--all", help="Resume every session `list` would show."),

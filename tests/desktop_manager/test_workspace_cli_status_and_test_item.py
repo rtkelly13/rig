@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from desktop_manager.windows_workspace import DesktopPlan, WindowSnapshot, WorkspacePlan
@@ -14,7 +15,7 @@ def test_status_command_rejects_non_windows(monkeypatch):
     result = runner.invoke(app, ["workspace", "status"])
 
     assert result.exit_code == 1
-    assert "only available on Windows" in result.stdout
+    assert "only available on Windows" in result.output
 
 
 def test_status_command_prints_current_windows(monkeypatch):
@@ -82,6 +83,7 @@ def test_status_command_replaces_unprintable_window_title_chars(monkeypatch):
     assert "Optimize Claude Code token usage and settings" in result.stdout
 
 
+@pytest.mark.usefixtures("as_windows")
 def test_test_item_command_uses_launch_single_entry(monkeypatch, tmp_path: Path):
     from desktop_manager.cli import app
 
@@ -107,6 +109,7 @@ def test_test_item_command_uses_launch_single_entry(monkeypatch, tmp_path: Path)
     assert "Desktop 1: Work" in result.stdout
 
 
+@pytest.mark.usefixtures("as_windows")
 def test_test_item_command_reports_missing_config(tmp_path: Path):
     from desktop_manager.cli import app
 

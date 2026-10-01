@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-pytestmark = pytest.mark.ci
+pytestmark = [pytest.mark.ci, pytest.mark.usefixtures("as_windows")]
 
 
 def _write_plan(tmp_path: Path, *, features: dict[str, object] | None = None) -> Path:

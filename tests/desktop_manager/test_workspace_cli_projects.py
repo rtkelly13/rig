@@ -17,7 +17,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
+
+pytestmark = pytest.mark.usefixtures("as_windows")
 
 # ---------------------------------------------------------------------------
 # projects list

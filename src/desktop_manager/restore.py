@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1980,7 +1981,7 @@ def _is_bare_executable_name(path: str) -> bool:
 
 
 def _resolve_executable_on_path(path: str) -> str | None:
-    if os.name != "nt":
+    if sys.platform != "win32":
         return None
 
     try:

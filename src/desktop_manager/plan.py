@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -32,7 +33,7 @@ PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 
 def default_plan_path() -> Path:
-    if os.name == "nt":
+    if sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
         if appdata:
             return Path(appdata) / "workspace-manager" / "windows-workspace.json"

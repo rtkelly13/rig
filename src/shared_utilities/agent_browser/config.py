@@ -27,8 +27,8 @@ headed settings bind only at daemon startup.
 from __future__ import annotations
 
 import os
-import platform
 import subprocess
+import sys
 from pathlib import Path
 
 from rich.console import Console
@@ -85,7 +85,7 @@ def get_user_env_var(var_name: str) -> str | None:
     if value:
         return value
 
-    if platform.system() == "Windows":
+    if sys.platform == "win32":
         result = subprocess.run(
             [
                 "powershell",
@@ -117,7 +117,7 @@ def set_user_env_var(var_name: str, value: str) -> bool:
     macOS/Linux appends a guarded ``export`` line to the shell profile.
     Returns ``True`` on success.
     """
-    if platform.system() == "Windows":
+    if sys.platform == "win32":
         result = subprocess.run(
             [
                 "powershell",
@@ -187,7 +187,7 @@ def is_agent_browser_daemon_running() -> bool:
     advisory hint, so any probe error is swallowed.
     """
     try:
-        if platform.system() == "Windows":
+        if sys.platform == "win32":
             result = subprocess.run(
                 [
                     "powershell",

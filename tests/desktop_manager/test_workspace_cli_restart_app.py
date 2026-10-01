@@ -14,6 +14,8 @@ from desktop_manager.windows_workspace import (
     restart_app_entries,
 )
 
+pytestmark = pytest.mark.usefixtures("as_windows")
+
 
 def _fork_entry(name: str = "Fork") -> LaunchEntry:
     return LaunchEntry(

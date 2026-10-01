@@ -616,7 +616,8 @@ class TestResolveScreenCount:
         plan = WorkspacePlan(desktops=[])
         assert resolve_screen_count(plan, expected_screen_count=-1) == 0
 
-    def test_inferred_from_plan_entries(self) -> None:
+    def test_inferred_from_plan_entries(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("sys.platform", "linux")
         entry = LaunchEntry(
             name="App",
             type="app",
@@ -628,7 +629,8 @@ class TestResolveScreenCount:
         result = resolve_screen_count(plan)
         assert result == 2
 
-    def test_empty_plan_returns_zero(self) -> None:
+    def test_empty_plan_returns_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("sys.platform", "linux")
         plan = WorkspacePlan(desktops=[])
         assert resolve_screen_count(plan) == 0
 

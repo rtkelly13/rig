@@ -1,6 +1,9 @@
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
+
+pytestmark = pytest.mark.usefixtures("as_windows")
 
 
 def test_launch_file_command_uses_launch_path(monkeypatch, tmp_path: Path):

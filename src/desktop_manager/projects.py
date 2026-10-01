@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -464,7 +465,7 @@ def clone_project(
         _cleanup_failed_clone(target_path)
         stderr = getattr(exc, "stderr", None)
         output = str(stderr) if stderr is not None else str(exc)
-        if os.name == "nt" and "invalid path" in output.lower():
+        if sys.platform == "win32" and "invalid path" in output.lower():
             msg = (
                 f"Clone failed for {repo_name}: repository contains Windows-incompatible paths. "
                 f"Use a non-Windows checkout or sanitize the repo history first."
@@ -480,7 +481,7 @@ def _cleanup_failed_clone(target_path: Path) -> None:
     """Best-effort cleanup for a failed clone target."""
     if not target_path.exists():
         return
-    if os.name == "nt":
+    if sys.platform == "win32":
         tracing.run(
             [
                 "powershell",
@@ -498,7 +499,7 @@ def _cleanup_failed_clone(target_path: Path) -> None:
 
 def _create_directory_link(link_path: Path, resolved: Path) -> None:
     """Create a directory junction or symlink for *resolved* at *link_path*."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         import _winapi  # noqa: PLC0415
 
         _winapi.CreateJunction(str(resolved), str(link_path))
@@ -545,7 +546,7 @@ def unlink_project(name: str) -> Path:
 
 def _is_junction(path: Path) -> bool:
     """Return True if *path* is a Windows junction point."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return False
     try:
         import ctypes  # noqa: PLC0415

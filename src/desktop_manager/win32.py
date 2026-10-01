@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -66,7 +67,7 @@ def _send_virtual_desktop_hotkey(direction: str, *, settle_seconds: float, reaso
 
 
 def ensure_windows() -> None:
-    if os.name != "nt":
+    if sys.platform != "win32":
         raise RuntimeError("Windows virtual desktop automation is only available on Windows.")
 
 

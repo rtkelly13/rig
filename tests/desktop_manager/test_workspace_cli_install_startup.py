@@ -141,4 +141,4 @@ def test_install_startup_rejects_non_windows(monkeypatch):
     result = runner.invoke(app, ["workspace", "install-startup"])
 
     assert result.exit_code == 1
-    assert "only available on Windows" in result.stdout
+    assert "only available on Windows" in result.output

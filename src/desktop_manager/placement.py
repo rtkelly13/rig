@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from fractions import Fraction
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def validate_plan(plan: WorkspacePlan, *, require_existing_paths: bool = False) 
     substitutions = plan.substitutions()
     if not plan.desktops:
         errors.append("Workspace plan must define at least one desktop")
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             monitor_count = len(monitor_work_areas())
         except Exception:
@@ -234,7 +235,7 @@ def monitor_shortfall(plan: WorkspacePlan) -> tuple[int, int] | None:
         (entry.placement.screen for desktop in plan.desktops for entry in desktop.launch if entry.placement),
         default=0,
     )
-    if required <= 1 or os.name != "nt":
+    if required <= 1 or sys.platform != "win32":
         return None
     try:
         live = len(monitor_work_areas())
@@ -291,7 +292,7 @@ def resolve_screen_count(plan: WorkspacePlan, expected_screen_count: int | None 
     if expected_screen_count is not None:
         return max(0, expected_screen_count)
 
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             detected_count = len(monitor_work_areas())
             if detected_count > 0:

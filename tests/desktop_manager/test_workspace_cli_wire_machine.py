@@ -1,8 +1,11 @@
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from desktop_manager.windows_workspace import WorkspacePlan
+
+pytestmark = pytest.mark.usefixtures("as_windows")
 
 
 def test_wire_machine_command_saves_generated_plan(monkeypatch, tmp_path: Path):

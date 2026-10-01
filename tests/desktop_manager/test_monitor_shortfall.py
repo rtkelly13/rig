@@ -2,7 +2,7 @@
 
 Cover the pure decision function ``monitor_shortfall`` and the Notepad-note
 fallback ``open_monitor_shortfall_note``. Both run on any platform: the Windows
-branch is exercised by forcing ``os.name`` and stubbing the monitor query, and
+branch is exercised by forcing ``sys.platform`` and stubbing the monitor query, and
 the note writer's ``notepad.exe`` launch is stubbed so nothing is spawned.
 """
 
@@ -39,16 +39,16 @@ def _plan(*screens: int) -> WorkspacePlan:
 @pytest.mark.ci
 class TestMonitorShortfall:
     def test_none_on_non_windows(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("os.name", "posix")
+        monkeypatch.setattr("sys.platform", "linux")
         assert monitor_shortfall(_plan(1, 2, 3)) is None
 
     def test_shortfall_when_fewer_live_than_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr("sys.platform", "win32")
         monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
         assert monitor_shortfall(_plan(1, 2, 3)) == (3, 1)
 
     def test_none_when_enough_monitors(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr("sys.platform", "win32")
         monkeypatch.setattr(
             "desktop_manager.win32.monitor_work_areas",
             lambda: [(0, 0, 1, 1), (0, 0, 1, 1), (0, 0, 1, 1)],
@@ -56,12 +56,12 @@ class TestMonitorShortfall:
         assert monitor_shortfall(_plan(1, 2, 3)) is None
 
     def test_none_for_single_screen_plan(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr("sys.platform", "win32")
         monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [])
         assert monitor_shortfall(_plan(1)) is None
 
     def test_none_when_detection_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr("sys.platform", "win32")
 
         def _boom() -> list[tuple[int, int, int, int]]:
             raise RuntimeError("no display")

@@ -2,30 +2,11 @@
 
 from __future__ import annotations
 
-import platform
 from dataclasses import dataclass, field
-from enum import StrEnum
 
+from shared_utilities.platforms import Platform, get_current_platform
 
-class Platform(StrEnum):
-    """Supported operating systems."""
-
-    WINDOWS = "Windows"
-    MACOS = "macOS"
-    LINUX = "Linux"
-    UNKNOWN = "Unknown"
-
-
-def get_current_platform() -> Platform:
-    """Detect current operating system."""
-    system = platform.system()
-    if system == "Windows":
-        return Platform.WINDOWS
-    if system == "Darwin":
-        return Platform.MACOS
-    if system == "Linux":
-        return Platform.LINUX
-    return Platform.UNKNOWN
+__all__ = ["Platform", "StepContext", "get_current_platform"]
 
 
 @dataclass

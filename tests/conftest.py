@@ -63,3 +63,11 @@ def pytest_collection_modifyitems(config, items) -> None:
         for item in items:
             if "windows" in item.keywords:
                 item.add_marker(skip_windows)
+
+
+@pytest.fixture
+def as_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pass ``@requires(Platform.WINDOWS)`` gates for CLI tests whose Windows calls are faked."""
+    from shared_utilities.platforms import Platform
+
+    monkeypatch.setattr("shared_utilities.platforms.get_current_platform", lambda: Platform.WINDOWS)

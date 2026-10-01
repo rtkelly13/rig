@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -292,7 +293,7 @@ def process_is_alive(pid: int, proc_start: str | None) -> bool:
     `procStart` is the process creation time as a Windows FILETIME (100ns ticks). Off
     Windows there is no start time to compare, so only existence is checked.
     """
-    if os.name != "nt":
+    if sys.platform != "win32":
         try:
             os.kill(pid, 0)
         except ProcessLookupError:

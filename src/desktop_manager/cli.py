@@ -21,6 +21,7 @@ from rich.console import Console
 from desktop_manager.claude_sessions.cli import claude_sessions_app
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from shared_utilities import tracing
+from shared_utilities.platforms import Platform, requires
 
 app = typer.Typer(name="desktop-manager", no_args_is_help=True, add_completion=False)
 workspace_app = typer.Typer(name="workspace", no_args_is_help=True, help="Windows workspace management commands.")
@@ -269,6 +270,7 @@ def _plan_for_scope(
 
 
 @workspace_app.command()
+@requires(Platform.WINDOWS)
 def restore(
     config: Path = typer.Option(
         None,
@@ -494,6 +496,7 @@ def _current_workspace_status_for_scope(
 
 
 @workspace_app.command()
+@requires(Platform.WINDOWS)
 def audit(
     config: Path = typer.Option(
         None,
@@ -683,14 +686,11 @@ def features_cmd(
 
 
 @workspace_app.command()
+@requires(Platform.WINDOWS)
 def status(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed window information."),
 ) -> None:
     """Show current desktop and window status."""
-    if sys.platform != "win32":
-        console.print("[red]Status is only available on Windows.[/red]")
-        raise typer.Exit(code=1)
-
     from desktop_manager.windows_workspace import current_workspace_status, get_virtual_desktop_count
 
     status_plan = current_workspace_status(desktop_count=get_virtual_desktop_count())
@@ -713,6 +713,7 @@ def status(
 
 
 @workspace_app.command(name="wire-machine")
+@requires(Platform.WINDOWS)
 def wire_machine(
     workspace: Path = typer.Option(
         ...,
@@ -747,6 +748,7 @@ def wire_machine(
 
 
 @workspace_app.command(name="export-plan")
+@requires(Platform.WINDOWS)
 def export_plan(
     workspace: Path = typer.Option(
         None,
@@ -775,10 +777,6 @@ def export_plan(
     ),
 ) -> None:
     """Capture the current desktop layout and export a draft restore plan."""
-    if sys.platform != "win32":
-        console.print("[red]Plan export is only available on Windows.[/red]")
-        raise typer.Exit(code=1)
-
     from desktop_manager.windows_workspace import (
         capture_workspace_plan,
         clear_virtual_desktop_event_callback,
@@ -807,6 +805,7 @@ def export_plan(
 
 
 @workspace_app.command(name="install-startup")
+@requires(Platform.WINDOWS)
 def install_startup(
     config: Path = typer.Option(
         None,
@@ -823,10 +822,6 @@ def install_startup(
     silently skips Startup-folder items on fast-startup boots, lock/unlock, and
     RDP reconnects.
     """
-    if sys.platform != "win32":
-        console.print("[red]Startup installation is only available on Windows.[/red]")
-        raise typer.Exit(code=1)
-
     from desktop_manager.windows_workspace import (
         STARTUP_TASK_NAME,
         legacy_startup_script_paths,
@@ -890,6 +885,7 @@ def install_startup(
 
 
 @workspace_app.command(name="name-desktops")
+@requires(Platform.WINDOWS)
 def name_desktops(
     config: Path = typer.Option(
         None,
@@ -903,10 +899,6 @@ def name_desktops(
     Windows periodically drops user-assigned desktop names; restore re-applies
     them on every run, but this reapplies them on demand without a full restore.
     """
-    if sys.platform != "win32":
-        console.print("[red]Desktop naming is only available on Windows.[/red]")
-        raise typer.Exit(code=1)
-
     from desktop_manager.windows_workspace import load_plan
 
     config_path = config or _config_option()
@@ -967,6 +959,7 @@ def _current_user_id() -> str:
 
 
 @workspace_app.command(name="test-item")
+@requires(Platform.WINDOWS)
 def test_item(
     name: str = typer.Option(..., "--name", help="Name of the launch entry to test."),
     desktop: str | None = typer.Option(None, "--desktop", help="Name of the desktop containing the entry."),
@@ -1015,6 +1008,7 @@ def test_item(
 
 
 @workspace_app.command(name="restart-app")
+@requires(Platform.WINDOWS)
 def restart_app(
     name: str = typer.Option(..., "--name", help="Name of the launch entry/app to restart (e.g. Fork)."),
     desktop: str | None = typer.Option(
@@ -1073,6 +1067,7 @@ def restart_app(
 
 
 @workspace_app.command(name="launch-file")
+@requires(Platform.WINDOWS)
 def launch_file(
     entry_file: Path = typer.Option(..., "--entry-file", help="Path to a JSON file containing one launch entry."),
     config: Path | None = typer.Option(
@@ -1104,6 +1099,7 @@ def launch_file(
 
 
 @workspace_app.command(name="detect-app")
+@requires(Platform.WINDOWS)
 def detect_app(
     name: str | None = typer.Option(None, "--name", help="Name of the launch entry to check."),
     desktop: str | None = typer.Option(None, "--desktop", help="Only check entries on this desktop."),

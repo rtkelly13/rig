@@ -63,4 +63,4 @@ def test_export_plan_command_rejects_non_windows(monkeypatch):
     result = runner.invoke(app, ["workspace", "export-plan"])
 
     assert result.exit_code == 1
-    assert "only available on Windows" in result.stdout
+    assert "only available on Windows" in result.output
