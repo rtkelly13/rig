@@ -168,7 +168,9 @@ def _window_placement(hwnd: int) -> dict[str, object]:
     desktop: int | None = None
     slot: str | None = None
     try:
-        from pyvda import AppView  # pyright: ignore[reportMissingTypeStubs]
+        from pyvda import (  # pyright: ignore[reportMissingTypeStubs,reportMissingImports]
+            AppView,  # pyright: ignore[reportUnknownVariableType]
+        )
 
         desktop = int(AppView(hwnd).desktop.number)  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
     except Exception:  # noqa: BLE001 - facts only; a window mid-move has no desktop yet
@@ -185,9 +187,12 @@ def _window_placement(hwnd: int) -> dict[str, object]:
 
 def _desktops() -> list[dict[str, object]]:
     try:
-        from pyvda import VirtualDesktop, get_virtual_desktops  # pyright: ignore[reportMissingTypeStubs]
+        from pyvda import (  # pyright: ignore[reportMissingTypeStubs,reportMissingImports]
+            VirtualDesktop,  # pyright: ignore[reportUnknownVariableType]
+            get_virtual_desktops,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        current = VirtualDesktop.current().number  # pyright: ignore[reportUnknownMemberType]
+        current = VirtualDesktop.current().number  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
         return [
             {"number": d.number, "name": d.name, "current": d.number == current}  # pyright: ignore[reportUnknownMemberType]
             for d in get_virtual_desktops()  # pyright: ignore[reportUnknownVariableType]

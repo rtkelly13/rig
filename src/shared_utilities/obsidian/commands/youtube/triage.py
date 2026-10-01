@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -23,13 +24,21 @@ from shared_utilities.obsidian.commands.youtube.taxonomy import (
     DOMAIN_CHOICES,
     QUALITY_LEVELS,
     TIME_SENSITIVITY,
-    determine_action,
     determine_action_with_reason,
 )
 from shared_utilities.obsidian.config import Config
 from shared_utilities.tracing import init_tracing, span, submit
 
 console = Console()
+
+
+def _answer[T](answers: Mapping[str, object], key: str, kind: type[T]) -> T:
+    """Return ``answers[key]`` narrowed to the answer type its question was asked as."""
+    answer = answers[key]
+    if not isinstance(answer, kind):
+        msg = f"Expected {kind.__name__} for {key!r}, got {type(answer).__name__}"
+        raise TypeError(msg)
+    return answer
 
 
 def triage_videos(
@@ -40,7 +49,7 @@ def triage_videos(
     force: bool = typer.Option(False, "--force", help="Bypass cache and force re-evaluating with Jev"),
 ) -> None:
     """Run Jev System One question battery over extracted videos with incremental caching."""
-    from typesafe_sdk import Choice, Noul, Score, TypeSafeClient
+    from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score, ScoreAnswer, TypeSafeClient
 
     init_tracing("vault-youtube")
     with span("triage_videos", source=source, apply=apply):
@@ -57,8 +66,9 @@ def triage_videos(
         watched_ids: set[str] = set()
         if history_path.exists():
             try:
-                h_data = json.loads(history_path.read_text(encoding="utf-8"))
-                for entry in h_data.get("entries") or []:
+                h_data: dict[str, Any] = json.loads(history_path.read_text(encoding="utf-8"))
+                h_entries: list[dict[str, Any] | None] = h_data.get("entries") or []
+                for entry in h_entries:
                     if entry and entry.get("id"):
                         watched_ids.add(entry["id"])
             except Exception:
@@ -80,8 +90,8 @@ def triage_videos(
                 cache = {}
 
         # Load target video entries
-        data = json.loads(src_path.read_text(encoding="utf-8"))
-        raw_entries = data.get("entries") or []
+        data: dict[str, Any] = json.loads(src_path.read_text(encoding="utf-8"))
+        raw_entries: list[dict[str, Any]] = data.get("entries") or []
         if sample:
             raw_entries = raw_entries[:sample]
 
@@ -135,7 +145,8 @@ def triage_videos(
 
                 doc = f"Video Title: {title}\nChannel: {channel}\nDuration: {duration} mins\nWatched: {is_watched}"
 
-                res = client.system_one(
+                # The SDK's recursive JSON state alias leaves the overload partially unknown.
+                res = client.system_one(  # pyright: ignore[reportUnknownMemberType]
                     state={"document": doc},
                     questions={
                         "time_sensitivity": Choice(
@@ -166,15 +177,18 @@ def triage_videos(
                 )
 
                 ans = res.answers
-                time_sens = ans["time_sensitivity"].choice
-                qual_val = ans["quality"].score
-                raw_action = ans["action"].choice
+                time_sens = _answer(ans, "time_sensitivity", ChoiceAnswer).choice
+                qual_val = _answer(ans, "quality", ScoreAnswer).score
+                action_ans = _answer(ans, "action", ChoiceAnswer)
+                raw_action = action_ans.choice
+                domain = _answer(ans, "domain", ChoiceAnswer).choice
+                still_current = _answer(ans, "still_current", NoulAnswer).noul
                 calibrated_action, action_reason = determine_action_with_reason(
                     is_watched=is_watched,
                     quality=qual_val,
                     time_sensitivity=time_sens,
                     raw_action=raw_action,
-                    domain=ans["domain"].choice,
+                    domain=domain,
                     title=title,
                     channel=channel,
                 )
@@ -188,11 +202,11 @@ def triage_videos(
                     "watched": "yes" if is_watched else "no",
                     "in_vault": "yes" if is_in_vault else "no",
                     "time_sensitivity": time_sens,
-                    "still_current": f"{ans['still_current'].noul:.2f}",
-                    "domain": ans["domain"].choice,
+                    "still_current": f"{still_current:.2f}",
+                    "domain": domain,
                     "quality": qual_val,
                     "action": calibrated_action,
-                    "confidence": f"{ans['action'].confidence:.2f}",
+                    "confidence": f"{action_ans.confidence:.2f}",
                     "reason": action_reason,
                 }
 
@@ -250,9 +264,20 @@ def triage_videos(
                 existing_ledger[r["id"]] = r
 
             fieldnames = [
-                "id", "title", "channel", "duration_min", "url", "watched",
-                "in_vault", "time_sensitivity", "still_current", "domain",
-                "quality", "action", "confidence", "reason",
+                "id",
+                "title",
+                "channel",
+                "duration_min",
+                "url",
+                "watched",
+                "in_vault",
+                "time_sensitivity",
+                "still_current",
+                "domain",
+                "quality",
+                "action",
+                "confidence",
+                "reason",
             ]
             with tsv_path.open("w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter="\t", extrasaction="ignore")

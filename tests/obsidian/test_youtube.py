@@ -271,6 +271,3 @@ def test_promote_command(monkeypatch, tmp_path: Path):
     content = arch_index.read_text(encoding="utf-8")
     assert "https://www.youtube.com/watch?v=123" in content
     assert "https://www.youtube.com/watch?v=456" not in content
-
-
-

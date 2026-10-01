@@ -34,12 +34,16 @@ def extract_youtube_cookies(profile: str) -> dict[str, str]:
 
     try:
         cmd = [
-            "uvx", "yt-dlp",
-            "--cookies-from-browser", profile,
-            "--cookies", str(tmp_path),
+            "uvx",
+            "yt-dlp",
+            "--cookies-from-browser",
+            profile,
+            "--cookies",
+            str(tmp_path),
             "https://www.youtube.com",
             "--dump-json",
-            "--playlist-items", "0",
+            "--playlist-items",
+            "0",
         ]
         res = traced_run(cmd, capture_output=True, text=True, check=False)
         if res.returncode != 0:
@@ -59,7 +63,7 @@ def generate_sapisid_auth(cookies: dict[str, str], origin: str = "https://www.yo
     if not sapisid:
         return ""
     ts = int(time.time())
-    h = hashlib.sha1(f"{ts} {sapisid} {origin}".encode()).hexdigest()
+    h = hashlib.sha1(f"{ts} {sapisid} {origin}".encode(), usedforsecurity=False).hexdigest()
     return f"SAPISIDHASH {ts}_{h}"
 
 
@@ -143,17 +147,16 @@ def cleanup_watch_later(
 
     # Select candidates marked clear_down that are in WL and have not yet been marked removed
     candidates = [
-        r for r in reader
-        if r.get("action") == "clear_down"
-        and r.get("removed") != "yes"
-        and (not wl_ids or r.get("id") in wl_ids)
+        r
+        for r in reader
+        if r.get("action") == "clear_down" and r.get("removed") != "yes" and (not wl_ids or r.get("id") in wl_ids)
     ]
 
     if deleted_only:
         candidates = [
-            r for r in candidates
-            if r.get("reason") == "video_deleted_or_private"
-            or r.get("title") in ("[Deleted video]", "[Private video]")
+            r
+            for r in candidates
+            if r.get("reason") == "video_deleted_or_private" or r.get("title") in ("[Deleted video]", "[Private video]")
         ]
 
     console.print(f"Found [bold yellow]{len(candidates)}[/bold yellow] candidates to clear from Watch Later.")
@@ -415,4 +418,3 @@ def cleanup_subscriptions(
             f"\n[green]✓ Unsubscribe complete: unsubscribed from {unsub_count} channels. "
             f"({remaining} remaining to clean)[/green]"
         )
-

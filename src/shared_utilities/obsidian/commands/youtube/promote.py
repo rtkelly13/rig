@@ -29,7 +29,10 @@ FOLDER_CONFIG: dict[str, dict[str, str | list[str]]] = {
     "Resources/Engineering/Engineering-Process": {
         "title": "Software Craft & Engineering Process",
         "tags": ["engineering", "software-craft"],
-        "description": "Curated masterclasses on code quality, testing methodologies, performance engineering, and systems craftsmanship.",
+        "description": (
+            "Curated masterclasses on code quality, testing methodologies, performance "
+            "engineering, and systems craftsmanship."
+        ),
     },
     "Resources/Languages": {
         "title": "Programming Languages & Compilers",
@@ -39,42 +42,60 @@ FOLDER_CONFIG: dict[str, dict[str, str | list[str]]] = {
     "Resources/Data/Databases": {
         "title": "Databases & Data Engineering",
         "tags": ["data", "databases"],
-        "description": "Curated deep dives into database engines, analytical storage formats, SQL engines, and data architecture.",
+        "description": (
+            "Curated deep dives into database engines, analytical storage formats, SQL engines, and data architecture."
+        ),
     },
     "Resources/Engineering/AI": {
         "title": "Artificial Intelligence & Machine Learning",
         "tags": ["ai", "machine-learning"],
-        "description": "Curated lectures and technical explorations in neural networks, LLM architectures, and AI systems.",
+        "description": (
+            "Curated lectures and technical explorations in neural networks, LLM architectures, and AI systems."
+        ),
     },
     "Resources/Cloud": {
         "title": "Cloud Infrastructure & DevOps",
         "tags": ["cloud", "devops"],
-        "description": "Curated presentations on cloud architecture, container platforms, infrastructure-as-code, and observability.",
+        "description": (
+            "Curated presentations on cloud architecture, container platforms, "
+            "infrastructure-as-code, and observability."
+        ),
     },
     "Resources/Tools": {
         "title": "Developer Tools & Workflows",
         "tags": ["tools", "developer-tools"],
-        "description": "Curated guides and deep dives on terminal environments, CLI tooling, and developer productivity workflows.",
+        "description": (
+            "Curated guides and deep dives on terminal environments, CLI tooling, and developer productivity workflows."
+        ),
     },
     "Resources/Leadership": {
         "title": "Engineering Leadership & Management",
         "tags": ["leadership", "management"],
-        "description": "Curated talks on technical leadership, organizational scaling, engineering strategy, and engineering culture.",
+        "description": (
+            "Curated talks on technical leadership, organizational scaling, "
+            "engineering strategy, and engineering culture."
+        ),
     },
     "Resources/Design": {
         "title": "Design, Cinematography & Media Craft",
         "tags": ["design", "media-craft"],
-        "description": "Curated video essays, cinematography analyses, storytelling masterclasses, and visual design breakdowns.",
+        "description": (
+            "Curated video essays, cinematography analyses, storytelling masterclasses, and visual design breakdowns."
+        ),
     },
     "Resources/Personal/General": {
         "title": "Civil Infrastructure & Transit Networks",
         "tags": ["infrastructure", "transit"],
-        "description": "Curated explorations into railway systems, urban planning, and civil engineering infrastructure.",
+        "description": (
+            "Curated explorations into railway systems, urban planning, and civil engineering infrastructure."
+        ),
     },
     "Resources/Personal/Tech": {
         "title": "Hardware, Systems & Tech Commentary",
         "tags": ["hardware", "homelab", "tech"],
-        "description": "Curated deep dives into computer architecture, silicon hardware, homelabs, and technical commentary.",
+        "description": (
+            "Curated deep dives into computer architecture, silicon hardware, homelabs, and technical commentary."
+        ),
     },
 }
 
@@ -87,9 +108,11 @@ def build_video_index_content(
     config = FOLDER_CONFIG.get(
         subfolder,
         {
-            "title": subfolder.split("/")[-1].replace("-", " "),
-            "tags": [subfolder.split("/")[-1].lower()],
-            "description": "Curated high-value lectures, masterclasses, and technical deep dives indexed from YouTube triage.",
+            "title": subfolder.rsplit("/", maxsplit=1)[-1].replace("-", " "),
+            "tags": [subfolder.rsplit("/", maxsplit=1)[-1].lower()],
+            "description": (
+                "Curated high-value lectures, masterclasses, and technical deep dives indexed from YouTube triage."
+            ),
         },
     )
     title = str(config["title"])
@@ -195,5 +218,6 @@ def promote_to_vault(
         console.print("\n[dim]Dry run complete. Run with --apply to write Video Index files.[/dim]")
     else:
         console.print(
-            f"\n[green]Promoted {len(to_promote)} videos across {created + updated} Video Index files ({created} created, {updated} updated).[/green]"
+            f"\n[green]Promoted {len(to_promote)} videos across {created + updated} Video Index files "
+            f"({created} created, {updated} updated).[/green]"
         )

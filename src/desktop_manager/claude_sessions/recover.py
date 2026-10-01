@@ -96,7 +96,11 @@ def execute(
                         raise TerminalAutomationError("the new window has no selected tab")
                 uia.wait_for_prompt(hwnd)
                 title = next((t.title for t in uia.tabs(hwnd) if t.runtime_id == tab.runtime_id), tab.title)
-                command = resume_command(slot.session, shell=shell_kind_for_title(title), claude_args=claude_args)
+                command = resume_command(
+                    slot.session,
+                    shell=shell_kind_for_title(title),  # nosec B604 - a terminal shell kind, not subprocess
+                    claude_args=claude_args,
+                )
                 on_event(f"{label}: typing into '{title}' (window {hwnd})")
                 uia.type_line(hwnd, tab.runtime_id, command)
             except TerminalAutomationError as error:

@@ -12,7 +12,6 @@ from rich.table import Table
 
 from shared_utilities.obsidian.commands.youtube.paths import (
     get_triage_cache_path,
-    get_triage_tsv_path,
     get_youtube_data_dir,
 )
 
@@ -129,7 +128,7 @@ def init_duckdb_tables() -> None:
         channel_title VARCHAR
     )
     """)
-    curated_rows = []
+    curated_rows: list[tuple[str, str, str, str]] = []
     for p_name, fname in [("to_watch", "to_watch.json"), ("development", "development.json")]:
         fpath = data_dir / fname
         if fpath.exists():
@@ -138,12 +137,14 @@ def init_duckdb_tables() -> None:
                 for e in pl_entries:
                     if not e:
                         continue
-                    curated_rows.append((
-                        p_name,
-                        e.get("id") or "",
-                        e.get("title") or "",
-                        (e.get("uploader") or e.get("channel") or "").strip(),
-                    ))
+                    curated_rows.append(
+                        (
+                            p_name,
+                            e.get("id") or "",
+                            e.get("title") or "",
+                            (e.get("uploader") or e.get("channel") or "").strip(),
+                        )
+                    )
             except Exception:
                 pass
     if curated_rows:
@@ -337,7 +338,9 @@ def build_evaluated_subscriptions_table() -> None:
                 LOWER(channel_title) as l_ch,
                 COUNT(video_id) as cached_vids,
                 ROUND(AVG(quality), 2) as avg_qual,
-                COUNT(CASE WHEN quality >= 1.50 AND time_sensitivity IN ('evergreen', 'slow_moving') THEN 1 END) as vault_vids,
+                COUNT(
+                    CASE WHEN quality >= 1.50 AND time_sensitivity IN ('evergreen', 'slow_moving') THEN 1 END
+                ) as vault_vids,
                 STRING_AGG(DISTINCT domain, ', ') as domains
             FROM triage_cache
             GROUP BY LOWER(channel_title)
@@ -399,7 +402,7 @@ def build_evaluated_subscriptions_table() -> None:
         )
         """)
 
-        rows_to_insert = []
+        rows_to_insert: list[tuple[Any, ...]] = []
         for r in res:
             cid, ch, subs, watched, in_wl, in_curated, cached_v, avg_q, vault_v, domains, url, desc = r
             if vault_v >= 2 or in_curated >= 2 or (cached_v >= 2 and avg_q >= 1.70):
@@ -414,36 +417,71 @@ def build_evaluated_subscriptions_table() -> None:
             elif in_wl >= 1:
                 tier = "Occasional Queue"
                 rec = "KEEP (Occasional Interest)"
-            elif vault_v >= 1 or avg_q >= 1.50 or any(k in ch.lower() for k in ["mit opencourseware", "crashcourse", "3blue1brown", "freecodecamp", "vsauce", "stanford"]):
+            elif (
+                vault_v >= 1
+                or avg_q >= 1.50
+                or any(
+                    k in ch.lower()
+                    for k in ["mit opencourseware", "crashcourse", "3blue1brown", "freecodecamp", "vsauce", "stanford"]
+                )
+            ):
                 tier = "High-Production Edu (Dormant History)"
                 rec = "REVIEW (Valuable but Unused)"
             else:
                 tier = "Dormant (0 History / 0 Queue)"
                 rec = "CLEANUP CANDIDATE"
 
-            rows_to_insert.append((
-                cid, ch, subs, watched, in_wl, in_curated, cached_v, avg_q, vault_v, domains, tier, rec, url, desc
-            ))
+            rows_to_insert.append(
+                (cid, ch, subs, watched, in_wl, in_curated, cached_v, avg_q, vault_v, domains, tier, rec, url, desc)
+            )
 
-        con.executemany("INSERT INTO evaluated_subscriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_to_insert)
+        con.executemany(
+            "INSERT INTO evaluated_subscriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_to_insert
+        )
 
         # Export TSV dataset
         tsv_out = get_youtube_data_dir().parent / "youtube_subscriptions_evaluated.tsv"
         import csv
-        with open(tsv_out, "w", encoding="utf-8", newline="") as f:
+
+        with tsv_out.open("w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f, delimiter="\t")
-            writer.writerow([
-                "channel_id", "channel_title", "subscribers", "recommendation", "tier",
-                "watched_count", "watch_later_count", "curated_count", "triaged_videos_count",
-                "avg_quality", "vault_tier_videos_count", "domains", "channel_url", "description"
-            ])
+            writer.writerow(
+                [
+                    "channel_id",
+                    "channel_title",
+                    "subscribers",
+                    "recommendation",
+                    "tier",
+                    "watched_count",
+                    "watch_later_count",
+                    "curated_count",
+                    "triaged_videos_count",
+                    "avg_quality",
+                    "vault_tier_videos_count",
+                    "domains",
+                    "channel_url",
+                    "description",
+                ]
+            )
             for r in sorted(rows_to_insert, key=lambda x: (x[11], -x[2])):
-                writer.writerow([
-                    r[0], r[1], r[2], r[11], r[10],
-                    r[3], r[4], r[5], r[6],
-                    r[7], r[8], r[9], r[12], (r[13] or "").replace("\n", " ")[:100]
-                ])
+                writer.writerow(
+                    [
+                        r[0],
+                        r[1],
+                        r[2],
+                        r[11],
+                        r[10],
+                        r[3],
+                        r[4],
+                        r[5],
+                        r[6],
+                        r[7],
+                        r[8],
+                        r[9],
+                        r[12],
+                        (r[13] or "").replace("\n", " ")[:100],
+                    ]
+                )
         console.print(f"[green]✓ Subscriptions evaluated in DuckDB and saved to {tsv_out.name}[/green]")
     finally:
         con.close()
-

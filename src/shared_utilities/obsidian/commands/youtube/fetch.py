@@ -21,7 +21,9 @@ console = Console()
 def fetch_youtube_data(
     target: str = typer.Option(
         "all",
-        help="What to fetch: 'all', 'watch-later', 'to-watch', 'development', 'playlists', 'history', or 'subscriptions'",
+        help=(
+            "What to fetch: 'all', 'watch-later', 'to-watch', 'development', 'playlists', 'history', or 'subscriptions'"
+        ),
     ),
     profile: str = typer.Option(DEFAULT_CHROME_PROFILE, help="Chrome profile specification for yt-dlp cookies"),
     limit: int | None = typer.Option(None, help="Optional maximum number of items to fetch"),
@@ -46,8 +48,10 @@ def fetch_youtube_data(
             out_file = data_dir / filename
             console.print(f"\n[bold green]Fetching {name}...[/bold green] ({url})")
             cmd = [
-                "uvx", "yt-dlp",
-                "--cookies-from-browser", profile,
+                "uvx",
+                "yt-dlp",
+                "--cookies-from-browser",
+                profile,
                 "--flat-playlist",
                 "--dump-single-json",
                 url,
@@ -67,13 +71,13 @@ def fetch_youtube_data(
                 console.print(f"✓ Saved [bold]{entries_count}[/bold] items to {out_file.name}")
             except json.JSONDecodeError as err:
                 console.print(f"[red]JSON parse error for {name}:[/red] {err}")
-                raise typer.Exit(1)
+                raise typer.Exit(1) from err
 
         # Update local DuckDB tables with freshly fetched data
         try:
             from shared_utilities.obsidian.commands.youtube.duckdb import init_duckdb_tables
+
             init_duckdb_tables()
             console.print("[green]✓ Synced YouTube metadata into DuckDB database (youtube.duckdb)[/green]")
         except Exception as e:
             console.print(f"[yellow]DuckDB sync skipped: {e}[/yellow]")
-

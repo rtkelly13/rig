@@ -310,8 +310,8 @@ def _windows_process_start(pid: int) -> int | None:
 
     process_query_limited_information = 0x1000
     still_active = 259
-    kernel32 = ctypes.windll.kernel32  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)  # pyright: ignore[reportUnknownMemberType]
+    kernel32 = ctypes.windll.kernel32  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
     if not handle:
         return None
     try:

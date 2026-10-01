@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+
 DOMAIN_CHOICES = {
     "science_math": "Mathematics, theoretical physics, chemistry, foundational science, computer science theory",
     "architecture": (
@@ -74,31 +76,60 @@ ACTION_CHOICES = {
 
 
 PROTECTED_CREATORS = {
-    "good work", "morning brew", "max fosh", "julie nolke", "marc rebillet",
-    "girlfriend reviews", "cinemastix", "finlay christie", "friendlyjordies",
-    "auto shenanigans", "jago hazzard", "techtechpotato", "tom scott",
-    "tom scott plus", "nerdstalgic", "ben palmer", "joe lycett", "steven he",
-    "mark rober", "colinfurze", "corridor crew", "alt shift x", "sarah z",
-    "big joel", "wirtual", "wirtualtv", "the slow mo guys", "implicitly pretentious",
-    "drew gooden", "danny gonzalez", "eddy burback", "nathan fielder", "john oliver",
-    "tux hat linux", "daniel greene", "stephanie sterling", "philip defranco",
+    "good work",
+    "morning brew",
+    "max fosh",
+    "julie nolke",
+    "marc rebillet",
+    "girlfriend reviews",
+    "cinemastix",
+    "finlay christie",
+    "friendlyjordies",
+    "auto shenanigans",
+    "jago hazzard",
+    "techtechpotato",
+    "tom scott",
+    "tom scott plus",
+    "nerdstalgic",
+    "ben palmer",
+    "joe lycett",
+    "steven he",
+    "mark rober",
+    "colinfurze",
+    "corridor crew",
+    "alt shift x",
+    "sarah z",
+    "big joel",
+    "wirtual",
+    "wirtualtv",
+    "the slow mo guys",
+    "implicitly pretentious",
+    "drew gooden",
+    "danny gonzalez",
+    "eddy burback",
+    "nathan fielder",
+    "john oliver",
+    "tux hat linux",
+    "daniel greene",
+    "stephanie sterling",
+    "philip defranco",
 }
 
 
-# Lazy-loaded cache of auto-protected channels from DuckDB
-_db_protected_channels: set[str] | None = None
+@functools.cache
+def _db_protected_channels() -> frozenset[str]:
+    """Lazy-loaded, process-wide cache of auto-protected channels from DuckDB."""
+    try:
+        from shared_utilities.obsidian.commands.youtube.duckdb import get_protected_channels_from_db
+
+        return frozenset(get_protected_channels_from_db())
+    except Exception:
+        return frozenset()
 
 
 def get_all_protected_channel_keywords() -> set[str]:
     """Combine static curated creators with dynamically evaluated subscriptions from DuckDB."""
-    global _db_protected_channels
-    if _db_protected_channels is None:
-        try:
-            from shared_utilities.obsidian.commands.youtube.duckdb import get_protected_channels_from_db
-            _db_protected_channels = get_protected_channels_from_db()
-        except Exception:
-            _db_protected_channels = set()
-    return PROTECTED_CREATORS | _db_protected_channels
+    return PROTECTED_CREATORS | _db_protected_channels()
 
 
 def determine_action_with_reason(
@@ -183,5 +214,3 @@ def determine_action(
         channel=channel,
     )
     return action
-
-
