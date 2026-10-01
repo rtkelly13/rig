@@ -155,6 +155,7 @@ pulumi preview
 - **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
+- **Chrome Tabs via UI Automation**: [`docs/chrome-tabs-uia.md`](docs/chrome-tabs-uia.md) — `desktop-manager chrome-tabs list/prune`; reading and closing Chrome tabs without an extension
 - **Brand Assets & Image Drift**: [`docs/brand-assets.md`](docs/brand-assets.md) — **authoritative** for asset layout, thresholds, and the promotion gate
 - **Image Vectorization Harness**: [`docs/image-vectorization-harness.md`](docs/image-vectorization-harness.md)
 - **SVG Simplification & Reverse Engineering**: [`docs/svg-simplification-and-reverse-engineering.md`](docs/svg-simplification-and-reverse-engineering.md)

@@ -14,12 +14,14 @@ from shared_utilities import github_prs
 from shared_utilities.github_prs import (
     Chain,
     OpenPr,
+    PrDetails,
     PrRef,
     PrState,
     build_chains,
     build_query,
     build_queue_chains,
     build_stack_chains,
+    parse_details,
     parse_open_pr,
     parse_ref,
     resolve,
@@ -174,6 +176,38 @@ def test_build_query_quotes_names_and_aliases_lookups() -> None:
     assert "pr3: pullRequest(number: 3)" in query
     assert "pr5: pullRequest(number: 5)" in query
     assert "open:" not in build_query("o", "r", [3], open_list=False)
+
+
+def test_parse_details_reads_size_review_and_checks() -> None:
+    node: dict[str, object] = {
+        "additions": 700,
+        "deletions": 150,
+        "changedFiles": 12,
+        "isDraft": False,
+        "reviewDecision": "CHANGES_REQUESTED",
+        "viewerDidAuthor": True,
+        "reviewRequests": {"nodes": [{"requestedReviewer": {}}, {"requestedReviewer": {"isViewer": True}}]},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
+    }
+    details = parse_details(node)
+    assert details == PrDetails(
+        additions=700,
+        deletions=150,
+        changed_files=12,
+        review_decision="CHANGES_REQUESTED",
+        checks="FAILURE",
+        authored_by_viewer=True,
+        review_requested=True,
+    )
+    assert (details.changed_lines, details.checks_failing) == (850, True)
+
+
+def test_parse_details_tolerates_missing_fields() -> None:
+    assert parse_details({"reviewDecision": None, "commits": {"nodes": [{"commit": {}}]}}) == PrDetails()
+
+
+def test_details_do_not_affect_state_equality() -> None:
+    assert PrState("OPEN", details=PrDetails(draft=True)) == PrState("OPEN")
 
 
 def test_parse_open_pr_takes_latest_label_event() -> None:

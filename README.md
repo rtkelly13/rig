@@ -92,6 +92,13 @@ regenerate it with `uv run python -m shared_utilities.platform_table --write`.
 
 | Command | Platforms |
 | --- | --- |
+| `desktop-manager chrome-tabs group` | Windows |
+| `desktop-manager chrome-tabs install` | Windows |
+| `desktop-manager chrome-tabs list` | Windows |
+| `desktop-manager chrome-tabs organise` | Windows |
+| `desktop-manager chrome-tabs prune` | Windows |
+| `desktop-manager chrome-tabs rank` | Windows |
+| `desktop-manager chrome-tabs uninstall` | Windows |
 | `desktop-manager claude-sessions place` | Windows |
 | `desktop-manager claude-sessions terminals` | Windows |
 | `desktop-manager workspace audit` | Windows |

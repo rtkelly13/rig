@@ -108,9 +108,36 @@ def parse_ref(text: str) -> PrRef | None:
 
 
 @dataclass(frozen=True)
+class PrDetails:
+    """What a PR asks of the viewer, from the same lookup that reads its state."""
+
+    additions: int = 0
+    deletions: int = 0
+    changed_files: int = 0
+    draft: bool = False
+    #: ``APPROVED``, ``CHANGES_REQUESTED``, ``REVIEW_REQUIRED``, or "" when the repo requires no review.
+    review_decision: str = ""
+    #: The head commit's check rollup: ``SUCCESS``, ``FAILURE``, ``ERROR``, ``PENDING``, ``EXPECTED``, or "".
+    checks: str = ""
+    authored_by_viewer: bool = False
+    #: The viewer is personally requested (team requests are not attributed to the viewer).
+    review_requested: bool = False
+
+    @property
+    def changed_lines(self) -> int:
+        return self.additions + self.deletions
+
+    @property
+    def checks_failing(self) -> bool:
+        return self.checks in ("FAILURE", "ERROR")
+
+
+@dataclass(frozen=True)
 class PrState:
     state: State
     error: str = ""
+    #: None when the lookup failed. Not part of equality, so a state compares by state alone.
+    details: PrDetails | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -243,7 +270,11 @@ _OPEN_FIELDS = (
     "timelineItems(itemTypes: [LABELED_EVENT], last: 25) "
     "{ nodes { ... on LabeledEvent { createdAt label { name } } } } }"
 )
-_LOOKUP_FIELDS = "number state merged baseRefName headRefName"
+_LOOKUP_FIELDS = (
+    "number state merged baseRefName headRefName additions deletions changedFiles isDraft reviewDecision "
+    "viewerDidAuthor reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { isViewer } } } } "
+    "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
+)
 
 
 def build_query(owner: str, repo: str, numbers: Sequence[int], *, open_list: bool, after: str | None = None) -> str:
@@ -325,12 +356,36 @@ def _lookup_state(repository: dict[str, object], alias_errors: dict[str, str], n
     if not isinstance(node, dict):
         return PrState("UNKNOWN", alias_errors.get(alias, "not found"))
     lookup = cast(dict[str, object], node)
+    details = parse_details(lookup)
     if lookup.get("merged") is True:
-        return PrState("MERGED")
+        return PrState("MERGED", details=details)
     state = str(lookup.get("state") or "")
     if state in ("OPEN", "MERGED", "CLOSED"):
-        return PrState(cast(State, state))
+        return PrState(cast(State, state), details=details)
     return PrState("UNKNOWN", f"unexpected state {state!r}")
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def parse_details(node: dict[str, object]) -> PrDetails:
+    requested = any(
+        _dict(request.get("requestedReviewer")).get("isViewer") is True
+        for request in _nodes(node.get("reviewRequests"))
+    )
+    head = next(iter(_nodes(node.get("commits"))), dict[str, object]())
+    rollup = _dict(_dict(head.get("commit")).get("statusCheckRollup"))
+    return PrDetails(
+        additions=_int(node.get("additions")),
+        deletions=_int(node.get("deletions")),
+        changed_files=_int(node.get("changedFiles")),
+        draft=node.get("isDraft") is True,
+        review_decision=str(node.get("reviewDecision") or ""),
+        checks=str(rollup.get("state") or ""),
+        authored_by_viewer=node.get("viewerDidAuthor") is True,
+        review_requested=requested,
+    )
 
 
 @dataclass(frozen=True)
