@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -14,9 +15,10 @@ import threading
 import time
 import types
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from desktop_manager.models import (
     DesktopPlan,
@@ -37,6 +39,7 @@ from desktop_manager.plan import (
     substitute_placeholders,
     workspace_logs_dir,
 )
+from shared_utilities import tracing
 
 
 @dataclass(frozen=True, slots=True)
@@ -676,12 +679,31 @@ def _launch_settle_delay_seconds(entry: LaunchEntry) -> float:
 
 _DEFAULT_WINDOW_WAIT_TIMEOUT_SECONDS = 10.0
 _DEFAULT_TITLE_TAKEOVER_TIMEOUT_SECONDS = 15.0
+_DEFAULT_WINDOW_WAIT_GRACE_SECONDS = 40.0
 
 
 def entry_window_wait_timeout_seconds(entry: LaunchEntry) -> float:
     if entry.window_wait_timeout_ms is not None and entry.window_wait_timeout_ms > 0:
         return entry.window_wait_timeout_ms / 1000
     return _DEFAULT_WINDOW_WAIT_TIMEOUT_SECONDS
+
+
+def entry_window_wait_grace_seconds(entry: LaunchEntry) -> float:
+    """Extra window-wait time granted while the entry's process is already running.
+
+    The base timeout is sized for a warm machine. At logon the launched process
+    typically exists within a second but can take far longer to paint its first
+    window -- Fork took over 20s on 2026-08-05 -- and the process-name poll has no
+    way to distinguish "still starting" from "failed to start". Timing out then
+    makes the retry pass launch a *second* instance, which is how one Fork entry
+    ended up spawning four processes while its planned slot stayed empty.
+
+    Terminals are excluded: they are matched by restore token and title takeover,
+    where a missing window means the launch really did fail.
+    """
+    if entry.type == "terminal":
+        return 0.0
+    return _DEFAULT_WINDOW_WAIT_GRACE_SECONDS
 
 
 def entry_title_takeover_timeout_seconds(entry: LaunchEntry) -> float:
@@ -1179,8 +1201,9 @@ def render_startup_task_xml(
     runner_script_path: Path,
     *,
     user_id: str,
-    delay: str = "PT30S",
-    execution_time_limit: str = "PT20M",
+    delay: str = "PT5S",
+    execution_time_limit: str = "PT45M",
+    priority: int = 4,
 ) -> str:
     """Render Task Scheduler XML for a logon-triggered workspace restore.
 
@@ -1190,10 +1213,25 @@ def render_startup_task_xml(
     cases and adds a settle delay plus restart-on-failure. The task simply runs
     the generated ``workspace-startup-runner.cmd`` as the interactive user.
 
+    ``delay`` is deliberately short. It used to be PT30S to let the shell settle,
+    but a blind wait pays the full cost on every boot regardless of how quickly the
+    machine is ready — on 2026-08-09 the trigger delay was the single largest slice
+    of the 82s between boot and the first window being touched. The runner now polls
+    ``GetShellWindow`` for the real precondition (Explorer up, so the virtual-desktop
+    COM APIs work), so the trigger only needs enough delay to avoid racing the very
+    start of session setup.
+
     ``execution_time_limit`` caps how long Task Scheduler lets the run take
     before hard-terminating it (seen as result 0xC000013A). A cold-logon
     restore that opens every window plus wait-for-success polling can take
-    ~7+ min, so the default is PT20M to leave generous headroom.
+    ~7+ min, and the 2026-08-05 run took 16m21s end to end, so the default is
+    PT45M to leave headroom for a slow boot.
+
+    ``priority`` is the Task Scheduler priority class. The scheduler default of 7
+    maps to BELOW_NORMAL_PRIORITY_CLASS plus *low* memory and I/O priority, which
+    during the post-logon I/O storm starved this task badly: on 2026-08-05 and
+    2026-07-27 `uv run` took ~9 minutes to reach its first log line, against
+    ~1.2s warm. 4 is NORMAL_PRIORITY_CLASS with normal I/O.
     """
     escaped_runner = _xml_escape(str(runner_script_path))
     escaped_repo = _xml_escape(str(repo_root))
@@ -1232,7 +1270,7 @@ def render_startup_task_xml(
         "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n"
         "    <WakeToRun>false</WakeToRun>\n"
         f"    <ExecutionTimeLimit>{execution_time_limit}</ExecutionTimeLimit>\n"
-        "    <Priority>7</Priority>\n"
+        f"    <Priority>{priority}</Priority>\n"
         "    <RestartOnFailure>\n"
         "      <Interval>PT1M</Interval>\n"
         "      <Count>3</Count>\n"
@@ -1249,6 +1287,20 @@ def render_startup_task_xml(
     )
 
 
+_SHELL_READY_PROBE_TIMEOUT_SECONDS = 120
+
+# Polls GetShellWindow until Explorer owns a shell window. Written as a plain string
+# (not an f-string) so the PowerShell braces need no escaping.
+_SHELL_READY_PROBE = (
+    "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+    '"$sig=\'[DllImport(\\"user32.dll\\")] public static extern IntPtr GetShellWindow();\'; '
+    "$u=Add-Type -MemberDefinition $sig -Name ShellProbe -Namespace Win32 -PassThru; "
+    "$deadline=(Get-Date).AddSeconds(TIMEOUT); "
+    "while ((Get-Date) -lt $deadline) "
+    '{ if ($u::GetShellWindow() -ne [IntPtr]::Zero) { exit 0 }; Start-Sleep -Milliseconds 250 }; exit 1"'
+)
+
+
 def render_startup_runner_script(
     repo_root: Path,
     config_path: Path,
@@ -1257,33 +1309,256 @@ def render_startup_runner_script(
     strict: bool = False,
     relaunch: bool = False,
 ) -> str:
+    """Render the cmd shim the logon task runs.
+
+    Two things here exist to cut dead time out of the logon path:
+
+    * A shell-readiness probe instead of a blind trigger delay. The restore needs
+      Explorer up before the virtual-desktop COM APIs work; polling for that starts
+      the run as soon as the machine is actually ready rather than at a fixed offset.
+      If the probe times out the run proceeds anyway — a late restore beats none.
+    * The venv entry point is called directly. ``uv run`` re-resolves the environment
+      on every launch, which is pure overhead on the cold-disk logon path. ``uv run``
+      stays as a fallback for a repo checkout with no ``.venv`` yet.
+    """
     log_dir = workspace_logs_dir(config_path)
     bootstrap_log = log_dir / "startup-bootstrap.log"
     close_arg = " --close" if close_existing else ""
     strict_arg = " --strict" if strict else ""
     relaunch_arg = " --relaunch" if relaunch else ""
-    restore_command = (
-        f'uv run --no-sync desktop-manager workspace restore --config "{config_path}"'
-        f"{close_arg}{strict_arg}{relaunch_arg}"
-    )
+    restore_args = f'workspace restore --config "{config_path}"{close_arg}{strict_arg}{relaunch_arg}'
+    dm_exe = repo_root / ".venv" / "Scripts" / "desktop-manager.exe"
+    uv_command = f"uv run --no-sync desktop-manager {restore_args}"
+    probe = _SHELL_READY_PROBE.replace("TIMEOUT", str(_SHELL_READY_PROBE_TIMEOUT_SECONDS))
     return (
         f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
+        f'set "DM_EXE={dm_exe}"\n'
         'if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"\n'
         f'cd /d "{repo_root}"\n'
         f'echo [%date% %time%] Startup restore runner begin >> "{bootstrap_log}"\n'
-        f'echo [%date% %time%] Startup restore invoking: {restore_command} >> "{bootstrap_log}"\n'
-        f'{restore_command} >> "{bootstrap_log}" 2>&1\n'
+        f"{probe}\n"
+        "if errorlevel 1 (\n"
+        f"  echo [%date% %time%] Shell readiness probe timed out after "
+        f'{_SHELL_READY_PROBE_TIMEOUT_SECONDS}s; continuing anyway >> "{bootstrap_log}"\n'
+        ") else (\n"
+        f'  echo [%date% %time%] Explorer shell ready >> "{bootstrap_log}"\n'
+        ")\n"
+        'if exist "%DM_EXE%" (\n'
+        f'  echo [%date% %time%] Startup restore invoking: "%DM_EXE%" {restore_args} >> "{bootstrap_log}"\n'
+        f'  "%DM_EXE%" {restore_args} >> "{bootstrap_log}" 2>&1\n'
+        ") else (\n"
+        f'  echo [%date% %time%] %DM_EXE% missing; falling back to uv run >> "{bootstrap_log}"\n'
+        f'  echo [%date% %time%] Startup restore invoking: {uv_command} >> "{bootstrap_log}"\n'
+        f'  {uv_command} >> "{bootstrap_log}" 2>&1\n'
+        ")\n"
         f'echo [%date% %time%] Startup restore end errorlevel=%errorlevel% >> "{bootstrap_log}"\n'
         "endlocal\n"
     )
 
 
-def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None) -> None:
+class ProcessHandle(Protocol):
+    """The one thing cleanup needs from a launched process: whether it is still alive."""
+
+    def poll(self) -> int | None: ...
+
+
+@dataclass(frozen=True)
+class LaunchedProcess:
+    """A process ``launch_entry`` started, kept so cleanup can verify before killing."""
+
+    pid: int
+    image_name: str
+    handle: ProcessHandle | None = None
+
+
+# Never terminated by cleanup, whatever the PID bookkeeping says. Warp hands a new
+# window to its already-running instance and the launcher exits, so a Warp PID we hold
+# is exactly the case where the recorded PID and the surviving process have come apart
+# — and killing the wrong one takes down the user's terminal and any Claude session in
+# it. Windows Terminal behaves the same way.
+PROTECTED_IMAGE_NAMES = frozenset({"warp.exe", "windowsterminal.exe", "wt.exe"})
+
+# The cleanup helpers below only work on Windows. Reading the platform through a module
+# constant is what lets a test exercise their guard logic elsewhere: monkeypatching
+# ``os.name`` itself makes pathlib try to build ``WindowsPath`` objects and takes the
+# whole run down with it.
+IS_WINDOWS: bool = os.name == "nt"
+
+_LAUNCH_TRACKERS: list[list[LaunchedProcess]] = []
+
+
+def _record_launched_process(launched: LaunchedProcess) -> int:
+    """Record a launch against every active tracker so cleanup mode can reap it."""
+    for tracker in _LAUNCH_TRACKERS:
+        tracker.append(launched)
+    return launched.pid
+
+
+def process_image_name(pid: int) -> str | None:
+    """Return the current image name for ``pid``, or None if it is not running."""
+    if not IS_WINDOWS:  # pragma: no cover - restore only runs on Windows
+        return None
+    result = tracing.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    first_field = result.stdout.strip().split(",")[0].strip('"')
+    return first_field or None if first_field.casefold().endswith(".exe") else None
+
+
+def terminate_launched_process(launched: LaunchedProcess) -> bool:
+    """Kill a process this run started, but only once it is provably still that process.
+
+    Three guards, because ``taskkill /T /F`` on a stale PID is unrecoverable:
+
+    * If we hold the handle and it has already exited, do nothing. A finished launcher's
+      PID can be recycled by Windows onto something else entirely — including the user's
+      terminal — and killing by number alone would hit whatever inherited it.
+    * The image name must still match what we launched, which catches recycling even
+      when no handle is available.
+    * Protected images are never killed. See :data:`PROTECTED_IMAGE_NAMES`. What those
+      launches leak is reaped by :func:`close_idle_terminal_shells` instead, which works
+      on the shell inside each window rather than on the shared host process.
+
+    ``/T`` is used because most entries start via a launcher that spawns the real window
+    and exits, so the tree is the only way to reach what opened.
+    """
+    if not IS_WINDOWS:  # pragma: no cover - restore only runs on Windows
+        return False
+    if launched.handle is not None and launched.handle.poll() is not None:
+        return False
+    current_image = process_image_name(launched.pid)
+    if current_image is None:
+        return False
+    if current_image.casefold() in PROTECTED_IMAGE_NAMES:
+        return False
+    if current_image.casefold() != launched.image_name.casefold():
+        return False
+    result = tracing.run(
+        ["taskkill", "/PID", str(launched.pid), "/T", "/F"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def close_idle_terminal_shells(*, created_after: float, images: frozenset[str] | None = None) -> list[int]:
+    """Close windows a single-instance terminal host leaked, by killing their shells.
+
+    ``terminate_launched_process`` cannot help here: every window of a Warp or Windows
+    Terminal instance belongs to one shared process, so there is no per-window PID to
+    kill and killing the host would take down the session that started the restore.
+
+    Each window does own its own shell process though, and a shell with no child process
+    has nothing running in it. Reaping only childless shells started after
+    ``created_after`` closes exactly the windows that appeared unattended on this run and
+    leaves any window with work in flight — an active session included — untouched.
+
+    Returns the PIDs actually terminated.
+    """
+    if not IS_WINDOWS:  # pragma: no cover - restore only runs on Windows
+        return []
+    from desktop_manager.processes import idle_shell_pids_under, is_idle_shell_under
+
+    closed: list[int] = []
+    for image in sorted(images if images is not None else PROTECTED_IMAGE_NAMES):
+        for pid in idle_shell_pids_under(image, created_after=created_after):
+            if not is_idle_shell_under(pid, image):
+                continue
+            result = tracing.run(
+                ["taskkill", "/PID", str(pid), "/F"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode == 0:
+                closed.append(pid)
+    return closed
+
+
+@contextlib.contextmanager
+def track_launched_processes(
+    *, terminate: bool = True, close_leaked_terminal_windows: bool = False
+) -> Iterator[list[LaunchedProcess]]:
+    """Cleanup mode: collect what ``launch_entry`` started and reap it on exit.
+
+    Tests that exercise a real (non-dry-run) restore would otherwise leave a trail of
+    terminals and editors behind on the developer's desktop. Wrapping the run yields the
+    live launch list and, by default, terminates each process tree on the way out
+    subject to the guards in :func:`terminate_launched_process`.
+
+    A launcher that handed its window to an existing instance cannot be reaped by PID.
+    Set ``close_leaked_terminal_windows`` to also close idle shells that appeared under a
+    single-instance terminal host while the block was open — see
+    :func:`close_idle_terminal_shells`. It is off by default because it acts on windows
+    this run did not record, so it should be an explicit choice.
+    """
+    tracker: list[LaunchedProcess] = []
+    started_at = time.time()
+    _LAUNCH_TRACKERS.append(tracker)
+    try:
+        yield tracker
+    finally:
+        _LAUNCH_TRACKERS.remove(tracker)
+        if terminate:
+            for launched in reversed(tracker):
+                with contextlib.suppress(Exception):
+                    terminate_launched_process(launched)
+        if close_leaked_terminal_windows:
+            with contextlib.suppress(Exception):
+                close_idle_terminal_shells(created_after=started_at)
+
+
+# Variables a Claude Code session sets on every child process. When a restore runs
+# from inside a session (an agent re-running today's restore), launched windows
+# inherit them: on 2026-10-01 all four Workspace Terminals opened Claude with
+# NO_COLOR=1 (monochrome) and CLAUDE_CODE_CHILD_SESSION=1 (transcripts off).
+_AGENT_SESSION_ENV_NAMES = frozenset({"NO_COLOR", "CLAUDECODE", "CLAUDE_PID"})
+_AGENT_SESSION_ENV_PREFIXES = ("CLAUDE_CODE_",)
+
+
+def clean_launch_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return ``environ`` (default ``os.environ``) without inherited agent-session variables.
+
+    Launched windows should start as if from the logon task, whatever process ran the restore.
+    """
+    source = os.environ if environ is None else environ
+    return {
+        name: value
+        for name, value in source.items()
+        if name.upper() not in _AGENT_SESSION_ENV_NAMES and not name.upper().startswith(_AGENT_SESSION_ENV_PREFIXES)
+    }
+
+
+def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None) -> int | None:
+    """Start a launch entry and return the PID of the process that was spawned.
+
+    The PID is propagated so callers (and ``track_launched_processes``) can close what
+    a restore opened. It is the PID of the *launcher*, which for several entry types
+    is not the process that ends up owning the window — see
+    ``terminate_launched_process``.
+    """
+    with tracing.span(
+        "restore.launch_entry",
+        scope="desktop_manager.restore",
+        **{"entry.name": entry.name, "entry.type": entry.type, "entry.restore_token": restore_token or ""},
+    ) as launch_span:
+        pid = _launch_entry(entry, substitutions, restore_token=restore_token)
+        launch_span.set(**{"process.pid": pid or 0})
+        return pid
+
+
+def _launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None) -> int | None:
     if entry.type == "terminal":
         _ensure_terminal_command_initialized(entry)
         command = build_terminal_command(entry, substitutions, restore_token=restore_token)
-        subprocess.Popen(command, creationflags=_console_creation_flags())
-        return
+        process = subprocess.Popen(command, creationflags=_console_creation_flags(), env=clean_launch_environment())
+        return _record_launched_process(
+            LaunchedProcess(pid=process.pid, image_name=Path(command[0]).name, handle=process)
+        )
 
     if entry.type == "app":
         path = substitute_placeholders(entry.path, substitutions)
@@ -1310,15 +1585,18 @@ def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_t
         app_cwd = substitute_placeholders(entry.cwd, substitutions) if entry.cwd else None
         if app_cwd:
             _validate_launch_path_exists(app_cwd, entry_name=entry.name, field_name="cwd")
-        subprocess.Popen(
+        process = subprocess.Popen(
             [expanded_path, *resolved_args],
             cwd=app_cwd or None,
+            env=clean_launch_environment(),
             creationflags=_detached_creation_flags(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        return
+        return _record_launched_process(
+            LaunchedProcess(pid=process.pid, image_name=Path(expanded_path).name, handle=process)
+        )
 
     command = substitute_placeholders(entry.command, substitutions)
     if not command:
@@ -1326,14 +1604,24 @@ def launch_entry(entry: LaunchEntry, substitutions: dict[str, str], *, restore_t
     cwd = substitute_placeholders(entry.cwd, substitutions)
     if cwd:
         _validate_launch_path_exists(cwd, entry_name=entry.name, field_name="cwd")
-    subprocess.Popen(
-        ["cmd.exe", "/c", command],
+    # Pass the whole thing as one string, not ["cmd.exe", "/c", command]. The list
+    # form runs it through list2cmdline, which backslash-escapes the command's own
+    # double quotes, so cmd.exe received
+    #     \"C:\Program Files\Microsoft VS Code\Code.exe\"
+    # and answered "is not recognized as an internal or external command". Because
+    # stdout/stderr are discarded and cmd.exe still exits, the failure was silent:
+    # the `VS Code Workspace` entry never opened a window and every restore reported
+    # it missing. A string command line reaches CreateProcess verbatim.
+    process = subprocess.Popen(
+        f"cmd.exe /c {command}",
         cwd=cwd,
+        env=clean_launch_environment(),
         creationflags=_detached_creation_flags(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    return _record_launched_process(LaunchedProcess(pid=process.pid, image_name="cmd.exe", handle=process))
 
 
 def build_terminal_command(
@@ -1433,8 +1721,8 @@ def _start_terminal_command_initializer(initializer: TerminalCommandInitializer)
         if command_name in _TERMINAL_COMMAND_INIT_THREADS:
             return
         thread = threading.Thread(
-            target=_ensure_terminal_command_initializer,
-            args=(initializer,),
+            target=contextvars.copy_context().run,
+            args=(_ensure_terminal_command_initializer, initializer),
             name=f"terminal-upgrade-{command_name}",
             daemon=True,
         )
@@ -1567,7 +1855,7 @@ def _run_terminal_command_initializer(initializer: TerminalCommandInitializer) -
         return False
 
     try:
-        result = subprocess.run(
+        result = tracing.run(
             update_command,
             check=False,
             capture_output=True,
@@ -1696,7 +1984,7 @@ def _resolve_executable_on_path(path: str) -> str | None:
         return None
 
     try:
-        result = subprocess.run(
+        result = tracing.run(
             ["where.exe", path],
             capture_output=True,
             text=True,
@@ -1791,7 +2079,7 @@ def _resolve_appx_path(expanded: Path) -> str | None:
         return cached
 
     try:
-        result = subprocess.run(
+        result = tracing.run(
             [
                 "powershell",
                 "-NoProfile",

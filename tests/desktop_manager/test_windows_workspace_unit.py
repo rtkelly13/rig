@@ -27,6 +27,7 @@ from desktop_manager.windows_workspace import (
     rename_desktop,
     render_planned_workspace_visualizer,
     render_workspace_diff,
+    retire_surplus_desktops,
     validate_plan,
     validate_plan_structure,
     verify_plan,
@@ -130,7 +131,13 @@ def test_substitute_placeholders_rejects_partial_unresolved_placeholder():
         substitute_placeholders(r"C:\code\{personal-workspace}", {"workspace": r"C:\code\workspace"})
 
 
-def test_window_identity_match_score_requires_chrome_url_hint_for_targeted_windows():
+def test_window_identity_match_score_deprioritizes_chrome_window_without_url_hint():
+    """A Chrome window whose title misses the URL hint is a last resort, not disqualified.
+
+    Chrome titles drift -- a still-loading tab reads "New Tab" -- so a hard zero here
+    reported a visible, correctly placed window as missing. The score must stay far
+    below a genuine hint match so any better candidate wins.
+    """
     entry = LaunchEntry(
         name="Google Calendar - Believe Profile",
         type="app",
@@ -141,7 +148,10 @@ def test_window_identity_match_score_requires_chrome_url_hint_for_targeted_windo
 
     score = window_identity_match_score(entry, "Google Meet - Google Chrome", "chrome.exe", {})
 
-    assert score == 0
+    assert score == 1
+
+    # A window from a different process gets nothing at all.
+    assert window_identity_match_score(entry, "Google Meet - Google Chrome", "msedge.exe", {}) == 0
 
 
 def test_window_identity_match_score_prefers_chrome_url_hint_match():
@@ -227,6 +237,47 @@ def test_window_identity_match_score_does_not_match_slack_app_to_chrome_tab_titl
     score = window_identity_match_score(entry, "Redirecting... | Slack - Google Chrome", "chrome.exe", {})
 
     assert score == 0
+
+
+def test_window_identity_match_score_rejects_title_match_from_the_wrong_process():
+    """A declared ``window_process_name`` disqualifies, it does not merely lose points.
+
+    ``Personal Warp`` anchors on the title "shared-utilities", which is also a
+    substring of the VS Code window title for that repo. A title substring scores 150
+    against the process match's 100, so the Warp entry used to claim the VS Code window
+    and the real ``VS Code (shared-utilities)`` entry then launched a duplicate.
+    """
+    entry = LaunchEntry(
+        name="Personal Warp",
+        type="app",
+        path=r"C:\Users\ryan.kelly\AppData\Local\Programs\Warp\warp.exe",
+        window_title="shared-utilities",
+        window_process_name="warp.exe",
+    )
+
+    wrong_process = window_identity_match_score(
+        entry,
+        "metadata-defects-meeting-summary.md - shared-utilities - Visual Studio Code",
+        "Code.exe",
+        {},
+    )
+    right_process = window_identity_match_score(entry, "pwsh in shared-utilities", "warp.exe", {})
+
+    assert wrong_process == 0
+    assert right_process > 0
+
+
+def test_window_identity_match_score_still_matches_when_the_window_process_is_unknown():
+    """An unidentifiable window stays eligible -- the gate must not punish missing data."""
+    entry = LaunchEntry(
+        name="Personal Warp",
+        type="app",
+        path=r"C:\Users\ryan.kelly\AppData\Local\Programs\Warp\warp.exe",
+        window_title="shared-utilities",
+        window_process_name="warp.exe",
+    )
+
+    assert window_identity_match_score(entry, "pwsh in shared-utilities", None, {}) > 0
 
 
 def test_parse_plan_json_bundle_requires_base_dir_for_relative_files():
@@ -423,6 +474,57 @@ def test_rename_desktop_returns_false_on_failure(monkeypatch):
     assert rename_desktop(3, "Admin") is False
 
 
+def _install_fake_pyvda_desktops(monkeypatch, names: list[str], *, remove_raises: bool = False):
+    """Fake pyvda with an ordered desktop list; ``remove`` renumbers like Windows does."""
+    live = list(names)
+    fallbacks: list[int] = []
+
+    class _FakeDesktop:
+        def __init__(self, number: int) -> None:
+            self.number = number
+
+        @property
+        def name(self) -> str:
+            return live[self.number - 1]
+
+        def remove(self, fallback=None) -> None:
+            if remove_raises:
+                raise RuntimeError("remove failed")
+            fallbacks.append(fallback.number if fallback is not None else 0)
+            del live[self.number - 1]
+
+    fake_pyvda = SimpleNamespace(
+        VirtualDesktop=_FakeDesktop,
+        get_virtual_desktops=lambda: [_FakeDesktop(number) for number in range(1, len(live) + 1)],
+    )
+    monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+    return live, fallbacks
+
+
+def test_retire_surplus_desktops_removes_a_switched_off_desktop(monkeypatch):
+    live, fallbacks = _install_fake_pyvda_desktops(monkeypatch, ["Review", "Work", "Admin", "Personal"])
+
+    assert retire_surplus_desktops(3, ["Personal"]) == ["Personal"]
+    assert live == ["Review", "Work", "Admin"]
+    # Its windows land on the last kept desktop rather than jumping to desktop 1.
+    assert fallbacks == [3]
+
+
+def test_retire_surplus_desktops_leaves_planned_and_user_desktops_alone(monkeypatch):
+    live, _ = _install_fake_pyvda_desktops(monkeypatch, ["Personal", "Work", "Admin", "Scratch", "personal"])
+
+    # "Personal" at desktop 1 is inside the planned count; "Scratch" is the user's own.
+    assert retire_surplus_desktops(3, ["Personal"]) == ["personal"]
+    assert live == ["Personal", "Work", "Admin", "Scratch"]
+
+
+def test_retire_surplus_desktops_never_raises(monkeypatch):
+    _install_fake_pyvda_desktops(monkeypatch, ["Review", "Work", "Admin", "Personal"], remove_raises=True)
+
+    assert retire_surplus_desktops(3, ["Personal"]) == []
+
+
 def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
 
@@ -530,6 +632,10 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "review_entries": [entry.name for entry in review.launch],
         "review_disabled": [entry.name for entry in review.launch if entry.disabled],
         "work_entries": [entry.name for entry in work.launch],
+        "work_features": plan.features,
+        "work_active_entries": [
+            entry.name for entry in work.launch if entry.feature is None or plan.features.get(entry.feature, False)
+        ],
         "admin_entries": [entry.name for entry in plan.desktops[2].launch],
         "personal_entries": [entry.name for entry in plan.desktops[3].launch],
         "work_screen_3_entries": [
@@ -552,10 +658,29 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         ],
         "review_disabled": ["T3 Code"],
         "work_entries": [
+            "Workspace Terminal 1",
+            "Workspace Terminal 2",
+            "Work Browser - Believe Profile",
+            "Fork",
+            "Workspace Terminal 3",
+            "Workspace Terminal 4",
             "Warp Workspace 1",
             "Warp Workspace 2",
-            "Fork",
             "Warp (Claude experiment)",
+        ],
+        "work_features": {
+            "personal-desktop": False,
+            "warp-terminals": False,
+            "work-chrome": True,
+            "work-fork": False,
+            "wt-terminals": True,
+        },
+        "work_active_entries": [
+            "Workspace Terminal 1",
+            "Workspace Terminal 2",
+            "Work Browser - Believe Profile",
+            "Workspace Terminal 3",
+            "Workspace Terminal 4",
         ],
         "admin_entries": [
             "Admin Browser - Believe Profile",
@@ -571,6 +696,8 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Fork",
         ],
         "work_screen_3_entries": [
+            {"name": "Workspace Terminal 3", "screen": 3, "slot": 1, "orientation": "vertical"},
+            {"name": "Workspace Terminal 4", "screen": 3, "slot": 2, "orientation": "vertical"},
             {"name": "Warp (Claude experiment)", "screen": 3, "slot": 1, "orientation": None},
         ],
     }

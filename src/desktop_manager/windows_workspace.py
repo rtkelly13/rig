@@ -61,6 +61,8 @@ from desktop_manager.placement import (
     validate_plan_structure,
 )
 from desktop_manager.plan import (
+    UnknownFeatureError,
+    apply_feature_flags,
     build_bespoke_machine_plan,
     build_launch_entries_for_desktop,
     build_sample_plan,
@@ -73,6 +75,7 @@ from desktop_manager.plan import (
     load_plan_template,
     load_sample_plan_template,
     parse_plan_json,
+    resolve_feature_flags,
     restore_log_paths,
     save_plan,
     save_plan_bundle,
@@ -84,6 +87,7 @@ from desktop_manager.plan import (
 )
 from desktop_manager.restore import (
     STARTUP_TASK_NAME,
+    LaunchedProcess,
     apply_second_pass_placements,
     build_terminal_command,
     capture_current_desktop_plan,
@@ -110,6 +114,8 @@ from desktop_manager.restore import (
     restore_workspace,
     restore_workspace_with_options,
     reusable_window_match_score,
+    terminate_launched_process,
+    track_launched_processes,
     window_matches_placement,
 )
 from desktop_manager.visualization import (
@@ -153,6 +159,7 @@ from desktop_manager.win32 import (
     primary_monitor_work_area,
     rename_desktop,
     request_close_window,
+    retire_surplus_desktops,
     screen_number_for_window,
     send_hotkey,
     set_virtual_desktop_event_callback,
@@ -206,6 +213,8 @@ __all__ = [
     "validate_plan",
     "validate_plan_structure",
     # plan
+    "UnknownFeatureError",
+    "apply_feature_flags",
     "build_bespoke_machine_plan",
     "build_launch_entries_for_desktop",
     "build_sample_plan",
@@ -218,6 +227,7 @@ __all__ = [
     "load_plan_template",
     "load_sample_plan_template",
     "parse_plan_json",
+    "resolve_feature_flags",
     "restore_log_paths",
     "save_plan",
     "save_plan_bundle",
@@ -241,8 +251,11 @@ __all__ = [
     "find_windows_terminal_executable",
     "is_entry_target_confirmed",
     "is_window_target_confirmed",
+    "LaunchedProcess",
     "launch_entry",
     "launch_single_entry",
+    "terminate_launched_process",
+    "track_launched_processes",
     "match_reusable_window",
     "move_existing_window_to_entry",
     "render_startup_task_xml",
@@ -295,6 +308,7 @@ __all__ = [
     "primary_monitor_work_area",
     "rename_desktop",
     "request_close_window",
+    "retire_surplus_desktops",
     "screen_number_for_window",
     "send_hotkey",
     "set_virtual_desktop_event_callback",

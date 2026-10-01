@@ -10,6 +10,7 @@ desktop now owns it and Personal opens the repo folder instead.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 from desktop_manager.windows_workspace import load_plan, substitute_placeholders
 
 BUNDLE_PLAN_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "workspace-plan.bundle.json"
+_ALL_FEATURES = sorted(json.loads(BUNDLE_PLAN_PATH.read_text(encoding="utf-8")).get("features", {}))
 
 _WORKSPACE_FILE_PATTERN = re.compile(r"[^\s\"']+\.code-workspace", re.IGNORECASE)
 
@@ -34,7 +36,8 @@ def _workspace_files_referenced_by_entry(entry, substitutions: dict[str, str]) -
 
 
 def test_no_two_enabled_entries_open_the_same_code_workspace():
-    plan = load_plan(BUNDLE_PLAN_PATH)
+    # Every feature on, so a desktop that is paused today (Personal) is still checked.
+    plan = load_plan(BUNDLE_PLAN_PATH, enable_features=_ALL_FEATURES)
     substitutions = plan.substitutions()
 
     owners_by_workspace: dict[str, list[str]] = defaultdict(list)
@@ -53,7 +56,8 @@ def test_no_two_enabled_entries_open_the_same_code_workspace():
 
 
 def test_personal_desktop_opens_the_repo_folder_not_the_shared_workspace():
-    plan = load_plan(BUNDLE_PLAN_PATH)
+    # Personal sits behind the `personal-desktop` feature; switch it on to inspect it.
+    plan = load_plan(BUNDLE_PLAN_PATH, enable_features=["personal-desktop"])
     substitutions = plan.substitutions()
 
     personal = next(desktop for desktop in plan.desktops if desktop.name == "Personal")

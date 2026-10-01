@@ -47,6 +47,7 @@ skills/vendored/
 .env.*
 .cache/
 .pytest_cache/
+.pytest-tmp/
 .coverage
 .coverage.*
 coverage.xml
@@ -68,3 +69,4 @@ coverage_summary.md
 
 # Node modules for the Tailwind build (the compiled CSS is committed).
 node_modules/
+desktop-manager/logs/

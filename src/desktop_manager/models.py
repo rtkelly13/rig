@@ -81,6 +81,28 @@ def _empty_string_map() -> dict[str, str]:
     return {}
 
 
+def _empty_feature_map() -> dict[str, bool]:
+    return {}
+
+
+def _coerce_feature_map(value: object) -> dict[str, bool]:
+    """Coerce the plan-level ``features`` block into name -> default-enabled.
+
+    JSON booleans are the intended form; strings are accepted so a hand-edited
+    plan saying ``"off"`` does not silently read as enabled (every non-empty
+    string is truthy in Python).
+    """
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, bool] = {}
+    for key, item in cast(dict[object, object], value).items():
+        if isinstance(item, str):
+            result[str(key)] = item.strip().casefold() in {"1", "on", "true", "yes"}
+        else:
+            result[str(key)] = bool(item)
+    return result
+
+
 def _optional_int(value: object) -> int | None:
     if value is None:
         return None
@@ -289,6 +311,7 @@ class LaunchEntry:
     summary: str | None = None
     notes: str | None = None
     disabled: bool = False
+    feature: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -298,6 +321,8 @@ class LaunchEntry:
         }
         if self.disabled:
             data["disabled"] = True
+        if self.feature:
+            data["feature"] = self.feature
         if self.shell:
             data["shell"] = self.shell
         if self.path:
@@ -350,6 +375,7 @@ class LaunchEntry:
             summary=_optional_str(data.get("summary")),
             notes=_optional_str(data.get("notes")),
             disabled=bool(data.get("disabled", False)),
+            feature=_optional_str(data.get("feature")),
         )
 
 
@@ -358,12 +384,18 @@ class DesktopPlan:
     name: str
     launch: list[LaunchEntry] = field(default_factory=_empty_launch_entry_list)
     captured_windows: list[WindowSnapshot] = field(default_factory=_empty_window_snapshot_list)
+    disabled: bool = False
+    feature: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "name": self.name,
             "launch": [entry.to_dict() for entry in self.launch],
         }
+        if self.disabled:
+            data["disabled"] = True
+        if self.feature:
+            data["feature"] = self.feature
         if self.captured_windows:
             data["captured_windows"] = [window.to_dict() for window in self.captured_windows]
         return data
@@ -378,7 +410,13 @@ class DesktopPlan:
             launch = [LaunchEntry.from_dict(coerce_dict(item)) for item in cast(list[object], raw_launch)]
         if isinstance(raw_windows, list):
             captured_windows = [WindowSnapshot.from_dict(coerce_dict(item)) for item in cast(list[object], raw_windows)]
-        return cls(name=str(data["name"]), launch=launch, captured_windows=captured_windows)
+        return cls(
+            name=str(data["name"]),
+            launch=launch,
+            captured_windows=captured_windows,
+            disabled=bool(data.get("disabled", False)),
+            feature=_optional_str(data.get("feature")),
+        )
 
 
 @dataclass(slots=True)
@@ -390,6 +428,11 @@ class WorkspacePlan:
     desktops: list[DesktopPlan] = field(default_factory=_empty_desktop_plan_list)
     notes: list[str] = field(default_factory=_empty_string_list)
     aliases: dict[str, str] = field(default_factory=_empty_string_map)
+    features: dict[str, bool] = field(default_factory=_empty_feature_map)
+    # Names of desktops a switched-off feature dropped from ``desktops`` this run.
+    # Runtime-only (never serialized): restore uses it to remove a leftover virtual
+    # desktop of that name, so switching a desktop's feature off retires it.
+    retired_desktop_names: list[str] = field(default_factory=_empty_string_list)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -397,6 +440,8 @@ class WorkspacePlan:
             "switch_delay_ms": self.switch_delay_ms,
             "desktops": [desktop.to_dict() for desktop in self.desktops],
         }
+        if self.features:
+            data["features"] = dict(self.features)
         if self.workspace:
             data["workspace"] = self.workspace
         if self.personal_workspace:
@@ -429,6 +474,7 @@ class WorkspacePlan:
             desktops=desktops,
             notes=notes,
             aliases=_coerce_string_map(data.get("aliases", {})),
+            features=_coerce_feature_map(data.get("features", {})),
         )
 
 

@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from shared_utilities import tracing
+
 # ---------------------------------------------------------------------------
 # Path helpers
 # ---------------------------------------------------------------------------
@@ -457,7 +459,7 @@ def clone_project(
     command.extend([repo_url, str(target_path)])
 
     try:
-        subprocess.run(command, check=True, capture_output=True, text=True)
+        tracing.run(command, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as exc:
         _cleanup_failed_clone(target_path)
         stderr = getattr(exc, "stderr", None)
@@ -479,7 +481,7 @@ def _cleanup_failed_clone(target_path: Path) -> None:
     if not target_path.exists():
         return
     if os.name == "nt":
-        subprocess.run(
+        tracing.run(
             [
                 "powershell",
                 "-NoLogo",

@@ -223,11 +223,25 @@ def competing_sibling_titles(entries: Sequence[LaunchEntry], current: LaunchEntr
     Used to stop a title-less (or differently-titled) entry from claiming a window that
     plainly belongs to a sibling by title -- e.g. a VS Code "Workspace" entry grabbing a
     "prs-to-review.md" window purely on a Code.exe process-name match.
+
+    Only siblings that could actually own the window count. A sibling running a
+    different process never can, and treating it as competition disqualifies
+    legitimate matches: on the Personal desktop the Warp entry's title
+    "shared-utilities" appears in the VS Code window title
+    "...design.md - shared-utilities - Visual Studio Code", which made the
+    title-less `VS Code (shared-utilities)` entry score 0 against its own window
+    and report as missing while sitting on screen 3.
     """
     own_title = (current.window_title or "").strip().casefold()
+    own_process = (current.window_process_name or "").strip().casefold()
     result: set[str] = set()
     for other in entries:
         if other is current:
+            continue
+        other_process = (other.window_process_name or "").strip().casefold()
+        # Fall back to treating the sibling as competition when either process is
+        # unknown -- the guard should stay conservative when it cannot tell.
+        if own_process and other_process and own_process != other_process:
             continue
         title = (other.window_title or "").strip().casefold()
         if title and title != own_title:
@@ -245,6 +259,23 @@ def window_identity_match_score(
     score = 0
     target_title = (entry.window_title or "").strip().casefold()
     window_title = window_title_value.casefold()
+
+    declared_process = (entry.window_process_name or "").strip().casefold()
+    if declared_process and window_process_name and declared_process != window_process_name.casefold():
+        # An explicit `window_process_name` is the author asserting which process owns
+        # this window, so a mismatch disqualifies outright rather than merely losing
+        # points. Title evidence alone used to win: a title substring scores 150 while
+        # the process match below is only worth 100, so `Personal Warp`
+        # (window_title "shared-utilities", warp.exe) claimed the VS Code window titled
+        # "...- shared-utilities - Visual Studio Code" and left the real
+        # `VS Code (shared-utilities)` entry to launch a duplicate.
+        #
+        # Only the *declared* name gates. `expected_process_name` otherwise falls back
+        # to the launch path's basename, which is a guess -- a launcher that hands off
+        # to a differently-named process would be disqualified wrongly -- so that
+        # fallback stays advisory. A window whose own process is unknown also stays
+        # eligible; the guard should not punish a window it cannot identify.
+        return 0
 
     if competing_titles and window_title:
         matches_own = bool(target_title) and target_title in window_title
@@ -264,7 +295,8 @@ def window_identity_match_score(
         score += chrome_hint_score
 
     process_target = expected_process_name(entry, substitutions)
-    if process_target and window_process_name and process_target == window_process_name.casefold():
+    process_matched = bool(process_target and window_process_name and process_target == window_process_name.casefold())
+    if process_matched:
         score += 100
 
     score += _terminal_command_hint_score(entry, window_title)
@@ -278,7 +310,14 @@ def window_identity_match_score(
         score += 25
 
     if _chrome_entry_requires_title_hint(entry, substitutions) and chrome_hint_score <= 0 and not target_title:
-        return 0
+        # The launch URL is the only strong identity signal for a Chrome entry, but
+        # titles drift as the window gets used: the Gmail window opened for
+        # `Admin Browser` reads "New Tab" once the tab is closed. Returning 0 there
+        # reports the window as missing even though it is sitting in its planned
+        # slot, and the next restore attempt launches a duplicate. Fall back to a
+        # deliberately weak score so placement and screen bonuses decide it; any
+        # sibling whose URL hint does match still scores 170+ and outranks this.
+        return 1 if process_matched else 0
 
     return score
 
@@ -423,6 +462,30 @@ def _match_desktop_entries_to_windows(
         matches_by_entry[entry_index] = window_index
         matches_by_window[window_index] = entry_index
     return matches_by_entry, matches_by_window
+
+
+def entries_matched_on_planned_screen(
+    planned_desktop: DesktopPlan,
+    actual_desktop: DesktopPlan,
+    substitutions: dict[str, str],
+) -> set[str]:
+    """Names of planned entries already matched to a window on their planned screen.
+
+    This is the structured form of the `status: ok` / `matched:` lines the diff
+    renders, so a retry can skip what is already correct instead of relaunching
+    every entry on the desktop. Entries whose match sits on the wrong screen are
+    excluded -- those are the `misplaced:` cases a retry can still fix.
+    """
+    matches_by_entry, _ = _match_desktop_entries_to_windows(planned_desktop, actual_desktop, substitutions)
+    satisfied: set[str] = set()
+    for entry_index, window_index in matches_by_entry.items():
+        entry = planned_desktop.launch[entry_index]
+        if entry.placement is None:
+            continue
+        window = actual_desktop.captured_windows[window_index]
+        if window.screen_number == entry.placement.screen:
+            satisfied.add(entry.name)
+    return satisfied
 
 
 def _format_entry_window_match(entry: LaunchEntry, window: WindowSnapshot) -> str:

@@ -1,91 +1,63 @@
 # Observability
 
-shared-utilities uses OpenTelemetry to capture traces and logs from CLI invocations. Tracing is **always on** but near-zero cost: spans and log records are buffered in memory and flushed to NDJSON files on process exit. No collector, dashboard, or external service is required.
+CLI tools in shared-utilities record traces with `shared_utilities.tracing`, a small
+stdlib-only span writer. Spans are buffered in memory and appended as OTLP-JSON
+NDJSON on process exit (or every few hundred spans). There is no OpenTelemetry SDK,
+collector, or external service.
 
-## Two Signals
+| Setting                       | Default                                  |
+| ----------------------------- | ---------------------------------------- |
+| Output file                   | `temp/traces/sdk/<tool>/<YYYY-MM-DD>.ndjson` (repo root) |
+| `SHARED_UTILITIES_TRACE_DIR`  | overrides `temp/traces/sdk`              |
+| `SHARED_UTILITIES_TRACING=0`  | turns tracing off                        |
 
-| Signal     | Output path                            | Format                       |
-| ---------- | -------------------------------------- | ---------------------------- |
-| **Traces** | `.logs/traces/<YYYY-MM-DD>.ndjson`     | OTel `resourceSpans` envelope |
-| **Logs**   | `.logs/logs/<YYYY-MM-DD>.ndjson`       | OTel `resourceLogs` envelope  |
+Each line is one `resourceSpans` envelope (`service.name` = the tool). Each process
+run is one trace. Tracing never breaks the tool: write errors are swallowed.
 
-Both are initialised by `init_tracing()` at CLI startup. The `.logs/` directory is created on first run and is git-ignored.
+## Wired tools
 
-## Architecture
+- `estate`: root span per command, a span per clone, every `git`/`gh` subprocess.
+- `desktop-manager`: root span per command (`desktop-manager workspace restore`). A
+  restore nests:
+  - `workspace.restore` (dry run, flags, desktop count, retired desktops)
+  - phases: `restore.settle_app_updates`, `restore.plan`,
+    `restore.start_terminal_command_upgrades`, `restore.ensure_desktop_count`,
+    `restore.retire_desktops`, `restore.second_pass`, `restore.return_to_start`
+  - `restore.desktop` per desktop, then `restore.desktop_attempt` per retry, then
+    `restore.entry.launch` / `restore.entry.reuse` per entry, then
+    `restore.launch_entry`, `win32.apply_window_placement`, and helper subprocesses.
+  - Virtual-desktop calls: `win32.ensure_desktop_count`, `win32.rename_desktop` (with
+    the previous name), `win32.retire_surplus_desktops`, `win32.go_to_desktop`,
+    `win32.ensure_current_desktop`.
+  The restore log (`%APPDATA%\workspace-manager\logs\`) writes a `Trace spans:` line
+  pointing at that run's trace file.
 
-```
-CLI startup
-    |
-    v
-init_tracing()
-    |
-    +-> TracerProvider + SimpleSpanProcessor
-    |     -> JsonlFileExporter  -> .logs/traces/<date>.ndjson
-    |
-    +-> LoggerProvider + SimpleLogRecordProcessor
-          -> JsonlLogFileExporter  -> .logs/logs/<date>.ndjson
-```
-
-Every CLI subcommand is wrapped in a root span. Child spans created with `@traced` or `get_tracer()` nest under it automatically.
-
-## Instrumenting Code
-
-### `@traced` decorator (most common)
-
-```python
-from desktop_manager.tracing import traced
-
-@traced("workspace.apply-layout")
-def apply_layout(config):
-    ...  # exceptions auto-recorded as span ERROR with error.type + error.message
-```
-
-### Manual spans with `get_tracer`
+## Adding spans
 
 ```python
-from desktop_manager.tracing import get_tracer
+from shared_utilities import tracing
 
-tracer = get_tracer("desktop_manager.workspace")
+def main() -> None:
+    tracing.init_tracing("my-tool")          # names the tool, starts a trace
+    with tracing.span("my-tool run", scope="my_tool.cli", **{"cli.argv": sys.argv[1:]}):
+        app()
 
-def move_window(hwnd, desktop):
-    with tracer.start_as_current_span("move-window") as span:
-        span.set_attribute("window.hwnd", hwnd)
-        ...
+with tracing.span("step", scope="my_tool", **{"item.name": name}) as span:
+    span.set(**{"item.result": result})     # attributes can be added until it ends
+
+@tracing.traced("my_tool.helper", scope="my_tool")
+def helper() -> None: ...
+
+tracing.run(["git", "status"], capture_output=True, text=True)  # subprocess.run, as a span
+tracing.submit(pool, fn, arg)                # pool.submit, carrying the current span
+threading.Thread(target=contextvars.copy_context().run, args=(fn, arg))  # same for bare threads
 ```
 
-### Thread pool context propagation
+Tests get an autouse fixture (`tests/conftest.py::isolate_trace_output`) that points
+`SHARED_UTILITIES_TRACE_DIR` at a temp directory, so suite runs never write to the
+repo's trace files.
 
-```python
-from desktop_manager.tracing import propagate_context
-from concurrent.futures import ThreadPoolExecutor
-
-with ThreadPoolExecutor() as pool:
-    futures = {
-        pool.submit(propagate_context(do_work), item): item
-        for item in items
-    }
-```
-
-### Structured logging
-
-```python
-from desktop_manager.tracing import get_logger
-
-log = get_logger("my_module")
-log.info("Applying workspace", extra={"workspace": "dev"})
-# -> OTel log record with attribute workspace="dev"
-# -> Written to .logs/logs/<date>.ndjson
-```
-
-## Design Decisions
-
-1. **File-only, no collector.** This is a personal CLI tool. Traces write to local NDJSON files queryable with DuckDB or `jq`. There is no OTLP exporter or collector dependency.
-
-2. **No metrics (yet).** Counters for command invocations and histograms for duration can be added later if there is a consumer for them.
-
-## Querying Traces (DuckDB)
-
-The NDJSON files use the standard OTel envelope format (`resourceSpans -> scopeSpans -> spans`). DuckDB can query them directly:
+## Querying traces (DuckDB)
 
 ```python
 import duckdb
@@ -97,7 +69,7 @@ con.execute("""
         sp.traceId,
         (CAST(sp.endTimeUnixNano AS BIGINT) - CAST(sp.startTimeUnixNano AS BIGINT)) / 1e6 AS duration_ms,
         sp.status.code AS status_code
-    FROM read_json_auto('.logs/traces/*.ndjson'),
+    FROM read_json_auto('temp/traces/sdk/desktop-manager/*.ndjson'),
          UNNEST(resourceSpans) AS t(rs),
          UNNEST(rs.scopeSpans) AS t2(ss),
          UNNEST(ss.spans) AS t3(sp)
@@ -105,7 +77,3 @@ con.execute("""
     LIMIT 20
 """).df()
 ```
-
-## Reference Implementation
-
-The tracing module in [`the-vault-system`](https://github.com/rtkelly13/the-vault-system) (`src/tvs/tracing.py`) provides the full OTel + structlog implementation this design is based on. Key components: `TracerProvider`, `LoggerProvider`, file exporters, `@traced` decorator, `start_command_span`, `propagate_context`, and `get_logger`.

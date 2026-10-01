@@ -46,6 +46,8 @@ def test_appx_resolution_caches_and_skips_subprocess_on_second_call(tmp_path, mo
         calls.append(cmd)
 
         class _Result:
+            returncode = 0
+            stderr = ""
             stdout = str(install_location) + "\n"
 
         return _Result()
@@ -74,6 +76,8 @@ def test_appx_cache_reresolves_when_cached_path_disappears(tmp_path, monkeypatch
 
     def fake_run(cmd, *args, **kwargs):
         class _Result:
+            returncode = 0
+            stderr = ""
             stdout = next(locations) + "\n"
 
         return _Result()

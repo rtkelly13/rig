@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -70,13 +72,122 @@ def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list
     ]
 
 
-def load_plan(path: Path, *, require_existing_paths: bool = False) -> WorkspacePlan:
+class UnknownFeatureError(ValueError):
+    """Raised when a feature toggle names a feature the plan does not declare.
+
+    A silent no-op would be the worst outcome here: the caller asked for a
+    different workspace and would get the current one with no indication the
+    flag was ignored.
+    """
+
+
+def resolve_feature_flags(
+    plan: WorkspacePlan,
+    *,
+    enable: Sequence[str] = (),
+    disable: Sequence[str] = (),
+) -> dict[str, bool]:
+    """Return each declared feature's effective on/off state.
+
+    Plan-level ``features`` supplies the defaults; ``enable``/``disable`` override
+    them. Naming the same feature in both is a conflict rather than a
+    last-one-wins guess.
+    """
+    resolved = dict(plan.features)
+    requested = [*enable, *disable]
+    unknown = sorted({name for name in requested if name not in resolved})
+    if unknown:
+        known = ", ".join(sorted(resolved)) or "<none declared>"
+        raise UnknownFeatureError(f"Unknown feature(s): {', '.join(unknown)}. Declared features: {known}")
+    conflicting = sorted(set(enable) & set(disable))
+    if conflicting:
+        raise UnknownFeatureError(f"Feature(s) both enabled and disabled: {', '.join(conflicting)}")
+    for name in enable:
+        resolved[name] = True
+    for name in disable:
+        resolved[name] = False
+    return resolved
+
+
+def _desktop_switched_off(desktop: DesktopPlan, resolved: dict[str, bool]) -> bool:
+    """Whether ``desktop`` should be absent from this run."""
+    if desktop.disabled:
+        return True
+    return desktop.feature is not None and not resolved.get(desktop.feature, False)
+
+
+def apply_feature_flags(
+    plan: WorkspacePlan,
+    *,
+    enable: Sequence[str] = (),
+    disable: Sequence[str] = (),
+) -> WorkspacePlan:
+    """Return a copy of ``plan`` with entries behind switched-off features disabled.
+
+    Feature state is collapsed onto the existing per-entry ``disabled`` flag, which
+    every consumer (restore, placement, validation, visualization) already honors,
+    so a paused feature is indistinguishable from a hand-disabled entry downstream.
+    An entry disabled in the plan file stays disabled whatever its feature says.
+
+    A whole desktop can sit behind a feature too. A switched-off desktop is dropped
+    from ``desktops`` rather than emptied, because the desktop count is the length of
+    that list: leaving a husk behind would still create the virtual desktop and shift
+    every later desktop's position. Dropping it means the desktop genuinely does not
+    exist for this run, and re-enabling the feature brings it back in place. The
+    dropped desktops' names are kept in ``retired_desktop_names`` so restore can remove
+    a virtual desktop left over from when the feature was on.
+    """
+    resolved = resolve_feature_flags(plan, enable=enable, disable=disable)
+    if not resolved:
+        return plan
+
+    retired_desktop_names = [desktop.name for desktop in plan.desktops if _desktop_switched_off(desktop, resolved)]
+    desktops = [
+        replace(
+            desktop,
+            launch=[
+                replace(entry, disabled=True)
+                if entry.feature is not None and not resolved.get(entry.feature, False) and not entry.disabled
+                else entry
+                for entry in desktop.launch
+            ],
+        )
+        for desktop in plan.desktops
+        if not _desktop_switched_off(desktop, resolved)
+    ]
+    return WorkspacePlan(
+        version=plan.version,
+        workspace=plan.workspace,
+        personal_workspace=plan.personal_workspace,
+        switch_delay_ms=plan.switch_delay_ms,
+        desktops=desktops,
+        notes=plan.notes,
+        aliases=plan.aliases,
+        features=resolved,
+        retired_desktop_names=retired_desktop_names,
+    )
+
+
+def load_plan(
+    path: Path,
+    *,
+    require_existing_paths: bool = False,
+    enable_features: Sequence[str] = (),
+    disable_features: Sequence[str] = (),
+) -> WorkspacePlan:
     plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
+    plan = apply_feature_flags(plan, enable=enable_features, disable=disable_features)
     return verify_plan(plan, source=str(path), require_existing_paths=require_existing_paths)
 
 
-def load_plan_context(path: Path) -> WorkspacePlan:
-    return parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
+def load_plan_context(
+    path: Path,
+    *,
+    enable_features: Sequence[str] = (),
+    disable_features: Sequence[str] = (),
+) -> WorkspacePlan:
+    plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
+    return apply_feature_flags(plan, enable=enable_features, disable=disable_features)
 
 
 def save_plan(plan: WorkspacePlan, path: Path) -> None:
@@ -89,7 +200,7 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
     desktop_dir = path.parent / desktop_dir_name
     desktop_dir.mkdir(parents=True, exist_ok=True)
 
-    desktop_refs: list[dict[str, str]] = []
+    desktop_refs: list[dict[str, Any]] = []
     used_names: set[str] = set()
     for index, desktop in enumerate(plan.desktops, start=1):
         base_name = _slugify_filename(desktop.name) or f"desktop-{index}"
@@ -97,7 +208,12 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
         desktop_path = desktop_dir / f"{file_name}.json"
         desktop_path.write_text(json.dumps(desktop.to_dict(), indent=2) + "\n", encoding="utf-8")
         relative_path = Path(os.path.relpath(desktop_path, path.parent)).as_posix()
-        desktop_refs.append({"path": relative_path})
+        ref: dict[str, Any] = {"path": relative_path}
+        if desktop.feature:
+            ref["feature"] = desktop.feature
+        if desktop.disabled:
+            ref["disabled"] = True
+        desktop_refs.append(ref)
 
     bundle_root: dict[str, Any] = {
         "version": plan.version,
@@ -112,6 +228,8 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
         bundle_root["notes"] = plan.notes
     if plan.aliases:
         bundle_root["aliases"] = plan.aliases
+    if plan.features:
+        bundle_root["features"] = dict(plan.features)
 
     path.write_text(json.dumps(bundle_root, indent=2) + "\n", encoding="utf-8")
 
@@ -179,6 +297,13 @@ def _resolve_plan_bundle(data: dict[str, Any], *, source: str, base_dir: Path | 
         name = spec.get("name")
         if name is not None:
             desktop_dict["name"] = str(name)
+        # The ref is where a desktop is switched on or off, so the bundle file alone
+        # shows the shape of the workspace without opening every desktop file.
+        feature = spec.get("feature")
+        if feature is not None:
+            desktop_dict["feature"] = str(feature)
+        if spec.get("disabled") is not None:
+            desktop_dict["disabled"] = bool(spec["disabled"])
         desktops.append(desktop_dict)
 
     if desktops:

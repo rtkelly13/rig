@@ -47,29 +47,35 @@ def test_resolve_versioned_path_uses_where_for_bare_executable_name(monkeypatch)
 
     class CompletedProcess:
         returncode = 0
+        stderr = ""
         stdout = expected + "\n"
 
     def fake_run(command: list[str], **kwargs: object) -> CompletedProcess:
         assert command == ["where.exe", "claude.exe"]
         return CompletedProcess()
 
-    monkeypatch.setattr("desktop_manager.restore.os.name", "nt")
-    monkeypatch.setattr("desktop_manager.restore.subprocess.run", fake_run)
-    monkeypatch.setattr(Path, "exists", lambda self: str(self) == expected)
+    # os.name is the real os module's attribute, so undo it inside the test: the
+    # tracing fixture's teardown builds Paths, and "nt" makes them WindowsPath.
+    with monkeypatch.context() as patch:
+        patch.setattr("desktop_manager.restore.os.name", "nt")
+        patch.setattr("desktop_manager.restore.subprocess.run", fake_run)
+        patch.setattr(Path, "exists", lambda self: str(self) == expected)
 
-    assert resolve_versioned_path("claude.exe") == expected
+        assert resolve_versioned_path("claude.exe") == expected
 
 
 @pytest.mark.windows
 def test_resolve_versioned_path_keeps_bare_executable_name_when_where_fails(monkeypatch):
     class CompletedProcess:
         returncode = 1
+        stderr = ""
         stdout = ""
 
-    monkeypatch.setattr("desktop_manager.restore.os.name", "nt")
-    monkeypatch.setattr("desktop_manager.restore.subprocess.run", lambda *_args, **_kwargs: CompletedProcess())
+    with monkeypatch.context() as patch:
+        patch.setattr("desktop_manager.restore.os.name", "nt")
+        patch.setattr("desktop_manager.restore.subprocess.run", lambda *_args, **_kwargs: CompletedProcess())
 
-    assert resolve_versioned_path("claude.exe") == "claude.exe"
+        assert resolve_versioned_path("claude.exe") == "claude.exe"
 
 
 def test_resolve_versioned_path_keeps_bare_executable_name_when_where_unavailable(monkeypatch):

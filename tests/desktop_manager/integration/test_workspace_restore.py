@@ -65,6 +65,34 @@ def test_restore_workspace_logs_post_entry_state(monkeypatch, tmp_path: Path):
     assert "STATE Work" in log_text
 
 
+def test_restore_names_desktops_and_retires_switched_off_ones(monkeypatch, tmp_path: Path, fake_desktop_navigation):
+    from desktop_manager.plan import apply_feature_flags
+
+    plan = build_sample_plan(tmp_path, terminal_count=1)
+    plan.features = {"personal-desktop": False}
+    plan.desktops.append(DesktopPlan(name="Personal", feature="personal-desktop"))
+    plan = apply_feature_flags(plan)
+    logger = create_restore_run_logger(tmp_path / "workspace.json")
+
+    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr(
+        "desktop_manager.restore.current_desktop_status",
+        lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
+    )
+    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
+    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+
+    restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger)
+
+    assert fake_desktop_navigation["rename_desktop"] == [(1, "Work"), (2, "Admin")]
+    assert fake_desktop_navigation["retire_desktops"] == [(2, ["Personal"])]
+
+
 def test_restore_workspace_reanchors_before_post_entry_status_when_desktop_drifts(monkeypatch, tmp_path: Path):
     plan = build_sample_plan(tmp_path, terminal_count=1)
     logger = create_restore_run_logger(tmp_path / "workspace.json")
@@ -666,6 +694,14 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
             moved.append((live_window.hwnd, desktop_index, entry.name)) or (False, True)
         ),
     )
+    # Reuse means *not* launching. Left unpatched this really started the plan's terminal:
+    # a Warp window per suite run, which cleanup cannot reap because Warp hands the window
+    # to its running instance and the shell inside stays busy.
+    launched: list[str] = []
+    monkeypatch.setattr(
+        "desktop_manager.restore.launch_entry",
+        lambda entry, _subs, **_kwargs: launched.append(entry.name),
+    )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True, target_desktop="Work")
@@ -673,6 +709,7 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     assert any(action.startswith("  - reuse window `Workspace Terminal 1`") for action in actions)
     assert moved
     assert all(call == (101, 1, "Workspace Terminal 1") for call in moved)
+    assert launched == []
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires win32gui for window handle preservation")

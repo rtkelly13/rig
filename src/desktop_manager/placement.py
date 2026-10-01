@@ -7,6 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from desktop_manager.models import (
+    LaunchEntry,
     PlacementLayout,
     PlacementSpec,
     Rect,
@@ -158,6 +159,19 @@ def _looks_like_obsidian_vault_arg(*, raw_path: str, arg: str) -> bool:
     return raw_path.lower().endswith("obsidian.exe") and arg.lower().endswith("vault")
 
 
+def _entry_is_active(entry: LaunchEntry, features: dict[str, bool]) -> bool:
+    """Whether an entry contributes to screen coverage.
+
+    Mirrors what :func:`desktop_manager.plan.apply_feature_flags` bakes into
+    ``disabled``, so validation is correct for a plan read straight off disk as
+    well — otherwise two mutually exclusive feature variants sharing a screen
+    read as 100% overlap under ``--strict``.
+    """
+    if entry.disabled:
+        return False
+    return entry.feature is None or features.get(entry.feature, False)
+
+
 def validate_plan_structure(
     plan: WorkspacePlan, expected_screen_count: int | None = None, *, strict: bool = False
 ) -> list[str]:
@@ -171,7 +185,7 @@ def validate_plan_structure(
         placed_entries = [
             (entry, normalized_placement_rect(entry.placement))
             for entry in desktop.launch
-            if entry.placement and not entry.disabled
+            if entry.placement and _entry_is_active(entry, plan.features)
         ]
         if not placed_entries:
             continue

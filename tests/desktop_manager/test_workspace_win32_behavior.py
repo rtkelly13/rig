@@ -173,9 +173,10 @@ def test_apply_window_placement_uses_title_lookup(monkeypatch):
         *,
         exact: bool = False,
         current_desktop_only: bool = True,
+        excluded_hwnds: set[int] | None = None,
         diagnostic_callback=None,
     ) -> int:
-        del title, timeout_seconds, exact, current_desktop_only, diagnostic_callback
+        del title, timeout_seconds, exact, current_desktop_only, excluded_hwnds, diagnostic_callback
         return 42
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
@@ -252,6 +253,7 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
         target_desktop_number: int | None = None,
         excluded_hwnds: set[int] | None = None,
         single_instance: bool = False,
+        alive_process_grace_seconds: float = 0.0,
         diagnostic_callback=None,
     ) -> int:
         del (
@@ -262,6 +264,7 @@ def test_apply_window_placement_falls_back_to_process_lookup(monkeypatch):
             target_desktop_number,
             excluded_hwnds,
             single_instance,
+            alive_process_grace_seconds,
             diagnostic_callback,
         )
         return 99
@@ -436,7 +439,10 @@ def test_launch_entry_expands_home_directory_in_app_args(monkeypatch, tmp_path: 
 
     expected_target = str(PathlibPath(r"~\OneDrive - Believe\Bureau\prs-to-review.md").expanduser())
     monkeypatch.setattr("desktop_manager.restore._validate_launch_path_exists", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.restore.subprocess.Popen", lambda args, **_kwargs: popen_calls.append(args))
+    monkeypatch.setattr(
+        "desktop_manager.restore.subprocess.Popen",
+        lambda args, **_kwargs: popen_calls.append(args) or SimpleNamespace(pid=1234),
+    )
 
     entry = LaunchEntry(
         name="VS Code PRs To Review",
@@ -450,6 +456,36 @@ def test_launch_entry_expands_home_directory_in_app_args(monkeypatch, tmp_path: 
     assert popen_calls == [[str(vscode_path), expected_target]]
 
 
+def test_launch_entry_passes_command_to_cmd_without_escaping_its_quotes(monkeypatch, tmp_path: Path):
+    """A `command` entry must reach cmd.exe as one verbatim command line.
+
+    Passing ["cmd.exe", "/c", command] runs it through list2cmdline, which
+    backslash-escapes the command's own double quotes. cmd.exe then received
+    \\"C:\\Program Files\\Microsoft VS Code\\Code.exe\\" and answered "is not
+    recognized as an internal or external command". stdout/stderr are discarded and
+    cmd.exe still exits 1, so the entry silently never opened a window.
+    """
+    from desktop_manager.restore import launch_entry
+
+    popen_calls: list[object] = []
+    monkeypatch.setattr("desktop_manager.restore._validate_launch_path_exists", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        "desktop_manager.restore.subprocess.Popen",
+        lambda args, **_kwargs: popen_calls.append(args) or SimpleNamespace(pid=1234),
+    )
+
+    command = (
+        "uv run --no-sync desktop-manager workspace vscode && "
+        '"C:\\Program Files\\Code.exe" --new-window "w.code-workspace"'
+    )
+    entry = LaunchEntry(name="VS Code Workspace", type="command", command=command, cwd=str(tmp_path))
+
+    launch_entry(entry, {})
+
+    assert popen_calls == [f"cmd.exe /c {command}"]
+    assert '\\"' not in str(popen_calls[0])
+
+
 def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     runs: list[tuple[list[str], dict[str, str]]] = []
 
@@ -459,7 +495,7 @@ def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     )
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.run",
-        lambda args, **kwargs: runs.append((args, kwargs["env"])) or SimpleNamespace(returncode=0),
+        lambda args, **kwargs: runs.append((args, kwargs["env"])) or SimpleNamespace(returncode=0, stderr=""),
     )
     monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", Path.cwd() / "tmp-opencode-init.lock")
 
@@ -479,7 +515,7 @@ def test_terminal_command_initializer_runs_winget_upgrade_for_claude_once(monkey
     monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.run",
-        lambda args, **kwargs: runs.append(args) or SimpleNamespace(returncode=0),
+        lambda args, **kwargs: runs.append(args) or SimpleNamespace(returncode=0, stderr=""),
     )
     monkeypatch.setattr("desktop_manager.restore._CLAUDE_INIT_LOCK_PATH", tmp_path / "claude-init.lock")
 
@@ -531,11 +567,11 @@ def test_launch_entry_runs_terminal_initializer_once_before_multiple_terminal_la
     )
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.run",
-        lambda args, **_kwargs: init_runs.append(args) or SimpleNamespace(returncode=0),
+        lambda args, **_kwargs: init_runs.append(args) or SimpleNamespace(returncode=0, stderr=""),
     )
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.Popen",
-        lambda command, **_kwargs: popen_commands.append(command) or SimpleNamespace(),
+        lambda command, **_kwargs: popen_commands.append(command) or SimpleNamespace(pid=1234),
     )
     monkeypatch.setattr("desktop_manager.restore.find_windows_terminal_executable", lambda: "wt.exe")
 
@@ -702,3 +738,60 @@ def test_rename_desktop_returns_false_when_pyvda_unavailable(monkeypatch):
     monkeypatch.setitem(sys.modules, "pyvda", None)
 
     assert win32.rename_desktop(1, "Review") is False
+
+
+def test_wait_for_window_by_title_matches_substrings_for_entries(monkeypatch):
+    """Configured `window_title` values are anchors, not whole titles.
+
+    Every bundle title (e.g. "(Workspace)", "prs-to-review.md") is a fragment of the
+    real window title, so exact matching made each entry burn its whole timeout before
+    falling back to process polling. `wait_for_window_for_entry` polls with
+    `exact=False` so the anchor matches immediately.
+    """
+    from desktop_manager import win32
+
+    recorded: dict[str, object] = {}
+
+    def fake_wait_for_window_by_title(title: str, timeout_seconds: float = 10.0, **kwargs):
+        recorded["title"] = title
+        recorded["exact"] = kwargs.get("exact")
+        recorded["excluded_hwnds"] = kwargs.get("excluded_hwnds")
+        return 4242
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(win32, "wait_for_window_by_title", fake_wait_for_window_by_title)
+
+    entry = LaunchEntry(
+        name="VS Code Workspace",
+        type="app",
+        path=r"C:\Code.exe",
+        window_title="(Workspace)",
+        window_process_name="Code.exe",
+    )
+
+    hwnd, moved = win32.wait_for_window_for_entry(entry, excluded_hwnds={131720})
+
+    assert hwnd == 4242
+    assert moved is False
+    assert recorded["exact"] is False
+    assert recorded["excluded_hwnds"] == {131720}
+
+
+def test_wait_for_window_by_title_skips_excluded_hwnds(monkeypatch):
+    """Substring anchors are shared between sibling entries, so exclusions must apply.
+
+    The three Warp entries all anchor on "workspace" and all render as
+    "pwsh in workspace". Without honouring the caller exclusion set, the second entry
+    would adopt the window the first one just placed and leave a duplicate unplaced.
+    """
+    from desktop_manager import win32
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(
+        win32,
+        "collect_matching_windows",
+        lambda _target, exact=False, current_desktop_only=True: [111, 222],
+    )
+
+    assert win32.wait_for_window_by_title("workspace", timeout_seconds=0.5, excluded_hwnds={111}) == 222
+    assert win32.wait_for_window_by_title("workspace", timeout_seconds=0.5, excluded_hwnds={111, 222}) is None

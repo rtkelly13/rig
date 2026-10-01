@@ -5,7 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,6 +25,9 @@ from desktop_manager.placement import (
     placement_rect_for,
     rect_similarity,
 )
+from shared_utilities import tracing
+
+_SCOPE = "desktop_manager.win32"
 
 _VIRTUAL_DESKTOP_EVENT_CALLBACK: Callable[[str], None] | None = None
 
@@ -212,14 +215,16 @@ def send_hotkey(direction: str) -> None:
 
 
 def ensure_desktop_count(target_count: int, switch_delay_seconds: float) -> None:
-    current_count = get_virtual_desktop_count()
-    if current_count >= target_count:
-        return
+    with tracing.span("win32.ensure_desktop_count", scope=_SCOPE, **{"desktop.target_count": target_count}) as s:
+        current_count = get_virtual_desktop_count()
+        s.set(**{"desktop.current_count": current_count, "desktop.created": max(0, target_count - current_count)})
+        if current_count >= target_count:
+            return
 
-    switch_leftmost(current_count + 2)
-    time.sleep(switch_delay_seconds)
-    for _ in range(target_count - current_count):
-        _send_virtual_desktop_hotkey("create", settle_seconds=switch_delay_seconds, reason="ensure_desktop_count")
+        switch_leftmost(current_count + 2)
+        time.sleep(switch_delay_seconds)
+        for _ in range(target_count - current_count):
+            _send_virtual_desktop_hotkey("create", settle_seconds=switch_delay_seconds, reason="ensure_desktop_count")
 
 
 def get_virtual_desktop_count() -> int:
@@ -256,9 +261,11 @@ def go_to_desktop_number(desktop_index: int) -> None:
     ensure_windows()
     import pyvda  # pyright: ignore[reportMissingImports]
 
-    before = get_current_desktop_number()
-    pyvda.VirtualDesktop(number=desktop_index).go()
-    after = get_current_desktop_number()
+    with tracing.span("win32.go_to_desktop", scope=_SCOPE, **{"desktop.target": desktop_index}) as s:
+        before = get_current_desktop_number()
+        pyvda.VirtualDesktop(number=desktop_index).go()
+        after = get_current_desktop_number()
+        s.set(**{"desktop.before": before or 0, "desktop.after": after or 0})
     _record_virtual_desktop_change(before, after, reason=f"go_to_desktop_number target={desktop_index}")
 
 
@@ -271,17 +278,70 @@ def rename_desktop(desktop_index: int, name: str) -> bool:
     or was successfully renamed, False if the rename could not be applied — a
     rename failure must never abort a restore.
     """
+    with tracing.span(
+        "win32.rename_desktop", scope=_SCOPE, **{"desktop.index": desktop_index, "desktop.name": name}
+    ) as s:
+        try:
+            ensure_windows()
+            import pyvda  # pyright: ignore[reportMissingImports]
+
+            desktop = pyvda.VirtualDesktop(number=desktop_index)
+            previous = str(desktop.name or "")
+            s.set(**{"desktop.previous_name": previous})
+            if previous == name:
+                s.set(**{"desktop.changed": False})
+                return True
+            desktop.rename(name)
+            renamed = pyvda.VirtualDesktop(number=desktop_index).name == name
+            s.set(**{"desktop.changed": renamed})
+            return renamed
+        except Exception as err:
+            s.set(**{"desktop.rename_error": f"{type(err).__name__}: {err}"})
+            return False
+
+
+def retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
+    """Remove virtual desktops past ``keep_count`` whose name is in ``retired_names``.
+
+    ``ensure_desktop_count`` only ever adds desktops, so a desktop whose feature is
+    switched off would otherwise linger after the plan stops managing it. Only
+    desktops beyond the planned count *and* named after a switched-off plan desktop
+    are removed; any other surplus desktop is the user's own and is left alone.
+    Windows moves a removed desktop's windows onto the fallback (the last kept
+    desktop), so nothing is closed. Returns the names removed; never raises.
+    """
+    with tracing.span(
+        "win32.retire_surplus_desktops",
+        scope=_SCOPE,
+        **{"desktop.keep_count": keep_count, "desktop.retire_candidates": list(retired_names)},
+    ) as s:
+        removed = _retire_surplus_desktops(keep_count, retired_names)
+        s.set(**{"desktop.retired": removed})
+        return removed
+
+
+def _retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
+    wanted = {name.casefold() for name in retired_names if name}
+    if not wanted or keep_count < 1:
+        return []
+    removed: list[str] = []
     try:
         ensure_windows()
         import pyvda  # pyright: ignore[reportMissingImports]
 
-        desktop = pyvda.VirtualDesktop(number=desktop_index)
-        if desktop.name == name:
-            return True
-        desktop.rename(name)
-        return pyvda.VirtualDesktop(number=desktop_index).name == name
+        desktops = list(pyvda.get_virtual_desktops())
+        fallback = pyvda.VirtualDesktop(number=min(keep_count, len(desktops)))
+        # Highest number first so removing one does not renumber the rest still to check.
+        for desktop in sorted(desktops, key=lambda item: item.number, reverse=True):
+            if desktop.number <= keep_count:
+                break
+            name = str(desktop.name or "")
+            if name.casefold() in wanted:
+                desktop.remove(fallback=fallback)
+                removed.append(name)
     except Exception:
-        return False
+        return removed
+    return removed
 
 
 def _anchor_to_desktop_via_hotkeys(desktop_index: int, *, settle_seconds: float) -> int | None:
@@ -297,6 +357,15 @@ def _anchor_to_desktop_via_hotkeys(desktop_index: int, *, settle_seconds: float)
 
 
 def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float = 0.0, max_attempts: int = 3) -> bool:
+    with tracing.span("win32.ensure_current_desktop", scope=_SCOPE, **{"desktop.target": desktop_index}) as s:
+        confirmed = _ensure_current_desktop_number(
+            desktop_index, settle_seconds=settle_seconds, max_attempts=max_attempts
+        )
+        s.set(**{"desktop.confirmed": confirmed})
+        return confirmed
+
+
+def _ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float, max_attempts: int) -> bool:
     ensure_windows()
     for _ in range(max(1, max_attempts)):
         current_desktop = get_current_desktop_number()
@@ -717,6 +786,37 @@ def process_ids_for_process_name(target_process_name: str, *, current_desktop_on
     return pids
 
 
+def running_process_names() -> set[str]:
+    """Casefolded image names of every queryable process, windowed or not.
+
+    ``process_ids_for_process_name`` only sees processes that already own a
+    visible window, so it cannot answer "is this app starting up?". Cold-boot
+    launches routinely have a live process for tens of seconds before the first
+    window paints, and that distinction decides whether waiting longer is
+    worthwhile or whether the launch genuinely failed.
+    """
+    ensure_windows()
+    import win32process
+
+    names: set[str] = set()
+    try:
+        pids = cast(Callable[[], list[int]], win32process.EnumProcesses)()
+    except Exception:
+        return names
+    for pid in pids:
+        if pid == 0:
+            continue
+        process_name, _ = get_process_details(pid)
+        if process_name:
+            names.add(process_name.casefold())
+    return names
+
+
+def is_process_running(process_name: str) -> bool:
+    """True when a process with this image name exists, with or without a window."""
+    return process_name.casefold() in running_process_names()
+
+
 def terminate_process_id(pid: int, *, exit_code: int = 1) -> bool:
     """Forcefully terminate a process by PID. Returns True if the kill was issued."""
     ensure_windows()
@@ -781,6 +881,27 @@ def collect_windows_matching_process(target_process_name: str, *, current_deskto
     return collector.handles
 
 
+def window_titles_for_process(target_process_name: str, *, current_desktop_only: bool = False) -> dict[int, str]:
+    """hwnd -> window title for every visible window owned by this process.
+
+    ``collect_windows_matching_process`` compares against an already-casefolded
+    name, so callers must normalize; doing it here keeps that trap out of the
+    caller and returning ``{}`` for "Code.exe" instead of "code.exe".
+    """
+    ensure_windows()
+    import win32gui
+
+    titles: dict[int, str] = {}
+    for hwnd in collect_windows_matching_process(
+        target_process_name.casefold(), current_desktop_only=current_desktop_only
+    ):
+        try:
+            titles[hwnd] = win32gui.GetWindowText(hwnd)
+        except Exception:
+            continue
+    return titles
+
+
 def choose_best_window_handle(
     handles: list[int], placement: PlacementSpec | None, *, target_desktop_number: int | None = None
 ) -> int:
@@ -813,23 +934,31 @@ def wait_for_window_by_title(
     *,
     exact: bool = False,
     current_desktop_only: bool = True,
+    excluded_hwnds: set[int] | None = None,
     diagnostic_callback: Callable[[str], None] | None = None,
 ) -> int | None:
     ensure_windows()
     deadline = time.monotonic() + timeout_seconds
     target = title.casefold()
+    excluded = excluded_hwnds or set()
     if diagnostic_callback is not None:
         diagnostic_callback(
             f"Polling title target={title!r} exact={exact} "
-            f"current_desktop_only={current_desktop_only} timeout={timeout_seconds:.2f}s"
+            f"current_desktop_only={current_desktop_only} excluded={sorted(excluded)} "
+            f"timeout={timeout_seconds:.2f}s"
         )
 
     while time.monotonic() < deadline:
         matches = collect_matching_windows(target, exact=exact, current_desktop_only=current_desktop_only)
-        if matches:
+        filtered = [hwnd for hwnd in matches if hwnd not in excluded]
+        if filtered:
             if diagnostic_callback is not None:
-                diagnostic_callback(f"Matched title target={title!r} hwnds={matches}")
-            return matches[0]
+                diagnostic_callback(f"Matched title target={title!r} hwnds={matches} filtered={filtered}")
+            return filtered[0]
+        if matches and diagnostic_callback is not None:
+            diagnostic_callback(
+                f"Title target={title!r} only matched excluded hwnds={matches}; waiting for fresh window"
+            )
         time.sleep(0.15)
 
     if diagnostic_callback is not None:
@@ -846,6 +975,7 @@ def wait_for_window_by_process(
     target_desktop_number: int | None = None,
     excluded_hwnds: set[int] | None = None,
     single_instance: bool = False,
+    alive_process_grace_seconds: float = 0.0,
     diagnostic_callback: Callable[[str], None] | None = None,
 ) -> int | None:
     ensure_windows()
@@ -856,52 +986,69 @@ def wait_for_window_by_process(
             "Polling process "
             f"target={process_name!r} current_desktop_only={current_desktop_only} "
             f"target_desktop={target_desktop_number} excluded={sorted(excluded_hwnds or set())} "
-            f"timeout={timeout_seconds:.2f}s"
+            f"timeout={timeout_seconds:.2f}s grace={alive_process_grace_seconds:.2f}s"
         )
 
-    while time.monotonic() < deadline:
-        matches = collect_windows_matching_process(target, current_desktop_only=current_desktop_only)
-        if matches:
-            original_matches = list(matches)
-            if excluded_hwnds:
-                fresh_matches = [hwnd for hwnd in matches if hwnd not in excluded_hwnds]
-                if not fresh_matches:
-                    if single_instance:
-                        # A single-instance app (e.g. Slack, 1Password) re-focuses
-                        # its existing window instead of spawning a new one, so a
-                        # fresh hwnd never appears. Reuse the running window right
-                        # away rather than polling until the timeout expires.
-                        chosen = choose_best_window_handle(
-                            original_matches,
-                            target_placement,
-                            target_desktop_number=target_desktop_number,
-                        )
+    extended = False
+    while True:
+        while time.monotonic() < deadline:
+            matches = collect_windows_matching_process(target, current_desktop_only=current_desktop_only)
+            if matches:
+                original_matches = list(matches)
+                if excluded_hwnds:
+                    fresh_matches = [hwnd for hwnd in matches if hwnd not in excluded_hwnds]
+                    if not fresh_matches:
+                        if single_instance:
+                            # A single-instance app (e.g. Slack, 1Password) re-focuses
+                            # its existing window instead of spawning a new one, so a
+                            # fresh hwnd never appears. Reuse the running window right
+                            # away rather than polling until the timeout expires.
+                            chosen = choose_best_window_handle(
+                                original_matches,
+                                target_placement,
+                                target_desktop_number=target_desktop_number,
+                            )
+                            if diagnostic_callback is not None:
+                                diagnostic_callback(
+                                    f"Process target={process_name!r} is single-instance; reusing existing "
+                                    f"window {chosen} from hwnds={original_matches}"
+                                )
+                            return chosen
                         if diagnostic_callback is not None:
                             diagnostic_callback(
-                                f"Process target={process_name!r} is single-instance; reusing existing "
-                                f"window {chosen} from hwnds={original_matches}"
+                                f"Process target={process_name!r} only matched excluded "
+                                f"hwnds={original_matches}; waiting for fresh window"
                             )
-                        return chosen
-                    if diagnostic_callback is not None:
-                        diagnostic_callback(
-                            f"Process target={process_name!r} only matched excluded "
-                            f"hwnds={original_matches}; waiting for fresh window"
-                        )
-                    time.sleep(0.15)
-                    continue
-                matches = fresh_matches
-            chosen = choose_best_window_handle(
-                matches,
-                target_placement,
-                target_desktop_number=target_desktop_number,
-            )
-            if diagnostic_callback is not None:
-                diagnostic_callback(
-                    f"Matched process target={process_name!r} hwnds={original_matches} "
-                    f"filtered={matches} chosen={chosen}"
+                        time.sleep(0.15)
+                        continue
+                    matches = fresh_matches
+                chosen = choose_best_window_handle(
+                    matches,
+                    target_placement,
+                    target_desktop_number=target_desktop_number,
                 )
-            return chosen
-        time.sleep(0.15)
+                if diagnostic_callback is not None:
+                    diagnostic_callback(
+                        f"Matched process target={process_name!r} hwnds={original_matches} "
+                        f"filtered={matches} chosen={chosen}"
+                    )
+                return chosen
+            time.sleep(0.15)
+
+        # The base timeout is tuned for a warm machine. At logon the process
+        # often starts within a second but takes far longer to paint its first
+        # window while the disk is saturated, and giving up here makes the caller
+        # relaunch -- spawning a duplicate instance that later appears wherever
+        # it likes. Extend the wait once while the process is demonstrably alive.
+        if extended or alive_process_grace_seconds <= 0 or not is_process_running(target):
+            break
+        extended = True
+        deadline = time.monotonic() + alive_process_grace_seconds
+        if diagnostic_callback is not None:
+            diagnostic_callback(
+                f"Process target={process_name!r} is running but has no window yet; "
+                f"extending wait by {alive_process_grace_seconds:.2f}s"
+            )
 
     if diagnostic_callback is not None:
         diagnostic_callback(f"Timed out waiting for process target={process_name!r}")
@@ -949,6 +1096,7 @@ def _move_window_to_target_desktop(hwnd: int, target_desktop_number: int | None)
     return True
 
 
+@tracing.traced("win32.apply_window_placement", scope=_SCOPE)
 def apply_window_placement(
     entry: LaunchEntry,
     timeout_seconds: float = 10.0,
@@ -992,6 +1140,7 @@ def apply_window_placement(
     return True, moved_to_target_desktop
 
 
+@tracing.traced("win32.wait_for_window_for_entry", scope=_SCOPE)
 def wait_for_window_for_entry(
     entry: LaunchEntry,
     timeout_seconds: float = 10.0,
@@ -1003,6 +1152,8 @@ def wait_for_window_for_entry(
     allow_process_fallback_for_terminals: bool = False,
     diagnostic_callback: Callable[[str], None] | None = None,
 ) -> tuple[int | None, bool]:
+    from desktop_manager.restore import entry_window_wait_grace_seconds
+
     if diagnostic_callback is not None:
         diagnostic_callback(
             f"Waiting for entry {entry.name} title={entry.window_title!r} process={entry.window_process_name!r} "
@@ -1015,8 +1166,9 @@ def wait_for_window_for_entry(
         hwnd = wait_for_window_by_title(
             entry.window_title,
             timeout_seconds=timeout_seconds,
-            exact=True,
+            exact=False,
             current_desktop_only=current_desktop_only,
+            excluded_hwnds=excluded_hwnds,
             diagnostic_callback=diagnostic_callback,
         )
         if hwnd is not None:
@@ -1044,6 +1196,7 @@ def wait_for_window_for_entry(
             target_desktop_number=target_desktop_number,
             excluded_hwnds=excluded_hwnds,
             single_instance=entry.single_instance,
+            alive_process_grace_seconds=entry_window_wait_grace_seconds(entry),
             diagnostic_callback=diagnostic_callback,
         )
         if hwnd is not None:

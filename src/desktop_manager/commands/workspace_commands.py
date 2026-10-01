@@ -32,6 +32,11 @@ class WorkspaceCommands:
 
         return rename_desktop(desktop_index, name)
 
+    def retire_surplus_desktops(self, keep_count: int, retired_names: list[str]) -> list[str]:
+        from desktop_manager.win32 import retire_surplus_desktops
+
+        return retire_surplus_desktops(keep_count, retired_names)
+
     def move_right(self, steps: int) -> None:
         from desktop_manager.win32 import move_right
 
@@ -56,10 +61,10 @@ class WorkspaceCommands:
 
     def launch_entry(
         self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
-    ) -> None:
+    ) -> int | None:
         from desktop_manager.restore import launch_entry
 
-        launch_entry(entry, substitutions, restore_token=restore_token)
+        return launch_entry(entry, substitutions, restore_token=restore_token)
 
     def apply_window_placement(
         self,
@@ -130,18 +135,17 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
 
     def launch_entry(
         self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
-    ) -> None:
+    ) -> int | None:
         from desktop_manager.restore import launch_entry
 
         if restore_token is None:
-            launch_entry(entry, substitutions)
-            return
+            return launch_entry(entry, substitutions)
         try:
-            launch_entry(entry, substitutions, restore_token=restore_token)
+            return launch_entry(entry, substitutions, restore_token=restore_token)
         except TypeError as err:
             if "restore_token" not in str(err):
                 raise
-            launch_entry(entry, substitutions)
+            return launch_entry(entry, substitutions)
 
     def move_existing_window_to_entry(
         self, window: LiveWindow, desktop_index: int, entry: LaunchEntry

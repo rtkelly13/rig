@@ -19,6 +19,7 @@ import typer
 from rich.console import Console
 
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
+from shared_utilities import tracing
 
 app = typer.Typer(name="desktop-manager", no_args_is_help=True, add_completion=False)
 workspace_app = typer.Typer(name="workspace", no_args_is_help=True, help="Windows workspace management commands.")
@@ -211,7 +212,41 @@ def _filter_plan_to_desktop(plan: WorkspacePlan, *, desktop: str) -> WorkspacePl
         desktops=filtered_desktops,
         notes=plan.notes,
         aliases=plan.aliases,
+        features=plan.features,
     )
+
+
+def _load_plan_with_features(
+    config_path: Path,
+    *,
+    enable: list[str],
+    disable: list[str],
+    require_existing_paths: bool = False,
+) -> WorkspacePlan:
+    """Load a plan with feature toggles applied, reporting bad flag names cleanly."""
+    from desktop_manager.windows_workspace import UnknownFeatureError, load_plan
+
+    try:
+        return load_plan(
+            config_path,
+            require_existing_paths=require_existing_paths,
+            enable_features=enable,
+            disable_features=disable,
+        )
+    except UnknownFeatureError as error:
+        console.print(f"[red]Feature error:[/red] {error}")
+        raise typer.Exit(code=1) from error
+
+
+def _print_active_features(plan: WorkspacePlan) -> None:
+    """Show resolved feature state so a paused variant is never a silent surprise."""
+    if not plan.features:
+        return
+    rendered = "  ".join(
+        f"[green]{name}=on[/green]" if enabled else f"[dim]{name}=off[/dim]"
+        for name, enabled in sorted(plan.features.items())
+    )
+    console.print(f"[bold]Features:[/bold] {rendered}")
 
 
 def _plan_for_scope(
@@ -243,6 +278,18 @@ def restore(
         "--screen",
         min=1,
         help="Only restore entries placed on the specified screen within the targeted desktop(s).",
+    ),
+    enable_feature: list[str] = typer.Option(
+        [],
+        "--enable",
+        metavar="FEATURE",
+        help="Turn a plan feature on for this run, overriding its default. Repeatable.",
+    ),
+    disable_feature: list[str] = typer.Option(
+        [],
+        "--disable",
+        metavar="FEATURE",
+        help="Turn a plan feature off for this run, overriding its default. Repeatable.",
     ),
     close: bool = typer.Option(False, "--close", help="Close existing windows before restoring."),
     strict: bool = typer.Option(False, "--strict", help="Fail if the plan does not fully cover targeted screens."),
@@ -276,7 +323,6 @@ def restore(
     from desktop_manager.windows_workspace import (
         clear_virtual_desktop_event_callback,
         create_restore_run_logger,
-        load_plan,
         render_workspace_diff,
         restore_workspace_with_options,
         set_virtual_desktop_event_callback,
@@ -292,7 +338,9 @@ def restore(
         from desktop_manager.plan import load_plan_context
         from desktop_manager.restore import open_monitor_shortfall_note
 
-        shortfall = monitor_shortfall(load_plan_context(config_path))
+        shortfall = monitor_shortfall(
+            load_plan_context(config_path, enable_features=enable_feature, disable_features=disable_feature)
+        )
         if shortfall is not None:
             required, live = shortfall
             note_path = open_monitor_shortfall_note(required, live)
@@ -302,15 +350,24 @@ def restore(
             )
             raise typer.Exit(code=0)
 
-    plan = load_plan(config_path)
-    plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
+    plan = _load_plan_with_features(config_path, enable=enable_feature, disable=disable_feature)
+    _print_active_features(plan)
+    # The restore handler resolves `--desktop` to an absolute virtual-desktop index
+    # itself, so it must see every desktop. Dropping the others here renumbered the
+    # target to 1 and restored onto the wrong desktop -- and, because the reuse pass
+    # only considers windows already on the targeted index, it relaunched everything
+    # instead of adopting the windows sitting on the real one.
+    restore_plan = _plan_for_scope(plan, desktop=None, screen=screen)
+    scoped_plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
     logger = None if dry_run else create_restore_run_logger(config_path)
 
     if strict:
         from desktop_manager.windows_workspace import validate_plan_structure
 
         expected_screen_count = 0 if screen is not None else None
-        structure_issues = validate_plan_structure(plan, expected_screen_count=expected_screen_count, strict=True)
+        structure_issues = validate_plan_structure(
+            scoped_plan, expected_screen_count=expected_screen_count, strict=True
+        )
         if structure_issues:
             for issue in structure_issues:
                 console.print(f"[red]Structure issue:[/red] {issue}")
@@ -320,7 +377,7 @@ def restore(
     try:
         diff_existing = not relaunch
         actions = restore_workspace_with_options(
-            plan,
+            restore_plan,
             dry_run=dry_run,
             close_existing=close,
             diff_existing=diff_existing,
@@ -330,11 +387,11 @@ def restore(
         for action in actions:
             console.print(action)
 
-        if not dry_run and desktop is None:
+        if not dry_run:
             time.sleep(3.0)
             actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
             console.print("\n[bold]Final Status[/bold]")
-            console.print(_console_safe_text(render_workspace_diff(plan, actual_plan)))
+            console.print(_console_safe_text(render_workspace_diff(scoped_plan, actual_plan)))
 
         if not dry_run and wait_for_success:
             is_stable = _wait_for_restore_success(
@@ -447,16 +504,28 @@ def audit(
         min=1,
         help="Only audit entries placed on the specified screen within the targeted desktop(s).",
     ),
+    enable_feature: list[str] = typer.Option(
+        [],
+        "--enable",
+        metavar="FEATURE",
+        help="Audit against the plan with this feature on, overriding its default. Repeatable.",
+    ),
+    disable_feature: list[str] = typer.Option(
+        [],
+        "--disable",
+        metavar="FEATURE",
+        help="Audit against the plan with this feature off, overriding its default. Repeatable.",
+    ),
 ) -> None:
     """Compare the saved workspace plan to the live desktop state without changing anything."""
-    from desktop_manager.windows_workspace import load_plan, render_workspace_diff
+    from desktop_manager.windows_workspace import render_workspace_diff
 
     config_path = config or _config_option()
     if not config_path.exists():
         console.print(f"[red]Config not found:[/red] {config_path}")
         raise typer.Exit(code=1)
 
-    plan = load_plan(config_path)
+    plan = _load_plan_with_features(config_path, enable=enable_feature, disable=disable_feature)
     scoped_plan = _plan_for_scope(plan, desktop=desktop, screen=screen)
     actual_plan = _current_workspace_status_for_scope(plan, desktop=desktop, screen=screen)
     diff = render_workspace_diff(scoped_plan, actual_plan)
@@ -490,6 +559,7 @@ def _filter_plan_to_screen(plan: WorkspacePlan, *, desktop: str | None, screen: 
         desktops=filtered_desktops,
         notes=plan.notes,
         aliases=plan.aliases,
+        features=plan.features,
     )
 
 
@@ -501,10 +571,21 @@ def validate_plan_cmd(
         help="Path to the workspace JSON plan.",
     ),
     strict: bool = typer.Option(False, "--strict", help="Treat overlapping screen regions as errors."),
+    enable_feature: list[str] = typer.Option(
+        [],
+        "--enable",
+        metavar="FEATURE",
+        help="Validate the plan with this feature on, overriding its default. Repeatable.",
+    ),
+    disable_feature: list[str] = typer.Option(
+        [],
+        "--disable",
+        metavar="FEATURE",
+        help="Validate the plan with this feature off, overriding its default. Repeatable.",
+    ),
 ) -> None:
     """Validate the workspace plan JSON."""
     from desktop_manager.windows_workspace import (
-        load_plan,
         validate_plan,
         validate_plan_structure,
     )
@@ -514,7 +595,7 @@ def validate_plan_cmd(
         console.print(f"[red]Config not found:[/red] {config_path}")
         raise typer.Exit(code=1)
 
-    plan = load_plan(config_path)
+    plan = _load_plan_with_features(config_path, enable=enable_feature, disable=disable_feature)
     errors = validate_plan(plan, require_existing_paths=True)
     structure_issues = validate_plan_structure(plan, strict=strict)
 
@@ -529,6 +610,69 @@ def validate_plan_cmd(
         raise typer.Exit(code=1)
 
     console.print("[green]Plan is valid.[/green]")
+
+
+@workspace_app.command(name="features")
+def features_cmd(
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Path to the workspace JSON plan. Defaults to the platform default.",
+    ),
+) -> None:
+    """List the plan's feature toggles, their default state, and what sits behind each."""
+    from desktop_manager.windows_workspace import UnknownFeatureError, parse_plan_json
+
+    config_path = config or _config_option()
+    if not config_path.exists():
+        console.print(f"[red]Config not found:[/red] {config_path}")
+        raise typer.Exit(code=1)
+
+    try:
+        # Read the plan without applying the flags: this command exists to show what a
+        # feature owns, and a switched-off desktop is absent from the applied plan.
+        plan = parse_plan_json(
+            config_path.read_text(encoding="utf-8"),
+            source=str(config_path),
+            base_dir=config_path.parent,
+        )
+    except UnknownFeatureError as error:
+        console.print(f"[red]Feature error:[/red] {error}")
+        raise typer.Exit(code=1) from error
+
+    if not plan.features:
+        console.print("[yellow]This plan declares no features.[/yellow]")
+        return
+
+    console.print("[bold]Workspace Features[/bold]")
+    for name, enabled in sorted(plan.features.items()):
+        state = "[green]on[/green]" if enabled else "[dim]off (paused)[/dim]"
+        console.print(f"\n  {name}: {state}")
+        for desktop in plan.desktops:
+            if desktop.feature == name:
+                console.print(_console_safe_text(f"    - {desktop.name}: whole desktop"))
+            for entry in desktop.launch:
+                if entry.feature == name:
+                    console.print(_console_safe_text(f"    - {desktop.name}: {entry.name}"))
+
+    unowned = [
+        f"{desktop.name}/{entry.name}"
+        for desktop in plan.desktops
+        for entry in desktop.launch
+        if entry.feature is not None and entry.feature not in plan.features
+    ]
+    unowned.extend(
+        f"{desktop.name} (whole desktop)"
+        for desktop in plan.desktops
+        if desktop.feature is not None and desktop.feature not in plan.features
+    )
+    if unowned:
+        # A reference to an undeclared feature resolves to off, so surface it
+        # rather than letting a typo quietly delete a window from every restore.
+        console.print("\n[red]Referencing undeclared features (treated as off):[/red]")
+        for item in unowned:
+            console.print(_console_safe_text(f"  - {item}"))
+        raise typer.Exit(code=1)
 
 
 @workspace_app.command()
@@ -687,6 +831,16 @@ def install_startup(
     config_path = config or _config_option()
     repo_root = Path(__file__).resolve().parents[2]
 
+    # The task is machine-global, so whichever checkout installs it owns every
+    # future logon. On 2026-09-25 an install from a linked worktree repointed it
+    # at that worktree's stale runner and the next restore failed silently.
+    main_checkout = _main_checkout_root(repo_root)
+    if main_checkout is not None and not _same_path(main_checkout, repo_root):
+        console.print("[red]install-startup must run from the main checkout, not a linked worktree.[/red]")
+        console.print(f"[dim]This checkout:[/dim] {repo_root}")
+        console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
+        raise typer.Exit(code=1)
+
     runner_script_content = render_startup_runner_script(
         repo_root,
         config_path,
@@ -702,7 +856,7 @@ def install_startup(
     task_xml_path = repo_root / "desktop-manager" / "workspace-restore-task.xml"
     task_xml_path.write_text(task_xml, encoding="utf-16")
 
-    result = subprocess.run(
+    result = tracing.run(
         ["schtasks", "/Create", "/TN", STARTUP_TASK_NAME, "/XML", str(task_xml_path), "/F"],
         capture_output=True,
         text=True,
@@ -754,7 +908,15 @@ def name_desktops(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
-    from desktop_manager.win32 import rename_desktop
+    from desktop_manager.win32 import rename_desktop, retire_surplus_desktops
+
+    if plan.retired_desktop_names:
+        if dry_run:
+            names = ", ".join(plan.retired_desktop_names)
+            console.print(f"  Remove leftover switched-off desktop(s) past {len(plan.desktops)}: {names}")
+        else:
+            for name in retire_surplus_desktops(len(plan.desktops), plan.retired_desktop_names):
+                console.print(f"  [yellow]Removed[/yellow] switched-off desktop {name}")
 
     failures = 0
     for desktop_index, desktop in enumerate(plan.desktops, start=1):
@@ -768,6 +930,26 @@ def name_desktops(
             console.print(f"  [red]Desktop {desktop_index}[/red] -> {desktop.name} (failed)")
     if failures:
         raise typer.Exit(code=1)
+
+
+def _main_checkout_root(repo_root: Path) -> Path | None:
+    """Return the primary worktree of the repo containing ``repo_root``, or None outside git.
+
+    Every worktree shares one common git dir, and that dir lives inside the
+    primary worktree, so its parent is the main checkout wherever this runs from.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip()).parent
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
 
 
 def _current_user_id() -> str:
@@ -1179,8 +1361,16 @@ def projects_unlink(
 
 
 def main() -> None:
-    """Entry point for the desktop-manager CLI."""
-    app()
+    """Entry point for the desktop-manager CLI.
+
+    Each run is one trace: a root span named after the subcommand, with the restore
+    phases, per-desktop and per-entry work, virtual-desktop calls, and every helper
+    subprocess as children. Spans land in ``temp/traces/sdk/desktop-manager/``.
+    """
+    tracing.init_tracing("desktop-manager")
+    command = " ".join(arg for arg in sys.argv[1:3] if not arg.startswith("-"))
+    with tracing.span(f"desktop-manager {command}".rstrip(), scope="desktop_manager.cli", **{"cli.argv": sys.argv[1:]}):
+        app()
 
 
 if __name__ == "__main__":
