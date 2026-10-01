@@ -18,6 +18,7 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
+from desktop_manager.claude_sessions.cli import claude_sessions_app
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from shared_utilities import tracing
 
@@ -26,6 +27,7 @@ workspace_app = typer.Typer(name="workspace", no_args_is_help=True, help="Window
 projects_app = typer.Typer(name="projects", no_args_is_help=True, help="Project discovery, linking, and management.")
 app.add_typer(workspace_app)
 app.add_typer(projects_app)
+app.add_typer(claude_sessions_app)
 
 
 def _make_output_encoding_safe() -> None:
@@ -165,6 +167,11 @@ def help_cmd() -> None:
     console.rule("[bold]Project commands[/bold]", style="dim")
     console.print()
     _render_group(projects_app, "projects")
+
+    # --- claude session commands ---
+    console.rule("[bold]Claude session commands[/bold]", style="dim")
+    console.print()
+    _render_group(claude_sessions_app, "claude-sessions")
 
     # --- linked project repos ---
     from desktop_manager.projects import collect_linked_projects
