@@ -155,5 +155,6 @@ def test_desktop_manager_marks_windows_commands():
     sessions = declared(claude_sessions_app)
     assert sessions["list"] is None
     assert sessions["show"] is None
-    for name in ["terminals", "place", "recover"]:
+    assert sessions["recover"] is None
+    for name in ["terminals", "place"]:
         assert sessions[name] == (Platform.WINDOWS,), name

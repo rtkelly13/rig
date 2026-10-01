@@ -31,9 +31,10 @@ import subprocess
 import time
 from collections.abc import Callable
 from ctypes import wintypes
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
 
 WT_WINDOW_CLASS = "CASCADIA_HOSTING_WINDOW_CLASS"
 _INPUT_SITE_CLASS = "Windows.UI.Input.InputSite.WindowClass"
@@ -43,21 +44,6 @@ _POLL_SECONDS = 0.1
 
 class TerminalAutomationError(RuntimeError):
     """The terminal did not reach the state a step needed; nothing further was typed."""
-
-
-@dataclass(frozen=True)
-class TerminalTab:
-    index: int
-    title: str
-    selected: bool
-    runtime_id: tuple[int, ...]
-
-
-@dataclass(frozen=True)
-class TerminalWindow:
-    hwnd: int
-    title: str
-    tabs: tuple[TerminalTab, ...]
 
 
 # --- win32 plumbing -----------------------------------------------------------------------------

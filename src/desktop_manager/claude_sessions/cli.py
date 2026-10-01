@@ -14,7 +14,6 @@ from rich.table import Table
 from desktop_manager.claude_sessions.discovery import (
     Discovery,
     SessionRecord,
-    claude_home,
     discover,
     process_is_alive,
 )
@@ -24,7 +23,10 @@ from shared_utilities.platforms import Platform, requires
 claude_sessions_app = typer.Typer(
     name="claude-sessions",
     no_args_is_help=True,
-    help="Find Claude Code sessions that died and resume them in your open Windows Terminal via UI Automation.",
+    help=(
+        "Find Claude Code sessions that died and resume them: in your open Windows Terminal via UI Automation"
+        " on Windows, or as printed commands to paste elsewhere."
+    ),
 )
 console = Console(soft_wrap=True)
 
@@ -277,7 +279,6 @@ def _resolve(ids: list[str], found: Discovery) -> list[SessionRecord]:
 
 
 @claude_sessions_app.command(name="recover")
-@requires(Platform.WINDOWS)
 def recover_cmd(
     session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),  # noqa: B008
     all_sessions: bool = typer.Option(False, "--all", help="Resume every session `list` would show."),
@@ -292,15 +293,18 @@ def recover_cmd(
         [], "--claude-arg", help="Extra argument for `claude --resume`, repeatable (e.g. --claude-arg=--model=opus)."
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the tab plan; type nothing."),
+    print_only: bool = typer.Option(
+        False, "--print", help="Print each session's resume command instead of typing it. The default off Windows."
+    ),
 ) -> None:
     """Resume sessions inside the open Windows Terminal: idle tabs first, then new default-profile tabs.
 
     Drives the real terminal (UI Automation + keystrokes), so it briefly takes focus for
     each tab and hands it back at the end. Each session is verified as running before
-    the next starts.
+    the next starts. Off Windows, or with `--print`, it drives nothing and prints a
+    `cd <start dir> && claude --resume <id>` line per session to paste instead.
     """
-    from desktop_manager.claude_sessions.recover import execute
-    from desktop_manager.claude_sessions.wt_uia import WindowsTerminalUia
+    from desktop_manager.claude_sessions.backends import ResumeOptions, select_backend
 
     found = _discover(since, crashed_only)
     if all_sessions == bool(session_ids):
@@ -310,10 +314,16 @@ def recover_cmd(
         console.print("Nothing to resume.")
         return
 
-    uia = WindowsTerminalUia()
+    backend = select_backend(print_only=print_only)
     slots = assign_slots(
-        chosen, uia.list_windows(), reuse_idle=reuse_idle, max_tabs_per_window=max_tabs, only_window=window
+        chosen, backend.list_windows(), reuse_idle=reuse_idle, max_tabs_per_window=max_tabs, only_window=window
     )
+    options = ResumeOptions(
+        claude_args=claude_arg, stagger_seconds=stagger, verify_timeout=verify_timeout, max_tabs_per_window=max_tabs
+    )
+    if not backend.drives_terminal:
+        backend.resume(slots, options=options, on_event=lambda _: None)
+        return
     for slot in slots:
         label = escape(slot.session.label[:50])
         console.print(f"  {slot.session.session_id[:8]}  {label:<50}  -> {escape(slot.describe)}")
@@ -321,16 +331,8 @@ def recover_cmd(
         console.print("[dim]dry run: nothing typed[/dim]")
         return
 
-    outcomes = execute(
-        slots,
-        uia=uia,
-        sessions_dir=claude_home() / "sessions",
-        is_alive=process_is_alive,
-        claude_args=claude_arg,
-        stagger_seconds=stagger,
-        verify_timeout=verify_timeout,
-        max_tabs_per_window=max_tabs,
-        on_event=lambda message: console.print(f"[dim]{escape(message)}[/dim]"),
+    outcomes = backend.resume(
+        slots, options=options, on_event=lambda message: console.print(f"[dim]{escape(message)}[/dim]")
     )
     succeeded = sum(outcome.ok for outcome in outcomes)
     not_attempted = len(slots) - len(outcomes)

@@ -1,12 +1,12 @@
-"""Carry out a slot plan against the live terminal, one session at a time, verifying each."""
+"""Carry out a slot plan against the live Windows Terminal, one session at a time, verifying each."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
+from desktop_manager.claude_sessions.backends import Outcome
 from desktop_manager.claude_sessions.discovery import LivenessCheck, read_live_sessions
 from desktop_manager.claude_sessions.plan import Slot, resume_command, shell_kind_for_title
 from desktop_manager.claude_sessions.wt_uia import (
@@ -15,14 +15,6 @@ from desktop_manager.claude_sessions.wt_uia import (
     foreground_window,
     restore_foreground,
 )
-
-
-@dataclass(frozen=True)
-class Outcome:
-    slot: Slot
-    ok: bool
-    detail: str
-    pid: int | None = None
 
 
 def wait_until_live(

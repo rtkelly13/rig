@@ -13,14 +13,15 @@ Order of preference, so recovered work lands where the user already has terminal
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
 from desktop_manager.claude_sessions.discovery import SessionRecord
-from desktop_manager.claude_sessions.wt_uia import TerminalWindow
+from desktop_manager.claude_sessions.terminal import TerminalWindow
 
-ShellKind = Literal["powershell", "cmd"]
+ShellKind = Literal["powershell", "cmd", "posix"]
 
 _IDLE_SHELL_TITLE = re.compile(
     r"""^(?:Administrator:\s*)?(?:
@@ -45,6 +46,9 @@ def resume_command(session: SessionRecord, *, shell: ShellKind, claude_args: Seq
     """One line that changes to the directory the session started in and resumes it there."""
     if session.start_cwd is None:
         raise ValueError(f"session {session.session_id} has no recorded directory")
+    if shell == "posix":
+        extra = "".join(f" {shlex.quote(arg)}" for arg in claude_args)
+        return f"cd {shlex.quote(session.start_cwd)} && claude --resume {session.session_id}{extra}"
     extra = "".join(f" {arg}" for arg in claude_args)
     if shell == "cmd":
         return f'cd /d "{session.start_cwd}" && claude --resume {session.session_id}{extra}'

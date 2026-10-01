@@ -23,7 +23,8 @@ from desktop_manager.claude_sessions.plan import (
     resume_command,
     shell_kind_for_title,
 )
-from desktop_manager.claude_sessions.wt_uia import TerminalTab, TerminalWindow, keystrokes_for
+from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
+from desktop_manager.claude_sessions.wt_uia import keystrokes_for
 
 pytestmark = pytest.mark.ci
 
@@ -261,6 +262,10 @@ class TestResumeCommand:
 
     def test_cmd_changes_drive_too(self):
         assert resume_command(_session("abc", r"D:\x y"), shell="cmd") == r'cd /d "D:\x y" && claude --resume abc'
+
+    def test_posix_quotes_the_directory_and_arguments(self):
+        command = resume_command(_session("abc", "/home/me/it's here"), shell="posix", claude_args=["--model=o p"])
+        assert command == """cd '/home/me/it'"'"'s here' && claude --resume abc '--model=o p'"""
 
 
 class TestAssignSlots:
