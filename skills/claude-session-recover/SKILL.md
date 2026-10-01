@@ -1,6 +1,7 @@
 ---
 name: claude-session-recover
 description: Triage Claude Code sessions that crashed or were closed (finished, waiting on the user, or hung mid-task) and resume the ones that need it inside the Windows Terminal windows already open, driven by UI Automation. Use when the user says Claude sessions crashed, died, or disappeared after a reboot or OOM, or asks which sessions to reopen, or to resume yesterday's sessions on Windows.
+platforms: [Windows]
 ---
 
 # Claude Session Recover

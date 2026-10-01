@@ -82,6 +82,33 @@ uv run image-reconcile serve
 See [`docs/brand-assets.md`](docs/brand-assets.md) for the governing model, thresholds, and the
 promotion gate that protects the traced masters.
 
+## Platform Support
+
+Commands are portable unless listed below. Off their platform, the listed ones exit 1
+with `<command> is only available on <platform>.`, and `--help` tags them `[Windows only]`. The table is generated from the `requires` markers in the code;
+regenerate it with `uv run python -m shared_utilities.platform_table --write`.
+
+<!-- platform-table:start -->
+
+| Command | Platforms |
+| --- | --- |
+| `desktop-manager claude-sessions place` | Windows |
+| `desktop-manager claude-sessions recover` | Windows |
+| `desktop-manager claude-sessions terminals` | Windows |
+| `desktop-manager workspace audit` | Windows |
+| `desktop-manager workspace detect-app` | Windows |
+| `desktop-manager workspace export-plan` | Windows |
+| `desktop-manager workspace install-startup` | Windows |
+| `desktop-manager workspace launch-file` | Windows |
+| `desktop-manager workspace name-desktops` | Windows |
+| `desktop-manager workspace restart-app` | Windows |
+| `desktop-manager workspace restore` | Windows |
+| `desktop-manager workspace status` | Windows |
+| `desktop-manager workspace test-item` | Windows |
+| `desktop-manager workspace wire-machine` | Windows |
+
+<!-- platform-table:end -->
+
 ## Development
 
 ```bash

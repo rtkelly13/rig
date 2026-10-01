@@ -20,10 +20,10 @@ def forbid_real_virtual_desktop_changes(monkeypatch: pytest.MonkeyPatch) -> None
     renamed desktops 1 and 2 to ``Work``/``Admin`` on every run). Tests that need
     pyvda swap a fake into ``sys.modules``, which this leaves untouched.
     """
-    if not sys.platform.startswith("win"):
+    if sys.platform != "win32":
         return
     try:
-        import pyvda  # pyright: ignore[reportMissingImports]
+        import pyvda  # noqa: TID251  # pyright: ignore[reportMissingImports]
     except Exception:
         return
 

@@ -95,7 +95,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "B", "I", "N", "UP", "PL", "C90", "T20", "SIM", "ARG", "PTH", "ERA"]
+select = ["E", "F", "B", "I", "N", "UP", "PL", "C90", "T20", "SIM", "ARG", "PTH", "ERA", "TID251"]
 ignore = [
     "PLR0913", # Too many arguments
     "PLR0915", # Too many statements
@@ -114,6 +114,35 @@ ignore = [
 # Test doubles use interface-compliant mock signatures and lambda stubs whose
 # arguments are intentionally unused; mirrors the global ARG001 rationale.
 "tests/**" = ["ARG002", "ARG005", "PLW0108"]
+"**/*_windows.py" = ["TID251"]
+"**/windows/**" = ["TID251"]
+"src/desktop_manager/win32.py" = ["TID251"]
+"src/desktop_manager/claude_sessions/wt_uia.py" = ["TID251"]
+"src/desktop_manager/claude_sessions/cli.py" = ["TID251"]
+"src/desktop_manager/claude_sessions/discovery.py" = ["TID251"]
+"src/desktop_manager/projects.py" = ["TID251"]
+"src/desktop_manager/restore.py" = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"_winapi".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"comtypes".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"ctypes.WINFUNCTYPE".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"ctypes.WinDLL".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"ctypes.oledll".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"ctypes.windll".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"msvcrt".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"pythoncom".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"pyvda".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"pywinauto".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"pywintypes".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"uiautomation".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"win32api".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"win32com".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"win32con".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"win32event".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"win32gui".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"win32process".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"winreg".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
