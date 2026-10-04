@@ -24,6 +24,7 @@ class ManagedRepoSpec:
     repo: str
     description: str = ""
     domain: str = ""
+    stack: str = ""
     branch: str | None = None
     enabled: bool = True
 

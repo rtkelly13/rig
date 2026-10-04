@@ -8,6 +8,8 @@ from typer.testing import CliRunner
 
 from shared_utilities.workspace.cli import app
 from shared_utilities.workspace.engine import (
+    PROJECTS_TABLE_END_MARKER,
+    PROJECTS_TABLE_START_MARKER,
     audit_estate,
     clean_estate_item,
     load_managed_specs,
@@ -62,11 +64,15 @@ def mock_estate(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
                 "name": "my-managed-app",
                 "repo": "git@github.com:rtkelly13/my-managed-app.git",
                 "description": "Core app",
+                "domain": "Application",
+                "stack": "Python / uv",
             },
             {
                 "name": "missing-app",
                 "repo": "git@github.com:rtkelly13/missing-app.git",
                 "description": "Remote only",
+                "domain": "Service",
+                "stack": ".NET 10 / C#",
             },
         ]
     }
@@ -80,7 +86,9 @@ def test_load_managed_specs(mock_estate: tuple[pathlib.Path, pathlib.Path]):
     specs = load_managed_specs(config_file)
     assert len(specs) == 2
     assert specs[0].name == "my-managed-app"
+    assert specs[0].stack == "Python / uv"
     assert specs[1].name == "missing-app"
+    assert specs[1].stack == ".NET 10 / C#"
 
 
 def test_audit_estate(mock_estate: tuple[pathlib.Path, pathlib.Path]):
@@ -176,6 +184,10 @@ def test_sync_engine_router_and_workspace(mock_estate: tuple[pathlib.Path, pathl
 
     content = agents_path.read_text(encoding="utf-8")
     assert "Personal code estate virtual monorepo" in content
+    assert PROJECTS_TABLE_START_MARKER in content
+    assert PROJECTS_TABLE_END_MARKER in content
+    assert "Tech Stack" in content
+    assert "Python / uv" in content
     assert "my-managed-app" in content
 
     ws_file = sync_estate_code_workspace(estate_dir, specs)
@@ -222,3 +234,17 @@ def test_root_agents_md_carries_the_estate_invariants(mock_estate: tuple[pathlib
     # Regenerating is idempotent: the invariants survive a second sync.
     sync_estate_router(estate_dir, specs)
     assert agents_path.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.ci
+def test_known_system_entries_recognizes_pnpm_store_and_temp(tmp_path: pathlib.Path):
+    estate_dir = tmp_path / "personal"
+    estate_dir.mkdir()
+    (estate_dir / ".pnpm-store").mkdir()
+    (estate_dir / "temp").mkdir()
+
+    result = audit_estate(estate_dir, specs=[])
+    known_names = {item.name for item in result.known_system_items}
+    assert ".pnpm-store" in known_names
+    assert "temp" in known_names
+    assert len(result.unmanaged_items) == 0

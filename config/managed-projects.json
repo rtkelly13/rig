@@ -4,109 +4,136 @@
       "name": "blog",
       "repo": "git@github.com:rtkelly13/blog.git",
       "description": "Personal blog (ryankelly.dev), technical articles, interactive talks, and content platform.",
-      "domain": "Web & Content Platform"
+      "domain": "Web & Content Platform",
+      "stack": "Next.js / TypeScript"
     },
     {
       "name": "design-system",
-      "repo": "git@github.com:rtkelly13/design-system.git",
+      "repo": "git@github.com:rtkelly-labs/design-system.git",
       "description": "Foundational visual design system and component library (@rtkelly13/design-system).",
-      "domain": "Frontend & UI Design System"
+      "domain": "Frontend & UI Design System",
+      "stack": "React / TypeScript"
     },
     {
       "name": "shared-utilities",
       "repo": "git@github.com:rtkelly13/shared-utilities.git",
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
-      "domain": "Developer Tooling & Estate Governance"
+      "domain": "Developer Tooling & Estate Governance",
+      "stack": "Python / uv"
     },
     {
       "name": "mermaid-toolkit",
       "repo": "git@github.com:rtkelly13/mermaid-toolkit.git",
       "description": "Mermaid diagram theme engine and ASCII rendering tools (@rtkelly/mermaid-toolkit).",
-      "domain": "Visualization & Diagram Tooling"
+      "domain": "Visualization & Diagram Tooling",
+      "stack": "Node / TypeScript"
     },
     {
       "name": "obsidian-vault",
       "repo": "git@github.com:rtkelly13/obsidian-vault.git",
       "description": "Primary Obsidian vault repository for personal knowledge management.",
-      "domain": "Knowledge Management"
+      "domain": "Knowledge Management",
+      "stack": "Markdown / Obsidian"
     },
     {
       "name": "the-vault-system",
       "repo": "git@github.com:rtkelly13/the-vault-system.git",
       "description": "Interactive vault workflows, triage, graph maintenance, search, and sync.",
-      "domain": "Knowledge Management & Workflow Automation"
+      "domain": "Knowledge Management & Workflow Automation",
+      "stack": "TypeScript / Node"
     },
     {
       "name": "Parquet.SourceGenerator",
-      "repo": "git@github.com:rtkelly13/Parquet.SourceGenerator.git",
+      "repo": "git@github.com:rtkelly-labs/Parquet.SourceGenerator.git",
       "description": "High-performance C# source generator for Apache Parquet serialization.",
-      "domain": "Data Engineering & .NET"
+      "domain": "Data Engineering & .NET",
+      "stack": ".NET 10 / C#"
     },
     {
       "name": "Parquet.TypeProvider",
-      "repo": "git@github.com:rtkelly13/Parquet.TypeProvider.git",
+      "repo": "git@github.com:rtkelly-labs/Parquet.TypeProvider.git",
       "description": "F# Type Provider for Apache Parquet with compile-time schema inference.",
-      "domain": "Data Engineering & F#"
+      "domain": "Data Engineering & F#",
+      "stack": ".NET 10 / F#"
     },
     {
       "name": "ProceduralGeneration3DMazes",
       "repo": "git@github.com:rtkelly13/ProceduralGeneration3DMazes.git",
       "description": "Procedural 3D maze generation system built with Godot 4 and C#.",
-      "domain": "Game Development & Procedural Algorithms"
+      "domain": "Game Development & Procedural Algorithms",
+      "stack": "Godot 4 / C#"
     },
     {
       "name": "Resultful",
       "repo": "git@github.com:Resultful/Resultful.git",
       "description": "Railway-oriented programming primitives and discriminated unions for C#.",
-      "domain": "Functional Architecture & .NET"
+      "domain": "Functional Architecture & .NET",
+      "stack": ".NET 10 / C#"
     },
     {
       "name": "blobflags",
       "repo": "git@github.com:rtkelly13/blobflags.git",
       "description": "Self-hosted feature flagging system backed by blob storage.",
-      "domain": "Infrastructure & Feature Flagging"
+      "domain": "Infrastructure & Feature Flagging",
+      "stack": ".NET 10 / C#"
     },
     {
       "name": "ynab-budget-companion",
       "repo": "git@github.com:rtkelly13/ynab-budget-companion.git",
       "description": "Local personal budget companion with FastAPI backend and React frontend.",
-      "domain": "Personal Finance & Full-Stack Application"
+      "domain": "Personal Finance & Full-Stack Application",
+      "stack": "FastAPI / React"
     },
     {
       "name": "docs",
       "repo": "git@github.com:rtkelly13/docs.git",
       "description": "Multi-project Parquet documentation portal and API reference catalog.",
-      "domain": "Documentation Portals"
+      "domain": "Documentation Portals",
+      "stack": "Docusaurus / Node"
     },
     {
       "name": "notes-old-clone",
       "repo": "git@github.com:rtkelly13/notes.git",
       "description": "Legacy notes repository clone preserved for migration reference.",
-      "domain": "Knowledge Management (Archive)"
+      "domain": "Knowledge Management (Archive)",
+      "stack": "Markdown",
+      "enabled": false
     },
     {
       "name": "obsidian-backup-clean",
       "repo": "local/obsidian-backup-clean",
       "description": "Clean snapshot backup of Obsidian vault notes.",
-      "domain": "Knowledge Management (Backup)"
+      "domain": "Knowledge Management (Backup)",
+      "stack": "Markdown",
+      "enabled": false
     },
     {
       "name": "tailwind-nextjs-starter-blog",
       "repo": "git@github.com:timlrx/tailwind-nextjs-starter-blog.git",
       "description": "Upstream Next.js and Tailwind CSS blogging starter reference repository.",
-      "domain": "Reference Architecture"
+      "domain": "Reference Architecture",
+      "stack": "Next.js / React"
     },
     {
       "name": "MySQLEFConcurrencyBug",
       "repo": "git@github.com:rtkelly13/MySQLEFConcurrencyBug.git",
       "description": "Reproduction repository for a MySQL EF concurrency issue.",
-      "domain": "Bug Reproduction & Reference"
+      "domain": "Bug Reproduction & Reference",
+      "stack": ".NET / C#"
     },
     {
       "name": "AWSBatch-MapReduce",
       "repo": "git@github.com:rtkelly13/AWSBatch-MapReduce.git",
       "description": "AWS Batch-based map reduce experimentation repository.",
-      "domain": "Cloud Infrastructure & Distributed Computing"
+      "domain": "Cloud Infrastructure & Distributed Computing",
+      "stack": "AWS Batch / Python"
+    },
+    {
+      "name": "Diffra",
+      "repo": "git@github.com:rtkelly-labs/Diffra.git",
+      "description": "Typed evidence and trusted baseline comparison protocol.",
+      "domain": "Developer Tooling & Quality",
+      "stack": ".NET 10 / C#"
     }
   ]
 }

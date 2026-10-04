@@ -22,15 +22,20 @@ from shared_utilities.workspace.models import (
 DEFAULT_ESTATE_ROOT = pathlib.Path("/Users/ryankelly/code/personal")
 CONFIG_RELATIVE_PATH = pathlib.Path("config") / "managed-projects.json"
 
+PROJECTS_TABLE_START_MARKER = "<!-- MANAGED_PROJECTS_START -->"
+PROJECTS_TABLE_END_MARKER = "<!-- MANAGED_PROJECTS_END -->"
+
 # File or directory names recognized as root workspace orchestration assets
 KNOWN_SYSTEM_ENTRIES = frozenset(
     {
         ".claude",
         ".DS_Store",
+        ".pnpm-store",
         "personal.code-workspace",
         "AGENTS.md",
         "CLAUDE.md",
         "TODO.md",
+        "temp",
     }
 )
 
@@ -81,6 +86,7 @@ def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec
                     repo=str(entry.get("repo", "")),
                     description=str(entry.get("description", "")),
                     domain=str(entry.get("domain", "")),
+                    stack=str(entry.get("stack", "")),
                     branch=str(entry.get("branch")) if entry.get("branch") is not None else None,
                     enabled=bool(entry.get("enabled", True)),
                 )
@@ -282,73 +288,44 @@ def clean_estate_item(
         return False, f"Failed to remove {item.name}: {exc}"
 
 
-def generate_root_agents_md(specs: list[ManagedRepoSpec]) -> str:
-    """Generates the content for the estate root AGENTS.md router according to ADR 0017."""
+def render_managed_projects_table(specs: list[ManagedRepoSpec]) -> str:
+    """Renders the Markdown domain map table for active managed projects."""
     lines: list[str] = [
-        "# AGENTS.md",
-        "",
-        "Personal code estate virtual monorepo (`/Users/ryankelly/code/personal`).",
-        "",
-        "This repository root is a **progressive-disclosure router**. Individual project context, commands,",
-        "and coding standards live in each child repository's localized `AGENTS.md`.",
-        "",
-        "## Estate Governance & Tooling",
-        "",
-        "- **Tooling & Orchestration Source**: All cross-repo tooling, CLI automation, and workspace management",
-        "  reside in `shared-utilities`. Use `uv run workspace <command>` for estate management.",
-        "- **Invariants**: Nothing exists in `/Users/ryankelly/code/personal/` without the `workspace` CLI",
-        "  managing it.",
-        "- **Python Execution**: Always use `uv run` or `uv`. Never run bare `python` or `python3`.",
-        "- **Git Conventions**: Linear history with PR squash-and-merge; never commit directly to primary branches.",
-        "",
-        "## Domain Map & Managed Repositories",
-        "",
-        "| Repository | Domain | Description | Scope Guide |",
-        "|---|---|---|---|",
+        "| Repository | Domain | Tech Stack | Description | Scope Guide |",
+        "|---|---|---|---|---|",
     ]
-
     for spec in specs:
         if not spec.enabled:
             continue
         domain = spec.domain or "General"
+        stack = spec.stack or "-"
         desc = spec.description or "-"
         guide = f"[{spec.name}/AGENTS.md](./{spec.name}/AGENTS.md)"
-        lines.append(f"| [`{spec.name}`](./{spec.name}) | {domain} | {desc} | {guide} |")
-
-    lines.extend(
-        [
-            "",
-            "## Working Rules for Agents",
-            "",
-            "1. **Navigate to the target repo**: When tasked with work on an application or library, inspect that",
-            "   repo's local `AGENTS.md` and README for its specific tech stack, test runner, and guidelines.",
-            "2. **Maintain Estate Cleanliness**: Do not create arbitrary scratch folders or files in the estate root.",
-            "   Use `shared-utilities/temp/` or in-repo scratch areas.",
-            "3. **Synchronize Changes**: If adding a new repository to the estate, register it in",
-            "   `shared-utilities/config/managed-projects.json` and run `uv run workspace sync`.",
-            "4. **Brand Asset & Production Cuts Invariant**: For any managed brand asset project, production cuts",
-            "   **MUST ALWAYS** be derived strictly from `production-cuts.csv` situated within that project's",
-            "   `production-cuts/` folder. All exported production cuts must reside in `production-cuts/` to prevent",
-            "   root directory clutter, and any unlisted files are strictly ignored.",
-            "5. **Domain Skills Live in the Vault, Not in Context**: Only ~33 *harness* skills (review, TDD,",
-            "   debugging, plans, worktrees, writing) are loaded. Guidance for **.NET/EF Core, Redis,",
-            "   Elasticsearch, OpenTelemetry, Postgres/MySQL, React, Tailwind, SEO, Vercel and Obsidian** is",
-            "   **not** loaded — it lives in the vault's OpenKnowledge library, uninstalled by design. Before",
-            "   answering a question in one of those areas from memory, check the library first:",
-            "",
-            "   ```",
-            '   mcp__open-knowledge__skills({ cwd: "/Users/ryankelly/code/personal/obsidian-vault" })',
-            '   mcp__open-knowledge__skills({ cwd: "…", name: "efcore-patterns" })',
-            "   ```",
-            "",
-            "   List, then read the one that matches. Do not re-derive guidance a skill already covers, and do",
-            "   not re-add a domain skill to `shared-utilities` to make it reachable — see",
-            "   `shared-utilities/docs/adr/0019-skills-split-between-harness-baseline-and-vault-library.md`.",
-            "",
-        ]
-    )
-
+        lines.append(f"| [`{spec.name}`](./{spec.name}) | {domain} | {stack} | {desc} | {guide} |")
     return "\n".join(lines)
+
+
+def generate_root_agents_md(specs: list[ManagedRepoSpec]) -> str:
+    """Generates the content for the estate root AGENTS.md router according to ADR 0017."""
+    template_path = pathlib.Path(__file__).parent / "templates" / "root_agents_md.md"
+    if not template_path.is_file():
+        raise FileNotFoundError(f"Root AGENTS.md template not found: {template_path}")
+
+    template_content = template_path.read_text(encoding="utf-8")
+    table_content = render_managed_projects_table(specs)
+
+    if PROJECTS_TABLE_START_MARKER not in template_content or PROJECTS_TABLE_END_MARKER not in template_content:
+        raise ValueError(
+            f"Root AGENTS.md template missing slot markers: "
+            f"'{PROJECTS_TABLE_START_MARKER}' and '{PROJECTS_TABLE_END_MARKER}'"
+        )
+
+    before_marker, _, remainder = template_content.partition(PROJECTS_TABLE_START_MARKER)
+    _, _, after_marker = remainder.partition(PROJECTS_TABLE_END_MARKER)
+
+    injected_slot = f"{PROJECTS_TABLE_START_MARKER}\n{table_content}\n{PROJECTS_TABLE_END_MARKER}"
+
+    return f"{before_marker.rstrip()}\n\n{injected_slot}\n\n{after_marker.lstrip()}"
 
 
 def sync_estate_router(
