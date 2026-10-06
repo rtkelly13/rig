@@ -32,6 +32,9 @@ desktop-manager chrome-tabs group [--min-size 2] # group; takes the mouse briefl
 desktop-manager chrome-tabs group --this-desktop # leave windows on other desktops alone
 desktop-manager chrome-tabs organise [--dry-run] # prune, then group, one window at a time
 desktop-manager chrome-tabs organise --unattended [--idle-minutes 5]  # what the schedule runs
+desktop-manager chrome-tabs organise --consolidate-saved  # then delete closed duplicate saved groups
+desktop-manager chrome-tabs saved-groups        # list saved groups and the consolidation plan
+desktop-manager chrome-tabs saved-groups --consolidate  # delete the closed duplicates
 desktop-manager chrome-tabs install [--every 60] # command on PATH + hourly organise
 desktop-manager chrome-tabs uninstall
 ```
@@ -118,6 +121,35 @@ With `--unattended`, which is what the scheduled task runs:
 - grouping stops at the first key press or mouse move after one of its own
   steps, leaving the rest for the next run.
 
+## Saved groups
+
+Chrome saves every tab group, and each saved group shows as a chip on the
+bookmarks bar, named `<title> group – Opened` or `<title> group – Closed`.
+Closing a group keeps its saved copy. Creating a group later with the same
+title saves a second copy rather than reopening the first. Grouping makes new
+groups, so a profile collects closed duplicates: three "Google" chips, one of
+them open.
+
+`saved-groups` lists each profile's chips and plans one saved copy per title:
+
+- when a title has an open copy, every closed copy is deleted;
+- when it has only closed copies, every copy but the leftmost is deleted;
+- an open copy is never deleted, and a title with one copy is left alone. A
+  title open more than once is only reported.
+
+`--consolidate` makes the deletes. `organise --consolidate-saved` does the same
+after grouping. Each delete opens the chip's context menu through UIA's
+`ShowContextMenu` and picks "Delete group". This needs no focus and leaves the
+mouse alone. It records the saved tabs the menu lists and prints them, because
+deleting the saved group forgets them. It never invokes a closed chip, which
+would reopen the group with its old tabs. It re-reads the bar before each
+delete and refuses to remove the last copy of a title.
+
+All windows of a profile show the same chips in the same order, as many as fit
+their width, so the widest window's bar is read. The "Tab groups" overflow menu
+only opens on a foreground window, so chips that fit nowhere are not seen until
+deletes free room.
+
 ## Window order
 
 `prune`, `group` and `organise` visit windows in screen order: windows on the current
@@ -180,18 +212,19 @@ Each command takes `--dir` to read another directory.
 |---|---|---|
 | `shared_utilities/github_prs.py` | GitHub resolver and chain building. No desktop or UIA imports. | `PrRef`, `PrState`, `RepoChain`, `Resolution`, `resolve(refs)`, `resolve_pr_states(refs)`, `build_chains(open_prs)` |
 | `desktop_manager/chrome/tabs.py` | Pure tab and window records, plus accessible-name parsing | `ChromeTab`, `ChromeWindow`, `TabName`, `parse_tab_name(name)` |
-| `desktop_manager/chrome/uia.py` | Reusable UIA adapter. Not tied to PRs. | `ChromeUia().list_windows()`, `.find_tab_element(tab)`, `.select_tab(tab)`, `.close_tab(tab)`, `.group_tab(tab, title=, new=, home_hwnd=)`, `.ungroup(tab, title=)`, `.move_to_window(tab, target_hwnd)`, `foreground(hwnd)`, `.restore_selection(before, fallbacks=)`, `chrome_window_handles()`, `window_profile(hwnd)` |
+| `desktop_manager/chrome/uia.py` | Reusable UIA adapter. Not tied to PRs. | `ChromeUia().list_windows()`, `.find_tab_element(tab)`, `.select_tab(tab)`, `.close_tab(tab)`, `.group_tab(tab, title=, new=, home_hwnd=)`, `.ungroup(tab, title=)`, `.move_to_window(tab, target_hwnd)`, `.saved_groups(hwnd, profile)`, `.delete_saved_group(hwnd, profile, title)`, `foreground(hwnd)`, `.restore_selection(before, fallbacks=)`, `chrome_window_handles()`, `window_profile(hwnd)` |
 | `desktop_manager/chrome/pr_prune.py` | Pure PR planner, plus the protocol-typed executor that both planners share | `pr_ref_from_title`, `plan_prune(windows, resolution)`, `PrunePlan`, `apply_plans(plans, windows, actions)`, `keeper_preference` |
 | `desktop_manager/chrome/site_rules.py` | Per-site title rules. Pure regexes with no Chrome dependency. | `identify(title) -> TabIdentity \| None`, `never_dedupe(title)`, `RULES`, `NEVER` |
 | `desktop_manager/chrome/dedupe.py` | Pure planner for non-PR duplicate pages | `plan_dedupe(windows)`, `DedupePlan`, `site_tabs(windows)` |
 | `desktop_manager/chrome/rank.py` | Pure tab ranking and memory-budget planner | `rank_tabs(windows, resolution)`, `RankedTab`, `plan_memory(ranked, limit_mb, already_closing=, held=)`, `MemoryPlan` |
 | `desktop_manager/chrome/grouping.py` | Pure repo and site grouping planner | `repo_of(title)`, `site_of(title, host=)`, `plan_groups(windows, current_desktop=, min_size=, all_desktops=, hosts=)`, `GroupPlan`, `GroupMove`, `Ungroup` |
+| `desktop_manager/chrome/saved_groups.py` | Pure saved-group chip parsing and consolidation planner | `parse_chip_name(name)`, `union_of_bars(bars)`, `plan_consolidation(groups)`, `ConsolidationPlan`, `SavedGroup` |
 | `desktop_manager/chrome/history.py` | Read-only lookup of the hosts a title was visited on, from the profile's `History` database | `history_path(profile_dir)`, `hosts_by_title(profile_dir, titles)` |
 | `desktop_manager/chrome/presence.py` | Keyboard and mouse idle time, for unattended grouping | `idle_seconds()`, `InputWatch` |
 | `desktop_manager/chrome/install.py` | Snapshot environment, shim and scheduled task | `build_environment`, `write_shim`, `render_task_xml`, `register_task`, `unregister_task` |
 | `desktop_manager/chrome/scheduled.py` | Entry point for the scheduled task (logs to `organise.log`) | `main()` |
 | `desktop_manager/chrome/traces.py` | Organise-run trace files: where they go, retention, and the report | `start()`, `prune(dir)`, `prune_daily(dir)`, `load_spans(dir, days=)`, `runs(spans)`, `render_runs`, `render_tree`, `summarise` |
-| `desktop_manager/chrome/cli.py` | The `chrome-tabs` Typer group | `chrome_tabs_app`, `render_plan(plan)`, `render_site_plan(plan)`, `render_rank(ranked)`, `render_memory_plan(plan)`, `render_group_plan(plan)` |
+| `desktop_manager/chrome/cli.py` | The `chrome-tabs` Typer group | `chrome_tabs_app`, `render_plan(plan)`, `render_site_plan(plan)`, `render_rank(ranked)`, `render_memory_plan(plan)`, `render_group_plan(plan)`, `render_saved_groups(plan)` |
 
 ## How the adapter reads Chrome
 

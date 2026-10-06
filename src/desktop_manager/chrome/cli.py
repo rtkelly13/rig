@@ -29,6 +29,7 @@ from desktop_manager.chrome.pr_prune import (
 )
 from desktop_manager.chrome.presence import Block
 from desktop_manager.chrome.rank import MemoryPlan, RankedTab, format_size
+from desktop_manager.chrome.saved_groups import ConsolidationPlan, SavedGroup
 from desktop_manager.chrome.scheduled import DEFAULT_WAIT_MINUTES
 from desktop_manager.chrome.site_rules import identify
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, screen_order
@@ -718,6 +719,101 @@ def _group_window_steps(
     return len(moves), None
 
 
+def render_saved_groups(plan: ConsolidationPlan) -> list[str]:
+    """Each profile's saved groups as its bookmarks bar shows them, then what consolidating deletes."""
+    lines: list[str] = []
+    for profile in dict.fromkeys(group.profile for group in plan.groups):
+        groups = [group for group in plan.groups if group.profile == profile]
+        lines.append(f"Saved groups [{profile}] ({len(groups)})")
+        lines.extend(
+            f"  {group.position + 1:>3}  {'open' if group.opened else 'closed':<6}  {group.title}" for group in groups
+        )
+    if plan.deletes:
+        lines.append(f"Delete: closed duplicates ({plan.total})")
+        for delete in plan.deletes:
+            kept = "the open copy" if delete.open_copies else "the leftmost closed copy"
+            lines.append(
+                f"  {delete.count} x {delete.title:<24} [{delete.profile}] "
+                f"of {delete.open_copies + delete.closed_copies} saved, keeping {kept}"
+            )
+    lines.extend(
+        f"  Report only: {title} [{profile}] is open {count} times (never deleted)"
+        for profile, title, count in plan.open_duplicates
+    )
+    lines.append(f"{plan.total} saved groups to delete, {len(plan.groups)} seen")
+    return lines
+
+
+def _plan_saved_groups(uia: ChromeUia, windows: Sequence[ChromeWindow]) -> tuple[ConsolidationPlan, dict[str, int]]:
+    """The consolidation plan over every profile's fullest bookmarks bar, with the window showing it."""
+    from desktop_manager.chrome.saved_groups import plan_consolidation, union_of_bars
+
+    bars: dict[str, list[tuple[int, list[SavedGroup]]]] = {}
+    for window in windows:
+        bars.setdefault(window.profile_key, []).append((window.hwnd, uia.saved_groups(window.hwnd, window.profile_key)))
+    fullest = {profile: max(seen, key=lambda each: len(each[1]))[0] for profile, seen in bars.items()}
+    groups = [group for seen in bars.values() for group in union_of_bars(bar for _, bar in seen)]
+    return plan_consolidation(groups), fullest
+
+
+def _consolidate_saved_groups(
+    uia: ChromeUia, plan: ConsolidationPlan, fullest: dict[str, int]
+) -> tuple[int, str | None]:
+    """Delete the plan's closed duplicates one chip at a time (deleted, what failed).
+
+    A title that fails is left for the next run; the other titles still go."""
+    deleted = 0
+    failed: list[str] = []
+    for delete in plan.deletes:
+        for _ in range(delete.count):
+            result = uia.delete_saved_group(fullest[delete.profile], delete.profile, delete.title)
+            if not result.deleted:
+                failed.append(f"{delete.title!r} [{delete.profile}]: {result.detail}")
+                console.print(f"  [yellow]kept[/yellow] {escape(delete.title)}: {escape(result.detail)}")
+                break
+            deleted += 1
+            held = f": {', '.join(_short(tab, 40) for tab in result.tabs)}" if result.tabs else ""
+            console.print(f"  deleted {escape(delete.title)} [dim]({len(result.tabs)} saved tabs{escape(held)})[/dim]")
+    return deleted, ("deleting saved groups " + "; ".join(failed)) if failed else None
+
+
+@chrome_tabs_app.command(name="saved-groups")
+@requires(Platform.WINDOWS)
+def saved_groups(
+    consolidate: bool = typer.Option(
+        False, "--consolidate", help="Delete the closed duplicates the plan lists; otherwise only look."
+    ),
+    profile: str | None = _profile_option(),
+) -> None:
+    """List Chrome's saved tab groups, and plan (or with --consolidate, make) one per title.
+
+    Chrome saves every group, and a group created with an old group's title saves a new
+    copy beside the closed one, so the bookmarks bar fills with closed duplicates. This
+    deletes a closed copy only when the same title is open, or another closed copy of
+    it stays: never an open group, never the last copy of a title. Deleting a saved
+    group forgets the tabs it held; they are printed as each one goes.
+
+    Reads the bookmarks bar, so a profile with the bar hidden shows nothing, and chips
+    that only fit in the bar's overflow are not seen until deletes make room.
+    Needs no focus and leaves the mouse alone.
+    """
+    from desktop_manager.chrome.uia import ChromeUia
+
+    started = time.perf_counter()
+    uia = ChromeUia()
+    plan, fullest = _plan_saved_groups(uia, _filter_profile(uia.list_windows(), profile))
+    _print_lines(render_saved_groups(plan))
+    if not consolidate or not plan.deletes:
+        prefix = "" if consolidate else "Looked only: pass --consolidate to delete. "
+        console.print(f"[dim]{prefix}read in {time.perf_counter() - started:.2f}s[/dim]")
+        return
+    deleted, error = _consolidate_saved_groups(uia, plan, fullest)
+    if error is not None:
+        console.print(f"[red]Stopped[/red] {escape(error)}. {deleted}/{plan.total} deleted.")
+        raise typer.Exit(code=1)
+    console.print(f"[green]Deleted {deleted}/{plan.total}[/green] [dim]in {time.perf_counter() - started:.2f}s[/dim]")
+
+
 @chrome_tabs_app.command(name="organise")
 @requires(Platform.WINDOWS)
 def organise(
@@ -750,6 +846,11 @@ def organise(
         "grouping to the next run. 0 gives up at once.",
     ),
     this_desktop: bool = _this_desktop_option(),
+    consolidate: bool = typer.Option(
+        False,
+        "--consolidate-saved",
+        help="Afterwards, delete closed duplicate saved groups, as `saved-groups --consolidate`.",
+    ),
     trigger: str = typer.Option("manual", "--trigger", hidden=True, help="What started the run, for its trace."),
 ) -> None:
     """Prune, then group, one window at a time: the whole tidy in one command.
@@ -789,6 +890,7 @@ def organise(
             idle_minutes=idle_minutes,
             wait_minutes=wait_minutes,
             this_desktop=this_desktop,
+            consolidate=consolidate,
         )
     if failed:
         raise typer.Exit(code=1)
@@ -806,6 +908,7 @@ def _organise(
     idle_minutes: float,
     wait_minutes: float,
     this_desktop: bool,
+    consolidate: bool,
 ) -> bool:
     """`organise`, with its counts and verdicts recorded on the run span: True when the run failed."""
     from desktop_manager.chrome.pr_prune import apply_plans
@@ -880,11 +983,23 @@ def _organise(
             moved, stopped = _run_group_plan(uia, plan, interrupted=interrupted)
     if stopped is not None:
         console.print(f"[red]Stopped grouping[/red] {escape(stopped)}")
+    consolidated = ""
+    unsaved = None
+    if consolidate:
+        with _span("consolidate_saved") as consolidating:
+            saved, fullest = _plan_saved_groups(uia, _list_windows(uia, profile, phase="consolidate"))
+            deleted, unsaved = _consolidate_saved_groups(uia, saved, fullest)
+            counts = {"saved.planned": saved.total, "saved.deleted": deleted}
+            consolidating.set(**counts, **({"saved.stopped": unsaved} if unsaved else {}))
+        run.set(**counts)
+        if unsaved is not None:
+            console.print(f"[red]Stopped consolidating[/red] {escape(unsaved)}")
+        consolidated = f", deleted {deleted}/{saved.total} saved duplicates"
     console.print(
-        f"[green]Closed {len(applied) - len(failures)}/{len(applied)}, grouped {moved}/{len(plan.moves)}[/green] "
-        f"[dim]in {time.perf_counter() - started:.2f}s[/dim]"
+        f"[green]Closed {len(applied) - len(failures)}/{len(applied)}, grouped {moved}/{len(plan.moves)}"
+        f"{consolidated}[/green] [dim]in {time.perf_counter() - started:.2f}s[/dim]"
     )
-    failed = bool(failures) or (stopped is not None and not unattended)
+    failed = bool(failures) or unsaved is not None or (stopped is not None and not unattended)
     run.set(
         **{
             "run.outcome": "failed" if failed else "ok",

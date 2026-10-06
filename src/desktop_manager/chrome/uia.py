@@ -42,6 +42,11 @@ Lessons that shaped it, each learned the hard way against a live browser:
   "Part of group" name suffix goes stale after a rename, so it is stripped.
 - **Clicks are checked with WindowFromPoint, not ElementFromPoint.** Over the
   vertical tab strip, ElementFromPoint returns a `ShadowFrameView` overlay.
+- **Saved groups are bookmarks-bar chips, deleted through their menu.** Each
+  `SavedTabGroupButton` opens its context menu through UIA's `ShowContextMenu`
+  with no mouse, even on a background window. Never Invoke a closed chip: that
+  reopens the group with its old tabs. The bar's overflow ("Tab groups") opens
+  only on a foreground window, so chips that do not fit are not read.
 """
 
 from __future__ import annotations
@@ -55,6 +60,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any, cast
 
+from desktop_manager.chrome.saved_groups import SavedGroup, parse_chip_name
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup, parse_group_header, parse_tab_name
 
 CHROME_WINDOW_CLASS = "Chrome_WidgetWin_1"
@@ -77,6 +83,11 @@ _TITLE_FIELD_CLASS_HINT = "TitleField"
 _DIALOG_ROOT_CLASS = "RootView"
 _DELETE_GROUP_QUESTION = "Close tab and delete group?"
 _DELETE_GROUP_BUTTON = "Delete group"
+_SAVED_BAR_CLASS = "SavedTabGroupBar"
+_SAVED_CHIP_CLASS = "SavedTabGroupButton"
+_TABS_IN_GROUP_ITEM = "tabs in group"
+#: Chrome takes seconds to drop a deleted saved group's chip from the bar.
+_SAVED_DELETE_SECONDS = 15.0
 _STRIP_SEARCH_MAX_DEPTH = 12
 _POLL_SECONDS = 0.05
 
@@ -94,6 +105,15 @@ class CloseOutcome:
 class GroupOutcome:
     grouped: bool
     detail: str
+    seconds: float
+
+
+@dataclass(frozen=True)
+class SavedDeleteOutcome:
+    deleted: bool
+    detail: str
+    #: The saved group's tab titles, as its menu listed them before the delete.
+    tabs: tuple[str, ...]
     seconds: float
 
 
@@ -239,7 +259,7 @@ class ChromeUia:
         return [found.GetElement(i) for i in range(found.Length)]
 
     def _find_tab_strip(self, hwnd: int, root: Any) -> Any | None:
-        """Breadth-first search for the tab strip that never descends into web content."""
+        """The window's tab strip, cached per window while its element stays live."""
         cached = self._strips.get(hwnd)
         if cached is not None:
             try:
@@ -248,7 +268,13 @@ class ChromeUia:
                 del self._strips[hwnd]
             else:
                 return cached
+        strip = self._find_view(root, _TAB_STRIP_CLASS)
+        if strip is not None:
+            self._strips[hwnd] = strip
+        return strip
 
+    def _find_view(self, root: Any, class_name: str) -> Any | None:
+        """Breadth-first search for a browser view by class that never descends into web content."""
         queue: deque[tuple[Any, int]] = deque([(root, 0)])
         while queue:
             element, depth = queue.popleft()
@@ -256,8 +282,7 @@ class ChromeUia:
                 continue
             child = self._walker.GetFirstChildElement(element)
             while child:
-                if child.CurrentClassName == _TAB_STRIP_CLASS:
-                    self._strips[hwnd] = child
+                if child.CurrentClassName == class_name:
                     return child
                 if child.CurrentControlType != self._u.UIA_DocumentControlTypeId:
                     queue.append((child, depth + 1))
@@ -416,6 +441,128 @@ class ChromeUia:
             chosen = next((tab for tab in candidates if self.select_tab(tab)), None)
             restored.append((window.hwnd, chosen))
         return restored
+
+    # --- saved groups (bookmarks bar; no focus needed) ---------------------------------------------
+
+    def saved_groups(self, hwnd: int, profile: str) -> list[SavedGroup]:
+        """The saved-group chips on the window's bookmarks bar, left to right. Empty when the
+        bar is hidden; chips pushed into the overflow are not included."""
+        return [group for group, _ in self._saved_chips(hwnd, profile)]
+
+    def _saved_chips(self, hwnd: int, profile: str) -> list[tuple[SavedGroup, Any]]:
+        try:
+            bar = self._find_view(self._uia.ElementFromHandle(hwnd), _SAVED_BAR_CLASS)
+        except Exception:
+            return []
+        if bar is None:
+            return []
+        found = bar.FindAll(
+            self._u.TreeScope_Descendants,
+            self._uia.CreatePropertyCondition(self._u.UIA_ClassNamePropertyId, _SAVED_CHIP_CLASS),
+        )
+        chips: list[tuple[SavedGroup, Any]] = []
+        for index in range(found.Length):
+            element = found.GetElement(index)
+            parsed = parse_chip_name(cast(str, element.CurrentName or ""))
+            if parsed is not None:
+                title, opened = parsed
+                chips.append((SavedGroup(profile, title, opened, len(chips)), element))
+        return chips
+
+    def delete_saved_group(
+        self, hwnd: int, profile: str, title: str, *, timeout_seconds: float = 3.0
+    ) -> SavedDeleteOutcome:
+        """Delete the rightmost closed saved group titled `title` from the window's bar.
+
+        Refuses, touching nothing, unless the bar still shows another saved copy of the
+        title, so the last copy of a group is never deleted. Opens the chip's menu with
+        `ShowContextMenu` (never Invoke: that reopens a closed group), records the tabs it
+        lists, and picks Delete group; a confirmation, if Chrome asks, is pressed once it
+        has settled.
+        """
+        import win32con
+        import win32process
+
+        started = time.perf_counter()
+        tabs: tuple[str, ...] = ()
+
+        def outcome(deleted: bool, detail: str) -> SavedDeleteOutcome:
+            return SavedDeleteOutcome(deleted=deleted, detail=detail, tabs=tabs, seconds=time.perf_counter() - started)
+
+        def copies() -> list[tuple[SavedGroup, Any]]:
+            return [(group, chip) for group, chip in self._saved_chips(hwnd, profile) if group.title == title]
+
+        before = copies()
+        closed = [chip for group, chip in before if not group.opened]
+        if not closed:
+            return outcome(False, f"no closed saved group called {title!r} on the bar")
+        if len(before) < 2:
+            return outcome(False, f"the only saved copy of {title!r}; kept")
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+        if not self._menus_closed(pid, timeout_seconds):
+            return outcome(False, "a menu from the previous step is still open")
+
+        closed[-1].QueryInterface(self._u.IUIAutomationElement3).ShowContextMenu()
+        found = _poll(lambda: self._menu_item(pid, lambda name: name == "delete group"), timeout_seconds)
+        items = [
+            cast(str, item.CurrentName or "").strip()
+            for item in self._popup_elements(pid, self._u.UIA_MenuItemControlTypeId)
+        ]
+        lowered = [item.lower() for item in items]
+        if _TABS_IN_GROUP_ITEM in lowered:
+            tabs = tuple(item for item in items[lowered.index(_TABS_IN_GROUP_ITEM) + 1 :] if item)
+        if found is None or "open group" not in lowered:
+            _press(win32con.VK_ESCAPE)
+            return outcome(False, "the chip's menu did not offer Delete group")
+        self._invoke(found[0])
+
+        # As with ungrouping, a confirm is pressed only once its dialog has settled.
+        seen_at: float | None = None
+        pressed_at = 0.0
+
+        def gone() -> bool | None:
+            nonlocal seen_at, pressed_at
+            if len(copies()) < len(before):
+                return True
+            confirm = self._confirm_button(hwnd, {"delete group", "delete"})
+            if confirm is None:
+                return None
+            now = time.perf_counter()
+            seen_at = now if seen_at is None else seen_at
+            if now - seen_at >= _DIALOG_SETTLE_SECONDS and now - pressed_at >= _DIALOG_SETTLE_SECONDS:
+                pressed_at = now
+                with suppress(Exception):
+                    self._invoke(confirm)
+            return None
+
+        if _poll(gone, _SAVED_DELETE_SECONDS) is None:
+            if self._popup_elements(pid, self._u.UIA_MenuItemControlTypeId):
+                _press(win32con.VK_ESCAPE)
+            return outcome(False, f"saved group {title!r} is still on the bar")
+        return outcome(True, "deleted")
+
+    def _confirm_button(self, hwnd: int, names: set[str]) -> Any | None:
+        """A button named one of `names` (lower-cased) in a dialog over the window, which Chrome
+        hosts in the window's own tree or in a child HWND of it."""
+        import win32gui
+
+        hosts: list[int] = [hwnd]
+        win32gui.EnumChildWindows(hwnd, lambda child, _: hosts.append(child) or True, 0)
+        dialogs = self._uia.CreatePropertyCondition(self._u.UIA_ControlTypePropertyId, self._u.UIA_WindowControlTypeId)
+        buttons = self._uia.CreatePropertyCondition(self._u.UIA_ControlTypePropertyId, self._u.UIA_ButtonControlTypeId)
+        for host in hosts:
+            try:
+                dialog = self._uia.ElementFromHandle(host).FindFirst(self._u.TreeScope_Descendants, dialogs)
+            except Exception:
+                continue
+            if not dialog:
+                continue
+            found = dialog.FindAll(self._u.TreeScope_Descendants, buttons)
+            for index in range(found.Length):
+                button = found.GetElement(index)
+                if cast(str, button.CurrentName or "").strip().lower() in names:
+                    return button
+        return None
 
     # --- grouping (mouse and keyboard; foreground only) -------------------------------------------
 

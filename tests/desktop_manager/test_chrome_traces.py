@@ -475,6 +475,7 @@ def _organise(**overrides: Any) -> None:
         "idle_minutes": 1.0,
         "wait_minutes": 45.0,
         "this_desktop": False,
+        "consolidate": False,
         "trigger": "scheduled",
     }
     organise.__wrapped__(**{**options, **overrides})  # pyright: ignore[reportFunctionMemberAccess]
