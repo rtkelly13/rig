@@ -756,6 +756,30 @@ def _plan_saved_groups(uia: ChromeUia, windows: Sequence[ChromeWindow]) -> tuple
     return plan_consolidation(groups), fullest
 
 
+def _consolidation_marker() -> Path:
+    """Lists the profiles an `organise --consolidate-saved` run left saved groups to look at again in."""
+    from desktop_manager.chrome.scheduled import install_root
+
+    return install_root() / "saved-groups.pending"
+
+
+def _pending_profiles() -> set[str]:
+    try:
+        text = _consolidation_marker().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    return {line for line in text.splitlines() if line}
+
+
+def _set_pending_profiles(profiles: set[str]) -> None:
+    marker = _consolidation_marker()
+    if profiles:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("".join(f"{profile}\n" for profile in sorted(profiles)), encoding="utf-8")
+    else:
+        marker.unlink(missing_ok=True)
+
+
 def _consolidate_saved_groups(
     uia: ChromeUia, plan: ConsolidationPlan, fullest: dict[str, int]
 ) -> tuple[int, str | None]:
@@ -863,6 +887,8 @@ def organise(
 
     `--consolidate-saved` then deletes closed duplicate saved groups, but only when
     grouping created a new group: joining an open group never saves a duplicate.
+    A consolidation that failed or deleted anything is looked at again next run,
+    since a delete can bring chips out of the overflow.
 
     `--unattended` is what the hourly task runs. Grouping then waits, for up to
     `--wait-minutes`, until the machine has been idle for `--idle-minutes` and is not
@@ -990,12 +1016,20 @@ def _organise(
     consolidated = ""
     unsaved = None
     created = moved > 0 and any(move.new for move in plan.moves)
+    pending: set[str] = _pending_profiles() if consolidate else set()
     if consolidate:
-        run.set(**{"saved.consolidate": "ran" if created else "no_new_groups"})
-    if consolidate and created:
+        reason = "ran" if created else "pending" if pending else "no_new_groups"
+        run.set(**{"saved.consolidate": reason})
+    if consolidate and (created or pending):
         with _span("consolidate_saved") as consolidating:
-            saved, fullest = _plan_saved_groups(uia, _list_windows(uia, profile, phase="consolidate"))
+            scanned = _list_windows(uia, profile, phase="consolidate")
+            # Marked first, so a run that raises part way is looked at again.
+            unscanned = pending - {window.profile_key for window in scanned}
+            _set_pending_profiles(unscanned | {window.profile_key for window in scanned})
+            saved, fullest = _plan_saved_groups(uia, scanned)
             deleted, unsaved = _consolidate_saved_groups(uia, saved, fullest)
+            # A profile that deleted or failed anything goes again: a delete can bring chips out of the overflow.
+            _set_pending_profiles(unscanned | {delete.profile for delete in saved.deletes})
             counts = {"saved.planned": saved.total, "saved.deleted": deleted}
             consolidating.set(**counts, **({"saved.stopped": unsaved} if unsaved else {}))
         run.set(**counts)

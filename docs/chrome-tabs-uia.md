@@ -139,7 +139,12 @@ them open.
 
 `--consolidate` makes the deletes. `organise --consolidate-saved` does the same
 after grouping, but only when grouping created a new group: joining an open
-group never saves a duplicate, so a run that only joined skips the bar. The
+group never saves a duplicate, so a run that only joined skips the bar. A
+consolidation that failed a delete, or deleted anything (which can bring chips
+out of the overflow), lists its profile in a `saved-groups.pending` marker next to
+the traces directory, and later runs consolidate again until that profile's bar
+is read with nothing to delete. The profile is listed before the deletes start,
+so a run that crashes part way is retried too. The
 scheduled task passes it. Each delete opens the chip's context menu through UIA's
 `ShowContextMenu` and picks "Delete group". This needs no focus and leaves the
 mouse alone. It records the saved tabs the menu lists and prints them, because

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from desktop_manager.chrome import traces
@@ -407,6 +408,13 @@ def _pr_window(hwnd: int, *numbers: int) -> ChromeWindow:
 
 
 @dataclass(frozen=True)
+class _Deleted:
+    deleted: bool
+    detail: str
+    tabs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class _Grouped:
     grouped: bool = True
     detail: str = "ok"
@@ -428,8 +436,17 @@ class _FakeUia:
     def restore_selection(self, before: Any, *, fallbacks: Any = None) -> list[Any]:
         return []
 
+    saved: list[Any] = []
+    deletes: list[Any] = []
+
     def saved_groups(self, hwnd: int, profile: str) -> list[Any]:
-        return []
+        return list(self.saved)
+
+    def delete_saved_group(self, hwnd: int, profile: str, title: str) -> Any:
+        outcome = self.deletes.pop(0)
+        if outcome.deleted:
+            type(self).saved = [group for group in self.saved if group.title != title or group.opened]
+        return outcome
 
 
 class _NoInput:
@@ -571,6 +588,63 @@ class TestOrganiseFlow:
         run = _run(isolate_trace_output)
         assert run.root.get("saved.consolidate") == "no_new_groups"
         assert "chrome_tabs.consolidate_saved" not in {span.name for span in run.spans}
+
+    def test_an_incomplete_consolidation_is_retried_without_a_new_group(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+        from desktop_manager.chrome.saved_groups import SavedGroup
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        profile = chrome.windows[0].profile_key
+        saved = [SavedGroup(profile, "Google", True, 0), SavedGroup(profile, "Google", False, 1)]
+        monkeypatch.setattr(chrome, "saved", saved)
+        failed = _Deleted(False, "chip still on the bar")
+        done = _Deleted(True, "deleted")
+        monkeypatch.setattr(chrome, "deletes", [failed, done])
+
+        with pytest.raises(typer.Exit):
+            _organise(consolidate=True)
+        monkeypatch.setattr(presence, "session_locked", lambda: True)
+        _organise(consolidate=True, wait_minutes=0.0)
+        _organise(consolidate=True, wait_minutes=0.0)
+        _organise(consolidate=True, wait_minutes=0.0)
+
+        tracing.shutdown_tracing()
+        runs = sorted(traces.runs(_spans(isolate_trace_output)), key=lambda run: run.root.start_ns)
+        assert [run.root.get("saved.consolidate") for run in runs] == ["ran", "pending", "pending", "no_new_groups"]
+        assert [run.root.get("saved.deleted") for run in runs] == [0, 1, 0, None]
+
+    def test_a_pending_profile_that_was_not_scanned_stays_pending(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+        from desktop_manager.chrome.cli import _consolidation_marker
+
+        monkeypatch.setattr(presence, "session_locked", lambda: True)
+        _consolidation_marker().parent.mkdir(parents=True, exist_ok=True)
+        _consolidation_marker().write_text("Closed Profile\n", encoding="utf-8")
+
+        _organise(consolidate=True, wait_minutes=0.0)
+
+        assert _run(isolate_trace_output).root.get("saved.consolidate") == "pending"
+        assert _consolidation_marker().read_text(encoding="utf-8") == "Closed Profile\n"
+
+    def test_a_consolidation_that_raises_is_retried(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+        from desktop_manager.chrome.cli import _consolidation_marker
+
+        def broken(self: _FakeUia, hwnd: int, profile: str) -> list[Any]:
+            raise OSError("UIA is gone")
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        monkeypatch.setattr(_FakeUia, "saved_groups", broken)
+        with pytest.raises(OSError, match="UIA is gone"):
+            _organise(consolidate=True)
+
+        assert _consolidation_marker().read_text(encoding="utf-8") == f"{chrome.windows[0].profile_key}\n"
 
     def test_a_locked_machine_with_no_wait_defers_grouping(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
