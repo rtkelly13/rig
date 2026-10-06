@@ -7,6 +7,11 @@ installed environment instead. The log keeps one previous generation.
 A run waits up to `DEFAULT_WAIT_MINUTES` for the machine to go idle, inside the
 task's `TIME_LIMIT_MINUTES`. Shortly before that limit, faulthandler writes every
 thread's stack to the log, so a run that hangs and gets killed says where it was.
+
+The run is traced (see `traces`). A moment before that dump, the spans still
+running are written out too, marked incomplete, so a killed run still shows in
+`chrome-tabs traces runs`. The first run of each day also deletes trace files
+older than `traces.KEEP_DAYS`.
 """
 
 from __future__ import annotations
@@ -14,13 +19,16 @@ from __future__ import annotations
 import faulthandler
 import os
 import sys
+import threading
 import time
 import traceback
+from contextlib import suppress
 from pathlib import Path
+from typing import TextIO
 
 _LOG_LIMIT_BYTES = 1024 * 1024
 LOG_NAME = "organise.log"
-COMMAND = ("organise", "--unattended")
+COMMAND = ("organise", "--unattended", "--trigger", "scheduled")
 DEFAULT_WAIT_MINUTES = 45
 TIME_LIMIT_MINUTES = 55
 _HANG_DUMP_SECONDS = (TIME_LIMIT_MINUTES - 2) * 60
@@ -42,6 +50,7 @@ def main() -> int:
         log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(COMMAND)}\n")
         log.flush()
         faulthandler.dump_traceback_later(_HANG_DUMP_SECONDS, file=log)
+        deadline = _start_tracing(log)
         try:
             from desktop_manager.chrome.cli import chrome_tabs_app
 
@@ -54,7 +63,35 @@ def main() -> int:
             return 1
         finally:
             faulthandler.cancel_dump_traceback_later()
+            if deadline is not None:
+                deadline.cancel()
+            _stop_tracing()
             log.flush()
+
+
+def _start_tracing(log: TextIO) -> threading.Timer | None:
+    """Trace this run, prune old trace files once a day, and arm the pre-kill flush. Never raises."""
+    with suppress(Exception):
+        from desktop_manager.chrome import traces
+        from shared_utilities import tracing
+
+        tracing.init_tracing("chrome-tabs")
+        traces.start()
+        removed = traces.prune_daily(traces.traces_dir())
+        if removed:
+            log.write(f"Pruned {len(removed)} trace files older than {traces.KEEP_DAYS} days\n")
+        deadline = threading.Timer(_HANG_DUMP_SECONDS - 5, tracing.flush, kwargs={"include_open": True})
+        deadline.daemon = True
+        deadline.start()
+        return deadline
+    return None
+
+
+def _stop_tracing() -> None:
+    with suppress(Exception):
+        from shared_utilities import tracing
+
+        tracing.shutdown_tracing()
 
 
 if __name__ == "__main__":

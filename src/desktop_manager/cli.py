@@ -18,7 +18,7 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
-from desktop_manager.chrome.cli import chrome_tabs_app
+from desktop_manager.chrome.cli import chrome_tabs_app, traces_app
 from desktop_manager.claude_sessions.cli import claude_sessions_app
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from shared_utilities import tracing
@@ -180,6 +180,7 @@ def help_cmd() -> None:
     console.rule("[bold]Chrome tab commands[/bold]", style="dim")
     console.print()
     _render_group(chrome_tabs_app, "chrome-tabs")
+    _render_group(traces_app, "chrome-tabs traces")
 
     # --- linked project repos ---
     from desktop_manager.projects import collect_linked_projects

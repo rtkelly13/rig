@@ -10,10 +10,16 @@ Output lands in the repo's gitignored `temp/`:
     temp/traces/sdk/<tool>/<YYYY-MM-DD>.ndjson
 
 `SHARED_UTILITIES_TRACE_DIR` overrides the `temp/traces/sdk` part, and
-`SHARED_UTILITIES_TRACING=0` turns it off.
+`SHARED_UTILITIES_TRACING=0` turns it off. A tool installed outside the checkout
+names its own directory with `set_trace_dir`; files then land straight in it as
+`<YYYY-MM-DD>.ndjson`. The environment override still wins, so tests stay isolated.
 
 Spans are buffered in memory and appended on exit, or once the buffer passes
 `_FLUSH_AT`, so an estate-wide sweep costs a handful of writes, not thousands.
+A long-running process can also flush on a timer (`flush_periodically`), and
+`flush(include_open=True)` writes the spans still running too, marked
+`span.incomplete`, for a process about to be killed. Readers keep the complete
+copy of a span when both reach the file.
 
 Parentage rides a `ContextVar`. A thread pool does **not** inherit one, so
 fan-out goes through `submit`, which carries the caller's context into the
@@ -27,7 +33,13 @@ Public API
 - ``run(args, **kwargs)``      -- `subprocess.run`, traced as its own span
 - ``submit(pool, fn, *args)``  -- `pool.submit` that keeps span parentage
 - ``trace_file()``             -- where this process is writing
+- ``set_trace_dir(path)``      -- write to this directory instead
+- ``flush_periodically(s)``    -- also flush every ``s`` seconds from a daemon thread
+- ``flush(include_open)``      -- write what is buffered now
 - ``shutdown_tracing()``       -- flush (auto-registered via atexit)
+
+`Span.event(name, **attrs)` adds a timestamped event; an exception leaving a
+span is recorded as an OTel `exception` event as well as the error status.
 """
 
 from __future__ import annotations
@@ -43,6 +55,7 @@ import secrets
 import subprocess
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Executor, Future
 from contextlib import contextmanager
@@ -62,11 +75,14 @@ class _State:
     tool: str = "shared-utilities"
     trace_id: str = field(default_factory=lambda: secrets.token_hex(16))
     registered: bool = False
+    directory: pathlib.Path | None = None
+    flusher: threading.Event | None = None
 
 
 _state = _State()
 _lock = threading.Lock()
 _buffer: list[dict[str, Any]] = []
+_open: dict[str, Span] = {}
 _current: contextvars.ContextVar[Span | None] = contextvars.ContextVar("shared_utilities_span", default=None)
 
 
@@ -82,7 +98,16 @@ def _traces_root() -> pathlib.Path:
 def trace_file() -> pathlib.Path:
     """Return the NDJSON file this process appends to."""
     today = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d")
+    if _state.directory is not None and not os.environ.get(_ENV_DIR):
+        return _state.directory / f"{today}.ndjson"
     return _traces_root() / _state.tool / f"{today}.ndjson"
+
+
+def set_trace_dir(directory: pathlib.Path | None) -> None:
+    """Write `<directory>/<YYYY-MM-DD>.ndjson` from the next flush on; None restores the default."""
+    with _lock:
+        _flush_locked()
+        _state.directory = directory
 
 
 def init_tracing(tool: str) -> None:
@@ -105,11 +130,16 @@ class Span:
     start_ns: int = field(default_factory=time.time_ns)
     end_ns: int = 0
     attributes: dict[str, Any] = field(default_factory=dict[str, Any])
+    events: list[tuple[str, int, dict[str, Any]]] = field(default_factory=list[tuple[str, int, dict[str, Any]]])
     error: str = ""
 
     def set(self, **attrs: Any) -> None:
         """Attach attributes. Dots are allowed via a dict: `set(**{"git.args": ...})`."""
         self.attributes.update(attrs)
+
+    def event(self, name: str, **attrs: Any) -> None:
+        """Record something that happened at this moment inside the span."""
+        self.events.append((name, time.time_ns(), attrs))
 
     def record(self) -> dict[str, Any]:
         status: dict[str, Any] = {"code": 2 if self.error else 1}
@@ -121,11 +151,17 @@ class Span:
             "parentSpanId": self.parent_id,
             "name": self.name,
             "startTimeUnixNano": str(self.start_ns),
-            "endTimeUnixNano": str(self.end_ns),
+            "endTimeUnixNano": str(self.end_ns or time.time_ns()),
             "status": status,
         }
-        if self.attributes:
-            out["attributes"] = _attrs(self.attributes)
+        attributes = self.attributes if self.end_ns else {**self.attributes, "span.incomplete": True}
+        if attributes:
+            out["attributes"] = _attrs(attributes)
+        if self.events:
+            out["events"] = [
+                {"name": name, "timeUnixNano": str(at), **({"attributes": _attrs(attrs)} if attrs else {})}
+                for name, at, attrs in list(self.events)
+            ]
         return out
 
 
@@ -151,6 +187,8 @@ def span(name: str, *, scope: str = "shared_utilities", **attrs: Any) -> Iterato
     parent = _current.get()
     current = Span(name=name, scope=scope, parent_id=parent.span_id if parent else "", attributes=dict(attrs))
     token = _current.set(current)
+    with _lock:
+        _open[current.span_id] = current
     try:
         yield current
     except SystemExit as exc:
@@ -159,10 +197,20 @@ def span(name: str, *, scope: str = "shared_utilities", **attrs: Any) -> Iterato
         raise
     except BaseException as exc:
         current.error = f"{type(exc).__name__}: {exc}"
+        current.event(
+            "exception",
+            **{
+                "exception.type": type(exc).__name__,
+                "exception.message": str(exc)[: _SNIPPET * 5],
+                "exception.stacktrace": "".join(traceback.format_exception(exc))[-4000:],
+            },
+        )
         raise
     finally:
         _current.reset(token)
         current.end_ns = time.time_ns()
+        with _lock:
+            _open.pop(current.span_id, None)
         _emit(current)
 
 
@@ -235,7 +283,8 @@ def _emit(finished: Span) -> None:
 
 
 def _flush_locked() -> None:
-    if not _buffer:
+    if not _buffer or not _enabled():
+        _buffer.clear()
         return
     by_scope: dict[str, list[dict[str, Any]]] = {}
     for item in _buffer:
@@ -254,11 +303,36 @@ def _flush_locked() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(envelope) + "\n")
-    except OSError:
+    except (OSError, TypeError, ValueError):
         return  # tracing must never break the tool
 
 
+def flush(*, include_open: bool = False) -> None:
+    """Write what is buffered now; `include_open` also writes every running span as it stands."""
+    with _lock:
+        if include_open and _enabled():
+            _buffer.extend({"scope": span.scope, "span": span.record()} for span in list(_open.values()))
+        _flush_locked()
+
+
+def flush_periodically(interval_s: float) -> None:
+    """Flush every `interval_s` seconds from a daemon thread until `shutdown_tracing`."""
+    if _state.flusher is not None:
+        return
+    stop = threading.Event()
+    _state.flusher = stop
+
+    def loop() -> None:
+        while not stop.wait(interval_s):
+            flush()
+
+    threading.Thread(target=loop, name="tracing-flush", daemon=True).start()
+
+
 def shutdown_tracing() -> None:
-    """Flush whatever is buffered. Safe to call more than once."""
+    """Flush whatever is buffered and stop the periodic flush. Safe to call more than once."""
+    if _state.flusher is not None:
+        _state.flusher.set()
+        _state.flusher = None
     with _lock:
         _flush_locked()

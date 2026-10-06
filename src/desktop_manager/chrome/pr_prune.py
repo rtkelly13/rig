@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
+from shared_utilities import tracing
 from shared_utilities.github_prs import PrRef, PrState, RepoChain, Resolution
 
 CloseKind = Literal["merged", "closed", "duplicate", "stack", "queue"]
@@ -310,11 +311,15 @@ def apply_plans(
     for hwnd in ranked:
         closes = by_window.get(hwnd, [])
         results: list[AppliedClose] = []
-        for close in closes:
-            result = actions.close_tab(close.item.tab)
-            results.append(AppliedClose(close, result.closed, result.detail, result.seconds))
         if closes:
-            actions.restore_selection([known[hwnd]], fallbacks=activations(closes))
+            window = known[hwnd]
+            attrs = {"window.profile": window.profile_name or window.profile_key, "close.planned": len(closes)}
+            with tracing.span("chrome_tabs.close_window", scope="desktop_manager.chrome", **attrs) as span:
+                for close in closes:
+                    result = actions.close_tab(close.item.tab)
+                    results.append(AppliedClose(close, result.closed, result.detail, result.seconds))
+                actions.restore_selection([window], fallbacks=activations(closes))
+                span.set(**{"close.closed": sum(result.closed for result in results)})
         applied.extend(results)
         if after_window is not None:
             after_window(known[hwnd], results)

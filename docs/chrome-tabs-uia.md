@@ -138,6 +138,42 @@ most ten minutes. The output goes to `organise.log` in the same folder, rotated
 at 1 MB. Rerun `install` to pick up new code; `uninstall` removes the task, shim
 and environment and keeps the logs.
 
+## Traces
+
+Every `organise` run, scheduled or by hand, is traced. One root span,
+`chrome_tabs.organise`, carries the trigger, the outcome and the counts. Beneath
+it are child spans for each step:
+
+- reading the windows over UIA, once per phase;
+- the GitHub lookups, one `github.graphql` span per query;
+- planning which tabs to close;
+- closing tabs, per window;
+- planning the groups;
+- the wait for an idle machine, with a `check` event for every look;
+- the re-plan;
+- grouping, per window.
+
+An exception leaving a span is recorded on it as an `exception` event.
+
+The spans go to `%LOCALAPPDATA%\shared-utilities\chrome-tabs\traces\<YYYY-MM-DD>.ndjson`,
+one file per day. Each line is an OTLP-JSON envelope, the same format the
+repo-wide `shared_utilities.tracing` writes. The process flushes them every 30
+seconds and again on exit. Just before the task's time limit, the scheduled
+entry point also writes the spans still running, marked `span.incomplete`, so a
+killed run still shows up.
+
+The first scheduled run of each day deletes day files more than 30 days old.
+There is no separate cleanup task.
+
+```text
+desktop-manager chrome-tabs traces runs [--days 7] [--limit 20] [--json]   # recent runs, newest first
+desktop-manager chrome-tabs traces show [RUN_ID]                          # one run's span tree (default: latest)
+desktop-manager chrome-tabs traces summary [--days 7] [--json]            # success rate, waits, commonest blocks
+desktop-manager chrome-tabs traces prune [--keep-days 30] [--dry-run]     # retention, by hand
+```
+
+Each command takes `--dir` to read another directory.
+
 ## Modules
 
 | Module | Role | Public API |
@@ -154,6 +190,7 @@ and environment and keeps the logs.
 | `desktop_manager/chrome/presence.py` | Keyboard and mouse idle time, for unattended grouping | `idle_seconds()`, `InputWatch` |
 | `desktop_manager/chrome/install.py` | Snapshot environment, shim and scheduled task | `build_environment`, `write_shim`, `render_task_xml`, `register_task`, `unregister_task` |
 | `desktop_manager/chrome/scheduled.py` | Entry point for the scheduled task (logs to `organise.log`) | `main()` |
+| `desktop_manager/chrome/traces.py` | Organise-run trace files: where they go, retention, and the report | `start()`, `prune(dir)`, `prune_daily(dir)`, `load_spans(dir, days=)`, `runs(spans)`, `render_runs`, `render_tree`, `summarise` |
 | `desktop_manager/chrome/cli.py` | The `chrome-tabs` Typer group | `chrome_tabs_app`, `render_plan(plan)`, `render_site_plan(plan)`, `render_rank(ranked)`, `render_memory_plan(plan)`, `render_group_plan(plan)` |
 
 ## How the adapter reads Chrome
