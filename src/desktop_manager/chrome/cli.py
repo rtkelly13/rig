@@ -849,7 +849,8 @@ def organise(
     consolidate: bool = typer.Option(
         False,
         "--consolidate-saved",
-        help="Afterwards, delete closed duplicate saved groups, as `saved-groups --consolidate`.",
+        help="When grouping created a new group, afterwards delete closed duplicate saved groups, "
+        "as `saved-groups --consolidate`.",
     ),
     trigger: str = typer.Option("manual", "--trigger", hidden=True, help="What started the run, for its trace."),
 ) -> None:
@@ -859,6 +860,9 @@ def organise(
     top to bottom. Each window has its tabs closed and its active tab put back before
     the next starts. Then grouping (as `group`) runs window by window over what is
     left; it brings each window forward and uses the mouse.
+
+    `--consolidate-saved` then deletes closed duplicate saved groups, but only when
+    grouping created a new group: joining an open group never saves a duplicate.
 
     `--unattended` is what the hourly task runs. Grouping then waits, for up to
     `--wait-minutes`, until the machine has been idle for `--idle-minutes` and is not
@@ -985,7 +989,10 @@ def _organise(
         console.print(f"[red]Stopped grouping[/red] {escape(stopped)}")
     consolidated = ""
     unsaved = None
+    created = moved > 0 and any(move.new for move in plan.moves)
     if consolidate:
+        run.set(**{"saved.consolidate": "ran" if created else "no_new_groups"})
+    if consolidate and created:
         with _span("consolidate_saved") as consolidating:
             saved, fullest = _plan_saved_groups(uia, _list_windows(uia, profile, phase="consolidate"))
             deleted, unsaved = _consolidate_saved_groups(uia, saved, fullest)

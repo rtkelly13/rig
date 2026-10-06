@@ -428,6 +428,9 @@ class _FakeUia:
     def restore_selection(self, before: Any, *, fallbacks: Any = None) -> list[Any]:
         return []
 
+    def saved_groups(self, hwnd: int, profile: str) -> list[Any]:
+        return []
+
 
 class _NoInput:
     def mark(self) -> None:
@@ -541,6 +544,33 @@ class TestOrganiseFlow:
         assert [event.attributes["blocked"] for event in wait.events] == [True, True, False]
         [window] = [span for span in run.spans if span.name == "chrome_tabs.group_window"]
         assert window.get("group.moved") == 3
+
+    def test_a_run_that_created_a_group_consolidates_saved_groups(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+
+        _organise(consolidate=True)
+
+        run = _run(isolate_trace_output)
+        assert run.root.get("saved.consolidate") == "ran"
+        [consolidating] = [span for span in run.spans if span.name == "chrome_tabs.consolidate_saved"]
+        assert (consolidating.get("saved.planned"), consolidating.get("saved.deleted")) == (0, 0)
+
+    def test_a_run_that_created_no_group_leaves_saved_groups_alone(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+
+        monkeypatch.setattr(presence, "session_locked", lambda: True)
+
+        _organise(consolidate=True, wait_minutes=0.0)
+
+        run = _run(isolate_trace_output)
+        assert run.root.get("saved.consolidate") == "no_new_groups"
+        assert "chrome_tabs.consolidate_saved" not in {span.name for span in run.spans}
 
     def test_a_locked_machine_with_no_wait_defers_grouping(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch

@@ -32,7 +32,7 @@ desktop-manager chrome-tabs group [--min-size 2] # group; takes the mouse briefl
 desktop-manager chrome-tabs group --this-desktop # leave windows on other desktops alone
 desktop-manager chrome-tabs organise [--dry-run] # prune, then group, one window at a time
 desktop-manager chrome-tabs organise --unattended [--idle-minutes 5]  # what the schedule runs
-desktop-manager chrome-tabs organise --consolidate-saved  # then delete closed duplicate saved groups
+desktop-manager chrome-tabs organise --consolidate-saved  # after a new group, delete closed duplicates
 desktop-manager chrome-tabs saved-groups        # list saved groups and the consolidation plan
 desktop-manager chrome-tabs saved-groups --consolidate  # delete the closed duplicates
 desktop-manager chrome-tabs install [--every 60] # command on PATH + hourly organise
@@ -138,7 +138,9 @@ them open.
   title open more than once is only reported.
 
 `--consolidate` makes the deletes. `organise --consolidate-saved` does the same
-after grouping. Each delete opens the chip's context menu through UIA's
+after grouping, but only when grouping created a new group: joining an open
+group never saves a duplicate, so a run that only joined skips the bar. The
+scheduled task passes it. Each delete opens the chip's context menu through UIA's
 `ShowContextMenu` and picks "Delete group". This needs no focus and leaves the
 mouse alone. It records the saved tabs the menu lists and prints them, because
 deleting the saved group forgets them. It never invokes a closed chip, which

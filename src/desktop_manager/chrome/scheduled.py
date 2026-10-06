@@ -28,7 +28,7 @@ from typing import TextIO
 
 _LOG_LIMIT_BYTES = 1024 * 1024
 LOG_NAME = "organise.log"
-COMMAND = ("organise", "--unattended", "--trigger", "scheduled")
+COMMAND = ("organise", "--unattended", "--consolidate-saved", "--trigger", "scheduled")
 DEFAULT_WAIT_MINUTES = 45
 TIME_LIMIT_MINUTES = 55
 _HANG_DUMP_SECONDS = (TIME_LIMIT_MINUTES - 2) * 60
