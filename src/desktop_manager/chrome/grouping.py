@@ -7,7 +7,7 @@ the tab into that group's window. So the plan works per profile, not per window:
 
 1. **One group per key per profile** - a key is a repo (titled with the repo
    name, or `owner/repo` when two repos in the profile share a name) or a site
-   (`Google`, `Asana`, `YouTrack`, `Claude`).
+   (`Google`, for any `google.com` host but Meet, `Asana`, `YouTrack`, `Claude`).
 2. **One home window** - every repo group lives in the profile's review
    window: the window holding the most GitHub tabs (the earlier window on a
    tie). A site's home is the window of its existing group, or else the window
@@ -59,7 +59,13 @@ _SITE_OF_RULE = {
 }
 #: Titles `identify` leaves unkeyed (app shells, lists, searches) that still belong to a site.
 _SITE_TITLES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Google", re.compile(r" - Google (?:Search|Docs|Sheets|Slides|Forms|Drive)$| - (?:Gmail|Google Calendar)$")),
+    (
+        "Google",
+        re.compile(
+            r" - Google (?:Search|Docs|Sheets|Slides|Forms|Drive)$"
+            r"| - (?:Gmail|Google Calendar|(?:Google )?Gemini)$|^(?:Google )?Gemini$"
+        ),
+    ),
     ("Asana", re.compile(r"(?:^| - )Asana$")),
     ("YouTrack", re.compile(r"\bYouTrack\b")),
     ("Claude", re.compile(r"(?:^| - )Claude(?: Code)?$")),
@@ -67,10 +73,7 @@ _SITE_TITLES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: Sites by the host history ties a title to, for titles that name no site.
 _SITE_HOSTS: tuple[tuple[str, str], ...] = (
     ("claude.ai", "Claude"),
-    ("mail.google.com", "Google"),
-    ("calendar.google.com", "Google"),
-    ("docs.google.com", "Google"),
-    ("drive.google.com", "Google"),
+    ("google.com", "Google"),
     ("app.asana.com", "Asana"),
     ("youtrack.cloud", "YouTrack"),
     ("myjetbrains.com", "YouTrack"),
