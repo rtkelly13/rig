@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from desktop_manager.chrome.install import TASK_NAME, find_checkout, render_shim, render_task_xml
+from desktop_manager.chrome.install import TASK_NAME, find_checkout, first_run_at, render_shim, render_task_xml
 
 pytestmark = pytest.mark.ci
 
@@ -47,7 +47,7 @@ def test_task_repeats_forever_as_the_interactive_user_without_overlapping():
         "user": r"CORP\me & you",
         "logon": "InteractiveToken",
         "instances": "IgnoreNew",
-        "limit": "PT10M",
+        "limit": "PT55M",
         "hidden": "true",
         "command": r"C:\Users\me\AppData\Local\shared-utilities\chrome-tabs\venv\Scripts\pythonw.exe",
         "arguments": "-m desktop_manager.chrome.scheduled",
@@ -69,3 +69,16 @@ def test_checkout_is_the_nearest_shared_utilities_project(tmp_path: Path):
 
 def test_no_checkout_when_installed(tmp_path: Path):
     assert find_checkout(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("now", "every", "expected"),
+    [
+        (datetime(2026, 10, 6, 15, 7, 42), 60, datetime(2026, 10, 6, 16, 0)),
+        (datetime(2026, 10, 6, 15, 0, 0), 60, datetime(2026, 10, 6, 16, 0)),
+        (datetime(2026, 10, 6, 15, 7, 42), 15, datetime(2026, 10, 6, 15, 15)),
+        (datetime(2026, 10, 6, 23, 30, 0), 60, datetime(2026, 10, 7, 0, 0)),
+    ],
+)
+def test_first_run_lands_on_the_next_clock_boundary(now: datetime, every: int, expected: datetime):
+    assert first_run_at(now, every) == expected

@@ -19,10 +19,10 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from desktop_manager.chrome.scheduled import install_root
+from desktop_manager.chrome.scheduled import TIME_LIMIT_MINUTES, install_root
 
 TASK_NAME = "Chrome Tabs Organise"
 #: Earlier names of the task, removed by install and uninstall.
@@ -72,12 +72,19 @@ def _xml_escape(value: str) -> str:
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+def first_run_at(now: datetime, every_minutes: int) -> datetime:
+    """The next clock boundary of `every_minutes` past the hour, so an hourly run lands on the hour."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    elapsed = int((now - midnight).total_seconds() // 60)
+    return midnight + timedelta(minutes=(elapsed // every_minutes + 1) * every_minutes)
+
+
 def render_task_xml(pythonw: Path, *, user_id: str, every_minutes: int, start: datetime) -> str:
     """Task Scheduler XML: every `every_minutes` from `start`, forever, while the user is logged on.
 
     InteractiveToken because UI Automation needs the user's desktop; IgnoreNew so a
-    slow run never overlaps the next; a ten-minute cap so a wedged run cannot
-    hold the schedule.
+    slow run never overlaps the next; a cap just under the hour (the run may wait
+    most of it for an idle machine) so a wedged run cannot hold the schedule.
     """
     user = _xml_escape(user_id)
     return (
@@ -117,7 +124,7 @@ def render_task_xml(pythonw: Path, *, user_id: str, every_minutes: int, start: d
         "    <Hidden>true</Hidden>\n"
         "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n"
         "    <WakeToRun>false</WakeToRun>\n"
-        "    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>\n"
+        f"    <ExecutionTimeLimit>PT{TIME_LIMIT_MINUTES}M</ExecutionTimeLimit>\n"
         "    <Priority>7</Priority>\n"
         "  </Settings>\n"
         '  <Actions Context="Author">\n'

@@ -25,7 +25,9 @@ from desktop_manager.chrome.pr_prune import (
     ReportKind,
     pr_ref_from_title,
 )
+from desktop_manager.chrome.presence import Block
 from desktop_manager.chrome.rank import MemoryPlan, RankedTab, format_size
+from desktop_manager.chrome.scheduled import DEFAULT_WAIT_MINUTES
 from desktop_manager.chrome.site_rules import identify
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, screen_order
 from shared_utilities.github_prs import Resolution
@@ -505,8 +507,12 @@ def _run_group_plan(
 
 
 def _desktop_note(hwnd: int) -> str:
+    from desktop_manager.chrome.presence import session_locked
     from desktop_manager.win32 import get_current_desktop_number, get_window_desktop_number
 
+    with suppress(Exception):
+        if session_locked():
+            return " (the session is locked)"
     with suppress(Exception):
         home, current = get_window_desktop_number(hwnd), get_current_desktop_number()
         if home is not None and home != current:
@@ -616,7 +622,18 @@ def organise(
         help="For the schedule: prune as `prune --unattended`, and group only while nobody is using the machine.",
     ),
     idle_minutes: float = typer.Option(
-        5, "--idle-minutes", min=0, help="With --unattended: minutes without input before grouping may start."
+        1,
+        "--idle-minutes",
+        min=0,
+        help="With --unattended: minutes without input before grouping may start. Keep it under the "
+        "machine's auto-lock: a locked session cannot be grouped.",
+    ),
+    wait_minutes: float = typer.Option(
+        DEFAULT_WAIT_MINUTES,
+        "--wait-minutes",
+        min=0,
+        help="With --unattended: how long to keep waiting for the machine to go idle before leaving "
+        "grouping to the next run. 0 gives up at once.",
     ),
     this_desktop: bool = _this_desktop_option(),
 ) -> None:
@@ -627,9 +644,10 @@ def organise(
     the next starts. Then grouping (as `group`) runs window by window over what is
     left; it brings each window forward and uses the mouse.
 
-    `--unattended` is what the hourly task runs. Grouping then waits for the machine
-    to have been idle for `--idle-minutes`, never starts during a live (audible)
-    call, and stops at the first key press or mouse move.
+    `--unattended` is what the hourly task runs. Grouping then waits, for up to
+    `--wait-minutes`, until the machine has been idle for `--idle-minutes` and is not
+    locked, never starts during a live (audible) call, and stops at the first key
+    press or mouse move. The wait backs off between checks, so it costs next to nothing.
     """
     from desktop_manager.chrome.pr_prune import apply_plans
     from desktop_manager.chrome.uia import ChromeUia
@@ -672,18 +690,24 @@ def organise(
     failures = _report_failed_closes(applied)
 
     # Grouping reads the windows afresh: closes renumber tabs and can close whole windows.
-    regrouped = screen_order(_filter_profile(uia.list_windows(), profile), current_desktop=current)
+    def read_windows() -> list[ChromeWindow]:
+        return screen_order(_filter_profile(uia.list_windows(), profile), current_desktop=current)
+
+    regrouped = read_windows()
     plan = _plan_grouping(regrouped, current, min_size, this_desktop)
     _print_lines(render_group_plan(plan))
     moved, stopped, deferred = 0, None, None
     if plan.moves:
         interrupted = None
         if unattended:
-            deferred = _unattended_group_block(regrouped, idle_minutes)
+            deferred = _await_unattended_grouping(read_windows, idle_minutes, wait_minutes)
+            if deferred is None:
+                # Tabs come and go while the run waits; group what is there now.
+                plan = _plan_grouping(read_windows(), current, min_size, this_desktop)
             interrupted = _stop_on_input()
         if deferred is not None:
             console.print(f"[yellow]Grouping deferred[/yellow]: {escape(deferred)}")
-        else:
+        elif plan.moves:
             moved, stopped = _run_group_plan(uia, plan, interrupted=interrupted)
     if stopped is not None:
         console.print(f"[red]Stopped grouping[/red] {escape(stopped)}")
@@ -695,17 +719,44 @@ def organise(
         raise typer.Exit(code=1)
 
 
-def _unattended_group_block(windows: Sequence[ChromeWindow], idle_minutes: float) -> str | None:
-    """Why an unattended run must not take the mouse now, or None when it may."""
-    from desktop_manager.chrome.presence import idle_seconds
+def _await_unattended_grouping(
+    read_windows: Callable[[], Sequence[ChromeWindow]], idle_minutes: float, wait_minutes: float
+) -> str | None:
+    """Wait until an unattended run may take the mouse: None when it may, else why it gave up."""
+    import sys
+
+    from desktop_manager.chrome.presence import wait_until_clear
+
+    def blocked() -> Block | None:
+        return unattended_group_block(read_windows, idle_minutes)
+
+    first = blocked()
+    if first is None:
+        return None
+    if wait_minutes <= 0:
+        return first[0]
+    console.print(f"Waiting up to {wait_minutes:g} min to group: {escape(first[0])}")
+    sys.stdout.flush()
+    outcome = wait_until_clear(blocked, budget_seconds=wait_minutes * 60)
+    if outcome.ready:
+        console.print(f"Clear to group after {outcome.waited_seconds:.0f}s ({outcome.checks} checks)")
+        return None
+    return f"still not clear after {wait_minutes:g} min ({outcome.checks} checks): {outcome.last_block}"
+
+
+def unattended_group_block(read_windows: Callable[[], Sequence[ChromeWindow]], idle_minutes: float) -> Block | None:
+    """Why an unattended run must not take the mouse now, and when it might; None when it may."""
+    from desktop_manager.chrome.presence import idle_seconds, session_locked
     from desktop_manager.chrome.site_rules import is_call
 
-    idle = idle_seconds()
-    if idle < idle_minutes * 60:
-        return f"the machine was used {idle:.0f}s ago (waits for {idle_minutes:g} min idle)"
-    live = [tab for window in windows for tab in window.tabs if tab.audible and is_call(tab.title)]
+    if session_locked():
+        return "the session is locked", None
+    idle, needed = idle_seconds(), idle_minutes * 60
+    if idle < needed:
+        return f"the machine was used {idle:.0f}s ago (waits for {idle_minutes:g} min idle)", needed - idle
+    live = [tab for window in read_windows() for tab in window.tabs if tab.audible and is_call(tab.title)]
     if live:
-        return f"a call is live ({_short(live[0].title)})"
+        return f"a call is live ({_short(live[0].title)})", None
     return None
 
 
@@ -748,7 +799,7 @@ def install(
     schedule: bool = typer.Option(True, "--schedule/--no-schedule", help="Register the scheduled organise task."),
 ) -> None:
     """Install a `chrome-tabs` command on PATH and an hourly unattended organise, from a snapshot of a checkout."""
-    from datetime import datetime, timedelta
+    from datetime import datetime
 
     from desktop_manager.chrome import install as installer
     from desktop_manager.chrome.scheduled import LOG_NAME
@@ -764,7 +815,7 @@ def install(
     installer.write_shim(paths)
     console.print(f"Command: {escape(str(paths.shim))}")
     if schedule:
-        start = (datetime.now() + timedelta(minutes=every)).replace(second=0, microsecond=0)
+        start = installer.first_run_at(datetime.now(), every)
         xml = installer.render_task_xml(paths.pythonw, user_id=_current_user_id(), every_minutes=every, start=start)
         installer.register_task(xml, paths)
         console.print(

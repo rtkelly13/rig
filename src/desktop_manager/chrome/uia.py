@@ -423,11 +423,17 @@ class ChromeUia:
     def foreground(self, hwnd: int, *, timeout_seconds: float = 2.0) -> Iterator[bool]:
         """Bring a window to the front for the duration, then put the cursor, the previous
         foreground window and a minimised window's state back. Yields whether it got there."""
+        import pywintypes
         import win32api
         import win32con
         import win32gui
 
-        cursor = win32api.GetCursorPos()
+        try:
+            cursor = win32api.GetCursorPos()
+        except pywintypes.error:
+            # The lock screen holds the input desktop: no window can come forward.
+            yield False
+            return
         previous = win32gui.GetForegroundWindow()
         was_minimised = bool(win32gui.IsIconic(hwnd))
         try:

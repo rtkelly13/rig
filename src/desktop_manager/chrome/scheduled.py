@@ -3,10 +3,15 @@
 Task Scheduler starts this under `pythonw.exe`, so no console window flashes up
 every hour; pythonw has no stdout, so everything goes to `organise.log` beside the
 installed environment instead. The log keeps one previous generation.
+
+A run waits up to `DEFAULT_WAIT_MINUTES` for the machine to go idle, inside the
+task's `TIME_LIMIT_MINUTES`. Shortly before that limit, faulthandler writes every
+thread's stack to the log, so a run that hangs and gets killed says where it was.
 """
 
 from __future__ import annotations
 
+import faulthandler
 import os
 import sys
 import time
@@ -16,6 +21,9 @@ from pathlib import Path
 _LOG_LIMIT_BYTES = 1024 * 1024
 LOG_NAME = "organise.log"
 COMMAND = ("organise", "--unattended")
+DEFAULT_WAIT_MINUTES = 45
+TIME_LIMIT_MINUTES = 55
+_HANG_DUMP_SECONDS = (TIME_LIMIT_MINUTES - 2) * 60
 
 
 def install_root() -> Path:
@@ -33,6 +41,7 @@ def main() -> int:
         sys.stdout = sys.stderr = log
         log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(COMMAND)}\n")
         log.flush()
+        faulthandler.dump_traceback_later(_HANG_DUMP_SECONDS, file=log)
         try:
             from desktop_manager.chrome.cli import chrome_tabs_app
 
@@ -44,6 +53,7 @@ def main() -> int:
             traceback.print_exc()
             return 1
         finally:
+            faulthandler.cancel_dump_traceback_later()
             log.flush()
 
 

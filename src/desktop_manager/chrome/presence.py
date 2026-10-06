@@ -10,9 +10,13 @@ the time after each of its own steps and treats anything later as the user's.
 from __future__ import annotations
 
 import ctypes
+import time
+from collections.abc import Callable
 from ctypes import wintypes
+from dataclasses import dataclass
 
 _TICK_WRAP = 2**32
+_DESKTOP_SWITCHDESKTOP = 0x0100
 
 
 class _LastInputInfo(ctypes.Structure):
@@ -30,6 +34,66 @@ def last_input_tick() -> int:
 
 def idle_seconds() -> float:
     return ((_now_tick() - last_input_tick()) % _TICK_WRAP) / 1000
+
+
+def session_locked() -> bool:
+    """Whether the lock screen holds the input desktop.
+
+    While it does, nothing on the user's desktop can take the foreground or read the
+    cursor, so a run that needs the mouse has to wait for an unlock.
+    """
+    desktop = int(ctypes.windll.user32.OpenInputDesktop(0, False, _DESKTOP_SWITCHDESKTOP) or 0)
+    if not desktop:
+        return True
+    try:
+        return not ctypes.windll.user32.SwitchDesktop(desktop)
+    finally:
+        ctypes.windll.user32.CloseDesktop(desktop)
+
+
+#: Why the caller may not go ahead yet, and how many seconds until it might (None: unknown).
+Block = tuple[str, float | None]
+
+
+@dataclass(frozen=True)
+class WaitOutcome:
+    ready: bool
+    waited_seconds: float
+    checks: int
+    last_block: str | None
+
+
+def wait_until_clear(
+    blocked: Callable[[], Block | None],
+    *,
+    budget_seconds: float,
+    first_pause: float = 5.0,
+    max_pause: float = 60.0,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> WaitOutcome:
+    """Ask `blocked` until it clears or the budget runs out, sleeping in between.
+
+    Each pause doubles up to `max_pause`, so a busy machine costs a handful of cheap
+    checks an hour. A block that says when it may clear (an idle count still short of
+    the threshold) is checked again exactly then rather than after the full pause.
+    """
+    started = clock()
+    pause = first_pause
+    checks = 0
+    last: str | None = None
+    while True:
+        checks += 1
+        block = blocked()
+        if block is None:
+            return WaitOutcome(True, clock() - started, checks, last)
+        last, hint = block
+        remaining = budget_seconds - (clock() - started)
+        if remaining <= 0:
+            return WaitOutcome(False, clock() - started, checks, last)
+        step = pause if hint is None else min(pause, max(hint, 0.5))
+        sleep(min(step, remaining))
+        pause = min(pause * 2, max_pause)
 
 
 def _now_tick() -> int:
