@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+from typing import Any
+
+EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
+
+1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
+2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
+3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging.
+4. **Direct Push Protection**: Direct pushes to `main` are blocked; PR mechanism required (force push allowed).
+5. **Local Temp & Worktree Directory**: All temporary files, databases, and worktrees go in `/temp/` (gitignored).
+6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
+7. **Auto-Merge Enabled**: PRs may enable auto-merge (squash) so they merge automatically once required checks pass.
+8. **Pinned Action SHAs**: All GitHub Actions workflows MUST use 40-character commit SHAs instead of mutable tags.
+"""
+
+#: The heading that marks the governance-owned conventions block.
+AGENTS_CONVENTIONS_HEADING = "## 🛑 Repository Conventions & Workflow Policy"
+
+
+def _conventions_present(content: str) -> bool:
+    """Return True if the governance-owned conventions section already exists."""
+    return AGENTS_CONVENTIONS_HEADING in content or "Repository Conventions & Workflow Policy" in content
+
+
+def inspect_agents_md(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if AGENTS.md exists and contains expected governance directives."""
+    agents_file = repo_path / "AGENTS.md"
+    if not agents_file.exists():
+        return {"status": "MISSING", "is_aligned": False}
+
+    content = agents_file.read_text(encoding="utf-8")
+    if "Repository Conventions & Workflow Policy" in content and "TODO.md" in content:
+        return {"status": "CONFIGURED", "is_aligned": True}
+    return {"status": "PARTIAL", "is_aligned": False}
+
+
+def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Ensures AGENTS.md exists and declares the governance conventions section.
+
+    Creates the file when missing and appends the expected block when the section
+    is genuinely absent. When the section is present but does not match, this
+    **reports and does not write** — a second copy is never appended.
+    """
+    agents_file = repo_path / "AGENTS.md"
+
+    if not agents_file.exists():
+        if not dry_run:
+            agents_file.write_text(
+                f"# {repo_path.name.upper()}\n\n{EXPECTED_AGENTS_CONVENTIONS}",
+                encoding="utf-8",
+            )
+        return {"status": "created", "file": str(agents_file)}
+
+    content = agents_file.read_text(encoding="utf-8")
+
+    if not _conventions_present(content):
+        if not dry_run:
+            agents_file.write_text(f"{content}\n\n{EXPECTED_AGENTS_CONVENTIONS}", encoding="utf-8")
+        return {"status": "appended", "file": str(agents_file)}
+
+    if EXPECTED_AGENTS_CONVENTIONS.strip() not in content:
+        return {
+            "status": "divergent",
+            "file": str(agents_file),
+            "reason": (
+                "The conventions section exists but does not match the expected block. "
+                "Left as-is — run `repo-governance agents-audit` to review it."
+            ),
+        }
+
+    return {"status": "already_configured", "file": str(agents_file)}
+
+
+def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if .npmrc is present and configured for GitHub Packages."""
+    package_json = repo_path / "package.json"
+    if not package_json.exists():
+        return {"status": "N/A (No package.json)", "is_aligned": True}
+
+    npmrc_file = repo_path / ".npmrc"
+    if npmrc_file.exists():
+        content = npmrc_file.read_text(encoding="utf-8")
+        if "@rtkelly13:registry=https://npm.pkg.github.com" in content:
+            return {"status": "CONFIGURED", "is_aligned": True}
+
+    return {"status": "MISSING / DRIFTED", "is_aligned": False}
+
+
+def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Ensures .npmrc is configured for GitHub Packages if package.json is present."""
+    package_json = repo_path / "package.json"
+    if not package_json.exists():
+        return {"status": "skipped", "reason": "No package.json found"}
+
+    npmrc_file = repo_path / ".npmrc"
+    expected_line = "@rtkelly13:registry=https://npm.pkg.github.com\n"
+
+    if npmrc_file.exists():
+        content = npmrc_file.read_text(encoding="utf-8")
+        if "@rtkelly13:registry=https://npm.pkg.github.com" in content:
+            return {"status": "already_configured"}
+    else:
+        content = ""
+
+    new_content = expected_line + content
+    if not dry_run:
+        npmrc_file.write_text(new_content, encoding="utf-8")
+
+    return {"status": "aligned", "file": str(npmrc_file)}
+
+
+def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if .github/workflows/ contains a CI workflow file."""
+    workflows_dir = repo_path / ".github" / "workflows"
+    if workflows_dir.exists() and (any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml"))):
+        return {"status": "PRESENT", "is_aligned": True}
+    return {"status": "MISSING", "is_aligned": False}
+
+
+def load_action_sha_map() -> dict[str, tuple[str, str]]:
+    """Loads ACTION_SHA_MAP from action_shas.json file."""
+    json_path = pathlib.Path(__file__).parent / "action_shas.json"
+    if json_path.exists():
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        return {k: (v[0], v[1]) for k, v in data.items()}
+    return {}
+
+
+ACTION_SHA_MAP: dict[str, tuple[str, str]] = load_action_sha_map()
+
+HEX_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
+USES_PATTERN = re.compile(r"(uses:\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)(.*)")
+
+
+def inspect_pinned_shas(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if workflow files under .github/workflows/ have pinned commit SHAs."""
+    workflows_dir = repo_path / ".github" / "workflows"
+    if not workflows_dir.exists():
+        return {"status": "N/A (No Workflows)", "is_aligned": True, "unpinned_count": 0}
+
+    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
+    if not workflow_files:
+        return {"status": "N/A (No Workflows)", "is_aligned": True, "unpinned_count": 0}
+
+    unpinned_count = 0
+    for wf in workflow_files:
+        content = wf.read_text(encoding="utf-8")
+        for line in content.splitlines():
+            match = USES_PATTERN.search(line)
+            if match:
+                ref = match.group(3)
+                if not HEX_SHA_PATTERN.match(ref):
+                    unpinned_count += 1
+
+    if unpinned_count == 0:
+        return {"status": "PINNED", "is_aligned": True, "unpinned_count": 0}
+
+    return {
+        "status": f"UNPINNED ({unpinned_count} actions)",
+        "is_aligned": False,
+        "unpinned_count": unpinned_count,
+    }
+
+
+def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Pins unpinned GitHub actions in .github/workflows/*.yml to full commit SHAs."""
+    workflows_dir = repo_path / ".github" / "workflows"
+    if not workflows_dir.exists():
+        return {"status": "skipped", "reason": "No workflows directory found"}
+
+    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
+    if not workflow_files:
+        return {"status": "skipped", "reason": "No workflow files found"}
+
+    updated_files: list[str] = []
+
+    for wf in workflow_files:
+        content = wf.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        new_lines: list[str] = []
+        file_modified = False
+
+        for line in lines:
+            match = USES_PATTERN.search(line)
+            if match:
+                _prefix, action_name, ref, _suffix = match.groups()
+                if not HEX_SHA_PATTERN.match(ref):
+                    key = f"{action_name}@{ref}"
+                    if key in ACTION_SHA_MAP:
+                        sha, comment_tag = ACTION_SHA_MAP[key]
+                        indent_len = line.find("uses:")
+                        indent = line[:indent_len]
+                        new_line = f"{indent}uses: {action_name}@{sha} # {comment_tag}"
+                        new_lines.append(new_line)
+                        file_modified = True
+                        continue
+            new_lines.append(line)
+
+        if file_modified:
+            updated_files.append(wf.name)
+            if not dry_run:
+                wf.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    if updated_files:
+        return {"status": "aligned", "files": updated_files}
+    return {"status": "already_pinned"}
+
+
+PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
+# Enforced by align-repo-conventions
+# Prevents accidental direct pushes to main branch without explicit bypass
+
+while read local_ref local_oid remote_ref remote_oid
+do
+	if [ "$remote_ref" = "refs/heads/main" ]; then
+		if [ "$ALLOW_MAIN_PUSH" != "1" ]; then
+			echo "🛑 DIRECT PUSH TO MAIN BLOCKED by repository governance policy!"
+			echo "Push your changes to a feature branch and merge via PR (gh pr merge --squash)."
+			echo "Override for emergency push: ALLOW_MAIN_PUSH=1 git push origin main"
+			exit 1
+		fi
+	fi
+done
+
+exit 0
+"""
+
+
+def inspect_git_hooks(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if .git/hooks/pre-push is present and enforcing main push blocks."""
+    hook_file = repo_path / ".git" / "hooks" / "pre-push"
+    if hook_file.exists():
+        content = hook_file.read_text(encoding="utf-8")
+        if "DIRECT PUSH TO MAIN BLOCKED" in content:
+            return {"status": "ENFORCED", "is_aligned": True}
+    return {"status": "MISSING", "is_aligned": False}
+
+
+def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Installs protective pre-push hook into .git/hooks/pre-push."""
+    hooks_dir = repo_path / ".git" / "hooks"
+    if not hooks_dir.exists():
+        return {"status": "skipped", "reason": "No .git/hooks directory found"}
+
+    hook_file = hooks_dir / "pre-push"
+    if hook_file.exists():
+        content = hook_file.read_text(encoding="utf-8")
+        if "DIRECT PUSH TO MAIN BLOCKED" in content:
+            return {"status": "already_configured"}
+
+    if not dry_run:
+        hook_file.write_text(PRE_PUSH_HOOK_CONTENT, encoding="utf-8")
+        hook_file.chmod(0o755)
+
+    return {"status": "aligned", "file": str(hook_file)}
+
+
+def inspect_todo_md(repo_path: pathlib.Path) -> dict[str, Any]:
+    """Inspects if local root TODO.md exists (exact uppercase casing)."""
+    if any(p.name == "TODO.md" for p in repo_path.iterdir()):
+        return {"status": "PRESENT", "is_aligned": True}
+    return {"status": "MISSING", "is_aligned": False}
+
+
+def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+    """Ensures root TODO.md exists locally for task tracking (exact uppercase casing)."""
+    todo_file = repo_path / "TODO.md"
+    lowercase_todo = repo_path / "todo.md"
+
+    # On case-insensitive filesystems (macOS default), todo_file.exists() is true
+    # when only todo.md exists — compare the on-disk name to avoid deleting TODO.md.
+    actual_names = {p.name for p in repo_path.iterdir() if p.name.lower() == "todo.md"}
+    if "todo.md" in actual_names and "TODO.md" not in actual_names:
+        if not dry_run:
+            content = lowercase_todo.read_text(encoding="utf-8")
+            todo_file.write_text(content, encoding="utf-8")
+            lowercase_todo.unlink()
+        return {"status": "renamed_to_uppercase", "file": str(todo_file)}
+
+    if todo_file.exists():
+        return {"status": "already_exists"}
+
+    initial_content = f"# TODO: {repo_path.name.upper()}\n\n- [ ] Local tasks and notes (gitignored)\n"
+    if not dry_run:
+        todo_file.write_text(initial_content, encoding="utf-8")
+
+    return {"status": "aligned", "file": str(todo_file)}

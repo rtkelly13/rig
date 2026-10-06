@@ -7,11 +7,14 @@ and validates copyright holder and year ranges.
 from __future__ import annotations
 
 import datetime
+import re
 from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
 
 from pydantic import BaseModel, Field
+
+from shared_utilities.repo_governance.policy_config import load_policy_config
 
 # Standard SPDX License Templates
 MIT_TEMPLATE = """MIT License
@@ -172,10 +175,14 @@ def detect_license_type(content: str) -> str | None:
 
 def inspect_license(
     repo_path: Path,
-    expected_type: str = "MIT",
-    copyright_holder: str = "Ryan Kelly",
+    expected_type: str | None = None,
+    copyright_holder: str | None = None,
 ) -> LicenseAuditResult:
     """Audits repository root for canonical license presence, type, copyright holder, and year."""
+    cfg = load_policy_config()
+    target_type = expected_type or cfg.license_type(repo_path.name)
+    target_holder = copyright_holder or cfg.copyright_holder(repo_path.name)
+
     repo_name = repo_path.name
     license_file = find_license_file(repo_path)
 
@@ -183,7 +190,7 @@ def inspect_license(
         return LicenseAuditResult(
             repo_name=repo_name,
             exists=False,
-            expected_type=expected_type,
+            expected_type=target_type,
             is_aligned=False,
             details=["No LICENSE file found in repository root."],
         )
@@ -192,24 +199,24 @@ def inspect_license(
     detected = detect_license_type(content)
 
     details: list[str] = []
-    if detected != expected_type:
-        details.append(f"Detected license '{detected}' differs from expected '{expected_type}'.")
+    if detected != target_type:
+        details.append(f"Detected license '{detected}' differs from expected '{target_type}'.")
 
     # Check copyright holder
-    holder_valid = copyright_holder.lower() in content.lower()
-    if not holder_valid and expected_type != "Unlicense":
-        details.append(f"Copyright holder '{copyright_holder}' not found in license.")
+    holder_valid = target_holder.lower() in content.lower()
+    if not holder_valid and target_type != "Unlicense":
+        details.append(f"Copyright holder '{target_holder}' not found in license.")
 
     # Check copyright year
     current_year = str(datetime.datetime.now(datetime.UTC).year)
     year_valid = current_year in content or "present" in content.lower()
-    if not year_valid and expected_type != "Unlicense":
+    if not year_valid and target_type != "Unlicense":
         details.append(f"Current year ({current_year}) or 'present' not found in copyright line.")
 
     is_aligned = (
-        (detected == expected_type)
-        and (holder_valid or expected_type == "Unlicense")
-        and (year_valid or expected_type == "Unlicense")
+        (detected == target_type)
+        and (holder_valid or target_type == "Unlicense")
+        and (year_valid or target_type == "Unlicense")
     )
 
     return LicenseAuditResult(
@@ -217,7 +224,7 @@ def inspect_license(
         exists=True,
         license_file=license_file.name,
         detected_type=detected,
-        expected_type=expected_type,
+        expected_type=target_type,
         copyright_holder_valid=holder_valid,
         copyright_years_valid=year_valid,
         is_aligned=is_aligned,
@@ -238,30 +245,69 @@ def generate_license_content(
     return template.format(year=year_str, holder=copyright_holder)
 
 
+_COPYRIGHT_LINE = re.compile(r"^\s*Copyright\b.*$", re.MULTILINE | re.IGNORECASE)
+_YEAR_START = re.compile(r"\b((?:19|20)\d{2})\b")
+_YEAR_RANGE = re.compile(r"\b(?:19|20)\d{2}(?:\s*-\s*(?:19|20)\d{2})?\b")
+
+
+def _preserve_existing_notices(generated: str, existing: str, holder: str) -> str:
+    """Keep existing copyright lines (other holders verbatim; ours with its original start year).
+
+    MIT/BSD/Apache require existing notices be retained, so a policy holder is added alongside
+    them rather than replacing them.
+    """
+    existing_lines = [m.group(0) for m in _COPYRIGHT_LINE.finditer(existing)]
+    new_match = _COPYRIGHT_LINE.search(generated)
+    if not existing_lines or not new_match:
+        return generated
+    kept: list[str] = []
+    has_holder = False
+    for line in existing_lines:
+        if holder.lower() in line.lower():
+            has_holder = True
+            now = datetime.datetime.now(datetime.UTC).year
+            year = _YEAR_START.search(line)
+            if year:
+                start = int(year.group(1))
+                rng = f"{start}-{now}" if start < now else str(now)
+                line = _YEAR_RANGE.sub(rng, line, count=1)
+            kept.append(line.rstrip())
+        else:
+            kept.append(line.rstrip())
+    if not has_holder:
+        kept.append(new_match.group(0))
+    return generated[: new_match.start()] + "\n".join(kept) + generated[new_match.end() :]
+
+
 def align_license(
     repo_path: Path,
-    license_type: str = "MIT",
-    copyright_holder: str = "Ryan Kelly",
+    license_type: str | None = None,
+    copyright_holder: str | None = None,
     start_year: int | None = None,
     dry_run: bool = False,
 ) -> tuple[bool, str]:
     """Ensures canonical LICENSE file exists and is formatted correctly."""
+    cfg = load_policy_config()
+    target_type = license_type or cfg.license_type(repo_path.name)
+    target_holder = copyright_holder or cfg.copyright_holder(repo_path.name)
+
     target_file = repo_path / "LICENSE"
     content = generate_license_content(
-        license_type=license_type,
-        copyright_holder=copyright_holder,
+        license_type=target_type,
+        copyright_holder=target_holder,
         start_year=start_year,
     )
 
     if target_file.exists():
         current_content = target_file.read_text(encoding="utf-8", errors="replace")
+        content = _preserve_existing_notices(content, current_content, target_holder)
         if current_content.strip() == content.strip():
             return False, "Already up to date."
 
     if not dry_run:
         target_file.write_text(content, encoding="utf-8")
-        return True, f"Wrote canonical {license_type} LICENSE to {target_file.name}."
-    return True, f"[Dry Run] Would write canonical {license_type} LICENSE to {target_file.name}."
+        return True, f"Wrote canonical {target_type} LICENSE to {target_file.name}."
+    return True, f"[Dry Run] Would write canonical {target_type} LICENSE to {target_file.name}."
 
 
 def audit_spdx_headers(

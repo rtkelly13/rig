@@ -12,6 +12,8 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel, Field
 
+from shared_utilities.repo_governance.policy_config import load_policy_config
+
 TEMPLATES_DIR = Path(__file__).parent / "templates" / "oss"
 
 TEMPLATE_MAPPINGS: list[tuple[str, str]] = [
@@ -101,10 +103,12 @@ def sync_oss_templates(
     dry_run: bool = False,
 ) -> tuple[bool, list[str]]:
     """Renders and writes all standard OSS templates to the target repository."""
+    cfg = load_policy_config()
     ctx = context or {}
     ctx.setdefault("repo_name", repo_path.name)
-    ctx.setdefault("repo_full_name", f"rtkelly13/{repo_path.name}")
-    ctx.setdefault("contact_email", "ryan@ryankelly.dev")
+    owner = cfg.expected_owner(repo_path.name) or "rtkelly13"
+    ctx.setdefault("repo_full_name", f"{owner}/{repo_path.name}")
+    ctx.setdefault("contact_email", cfg.contact_email(repo_path.name))
 
     env = get_jinja_env()
     changes: list[str] = []

@@ -25,6 +25,8 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate risk` | only what exists here and nowhere else, with the `push` command per branch |
 | `estate reclaim` | the regenerable disk, biggest first. `--min 500MB` to cut the noise |
 | `estate tidy` | stale worktrees, and branches that are provably finished |
+| `estate apps` | installed application sizes, versions, and age; flags dormant apps (>180d) |
+| `estate downloads` | `~/Downloads` triage: categorizes large files & flags Google Drive duplicates |
 | `estate doctor` | one clone, every finding, each with its fix. Defaults to the cwd's repo |
 | `estate sync` | `fetch --prune` everywhere, so `tidy` tells the truth about gone upstreams |
 | `estate clones` | the cached clone list and its age |

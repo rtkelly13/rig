@@ -5,69 +5,51 @@ description: Triage, diagnose, and clean up disk space across macOS, Windows, an
 
 # Disk Cleanup
 
-A repeatable, safe runbook for diagnosing disk pressure, finding disk hogs, and reclaiming storage across macOS, Windows, and Linux.
-
-## Core Philosophy
-
-1. **Measure First**: Never guess. Always run read-only diagnostic commands before deleting anything.
-2. **Tiered Safety Ladder**:
-   - **Tier 1: Safe Ephemeral Junk** (leftover installer DMGs/ISOs, abandoned temp clones, stale auto-update archives). Zero-risk to purge.
-   - **Tier 2: Developer Tooling Caches** (`uv`, NuGet, npm, brew, cargo, pip). Can be rebuilt or refetched on demand.
-   - **Tier 3: Repository Worktrees & Build Artifacts** (stale git worktrees, duplicate `node_modules`, `.venv`, `bin`/`obj`, `target/`).
-   - **Tier 4: Large App Assets & User Data** (desktop AI VMs like Claude Desktop `rootfs.img`, Docker/WSL virtual disks, duplicate Downloads, Trash/Recycle Bin). Requires explicit user confirmation.
-3. **Verify Space Post-Run**: Always run `df -h` or `Get-PSDrive` before and after to quantify reclaimed gigabytes.
+A repeatable, safe, phased runbook for diagnosing disk pressure, finding persistent disk hogs, and reclaiming storage across macOS, Windows, and Linux.
 
 ---
 
-## Universal Triage Workflow
+## Core Philosophy
 
-Follow these steps in sequence:
+1. **Measure First**: Never guess. Always establish capacity baselines (`df -h`) before touching anything.
+2. **Distinguish Transient Caches from Real File Hogs**:
+   - Package manager caches (`uv`, `pnpm`, `NuGet`) provide emergency breathing room but refill naturally during routine development.
+   - Sustainable multi-gigabyte relief comes from discovering **loose worktrees**, **cloud duplicate downloads**, and **dormant application suites**.
+3. **The Risk Gate Invariant**:
+   - Never delete branches or checkouts holding uncommitted changes, stashes, or commits that exist on no remote.
+4. **Cloud Storage Invariant**:
+   - Google Drive and cloud storage are strictly **read-only and backup targets**. Never delete files from cloud storage during local cleanup.
+5. **Verify Space Post-Run**: Always quantify reclaimed gigabytes before claiming completion.
 
-### Step 1: Check High-Level Drive Capacity
-- **macOS**: `df -h / /System/Volumes/Data`
-- **Windows** (PowerShell): `Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{N="Used(GB)";E={[math]::round($_.Used/1GB,1)}}, @{N="Free(GB)";E={[math]::round($_.Free/1GB,1)}}`
-- **Linux**: `df -h /`
+---
 
-### Step 2: Route to the OS-Specific Runbook
-Open and follow the platform-specific guide for deeper diagnosis and commands:
-- **macOS**: [`references/macos.md`](references/macos.md)
-- **Windows**: [`references/windows.md`](references/windows.md)
-- **Linux**: [`references/linux.md`](references/linux.md)
+## The 5 Phases of Disk Cleanup
 
-### Step 3: Developer Tooling Caches (Cross-Platform)
-Developer package managers frequently accumulate gigabytes of unpruned binaries:
+Follow these phases in strict hierarchical order. Each phase is documented in its own detailed runbook:
 
-| Ecosystem | Safe Cache Cleanup Command | Typical Savings |
-| :--- | :--- | :--- |
-| **Python (`uv`)** | `uv cache clean` | 2 – 10 GB |
-| **.NET (NuGet)** | `~/.dotnet/dotnet nuget locals all --clear` (or `dotnet nuget locals all --clear`) | 2 – 8 GB |
-| **Node (`npm`)** | `npm cache clean --force` | 1 – 5 GB |
-| **Node (`pnpm`)** | `pnpm store prune` | 1 – 5 GB |
-| **Node (`yarn`)** | `yarn cache clean` | 1 – 3 GB |
-| **Rust (`cargo`)** | `cargo cache --autoclean` (or prune `~/.cargo/registry/cache`) | 1 – 5 GB |
-| **Docker** | `docker system df` then `docker system prune -f` | 5 – 30 GB |
+| Phase | Focus | Primary Actions | Guide |
+|:---|:---|:---|:---|
+| **Phase 0** | **Capacity & Risk Gate** | Measure capacity; check `estate risk` for uncommitted/unpushed work; check APFS snapshots. | [`phases/phase-0-measurement-and-risk.md`](phases/phase-0-measurement-and-risk.md) |
+| **Phase 1** | **Transient Cache Relief** | Emergency headroom (>95% full): clean `uv`, `pnpm`, `nuget`, `npm`, `brew`, `docker`. | [`phases/phase-1-transient-caches.md`](phases/phase-1-transient-caches.md) |
+| **Phase 2** | **Worktrees & Git Tidy** | Prune squash-merged branches via `estate tidy --merged`; detect external estate worktrees. | [`phases/phase-2-worktrees-and-git-tidy.md`](phases/phase-2-worktrees-and-git-tidy.md) |
+| **Phase 3** | **Downloads & Cloud Dedupe** | Run `estate downloads`; verify 100% duplicate media in Google Drive; move unique photos. | [`phases/phase-3-downloads-and-cloud-dedupe.md`](phases/phase-3-downloads-and-cloud-dedupe.md) |
+| **Phase 4** | **Applications & Soundbanks** | Run `estate apps`; audit dormant apps (>180d); remove associated Logic/GarageBand sample banks. | [`phases/phase-4-applications-and-audio.md`](phases/phase-4-applications-and-audio.md) |
+| **Phase 5** | **Updater Archives & VMs** | Purge ShipIt/CRX update caches; clean `/private/tmp`; evaluate Claude VM & Docker raw disks. | [`phases/phase-5-updater-archives-and-vms.md`](phases/phase-5-updater-archives-and-vms.md) |
 
-### Step 4: Stale Git Worktrees & Heavy Repo Folders
-Active developers frequently leave temporary worktrees and duplicated environments:
-1. List worktrees in active projects:
-   ```bash
-   git -C <repo-path> worktree list
-   ```
-2. Verify if clean:
-   ```bash
-   git -C <worktree-path> status -s
-   ```
-3. Remove stale/merged worktrees:
-   ```bash
-   git -C <repo-path> worktree remove --force <worktree-path>
-   git -C <repo-path> worktree prune
-   ```
-4. Search for duplicate dependency folders across repositories:
-   - `node_modules`: `find ~/code -type d -name "node_modules" -prune -exec du -sh {} +`
-   - `.venv`: `find ~/code -type d -name ".venv" -prune -exec du -sh {} +`
+---
 
-### Step 5: Report Results
-Summarize for the user:
-- Initial free space vs. final free space.
-- Exact breakdown of gigabytes reclaimed per category.
-- Optional high-capacity targets (like large desktop VMs or Downloads) that they can decide on.
+## Platform-Specific Reference Runbooks
+
+For operating system nuances and native tools:
+- **macOS Deep Runbook**: [`references/macos.md`](references/macos.md) (DaisyDisk, Finder AppleScript, `/Library/Audio`, ShipIt)
+- **Windows Runbook**: [`references/windows.md`](references/windows.md) (PowerShell commands, WSL virtual disks, AppData)
+- **Linux Runbook**: [`references/linux.md`](references/linux.md) (Journal logs, apt/yum caches, tmpfiles)
+
+---
+
+## Post-Run Verification Checklist
+
+Always produce a summary for the user reporting:
+1. **Initial free space vs. final free space** (and capacity percentage drop).
+2. **Breakdown of gigabytes reclaimed** across each phase.
+3. **Confirmation of invariants**: No unpushed commits and no cloud files deleted.

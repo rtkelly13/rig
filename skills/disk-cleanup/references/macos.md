@@ -144,11 +144,37 @@ Playwright caches full headless builds of Chromium, WebKit, and Firefox:
 - Typical Size: **1 – 4 GB**
 - Action: `rm -rf ~/Library/Caches/ms-playwright` (re-downloaded automatically on `npx playwright install`).
 
-### Downloads Folder Leftovers
-Search for duplicate DMGs, PKGs, and large archives:
+### Downloads Folder Triage & Cloud Duplicates
+Search for large archives and data delivery dumps in `~/Downloads`, and verify whether media/documents already exist in cloud storage (e.g. Google Drive) before removing:
 ```zsh
+# Using estate CLI:
+uv run estate downloads --min 20MB
+
+# Or manual inspection:
 ls -lhS ~/Downloads | head -n 20
 ```
+- Compare with Google Drive (`~/Google Drive/My Drive/Photos` or `~/Google Drive/My Drive`) to avoid deleting unbacked-up family photos while safely pruning exact duplicate downloads.
+
+### Application Usage & Dormant App Audit
+Audit `/Applications` and `~/Applications` to identify bloated, outdated, or dormant applications:
+```zsh
+# Using estate CLI:
+uv run estate apps --min 100MB
+
+# Native UI tools:
+open -a DaisyDisk                                             # Visual sunburst disk map
+open "x-apple.systempreferences:com.apple.preferences.storage" # macOS native Storage manager
+```
+- **High-capacity targets**:
+  - `iMovie.app` (~2.7 GB) — frequently untouched default app.
+  - `GarageBand.app` (~920 MB) plus instrument packs in `/Library/Application Support/GarageBand` (~900 MB), `/Library/Application Support/Logic` (~900 MB), and `/Library/Audio` (~500 MB).
+  - Unused or secondary IDEs (e.g. `PyCharm.app` ~3.2 GB, `RStudio.app` ~1.3 GB, `Orange.app` ~1.3 GB).
+  - iWork suite if unused (`Keynote`, `Pages`, `Numbers` ~1.3 GB).
+
+### Pitfall: External Worktrees at the Estate Root
+Never check out worktrees at the estate virtual monorepo root (e.g. `personal/temp/<name>`). When repos contain large binary files or archives (like an Obsidian vault or video assets), a stray worktree duplicates the entire 10–15 GB footprint outside standard per-repo scans.
+- Run `estate audit` / `estate reclaim` which scans both in-repo worktrees and external worktrees registered via `git worktree list`.
+- Remove using `git -C <repo> worktree remove <path>`.
 
 ### Delete APFS Local Snapshots
 If snapshots are locking disk space:

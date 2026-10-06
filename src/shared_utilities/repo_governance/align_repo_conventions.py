@@ -2,7 +2,6 @@ import contextlib
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 from typing import Any
@@ -24,8 +23,19 @@ from shared_utilities.repo_governance.agents_md_audit import (
 )
 from shared_utilities.repo_governance.check_names import (
     PREFERRED_CHECK_NAMES,
-    discover_pr_check_names,
-    lint_check_name,
+)
+from shared_utilities.repo_governance.github_rulesets import (
+    HARDCODED_REQUIRED_CHECKS,
+    REPO_REQUIRED_CHECKS_MAP,
+    align_branch_protection,
+    align_github_repo_settings,
+    align_github_ruleset,
+    build_ruleset_payload,
+    get_required_checks_for_repo,
+    inspect_branch_protection,
+    inspect_check_names,
+    inspect_github_ruleset,
+    inspect_repo_settings,
 )
 from shared_utilities.repo_governance.gitignore_manager import (
     align_gitignore,
@@ -41,6 +51,7 @@ from shared_utilities.repo_governance.label_taxonomy import (
     sync_repo_labels,
 )
 from shared_utilities.repo_governance.license_manager import (
+    LicenseAuditResult,
     align_license,
     audit_spdx_headers,
     inspect_license,
@@ -54,9 +65,7 @@ from shared_utilities.repo_governance.pages_manager import (
     inspect_pages,
 )
 from shared_utilities.repo_governance.policy_config import (
-    PolicyConfig,
     load_policy_config,
-    should_manage_repo,
 )
 from shared_utilities.repo_governance.pr_triage import (
     PRItem,
@@ -69,831 +78,81 @@ from shared_utilities.repo_governance.release_environments import (
     fetch_current_environments,
     sync_repo_environments,
 )
+from shared_utilities.repo_governance.repo_discovery import (
+    discover_org_repos,
+    get_gh_repo_name,
+    inspect_repo_exists,
+    inspect_repo_owner,
+    is_managed_repo,
+    personal_repos_dir,
+    resolve_target_directories,
+)
+from shared_utilities.repo_governance.repo_hygiene import (
+    ACTION_SHA_MAP,
+    AGENTS_CONVENTIONS_HEADING,
+    EXPECTED_AGENTS_CONVENTIONS,
+    HEX_SHA_PATTERN,
+    PRE_PUSH_HOOK_CONTENT,
+    USES_PATTERN,
+    align_agents_md,
+    align_git_hooks,
+    align_npmrc,
+    align_pinned_shas,
+    align_todo_md,
+    inspect_agents_md,
+    inspect_ci_workflow,
+    inspect_git_hooks,
+    inspect_npmrc,
+    inspect_pinned_shas,
+    inspect_todo_md,
+    load_action_sha_map,
+)
 from shared_utilities.repo_governance.vercel_gating import audit_projects
+
+__all__ = [
+    "ACTION_SHA_MAP",
+    "AGENTS_CONVENTIONS_HEADING",
+    "EXPECTED_AGENTS_CONVENTIONS",
+    "HARDCODED_REQUIRED_CHECKS",
+    "HEX_SHA_PATTERN",
+    "PRE_PUSH_HOOK_CONTENT",
+    "REPO_REQUIRED_CHECKS_MAP",
+    "USES_PATTERN",
+    "align_agents_md",
+    "align_branch_protection",
+    "align_git_hooks",
+    "align_github_repo_settings",
+    "align_github_ruleset",
+    "align_npmrc",
+    "align_pinned_shas",
+    "align_todo_md",
+    "app",
+    "build_ruleset_payload",
+    "discover_org_repos",
+    "get_gh_repo_name",
+    "get_required_checks_for_repo",
+    "inspect_agents_md",
+    "inspect_branch_protection",
+    "inspect_check_names",
+    "inspect_ci_workflow",
+    "inspect_git_hooks",
+    "inspect_github_ruleset",
+    "inspect_npmrc",
+    "inspect_pinned_shas",
+    "inspect_repo_exists",
+    "inspect_repo_owner",
+    "inspect_repo_settings",
+    "inspect_todo_md",
+    "is_managed_repo",
+    "load_action_sha_map",
+    "personal_repos_dir",
+    "resolve_target_directories",
+]
 
 console = Console()
 _SEVERITY_STYLES = {"error": "bold red", "warn": "yellow", "info": "dim"}
 
 app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
-
-HARDCODED_REQUIRED_CHECKS = [
-    "Lint & Typecheck",
-    "Tests & Coverage",
-]
-
-EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
-
-1. **Squash Merge Only**: All pull requests must be merged into `main` using **Squash and Merge** exclusively.
-2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
-3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging.
-4. **Direct Push Protection**: Direct pushes to `main` are blocked; PR mechanism required (force push allowed).
-5. **Local Temp & Worktree Directory**: All temporary files, databases, and worktrees go in `/temp/` (gitignored).
-6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
-7. **Auto-Merge Enabled**: PRs may enable auto-merge (squash) so they merge automatically once required checks pass.
-8. **Pinned Action SHAs**: All GitHub Actions workflows MUST use 40-character commit SHAs instead of mutable tags.
-"""
-
-
-def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
-    """Retrieves full owner/repo string (e.g. rtkelly13/design-system) via gh CLI."""
-    try:
-        res = subprocess.run(
-            ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-            cwd=repo_path,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return res.stdout.strip()
-    except Exception:
-        return None
-
-
-def inspect_repo_exists(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if target directory exists locally and links to an existing GitHub remote."""
-    if not repo_path.exists() or not (repo_path / ".git").exists():
-        return {
-            "status": "MISSING_LOCAL",
-            "exists": False,
-            "is_aligned": False,
-            "repo_name": None,
-            "message": "Local directory or .git folder missing",
-        }
-
-    repo_name = get_gh_repo_name(repo_path)
-    if not repo_name:
-        return {
-            "status": "NOT_LINKED_TO_GITHUB",
-            "exists": False,
-            "is_aligned": False,
-            "repo_name": None,
-            "message": "Not linked to a remote GitHub repository",
-        }
-
-    try:
-        res = subprocess.run(
-            ["gh", "repo", "view", repo_name, "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return {
-            "status": "EXISTS",
-            "exists": True,
-            "is_aligned": True,
-            "repo_name": res.stdout.strip(),
-            "message": "Repository exists on GitHub",
-        }
-    except subprocess.CalledProcessError as e:
-        return {
-            "status": "NOT_FOUND_ON_GITHUB",
-            "exists": False,
-            "is_aligned": False,
-            "repo_name": repo_name,
-            "message": f"GitHub repository {repo_name} does not exist or is inaccessible: {e.stderr.strip()}",
-        }
-
-
-def inspect_repo_owner(
-    repo_path: pathlib.Path | None = None,
-    repo_name: str | None = None,
-    config: PolicyConfig | None = None,
-) -> dict[str, Any]:
-    """Inspects whether the repository owner/organization conforms to governance policies."""
-    cfg = config or load_policy_config()
-
-    full_name = repo_name
-    if not full_name and repo_path:
-        full_name = get_gh_repo_name(repo_path)
-
-    if not full_name:
-        return {
-            "status": "UNKNOWN_OWNER",
-            "actual_owner": None,
-            "expected_owner": None,
-            "allowed_owners": (),
-            "is_aligned": False,
-            "message": "Could not determine repository owner",
-        }
-
-    parts = full_name.split("/", 1)
-    if len(parts) == 2:
-        actual_owner, bare_name = parts
-    else:
-        actual_owner = None
-        bare_name = full_name
-
-    if not actual_owner:
-        return {
-            "status": "UNKNOWN_OWNER",
-            "actual_owner": None,
-            "expected_owner": None,
-            "allowed_owners": (),
-            "is_aligned": False,
-            "message": f"Could not determine owner from repository slug '{full_name}'",
-        }
-
-    lookup_key = repo_path.name if repo_path else bare_name
-    expected = cfg.expected_owner(lookup_key)
-    if expected is None and lookup_key != bare_name:
-        expected = cfg.expected_owner(bare_name)
-
-    allowed = cfg.allowed_owners(lookup_key)
-    if not allowed and lookup_key != bare_name:
-        allowed = cfg.allowed_owners(bare_name)
-
-    actual_lower = actual_owner.lower()
-    expected_lower = expected.lower() if expected else None
-    allowed_lower = {o.lower() for o in allowed}
-
-    if expected_lower and actual_lower != expected_lower:
-        return {
-            "status": "WRONG_OWNER",
-            "actual_owner": actual_owner,
-            "expected_owner": expected,
-            "allowed_owners": allowed,
-            "is_aligned": False,
-            "message": f"Expected owner '{expected}', but repo is owned by '{actual_owner}'",
-        }
-
-    if allowed_lower and actual_lower not in allowed_lower:
-        return {
-            "status": "UNAUTHORIZED_OWNER",
-            "actual_owner": actual_owner,
-            "expected_owner": expected,
-            "allowed_owners": allowed,
-            "is_aligned": False,
-            "message": f"Owner '{actual_owner}' is not in allowed owners ({', '.join(allowed)})",
-        }
-
-    return {
-        "status": "ALIGNED",
-        "actual_owner": actual_owner,
-        "expected_owner": expected,
-        "allowed_owners": allowed,
-        "is_aligned": True,
-        "message": f"Owner '{actual_owner}' is authorized",
-    }
-
-
-def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
-    """Inspects current GitHub repo settings via gh CLI."""
-    try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        data = json.loads(res.stdout)
-
-        delete_on_merge = data.get("delete_branch_on_merge", False)
-        squash_only = (
-            data.get("allow_squash_merge") is True
-            and data.get("allow_merge_commit") is False
-            and data.get("allow_rebase_merge") is False
-        )
-
-        auto_merge = data.get("allow_auto_merge", False)
-        # GitHub silently ignores allow_auto_merge on private repos under Free plans
-        # (auto-merge requires branch protection, which is Pro-only for private repos).
-        auto_merge_ok = auto_merge or data.get("private", False)
-
-        is_aligned = delete_on_merge and squash_only and auto_merge_ok
-        return {
-            "delete_on_merge": delete_on_merge,
-            "squash_only": squash_only,
-            "auto_merge": auto_merge,
-            "is_aligned": is_aligned,
-            "raw": data,
-        }
-    except Exception as e:
-        return {"error": str(e), "is_aligned": False}
-
-
-def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True) -> dict[str, Any]:
-    """Inspects current branch protection settings via gh api."""
-    try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}/branches/{branch}/protection"], capture_output=True, text=True, check=True
-        )
-        data = json.loads(res.stdout)
-
-        linear_history = data.get("required_linear_history", {}).get("enabled", False)
-        reviews_enforced = "required_pull_request_reviews" in data
-        force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
-        raw_checks: list[Any] = data.get("required_status_checks", {}).get("contexts") or []
-        actual_checks: list[str] = [str(c) for c in raw_checks]
-        expected_checks = get_required_checks_for_repo(repo_name)
-        checks_enforced = set(expected_checks).issubset(set(actual_checks))
-
-        is_aligned = (
-            linear_history and reviews_enforced and checks_enforced and (force_pushes_allowed == allow_force_pushes)
-        )
-        return {
-            "linear_history": linear_history,
-            "reviews_enforced": reviews_enforced,
-            "checks_enforced": checks_enforced,
-            "required_checks": actual_checks,
-            "force_pushes_allowed": force_pushes_allowed,
-            "is_aligned": is_aligned,
-            "raw": data,
-        }
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
-            return {
-                "linear_history": False,
-                "reviews_enforced": False,
-                "force_pushes_allowed": False,
-                "is_aligned": True,
-                "status": "N/A (Private Repo - Setup via Web UI)",
-                "url": f"https://github.com/{repo_name}/settings/branches",
-            }
-        return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
-
-
-# Required status check names, per repository.
-#
-# These are GitHub Actions *job* names — the check name is the job's `name:`, falling back to its
-# job id — and they must name a job in a workflow that triggers on `pull_request`. A required check
-# that no job reports is not a no-op: the ruleset is applied with `enforcement: active`, so every
-# pull request in that repo blocks forever on "N of N required status checks are expected", with
-# nothing anywhere naming the checks it is waiting for.
-#
-# So an entry here is a claim about what the repo's workflows actually do. Standardising a repo onto
-# `build` / `pr-title` means renaming its jobs and updating its entry *in the same change* — flipping
-# this map first brings the repo down until the workflows catch up.
-REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
-    "rtkelly13/shared-utilities": ["ci"],
-    "rtkelly13/design-system": ["ci"],
-    "rtkelly13/blog": ["pr-checks"],
-    "rtkelly13/ynab-budget-companion": ["ci"],
-    "rtkelly13/the-vault-system": ["ci"],
-    "rtkelly13/mermaid-toolkit": ["pr-checks"],
-    "rtkelly13/blobflags": ["build"],
-    "Resultful/Resultful": ["build"],
-    "rtkelly13/ProceduralGeneration3DMazes": ["test"],
-    # Standardised: these repos declare jobs named `build` and `pr-title`.
-    "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],
-    "rtkelly13/Parquet.TypeProvider": ["build", "pr-title"],
-}
-
-
-def get_required_checks_for_repo(repo_name: str) -> list[str]:
-    """Returns required status check names for a target repository.
-
-    An unregistered repo falls back to this project's own check names, which is only correct for a
-    repo shaped like this one. Enforcing that fallback against, say, a .NET or Node repo makes it
-    permanently unmergeable. Register a repo above before enforcing against it.
-    """
-    return REPO_REQUIRED_CHECKS_MAP.get(repo_name, ["Lint & Typecheck", "Tests & Coverage"])
-
-
-def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
-    """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks."""
-    req_checks = get_required_checks_for_repo(repo_name)
-    return {
-        "name": "Main Branch Governance Ruleset",
-        "target": "branch",
-        "enforcement": "active",
-        "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
-        "rules": [
-            {"type": "deletion"},
-            {"type": "non_fast_forward"},
-            {"type": "required_linear_history"},
-            {
-                "type": "pull_request",
-                "parameters": {
-                    "required_approving_review_count": 0,
-                    "dismiss_stale_reviews_on_push": True,
-                    "require_code_owner_review": False,
-                    "require_last_push_approval": False,
-                    "required_review_thread_resolution": True,
-                    # State every parameter: GitHub defaults anything omitted, so an undeclared one
-                    # is reset on every `enforce`. This one made design-system#69 unmergeable by
-                    # anyone with all checks green — see docs/repo-governance.md.
-                    "require_extra_approval_for_unattributed_changes": False,
-                },
-            },
-            {
-                "type": "required_status_checks",
-                "parameters": {
-                    "strict_required_status_checks_policy": True,
-                    "required_status_checks": [{"context": c} for c in req_checks],
-                },
-            },
-        ],
-    }
-
-
-def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> dict[str, Any]:
-    """Checks a repo's required check names against its workflows on disk, and against the lexicon.
-
-    `missing` is drift — a required name no `pull_request` job declares — and is an error.
-    `warnings` is shape — a name that breaks the lexicon — and is advisory.
-    See docs/repo-governance.md.
-    """
-    required = get_required_checks_for_repo(repo_name)
-    declared = discover_pr_check_names(repo_path)
-    # An unregistered repo silently inherits this project's own check names, which fits only a repo
-    # shaped like this one. That fallback hid two broken repos; reported explicitly now.
-    registered = repo_name in REPO_REQUIRED_CHECKS_MAP
-
-    if not declared:
-        return {
-            "status": "no_pr_workflows",
-            "required": required,
-            "declared": {},
-            "missing": [],
-            "warnings": {},
-            "registered": registered,
-            # Nothing to compare against, so this cannot be called drift. A repo with no
-            # PR-triggered workflow at all is a separate problem from a misnamed check.
-            "is_aligned": True,
-        }
-
-    missing = [name for name in required if name not in declared]
-    warnings = {name: lint_check_name(name) for name in required}
-    warnings = {name: warns for name, warns in warnings.items() if warns}
-
-    return {
-        "status": "drift" if missing else ("warn" if warnings else "aligned"),
-        "required": required,
-        "declared": declared,
-        "missing": missing,
-        "warnings": warnings,
-        "registered": registered,
-        "is_aligned": not missing,
-    }
-
-
-def inspect_github_ruleset(repo_name: str) -> dict[str, Any]:
-    """Inspects if Main Branch Governance Ruleset exists and is active on GitHub."""
-    try:
-        res = subprocess.run(["gh", "api", f"repos/{repo_name}/rulesets"], capture_output=True, text=True, check=True)
-        rulesets = json.loads(res.stdout)
-        for r in rulesets:
-            if r.get("name") == "Main Branch Governance Ruleset" and r.get("enforcement") == "active":
-                return {"status": "ACTIVE", "is_aligned": True, "id": r.get("id")}
-        return {"status": "MISSING", "is_aligned": False}
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
-            return {"status": "N/A (Private Repo)", "is_aligned": True}
-        return {"status": "error", "is_aligned": False}
-
-
-def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
-    """Applies or updates Main Branch Governance Ruleset via gh api."""
-    existing = inspect_github_ruleset(repo_name)
-    if existing.get("status") == "ACTIVE":
-        return {"status": "already_active"}
-    if existing.get("status") == "N/A (Private Repo)":
-        return {"status": "skipped (private repo restriction)"}
-
-    cmd_type = "POST"
-    api_endpoint = f"repos/{repo_name}/rulesets"
-    if existing.get("id"):
-        cmd_type = "PUT"
-        api_endpoint = f"repos/{repo_name}/rulesets/{existing['id']}"
-
-    if dry_run:
-        return {"status": "dry_run", "action": cmd_type}
-
-    try:
-        subprocess.run(
-            ["gh", "api", "-X", cmd_type, api_endpoint, "--input", "-"],
-            input=json.dumps(build_ruleset_payload(repo_name)),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return {"status": "success", "ruleset": "Main Branch Governance Ruleset"}
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
-            return {"status": "skipped (private repo restriction)"}
-        return {"status": "error", "error": e.stderr.strip()}
-
-
-def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if .npmrc is present and configured for GitHub Packages."""
-    package_json = repo_path / "package.json"
-    if not package_json.exists():
-        return {"status": "N/A (No package.json)", "is_aligned": True}
-
-    npmrc_file = repo_path / ".npmrc"
-    if npmrc_file.exists():
-        content = npmrc_file.read_text(encoding="utf-8")
-        if "@rtkelly13:registry=https://npm.pkg.github.com" in content:
-            return {"status": "CONFIGURED", "is_aligned": True}
-
-    return {"status": "MISSING / DRIFTED", "is_aligned": False}
-
-
-def inspect_agents_md(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if AGENTS.md exists and contains expected governance directives."""
-    agents_file = repo_path / "AGENTS.md"
-    if not agents_file.exists():
-        return {"status": "MISSING", "is_aligned": False}
-
-    content = agents_file.read_text(encoding="utf-8")
-    if "Repository Conventions & Workflow Policy" in content and "TODO.md" in content:
-        return {"status": "CONFIGURED", "is_aligned": True}
-    return {"status": "PARTIAL", "is_aligned": False}
-
-
-def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if .github/workflows/ contains a CI workflow file."""
-    workflows_dir = repo_path / ".github" / "workflows"
-    if workflows_dir.exists() and (any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml"))):
-        return {"status": "PRESENT", "is_aligned": True}
-    return {"status": "MISSING", "is_aligned": False}
-
-
-def load_action_sha_map() -> dict[str, tuple[str, str]]:
-    """Loads ACTION_SHA_MAP from action_shas.json file."""
-    json_path = pathlib.Path(__file__).parent / "action_shas.json"
-    if json_path.exists():
-        data = json.loads(json_path.read_text(encoding="utf-8"))
-        return {k: (v[0], v[1]) for k, v in data.items()}
-    return {}
-
-
-ACTION_SHA_MAP: dict[str, tuple[str, str]] = load_action_sha_map()
-
-HEX_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
-USES_PATTERN = re.compile(r"(uses:\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)(.*)")
-
-
-def inspect_pinned_shas(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if workflow files under .github/workflows/ have pinned commit SHAs."""
-    workflows_dir = repo_path / ".github" / "workflows"
-    if not workflows_dir.exists():
-        return {"status": "N/A (No Workflows)", "is_aligned": True, "unpinned_count": 0}
-
-    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
-    if not workflow_files:
-        return {"status": "N/A (No Workflows)", "is_aligned": True, "unpinned_count": 0}
-
-    unpinned_count = 0
-    for wf in workflow_files:
-        content = wf.read_text(encoding="utf-8")
-        for line in content.splitlines():
-            match = USES_PATTERN.search(line)
-            if match:
-                ref = match.group(3)
-                if not HEX_SHA_PATTERN.match(ref):
-                    unpinned_count += 1
-
-    if unpinned_count == 0:
-        return {"status": "PINNED", "is_aligned": True, "unpinned_count": 0}
-
-    return {
-        "status": f"UNPINNED ({unpinned_count} actions)",
-        "is_aligned": False,
-        "unpinned_count": unpinned_count,
-    }
-
-
-def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Pins unpinned GitHub actions in .github/workflows/*.yml to full commit SHAs."""
-    workflows_dir = repo_path / ".github" / "workflows"
-    if not workflows_dir.exists():
-        return {"status": "skipped", "reason": "No workflows directory found"}
-
-    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
-    if not workflow_files:
-        return {"status": "skipped", "reason": "No workflow files found"}
-
-    updated_files: list[str] = []
-
-    for wf in workflow_files:
-        content = wf.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        new_lines: list[str] = []
-        file_modified = False
-
-        for line in lines:
-            match = USES_PATTERN.search(line)
-            if match:
-                _prefix, action_name, ref, _suffix = match.groups()
-                if not HEX_SHA_PATTERN.match(ref):
-                    key = f"{action_name}@{ref}"
-                    if key in ACTION_SHA_MAP:
-                        sha, comment_tag = ACTION_SHA_MAP[key]
-                        indent_len = line.find("uses:")
-                        indent = line[:indent_len]
-                        new_line = f"{indent}uses: {action_name}@{sha} # {comment_tag}"
-                        new_lines.append(new_line)
-                        file_modified = True
-                        continue
-            new_lines.append(line)
-
-        if file_modified:
-            updated_files.append(wf.name)
-            if not dry_run:
-                wf.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-
-    if updated_files:
-        return {"status": "aligned", "files": updated_files}
-    return {"status": "already_pinned"}
-
-
-PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
-# Enforced by align-repo-conventions
-# Prevents accidental direct pushes to main branch without explicit bypass
-
-while read local_ref local_oid remote_ref remote_oid
-do
-	if [ "$remote_ref" = "refs/heads/main" ]; then
-		if [ "$ALLOW_MAIN_PUSH" != "1" ]; then
-			echo "🛑 DIRECT PUSH TO MAIN BLOCKED by repository governance policy!"
-			echo "Push your changes to a feature branch and merge via PR (gh pr merge --squash)."
-			echo "Override for emergency push: ALLOW_MAIN_PUSH=1 git push origin main"
-			exit 1
-		fi
-	fi
-done
-
-exit 0
-"""
-
-
-def inspect_git_hooks(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if .git/hooks/pre-push is present and enforcing main push blocks."""
-    hook_file = repo_path / ".git" / "hooks" / "pre-push"
-    if hook_file.exists():
-        content = hook_file.read_text(encoding="utf-8")
-        if "DIRECT PUSH TO MAIN BLOCKED" in content:
-            return {"status": "ENFORCED", "is_aligned": True}
-    return {"status": "MISSING", "is_aligned": False}
-
-
-def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Installs protective pre-push hook into .git/hooks/pre-push."""
-    hooks_dir = repo_path / ".git" / "hooks"
-    if not hooks_dir.exists():
-        return {"status": "skipped", "reason": "No .git/hooks directory found"}
-
-    hook_file = hooks_dir / "pre-push"
-    if hook_file.exists():
-        content = hook_file.read_text(encoding="utf-8")
-        if "DIRECT PUSH TO MAIN BLOCKED" in content:
-            return {"status": "already_configured"}
-
-    if not dry_run:
-        hook_file.write_text(PRE_PUSH_HOOK_CONTENT, encoding="utf-8")
-        hook_file.chmod(0o755)
-
-    return {"status": "aligned", "file": str(hook_file)}
-
-
-def inspect_todo_md(repo_path: pathlib.Path) -> dict[str, Any]:
-    """Inspects if local root TODO.md exists (exact uppercase casing)."""
-    if any(p.name == "TODO.md" for p in repo_path.iterdir()):
-        return {"status": "PRESENT", "is_aligned": True}
-    return {"status": "MISSING", "is_aligned": False}
-
-
-def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Ensures root TODO.md exists locally for task tracking (exact uppercase casing)."""
-    todo_file = repo_path / "TODO.md"
-    lowercase_todo = repo_path / "todo.md"
-
-    # On case-insensitive filesystems (macOS default), todo_file.exists() is true
-    # when only todo.md exists — compare the on-disk name to avoid deleting TODO.md.
-    actual_names = {p.name for p in repo_path.iterdir() if p.name.lower() == "todo.md"}
-    if "todo.md" in actual_names and "TODO.md" not in actual_names:
-        if not dry_run:
-            content = lowercase_todo.read_text(encoding="utf-8")
-            todo_file.write_text(content, encoding="utf-8")
-            lowercase_todo.unlink()
-        return {"status": "renamed_to_uppercase", "file": str(todo_file)}
-
-    if todo_file.exists():
-        return {"status": "already_exists"}
-
-    initial_content = f"# TODO: {repo_path.name.upper()}\n\n- [ ] Local tasks and notes (gitignored)\n"
-    if not dry_run:
-        todo_file.write_text(initial_content, encoding="utf-8")
-
-    return {"status": "aligned", "file": str(todo_file)}
-
-
-def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
-    """Applies repo settings via gh repo edit (squash merge only, delete branch on merge, auto-merge)."""
-    cmd = [
-        "gh",
-        "repo",
-        "edit",
-        repo_name,
-        "--delete-branch-on-merge=true",
-        "--enable-auto-merge=true",
-        "--enable-squash-merge=true",
-        "--enable-merge-commit=false",
-        "--enable-rebase-merge=false",
-    ]
-    if dry_run:
-        return {"status": "dry_run", "command": " ".join(cmd)}
-
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
-        return {"status": "success", "repo": repo_name}
-    except subprocess.CalledProcessError as e:
-        return {"status": "error", "error": e.stderr.strip()}
-
-
-def align_branch_protection(
-    repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False
-) -> dict[str, Any]:
-    """Applies branch protection payload (blocking direct pushes, enforcing linear history)."""
-    payload = {
-        "required_status_checks": {"strict": True, "contexts": get_required_checks_for_repo(repo_name)},
-        "enforce_admins": False,
-        "required_pull_request_reviews": {
-            "dismiss_stale_reviews": True,
-            "require_code_owner_reviews": False,
-            "required_approving_review_count": 0,
-        },
-        "restrictions": None,
-        "required_linear_history": True,
-        "allow_force_pushes": allow_force_pushes,
-        "allow_deletions": False,
-        "required_conversation_resolution": True,
-    }
-
-    if dry_run:
-        return {"status": "dry_run", "branch": branch, "payload": payload}
-
-    try:
-        subprocess.run(
-            ["gh", "api", "-X", "PUT", f"repos/{repo_name}/branches/{branch}/protection", "--input", "-"],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return {"status": "success", "branch": branch}
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
-            return {
-                "status": "manual_setup_required (Web UI)",
-                "branch": branch,
-                "url": f"https://github.com/{repo_name}/settings/branches",
-            }
-        return {"status": "error", "error": e.stderr.strip()}
-
-
-def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Ensures .npmrc is configured for GitHub Packages if package.json is present."""
-    package_json = repo_path / "package.json"
-    if not package_json.exists():
-        return {"status": "skipped", "reason": "No package.json found"}
-
-    npmrc_file = repo_path / ".npmrc"
-    expected_line = "@rtkelly13:registry=https://npm.pkg.github.com\n"
-
-    if npmrc_file.exists():
-        content = npmrc_file.read_text(encoding="utf-8")
-        if "@rtkelly13:registry=https://npm.pkg.github.com" in content:
-            return {"status": "already_configured"}
-    else:
-        content = ""
-
-    new_content = expected_line + content
-    if not dry_run:
-        npmrc_file.write_text(new_content, encoding="utf-8")
-
-    return {"status": "aligned", "file": str(npmrc_file)}
-
-
-#: The heading that marks the governance-owned conventions block.
-AGENTS_CONVENTIONS_HEADING = "## 🛑 Repository Conventions & Workflow Policy"
-
-
-def _conventions_present(content: str) -> bool:
-    """Return True if the governance-owned conventions section already exists.
-
-    Tests only for the heading. The previous condition also required the string
-    ``TODO.md`` to appear, which conflated *absent* with *divergent*: a repo that
-    had rewritten the section — keeping the heading but wording rule 6
-    differently, or dropping it — failed the substring test and had the whole
-    expected block appended after its own. `rtkelly13/design-system` and this
-    repo both carried two contradictory conventions sections as a result, which
-    is precisely the "contradictory instructions accumulating over time"
-    anti-pattern `docs/agent-consistency.md` names.
-    """
-    return AGENTS_CONVENTIONS_HEADING in content or "Repository Conventions & Workflow Policy" in content
-
-
-def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
-    """Ensures AGENTS.md exists and declares the governance conventions section.
-
-    Creates the file when missing and appends the expected block when the section
-    is genuinely absent. When the section is present but does not match, this
-    **reports and does not write** — a second copy is never appended. Divergence
-    is a decision a human made; overwriting it silently is worse than leaving it,
-    and `repo-governance agents-audit` reports the diff.
-    """
-    agents_file = repo_path / "AGENTS.md"
-
-    if not agents_file.exists():
-        if not dry_run:
-            agents_file.write_text(
-                f"# {repo_path.name.upper()}\n\n{EXPECTED_AGENTS_CONVENTIONS}",
-                encoding="utf-8",
-            )
-        return {"status": "created", "file": str(agents_file)}
-
-    content = agents_file.read_text(encoding="utf-8")
-
-    if not _conventions_present(content):
-        if not dry_run:
-            agents_file.write_text(f"{content}\n\n{EXPECTED_AGENTS_CONVENTIONS}", encoding="utf-8")
-        return {"status": "appended", "file": str(agents_file)}
-
-    if EXPECTED_AGENTS_CONVENTIONS.strip() not in content:
-        return {
-            "status": "divergent",
-            "file": str(agents_file),
-            "reason": (
-                "The conventions section exists but does not match the expected block. "
-                "Left as-is — run `repo-governance agents-audit` to review it."
-            ),
-        }
-
-    return {"status": "already_configured", "file": str(agents_file)}
-
-
-#: Where sibling personal repos live. Derived from this checkout rather than
-#: hardcoded: this repo is cloned at ``<code root>/personal/shared-utilities``,
-#: so its grandparent is the folder holding the rest. ``PERSONAL_REPOS_DIR``
-#: overrides for unusual layouts.
-_PERSONAL_DIR_ENV = "PERSONAL_REPOS_DIR"
-
-
-def personal_repos_dir() -> pathlib.Path:
-    """Return the directory holding the personal repos."""
-    override = os.environ.get(_PERSONAL_DIR_ENV)
-    if override:
-        return pathlib.Path(override).expanduser()
-    return pathlib.Path(__file__).resolve().parents[3].parent
-
-
-def is_managed_repo(repo_path: pathlib.Path) -> tuple[bool, str]:
-    """Return ``(managed, reason)`` for *repo_path*.
-
-    Governance should not touch code you merely cloned. A checkout of someone
-    else's repo is indistinguishable from your own on disk, so the decision
-    comes from GitHub: forks and repos you cannot push to are out of scope
-    unless a profile names them explicitly.
-    """
-    from shared_utilities.repo_governance.branch_cleanup import repo_identity
-
-    identity = repo_identity(repo_path)
-    if not identity.resolved:
-        return False, "could not resolve origin"
-
-    cfg = load_policy_config()
-    decision = should_manage_repo(
-        rules=cfg.repo_selection(repo_path.name),
-        registered=cfg.is_registered(repo_path.name),
-        is_fork=identity.is_fork,
-        permission=identity.permission,
-    )
-    return decision.managed, decision.reason
-
-
-def resolve_target_directories(
-    path: str | None,
-    all_repos: bool,
-    *,
-    filter_unmanaged: bool = True,
-) -> list[pathlib.Path]:
-    """Resolves local repository target paths.
-
-    An ``--all`` sweep is filtered to managed repos (see :func:`is_managed_repo`)
-    and reports what it skipped. An explicit single path is *not* filtered —
-    naming a repo on the command line is itself an explicit act, and commands
-    that mutate carry their own guards.
-    """
-    targets: list[pathlib.Path] = []
-    if all_repos:
-        base_dir = personal_repos_dir()
-        if base_dir.exists() and base_dir.is_dir():
-            for child in sorted(base_dir.iterdir()):
-                if not (child.is_dir() and (child / ".git").exists()):
-                    continue
-                if filter_unmanaged:
-                    managed, reason = is_managed_repo(child)
-                    if not managed:
-                        console.print(f"[dim]- {child.name}: not managed ({reason})[/dim]")
-                        continue
-                targets.append(child)
-    else:
-        target_path = (pathlib.Path(path) if path else pathlib.Path.cwd()).resolve()
-        if target_path.exists() and target_path.is_dir():
-            targets.append(target_path)
-    return targets
 
 
 @app.command()
@@ -902,13 +161,14 @@ def status(
     all: bool = typer.Option(
         False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
     ),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     allow_force_push: bool = typer.Option(
         True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection"
     ),
 ):
     """Inspects convention status across target repositories without mutating settings."""
     console.print(Panel.fit("[bold cyan]Repository Conventions: STATUS / PLAN[/bold cyan]", border_style="cyan"))
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
     cfg = load_policy_config()
 
     table = Table(title="Convention Status Overview")
@@ -1014,13 +274,14 @@ def audit(
     all: bool = typer.Option(
         False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"
     ),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     allow_force_push: bool = typer.Option(
         True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection"
     ),
 ):
     """Audits repository conventions for CI compliance. Exits with 0 if compliant, 1 if drift detected."""
     console.print(Panel.fit("[bold yellow]Repository Conventions: AUDIT CHECK[/bold yellow]", border_style="yellow"))
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
     cfg = load_policy_config()
 
     drift_count = 0
@@ -1115,6 +376,7 @@ def enforce(
         "-a",
         help="Enforce conventions across all personal repositories under /Users/ryankelly/code/personal/",
     ),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
     allow_force_push: bool = typer.Option(
         True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection"
@@ -1122,7 +384,7 @@ def enforce(
 ):
     """Enforces conventions on target repositories (mutates repo settings, .npmrc, AGENTS.md, TODO.md)."""
     console.print(Panel.fit("[bold green]Repository Conventions: ENFORCE[/bold green]", border_style="green"))
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
     cfg = load_policy_config()
 
     table = Table(title="Enforcement Execution")
@@ -1187,7 +449,13 @@ def enforce(
         # with no local undo, since recovery means editing the ruleset in the GitHub UI. Everything
         # else on this row still runs. See docs/repo-governance.md.
         names_res = inspect_check_names(target, repo_name)
-        if names_res["missing"]:
+        if names_res["status"] == "no_pr_workflows" and names_res["required"]:
+            console.print(
+                f"[bold red]✗ {repo_name}: refusing to set required checks {names_res['required']} — "
+                "no pull_request workflow exists to report them[/bold red]"
+            )
+            ruleset_res = {"status": "blocked_no_pr_workflows"}
+        elif names_res["missing"]:
             console.print(
                 f"[bold red]✗ {repo_name}: refusing to set required checks {names_res['missing']} — "
                 "no pull_request job declares them[/bold red]"
@@ -1240,6 +508,7 @@ def enforce(
 def prune_branches(
     path: str = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
     all_repos: bool = typer.Option(False, "--all", "-a", help="Prune across all personal repositories"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     apply: bool = typer.Option(False, "--apply", help="Actually delete. Without this, reports only."),
     show_no_pr: bool = typer.Option(True, "--show-no-pr/--hide-no-pr", help="List branches that never had a PR"),
 ) -> None:
@@ -1251,7 +520,7 @@ def prune_branches(
     """
     from shared_utilities.repo_governance.branch_cleanup import delete_remote_branch, plan_cleanup
 
-    targets = resolve_target_directories(path, all_repos)
+    targets = resolve_target_directories(path, all_repos, org=org)
     if not targets:
         console.print("[yellow]No target repositories found.[/yellow]")
         raise typer.Exit(code=0)
@@ -1325,6 +594,7 @@ def check_names(
     all: bool = typer.Option(
         False, "--all", "-a", help="Check all personal repositories under /Users/ryankelly/code/personal/"
     ),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     strict: bool = typer.Option(
         False, "--strict", help="Fail on badly-shaped names too, not just on names no job declares"
     ),
@@ -1347,7 +617,7 @@ def check_names(
         return
 
     console.print(Panel.fit("[bold cyan]Required Check Names: DRIFT & SHAPE[/bold cyan]", border_style="cyan"))
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
 
     drifted: list[str] = []
     warned: list[str] = []
@@ -1411,6 +681,7 @@ def check_names(
 @app.command(name="sync-labels")
 def sync_labels_command(
     path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     audit: bool = typer.Option(False, "--audit", help="Audit labels without mutating"),
     apply: bool = typer.Option(False, "--apply", help="Create and update labels on GitHub"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview label changes without applying"),
@@ -1422,31 +693,36 @@ def sync_labels_command(
     if not apply:
         audit = True
 
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
+    repos_to_sync: list[tuple[str, str]] = []
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if repo_name:
+            repos_to_sync.append((target.name, repo_name))
+
+    if org and not repos_to_sync:
+        for r in discover_org_repos(org):
+            repos_to_sync.append((r.split("/")[-1], r))
+
     console.print(Panel.fit("[bold cyan]GitHub Label Taxonomy Governance[/bold cyan]", border_style="cyan"))
 
     failures = 0
-    for target in targets:
-        repo_name = get_gh_repo_name(target)
-        if not repo_name:
-            console.print(f"[yellow]? {target.name}: no GitHub remote, skipped[/yellow]")
-            continue
-
+    for display_name, repo_name in repos_to_sync:
         if apply:
             changed, messages = sync_repo_labels(repo_name, dry_run=dry_run)
             if changed:
-                console.print(f"[green]✓ {target.name} ({repo_name}):[/green]")
+                console.print(f"[green]✓ {display_name} ({repo_name}):[/green]")
                 for m in messages:
                     console.print(f"   [dim]• {m}[/dim]")
             else:
-                console.print(f"[dim]· {target.name} ({repo_name}): all labels up to date[/dim]")
+                console.print(f"[dim]· {display_name} ({repo_name}): all labels up to date[/dim]")
         else:
             res = inspect_repo_labels(repo_name)
             if res.is_fully_aligned:
-                console.print(f"[green]✓ {target.name} ({repo_name}): all {res.total_standard} labels aligned[/green]")
+                console.print(f"[green]✓ {display_name} ({repo_name}): all {res.total_standard} labels aligned[/green]")
             else:
                 failures += 1
-                msg = f"! {target.name} ({repo_name}): {len(res.missing)} missing, {len(res.mismatched)} mismatched"
+                msg = f"! {display_name} ({repo_name}): {len(res.missing)} missing, {len(res.mismatched)} mismatched"
                 console.print(f"[yellow]{msg}[/yellow]")
                 for diff in res.differences:
                     console.print(f"   [dim]- {diff.label_name} ({diff.action}: {diff.details})[/dim]")
@@ -1464,10 +740,11 @@ def license_command(
     audit: bool = typer.Option(False, "--audit", help="Audit license without mutating"),
     enforce: bool = typer.Option(False, "--enforce", help="Write/update canonical LICENSE file"),
     spdx: bool = typer.Option(False, "--spdx", help="Scan source files for SPDX headers"),
-    license_type: str = typer.Option(
-        "MIT", "--type", "-t", help="Expected license type (MIT, Apache-2.0, BSD-3-Clause, Unlicense)"
+    license_type: str | None = typer.Option(
+        None, "--type", "-t", help="Expected license type (MIT, Apache-2.0, BSD-3-Clause, Unlicense)"
     ),
-    holder: str = typer.Option("Ryan Kelly", "--holder", help="Expected copyright holder"),
+    holder: str | None = typer.Option(None, "--holder", help="Expected copyright holder"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     all: bool = typer.Option(
         False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
     ),
@@ -1476,10 +753,13 @@ def license_command(
     if not enforce:
         audit = True
 
-    targets = resolve_target_directories(path, all)
-    console.print(Panel.fit(f"[bold cyan]License Governance ({license_type})[/bold cyan]", border_style="cyan"))
+    targets = resolve_target_directories(path, all, org=org)
+    cfg = load_policy_config()
+    display_type = license_type or "policy config"
+    console.print(Panel.fit(f"[bold cyan]License Governance ({display_type})[/bold cyan]", border_style="cyan"))
 
     failures = 0
+    res: LicenseAuditResult | None = None
     for target in targets:
         repo_name = get_gh_repo_name(target) or target.name
         if enforce:
@@ -1499,7 +779,8 @@ def license_command(
                     console.print(f"   [dim]- {d}[/dim]")
 
         if spdx:
-            spdx_res = audit_spdx_headers(target, expected_spdx_id=license_type)
+            target_spdx: str = license_type or (res.expected_type if res is not None else cfg.license_type(repo_name))
+            spdx_res = audit_spdx_headers(target, expected_spdx_id=target_spdx)
             if spdx_res.missing_spdx:
                 count = len(spdx_res.missing_spdx)
                 total = spdx_res.total_files
@@ -1520,7 +801,8 @@ def sync_templates_command(
     audit: bool = typer.Option(False, "--audit", help="Audit templates without mutating"),
     apply: bool = typer.Option(False, "--apply", help="Write/update community and issue templates"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview template writes without saving"),
-    email: str = typer.Option("ryan@ryankelly.dev", "--email", help="Contact email for Code of Conduct"),
+    email: str | None = typer.Option(None, "--email", help="Contact email for Code of Conduct"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     all: bool = typer.Option(
         False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
     ),
@@ -1529,16 +811,18 @@ def sync_templates_command(
     if not apply:
         audit = True
 
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
     console.print(Panel.fit("[bold cyan]Community & Issue Templates[/bold cyan]", border_style="cyan"))
 
+    cfg = load_policy_config()
     failures = 0
     for target in targets:
         repo_name = get_gh_repo_name(target) or target.name
+        contact = email or cfg.contact_email(target.name)
         ctx = {
             "repo_name": target.name,
             "repo_full_name": repo_name,
-            "contact_email": email,
+            "contact_email": contact,
         }
 
         if apply:
@@ -1573,6 +857,7 @@ def sync_templates_command(
 @app.command(name="environments")
 def environments_command(
     path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     audit: bool = typer.Option(False, "--audit", help="Audit environments without mutating"),
     apply: bool = typer.Option(False, "--apply", help="Create/update declared environments on GitHub"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview environment changes without applying"),
@@ -1588,38 +873,43 @@ def environments_command(
     if not apply:
         audit = True
 
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
+    repos_to_sync: list[tuple[str, str]] = []
+    for target in targets:
+        repo_name = get_gh_repo_name(target)
+        if repo_name:
+            repos_to_sync.append((target.name, repo_name))
+
+    if org and not repos_to_sync:
+        for r in discover_org_repos(org):
+            repos_to_sync.append((r.split("/")[-1], r))
+
     console.print(Panel.fit("[bold cyan]GitHub Deployment Environment Governance[/bold cyan]", border_style="cyan"))
 
     cfg = load_policy_config()
     failures = 0
-    for target in targets:
-        repo_name = get_gh_repo_name(target)
-        if not repo_name:
-            console.print(f"[yellow]? {target.name}: no GitHub remote, skipped[/yellow]")
-            continue
-
+    for display_name, repo_name in repos_to_sync:
         desired = cfg.environments(repo_name)
         if not desired:
-            console.print(f"[dim]· {target.name} ({repo_name}): declares no environments, skipped[/dim]")
+            console.print(f"[dim]· {display_name} ({repo_name}): declares no environments, skipped[/dim]")
             continue
 
         if apply:
             actions, messages = sync_repo_environments(repo_name, desired, dry_run=dry_run)
             if actions:
-                console.print(f"[green]✓ {target.name} ({repo_name}):[/green]")
+                console.print(f"[green]✓ {display_name} ({repo_name}):[/green]")
                 for m in messages:
                     console.print(f"   [dim]• {m}[/dim]")
             else:
-                console.print(f"[dim]· {target.name} ({repo_name}): environments up to date[/dim]")
+                console.print(f"[dim]· {display_name} ({repo_name}): environments up to date[/dim]")
         else:
             current = fetch_current_environments(repo_name)
             missing = sorted(set(desired) - set(current))
             if missing:
                 failures += 1
-                console.print(f"[yellow]! {target.name} ({repo_name}): missing {', '.join(missing)}[/yellow]")
+                console.print(f"[yellow]! {display_name} ({repo_name}): missing {', '.join(missing)}[/yellow]")
             else:
-                console.print(f"[green]✓ {target.name} ({repo_name}): {', '.join(sorted(desired))} present[/green]")
+                console.print(f"[green]✓ {display_name} ({repo_name}): {', '.join(sorted(desired))} present[/green]")
 
     if audit and failures > 0:
         console.print(f"\n[bold yellow]Audit complete: {failures} repo(s) missing declared environments.[/bold yellow]")
@@ -1698,6 +988,7 @@ def pages_command(
 def issue_triage_command(
     path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
     repo: str | None = typer.Option(None, "--repo", "-r", help="Target GitHub repo (e.g. rtkelly13/design-system)"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     label: str | None = typer.Option(None, "--label", "-l", help="Filter issues by label"),
     all: bool = typer.Option(
         False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
@@ -1708,12 +999,16 @@ def issue_triage_command(
     repos_to_scan: list[str] = []
     if repo:
         repos_to_scan.append(repo)
+    elif org and not path and not all:
+        repos_to_scan.extend(discover_org_repos(org))
     else:
-        targets = resolve_target_directories(path, all)
+        targets = resolve_target_directories(path, all, org=org)
         for target in targets:
             name = get_gh_repo_name(target)
             if name and name not in repos_to_scan:
                 repos_to_scan.append(name)
+        if org and not repos_to_scan:
+            repos_to_scan.extend(discover_org_repos(org))
 
     all_issues: list[IssueItem] = []
     for r in repos_to_scan:
@@ -1773,6 +1068,7 @@ def issue_triage_command(
 def pr_triage_command(
     path: str | None = typer.Argument(None, help="Target repo directory (defaults to current directory)"),
     repo: str | None = typer.Option(None, "--repo", "-r", help="Target GitHub repo (e.g. rtkelly13/design-system)"),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     all: bool = typer.Option(
         False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
     ),
@@ -1784,12 +1080,16 @@ def pr_triage_command(
     repos_to_scan: list[str] = []
     if repo:
         repos_to_scan.append(repo)
+    elif org and not path and not all:
+        repos_to_scan.extend(discover_org_repos(org))
     else:
-        targets = resolve_target_directories(path, all)
+        targets = resolve_target_directories(path, all, org=org)
         for target in targets:
             name = get_gh_repo_name(target)
             if name and name not in repos_to_scan:
                 repos_to_scan.append(name)
+        if org and not repos_to_scan:
+            repos_to_scan.extend(discover_org_repos(org))
 
     all_prs: list[PRItem] = []
     for r in repos_to_scan:
@@ -2233,6 +1533,7 @@ def gitignore_command(
     all: bool = typer.Option(
         False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
     ),
+    org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     language: str | None = typer.Option(
         None, "--language", "-l", help="Language preset(s) to enforce (e.g. 'python', 'dotnet', 'node')"
     ),
@@ -2241,7 +1542,7 @@ def gitignore_command(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Audit or synchronize common .gitignore rules across repositories."""
-    targets = resolve_target_directories(path, all)
+    targets = resolve_target_directories(path, all, org=org)
     if not targets:
         console.print("[bold red]❌ No target repositories found.[/bold red]")
         raise typer.Exit(2)
@@ -2300,6 +1601,156 @@ def gitignore_command(
             "\n[yellow]Run 'repo-governance gitignore --apply' or 'workspace gitignore sync' to fix.[/yellow]"
         )
         raise typer.Exit(1)
+
+
+@app.command(name="apps")
+def apps_command(
+    target_dir: str | None = typer.Argument(None, help="Target repository directory path (defaults to org scan)"),
+    org: str = typer.Option("rtkelly-labs", "--org", "-o", help="Target GitHub organization or account"),
+    audit: bool = typer.Option(False, "--audit", help="Audit GitHub Apps installations and repo scoping"),
+    enforce: bool = typer.Option(False, "--enforce", help="Sync missing repo connections and apply in-repo config"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview API mutations without applying"),
+    coderabbit: bool = typer.Option(
+        False, "--coderabbit", help="Also audit/enforce .coderabbit.yaml across target repos"
+    ),
+    review_tools: bool = typer.Option(
+        False,
+        "--review-tools",
+        help="Also audit/enforce code review tool configs (.coderabbit.yaml, codecov.yml)",
+    ),
+) -> None:
+    """Audits and governs GitHub Apps and PR reviewer integrations across organizations."""
+    if not enforce:
+        audit = True
+
+    from shared_utilities.repo_governance.github_apps_manager import (
+        GitHubLookupError,
+        align_coderabbit_config,
+        align_review_configs,
+        audit_account_apps,
+        inspect_coderabbit_config,
+        inspect_review_configs,
+        sync_account_app_repos,
+    )
+
+    mode_title = "ENFORCE (SYNC)" if enforce else "AUDIT"
+    if enforce and dry_run:
+        mode_title = "ENFORCE (DRY-RUN)"
+    panel_title = f"[bold cyan]GitHub Apps Governance ({org}): {mode_title}[/bold cyan]"
+    console.print(Panel.fit(panel_title, border_style="cyan"))
+
+    try:
+        results = audit_account_apps(org)
+    except GitHubLookupError as e:
+        console.print(f"[bold red]✗ GitHub lookup failed for '{org}': {e}[/bold red]")
+        sys.exit(1)
+    if not results:
+        console.print(f"[dim]No GitHub Apps declared for account/organization '{org}' in repo_policies.json.[/dim]")
+        return
+
+    table = Table(title=f"Declared GitHub Apps for @{org}")
+    table.add_column("App Name", style="bold white")
+    table.add_column("Slug", style="dim")
+    table.add_column("Installed", style="bold")
+    table.add_column("Selection", style="cyan")
+    table.add_column("Connected Repos")
+    table.add_column("Status", style="bold")
+
+    failures = 0
+    for r in results:
+        installed_str = "[green]✓ Yes[/green]" if r.installed else "[red]✗ No[/red]"
+        status_str = (
+            "[green]ALIGNED[/green]"
+            if r.is_aligned
+            else ("[bold red]DRIFTED[/bold red]" if r.required else "[yellow]UNINSTALLED[/yellow]")
+        )
+        if not r.is_aligned and r.required:
+            failures += 1
+
+        connected_summary = f"{len(r.actual_repos)} repos" if r.selection != "all" else "All repos"
+        if r.missing_repos:
+            connected_summary += f" [yellow](missing: {len(r.missing_repos)})[/yellow]"
+
+        table.add_row(
+            r.app_name,
+            r.app_slug,
+            installed_str,
+            r.selection,
+            connected_summary,
+            status_str,
+        )
+
+    console.print(table)
+
+    # Detailed report / instructions
+    for r in results:
+        if not r.installed:
+            console.print(f"\n[bold yellow]⚠ {r.app_name} ({r.app_slug}) is not installed on @{org}:[/bold yellow]")
+            if r.instructions:
+                console.print(f"   [cyan]Install link:[/cyan] {r.install_url}")
+                console.print(
+                    "   [dim]GitHub security requires an organization admin to authorize third-party apps.[/dim]"
+                )
+        elif r.missing_repos:
+            console.print(f"\n[yellow]⚠ {r.app_name} is missing connections to:[/yellow] {', '.join(r.missing_repos)}")
+
+    # Enforce logic
+    sync_failures = 0
+    if enforce:
+        console.print("\n[bold cyan]Syncing GitHub App repository connections...[/bold cyan]")
+        for r in results:
+            if not r.installed:
+                console.print(f"[yellow]Skipping {r.app_slug}: install manually before connecting repos.[/yellow]")
+                continue
+            ok, msgs = sync_account_app_repos(org, r.app_slug, dry_run=dry_run)
+            if not ok:
+                sync_failures += 1
+            for m in msgs:
+                style = "green" if ok else "yellow"
+                console.print(f"   [{style}]· {m}[/{style}]")
+
+    # In-repo config (e.g. CodeRabbit, Codecov, SonarCloud)
+    target_path = pathlib.Path(target_dir).resolve() if target_dir else None
+    targets = [target_path] if target_path else resolve_target_directories(None, all_repos=True, org=org)
+
+    if coderabbit:
+        console.print("\n[bold cyan]Auditing/Enforcing .coderabbit.yaml configurations...[/bold cyan]")
+        for target in targets:
+            if enforce:
+                changed, msg = align_coderabbit_config(target, dry_run=dry_run)
+                style = "green" if changed else "dim"
+                console.print(f"   [{style}]· {target.name}: {msg}[/{style}]")
+            else:
+                res = inspect_coderabbit_config(target)
+                style = "green" if res["is_aligned"] else "yellow"
+                console.print(f"   [{style}]· {target.name}: {res['status']}[/{style}]")
+
+    if review_tools:
+        console.print(
+            "\n[bold cyan]Auditing/Enforcing code review tool configurations "
+            "(.coderabbit.yaml, codecov.yml)...[/bold cyan]"
+        )
+        for target in targets:
+            console.print(f" [bold white]{target.name}:[/bold white]")
+            if enforce:
+                align_results = align_review_configs(target, org=org, dry_run=dry_run)
+                for tool_name, changed, msg in align_results:
+                    style = "green" if changed else "dim"
+                    console.print(f"   [{style}]· {tool_name}: {msg}[/{style}]")
+            else:
+                review_status = inspect_review_configs(target)
+                for tool_key, tool_info in review_status.items():
+                    style = "green" if tool_info["is_aligned"] else "yellow"
+                    console.print(f"   [{style}]· {tool_key}: {tool_info['status']}[/{style}]")
+
+    if enforce and sync_failures > 0:
+        console.print(f"\n[bold red]FAILED: {sync_failures} GitHub App sync(s) failed on @{org}.[/bold red]")
+        sys.exit(1)
+    if audit and failures > 0:
+        console.print(f"\n[bold red]FAILED: {failures} required GitHub App(s) drifted on @{org}.[/bold red]")
+        sys.exit(1)
+    elif audit:
+        console.print("\n[bold green]SUCCESS: all declared GitHub Apps conform to policy.[/bold green]")
 
 
 def main():

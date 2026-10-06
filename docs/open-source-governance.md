@@ -25,6 +25,7 @@ repo-governance <subcommand> [TARGET_DIR] [OPTIONS]
 ### Conventions
 - **Target Argument**: Optional positional argument `[TARGET_DIR]` defaults to current working directory (`.`).
 - **Estate Flag**: `--all` (`-a`) scans and operates on all repositories configured under `/Users/ryankelly/code/personal/` that match the active profile.
+- **Organization Flag**: `--org` (`-o`) targets all repositories under a specified GitHub organization (e.g. `rtkelly-labs`), discovering active repos via the GitHub CLI or filtering local estate clones.
 - **Safety**: Modifying commands support `--dry-run` or distinct `--audit` vs `--enforce` flags to guarantee read-only evaluation before mutation.
 - **Output**: Colored terminal dashboards (Rich tables, status panels) with optional `--json` export for programmatic pipelines.
 
@@ -32,12 +33,13 @@ repo-governance <subcommand> [TARGET_DIR] [OPTIONS]
 
 | Command | Purpose | Mutates | Key Flags |
 | :--- | :--- | :---: | :--- |
-| **`license`** | Audit and enforce canonical licenses & SPDX headers | Yes (`--enforce`) | `--audit`, `--enforce`, `--spdx`, `--type`, `--all` |
-| **`sync-templates`** | Deploy issue forms, PR template, CONTRIBUTING, and CoC | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--all` |
-| **`sync-labels`** | Synchronize standard GitHub label taxonomy and hex colors | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--all` |
-| **`environments`** | Create/verify declared GitHub deployment environments (e.g. `release`) | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--all` |
-| **`issue-triage`** | Terminal dashboard for open issues across the estate | No | `--all`, `--repo`, `--label`, `--json` |
-| **`pr-triage`** | Terminal dashboard for open PRs with automated batch actions | Yes (with flags) | `--all`, `--repo`, `--update-behind`, `--merge-ready`, `--json` |
+| **`license`** | Audit and enforce canonical licenses & SPDX headers | Yes (`--enforce`) | `--audit`, `--enforce`, `--spdx`, `--type`, `--holder`, `--org`, `--all` |
+| **`sync-templates`** | Deploy issue forms, PR template, CONTRIBUTING, and CoC | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--org`, `--all` |
+| **`sync-labels`** | Synchronize standard GitHub label taxonomy and hex colors | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--org`, `--all` |
+| **`environments`** | Create/verify declared GitHub deployment environments (e.g. `release`) | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--org`, `--all` |
+| **`apps`** | Audit GitHub Apps, sync repo scoping, and align review tool configs | Yes (`--enforce`) | `--audit`, `--enforce`, `--review-tools`, `--coderabbit`, `--org`, `--dry-run` |
+| **`issue-triage`** | Terminal dashboard for open issues across the estate or organization | No | `--all`, `--org`, `--repo`, `--label`, `--json` |
+| **`pr-triage`** | Terminal dashboard for open PRs with automated batch actions | Yes (with flags) | `--all`, `--org`, `--repo`, `--update-behind`, `--merge-ready`, `--json` |
 
 ---
 
@@ -241,3 +243,24 @@ Repository capabilities are declared via profiles in [`config/repo_policies.json
   }
 }
 ```
+
+---
+
+## 9. Automated Code Review Tooling & PR Defense
+
+For full evaluation, tool selection matrix, and progressive adoption paths for automated code review (covering **CodeRabbit**, **GitHub CodeQL**, **Socket**, and **Codecov**), see:
+
+👉 [**Open Source Code Review Tooling: Analysis, Selection Matrix & Adoption Path**](./code-review-tooling-adoption.md)
+
+### Quick Commands
+```bash
+# Audit installed review apps and permissions on rtkelly-labs
+uv run repo-governance apps --org rtkelly-labs --audit
+
+# Automatically scope repos into installed GitHub Apps
+uv run repo-governance apps --org rtkelly-labs --enforce
+
+# Deploy canonical in-repo review configs (.coderabbit.yaml, codecov.yml)
+uv run repo-governance apps --org rtkelly-labs --enforce --review-tools
+```
+

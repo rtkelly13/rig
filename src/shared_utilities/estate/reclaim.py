@@ -152,6 +152,31 @@ def scan_repo(repo: pathlib.Path, *, floor: int = REPORT_FLOOR) -> RepoReclaim:
                     )
 
     result.entries.sort(key=lambda e: -e.bytes_used)
+
+    # Catch registered worktrees residing outside the clone (e.g. <estate-root>/temp/)
+    from shared_utilities.estate.checks import list_worktrees
+
+    for tree in list_worktrees(repo):
+        if tree.is_main:
+            continue
+        try:
+            resolved = tree.path.resolve()
+            if repo.resolve() not in resolved.parents and resolved.is_dir():
+                size = du(resolved)
+                if size >= floor:
+                    result.entries.append(
+                        Reclaimable(
+                            path=tree.path,
+                            category="external worktree",
+                            bytes_used=size,
+                            regenerate="git worktree add",
+                            is_worktree=True,
+                        )
+                    )
+        except OSError:
+            continue
+
+    result.entries.sort(key=lambda e: -e.bytes_used)
     return result
 
 

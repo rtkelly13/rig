@@ -354,6 +354,69 @@ class PagesPolicy:
 
 
 @dataclass(frozen=True)
+class GitHubAppAccountPolicy:
+    """Policy declaring which repos an installed app should be connected to for a specific account."""
+
+    account: str
+    required: bool = False
+    repos: tuple[str, ...] = ()
+    all_repos: bool = False
+    disallow_repos: tuple[str, ...] = ()
+
+    @property
+    def exclude_repos(self) -> tuple[str, ...]:
+        return self.disallow_repos
+
+    def effective_repos(self, available_repos: Sequence[str] = ()) -> tuple[str, ...]:
+        """Calculates expected repositories after subtracting disallow_repos."""
+        candidates = list(available_repos) if self.all_repos else list(self.repos)
+        excluded = set(self.disallow_repos)
+        return tuple(r for r in candidates if r not in excluded)
+
+    @classmethod
+    def from_dict(cls, account: str, raw: dict[str, Any]) -> GitHubAppAccountPolicy:
+        disallowed: list[Any] = raw.get("disallow_repos") or raw.get("exclude_repos") or []
+        return cls(
+            account=account,
+            required=bool(raw.get("required", False)),
+            repos=tuple(str(r) for r in cast("list[Any]", raw.get("repos") or [])),
+            all_repos=bool(raw.get("all_repos", False)),
+            disallow_repos=tuple(str(r) for r in disallowed),
+        )
+
+
+def _empty_account_policies() -> dict[str, GitHubAppAccountPolicy]:
+    return {}
+
+
+@dataclass(frozen=True)
+class GitHubAppPolicy:
+    """A declared GitHub App integration and its account enrollments."""
+
+    slug: str
+    name: str
+    install_url: str = ""
+    config_template: str | None = None
+    accounts: dict[str, GitHubAppAccountPolicy] = field(default_factory=_empty_account_policies)
+
+    @classmethod
+    def from_dict(cls, slug: str, raw: dict[str, Any]) -> GitHubAppPolicy:
+        accounts_raw = cast("dict[str, Any]", raw.get("accounts") or {})
+        accounts = {
+            acc: GitHubAppAccountPolicy.from_dict(acc, cast("dict[str, Any]", acc_data))
+            for acc, acc_data in accounts_raw.items()
+            if isinstance(acc_data, dict)
+        }
+        return cls(
+            slug=slug,
+            name=str(raw.get("name") or slug),
+            install_url=str(raw.get("install_url") or f"https://github.com/apps/{slug}/installations/new"),
+            config_template=str(raw.get("config_template")) if raw.get("config_template") else None,
+            accounts=accounts,
+        )
+
+
+@dataclass(frozen=True)
 class ManageDecision:
     """Whether a repo is in scope, and why not when it is not."""
 
@@ -450,6 +513,56 @@ class PolicyConfig:
         """Return specific expected owner/org if explicitly configured."""
         owner = self._resolve(repo, "expected_owner")
         return str(owner) if owner else None
+
+    def copyright_holder(self, repo: str) -> str:
+        """Return expected copyright holder for *repo*, falling back to 'Ryan Kelly'."""
+        holder = self._resolve(repo, "copyright_holder")
+        return str(holder) if holder else "Ryan Kelly"
+
+    def contact_email(self, repo: str) -> str:
+        """Return contact email for *repo*, falling back to 'ryan@ryankelly.dev'."""
+        email = self._resolve(repo, "contact_email")
+        return str(email) if email else "ryan@ryankelly.dev"
+
+    def license_type(self, repo: str) -> str:
+        """Return expected license type for *repo*, falling back to 'MIT'."""
+        lic = self._resolve(repo, "license")
+        if isinstance(lic, dict):
+            lic_dict = cast("dict[str, Any]", lic)
+            val = lic_dict.get("type")
+            return str(val) if val else "MIT"
+        if isinstance(lic, str):
+            return lic
+        return "MIT"
+
+    def repos_for_org(self, org: str) -> tuple[str, ...]:
+        """Return repository names explicitly registered under *org*."""
+        org_lower = org.lower()
+        repos: list[str] = []
+        for _, profile in self._profiles().items():
+            expected = profile.get("expected_owner")
+            if expected and str(expected).lower() == org_lower:
+                profile_repos = cast("list[Any] | None", profile.get("repos"))
+                if profile_repos:
+                    repos.extend(str(r) for r in profile_repos)
+        for repo_name, override in self._repo_overrides().items():
+            expected = override.get("expected_owner")
+            if expected and str(expected).lower() == org_lower and repo_name not in repos:
+                repos.append(repo_name)
+        return tuple(repos)
+
+    def is_repo_in_org(self, repo_name: str, org: str) -> bool:
+        """Return True if *repo_name* belongs to *org*."""
+        org_lower = org.lower()
+        bare = repo_name.rsplit("/", 1)[-1]
+        if "/" in repo_name:
+            owner = repo_name.split("/", 1)[0]
+            if owner.lower() == org_lower:
+                return True
+        expected = self.expected_owner(bare)
+        if expected and expected.lower() == org_lower:
+            return True
+        return bare in self.repos_for_org(org)
 
     def language_presets(self) -> dict[str, LanguagePreset]:
         """Return available language presets keyed by preset ID."""
@@ -609,6 +722,44 @@ class PolicyConfig:
             return False
         profile = self._profiles().get(profile_name) or {}
         return policy in cast("list[Any]", profile.get("policies") or [])
+
+    def github_apps(self) -> dict[str, GitHubAppPolicy]:
+        """Return declared GitHub Apps indexed by slug."""
+        raw = self.raw.get("github_apps")
+        if not isinstance(raw, dict):
+            return {}
+        raw_dict = cast("dict[str, Any]", raw)
+        return {
+            slug: GitHubAppPolicy.from_dict(slug, cast("dict[str, Any]", data))
+            for slug, data in raw_dict.items()
+            if isinstance(data, dict)
+        }
+
+    def apps_for_account(self, account: str) -> tuple[GitHubAppPolicy, ...]:
+        """Return GitHub Apps declared for *account* (organization or user)."""
+        acc_lower = account.lower()
+        result: list[GitHubAppPolicy] = []
+        for app in self.github_apps().values():
+            for acc in app.accounts:
+                if acc.lower() == acc_lower:
+                    result.append(app)
+                    break
+        return tuple(result)
+
+    def apps_for_repo(self, repo: str, account: str) -> tuple[GitHubAppPolicy, ...]:
+        """Return GitHub Apps expected to be enabled on *repo* under *account*."""
+        bare = repo.rsplit("/", 1)[-1]
+        acc_lower = account.lower()
+        result: list[GitHubAppPolicy] = []
+        for app in self.apps_for_account(account):
+            for acc_name, acc_policy in app.accounts.items():
+                if acc_name.lower() == acc_lower:
+                    if bare in acc_policy.disallow_repos:
+                        break
+                    if acc_policy.all_repos or bare in acc_policy.repos:
+                        result.append(app)
+                    break
+        return tuple(result)
 
 
 @lru_cache(maxsize=8)

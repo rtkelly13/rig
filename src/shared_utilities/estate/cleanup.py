@@ -166,9 +166,15 @@ def _clean_worktree(
     authorises removal when commits are stranded by a squash.
     """
     path = pathlib.Path(finding.subject)
-    refusal = _guard_path(repo, path)
-    if refusal:
-        return Action(finding.check, finding.subject, Outcome.REFUSED, refusal)
+    registered = {t.path.resolve() for t in list_worktrees(repo) if not t.is_main}
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = None
+    if resolved not in registered:
+        refusal = _guard_path(repo, path)
+        if refusal:
+            return Action(finding.check, finding.subject, Outcome.REFUSED, refusal)
     if not force and is_dirty(path):
         return Action(finding.check, finding.subject, Outcome.REFUSED, "uncommitted changes")
 

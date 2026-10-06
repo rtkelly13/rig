@@ -310,3 +310,89 @@ uv run repo-governance gitignore [path] [--all] [--apply] [--dry-run]
 uv run estate doctor
 ```
 
+## GitHub Organization Governance (`rtkelly-labs`)
+
+For free software and open source organizations like **`rtkelly-labs`**, `repo-governance` provides first-class organization-level targeting and discovery via the `--org` (`-o`) flag:
+
+```bash
+# Health & Convention audits for an organization
+uv run repo-governance status --org rtkelly-labs
+uv run repo-governance audit --org rtkelly-labs
+uv run repo-governance enforce --org rtkelly-labs [--dry-run]
+
+# Synchronize labels and templates across org repos (both local and remote)
+uv run repo-governance sync-labels --org rtkelly-labs --apply
+uv run repo-governance sync-templates --org rtkelly-labs --apply
+uv run repo-governance license --org rtkelly-labs --audit
+
+# Cross-repo triage for the entire organization
+uv run repo-governance issue-triage --org rtkelly-labs
+uv run repo-governance pr-triage --org rtkelly-labs
+```
+
+### Dynamic Org Discovery
+When `--org <org_name>` is used:
+1. **Remote discovery**: For network/remote-driven tools (`issue-triage`, `pr-triage`, `sync-labels`, `environments`), `discover_org_repos` queries GitHub via `gh repo list <org>` to discover all active repositories in the organization dynamically.
+2. **Local estate filtering**: For local disk operations (`status`, `audit`, `enforce`, `license`, `gitignore`), `resolve_target_directories` filters the local virtual monorepo to repositories whose remote or declared `expected_owner` matches the target organization.
+3. **Configurable attributes**: Profile policies in `config/repo_policies.json` supply the organization's canonical `copyright_holder`, `contact_email`, and open-source policies (`license`, `community_templates`, `security_policy`), avoiding hardcoded personal defaults.
+
+## GitHub Apps Governance (Connectors & Review Bots)
+
+Automated PR reviews and developer tools (such as **ChatGPT Plus / OpenAI Codex** via `chatgpt-codex-connector`, or **CodeRabbit** via `coderabbitai`) integrate through GitHub Apps.
+
+### Organization Boundary Invariant
+
+When moving repositories from a personal account (`rtkelly13`) into an organization (`rtkelly-labs`):
+- GitHub security boundaries **prevent third-party GitHub Apps from automatically transferring permissions across organizations**.
+- Third-party apps cannot be installed programmatically without interactive human approval via GitHub's OAuth / App Installation flow.
+- However, once an app is installed on an organization or personal account, repository scoping (`selected` repositories) **can and should be audited and enforced programmatically via GitHub API**.
+
+### Policy Specification
+
+GitHub Apps are declared in `config/repo_policies.json` under `"github_apps"`:
+
+```json
+"github_apps": {
+  "chatgpt-codex-connector": {
+    "name": "ChatGPT (OpenAI Codex Connector)",
+    "install_url": "https://github.com/apps/chatgpt-codex-connector/installations/new",
+    "accounts": {
+      "rtkelly13": { "required": false, "all_repos": true, "disallow_repos": ["obsidian-vault"] },
+      "rtkelly-labs": { "required": true, "all_repos": true, "disallow_repos": [".github"] }
+    }
+  },
+  "coderabbitai": {
+    "name": "CodeRabbit",
+    "install_url": "https://github.com/apps/coderabbitai/installations/new",
+    "config_template": ".coderabbit.yaml",
+    "accounts": {
+      "rtkelly-labs": { "required": true, "all_repos": true, "disallow_repos": [".github"] },
+      "rtkelly13": { "required": false, "all_repos": true, "disallow_repos": ["obsidian-vault"] }
+    }
+  }
+}
+```
+
+`all_repos` expands to the policy-registered repositories plus those GitHub lists for the account; `disallow_repos` is then subtracted. Personal accounts are read through `user/installations`; a failed GitHub lookup fails the command rather than reporting "not installed".
+
+### Tooling & CLI
+
+```bash
+# Audit GitHub Apps installation & repository connections
+uv run repo-governance apps --org rtkelly-labs --audit
+uv run repo-governance apps --org rtkelly13 --audit
+
+# Connect missing repositories to installed apps
+uv run repo-governance apps --org rtkelly-labs --enforce
+
+# Deploy canonical in-repo review configs (.coderabbit.yaml, codecov.yml)
+uv run repo-governance apps --org rtkelly-labs --enforce --review-tools
+```
+
+If an app is missing from an account, `repo-governance apps` emits the exact installation URL for human authorization. If an app is installed but missing target repositories, `--enforce` calls `PUT /user/installations/{id}/repositories/{repo_id}` to scope them in.
+
+For the full architectural analysis, candidate comparison matrix, and four-phase adoption path, see:
+👉 [**Open Source Code Review Tooling: Analysis, Selection Matrix & Adoption Path**](./code-review-tooling-adoption.md)
+
+
+

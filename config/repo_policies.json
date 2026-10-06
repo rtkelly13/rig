@@ -111,8 +111,6 @@
         }
       },
       "repos": [
-        "Parquet.TypeProvider",
-        "Parquet.SourceGenerator",
         "Resultful",
         "blobflags"
       ],
@@ -136,7 +134,6 @@
         "the-vault-system",
         "the-vault-system-rewrite",
         "obsidian-vault",
-        "notes-old-clone",
         "shared-utilities"
       ]
     },
@@ -159,22 +156,41 @@
       ]
     },
     "rtkelly_labs": {
-      "description": "Experimental architecture, tools, and research repositories under the rtkelly-labs organization.",
+      "description": "Free and open source software repositories under the rtkelly-labs organization.",
       "expected_owner": "rtkelly-labs",
       "allowed_owners": [
         "rtkelly-labs"
       ],
+      "copyright_holder": "rtkelly-labs",
+      "contact_email": "ryan@ryankelly.dev",
       "policies": [
+        "ai_policy",
+        "readme_ai_disclosure",
+        "security_policy",
         "squash_merge_only",
         "pinned_action_shas",
-        "agents_md_hygiene"
+        "agents_md_hygiene",
+        "license",
+        "community_templates"
       ],
+      "license": {
+        "type": "MIT"
+      },
+      "environments": {
+        "release": {
+          "wait_timer": 0
+        }
+      },
       "required_checks": [
         "build",
         "pr-title"
       ],
       "repos": [
-        ".github"
+        ".github",
+        "design-system",
+        "Parquet.SourceGenerator",
+        "Parquet.TypeProvider",
+        "Diffra"
       ]
     }
   },
@@ -183,6 +199,11 @@
       "expected_owner": "Resultful",
       "allowed_owners": [
         "Resultful"
+      ]
+    },
+    "design-system": {
+      "required_checks": [
+        "ci"
       ]
     }
   },
@@ -464,6 +485,117 @@
           "match_mode": "all"
         }
       ]
+    }
+  },
+  "github_apps": {
+    "chatgpt-codex-connector": {
+      "name": "ChatGPT / Codex in GitHub",
+      "slug": "chatgpt-codex-connector",
+      "install_url": "https://github.com/apps/chatgpt-codex-connector/installations/new",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
+        "rtkelly13": {
+          "required": false,
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault"
+          ]
+        }
+      }
+    },
+    "coderabbitai": {
+      "name": "CodeRabbit AI Reviewer",
+      "slug": "coderabbitai",
+      "install_url": "https://github.com/apps/coderabbitai/installations/new",
+      "config_template": ".coderabbit.yaml",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
+        "rtkelly13": {
+          "required": false,
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault"
+          ]
+        }
+      }
+    },
+    "codecov": {
+      "name": "Codecov PR Coverage",
+      "slug": "codecov",
+      "install_url": "https://github.com/apps/codecov/installations/new",
+      "config_template": "codecov.yml",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
+        "rtkelly13": {
+          "required": false,
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault",
+            "docs"
+          ]
+        }
+      }
+    },
+    "socket-security": {
+      "name": "Socket Supply Chain Security",
+      "slug": "socket-security",
+      "install_url": "https://github.com/apps/socket-security/installations/new",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
+        "rtkelly13": {
+          "required": false,
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault"
+          ]
+        }
+      }
+    },
+    "deepsource-io": {
+      "name": "DeepSource Static Analysis & Autofix",
+      "slug": "deepsource-io",
+      "install_url": "https://github.com/apps/deepsource-io/installations/new",
+      "config_template": ".deepsource.toml",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
+        "rtkelly13": {
+          "required": false,
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault"
+          ]
+        }
+      }
     }
   }
 }

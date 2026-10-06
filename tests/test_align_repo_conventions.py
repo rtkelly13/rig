@@ -840,6 +840,35 @@ class TestEnforceRefusesStaleCheckNames:
         assert "refusing to set required checks" in result.output
 
     @pytest.mark.ci
+    def test_ruleset_is_not_written_when_no_pull_request_workflow_exists(self, tmp_path):
+
+        with (
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+                return_value=[tmp_path],
+            ),
+            patch(
+                "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+                return_value={"exists": True, "repo_name": "rtkelly13/r"},
+            ),
+            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset") as mock_ruleset,
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_npmrc"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_agents_md"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_gitignore"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_todo_md"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_git_hooks"),
+            patch("shared_utilities.repo_governance.align_repo_conventions.align_pinned_shas"),
+        ):
+            result = CliRunner().invoke(app, ["enforce"])
+
+        mock_ruleset.assert_not_called()
+        assert "refusing to set required checks" in result.output
+        assert "no pull_request workflow" in result.output
+
+    @pytest.mark.ci
     def test_ruleset_is_written_when_the_required_check_is_declared(self, tmp_path):
         workflows = tmp_path / ".github" / "workflows"
         workflows.mkdir(parents=True)
