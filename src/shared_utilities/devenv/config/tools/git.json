@@ -1,5 +1,15 @@
 [
   {
+    "id": "fork",
+    "name": "Fork",
+    "description": "Fast and friendly GUI git client",
+    "category": "git",
+    "install": {
+      "winget": "Fork.Fork",
+      "brew": "fork"
+    }
+  },
+  {
     "id": "lazygit",
     "name": "LazyGit",
     "description": "Simple terminal UI for git commands",

@@ -649,7 +649,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             if entry.placement is not None and entry.placement.screen == 3
         ],
     } == {
-        "desktop_names": ["Review", "Work", "Admin", "Personal"],
+        "desktop_names": ["Review", "Work", "Admin", "Personal", "Lab"],
         "review_entries": [
             "VS Code Workspace",
             "VS Code PRs To Review",
@@ -669,6 +669,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Warp (Claude experiment)",
         ],
         "work_features": {
+            "experimental-desktop": False,
             "personal-desktop": False,
             "warp-terminals": False,
             "work-chrome": True,

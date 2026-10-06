@@ -8,7 +8,8 @@
     "`features` toggles groups of launch entries. Entries carry a `feature` name; a feature that is off disables its entries exactly as `disabled: true` would, so a variant can be paused without deleting its configuration.",
     "A desktop ref can carry a `feature` too. A desktop behind a switched-off feature is not created at all and the desktops after it move up, so `personal-desktop: false` means three desktops, not four with an empty one.",
     "Switching a desktop's feature off also retires it: restore removes a leftover virtual desktop past the planned count that carries that desktop's name, moving its windows to the last kept desktop. Other extra desktops are left alone. `--enable personal-desktop` brings it back.",
-    "Desktop names (Review, Work, Admin, Personal) are re-applied on every restore; `workspace name-desktops` re-applies them (and retires switched-off desktops) on demand.",
+    "`experimental-desktop` adds a trailing Lab desktop for evaluating new tooling (currently T3 Code) without disturbing the daily desktops. Try it for one run with `workspace restore --enable experimental-desktop`.",
+    "Desktop names (Review, Work, Admin, Personal, Lab) are re-applied on every restore; `workspace name-desktops` re-applies them (and retires switched-off desktops) on demand.",
     "Override a default for one run with `workspace restore --enable NAME` / `--disable NAME`. Inspect with `workspace features`."
   ],
   "features": {
@@ -16,7 +17,8 @@
     "warp-terminals": false,
     "work-chrome": true,
     "work-fork": false,
-    "personal-desktop": false
+    "personal-desktop": false,
+    "experimental-desktop": false
   },
   "aliases": {
     "code-root": "C:\\code",
@@ -45,7 +47,8 @@
       { "path": "bundles/review.json" },
       { "path": "bundles/work.json" },
       { "path": "bundles/admin.json" },
-      { "path": "bundles/personal.json", "feature": "personal-desktop" }
+      { "path": "bundles/personal.json", "feature": "personal-desktop" },
+      { "path": "bundles/lab.json", "feature": "experimental-desktop" }
     ]
   }
 }

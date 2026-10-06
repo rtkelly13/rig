@@ -50,6 +50,15 @@
     }
   },
   {
+    "id": "t3code",
+    "name": "T3 Code",
+    "description": "Desktop GUI for running coding agents (Codex, Claude Code) across projects",
+    "category": "ai",
+    "install": {
+      "winget": "T3Tools.T3Code"
+    }
+  },
+  {
     "id": "aider",
     "name": "Aider",
     "description": "AI pair programming in your terminal",
