@@ -268,15 +268,15 @@ def test_active_superseded_tab_in_another_window_leaves_chrome_to_pick():
     assert plan.activations() == {}
 
 
-# --- rules 4 and 5, and protection ----------------------------------------------------------------
+# --- closed, unknown state, and protection ----------------------------------------------------------------
 
 
-def test_closed_without_merging_is_reported_not_closed():
+def test_closed_without_merging_closes_every_tab():
     browser = Browser()
     browser.window(tab(5), tab(5))
     plan = plan_prune(browser.windows, resolution({5: "CLOSED"}))
-    assert plan.closes == ()
-    assert reports(plan) == {5: ["closed_unmerged", "closed_unmerged"]}
+    assert closes(plan) == {5: [("closed", "closed without merging"), ("closed", "closed without merging")]}
+    assert reports(plan) == {}
 
 
 def test_unknown_state_is_never_closed_even_as_a_duplicate_or_chain_member():
@@ -325,10 +325,10 @@ def test_render_plan_groups_by_reason_in_a_fixed_order():
     headings = [line.split(" (")[0] for line in render_plan(plan) if not line.startswith(" ")]
     assert headings == [
         "Close: merged",
+        "Close: closed without merging",
         "Close: duplicate PR tabs",
         "Close: superseded by a lower stack member",
-        "Report only: closed without merging",
-        "3 to close, 2 PR tabs kept, 1 reported, 5 PRs seen",
+        "4 to close, 2 PR tabs kept, 0 reported, 5 PRs seen",
     ]
 
 

@@ -52,12 +52,12 @@ def _this_desktop_option() -> bool:
 
 _CLOSE_HEADINGS: dict[CloseKind, str] = {
     "merged": "Close: merged",
+    "closed": "Close: closed without merging",
     "duplicate": "Close: duplicate PR tabs",
     "stack": "Close: superseded by a lower stack member",
     "queue": "Close: queued behind a lower queue member",
 }
 _REPORT_HEADINGS: dict[ReportKind, str] = {
-    "closed_unmerged": "Report only: closed without merging",
     "unknown": "Report only: unknown state (never closed)",
     "protected": "Report only: pinned or audible (never closed)",
 }

@@ -5,11 +5,10 @@ no network. It applies the shared PR-pruning rules per Chrome profile across all
 of that profile's windows:
 
 1. **Duplicates** - several tabs for one PR keep one.
-2. **Merged** - every tab of a merged PR closes.
+2. **Merged or closed** - every tab of a merged or closed PR closes.
 3. **Chains** - in a stack or a merge queue only the lowest member that has a
    tab open keeps its tab; every other member's tabs close.
-4. **Closed without merging** - reported, never closed.
-5. **Unknown state** - reported, never closed.
+4. **Unknown state** - reported, never closed.
 
 Tabs are identified from their titles alone, because that is all UI Automation
 exposes: GitHub titles every PR page `... · Pull Request #<n> · <owner>/<repo>`,
@@ -32,8 +31,8 @@ from typing import Literal, Protocol
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 from shared_utilities.github_prs import PrRef, PrState, RepoChain, Resolution
 
-CloseKind = Literal["merged", "duplicate", "stack", "queue"]
-ReportKind = Literal["closed_unmerged", "unknown", "protected"]
+CloseKind = Literal["merged", "closed", "duplicate", "stack", "queue"]
+ReportKind = Literal["unknown", "protected"]
 
 _PR_TITLE = re.compile(r"· Pull Request #(?P<number>\d+) · (?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)(?=\s|$)")
 
@@ -193,7 +192,7 @@ def _plan_profile(
         if state.state == "UNKNOWN":
             reports.extend(Report(item, "unknown", state.error or "unknown state") for item in by_pr[pr])
         elif state.state == "CLOSED":
-            reports.extend(Report(item, "closed_unmerged", "closed without merging") for item in by_pr[pr])
+            closes.extend(PlannedClose(item, "closed", "closed without merging") for item in by_pr[pr])
         elif state.state == "MERGED":
             closes.extend(PlannedClose(item, "merged", "merged") for item in by_pr[pr])
         else:

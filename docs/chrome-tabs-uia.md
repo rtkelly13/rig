@@ -204,10 +204,10 @@ building.
 | Rule | Action | Reason shown |
 |---|---|---|
 | Merged | every tab closes | `merged` |
+| Closed without merging | every tab closes | `closed without merging` |
 | Stack (X.base == open Y.head) | only the lowest member that has a tab keeps it | `superseded by #N (stack bottom)` |
 | Queue: native `mergeQueueEntry` by position, or `locked-merging` then `automerge` by label time | only the front member that has a tab keeps it | `queued behind #N` |
 | Duplicate | one tab kept: active, else loaded, else leftmost in the oldest window | `duplicate of tab i in window w` |
-| Closed without merging | report only | |
 | Unknown state (resolver error) | report only; never closed, even as a duplicate | |
 
 Pinned and audible tabs are never closed. They appear under the report heading
