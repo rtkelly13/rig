@@ -1637,6 +1637,9 @@ def build_terminal_command(
         raise ValueError(f"Terminal entry `{entry.name}` must define both cwd and command.")
     _validate_launch_path_exists(cwd, entry_name=entry.name, field_name="cwd")
 
+    if entry.shell == "wt-pwsh" and _terminal_command_initializer_for_entry(entry) is not None:
+        command = _powershell_self_updating_launch(command, _terminal_command_name(command) or command)
+
     if restore_token is not None:
         command = (
             f"$env:OPENCODE_RESTORE_TOKEN = {_powershell_single_quote(restore_token)}; "
@@ -1674,6 +1677,56 @@ def build_terminal_command(
 
     title_prefix = f"title {entry.window_title} && " if entry.window_title else ""
     return ["cmd.exe", "/k", f'{title_prefix}cd /d "{cwd}" && {command}']
+
+
+_SELF_UPDATE_LAUNCH_ATTEMPTS = 6
+_SELF_UPDATE_READY_WAIT_SECONDS = 90
+_SELF_UPDATE_FAST_FAILURE_SECONDS = 20
+_SELF_UPDATE_RETRY_DELAY_SECONDS = 5
+
+
+def _powershell_self_updating_launch(command: str, command_name: str) -> str:
+    """Wrap a self-updating CLI launch in a wait-and-retry loop.
+
+    Tools like Claude Code update themselves in the background: an already-running
+    session reinstalls the npm package, which deletes and rewrites the ``.exe`` the
+    shim points at. A terminal launched during that window gets "command not found"
+    (or the shim's "cannot find the path") and drops to a bare prompt. The check
+    has to run inside the terminal, at launch time, because the swap can start
+    after desktop-manager has already handed the command to Windows Terminal.
+
+    Readiness is naive: the command resolves, and if it resolves to an npm shim,
+    the ``.exe`` the shim invokes exists. A launch that fails within
+    ``_SELF_UPDATE_FAST_FAILURE_SECONDS`` is treated as a mid-update failure and
+    retried; a longer-lived session ending (the user quitting) is not.
+    """
+    return (
+        f"$dmName = {_powershell_single_quote(command_name)}; "
+        "function Test-DmReady { "
+        "$c = Get-Command $dmName -CommandType Application,ExternalScript -ErrorAction SilentlyContinue "
+        "| Select-Object -First 1; "
+        "if (-not $c) { return $false }; "
+        "if ($c.Source -match '\\.(cmd|ps1)$') { "
+        "$m = [regex]::Match((Get-Content -Raw -LiteralPath $c.Source), "
+        "'(?:%dp0%|\\$basedir)[\\\\/]([^\"]+?\\.exe)'); "
+        "if ($m.Success) { return Test-Path -LiteralPath (Join-Path (Split-Path $c.Source) $m.Groups[1].Value) } }; "
+        "return $true }; "
+        f"for ($dmAttempt = 1; $dmAttempt -le {_SELF_UPDATE_LAUNCH_ATTEMPTS}; $dmAttempt++) {{ "
+        f"$dmDeadline = (Get-Date).AddSeconds({_SELF_UPDATE_READY_WAIT_SECONDS}); "
+        "$dmWaited = $false; "
+        "while (-not (Test-DmReady) -and (Get-Date) -lt $dmDeadline) { "
+        "if (-not $dmWaited) { Write-Host \"desktop-manager: '$dmName' is missing (likely mid-update); waiting...\" "
+        "-ForegroundColor Yellow; $dmWaited = $true }; "
+        "Start-Sleep -Seconds 2 }; "
+        "$dmStarted = Get-Date; $global:LASTEXITCODE = 0; "
+        f"& {{ {command} }}; "
+        "$dmOk = $? -and ($LASTEXITCODE -eq 0); "
+        f"if ($dmOk -or ((Get-Date) - $dmStarted).TotalSeconds -ge {_SELF_UPDATE_FAST_FAILURE_SECONDS}) {{ break }}; "
+        f"if ($dmAttempt -lt {_SELF_UPDATE_LAUNCH_ATTEMPTS}) {{ "
+        f"Write-Host \"desktop-manager: '$dmName' failed to start (attempt $dmAttempt/{_SELF_UPDATE_LAUNCH_ATTEMPTS}); "
+        f'retrying in {_SELF_UPDATE_RETRY_DELAY_SECONDS}s - Ctrl+C to stop" -ForegroundColor Yellow; '
+        f"Start-Sleep -Seconds {_SELF_UPDATE_RETRY_DELAY_SECONDS} }} }}"
+    )
 
 
 def find_windows_terminal_executable() -> str:
@@ -1771,7 +1824,7 @@ def _terminal_command_initializers() -> tuple[TerminalCommandInitializer, ...]:
         TerminalCommandInitializer(
             command_names=("claude", "claude.exe"),
             lock_path=_CLAUDE_INIT_LOCK_PATH,
-            resolve_update_command=lambda: ["winget", "upgrade", "Anthropic.ClaudeCode"],
+            resolve_update_command=_resolve_claude_update_command,
         ),
         TerminalCommandInitializer(
             command_names=("copilot", "copilot.exe"),
@@ -1899,6 +1952,26 @@ def _resolve_opencode_baseline_binary() -> str | None:
     if baseline_binary.exists():
         return str(baseline_binary)
     return None
+
+
+def _resolve_claude_update_command() -> list[str] | None:
+    """Run Claude Code's own updater, mirroring how OpenCode upgrades itself.
+
+    Claude Code is installed from npm (the winget manifest tracks the stable
+    channel and lags the updater). Updating up front, before any terminal starts,
+    means the sessions' built-in auto-updater has nothing left to do, so it does
+    not reinstall the package underneath terminals that are still launching.
+    ``where.exe claude`` lists the extensionless npm shell shim first, which
+    Windows cannot execute, so resolve the real binary behind ``claude.cmd``.
+    """
+    claude_cmd = _resolve_executable_on_path("claude.cmd")
+    if claude_cmd is not None:
+        npm_binary = (
+            Path(claude_cmd).resolve().parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        )
+        if npm_binary.exists():
+            return [str(npm_binary), "update"]
+    return _resolve_path_update_command("claude.exe", "update")
 
 
 def _resolve_path_update_command(command_name: str, update_subcommand: str) -> list[str] | None:

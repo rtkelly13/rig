@@ -369,7 +369,7 @@ def test_build_terminal_command_includes_restore_metadata(tmp_path: Path):
     decoded_command = base64.b64decode(encoded_command).decode("utf-16le")
     assert "$env:OPENCODE_RESTORE_TOKEN = 'token-1234'" in decoded_command
     assert "$env:OPENCODE_RESTORE_ENTRY = 'Workspace Terminal 1'" in decoded_command
-    assert decoded_command.endswith("opencode")
+    assert "& { opencode }" in decoded_command
 
 
 @pytest.mark.windows
@@ -410,11 +410,11 @@ def test_terminal_command_initializer_matches_known_tools():
     )
 
 
-def test_build_terminal_command_leaves_runtime_command_unchanged(tmp_path: Path):
+def test_build_terminal_command_leaves_non_self_updating_command_unchanged(tmp_path: Path):
     entry = LaunchEntry(
         name="Workspace Terminal 1",
         type="terminal",
-        command="opencode",
+        command="pwsh",
         cwd="{workspace}",
         shell="wt-pwsh",
     )
@@ -423,7 +423,26 @@ def test_build_terminal_command_leaves_runtime_command_unchanged(tmp_path: Path)
 
     encoded_command = command[-1]
     decoded_command = base64.b64decode(encoded_command).decode("utf-16le")
-    assert decoded_command.endswith("opencode")
+    assert decoded_command == "pwsh"
+
+
+def test_build_terminal_command_wraps_self_updating_command_in_wait_and_retry(tmp_path: Path):
+    entry = LaunchEntry(
+        name="Workspace Terminal 1",
+        type="terminal",
+        command="claude --continue",
+        cwd="{workspace}",
+        shell="wt-pwsh",
+    )
+
+    command = build_terminal_command(entry, {"workspace": str(tmp_path)})
+
+    encoded_command = command[-1]
+    decoded_command = base64.b64decode(encoded_command).decode("utf-16le")
+    assert decoded_command.startswith("$dmName = 'claude'; ")
+    assert "Test-DmReady" in decoded_command
+    assert "& { claude --continue }" in decoded_command
+    assert "$dmAttempt -le 6" in decoded_command
 
 
 @pytest.mark.windows
@@ -509,10 +528,13 @@ def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     assert runs[0][0] == [r"C:\baseline\opencode.exe", "upgrade"]
 
 
-def test_terminal_command_initializer_runs_winget_upgrade_for_claude_once(monkeypatch, tmp_path: Path):
+def test_terminal_command_initializer_runs_claude_update_once(monkeypatch, tmp_path: Path):
     runs: list[list[str]] = []
 
     monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_claude_update_command", lambda: [r"C:\npm\claude.exe", "update"]
+    )
     monkeypatch.setattr(
         "desktop_manager.restore.subprocess.run",
         lambda args, **kwargs: runs.append(args) or SimpleNamespace(returncode=0, stderr=""),
@@ -526,7 +548,32 @@ def test_terminal_command_initializer_runs_winget_upgrade_for_claude_once(monkey
     _ensure_terminal_command_initializer(initializer)
 
     assert len(runs) == 1
-    assert runs[0] == ["winget", "upgrade", "Anthropic.ClaudeCode"]
+    assert runs[0] == [r"C:\npm\claude.exe", "update"]
+
+
+def test_resolve_claude_update_command_prefers_npm_binary_behind_cmd_shim(monkeypatch, tmp_path: Path):
+    from desktop_manager.restore import _resolve_claude_update_command
+
+    npm_binary = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    npm_binary.parent.mkdir(parents=True)
+    npm_binary.write_bytes(b"")
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_executable_on_path",
+        lambda name: {"claude.cmd": str(tmp_path / "claude.cmd"), "claude.exe": r"C:\native\claude.exe"}.get(name),
+    )
+
+    assert _resolve_claude_update_command() == [str(npm_binary.resolve()), "update"]
+
+
+def test_resolve_claude_update_command_falls_back_to_native_install(monkeypatch, tmp_path: Path):
+    from desktop_manager.restore import _resolve_claude_update_command
+
+    monkeypatch.setattr(
+        "desktop_manager.restore._resolve_executable_on_path",
+        lambda name: {"claude.cmd": str(tmp_path / "claude.cmd"), "claude.exe": r"C:\native\claude.exe"}.get(name),
+    )
+
+    assert _resolve_claude_update_command() == [r"C:\native\claude.exe", "update"]
 
 
 def test_resolve_update_commands_for_supported_tools(monkeypatch):
