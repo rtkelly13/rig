@@ -1,0 +1,16 @@
+{
+  "host": "github.com",
+  "required": [
+    {"scope": "repo", "rationale": "Clone, push, PRs, issues and checks on private repositories."},
+    {"scope": "workflow", "rationale": "Push commits that touch .github/workflows."},
+    {"scope": "gist", "rationale": "gh default scope; gist create/view."},
+    {"scope": "admin:org", "rationale": "Org governance: members, teams, invitations, rulesets, app installations."},
+    {"scope": "read:packages", "rationale": "Install @sentricmusic packages from GitHub Packages (npm/NuGet)."},
+    {"scope": "read:user", "rationale": "List user app installations and read profile/email for governance tooling."}
+  ],
+  "disallowed": [
+    {"scope": "delete_repo", "rationale": "Repository deletion is never an agent task; do it in the web UI."},
+    {"scope": "admin:enterprise", "rationale": "No enterprise administration happens from this machine."},
+    {"scope": "user", "rationale": "Grants profile write; read:user covers every read agents need."}
+  ]
+}

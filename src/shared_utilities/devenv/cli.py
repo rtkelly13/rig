@@ -10,7 +10,7 @@ from .doctor.core import run_doctor
 from .engine.context import StepContext, get_current_platform
 from .engine.registry import registry
 from .engine.runner import run_steps
-from .steps import ai_tools, fonts, git, runtimes, tools
+from .steps import ai_tools, fonts, git, github_cli, runtimes, tools
 from .steps.ai_tools.skills import (
     discover_skills,
     get_global_agent_skill_dirs,
@@ -147,6 +147,16 @@ def git_cmd() -> None:
     platform = get_current_platform()
     ctx = StepContext(platform=platform, mode="full")
     git.run_git_setup(ctx)
+
+
+@app.command("gh")
+def gh_cmd(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report drift and the reconcile command without running it"),
+) -> None:
+    """Check gh token scopes against the declared policy and refresh to match."""
+    platform = get_current_platform()
+    ctx = StepContext(platform=platform, mode="full", dry_run=dry_run)
+    github_cli.run_github_cli_setup(ctx)
 
 
 @app.command("ai")
