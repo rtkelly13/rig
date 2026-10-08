@@ -153,10 +153,14 @@ def sanitize_text(text: str) -> str:
 class _SanitizingWriter:
     """Proxy writer that sanitizes Unicode on write() for non-Unicode environments."""
 
-    __slots__ = ("_file",)
+    __slots__ = ("_explicit",)
 
-    def __init__(self, file: IO[str]) -> None:
-        self._file = file
+    def __init__(self, file: IO[str] | None = None) -> None:
+        self._explicit = file
+
+    @property
+    def _file(self) -> IO[str]:
+        return self._explicit if self._explicit is not None else sys.stdout
 
     def write(self, text: str) -> int:
         return self._file.write(sanitize_text(text))
@@ -175,7 +179,7 @@ def make_console(file: Any = None) -> Console:
 
     if not supports_unicode:
         return Console(
-            file=cast(IO[str], _SanitizingWriter(f)),
+            file=cast(IO[str], _SanitizingWriter(file)),
             force_terminal=True,
             legacy_windows=False,
         )
@@ -187,7 +191,7 @@ def make_console(file: Any = None) -> Console:
             "utf_8",
         ):
             cast(Any, f).reconfigure(encoding="utf-8")
-        return Console(file=f, legacy_windows=False)
+        return Console(file=file, legacy_windows=False)
 
     return Console()
 
