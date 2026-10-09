@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from desktop_manager.chrome.cli import render_plan
 from desktop_manager.chrome.pr_prune import (
     AppliedClose,
     PrunePlan,
@@ -16,6 +15,7 @@ from desktop_manager.chrome.pr_prune import (
     plan_prune,
     pr_ref_from_title,
 )
+from desktop_manager.chrome.render import render_plan
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 from shared_utilities.github_prs import OpenPr, PrRef, PrState, RepoChain, Resolution, build_chains
 
@@ -350,9 +350,9 @@ class FakeActions:
 
     def restore_selection(
         self, before: object, *, fallbacks: dict[int, ChromeTab] | None = None
-    ) -> list[tuple[int, ChromeTab | None]]:
+    ) -> dict[int, ChromeTab | None]:
         self.restored.append(([w.hwnd for w in before], fallbacks))  # type: ignore[attr-defined]
-        return []
+        return {}
 
 
 def test_apply_plan_closes_by_identity_then_restores_selection_once():
@@ -378,9 +378,9 @@ class LoggedActions:
 
     def restore_selection(
         self, before: object, *, fallbacks: dict[int, ChromeTab] | None = None
-    ) -> list[tuple[int, ChromeTab | None]]:
+    ) -> dict[int, ChromeTab | None]:
         self.log.extend(("restore", w.hwnd, -1) for w in before)  # type: ignore[attr-defined]
-        return []
+        return {}
 
 
 def test_apply_finishes_each_window_before_the_next_in_the_given_order():
@@ -414,9 +414,9 @@ def test_unattended_holds_back_active_tabs_and_the_foreground_window():
     background = browser.window(tab(1), tab(1, selected=True), tab(2))
     foreground = browser.window(tab(2), tab(3))
     plan = plan_prune(browser.windows, resolution({1: "MERGED", 2: "MERGED", 3: "MERGED"}))
-    runnable, held = hold_unattended([plan], foreground_hwnd=foreground.hwnd)
+    runnable = hold_unattended([plan], foreground_hwnd=foreground.hwnd)
     assert [close.item.tab for close in runnable.closes] == [background.tabs[0], background.tabs[2]]
-    assert {close.item.tab.runtime_id for close in held} == {
+    assert {close.item.tab.runtime_id for close in runnable.held} == {
         background.tabs[1].runtime_id,
         *(t.runtime_id for t in foreground.tabs),
     }

@@ -157,6 +157,24 @@ class ChromeTab:
     group: TabGroup | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class ScreenPoint:
+    """A point in virtual-screen pixels; monitors left of or above the primary go negative."""
+
+    x: int
+    y: int
+
+
+@dataclass(slots=True, frozen=True)
+class WindowRect:
+    """A window's edges in screen pixels."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
 @dataclass(frozen=True)
 class ChromeWindow:
     """A top-level Chrome browser window and its tabs, in tab-strip order."""
@@ -173,10 +191,10 @@ class ChromeWindow:
     minimized: bool
     desktop_number: int | None
     tabs: tuple[ChromeTab, ...]
-    #: (left, top, right, bottom) in screen pixels; the restored position when minimised.
-    rect: tuple[int, int, int, int] | None = None
+    #: The restored position when minimised.
+    rect: WindowRect | None = None
     #: Top-left corner of the monitor the window is on.
-    monitor: tuple[int, int] | None = None
+    monitor: ScreenPoint | None = None
 
     @property
     def profile_key(self) -> str:
@@ -191,18 +209,31 @@ def screen_order(windows: Sequence[ChromeWindow], *, current_desktop: int | None
     """Windows in the order a person scans them: the current desktop first, then monitor
     by monitor (left to right), then top to bottom and left to right on each monitor."""
     far = 1 << 30
+    unknown = ScreenPoint(far, far)
 
-    def key(window: ChromeWindow) -> tuple[int, int, int, int, int, int]:
+    def key(window: ChromeWindow) -> _ScanPosition:
         desktop = window.desktop_number
-        monitor_left, monitor_top = window.monitor or (far, far)
-        left, top = (window.rect[0], window.rect[1]) if window.rect else (far, far)
-        return (
-            0 if desktop is not None and desktop == current_desktop else 1,
-            desktop if desktop is not None else far,
-            monitor_left,
-            monitor_top,
-            top,
-            left,
+        monitor = window.monitor or unknown
+        corner = ScreenPoint(window.rect.left, window.rect.top) if window.rect else unknown
+        return _ScanPosition(
+            elsewhere=not (desktop is not None and desktop == current_desktop),
+            desktop=desktop if desktop is not None else far,
+            monitor_x=monitor.x,
+            monitor_y=monitor.y,
+            top=corner.y,
+            left=corner.x,
         )
 
     return sorted(windows, key=key)
+
+
+@dataclass(slots=True, frozen=True, order=True)
+class _ScanPosition:
+    """Where a window falls in a person's scan; compared field by field."""
+
+    elsewhere: bool
+    desktop: int
+    monitor_x: int
+    monitor_y: int
+    top: int
+    left: int

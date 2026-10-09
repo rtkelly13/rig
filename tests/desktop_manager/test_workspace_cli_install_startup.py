@@ -26,7 +26,7 @@ def test_install_startup_registers_scheduled_task(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr("subprocess.run", fake_run)
-    monkeypatch.setattr("desktop_manager.cli._current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: startup_dir)
     monkeypatch.setattr(
         "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
@@ -65,7 +65,7 @@ def test_install_startup_reports_schtasks_failure(monkeypatch, tmp_path: Path):
     (repo_root / "desktop-manager").mkdir(parents=True)
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
-    monkeypatch.setattr("desktop_manager.cli._current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: tmp_path / "startup")
     monkeypatch.setattr(
         "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"

@@ -1,8 +1,6 @@
 {
   "cast": {
     "src/desktop_manager/app_updates.py": 1,
-    "src/desktop_manager/chrome/traces.py": 1,
-    "src/desktop_manager/chrome/uia.py": 18,
     "src/desktop_manager/claude_sessions/discovery.py": 5,
     "src/desktop_manager/models.py": 1,
     "src/desktop_manager/plan.py": 2,
@@ -31,16 +29,6 @@
   },
   "fixed-tuple": {
     "src/desktop_manager/app_updates.py": 1,
-    "src/desktop_manager/chrome/cli.py": 9,
-    "src/desktop_manager/chrome/dedupe.py": 1,
-    "src/desktop_manager/chrome/grouping.py": 6,
-    "src/desktop_manager/chrome/history.py": 1,
-    "src/desktop_manager/chrome/pr_prune.py": 5,
-    "src/desktop_manager/chrome/rank.py": 4,
-    "src/desktop_manager/chrome/saved_groups.py": 4,
-    "src/desktop_manager/chrome/tabs.py": 3,
-    "src/desktop_manager/chrome/traces.py": 5,
-    "src/desktop_manager/chrome/uia.py": 11,
     "src/desktop_manager/claude_sessions/discovery.py": 2,
     "src/desktop_manager/claude_sessions/plan.py": 1,
     "src/desktop_manager/claude_sessions/recover.py": 1,
@@ -112,7 +100,6 @@
     "src/shared_utilities/repo_governance/repo_discovery.py": 2
   },
   "ignore-comment": {
-    "src/desktop_manager/chrome/cli.py": 1,
     "src/desktop_manager/claude_sessions/cli.py": 9,
     "src/desktop_manager/claude_sessions/discovery.py": 5,
     "src/desktop_manager/cli.py": 1,
@@ -130,8 +117,6 @@
     "src/shared_utilities/tracing.py": 1
   },
   "long-module": {
-    "src/desktop_manager/chrome/cli.py": 1,
-    "src/desktop_manager/chrome/uia.py": 1,
     "src/desktop_manager/cli.py": 1,
     "src/desktop_manager/handlers/restore_handler.py": 1,
     "src/desktop_manager/restore.py": 1,
@@ -142,7 +127,6 @@
     "src/shared_utilities/repo_governance/align_repo_conventions.py": 1
   },
   "noqa": {
-    "src/desktop_manager/chrome/uia.py": 1,
     "src/desktop_manager/claude_sessions/backends.py": 1,
     "src/desktop_manager/claude_sessions/cli.py": 6,
     "src/desktop_manager/claude_sessions/folders.py": 2,

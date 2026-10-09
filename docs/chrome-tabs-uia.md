@@ -233,7 +233,10 @@ Each command takes `--dir` to read another directory.
 |---|---|---|
 | `shared_utilities/github_prs.py` | GitHub resolver and chain building. No desktop or UIA imports. | `PrRef`, `PrState`, `RepoChain`, `Resolution`, `resolve(refs)`, `resolve_pr_states(refs)`, `build_chains(open_prs)` |
 | `desktop_manager/chrome/tabs.py` | Pure tab and window records, plus accessible-name parsing | `ChromeTab`, `ChromeWindow`, `TabName`, `parse_tab_name(name)` |
-| `desktop_manager/chrome/uia.py` | Reusable UIA adapter. Not tied to PRs. | `ChromeUia().list_windows()`, `.find_tab_element(tab)`, `.select_tab(tab)`, `.close_tab(tab)`, `.group_tab(tab, title=, new=, home_hwnd=)`, `.ungroup(tab, title=)`, `.move_to_window(tab, target_hwnd)`, `.saved_groups(hwnd, profile)`, `.delete_saved_group(hwnd, profile, title)`, `foreground(hwnd)`, `.restore_selection(before, fallbacks=)`, `chrome_window_handles()`, `window_profile(hwnd)` |
+| `desktop_manager/chrome/uia.py` | Reusable UIA adapter. Not tied to PRs. | `ChromeUia().list_windows()`, `.find_tab_element(tab)`, `.select_tab(tab)`, `.close_tab(tab)`, `.group_tab(tab, title=, new=, home_hwnd=)`, `.ungroup(tab, title=)`, `.move_to_window(tab, target_hwnd)`, `.saved_groups(hwnd, profile)`, `.delete_saved_group(hwnd, profile, title)`, `.foreground(hwnd)`, `.restore_selection(before, fallbacks=)` |
+| `desktop_manager/chrome/uia_core.py` | The UIA session `ChromeUia` builds on: reading windows and tabs, finding elements, menus and dialogs. | `UiaCore().list_windows()`, `.read_window(hwnd)`, `.find_tab_element(tab)`, `.select_tab(tab)` |
+| `desktop_manager/chrome/window_info.py` | Chrome's top-level windows through Win32. | `chrome_window_handles()`, `window_profile(hwnd)`, `window_rect(hwnd)`, `monitor_origin(hwnd)` |
+| `desktop_manager/chrome/input_windows.py` | Keyboard, foreground and polling helpers. | `press(key)`, `type_text(text)`, `bring_forward(hwnd)`, `poll(probe, timeout_seconds)` |
 | `desktop_manager/chrome/pr_prune.py` | Pure PR planner, plus the protocol-typed executor that both planners share | `pr_ref_from_title`, `plan_prune(windows, resolution)`, `PrunePlan`, `apply_plans(plans, windows, actions)`, `keeper_preference` |
 | `desktop_manager/chrome/site_rules.py` | Per-site title rules. Pure regexes with no Chrome dependency. | `identify(title) -> TabIdentity \| None`, `never_dedupe(title)`, `RULES`, `NEVER` |
 | `desktop_manager/chrome/dedupe.py` | Pure planner for non-PR duplicate pages | `plan_dedupe(windows)`, `DedupePlan`, `site_tabs(windows)` |
@@ -245,7 +248,13 @@ Each command takes `--dir` to read another directory.
 | `desktop_manager/chrome/install.py` | Snapshot environment, shim and scheduled task | `build_environment`, `write_shim`, `render_task_xml`, `register_task`, `unregister_task` |
 | `desktop_manager/chrome/scheduled.py` | Entry point for the scheduled task (logs to `organise.log`) | `main()` |
 | `desktop_manager/chrome/traces.py` | Organise-run trace files: where they go, retention, and the report | `start()`, `prune(dir)`, `prune_daily(dir)`, `load_spans(dir, days=)`, `runs(spans)`, `render_runs`, `render_tree`, `summarise` |
-| `desktop_manager/chrome/cli.py` | The `chrome-tabs` Typer group | `chrome_tabs_app`, `render_plan(plan)`, `render_site_plan(plan)`, `render_rank(ranked)`, `render_memory_plan(plan)`, `render_group_plan(plan)`, `render_saved_groups(plan)` |
+| `desktop_manager/chrome/cli.py` | The `chrome-tabs` Typer group | `chrome_tabs_app` |
+| `desktop_manager/chrome/render.py` | The plans as printable lines | `render_plan(plan)`, `render_site_plan(plan)`, `render_rank(ranked)`, `render_memory_plan(plan)`, `render_group_plan(plan)`, `render_saved_groups(plan)` |
+| `desktop_manager/chrome/cli_common.py` | Console, trace spans and window reads shared by the commands | `trace_span(name)`, `list_profile_windows(uia, profile, phase=...)`, `keep_desktop()` |
+| `desktop_manager/chrome/group_run.py` | Carries out a grouping plan | `plan_grouping(uia, windows)`, `run_group_plan(uia, plan)` |
+| `desktop_manager/chrome/saved_consolidation.py` | Deletes closed duplicate saved groups | `plan_saved_groups(uia, windows)`, `consolidate_saved_groups(uia, planned)` |
+| `desktop_manager/chrome/unattended.py` | Unattended-run guards: calls, idle wait, input | `unattended_group_block(read_windows, idle_minutes)`, `live_call(windows)` |
+| `desktop_manager/chrome/traces_cli.py` | The `chrome-tabs traces` Typer group | `traces_app` |
 
 ## How the adapter reads Chrome
 

@@ -18,7 +18,8 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
-from desktop_manager.chrome.cli import chrome_tabs_app, traces_app
+from desktop_manager.chrome.cli import chrome_tabs_app
+from desktop_manager.chrome.traces_cli import traces_app
 from desktop_manager.claude_sessions.cli import claude_sessions_app
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from desktop_manager.runtime_cli import runtime_app
@@ -874,7 +875,7 @@ def install_startup(
     runner_script_path = task_dir / "workspace-startup-runner.cmd"
     runner_script_path.write_text(runner_script_content, encoding="utf-8")
 
-    user_id = _current_user_id()
+    user_id = current_user_id()
     task_xml = render_startup_task_xml(repo_root, runner_script_path, user_id=user_id)
     task_xml_path = task_dir / "workspace-restore-task.xml"
     task_xml_path.write_text(task_xml, encoding="utf-16")
@@ -972,7 +973,7 @@ def _same_path(left: Path, right: Path) -> bool:
     return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
 
 
-def _current_user_id() -> str:
+def current_user_id() -> str:
     """Return ``DOMAIN\\user`` (or bare username) for the current interactive user."""
     username = os.environ.get("USERNAME") or getpass.getuser()
     domain = os.environ.get("USERDOMAIN")

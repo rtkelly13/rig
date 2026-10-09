@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from desktop_manager.chrome.cli import render_memory_plan
 from desktop_manager.chrome.rank import OVERSIZED_LINES, RankedTab, plan_memory, rank_tabs
+from desktop_manager.chrome.render import render_memory_plan
 from desktop_manager.chrome.site_rules import identify, is_call
 from desktop_manager.chrome.tabs import parse_tab_name
 from shared_utilities.github_prs import PrDetails, PrRef, PrState, Resolution

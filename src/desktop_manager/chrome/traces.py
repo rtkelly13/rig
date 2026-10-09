@@ -27,7 +27,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from desktop_manager.chrome.scheduled import install_root
 
@@ -54,15 +54,23 @@ def start(directory: Path | None = None) -> None:
 # -- retention -----------------------------------------------------------------
 
 
-def trace_files(directory: Path) -> list[tuple[date, Path]]:
+@dataclass(frozen=True, slots=True, order=True)
+class TraceFile:
+    """One day's trace file."""
+
+    day: date
+    path: Path
+
+
+def trace_files(directory: Path) -> list[TraceFile]:
     """The day files in `directory`, oldest first. Anything not named `<YYYY-MM-DD>.ndjson` is ignored."""
-    found: list[tuple[date, Path]] = []
+    found: list[TraceFile] = []
     with suppress(OSError):
         for path in directory.iterdir():
             match = _FILE.match(path.name)
             if match and path.is_file():
                 with suppress(ValueError):
-                    found.append((date.fromisoformat(match.group(1)), path))
+                    found.append(TraceFile(date.fromisoformat(match.group(1)), path))
     return sorted(found)
 
 
@@ -71,7 +79,7 @@ def prune(
 ) -> list[Path]:
     """Delete day files more than `keep_days` old (by the date in the name); the files removed, or due."""
     cutoff = (today or datetime.now(UTC).date()) - timedelta(days=keep_days)
-    due = [path for day, path in trace_files(directory) if day < cutoff]
+    due = [found.path for found in trace_files(directory) if found.day < cutoff]
     if dry_run:
         return due
     removed: list[Path] = []
@@ -162,14 +170,22 @@ def _span(raw: dict[str, Any]) -> SpanRecord:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _SpanKey:
+    """A span id within its trace: `span_id` names the span itself, or its parent."""
+
+    trace_id: str
+    span_id: str
+
+
 def parse_lines(lines: Iterable[str]) -> list[SpanRecord]:
     """Spans from OTLP-JSON lines. A complete span replaces an earlier incomplete copy; bad lines are skipped."""
-    spans: dict[tuple[str, str], SpanRecord] = {}
+    spans: dict[_SpanKey, SpanRecord] = {}
     for line in lines:
         try:
             envelope = json.loads(line)
-            raws = [
-                cast(dict[str, Any], raw)
+            raws: list[dict[str, Any]] = [
+                raw
                 for resource in envelope.get("resourceSpans", [])
                 for scope in resource.get("scopeSpans", [])
                 for raw in scope.get("spans", [])
@@ -181,7 +197,7 @@ def parse_lines(lines: Iterable[str]) -> list[SpanRecord]:
                 record = _span(raw)
             except (KeyError, ValueError, TypeError):
                 continue
-            key = (record.trace_id, record.span_id)
+            key = _SpanKey(record.trace_id, record.span_id)
             seen = spans.get(key)
             if seen is None or seen.incomplete or not record.incomplete:
                 spans[key] = record
@@ -192,10 +208,10 @@ def load_spans(directory: Path, *, days: int | None = None, today: date | None =
     """Every span in the day files of the last `days` days (all files when None)."""
     since = (today or datetime.now(UTC).date()) - timedelta(days=days) if days is not None else date.min
     lines: list[str] = []
-    for day, path in trace_files(directory):
-        if day >= since:
+    for found in trace_files(directory):
+        if found.day >= since:
             with suppress(OSError):
-                lines.extend(path.read_text(encoding="utf-8", errors="replace").splitlines())
+                lines.extend(found.path.read_text(encoding="utf-8", errors="replace").splitlines())
     return parse_lines(lines)
 
 
@@ -258,15 +274,15 @@ class Run:
 
 def runs(spans: Sequence[SpanRecord]) -> list[Run]:
     """Organise runs, oldest first, each with its descendant spans."""
-    by_parent: dict[tuple[str, str], list[SpanRecord]] = {}
+    by_parent: dict[_SpanKey, list[SpanRecord]] = {}
     for span in spans:
-        by_parent.setdefault((span.trace_id, span.parent_id), []).append(span)
+        by_parent.setdefault(_SpanKey(span.trace_id, span.parent_id), []).append(span)
     found: list[Run] = []
     for root in (span for span in spans if span.name == RUN_SPAN):
         below: list[SpanRecord] = []
         stack = [root]
         while stack:
-            for child in by_parent.get((root.trace_id, stack.pop().span_id), []):
+            for child in by_parent.get(_SpanKey(root.trace_id, stack.pop().span_id), []):
                 below.append(child)
                 stack.append(child)
         found.append(Run(root, tuple(below)))
@@ -375,6 +391,14 @@ def render_tree(run: Run) -> list[str]:
     return lines
 
 
+@dataclass(frozen=True, slots=True)
+class BlockCount:
+    """How many runs one (number-folded) block reason stopped."""
+
+    reason: str
+    count: int
+
+
 @dataclass(frozen=True)
 class Summary:
     runs: int
@@ -385,7 +409,7 @@ class Summary:
     waits: list[float]
     durations: list[float]
     closed: int
-    blocks: list[tuple[str, int]]
+    blocks: list[BlockCount]
 
     @property
     def success_rate(self) -> float | None:
@@ -407,7 +431,7 @@ def summarise(found: Sequence[Run]) -> Summary:
         waits=waits,
         durations=[run.root.seconds for run in completed],
         closed=sum(int(run.root.get("tabs.closed", 0)) for run in found),
-        blocks=reasons.most_common(5),
+        blocks=[BlockCount(reason, count) for reason, count in reasons.most_common(5)],
     )
 
 
@@ -433,5 +457,5 @@ def render_summary(summary: Summary, days: int) -> list[str]:
     ]
     if summary.blocks:
         lines.append("  commonest blocks")
-        lines.extend(f"    {count:>4}  {reason}" for reason, count in summary.blocks)
+        lines.extend(f"    {block.count:>4}  {block.reason}" for block in summary.blocks)
     return lines

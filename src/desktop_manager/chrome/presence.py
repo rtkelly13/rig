@@ -90,8 +90,13 @@ def devices_in_use(executable: str = "chrome.exe") -> list[str]:
     return using
 
 
-#: Why the caller may not go ahead yet, and how many seconds until it might (None: unknown).
-Block = tuple[str, float | None]
+@dataclass(frozen=True, slots=True)
+class Block:
+    """Why the caller may not go ahead yet."""
+
+    reason: str
+    #: Seconds until it might clear; None when unknown.
+    clears_in: float | None = None
 
 
 @dataclass(frozen=True)
@@ -126,11 +131,11 @@ def wait_until_clear(
         block = blocked()
         if block is None:
             return WaitOutcome(True, clock() - started, checks, last)
-        last, hint = block
+        last = block.reason
         remaining = budget_seconds - (clock() - started)
         if remaining <= 0:
             return WaitOutcome(False, clock() - started, checks, last)
-        step = pause if hint is None else min(pause, max(hint, 0.5))
+        step = pause if block.clears_in is None else min(pause, max(block.clears_in, 0.5))
         sleep(min(step, remaining))
         pause = min(pause * 2, max_pause)
 

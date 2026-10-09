@@ -64,7 +64,7 @@ class TestExporter:
 
         files = list(own_dir.iterdir())
         assert len(files) == 1
-        assert traces.trace_files(own_dir)[0][1] == files[0]
+        assert traces.trace_files(own_dir)[0].path == files[0]
         envelopes = _lines(own_dir)
         spans = [s for e in envelopes for r in e["resourceSpans"] for sc in r["scopeSpans"] for s in sc["spans"]]
         by_name = {span["name"]: span for span in spans}
@@ -313,8 +313,8 @@ class TestReport:
         assert summary.waits == [108.0, 0.0]
         assert summary.closed == 4
         assert summary.blocks == [
-            ("the machine was used Ns ago (waits for N min idle)", 2),
-            ("the session is locked", 1),
+            traces.BlockCount("the machine was used Ns ago (waits for N min idle)", 2),
+            traces.BlockCount("the session is locked", 1),
         ]
         rendered = "\n".join(traces.render_summary(summary, 7))
         assert "3 runs, 2 completed, 1 incomplete" in rendered
@@ -434,8 +434,8 @@ class _FakeUia:
     def group_tab(self, tab: ChromeTab, **_: Any) -> _Grouped:
         return _Grouped()
 
-    def restore_selection(self, before: Any, *, fallbacks: Any = None) -> list[Any]:
-        return []
+    def restore_selection(self, before: Any, *, fallbacks: Any = None) -> dict[int, Any]:
+        return {}
 
     saved: list[Any] = []
     deletes: list[Any] = []
@@ -680,22 +680,22 @@ class TestOrganiseFlow:
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from desktop_manager.chrome import presence
-        from desktop_manager.chrome.cli import _consolidation_marker
+        from desktop_manager.chrome.saved_consolidation import consolidation_marker
 
         monkeypatch.setattr(presence, "session_locked", lambda: True)
-        _consolidation_marker().parent.mkdir(parents=True, exist_ok=True)
-        _consolidation_marker().write_text("Closed Profile\n", encoding="utf-8")
+        consolidation_marker().parent.mkdir(parents=True, exist_ok=True)
+        consolidation_marker().write_text("Closed Profile\n", encoding="utf-8")
 
         _organise(consolidate=True, wait_minutes=0.0)
 
         assert _run(isolate_trace_output).root.get("saved.consolidate") == "pending"
-        assert _consolidation_marker().read_text(encoding="utf-8") == "Closed Profile\n"
+        assert consolidation_marker().read_text(encoding="utf-8") == "Closed Profile\n"
 
     def test_a_consolidation_that_raises_is_retried(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from desktop_manager.chrome import presence
-        from desktop_manager.chrome.cli import _consolidation_marker
+        from desktop_manager.chrome.saved_consolidation import consolidation_marker
 
         def broken(self: _FakeUia, hwnd: int, profile: str) -> list[Any]:
             raise OSError("UIA is gone")
@@ -705,7 +705,7 @@ class TestOrganiseFlow:
         with pytest.raises(OSError, match="UIA is gone"):
             _organise(consolidate=True)
 
-        assert _consolidation_marker().read_text(encoding="utf-8") == f"{chrome.windows[0].profile_key}\n"
+        assert consolidation_marker().read_text(encoding="utf-8") == f"{chrome.windows[0].profile_key}\n"
 
     def test_a_locked_machine_with_no_wait_defers_grouping(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch

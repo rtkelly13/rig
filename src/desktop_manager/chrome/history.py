@@ -41,14 +41,14 @@ def hosts_by_title(profile_dir: str, titles: Iterable[str]) -> dict[str, str]:
             for start in range(0, len(wanted), _MAX_TITLES_PER_QUERY):
                 chunk = wanted[start : start + _MAX_TITLES_PER_QUERY]
                 marks = ", ".join("?" * len(chunk))
-                rows: Iterable[tuple[str, str]] = db.execute(
+                rows = db.execute(
                     f"select title, url from urls where title in ({marks})",  # nosec B608 - only ? placeholders are interpolated
                     chunk,
                 )
                 for title, url in rows:
                     host: str | None = urlsplit(str(url)).hostname
                     if host:
-                        seen[title].add(host)
+                        seen[str(title)].add(host)
     except sqlite3.Error:
         return {}
     return {title: next(iter(hosts)) for title, hosts in seen.items() if len(hosts) == 1}

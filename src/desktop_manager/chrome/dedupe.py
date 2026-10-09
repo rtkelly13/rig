@@ -24,6 +24,15 @@ from desktop_manager.chrome.pr_prune import activations, describe, keeper_prefer
 from desktop_manager.chrome.site_rules import TabIdentity, identify
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 
+
+@dataclass(slots=True, frozen=True, order=True)
+class _PageKey:
+    """One page within one profile; ordered so profiles are planned in a stable order."""
+
+    profile: str
+    key: str
+
+
 SiteReportKind = Literal["variant", "report_only", "protected"]
 
 
@@ -82,9 +91,9 @@ def site_tabs(windows: Sequence[ChromeWindow]) -> list[SiteTab]:
 
 def plan_dedupe(windows: Sequence[ChromeWindow]) -> DedupePlan:
     """Apply the site rules to every profile's tabs. Pure; nothing is closed here."""
-    groups: dict[tuple[str, str], list[SiteTab]] = defaultdict(list)
+    groups: dict[_PageKey, list[SiteTab]] = defaultdict(list)
     for item in site_tabs(windows):
-        groups[(item.profile, item.identity.key)].append(item)
+        groups[_PageKey(item.profile, item.identity.key)].append(item)
 
     closes: list[SiteClose] = []
     reports: list[SiteReport] = []

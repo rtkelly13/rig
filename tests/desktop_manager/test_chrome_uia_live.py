@@ -11,7 +11,8 @@ pytestmark = [pytest.mark.windows, pytest.mark.integration]
 
 
 def test_list_windows_reads_real_tab_strips():
-    from desktop_manager.chrome.uia import ChromeUia, chrome_window_handles
+    from desktop_manager.chrome.uia import ChromeUia
+    from desktop_manager.chrome.window_info import chrome_window_handles
 
     if not chrome_window_handles():
         pytest.skip("no Chrome window open")

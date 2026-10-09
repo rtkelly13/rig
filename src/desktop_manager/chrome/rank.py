@@ -82,8 +82,27 @@ def rank_tabs(windows: Sequence[ChromeWindow], resolution: Resolution | None = N
     return sorted(ranked, key=keep_order)
 
 
-def keep_order(item: RankedTab) -> tuple[bool, int, float, int, int]:
-    return (not item.protected, -item.score, item.memory_mb, item.window_age, item.tab.index)
+def keep_order(item: RankedTab) -> _KeepOrder:
+    return _KeepOrder(not item.protected, -item.score, item.memory_mb, item.window_age, item.tab.index)
+
+
+@dataclass(slots=True, frozen=True, order=True)
+class _KeepOrder:
+    """Protected tabs first, then by score, lightest, oldest window, leftmost."""
+
+    unprotected: bool
+    negative_score: int
+    memory_mb: float
+    window_age: int
+    index: int
+
+
+@dataclass(slots=True, frozen=True)
+class _Factor:
+    """One signed contribution to a tab's keep score, with why."""
+
+    score: int
+    why: str
 
 
 def _rank(tab: ChromeTab, window: ChromeWindow, number: int, states: dict[PrRef, PrState]) -> RankedTab:
@@ -96,7 +115,7 @@ def _rank(tab: ChromeTab, window: ChromeWindow, number: int, states: dict[PrRef,
     if protected:
         return make(label=label, protected=protected, score=0, reasons=(protected,), pr=pr)
 
-    factors: list[tuple[int, str]] = []
+    factors: list[_Factor] = []
     flags: list[str] = []
     details: PrDetails | None = None
     if pr is not None:
@@ -107,17 +126,17 @@ def _rank(tab: ChromeTab, window: ChromeWindow, number: int, states: dict[PrRef,
             flags.append(f"oversized: +{details.additions}/-{details.deletions} in {details.changed_files} files")
     elif identity is not None:
         if identity.site in _WORK_SITES:
-            factors.append((1, f"work item ({identity.site})"))
+            factors.append(_Factor(1, f"work item ({identity.site})"))
         if not identity.auto:
-            factors.append((-1, "weakly identified title"))
+            factors.append(_Factor(-1, "weakly identified title"))
     if window.minimized:
-        factors.append((-1, "minimised window"))
+        factors.append(_Factor(-1, "minimised window"))
 
     return make(
         label=label,
         protected="",
-        score=sum(score for score, _ in factors),
-        reasons=tuple(f"{score:+d} {why}" for score, why in factors),
+        score=sum(factor.score for factor in factors),
+        reasons=tuple(f"{factor.score:+d} {factor.why}" for factor in factors),
         flags=tuple(flags),
         pr=pr,
         details=details,
@@ -138,27 +157,27 @@ def _protection(tab: ChromeTab, *, identified: bool) -> str:
     return ""
 
 
-def _pr_factors(state: str, details: PrDetails | None) -> list[tuple[int, str]]:
+def _pr_factors(state: str, details: PrDetails | None) -> list[_Factor]:
     if state == "MERGED":
-        return [(-2, "merged")]
+        return [_Factor(-2, "merged")]
     if state == "CLOSED":
-        return [(-1, "closed without merging")]
+        return [_Factor(-1, "closed without merging")]
     if state != "OPEN" or details is None:
         return []
-    factors: list[tuple[int, str]] = []
+    factors: list[_Factor] = []
     if details.review_requested:
-        factors.append((3, "your review is requested"))
+        factors.append(_Factor(3, "your review is requested"))
     if details.authored_by_viewer:
-        factors.append((2, "your PR"))
+        factors.append(_Factor(2, "your PR"))
         if details.checks_failing:
-            factors.append((1, "checks failing"))
+            factors.append(_Factor(1, "checks failing"))
         if details.review_decision == "CHANGES_REQUESTED":
-            factors.append((1, "changes requested"))
+            factors.append(_Factor(1, "changes requested"))
     elif not details.review_requested:
         if details.review_decision == "APPROVED":
-            factors.append((-1, "approved; not waiting on you"))
+            factors.append(_Factor(-1, "approved; not waiting on you"))
         if details.draft:
-            factors.append((-1, "someone else's draft"))
+            factors.append(_Factor(-1, "someone else's draft"))
     return factors
 
 

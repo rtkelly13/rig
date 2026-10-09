@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from desktop_manager.chrome.cli import render_site_plan
 from desktop_manager.chrome.dedupe import DedupePlan, plan_dedupe
 from desktop_manager.chrome.pr_prune import apply_plans, plan_prune
+from desktop_manager.chrome.render import render_site_plan
 from desktop_manager.chrome.site_rules import identify
 from shared_utilities.github_prs import Resolution
 from tests.desktop_manager.test_chrome_pr_prune import SEP, Browser, FakeActions, pr_title

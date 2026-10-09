@@ -1,31 +1,5 @@
 {
     "files": {
-        "./src/desktop_manager/chrome/cli.py": [
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 30,
-                    "endColumn": 33,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 38,
-                    "endColumn": 41,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 56,
-                    "endColumn": 59,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/desktop_manager/chrome/traces.py": [
             {
                 "code": "reportExplicitAny",
@@ -102,8 +76,8 @@
             {
                 "code": "reportExplicitAny",
                 "range": {
-                    "startColumn": 31,
-                    "endColumn": 34,
+                    "startColumn": 33,
+                    "endColumn": 36,
                     "lineCount": 1
                 }
             },
@@ -125,6 +99,40 @@
             }
         ],
         "./src/desktop_manager/chrome/uia.py": [
+            {
+                "code": "reportExplicitAny",
+                "range": {
+                    "startColumn": 13,
+                    "endColumn": 16,
+                    "lineCount": 1
+                }
+            },
+            {
+                "code": "reportExplicitAny",
+                "range": {
+                    "startColumn": 37,
+                    "endColumn": 40,
+                    "lineCount": 1
+                }
+            },
+            {
+                "code": "reportExplicitAny",
+                "range": {
+                    "startColumn": 45,
+                    "endColumn": 48,
+                    "lineCount": 1
+                }
+            }
+        ],
+        "./src/desktop_manager/chrome/uia_core.py": [
+            {
+                "code": "reportExplicitAny",
+                "range": {
+                    "startColumn": 13,
+                    "endColumn": 16,
+                    "lineCount": 1
+                }
+            },
             {
                 "code": "reportExplicitAny",
                 "range": {
@@ -240,8 +248,16 @@
             {
                 "code": "reportExplicitAny",
                 "range": {
-                    "startColumn": 27,
-                    "endColumn": 30,
+                    "startColumn": 20,
+                    "endColumn": 23,
+                    "lineCount": 1
+                }
+            },
+            {
+                "code": "reportExplicitAny",
+                "range": {
+                    "startColumn": 24,
+                    "endColumn": 27,
                     "lineCount": 1
                 }
             },
@@ -320,54 +336,6 @@
             {
                 "code": "reportExplicitAny",
                 "range": {
-                    "startColumn": 78,
-                    "endColumn": 81,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 38,
-                    "endColumn": 41,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 47,
-                    "endColumn": 50,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 61,
-                    "endColumn": 64,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 37,
-                    "endColumn": 40,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 45,
-                    "endColumn": 48,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
                     "startColumn": 52,
                     "endColumn": 55,
                     "lineCount": 1
@@ -400,14 +368,6 @@
             {
                 "code": "reportExplicitAny",
                 "range": {
-                    "startColumn": 76,
-                    "endColumn": 79,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
                     "startColumn": 53,
                     "endColumn": 56,
                     "lineCount": 1
@@ -418,6 +378,14 @@
                 "range": {
                     "startColumn": 73,
                     "endColumn": 76,
+                    "lineCount": 1
+                }
+            },
+            {
+                "code": "reportExplicitAny",
+                "range": {
+                    "startColumn": 61,
+                    "endColumn": 64,
                     "lineCount": 1
                 }
             },

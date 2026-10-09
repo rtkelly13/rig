@@ -2,8 +2,15 @@ from __future__ import annotations
 
 import pytest
 
-from desktop_manager.chrome.cli import render_saved_groups
-from desktop_manager.chrome.saved_groups import SavedGroup, parse_chip_name, plan_consolidation, union_of_bars
+from desktop_manager.chrome.render import render_saved_groups
+from desktop_manager.chrome.saved_groups import (
+    ChipName,
+    OpenDuplicate,
+    SavedGroup,
+    parse_chip_name,
+    plan_consolidation,
+    union_of_bars,
+)
 
 
 def bar(*chips: str, profile: str = "Default") -> list[SavedGroup]:
@@ -15,12 +22,12 @@ class TestParseChipName:
     @pytest.mark.parametrize(
         ("name", "expected"),
         [
-            (" Google group – Opened", ("Google", True)),
-            (" data-platform group – Closed", ("data-platform", False)),
-            ("Release group 2 group – Closed", ("Release group 2", False)),
+            (" Google group – Opened", ChipName("Google", True)),
+            (" data-platform group – Closed", ChipName("data-platform", False)),
+            ("Release group 2 group – Closed", ChipName("Release group 2", False)),
         ],
     )
-    def test_reads_title_and_state(self, name: str, expected: tuple[str, bool]) -> None:
+    def test_reads_title_and_state(self, name: str, expected: ChipName) -> None:
         assert parse_chip_name(name) == expected
 
     @pytest.mark.parametrize("name", ["Tab groups", "Google", " Google group - Opened", ""])
@@ -56,7 +63,7 @@ class TestPlanConsolidation:
     def test_never_deletes_an_open_copy_and_reports_open_duplicates(self) -> None:
         plan = plan_consolidation(bar("+Claude", "+Claude"))
         assert plan.deletes == ()
-        assert plan.open_duplicates == (("Default", "Claude", 2),)
+        assert plan.open_duplicates == (OpenDuplicate("Default", "Claude", 2),)
 
     def test_titles_are_matched_per_profile(self) -> None:
         plan = plan_consolidation([*bar("+Google"), *bar("-Google", profile="Profile 4")])

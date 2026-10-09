@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from desktop_manager.chrome.tabs import ChromeWindow, screen_order
+from desktop_manager.chrome.tabs import ChromeWindow, ScreenPoint, WindowRect, screen_order
 
 pytestmark = pytest.mark.ci
 
@@ -22,8 +22,8 @@ def window(
         minimized=False,
         desktop_number=desktop,
         tabs=(),
-        rect=(left, top, left + 800, top + 600),
-        monitor=monitor,
+        rect=WindowRect(left, top, left + 800, top + 600),
+        monitor=ScreenPoint(*monitor) if monitor is not None else None,
     )
 
 

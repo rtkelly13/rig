@@ -58,26 +58,23 @@ _SITE_OF_RULE = {
     "youtrack": "YouTrack",
 }
 #: Titles `identify` leaves unkeyed (app shells, lists, searches) that still belong to a site.
-_SITE_TITLES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "Google",
-        re.compile(
-            r" - Google (?:Search|Docs|Sheets|Slides|Forms|Drive)$"
-            r"| - (?:Gmail|Google Calendar|(?:Google )?Gemini)$|^(?:Google )?Gemini$"
-        ),
+_SITE_TITLES: dict[str, re.Pattern[str]] = {
+    "Google": re.compile(
+        r" - Google (?:Search|Docs|Sheets|Slides|Forms|Drive)$"
+        r"| - (?:Gmail|Google Calendar|(?:Google )?Gemini)$|^(?:Google )?Gemini$"
     ),
-    ("Asana", re.compile(r"(?:^| - )Asana$")),
-    ("YouTrack", re.compile(r"\bYouTrack\b")),
-    ("Claude", re.compile(r"(?:^| - )Claude(?: Code)?$")),
-)
+    "Asana": re.compile(r"(?:^| - )Asana$"),
+    "YouTrack": re.compile(r"\bYouTrack\b"),
+    "Claude": re.compile(r"(?:^| - )Claude(?: Code)?$"),
+}
 #: Sites by the host history ties a title to, for titles that name no site.
-_SITE_HOSTS: tuple[tuple[str, str], ...] = (
-    ("claude.ai", "Claude"),
-    ("google.com", "Google"),
-    ("app.asana.com", "Asana"),
-    ("youtrack.cloud", "YouTrack"),
-    ("myjetbrains.com", "YouTrack"),
-)
+_SITE_HOSTS: dict[str, str] = {
+    "claude.ai": "Claude",
+    "google.com": "Google",
+    "app.asana.com": "Asana",
+    "youtrack.cloud": "YouTrack",
+    "myjetbrains.com": "YouTrack",
+}
 #: Hosts whose tabs may be a live call, whatever their title.
 _CALL_HOSTS = ("meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com", "whereby.com", "meet.jit.si")
 
@@ -108,7 +105,7 @@ def site_of(title: str, host: str | None = None) -> str | None:
     identity = identify(text)
     if identity is not None and identity.site in _SITE_OF_RULE:
         return _SITE_OF_RULE[identity.site]
-    for site, pattern in _SITE_TITLES:
+    for site, pattern in _SITE_TITLES.items():
         if pattern.search(text):
             return site
     return site_of_host(host) if host is not None else None
@@ -118,7 +115,7 @@ def site_of_host(host: str) -> str | None:
     name = host.lower()
     if any(name == call or name.endswith("." + call) for call in _CALL_HOSTS):
         return None
-    for domain, site in _SITE_HOSTS:
+    for domain, site in _SITE_HOSTS.items():
         if name == domain or name.endswith("." + domain):
             return site
     return None
@@ -197,6 +194,14 @@ class GroupPlan:
         return list(dict.fromkeys(ungroup.window_number for ungroup in self.ungroups))
 
 
+@dataclass(frozen=True, slots=True)
+class _NumberedWindow:
+    """A window with its 1-based number in the order the windows were given."""
+
+    number: int
+    window: ChromeWindow
+
+
 @dataclass(slots=True)
 class _Found:
     window: ChromeWindow
@@ -233,13 +238,14 @@ def plan_groups(
     blocked: list[BlockedKey] = []
     already = elsewhere = 0
 
-    profiles: dict[str, list[tuple[int, ChromeWindow]]] = defaultdict(list)
+    profiles: dict[str, list[_NumberedWindow]] = defaultdict(list)
     for number, window in enumerate(windows, start=1):
-        profiles[window.profile_key].append((number, window))
+        profiles[window.profile_key].append(_NumberedWindow(number, window))
 
     for profile_key, profile_windows in profiles.items():
         eligible: set[int] = set()
-        for number, window in profile_windows:
+        for numbered in profile_windows:
+            number, window = numbered.number, numbered.window
             if not all_desktops and current_desktop is not None and window.desktop_number != current_desktop:
                 where = (
                     f"desktop {window.desktop_number}" if window.desktop_number is not None else "an unknown desktop"
@@ -255,7 +261,7 @@ def plan_groups(
         elsewhere += result.elsewhere
 
     order = _execution_order(moves)
-    moves.sort(key=lambda move: (order[move.window_number], _step_rank(move)))
+    moves.sort(key=lambda move: _step(move, order[move.window_number]))
     ungroups.sort(key=lambda ungroup: ungroup.window_number)
     skipped.sort(key=lambda skip: skip.window_number)
     return GroupPlan(tuple(moves), tuple(skipped), already, elsewhere, tuple(ungroups), tuple(blocked))
@@ -266,14 +272,15 @@ def _profile(window: ChromeWindow) -> str:
 
 
 def _plan_profile(
-    profile_windows: Sequence[tuple[int, ChromeWindow]],
+    profile_windows: Sequence[_NumberedWindow],
     eligible: set[int],
     min_size: int,
     hosts: Mapping[str, str],
 ) -> GroupPlan:
     keys = _keys(profile_windows, hosts)
     groups: dict[str, dict[tuple[int, ...], list[_Found]]] = defaultdict(dict)
-    for number, window in profile_windows:
+    for numbered in profile_windows:
+        number, window = numbered.number, numbered.window
         for tab in window.tabs:
             if tab.group is not None:
                 groups[tab.group.title].setdefault(tab.group.runtime_id, []).append(_Found(window, number, tab))
@@ -368,11 +375,12 @@ def _review_window(keys: Iterable[_Key], eligible: set[int]) -> _Found | None:
     return counts[best][0]
 
 
-def _keys(profile_windows: Sequence[tuple[int, ChromeWindow]], hosts: Mapping[str, str]) -> dict[str, _Key]:
+def _keys(profile_windows: Sequence[_NumberedWindow], hosts: Mapping[str, str]) -> dict[str, _Key]:
     """Every repo and site among the profile's movable tabs, titled so no two share a title."""
     repos: dict[str, Repo] = {}
     keys: dict[str, _Key] = {}
-    for number, window in profile_windows:
+    for numbered in profile_windows:
+        number, window = numbered.number, numbered.window
         for tab in window.tabs:
             if tab.pinned:
                 continue
@@ -396,11 +404,17 @@ def _move(found: _Found, spec: _Key, profile: str, home: ChromeWindow, home_numb
     return GroupMove(found.tab, found.number, profile, spec.key, spec.title, new, home.hwnd, home_number)
 
 
-def _step_rank(move: GroupMove) -> tuple[int, int]:
-    """Within a window: create groups, then join groups here, then send tabs to other windows."""
-    if move.new:
-        return (0, move.tab.index)
-    return (2 if move.crosses else 1, move.tab.index)
+@dataclass(frozen=True, slots=True, order=True)
+class _Step:
+    window: int
+    phase: int
+    index: int
+
+
+def _step(move: GroupMove, window_rank: int) -> _Step:
+    """Window by window; within one: create groups, then join groups here, then send tabs to other windows."""
+    phase = 0 if move.new else 2 if move.crosses else 1
+    return _Step(window_rank, phase, move.tab.index)
 
 
 def _execution_order(moves: Sequence[GroupMove]) -> dict[int, int]:

@@ -7,8 +7,8 @@ from itertools import count
 
 import pytest
 
-from desktop_manager.chrome.cli import render_group_plan
 from desktop_manager.chrome.grouping import GroupPlan, Repo, SkippedWindow, plan_groups, repo_of, site_of
+from desktop_manager.chrome.render import render_group_plan
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup
 
 pytestmark = pytest.mark.ci

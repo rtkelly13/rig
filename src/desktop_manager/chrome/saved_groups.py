@@ -41,11 +41,34 @@ class SavedGroupDelete:
     closed_copies: int
 
 
+@dataclass(slots=True, frozen=True)
+class ChipName:
+    """What a saved-group chip's accessible name says: the group's title and whether it is open."""
+
+    title: str
+    opened: bool
+
+
+@dataclass(slots=True, frozen=True)
+class OpenDuplicate:
+    """A title saved more than once with `count` copies open."""
+
+    profile: str
+    title: str
+    count: int
+
+
+@dataclass(slots=True, frozen=True)
+class _ProfileTitle:
+    profile: str
+    title: str
+
+
 @dataclass(frozen=True)
 class ConsolidationPlan:
     deletes: tuple[SavedGroupDelete, ...]
     #: Titles with more than one open copy: Chrome must have them open, so they are only reported.
-    open_duplicates: tuple[tuple[str, str, int], ...]
+    open_duplicates: tuple[OpenDuplicate, ...]
     groups: tuple[SavedGroup, ...]
 
     @property
@@ -53,12 +76,12 @@ class ConsolidationPlan:
         return sum(delete.count for delete in self.deletes)
 
 
-def parse_chip_name(name: str) -> tuple[str, bool] | None:
-    """`' Google group – Opened'` -> `('Google', True)`; None for anything else on the bar."""
+def parse_chip_name(name: str) -> ChipName | None:
+    """`' Google group – Opened'` -> `ChipName('Google', True)`; None for anything else on the bar."""
     match = _CHIP_PATTERN.match(name)
     if match is None:
         return None
-    return match.group("title"), match.group("state") == "Opened"
+    return ChipName(match.group("title"), match.group("state") == "Opened")
 
 
 def union_of_bars(bars: Iterable[Sequence[SavedGroup]]) -> list[SavedGroup]:
@@ -76,18 +99,18 @@ def union_of_bars(bars: Iterable[Sequence[SavedGroup]]) -> list[SavedGroup]:
 def plan_consolidation(groups: Iterable[SavedGroup]) -> ConsolidationPlan:
     """What to delete so each title keeps one saved copy: the open one, else the leftmost closed one."""
     ordered = sorted(groups, key=lambda group: (group.profile, group.position))
-    by_title: dict[tuple[str, str], list[SavedGroup]] = {}
+    by_title: dict[_ProfileTitle, list[SavedGroup]] = {}
     for group in ordered:
-        by_title.setdefault((group.profile, group.title), []).append(group)
+        by_title.setdefault(_ProfileTitle(group.profile, group.title), []).append(group)
 
     deletes: list[SavedGroupDelete] = []
-    open_duplicates: list[tuple[str, str, int]] = []
-    for (profile, title), copies in by_title.items():
+    open_duplicates: list[OpenDuplicate] = []
+    for key, copies in by_title.items():
         opened = sum(copy.opened for copy in copies)
         closed = len(copies) - opened
         if opened > 1:
-            open_duplicates.append((profile, title, opened))
+            open_duplicates.append(OpenDuplicate(key.profile, key.title, opened))
         surplus = closed if opened else closed - 1
         if surplus > 0:
-            deletes.append(SavedGroupDelete(profile, title, surplus, opened, closed))
+            deletes.append(SavedGroupDelete(key.profile, key.title, surplus, opened, closed))
     return ConsolidationPlan(deletes=tuple(deletes), open_duplicates=tuple(open_duplicates), groups=tuple(ordered))

@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from desktop_manager.chrome.tabs import parse_group_header, parse_tab_name
-from desktop_manager.chrome.uia import (
-    names_window,
+from desktop_manager.chrome.uia import names_window
+from desktop_manager.chrome.window_info import (
     profile_dir_from_relaunch_command,
     profile_name_from_relaunch_display_name,
 )

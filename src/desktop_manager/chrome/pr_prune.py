@@ -167,18 +167,16 @@ def plan_prune(windows: Sequence[ChromeWindow], resolution: Resolution) -> Prune
     reports: list[Report] = []
     kept: list[PrTab] = []
     for profile in sorted(by_profile):
-        profile_closes, profile_reports, profile_kept = _plan_profile(by_profile[profile], resolution.states, chains)
-        closes.extend(profile_closes)
-        reports.extend(profile_reports)
-        kept.extend(profile_kept)
+        planned = _plan_profile(by_profile[profile], resolution.states, chains)
+        closes.extend(planned.closes)
+        reports.extend(planned.reports)
+        kept.extend(planned.kept)
     return PrunePlan(
         closes=tuple(closes), reports=tuple(reports), kept=tuple(kept), prs=frozenset(item.pr for item in items)
     )
 
 
-def _plan_profile(
-    items: list[PrTab], states: dict[PrRef, PrState], chains: list[RepoChain]
-) -> tuple[list[PlannedClose], list[Report], list[PrTab]]:
+def _plan_profile(items: list[PrTab], states: dict[PrRef, PrState], chains: list[RepoChain]) -> _ProfilePlan:
     by_pr: dict[PrRef, list[PrTab]] = defaultdict(list)
     for item in items:
         by_pr[item.pr].append(item)
@@ -200,7 +198,7 @@ def _plan_profile(
             open_prs.add(pr)
 
     # Rule 3: PR-level decisions first, so a chain keeper's duplicates are settled by rule 1 below.
-    superseded: dict[PrRef, tuple[CloseKind, str, PrRef]] = {}
+    superseded: dict[PrRef, _Superseded] = {}
     for chain in chains:
         with_tabs = [member for member in chain.members if member in open_prs]
         if len(with_tabs) < 2:
@@ -211,7 +209,7 @@ def _plan_profile(
                 reason = f"superseded by #{keeper.number} (stack bottom)"
             else:
                 reason = f"queued behind #{keeper.number}"
-            superseded.setdefault(member, (chain.kind, reason, keeper))
+            superseded.setdefault(member, _Superseded(chain.kind, reason, keeper))
 
     # Rule 1 over every open PR that survives the chains; the chain keeper's kept tab is found here.
     kept_tab: dict[PrRef, PrTab] = {}
@@ -227,10 +225,11 @@ def _plan_profile(
         )
 
     for pr in sorted(superseded):
-        kind, reason, keeper_pr = superseded[pr]
-        keeper_item = kept_tab.get(keeper_pr)
+        by = superseded[pr]
+        keeper_item = kept_tab.get(by.keeper)
         closes.extend(
-            PlannedClose(item, kind, reason, keeper=keeper_item.tab if keeper_item else None) for item in by_pr[pr]
+            PlannedClose(item, by.kind, by.reason, keeper=keeper_item.tab if keeper_item else None)
+            for item in by_pr[pr]
         )
 
     # Pinned and audible tabs are never closed, whatever the rule said.
@@ -243,12 +242,38 @@ def _plan_profile(
             kept.append(close.item)
         else:
             safe.append(close)
-    return safe, reports, kept
+    return _ProfilePlan(safe, reports, kept)
 
 
-def keeper_preference(item: PlacedTab) -> tuple[bool, bool, int, int]:
+@dataclass(slots=True, frozen=True)
+class _ProfilePlan:
+    closes: list[PlannedClose]
+    reports: list[Report]
+    kept: list[PrTab]
+
+
+@dataclass(slots=True, frozen=True)
+class _Superseded:
+    """An open PR whose tabs close because `keeper` heads its chain."""
+
+    kind: CloseKind
+    reason: str
+    keeper: PrRef
+
+
+@dataclass(slots=True, frozen=True, order=True)
+class KeeperPreference:
+    """Ordered so the tab to keep sorts first."""
+
+    unselected: bool
+    unloaded: bool
+    window_age: int
+    index: int
+
+
+def keeper_preference(item: PlacedTab) -> KeeperPreference:
     """Active tab first, then a loaded one, then the leftmost in the oldest window."""
-    return (not item.tab.selected, not item.tab.loaded, item.window_age, item.tab.index)
+    return KeeperPreference(not item.tab.selected, not item.tab.loaded, item.window_age, item.tab.index)
 
 
 def describe(item: PlacedTab) -> str:
@@ -272,7 +297,7 @@ class TabActions(Protocol):
 
     def restore_selection(
         self, before: Iterable[ChromeWindow], *, fallbacks: dict[int, ChromeTab] | None = None
-    ) -> list[tuple[int, ChromeTab | None]]: ...
+    ) -> dict[int, ChromeTab | None]: ...
 
 
 @dataclass(frozen=True)
@@ -335,12 +360,12 @@ class HeldPlan:
     """What is left of the plans once `hold_unattended` has taken out what nobody watched."""
 
     closes: tuple[PlannedTabClose, ...]
+    #: The closes taken out, left for an attended run.
+    held: tuple[PlannedTabClose, ...] = ()
 
 
-def hold_unattended(
-    plans: Sequence[ClosePlan], *, foreground_hwnd: int | None
-) -> tuple[HeldPlan, tuple[PlannedTabClose, ...]]:
-    """Split planned closes into (safe to run with nobody watching, held back).
+def hold_unattended(plans: Sequence[ClosePlan], *, foreground_hwnd: int | None) -> HeldPlan:
+    """Split planned closes into those safe to run with nobody watching and those held back.
 
     A scheduled run holds back every tab that is some window's active tab - it is
     what the user last looked at there - and everything in the foreground window,
@@ -351,4 +376,4 @@ def hold_unattended(
     for close in (close for plan in plans for close in plan.closes):
         tab = close.item.tab
         (held if tab.selected or tab.window_hwnd == foreground_hwnd else kept).append(close)
-    return HeldPlan(tuple(kept)), tuple(held)
+    return HeldPlan(tuple(kept), tuple(held))

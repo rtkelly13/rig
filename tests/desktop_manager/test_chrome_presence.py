@@ -5,9 +5,9 @@ import sys
 import pytest
 
 from desktop_manager.chrome import presence
-from desktop_manager.chrome.cli import live_call, unattended_group_block
 from desktop_manager.chrome.presence import Block, wait_until_clear
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, parse_tab_name
+from desktop_manager.chrome.unattended import live_call, unattended_group_block
 
 
 class _Clock:
@@ -27,7 +27,7 @@ def _blocks(clock: _Clock, clear_at: float, hint: bool = False):
     def blocked() -> Block | None:
         if clock.now >= clear_at:
             return None
-        return "busy", (clear_at - clock.now if hint else None)
+        return Block("busy", clear_at - clock.now if hint else None)
 
     return blocked
 
@@ -70,7 +70,7 @@ def test_capped_pauses_catch_an_idle_spell_well_before_a_five_minute_lock():
 
     def blocked() -> Block | None:
         idle = clock.now - went_idle if clock.now >= went_idle else 0.0
-        return None if idle >= 60 else ("busy", 60 - idle)
+        return None if idle >= 60 else Block("busy", 60 - idle)
 
     outcome = wait_until_clear(blocked, budget_seconds=3600, max_pause=60, sleep=clock.sleep, clock=clock)
     assert outcome.ready is True
@@ -153,25 +153,27 @@ def test_block_reports_a_live_call_once_idle(monkeypatch: pytest.MonkeyPatch, no
     monkeypatch.setattr(presence, "session_locked", lambda: False)
     monkeypatch.setattr(presence, "idle_seconds", lambda: 120.0)
     windows = [_window("Meet – abc-defg-hij - Camera and microphone recording")]
-    reason, hint = unattended_group_block(lambda: windows, idle_minutes=1) or ("", 0.0)
-    assert "camera and microphone recording" in reason
-    assert hint is None
+    block = unattended_group_block(lambda: windows, idle_minutes=1)
+    assert block is not None
+    assert "camera and microphone recording" in block.reason
+    assert block.clears_in is None
 
 
 @pytest.mark.ci
 def test_block_reports_a_locked_session_first(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(presence, "session_locked", lambda: True)
     monkeypatch.setattr(presence, "idle_seconds", lambda: 9999.0)
-    assert unattended_group_block(lambda: [], idle_minutes=1) == ("the session is locked", None)
+    assert unattended_group_block(lambda: [], idle_minutes=1) == Block("the session is locked")
 
 
 @pytest.mark.ci
 def test_block_says_how_long_until_idle_is_enough(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(presence, "session_locked", lambda: False)
     monkeypatch.setattr(presence, "idle_seconds", lambda: 20.0)
-    reason, hint = unattended_group_block(lambda: [], idle_minutes=1) or ("", None)
-    assert "20s ago" in reason
-    assert hint == pytest.approx(40.0)
+    block = unattended_group_block(lambda: [], idle_minutes=1)
+    assert block is not None
+    assert "20s ago" in block.reason
+    assert block.clears_in == pytest.approx(40.0)
 
 
 @pytest.mark.ci

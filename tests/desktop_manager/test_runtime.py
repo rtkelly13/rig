@@ -204,7 +204,7 @@ def test_install_startup_from_a_copy_follows_current_and_logs_outside_it(monkeyp
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr("desktop_manager.cli.__file__", str(copy / "src" / "desktop_manager" / "cli.py"))
-    monkeypatch.setattr("desktop_manager.cli._current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: tmp_path / "startup")
     monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n")
     monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_runner_script", fake_runner)
