@@ -102,6 +102,14 @@ def load_skill_activation_state(home: Path | None = None) -> list[str]:
     return sorted(set(raw))
 
 
+@dataclass(frozen=True, slots=True)
+class _SkillSource:
+    """A directory searched for skills, and the label its skills are reported under."""
+
+    name: str
+    path: Path
+
+
 def _save_skill_activation_state(names: Sequence[str], home: Path | None = None) -> None:
     target = get_skill_activation_state_path(home)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -112,7 +120,7 @@ def _resolve_activation_names(
     names: Sequence[str],
     all_skills: bool,
     search_paths: Sequence[Path] | None = None,
-) -> tuple[list[str], list[SkillManifest]]:
+) -> list[str]:
     discovered = discover_all_skills(
         search_paths=search_paths,
         allowlist=None,
@@ -121,12 +129,12 @@ def _resolve_activation_names(
     )
     by_name = {skill.name: skill for skill in discovered}
     if all_skills:
-        return sorted(by_name), discovered
+        return sorted(by_name)
     selected = sorted({name.strip() for name in names if name.strip()})
     unknown = [name for name in selected if name not in by_name]
     if unknown:
         raise ValueError(f"Unknown skill(s): {', '.join(unknown)}")
-    return selected, discovered
+    return selected
 
 
 def activate_skills(
@@ -138,7 +146,7 @@ def activate_skills(
     search_paths: Sequence[Path] | None = None,
 ) -> dict[CliSystem, int]:
     """Add a reversible overlay of selected hidden skills to each target system."""
-    selected, _discovered = _resolve_activation_names(names, all_skills, search_paths)
+    selected = _resolve_activation_names(names, all_skills, search_paths)
     allowlist = load_estate_allowlist()
     overlay = [name for name in selected if not is_skill_allowed(name, allowlist)]
     results = sync_skill_symlinks(
@@ -356,37 +364,38 @@ def discover_all_skills(
     skills: list[SkillManifest] = []
     seen_names: set[str] = set()
 
-    candidate_sources: list[tuple[str, Path]] = []
+    candidate_sources: list[_SkillSource] = []
 
     if search_paths is not None:
-        candidate_sources.extend((p.name, p) for p in search_paths)
+        candidate_sources.extend(_SkillSource(p.name, p) for p in search_paths)
     else:
         # 1. Local workspace repository skills (if present and distinct)
         cwd_skills = Path.cwd() / "skills"
         canonical_skills = get_canonical_repo_skills_dir()
 
         if cwd_skills.is_dir() and cwd_skills.resolve() != canonical_skills.resolve():
-            candidate_sources.append(("workspace", cwd_skills))
+            candidate_sources.append(_SkillSource("workspace", cwd_skills))
 
         # 2. Canonical shared-utilities skills
         if canonical_skills.is_dir():
-            candidate_sources.append(("shared-utilities", canonical_skills))
+            candidate_sources.append(_SkillSource("shared-utilities", canonical_skills))
 
         # 3. User personal custom overrides
         user_custom = Path.home() / ".config" / "devenv" / "skills"
         if user_custom.is_dir():
-            candidate_sources.append(("user-custom", user_custom))
+            candidate_sources.append(_SkillSource("user-custom", user_custom))
 
         # 5. Vendored plugins store
         vendors_dir = Path.home() / ".config" / "devenv" / "vendors"
         if vendors_dir.is_dir():
             for vendor_folder in sorted(vendors_dir.iterdir()):
                 if vendor_folder.is_dir() and not vendor_folder.name.startswith("."):
-                    candidate_sources.append((vendor_folder.name, vendor_folder))
+                    candidate_sources.append(_SkillSource(vendor_folder.name, vendor_folder))
 
     ignored_subdirs = frozenset({"node_modules", "dist", "build", "temp", ".git", "__pycache__"})
 
-    for source_name, source_dir in candidate_sources:
+    for source in candidate_sources:
+        source_name, source_dir = source.name, source.path
         if not source_dir.is_dir():
             continue
 

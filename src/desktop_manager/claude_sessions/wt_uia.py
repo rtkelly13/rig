@@ -34,7 +34,6 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
 
@@ -50,7 +49,7 @@ class TerminalAutomationError(RuntimeError):
 
 # --- win32 plumbing -----------------------------------------------------------------------------
 
-_user32: Any = None
+_user32: object = None
 _EnumProc = None
 if sys.platform == "win32":
     _user32 = ctypes.windll.user32
@@ -79,7 +78,7 @@ def _process_image(hwnd: int) -> str:
 
     pid = wintypes.DWORD()
     _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    kernel32: Any = ctypes.windll.kernel32
+    kernel32: object = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x1000, False, pid.value)
     if not handle:
         return ""
@@ -237,21 +236,21 @@ class WindowsTerminalUia:
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient
 
-        self._u: Any = UIAutomationClient
-        self._uia: Any = comtypes.client.CreateObject(
+        self._u: object = UIAutomationClient
+        self._uia: object = comtypes.client.CreateObject(
             UIAutomationClient.CUIAutomation, interface=UIAutomationClient.IUIAutomation
         )
 
-    def _condition(self, prop: int, value: object) -> Any:
+    def _condition(self, prop: int, value: object) -> object:
         return self._uia.CreatePropertyCondition(prop, value)
 
-    def _island(self, hwnd: int) -> Any:
+    def _island(self, hwnd: int) -> object:
         sites = [child for child in _enum(hwnd) if _class_name(child) == _INPUT_SITE_CLASS]
         if not sites:
             raise TerminalAutomationError(f"window {hwnd} has no XAML input site")
         return self._uia.ElementFromHandle(sites[0])
 
-    def _tab_elements(self, hwnd: int) -> list[Any]:
+    def _tab_elements(self, hwnd: int) -> list[object]:
         strip = self._island(hwnd).FindFirst(
             self._u.TreeScope_Descendants, self._condition(self._u.UIA_AutomationIdPropertyId, "TabListView")
         )
@@ -263,12 +262,12 @@ class WindowsTerminalUia:
         )
         return [items.GetElement(i) for i in range(items.Length)]
 
-    def _selection(self, element: Any) -> Any:
+    def _selection(self, element: object) -> object:
         return element.GetCurrentPattern(self._u.UIA_SelectionItemPatternId).QueryInterface(
             self._u.IUIAutomationSelectionItemPattern
         )
 
-    def _to_tab(self, index: int, element: Any) -> TerminalTab:
+    def _to_tab(self, index: int, element: object) -> TerminalTab:
         return TerminalTab(
             index=index,
             title=element.CurrentName or "",

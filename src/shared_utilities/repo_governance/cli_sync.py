@@ -20,6 +20,7 @@ from shared_utilities.repo_governance.license_manager import (
     inspect_license,
 )
 from shared_utilities.repo_governance.oss_templates import (
+    OssTemplateContext,
     inspect_oss_templates,
     sync_oss_templates,
 )
@@ -184,7 +185,7 @@ def sync_templates_command(
     for target in targets:
         repo_name = get_gh_repo_name(target) or target.name
         contact = email or cfg.contact_email(target.name)
-        ctx = {
+        ctx: OssTemplateContext = {
             "repo_name": target.name,
             "repo_full_name": repo_name,
             "contact_email": contact,

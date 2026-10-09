@@ -22,6 +22,7 @@ through `git worktree remove`.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import pathlib
 import subprocess
 from collections.abc import Mapping
@@ -557,16 +558,15 @@ def check_repo_state(repo: pathlib.Path) -> list[Finding]:
             )
         )
 
-    seen_inodes: set[tuple[int, int]] = set()
+    seen_files: list[os.stat_result] = []
     for todo_name in ("TODO.md", "todo.md"):
         todo_file = repo / todo_name
         if todo_file.is_file():
             try:
                 st = todo_file.stat()
-                file_id = (st.st_dev, st.st_ino)
-                if file_id in seen_inodes:
+                if any(os.path.samestat(st, seen) for seen in seen_files):
                     continue
-                seen_inodes.add(file_id)
+                seen_files.append(st)
             except OSError:
                 pass
 

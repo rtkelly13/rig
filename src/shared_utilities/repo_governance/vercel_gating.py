@@ -36,7 +36,8 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any
+from http.client import HTTPResponse
+from typing import Annotated
 
 from pydantic import Field
 
@@ -297,7 +298,7 @@ def _refresh_through_cli(auth_file: pathlib.Path) -> str | None:
     return token if isinstance(token, str) and token else None
 
 
-def _open_https(req: urllib.request.Request) -> Any:
+def _open_https(req: urllib.request.Request) -> HTTPResponse:
     """Open a request, refusing any scheme other than https.
 
     bandit flags urlopen (B310) because it will happily open file:// and custom

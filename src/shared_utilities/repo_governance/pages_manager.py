@@ -6,11 +6,12 @@ custom domain (CNAME) assignments, and HTTPS enforcement via the GitHub API.
 
 from __future__ import annotations
 
-import json
 import subprocess
-from typing import Any
+from dataclasses import dataclass
+from typing import Required, TypedDict
 
 from shared_utilities.repo_governance.policy_config import PagesPolicy
+from shared_utilities.typed_json import JsonObject, JsonValue, decode_json
 
 __all__ = [
     "align_pages",
@@ -18,7 +19,44 @@ __all__ = [
 ]
 
 
-def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> dict[str, Any]:
+class PagesInspection(TypedDict, total=False):
+    """A repo's GitHub Pages configuration against its policy."""
+
+    enabled: Required[bool]
+    cname: Required[str | None]
+    build_type: Required[str | None]
+    https_enforced: Required[bool]
+    status: Required[str | None]
+    html_url: Required[str | None]
+    is_aligned: Required[bool]
+    drift_reasons: Required[list[str]]
+    raw: JsonObject
+    error: str | None
+
+
+class PagesAlignResult(TypedDict, total=False):
+    """Outcome of aligning a repo's GitHub Pages with its policy."""
+
+    status: Required[str]
+    repo: Required[str]
+    details: str
+    action: str
+    error: str
+    actions: list[str]
+    actions_taken: list[str]
+    drift_reasons: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class _Pages:
+    cname: str | None = None
+    build_type: str | None = None
+    https_enforced: bool = False
+    status: str | None = None
+    html_url: str | None = None
+
+
+def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesInspection:
     """Inspects the current GitHub Pages configuration for *repo_name* via gh API.
 
     Returns a status dict detailing whether Pages is enabled, the build type,
@@ -31,13 +69,14 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> dict[s
             text=True,
             check=True,
         )
-        data = json.loads(res.stdout)
+        data = decode_json(dict[str, JsonValue], res.stdout)
+        pages = decode_json(_Pages, res.stdout)
 
-        cname = data.get("cname")
-        build_type = data.get("build_type")
-        https_enforced = data.get("https_enforced", False)
-        status = data.get("status")
-        html_url = data.get("html_url")
+        cname = pages.cname
+        build_type = pages.build_type
+        https_enforced = pages.https_enforced
+        status = pages.status
+        html_url = pages.html_url
 
         is_aligned = True
         drift_reasons: list[str] = []
@@ -99,7 +138,7 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> dict[s
         }
 
 
-def align_pages(repo_name: str, policy: PagesPolicy, dry_run: bool = False) -> dict[str, Any]:
+def align_pages(repo_name: str, policy: PagesPolicy, dry_run: bool = False) -> PagesAlignResult:
     """Applies GitHub Pages configuration according to *policy*.
 
     - Enables Pages with build_type='workflow' if not currently enabled.

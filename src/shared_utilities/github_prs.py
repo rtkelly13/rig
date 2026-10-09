@@ -56,7 +56,7 @@ GhRunner = Callable[[str], GhResult]
 
 def run_gh(query: str) -> GhResult:
     """Run one GraphQL query. stdin is never inherited, so a caller speaking a protocol on stdio is safe."""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
         done = subprocess.run(
             ["gh", "api", "graphql", "-f", f"query={query}"],

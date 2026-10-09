@@ -26,6 +26,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+from dataclasses import dataclass
 
 import typer
 from rich.console import Console
@@ -68,7 +69,8 @@ def _root(explicit: str | None) -> pathlib.Path:
 
 def _clones(root: pathlib.Path, *, refresh: bool, quiet: bool) -> list[pathlib.Path]:
     """Resolve the clone list, reporting cache provenance to stderr."""
-    found, cached = discovery.repos(root, refresh=refresh)
+    discovered = discovery.repos(root, refresh=refresh)
+    found, cached = discovered.paths, discovered.from_cache
     if not quiet:
         age = discovery.cache_age(root)
         provenance = f"cached {_ago(age)}" if cached and age else "freshly scanned"
@@ -306,7 +308,8 @@ def reclaim(
             )
 
         for entry in entries:
-            status, style = _reclaim_one(clone, entry, apply=apply, force=force)
+            outcome = _reclaim_one(clone, entry, apply=apply, force=force)
+            status, style = outcome.status, outcome.style
             if status == "removed":
                 freed += entry.bytes_used
             elif status == "would remove":
@@ -333,10 +336,18 @@ def reclaim(
             console.print(f"  [dim]{line}[/dim]")
 
 
+@dataclass(frozen=True, slots=True)
+class _ReclaimOutcome:
+    """What happened to one reclaimable entry, and the rich style to show it in."""
+
+    status: str
+    style: str
+
+
 def _reclaim_one(
     clone: pathlib.Path, entry: reclaim_mod.Reclaimable, *, apply: bool, force: bool = False
-) -> tuple[str, str]:
-    """Remove one entry, or say what would happen. Returns (status, rich style).
+) -> _ReclaimOutcome:
+    """Remove one entry, or say what would happen. Returns the status and its rich style.
 
     A worktree is the only entry kind that can hold live state, so it is the only
     one with refusals — and `force` overrides them, because occasionally you do
@@ -346,26 +357,28 @@ def _reclaim_one(
         from shared_utilities.estate.checks import is_dirty, orphaned_count
 
         if not force and is_dirty(entry.path):
-            return "dirty worktree", "yellow"
+            return _ReclaimOutcome("dirty worktree", "yellow")
         # commits on no remote, not "ahead of upstream" — see `orphaned_count`
         if not force and orphaned_count(entry.path):
-            return "only copy", "yellow"
+            return _ReclaimOutcome("only copy", "yellow")
         if not apply:
-            return "would remove", "cyan"
+            return _ReclaimOutcome("would remove", "cyan")
         done = subprocess.run(
             ["git", "worktree", "remove", str(entry.path)], cwd=clone, capture_output=True, check=False
         )
-        return ("removed", "bold green") if done.returncode == 0 else ("failed", "bold red")
+        return (
+            _ReclaimOutcome("removed", "bold green") if done.returncode == 0 else _ReclaimOutcome("failed", "bold red")
+        )
 
     if clone.resolve() not in entry.path.resolve().parents:
-        return "outside clone", "bold red"
+        return _ReclaimOutcome("outside clone", "bold red")
     if not apply:
-        return "would remove", "cyan"
+        return _ReclaimOutcome("would remove", "cyan")
     try:
         shutil.rmtree(entry.path)
     except OSError:
-        return "failed", "bold red"
-    return "removed", "bold green"
+        return _ReclaimOutcome("failed", "bold red")
+    return _ReclaimOutcome("removed", "bold green")
 
 
 def _parse_size(text: str) -> int:
@@ -552,7 +565,8 @@ def clones_command(
 ) -> None:
     """Show the cached clone list, and when it was last scanned."""
     scan_root = _root(root)
-    found, cached = discovery.repos(scan_root, refresh=refresh)
+    discovered = discovery.repos(scan_root, refresh=refresh)
+    found, cached = discovered.paths, discovered.from_cache
     age = discovery.cache_age(scan_root)
     console.print(f"[bold]{len(found)}[/bold] clones under {scan_root}")
     provenance = f"cached, scanned {_ago(age)}" if cached else "freshly scanned"

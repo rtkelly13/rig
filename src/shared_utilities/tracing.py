@@ -56,11 +56,13 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Executor, Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Literal, TypeIs
+
+from shared_utilities.typed_json import JsonObject, JsonValue
 
 _ENV_DIR = "SHARED_UTILITIES_TRACE_DIR"
 _ENV_ENABLED = "SHARED_UTILITIES_TRACING"
@@ -81,7 +83,7 @@ class _State:
 
 _state = _State()
 _lock = threading.Lock()
-_buffer: list[dict[str, Any]] = []
+_buffer: list[_Buffered] = []
 _open: dict[str, Span] = {}
 _current: contextvars.ContextVar[Span | None] = contextvars.ContextVar("shared_utilities_span", default=None)
 
@@ -119,6 +121,23 @@ def init_tracing(tool: str) -> None:
         _state.registered = True
 
 
+@dataclass(frozen=True, slots=True)
+class SpanEvent:
+    """Something that happened at one moment inside a span."""
+
+    name: str
+    at_ns: int
+    attributes: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class _Buffered:
+    """A finished span's OTLP record, waiting to be written under its scope."""
+
+    scope: str
+    span: JsonObject
+
+
 @dataclass
 class Span:
     """One timed operation. Attributes may be added until it ends."""
@@ -129,23 +148,23 @@ class Span:
     span_id: str = field(default_factory=lambda: secrets.token_hex(8))
     start_ns: int = field(default_factory=time.time_ns)
     end_ns: int = 0
-    attributes: dict[str, Any] = field(default_factory=dict[str, Any])
-    events: list[tuple[str, int, dict[str, Any]]] = field(default_factory=list[tuple[str, int, dict[str, Any]]])
+    attributes: dict[str, object] = field(default_factory=dict[str, object])
+    events: list[SpanEvent] = field(default_factory=list[SpanEvent])
     error: str = ""
 
-    def set(self, **attrs: Any) -> None:
+    def set(self, **attrs: object) -> None:
         """Attach attributes. Dots are allowed via a dict: `set(**{"git.args": ...})`."""
         self.attributes.update(attrs)
 
-    def event(self, name: str, **attrs: Any) -> None:
+    def event(self, name: str, **attrs: object) -> None:
         """Record something that happened at this moment inside the span."""
-        self.events.append((name, time.time_ns(), attrs))
+        self.events.append(SpanEvent(name=name, at_ns=time.time_ns(), attributes=attrs))
 
-    def record(self) -> dict[str, Any]:
-        status: dict[str, Any] = {"code": 2 if self.error else 1}
+    def record(self) -> JsonObject:
+        status: JsonObject = {"code": 2 if self.error else 1}
         if self.error:
             status["message"] = self.error
-        out: dict[str, Any] = {
+        out: JsonObject = {
             "traceId": _state.trace_id,
             "spanId": self.span_id,
             "parentSpanId": self.parent_id,
@@ -158,31 +177,40 @@ class Span:
         if attributes:
             out["attributes"] = _attrs(attributes)
         if self.events:
-            out["events"] = [
-                {"name": name, "timeUnixNano": str(at), **({"attributes": _attrs(attrs)} if attrs else {})}
-                for name, at, attrs in list(self.events)
-            ]
+            out["events"] = [_event_record(event) for event in list(self.events)]
         return out
 
 
-def _attr_value(value: Any) -> dict[str, Any]:
+def _event_record(event: SpanEvent) -> JsonValue:
+    record: JsonObject = {"name": event.name, "timeUnixNano": str(event.at_ns)}
+    if event.attributes:
+        record["attributes"] = _attrs(event.attributes)
+    return record
+
+
+def _is_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    return isinstance(value, (list, tuple))
+
+
+def _attr_value(value: object) -> JsonObject:
     if isinstance(value, bool):
         return {"boolValue": value}
     if isinstance(value, int):
         return {"intValue": str(value)}
     if isinstance(value, float):
         return {"doubleValue": value}
-    if isinstance(value, (list, tuple)):
-        return {"arrayValue": {"values": [_attr_value(v) for v in value]}}  # pyright: ignore[reportUnknownVariableType]
+    if _is_sequence(value):
+        values: list[JsonValue] = [_attr_value(v) for v in value]
+        return {"arrayValue": {"values": values}}
     return {"stringValue": str(value)}
 
 
-def _attrs(attrs: dict[str, Any]) -> list[dict[str, Any]]:
+def _attrs(attrs: Mapping[str, object]) -> list[JsonValue]:
     return [{"key": key, "value": _attr_value(value)} for key, value in attrs.items()]
 
 
 @contextmanager
-def span(name: str, *, scope: str = "shared_utilities", **attrs: Any) -> Generator[Span]:
+def span(name: str, *, scope: str = "shared_utilities", **attrs: object) -> Generator[Span]:
     """Time the enclosed block as a child of whatever span is current."""
     parent = _current.get()
     current = Span(name=name, scope=scope, parent_id=parent.span_id if parent else "", attributes=dict(attrs))
@@ -229,9 +257,17 @@ def traced[**P, R](name: str, *, scope: str = "shared_utilities") -> Callable[[C
 
 
 def run(
-    args: Sequence[str], *, scope: str = "shared_utilities.subprocess", **kwargs: Any
-) -> subprocess.CompletedProcess[Any]:
-    """`subprocess.run`, recorded as a span with the command, cwd, exit code and duration.
+    args: Sequence[str],
+    *,
+    scope: str = "shared_utilities.subprocess",
+    text: Literal[True] = True,
+    capture_output: bool = False,
+    check: bool = False,
+    timeout: float | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` in text mode, recorded as a span with the command, cwd, exit code and duration.
 
     Exceptions propagate unchanged, so callers keep their own error handling.
     """
@@ -242,13 +278,15 @@ def run(
         s.set(
             **{
                 "process.command": " ".join(argv)[:1000],
-                "process.cwd": str(kwargs.get("cwd") or ""),
-                "process.timeout_s": kwargs.get("timeout") or 0,
+                "process.cwd": str(cwd or ""),
+                "process.timeout_s": timeout or 0,
             }
         )
         start = time.perf_counter()
         try:
-            done = cast("subprocess.CompletedProcess[Any]", subprocess.run(argv, **kwargs))  # noqa: S603 - argv, never a shell string
+            done = subprocess.run(
+                argv, text=text, capture_output=capture_output, check=check, timeout=timeout, cwd=cwd, env=env
+            )
         except subprocess.TimeoutExpired:
             s.set(**{"process.timed_out": True, "process.duration_s": round(time.perf_counter() - start, 4)})
             raise
@@ -259,14 +297,13 @@ def run(
                 "process.timed_out": False,
             }
         )
-        raw: Any = done.stderr
-        if done.returncode != 0 and raw:
-            stderr = raw if isinstance(raw, str) else bytes(raw).decode(errors="replace")
+        stderr: str | None = done.stderr
+        if done.returncode != 0 and stderr:
             s.set(**{"process.stderr_snippet": stderr.strip()[:_SNIPPET]})
         return done
 
 
-def submit[R](pool: Executor, fn: Callable[..., R], /, *args: Any, **kwargs: Any) -> Future[R]:
+def submit[**P, R](pool: Executor, fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Future[R]:
     """`pool.submit`, carrying the caller's span context into the worker thread."""
     ctx = contextvars.copy_context()
     return pool.submit(ctx.run, fn, *args, **kwargs)
@@ -277,7 +314,7 @@ def _emit(finished: Span) -> None:
         return
     record = finished.record()
     with _lock:
-        _buffer.append({"scope": finished.scope, "span": record})
+        _buffer.append(_Buffered(scope=finished.scope, span=record))
         if len(_buffer) >= _FLUSH_AT:
             _flush_locked()
 
@@ -286,9 +323,9 @@ def _flush_locked() -> None:
     if not _buffer or not _enabled():
         _buffer.clear()
         return
-    by_scope: dict[str, list[dict[str, Any]]] = {}
+    by_scope: dict[str, list[JsonValue]] = {}
     for item in _buffer:
-        by_scope.setdefault(item["scope"], []).append(item["span"])
+        by_scope.setdefault(item.scope, []).append(item.span)
     envelope = {
         "resourceSpans": [
             {
@@ -311,7 +348,7 @@ def flush(*, include_open: bool = False) -> None:
     """Write what is buffered now; `include_open` also writes every running span as it stands."""
     with _lock:
         if include_open and _enabled():
-            _buffer.extend({"scope": span.scope, "span": span.record()} for span in list(_open.values()))
+            _buffer.extend(_Buffered(scope=span.scope, span=span.record()) for span in list(_open.values()))
         _flush_locked()
 
 

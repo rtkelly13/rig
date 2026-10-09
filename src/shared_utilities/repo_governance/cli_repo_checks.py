@@ -78,7 +78,7 @@ def status(
 
     for target in targets:
         exist_res = inspect_repo_exists(target)
-        if not exist_res["exists"]:
+        if exist_res["exists"] is False:
             table.add_row(
                 target.name,
                 exist_res.get("repo_name") or "N/A",
@@ -184,7 +184,7 @@ def audit(
     for target in targets:
         total_scanned += 1
         exist_res = inspect_repo_exists(target)
-        if not exist_res["exists"]:
+        if exist_res["exists"] is False:
             console.print(f"[bold red]✗ {target.name}: Repo check failed ({exist_res['status']})[/bold red]")
             drift_count += 1
             continue
@@ -298,7 +298,7 @@ def enforce(
 
     for target in targets:
         exist_res = inspect_repo_exists(target)
-        if not exist_res["exists"]:
+        if exist_res["exists"] is False:
             table.add_row(
                 target.name,
                 exist_res.get("repo_name") or "N/A",

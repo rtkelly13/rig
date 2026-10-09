@@ -116,7 +116,14 @@ def test_clone_project_runs_git_clone_and_links(monkeypatch, tmp_path: Path) -> 
     called: list[list[str]] = []
 
     def fake_run(
-        command: list[str], *, check: bool, capture_output: bool = False, text: bool = False
+        command: list[str],
+        *,
+        check: bool,
+        capture_output: bool = False,
+        text: bool = False,
+        timeout: float | None = None,
+        cwd: object = None,
+        env: object = None,
     ) -> subprocess.CompletedProcess[str]:
         called.append(command)
         clone_target = Path(command[-1])

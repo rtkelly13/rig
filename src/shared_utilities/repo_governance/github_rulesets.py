@@ -3,13 +3,15 @@ from __future__ import annotations
 import json
 import pathlib
 import subprocess
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Required, TypedDict
 
 from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
 from shared_utilities.repo_governance.policy_config import load_policy_config
+from shared_utilities.typed_json import JsonObject, JsonValue, decode_json
 
 # Required status check names, per repository.
 #
@@ -64,9 +66,102 @@ def get_required_checks_for_repo(repo_name: str) -> list[str]:
     return REPO_REQUIRED_CHECKS_MAP.get(repo_name, ["Lint & Typecheck", "Tests & Coverage"])
 
 
-def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
+class RepoSettingsResult(TypedDict, total=False):
+    """Whether a repo's merge settings match the conventions, from `gh api repos/<repo>`."""
+
+    is_aligned: Required[bool]
+    delete_on_merge: bool
+    squash_only: bool
+    auto_merge: bool
+    raw: JsonObject
+    error: str
+
+
+class BranchProtectionResult(TypedDict, total=False):
+    """Whether a branch's protection matches the conventions, from `gh api .../protection`."""
+
+    is_aligned: Required[bool]
+    linear_history: bool
+    reviews_enforced: bool
+    checks_enforced: bool
+    required_checks: list[str]
+    force_pushes_allowed: bool
+    raw: JsonObject
+    status: str
+    url: str
+
+
+class CheckNamesResult(TypedDict):
+    """A repo's required check names against the `pull_request` jobs its workflows declare."""
+
+    status: str
+    required: list[str]
+    declared: dict[str, str]
+    missing: list[str]
+    warnings: dict[str, list[str]]
+    registered: bool
+    is_aligned: bool
+
+
+class RulesetInspection(TypedDict, total=False):
+    """Whether the Main Branch Governance Ruleset is active on a repo."""
+
+    status: Required[str]
+    is_aligned: Required[bool]
+    id: int | None
+
+
+class AlignResult(TypedDict, total=False):
+    """Outcome of one GitHub-side alignment step."""
+
+    status: Required[str]
+    command: str
+    repo: str
+    error: str
+    branch: str
+    payload: JsonObject
+    url: str
+    action: str
+    ruleset: str
+
+
+@dataclass(frozen=True, slots=True)
+class _RepoSettings:
+    delete_branch_on_merge: bool = False
+    allow_squash_merge: bool | None = None
+    allow_merge_commit: bool | None = None
+    allow_rebase_merge: bool | None = None
+    allow_auto_merge: bool = False
+    private: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Enabled:
+    enabled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _StatusChecks:
+    contexts: list[str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Protection:
+    required_linear_history: _Enabled = field(default_factory=_Enabled)
+    allow_force_pushes: _Enabled = field(default_factory=_Enabled)
+    required_status_checks: _StatusChecks = field(default_factory=_StatusChecks)
+
+
+@dataclass(frozen=True, slots=True)
+class _Ruleset:
+    name: str | None = None
+    enforcement: str | None = None
+    id: int | None = None
+
+
+def build_ruleset_payload(repo_name: str) -> JsonObject:
     """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks."""
-    req_checks = get_required_checks_for_repo(repo_name)
+    req_checks: list[JsonValue] = [{"context": c} for c in get_required_checks_for_repo(repo_name)]
     return {
         "name": "Main Branch Governance Ruleset",
         "target": "branch",
@@ -94,14 +189,14 @@ def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
                 "type": "required_status_checks",
                 "parameters": {
                     "strict_required_status_checks_policy": True,
-                    "required_status_checks": [{"context": c} for c in req_checks],
+                    "required_status_checks": req_checks,
                 },
             },
         ],
     }
 
 
-def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
+def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
     """Inspects current GitHub repo settings via gh CLI."""
     try:
         res = subprocess.run(
@@ -110,19 +205,20 @@ def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
             text=True,
             check=True,
         )
-        data = json.loads(res.stdout)
+        data = decode_json(dict[str, JsonValue], res.stdout)
+        settings = decode_json(_RepoSettings, res.stdout)
 
-        delete_on_merge = data.get("delete_branch_on_merge", False)
+        delete_on_merge = settings.delete_branch_on_merge
         squash_only = (
-            data.get("allow_squash_merge") is True
-            and data.get("allow_merge_commit") is False
-            and data.get("allow_rebase_merge") is False
+            settings.allow_squash_merge is True
+            and settings.allow_merge_commit is False
+            and settings.allow_rebase_merge is False
         )
 
-        auto_merge = data.get("allow_auto_merge", False)
+        auto_merge = settings.allow_auto_merge
         # GitHub silently ignores allow_auto_merge on private repos under Free plans
         # (auto-merge requires branch protection, which is Pro-only for private repos).
-        auto_merge_ok = auto_merge or data.get("private", False)
+        auto_merge_ok = auto_merge or settings.private
 
         is_aligned = delete_on_merge and squash_only and auto_merge_ok
         return {
@@ -136,7 +232,7 @@ def inspect_repo_settings(repo_name: str) -> dict[str, Any]:
         return {"error": str(e), "is_aligned": False}
 
 
-def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
+def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> AlignResult:
     """Applies repo settings via gh repo edit (squash merge only, delete branch on merge, auto-merge)."""
     cmd = [
         "gh",
@@ -159,19 +255,21 @@ def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> dict[st
         return {"status": "error", "error": e.stderr.strip()}
 
 
-def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_pushes: bool = True) -> dict[str, Any]:
+def inspect_branch_protection(
+    repo_name: str, branch: str = "main", allow_force_pushes: bool = True
+) -> BranchProtectionResult:
     """Inspects current branch protection settings via gh api."""
     try:
         res = subprocess.run(
             ["gh", "api", f"repos/{repo_name}/branches/{branch}/protection"], capture_output=True, text=True, check=True
         )
-        data = json.loads(res.stdout)
+        data = decode_json(dict[str, JsonValue], res.stdout)
+        protection = decode_json(_Protection, res.stdout)
 
-        linear_history = data.get("required_linear_history", {}).get("enabled", False)
+        linear_history = protection.required_linear_history.enabled
         reviews_enforced = "required_pull_request_reviews" in data
-        force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
-        raw_checks: list[Any] = data.get("required_status_checks", {}).get("contexts") or []
-        actual_checks: list[str] = [str(c) for c in raw_checks]
+        force_pushes_allowed = protection.allow_force_pushes.enabled
+        actual_checks = protection.required_status_checks.contexts or []
         expected_checks = get_required_checks_for_repo(repo_name)
         checks_enforced = set(expected_checks).issubset(set(actual_checks))
 
@@ -202,12 +300,13 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
 
 def align_branch_protection(
     repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False
-) -> dict[str, Any]:
+) -> AlignResult:
     """Applies branch protection payload (blocking direct pushes, enforcing linear history)."""
-    payload = {
+    contexts: list[JsonValue] = list(get_required_checks_for_repo(repo_name))
+    payload: JsonObject = {
         "required_status_checks": {
             "strict": True,
-            "contexts": get_required_checks_for_repo(repo_name),
+            "contexts": contexts,
         },
         "enforce_admins": False,
         "required_pull_request_reviews": {
@@ -244,7 +343,7 @@ def align_branch_protection(
         return {"status": "error", "error": e.stderr.strip()}
 
 
-def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> dict[str, Any]:
+def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesResult:
     """Checks a repo's required check names against its workflows on disk, and against the lexicon.
 
     `missing` is drift — a required name no `pull_request` job declares — and is an error.
@@ -285,14 +384,13 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> dict[str, An
     }
 
 
-def inspect_github_ruleset(repo_name: str) -> dict[str, Any]:
+def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
     """Inspects if Main Branch Governance Ruleset exists and is active on GitHub."""
     try:
         res = subprocess.run(["gh", "api", f"repos/{repo_name}/rulesets"], capture_output=True, text=True, check=True)
-        rulesets = json.loads(res.stdout)
-        for r in rulesets:
-            if r.get("name") == "Main Branch Governance Ruleset" and r.get("enforcement") == "active":
-                return {"status": "ACTIVE", "is_aligned": True, "id": r.get("id")}
+        for r in decode_json(list[_Ruleset], res.stdout):
+            if r.name == "Main Branch Governance Ruleset" and r.enforcement == "active":
+                return {"status": "ACTIVE", "is_aligned": True, "id": r.id}
         return {"status": "MISSING", "is_aligned": False}
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
@@ -300,7 +398,7 @@ def inspect_github_ruleset(repo_name: str) -> dict[str, Any]:
         return {"status": "error", "is_aligned": False}
 
 
-def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
+def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
     """Applies or updates Main Branch Governance Ruleset via gh api."""
     existing = inspect_github_ruleset(repo_name)
     if existing.get("status") == "ACTIVE":
@@ -310,9 +408,10 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any
 
     cmd_type = "POST"
     api_endpoint = f"repos/{repo_name}/rulesets"
-    if existing.get("id"):
+    ruleset_id = existing.get("id")
+    if ruleset_id:
         cmd_type = "PUT"
-        api_endpoint = f"repos/{repo_name}/rulesets/{existing['id']}"
+        api_endpoint = f"repos/{repo_name}/rulesets/{ruleset_id}"
 
     if dry_run:
         return {"status": "dry_run", "action": cmd_type}

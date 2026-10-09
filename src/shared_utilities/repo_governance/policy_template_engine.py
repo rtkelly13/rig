@@ -5,12 +5,16 @@ Inspects repository visibility (public vs private), detects runtime ecosystems,
 and renders parameterized governance policies (AI_POLICY.md, SECURITY.md, README disclosures).
 """
 
-import json
 import pathlib
 import subprocess
-from typing import Any
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Annotated, TypedDict
 
 import jinja2
+from pydantic import Field
+
+from shared_utilities.typed_json import try_decode_json
 
 TEMPLATES_DIR = pathlib.Path(__file__).parent / "templates"
 jinja_env = jinja2.Environment(
@@ -21,7 +25,29 @@ jinja_env = jinja2.Environment(
 )
 
 
-def detect_repo_metadata(repo_path: pathlib.Path) -> dict[str, Any]:
+class RepoMetadata(TypedDict):
+    """The repo facts the policy templates render from."""
+
+    repo_name: str
+    is_public: bool
+    license: str
+    author_email: str
+    supported_runtimes: str
+
+
+@dataclass(frozen=True, slots=True)
+class _License:
+    spdx_id: Annotated[str | None, Field(alias="spdxId")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _GhRepoView:
+    name_with_owner: Annotated[str | None, Field(alias="nameWithOwner")] = None
+    is_private: Annotated[bool, Field(alias="isPrivate")] = True
+    license_info: Annotated[_License | None, Field(alias="licenseInfo")] = None
+
+
+def detect_repo_metadata(repo_path: pathlib.Path) -> RepoMetadata:
     """Inspects local repository files and GitHub remote metadata."""
     repo_name = repo_path.name
     is_public = False
@@ -37,11 +63,12 @@ def detect_repo_metadata(repo_path: pathlib.Path) -> dict[str, Any]:
             text=True,
             check=True,
         )
-        gh_data = json.loads(res.stdout)
-        repo_name = gh_data.get("nameWithOwner") or repo_name
-        is_public = not gh_data.get("isPrivate", True)
-        if gh_data.get("licenseInfo") and gh_data["licenseInfo"].get("spdxId"):
-            license_name = gh_data["licenseInfo"]["spdxId"]
+        gh_data = try_decode_json(_GhRepoView, res.stdout)
+        if gh_data is not None:
+            repo_name = gh_data.name_with_owner or repo_name
+            is_public = not gh_data.is_private
+            if gh_data.license_info and gh_data.license_info.spdx_id:
+                license_name = gh_data.license_info.spdx_id
     except Exception:
         # Fallback to local inspection
         pass
@@ -64,13 +91,15 @@ def detect_repo_metadata(repo_path: pathlib.Path) -> dict[str, Any]:
     }
 
 
-def render_policy_template(template_name: str, context: dict[str, Any]) -> str:
+def render_policy_template(template_name: str, context: Mapping[str, object]) -> str:
     """Renders a Jinja policy template with provided repository context."""
     template = jinja_env.get_template(template_name)
     return template.render(**context)
 
 
-def apply_ai_policy(repo_path: pathlib.Path, context: dict[str, Any] | None = None, dry_run: bool = False) -> bool:
+def apply_ai_policy(
+    repo_path: pathlib.Path, context: Mapping[str, object] | None = None, dry_run: bool = False
+) -> bool:
     """Renders and writes AI_POLICY.md to target repository."""
     ctx = context or detect_repo_metadata(repo_path)
     content = render_policy_template("AI_POLICY.md.jinja", ctx)
@@ -84,7 +113,7 @@ def apply_ai_policy(repo_path: pathlib.Path, context: dict[str, Any] | None = No
 
 
 def apply_security_policy(
-    repo_path: pathlib.Path, context: dict[str, Any] | None = None, dry_run: bool = False
+    repo_path: pathlib.Path, context: Mapping[str, object] | None = None, dry_run: bool = False
 ) -> bool:
     """Renders and writes SECURITY.md to target repository."""
     ctx = context or detect_repo_metadata(repo_path)
@@ -99,7 +128,7 @@ def apply_security_policy(
 
 
 def inject_readme_ai_disclosure(
-    repo_path: pathlib.Path, context: dict[str, Any] | None = None, dry_run: bool = False
+    repo_path: pathlib.Path, context: Mapping[str, object] | None = None, dry_run: bool = False
 ) -> bool:
     """Injects or updates AI badge and AI disclosure section in README.md."""
     readme_path = repo_path / "README.md"

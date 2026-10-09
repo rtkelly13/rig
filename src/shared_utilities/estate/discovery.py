@@ -23,7 +23,8 @@ import datetime as dt
 import json
 import pathlib
 from dataclasses import dataclass
-from typing import Any, cast
+
+from shared_utilities.typed_json import JsonValue, try_decode, try_decode_json
 
 CACHE_FILE = pathlib.Path.home() / ".estate-repos.json"
 DEFAULT_TTL = dt.timedelta(hours=12)
@@ -105,6 +106,15 @@ def _children(parent: pathlib.Path) -> list[pathlib.Path]:
     return [entry for entry in entries if entry.is_dir() and not entry.name.startswith(".") and entry.name not in _SKIP]
 
 
+@dataclass(frozen=True, slots=True)
+class _CacheEntry:
+    """One root's entry in the cache file, as written by `CachedScan.to_json`."""
+
+    scanned_at: str
+    repos: list[str]
+    root: str = ""
+
+
 @dataclass(frozen=True)
 class CachedScan:
     """One root's scan result, as cached."""
@@ -125,19 +135,18 @@ class CachedScan:
         return {"root": self.root, "scanned_at": self.scanned_at.isoformat(), "repos": list(self.repos)}
 
     @classmethod
-    def from_json(cls, raw: dict[str, object]) -> CachedScan | None:
+    def from_json(cls, raw: JsonValue) -> CachedScan | None:
         """Parse one cache entry, returning None rather than raising on junk."""
+        entry = try_decode(_CacheEntry, raw)
+        if entry is None:
+            return None
         try:
-            scanned = dt.datetime.fromisoformat(str(raw["scanned_at"]))
-        except (KeyError, ValueError, TypeError):
+            scanned = dt.datetime.fromisoformat(entry.scanned_at)
+        except ValueError:
             return None
         if scanned.tzinfo is None:
             scanned = scanned.replace(tzinfo=dt.UTC)
-        repos = raw.get("repos")
-        if not isinstance(repos, list):
-            return None
-        items = cast("list[Any]", repos)
-        return cls(root=str(raw.get("root", "")), scanned_at=scanned, repos=tuple(str(r) for r in items))
+        return cls(root=entry.root, scanned_at=scanned, repos=tuple(entry.repos))
 
 
 def _read_cache(cache_file: pathlib.Path) -> dict[str, CachedScan]:
@@ -145,17 +154,16 @@ def _read_cache(cache_file: pathlib.Path) -> dict[str, CachedScan]:
     if not cache_file.is_file():
         return {}
     try:
-        raw = json.loads(cache_file.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
+        raw = try_decode_json(dict[str, JsonValue], cache_file.read_text(encoding="utf-8"))
+    except OSError:
         return {}
-    if not isinstance(raw, dict):
+    if raw is None:
         return {}
     out: dict[str, CachedScan] = {}
-    for key, value in cast("dict[str, Any]", raw).items():
-        if isinstance(value, dict):
-            entry = CachedScan.from_json(cast("dict[str, Any]", value))
-            if entry is not None:
-                out[str(key)] = entry
+    for key, value in raw.items():
+        entry = CachedScan.from_json(value)
+        if entry is not None:
+            out[key] = entry
     return out
 
 
@@ -169,6 +177,14 @@ def _write_cache(cache_file: pathlib.Path, entries: dict[str, CachedScan]) -> No
         return
 
 
+@dataclass(frozen=True, slots=True)
+class Discovered:
+    """The repo roots found under a scan root, and whether they came from the cache."""
+
+    paths: list[pathlib.Path]
+    from_cache: bool
+
+
 def repos(
     root: pathlib.Path,
     *,
@@ -177,8 +193,8 @@ def repos(
     cache_file: pathlib.Path = CACHE_FILE,
     max_depth: int = DEFAULT_MAX_DEPTH,
     now: dt.datetime | None = None,
-) -> tuple[list[pathlib.Path], bool]:
-    """Return ``(repo roots, came_from_cache)`` for *root*.
+) -> Discovered:
+    """Return *root*'s repo roots, and whether they came from the cache.
 
     Rescans when the entry is missing, stale, or *refresh* is set. Paths that
     have since disappeared are dropped from a cached answer without forcing a
@@ -191,7 +207,7 @@ def repos(
 
     if not refresh and entry is not None and entry.is_fresh(ttl, now=now):
         live = [path for path in entry.paths() if path.is_dir()]
-        return live, True
+        return Discovered(paths=live, from_cache=True)
 
     found = scan(root, max_depth=max_depth)
     cache[key] = CachedScan(
@@ -200,7 +216,7 @@ def repos(
         repos=tuple(str(p) for p in found),
     )
     _write_cache(cache_file, cache)
-    return found, False
+    return Discovered(paths=found, from_cache=False)
 
 
 def cache_age(root: pathlib.Path, *, cache_file: pathlib.Path = CACHE_FILE) -> dt.timedelta | None:

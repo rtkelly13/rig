@@ -1,6 +1,6 @@
 import json
 import urllib.request
-from typing import Any
+from http.client import HTTPResponse
 
 import typer
 from rich.console import Console
@@ -13,7 +13,7 @@ app = typer.Typer(help="Automate GitHub Action SHA map checking, updating, and c
 ACTION_MAP_FILE = "src/shared_utilities/repo_governance/action_shas.json"
 
 
-def _open_https(req: urllib.request.Request) -> Any:
+def _open_https(req: urllib.request.Request) -> HTTPResponse:
     """Opens a request, refusing any scheme other than https.
 
     bandit flags urlopen (B310) because it will happily open file:// and custom schemes. Every URL

@@ -7,7 +7,7 @@ CONTRIBUTING.md, and CODE_OF_CONDUCT.md (Contributor Covenant v2.1).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel, Field
@@ -99,14 +99,22 @@ def inspect_oss_templates(repo_path: Path) -> OSSTemplatesAuditResult:
     )
 
 
+class OssTemplateContext(TypedDict, total=False):
+    """The values the OSS templates render from; any left out are filled from policy."""
+
+    repo_name: str
+    repo_full_name: str
+    contact_email: str
+
+
 def sync_oss_templates(
     repo_path: Path,
-    context: dict[str, Any] | None = None,
+    context: OssTemplateContext | None = None,
     dry_run: bool = False,
 ) -> SyncOutcome:
     """Renders and writes all standard OSS templates to the target repository."""
     cfg = load_policy_config()
-    ctx = context or {}
+    ctx: OssTemplateContext = context or {}
     ctx.setdefault("repo_name", repo_path.name)
     owner = cfg.expected_owner(repo_path.name) or "rtkelly13"
     ctx.setdefault("repo_full_name", f"{owner}/{repo_path.name}")

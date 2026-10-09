@@ -63,13 +63,21 @@ class Action:
     detail: str = ""
 
 
-def _run(args: list[str], cwd: pathlib.Path) -> tuple[bool, str]:
-    """Run a command, returning (ok, combined output)."""
+@dataclass(frozen=True, slots=True)
+class _RunResult:
+    """Whether a command succeeded, and its combined output."""
+
+    ok: bool
+    output: str
+
+
+def _run(args: list[str], cwd: pathlib.Path) -> _RunResult:
+    """Run a command, returning whether it succeeded and its combined output."""
     try:
         done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False, timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
-    return done.returncode == 0, (done.stdout + done.stderr).strip()
+        return _RunResult(ok=False, output=str(exc))
+    return _RunResult(ok=done.returncode == 0, output=(done.stdout + done.stderr).strip())
 
 
 def _guard_path(repo: pathlib.Path, path: pathlib.Path) -> str:
@@ -92,7 +100,8 @@ def _guard_path(repo: pathlib.Path, path: pathlib.Path) -> str:
 def _clean_prunable(repo: pathlib.Path, apply: bool) -> Action:
     if not apply:
         return Action("worktree-prunable", str(repo), Outcome.WOULD_CLEAN, "git worktree prune")
-    ok, out = _run(["git", "worktree", "prune"], repo)
+    run = _run(["git", "worktree", "prune"], repo)
+    ok, out = run.ok, run.output
     return Action(
         "worktree-prunable",
         str(repo),
@@ -130,7 +139,7 @@ def _clean_branch(
     if branch in live:
         return Action(finding.check, branch, Outcome.REFUSED, "checked out in another worktree")
 
-    only_here = _run(["git", "rev-list", "--count", branch, "--not", "--remotes"], repo)[1]
+    only_here = _run(["git", "rev-list", "--count", branch, "--not", "--remotes"], repo).output
     orphaned = int(only_here) if only_here.isdigit() else 0
 
     authority = "no commits outside a remote"
@@ -147,7 +156,8 @@ def _clean_branch(
     # landed, so -d would refuse a branch just proved safe.
     if not apply:
         return Action(finding.check, branch, Outcome.WOULD_CLEAN, f"{authority} · git branch -D {branch}")
-    ok, out = _run(["git", "branch", "-D", branch], repo)
+    run = _run(["git", "branch", "-D", branch], repo)
+    ok, out = run.ok, run.output
     return Action(finding.check, branch, Outcome.CLEANED if ok else Outcome.FAILED, out or authority)
 
 
@@ -190,7 +200,8 @@ def _clean_worktree(
 
     if not apply:
         return Action(finding.check, finding.subject, Outcome.WOULD_CLEAN, f"git worktree remove {path}")
-    ok, out = _run(["git", "worktree", "remove", str(path)], repo)
+    run = _run(["git", "worktree", "remove", str(path)], repo)
+    ok, out = run.ok, run.output
     return Action(finding.check, finding.subject, Outcome.CLEANED if ok else Outcome.FAILED, out or "removed")
 
 

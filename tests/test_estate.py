@@ -99,15 +99,20 @@ def test_repos_caches_then_reuses(tmp_path: pathlib.Path) -> None:
     (root / "one" / ".git").mkdir(parents=True)
     cache = tmp_path / "cache.json"
 
-    first, cached = discovery.repos(root, cache_file=cache)
+    scan = discovery.repos(root, cache_file=cache)
+
+    first, cached = scan.paths, scan.from_cache
     assert not cached and len(first) == 1
 
     # a new repo appears, but the cached answer is still fresh
     (root / "two" / ".git").mkdir(parents=True)
-    second, cached = discovery.repos(root, cache_file=cache)
+    scan = discovery.repos(root, cache_file=cache)
+    second, cached = scan.paths, scan.from_cache
     assert cached and len(second) == 1
 
-    third, cached = discovery.repos(root, cache_file=cache, refresh=True)
+    scan = discovery.repos(root, cache_file=cache, refresh=True)
+
+    third, cached = scan.paths, scan.from_cache
     assert not cached and len(third) == 2
 
 
@@ -119,7 +124,8 @@ def test_repos_rescans_once_the_ttl_lapses(tmp_path: pathlib.Path) -> None:
 
     (root / "two" / ".git").mkdir(parents=True)
     later = dt.datetime.now(dt.UTC) + dt.timedelta(hours=24)
-    found, cached = discovery.repos(root, cache_file=cache, ttl=dt.timedelta(hours=12), now=later)
+    scan = discovery.repos(root, cache_file=cache, ttl=dt.timedelta(hours=12), now=later)
+    found, cached = scan.paths, scan.from_cache
     assert not cached and len(found) == 2
 
 
@@ -134,7 +140,8 @@ def test_cached_paths_that_vanished_are_dropped_without_a_rescan(tmp_path: pathl
     import shutil
 
     shutil.rmtree(root / "two")
-    found, cached = discovery.repos(root, cache_file=cache)
+    scan = discovery.repos(root, cache_file=cache)
+    found, cached = scan.paths, scan.from_cache
     assert cached and [p.name for p in found] == ["one"]
 
 
@@ -143,7 +150,8 @@ def test_a_corrupt_cache_is_treated_as_empty(tmp_path: pathlib.Path) -> None:
     cache.write_text("{ not json", encoding="utf-8")
     root = tmp_path / "code"
     (root / "one" / ".git").mkdir(parents=True)
-    found, cached = discovery.repos(root, cache_file=cache)
+    scan = discovery.repos(root, cache_file=cache)
+    found, cached = scan.paths, scan.from_cache
     assert not cached and len(found) == 1
     assert json.loads(cache.read_text(encoding="utf-8"))  # rewritten
 

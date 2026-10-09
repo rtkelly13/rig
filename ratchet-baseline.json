@@ -1,24 +1,8 @@
 {
-  "cast": {
-    "src/shared_utilities/estate/discovery.py": 3,
-    "src/shared_utilities/tracing.py": 1
-  },
-  "fixed-tuple": {
-    "src/shared_utilities/estate/checks.py": 1,
-    "src/shared_utilities/estate/cleanup.py": 1,
-    "src/shared_utilities/estate/cli.py": 1,
-    "src/shared_utilities/estate/discovery.py": 1,
-    "src/shared_utilities/skills/engine.py": 2,
-    "src/shared_utilities/tracing.py": 1
-  },
-  "getattr-family": {
-    "src/shared_utilities/github_prs.py": 1
-  },
-  "ignore-comment": {
-    "src/shared_utilities/tracing.py": 1
-  },
+  "cast": {},
+  "fixed-tuple": {},
+  "getattr-family": {},
+  "ignore-comment": {},
   "long-module": {},
-  "noqa": {
-    "src/shared_utilities/tracing.py": 1
-  }
+  "noqa": {}
 }

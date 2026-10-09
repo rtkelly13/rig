@@ -5,7 +5,7 @@ import os
 import pathlib
 import subprocess
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Literal, TypedDict
 
 from pydantic import Field
 
@@ -48,7 +48,41 @@ def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
         return None
 
 
-def inspect_repo_exists(repo_path: pathlib.Path) -> dict[str, Any]:
+class RepoFound(TypedDict):
+    """A local checkout linked to a GitHub repo that exists."""
+
+    status: str
+    exists: Literal[True]
+    is_aligned: bool
+    repo_name: str
+    message: str
+
+
+class RepoNotFound(TypedDict):
+    """A local checkout that is missing, unlinked, or whose GitHub repo is gone."""
+
+    status: str
+    exists: Literal[False]
+    is_aligned: bool
+    repo_name: str | None
+    message: str
+
+
+type RepoExistence = RepoFound | RepoNotFound
+
+
+class OwnerInspection(TypedDict):
+    """Whether a repo's GitHub owner is the one its policy expects."""
+
+    status: str
+    actual_owner: str | None
+    expected_owner: str | None
+    allowed_owners: tuple[str, ...]
+    is_aligned: bool
+    message: str
+
+
+def inspect_repo_exists(repo_path: pathlib.Path) -> RepoExistence:
     """Inspects if target directory exists locally and links to an existing GitHub remote."""
     if not repo_path.exists() or not (repo_path / ".git").exists():
         return {
@@ -97,7 +131,7 @@ def inspect_repo_owner(
     repo_path: pathlib.Path | None = None,
     repo_name: str | None = None,
     config: PolicyConfig | None = None,
-) -> dict[str, Any]:
+) -> OwnerInspection:
     """Inspects whether the repository owner/organization conforms to governance policies."""
     cfg = config or load_policy_config()
 
