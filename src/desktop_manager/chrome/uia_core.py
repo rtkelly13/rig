@@ -1,4 +1,4 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportMissingModuleSource=false
+# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportMissingModuleSource=false, reportExplicitAny=false
 """The UIA session underneath `ChromeUia`: reading windows and tabs, finding elements, menus and dialogs.
 
 `desktop_manager.chrome.uia` builds the actions (close, group, move, delete) on top of it;

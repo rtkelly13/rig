@@ -54,26 +54,26 @@ class TestBuildPlanCloseExisting:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[entry])])
         window = _live_window(55, process_name="slack.exe")
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=True,
             diff_existing=True,
             target_desktop=None,
             reusable_windows=[window],
-        )
+        ).execution_plan
 
         assert execution_plan.desktops[0].entry_steps[0].action_kind == "launch"
 
     def test_close_existing_flag_propagated_to_desktop_step(self) -> None:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[_app_entry("App")])])
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=True,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert execution_plan.desktops[0].close_existing is True
 
@@ -82,13 +82,13 @@ class TestBuildPlanCloseExisting:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[entry])])
         window = _live_window(55, process_name="slack.exe")
 
-        _, remaining = build_restore_execution_plan(
+        remaining = build_restore_execution_plan(
             plan,
             close_existing=True,
             diff_existing=True,
             target_desktop=None,
             reusable_windows=[window],
-        )
+        ).remaining_windows
 
         assert remaining == [window]
 
@@ -104,13 +104,13 @@ class TestBuildPlanDiffExistingFalse:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[entry])])
         window = _live_window(55, process_name="slack.exe")
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[window],
-        )
+        ).execution_plan
 
         assert execution_plan.desktops[0].entry_steps[0].action_kind == "launch"
 
@@ -119,26 +119,26 @@ class TestBuildPlanDiffExistingFalse:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[entry])])
         window = _live_window(55, process_name="slack.exe")
 
-        _, remaining = build_restore_execution_plan(
+        remaining = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[window],
-        )
+        ).remaining_windows
 
         assert remaining == [window]
 
     def test_close_existing_false_propagated_to_desktop_step(self) -> None:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[_app_entry("App")])])
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert execution_plan.desktops[0].close_existing is False
 
@@ -158,13 +158,13 @@ class TestBuildPlanMultipleDesktops:
             ]
         )
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert len(execution_plan.desktops) == 3
         assert [d.desktop.name for d in execution_plan.desktops] == ["Work", "Admin", "Personal"]
@@ -178,13 +178,13 @@ class TestBuildPlanMultipleDesktops:
             ]
         )
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert execution_plan.desktops[0].desktop_index == 1
         assert execution_plan.desktops[1].desktop_index == 2
@@ -193,13 +193,15 @@ class TestBuildPlanMultipleDesktops:
     def test_empty_plan_returns_empty_execution_plan(self) -> None:
         plan = WorkspacePlan(desktops=[])
 
-        execution_plan, remaining = build_restore_execution_plan(
+        built = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
         )
+        execution_plan = built.execution_plan
+        remaining = built.remaining_windows
 
         assert execution_plan.desktops == []
         assert remaining == []
@@ -207,13 +209,13 @@ class TestBuildPlanMultipleDesktops:
     def test_desktop_with_no_entries_produces_empty_entry_steps(self) -> None:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert execution_plan.desktops[0].entry_steps == []
 
@@ -232,13 +234,13 @@ class TestBuildPlanTargetDesktopMetadata:
             ]
         )
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop="Admin",
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert execution_plan.target_desktop == "Admin"
         assert execution_plan.target_desktop_index == 2
@@ -246,13 +248,13 @@ class TestBuildPlanTargetDesktopMetadata:
     def test_no_target_desktop_leaves_metadata_none(self) -> None:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work")])
 
-        execution_plan, _ = build_restore_execution_plan(
+        execution_plan = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=False,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).execution_plan
 
         assert execution_plan.target_desktop is None
         assert execution_plan.target_desktop_index is None
@@ -282,13 +284,13 @@ class TestBuildPlanRemainingWindows:
         slack_window = _live_window(55, process_name="slack.exe")
         chrome_window = _live_window(99, process_name="chrome.exe")
 
-        _, remaining = build_restore_execution_plan(
+        remaining = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=True,
             target_desktop=None,
             reusable_windows=[slack_window, chrome_window],
-        )
+        ).remaining_windows
 
         assert remaining == [chrome_window]
 
@@ -297,13 +299,13 @@ class TestBuildPlanRemainingWindows:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[entry])])
         unrelated_window = _live_window(77, process_name="notepad.exe")
 
-        _, remaining = build_restore_execution_plan(
+        remaining = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=True,
             target_desktop=None,
             reusable_windows=[unrelated_window],
-        )
+        ).remaining_windows
 
         assert remaining == [unrelated_window]
 
@@ -315,13 +317,15 @@ class TestBuildPlanRemainingWindows:
         chrome_window = _live_window(99, process_name="chrome.exe")
         extra_window = _live_window(77, process_name="notepad.exe")
 
-        execution_plan, remaining = build_restore_execution_plan(
+        built = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=True,
             target_desktop=None,
             reusable_windows=[slack_window, chrome_window, extra_window],
         )
+        execution_plan = built.execution_plan
+        remaining = built.remaining_windows
 
         assert execution_plan.desktops[0].entry_steps[0].action_kind == "reuse"
         assert execution_plan.desktops[0].entry_steps[1].action_kind == "reuse"
@@ -330,12 +334,12 @@ class TestBuildPlanRemainingWindows:
     def test_empty_reusable_windows_returns_empty_remaining(self) -> None:
         plan = WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=[_app_entry("App")])])
 
-        _, remaining = build_restore_execution_plan(
+        remaining = build_restore_execution_plan(
             plan,
             close_existing=False,
             diff_existing=True,
             target_desktop=None,
             reusable_windows=[],
-        )
+        ).remaining_windows
 
         assert remaining == []

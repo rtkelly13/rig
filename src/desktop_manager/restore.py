@@ -62,6 +62,7 @@ _TERMINAL_COMMAND_UPGRADE_WAIT_SECONDS = 180.0
 _OPENCODE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-opencode-init.lock"
 _CLAUDE_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-claude-init.lock"
 _COPILOT_INIT_LOCK_PATH = Path(tempfile.gettempdir()) / "desktop-manager-copilot-init.lock"
+_APPX_MIN_PATH_PARTS = 2
 
 
 def _logger_callback(logger: RestoreRunLogger | None) -> Callable[[str], None] | None:
@@ -74,19 +75,62 @@ def _logger_callback(logger: RestoreRunLogger | None) -> Callable[[str], None] |
     return _callback
 
 
+@dataclass(frozen=True, slots=True)
+class MissingPathGroup:
+    """Launch entries on one desktop that failed with the same missing-path error."""
+
+    desktop_index: int
+    entries: list[LaunchEntry]
+
+
+@dataclass(frozen=True, slots=True)
+class FirstPassResult:
+    actions: list[str]
+    reusable_windows: list[LiveWindow]
+    pending_second_pass_entries: list[LaunchEntry]
+
+
+@dataclass(frozen=True, slots=True)
+class EntryLocation:
+    """A launch entry together with the desktop (and its 1-based index) it lives on."""
+
+    desktop_index: int
+    desktop: DesktopPlan
+    entry: LaunchEntry
+
+
+@dataclass(frozen=True, slots=True)
+class MissingPathFallback:
+    entry: LaunchEntry
+    note_path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ReuseClaim:
+    """The live window claimed for an entry (if any) and the windows still unclaimed."""
+
+    window: LiveWindow | None
+    remaining: list[LiveWindow]
+
+
+@dataclass(frozen=True, slots=True)
+class WindowMove:
+    moved_to_desktop: bool
+    moved_to_placement: bool
+
+
 @dataclass(slots=True)
 class RestoreFailureFallbacks:
-    missing_path_entries: dict[tuple[str, str], tuple[int, list[LaunchEntry]]] = field(default_factory=dict)
+    missing_path_entries: dict[str, MissingPathGroup] = field(default_factory=dict)
 
     def record_missing_path(self, desktop_index: int, entry: LaunchEntry, message: str) -> None:
         normalized_message = normalize_missing_path_error_message(message)
-        key = ("missing-path", normalized_message)
-        stored_desktop_index, entries = self.missing_path_entries.setdefault(key, (desktop_index, []))
-        if stored_desktop_index != desktop_index:
+        group = self.missing_path_entries.setdefault(normalized_message, MissingPathGroup(desktop_index, []))
+        if group.desktop_index != desktop_index:
             return
-        if any(existing.name == entry.name for existing in entries):
+        if any(existing.name == entry.name for existing in group.entries):
             return
-        entries.append(entry)
+        group.entries.append(entry)
 
     def has_missing_paths(self) -> bool:
         return bool(self.missing_path_entries)
@@ -298,7 +342,7 @@ def restore_desktop_with_options(
     plan: WorkspacePlan | None = None,
     current_desktop: DesktopPlan | None = None,
     fallback_state: RestoreFailureFallbacks | None = None,
-) -> tuple[list[str], list[LiveWindow], list[LaunchEntry]]:
+) -> FirstPassResult:
     from desktop_manager.win32.desktops import ensure_current_desktop_number
     from desktop_manager.win32.entry_windows import apply_window_placement
     from desktop_manager.win32.inventory import close_current_desktop_windows
@@ -331,13 +375,14 @@ def restore_desktop_with_options(
         if diff_existing and not close_existing:
             from desktop_manager.visualization import competing_sibling_titles
 
-            reusable_window, reusable_windows = claim_reusable_window(
+            claim = claim_reusable_window(
                 entry,
                 reusable_windows,
                 substitutions,
                 target_desktop_number=desktop_index,
                 competing_titles=competing_sibling_titles(desktop.launch, entry),
             )
+            reusable_window, reusable_windows = claim.window, claim.remaining
 
         if reusable_window is not None:
             reuse_note = f"reuse window `{entry.name}`"
@@ -353,15 +398,13 @@ def restore_desktop_with_options(
                 )
             if not dry_run:
                 try:
-                    moved_to_desktop, moved_to_placement = move_existing_window_to_entry(
-                        reusable_window, desktop_index, entry
-                    )
-                    if logger is not None and moved_to_desktop:
+                    move = move_existing_window_to_entry(reusable_window, desktop_index, entry)
+                    if logger is not None and move.moved_to_desktop:
                         logger.log(
                             f"Moved reused window {reusable_window.hwnd} for {entry.name} "
                             f"from desktop {reusable_window.desktop_number or '?'} to {desktop_index}"
                         )
-                    if logger is not None and moved_to_placement and entry.placement is not None:
+                    if logger is not None and move.moved_to_placement and entry.placement is not None:
                         logger.log(
                             f"Repositioned reused window {reusable_window.hwnd} for {entry.name} "
                             f"to {entry.placement.to_dict()}"
@@ -464,16 +507,16 @@ def restore_desktop_with_options(
         else:
             logger.log(f"Desktop {desktop_index} first pass fully successful")
 
-    return actions, reusable_windows, pending_second_pass_entries
+    return FirstPassResult(actions, reusable_windows, pending_second_pass_entries)
 
 
-def find_launch_entry(plan: WorkspacePlan, desktop_name: str, entry_name: str) -> tuple[int, DesktopPlan, LaunchEntry]:
+def find_launch_entry(plan: WorkspacePlan, desktop_name: str, entry_name: str) -> EntryLocation:
     for desktop_index, desktop in enumerate(plan.desktops, start=1):
         if desktop.name != desktop_name:
             continue
         for entry in desktop.launch:
             if entry.name == entry_name:
-                return desktop_index, desktop, entry
+                return EntryLocation(desktop_index, desktop, entry)
         raise ValueError(f"Entry not found on desktop `{desktop_name}`: {entry_name}")
     raise ValueError(f"Desktop not found: {desktop_name}")
 
@@ -489,7 +532,8 @@ def launch_single_entry(
     from desktop_manager.win32.desktops import ensure_current_desktop_number
     from desktop_manager.win32.entry_windows import apply_window_placement
 
-    desktop_index, desktop, entry = find_launch_entry(plan, desktop_name, entry_name)
+    location = find_launch_entry(plan, desktop_name, entry_name)
+    desktop_index, desktop, entry = location.desktop_index, location.desktop, location.entry
     actions = [f"Desktop {desktop_index}: {desktop.name}", f"  - {describe_launch(entry, plan.substitutions())}"]
 
     if logger is not None:
@@ -527,16 +571,16 @@ def launch_single_entry(
 
 def find_launch_entries_by_name(
     plan: WorkspacePlan, name: str, *, target_desktop: str | None = None
-) -> list[tuple[int, DesktopPlan, LaunchEntry]]:
-    """Return every (desktop_index, desktop, entry) whose entry name matches (case-insensitive)."""
+) -> list[EntryLocation]:
+    """Return every entry whose name matches (case-insensitive), with its desktop."""
     target = name.casefold()
-    matches: list[tuple[int, DesktopPlan, LaunchEntry]] = []
+    matches: list[EntryLocation] = []
     for desktop_index, desktop in enumerate(plan.desktops, start=1):
         if target_desktop is not None and desktop.name != target_desktop:
             continue
         for entry in desktop.launch:
             if entry.name.casefold() == target:
-                matches.append((desktop_index, desktop, entry))
+                matches.append(EntryLocation(desktop_index, desktop, entry))
     return matches
 
 
@@ -570,15 +614,15 @@ def restart_app_entries(
         raise ValueError(f"No launch entries named `{name}`{scope} found in the plan.")
 
     method = "graceful, then force-kill" if graceful else "force-kill"
-    entry_labels = ", ".join(f"{desktop.name}/{entry.name}" for _index, desktop, entry in matches)
+    entry_labels = ", ".join(f"{match.desktop.name}/{match.entry.name}" for match in matches)
     actions: list[str] = [f"Restart app `{name}` ({len(matches)} entry(s): {entry_labels})"]
     if logger is not None:
         logger.log(f"Restart app {name} graceful={graceful} dry_run={dry_run} matches={entry_labels}")
 
     process_names: list[str] = []
     seen_processes: set[str] = set()
-    for _index, _desktop, entry in matches:
-        process_name = entry.window_process_name
+    for match in matches:
+        process_name = match.entry.window_process_name
         if process_name and process_name.casefold() not in seen_processes:
             seen_processes.add(process_name.casefold())
             process_names.append(process_name)
@@ -590,7 +634,8 @@ def restart_app_entries(
         for process_name in process_names:
             pids = process_ids_for_process_name(process_name.casefold(), current_desktop_only=False)
             actions.append(f"  - would close all `{process_name}` windows ({method}); {len(pids)} process(es) running")
-        for _index, desktop, entry in matches:
+        for match in matches:
+            desktop, entry = match.desktop, match.entry
             if entry.disabled:
                 actions.append(f"  - would skip disabled entry `{entry.name}` on {desktop.name}")
             else:
@@ -628,7 +673,8 @@ def restart_app_entries(
     if killed:
         time.sleep(0.5)
 
-    for _index, desktop, entry in matches:
+    for match in matches:
+        desktop, entry = match.desktop, match.entry
         if entry.disabled:
             actions.append(f"  - skip disabled entry `{entry.name}` on {desktop.name}")
             continue
@@ -813,7 +859,7 @@ def _build_missing_path_note(error_message: str, entries: list[LaunchEntry]) -> 
     return "\n".join(lines) + "\n"
 
 
-def create_missing_path_fallback_entry(error_message: str, entries: list[LaunchEntry]) -> tuple[LaunchEntry, Path]:
+def create_missing_path_fallback_entry(error_message: str, entries: list[LaunchEntry]) -> MissingPathFallback:
     primary_entry = entries[0]
     note_dir = Path(tempfile.gettempdir()) / "workspace-manager"
     note_dir.mkdir(parents=True, exist_ok=True)
@@ -830,7 +876,11 @@ def create_missing_path_fallback_entry(error_message: str, entries: list[LaunchE
         window_process_name="notepad.exe",
         summary=f"Fallback for missing app: {primary_entry.name}",
     )
-    return fallback_entry, note_path
+    return MissingPathFallback(fallback_entry, note_path)
+
+
+def _notepad_path() -> str:
+    return str(Path(os.environ.get("SYSTEMROOT") or r"C:\Windows") / "System32" / "notepad.exe")
 
 
 def open_monitor_shortfall_note(required: int, live: int) -> Path:
@@ -854,7 +904,7 @@ def open_monitor_shortfall_note(required: int, live: int) -> Path:
     )
     note_path.write_text(body + "\n", encoding="utf-8")
     with contextlib.suppress(OSError):
-        subprocess.Popen(["notepad.exe", str(note_path)], creationflags=_detached_creation_flags())  # noqa: S607
+        subprocess.Popen([_notepad_path(), str(note_path)], creationflags=_detached_creation_flags())
     return note_path
 
 
@@ -867,8 +917,10 @@ def open_missing_path_fallbacks(
     from desktop_manager.win32.entry_windows import apply_window_placement
 
     actions: list[str] = []
-    for (_kind, error_message), (desktop_index, entries) in fallback_state.missing_path_entries.items():
-        fallback_entry, note_path = create_missing_path_fallback_entry(error_message, entries)
+    for error_message, group in fallback_state.missing_path_entries.items():
+        desktop_index, entries = group.desktop_index, group.entries
+        fallback = create_missing_path_fallback_entry(error_message, entries)
+        fallback_entry, note_path = fallback.entry, fallback.note_path
         actions.append(f"Fallback note `{fallback_entry.name}` -> {note_path}")
         if logger is not None:
             entry_label = "entry" if len(entries) == 1 else "entries"
@@ -927,7 +979,7 @@ def claim_reusable_window(
     *,
     target_desktop_number: int | None = None,
     competing_titles: frozenset[str] = frozenset(),
-) -> tuple[LiveWindow | None, list[LiveWindow]]:
+) -> ReuseClaim:
     matched_window = match_reusable_window(
         entry,
         windows,
@@ -936,9 +988,9 @@ def claim_reusable_window(
         competing_titles=competing_titles,
     )
     if matched_window is None:
-        return None, list(windows)
+        return ReuseClaim(None, list(windows))
     remaining_windows = [window for window in windows if window.hwnd != matched_window.hwnd]
-    return matched_window, remaining_windows
+    return ReuseClaim(matched_window, remaining_windows)
 
 
 def reusable_window_match_score(
@@ -1022,7 +1074,7 @@ def _identity_score_includes_title(entry: LaunchEntry, window_title: str) -> boo
     return normalized_window_title == target_title or target_title in normalized_window_title
 
 
-def move_existing_window_to_entry(window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> tuple[bool, bool]:
+def move_existing_window_to_entry(window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> WindowMove:
     from desktop_manager.win32.desktops import (
         get_window_desktop_number,
         move_window_to_desktop_number,
@@ -1046,7 +1098,7 @@ def move_existing_window_to_entry(window: LiveWindow, desktop_index: int, entry:
         if not already_matches and not window_matches_placement(window.hwnd, entry.placement):
             move_window(window.hwnd, placement_rect_for(entry.placement))
             moved_to_placement = True
-    return moved_to_desktop, moved_to_placement
+    return WindowMove(moved_to_desktop, moved_to_placement)
 
 
 def window_matches_placement(hwnd: int, placement: PlacementSpec, *, minimum_similarity: float = 0.92) -> bool:
@@ -2142,7 +2194,7 @@ def _resolve_appx_path(expanded: Path) -> str | None:
         return None
 
     parts = relative.parts
-    if len(parts) < 2:  # noqa: PLR2004
+    if len(parts) < _APPX_MIN_PATH_PARTS:
         return None
 
     # The versioned directory name is the first part, e.g. "MSTeams_26032.208.4399.5_x64__8wekyb3d8bbwe"
@@ -2195,15 +2247,15 @@ def _powershell_single_quote(value: str) -> str:
 
 
 def _detached_creation_flags() -> int:
-    detached = getattr(subprocess, "DETACHED_PROCESS", 0)
-    new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    return detached | new_group
+    if sys.platform != "win32":
+        return 0
+    return subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
 
 
 def _console_creation_flags() -> int:
-    new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    return new_group | new_console
+    if sys.platform != "win32":
+        return 0
+    return subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NEW_CONSOLE
 
 
 def _validate_launch_path_exists(path_value: str, *, entry_name: str, field_name: str) -> None:

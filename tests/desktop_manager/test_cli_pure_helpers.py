@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from desktop_manager.cli import (
     _console_safe_text,
+    _DiffSection,
     _filter_plan_to_screen,
     _wait_diff_for_console,
     _wait_diff_sections,
@@ -57,44 +58,44 @@ class TestWaitDiffSections:
     def test_single_desktop_single_screen_with_lines(self) -> None:
         diff = "Work\nScreen 1\n  - entry1\n  - entry2"
         sections = _wait_diff_sections(diff)
-        assert sections == [("Work", "Screen 1", ("  - entry1", "  - entry2"))]
+        assert sections == [_DiffSection("Work", "Screen 1", ("  - entry1", "  - entry2"))]
 
     def test_multiple_desktops_multiple_screens(self) -> None:
         diff = "Work\nScreen 1\n  - app1\nAdmin\nScreen 2\n  - app2"
         sections = _wait_diff_sections(diff)
         assert len(sections) == 2
-        assert sections[0] == ("Work", "Screen 1", ("  - app1",))
-        assert sections[1] == ("Admin", "Screen 2", ("  - app2",))
+        assert sections[0] == _DiffSection("Work", "Screen 1", ("  - app1",))
+        assert sections[1] == _DiffSection("Admin", "Screen 2", ("  - app2",))
 
     def test_desktop_with_multiple_screens(self) -> None:
         diff = "Work\nScreen 1\n  - app1\nScreen 2\n  - app2"
         sections = _wait_diff_sections(diff)
         assert len(sections) == 2
-        assert sections[0] == ("Work", "Screen 1", ("  - app1",))
-        assert sections[1] == ("Work", "Screen 2", ("  - app2",))
+        assert sections[0] == _DiffSection("Work", "Screen 1", ("  - app1",))
+        assert sections[1] == _DiffSection("Work", "Screen 2", ("  - app2",))
 
     def test_lines_before_first_screen_are_dropped(self) -> None:
         # Lines belonging to a desktop but before any Screen header are dropped
         diff = "Work\n  - orphan\nScreen 1\n  - entry1"
         sections = _wait_diff_sections(diff)
-        assert sections == [("Work", "Screen 1", ("  - entry1",))]
+        assert sections == [_DiffSection("Work", "Screen 1", ("  - entry1",))]
 
     def test_empty_lines_are_not_included_in_content(self) -> None:
         diff = "Work\nScreen 1\n  - entry1\n\n  - entry2"
         sections = _wait_diff_sections(diff)
         # Empty line is skipped, not included in tuple
-        assert "  - entry1" in sections[0][2]
-        assert "" not in sections[0][2]
+        assert "  - entry1" in sections[0].lines
+        assert "" not in sections[0].lines
 
     def test_workspace_diff_header_inline_is_skipped(self) -> None:
         diff = "Workspace Diff\nWork\nScreen 1\n  - entry1"
         sections = _wait_diff_sections(diff)
-        assert sections == [("Work", "Screen 1", ("  - entry1",))]
+        assert sections == [_DiffSection("Work", "Screen 1", ("  - entry1",))]
 
     def test_trailing_whitespace_stripped_from_lines(self) -> None:
         diff = "Work\nScreen 1\n  - entry1   "
         sections = _wait_diff_sections(diff)
-        assert sections[0][2] == ("  - entry1",)
+        assert sections[0].lines == ("  - entry1",)
 
 
 # ---------------------------------------------------------------------------

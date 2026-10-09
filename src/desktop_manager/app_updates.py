@@ -32,7 +32,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+
+from pydantic import StrictStr
+
+from shared_utilities.typed_json import try_decode
 
 WARP_PROCESS_NAME = "warp.exe"
 
@@ -100,6 +103,19 @@ class WarpUpdateState:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class StagedInstaller:
+    """A Warp installer waiting in TEMP, with the version its filename carries."""
+
+    version: str
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _WarpVersionFile:
+    warp_version: StrictStr | None = None
+
+
 def warp_install_dir() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Warp"
 
@@ -123,14 +139,12 @@ def installed_warp_version() -> str | None:
         payload = json.loads(version_file.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
-    if not isinstance(payload, dict):
-        return None
-    version = cast("dict[str, object]", payload).get("warp_version")
-    return str(version) if version else None
+    meta = try_decode(_WarpVersionFile, payload)
+    return meta.warp_version if meta is not None and meta.warp_version else None
 
 
-def staged_warp_installers() -> list[tuple[str, Path]]:
-    """(version, path) for every staged Warp installer, newest file first."""
+def staged_warp_installers() -> list[StagedInstaller]:
+    """Every staged Warp installer, newest file first."""
     temp_dir = Path(os.environ.get("TEMP") or os.environ.get("TMP") or "")
     if not temp_dir.is_dir():
         return []
@@ -151,7 +165,7 @@ def staged_warp_installers() -> list[tuple[str, Path]]:
         except OSError:
             return 0.0
 
-    return [(found[path], path) for path in sorted(found, key=sort_key, reverse=True)]
+    return [StagedInstaller(found[path], path) for path in sorted(found, key=sort_key, reverse=True)]
 
 
 def warp_updater_running() -> bool:
@@ -183,11 +197,11 @@ def warp_running() -> bool:
 
 def warp_update_state() -> WarpUpdateState:
     staged = staged_warp_installers()
-    staged_version, staged_installer = staged[0] if staged else (None, None)
+    newest = staged[0] if staged else None
     return WarpUpdateState(
         installed_version=installed_warp_version(),
-        staged_version=staged_version,
-        staged_installer=staged_installer,
+        staged_version=newest.version if newest else None,
+        staged_installer=newest.path if newest else None,
         updater_running=warp_updater_running(),
         update_log_active=warp_update_log_active(),
         warp_running=warp_running(),

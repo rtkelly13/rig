@@ -83,4 +83,4 @@ class TestMonitorShortfallNote:
         content = note_path.read_text(encoding="utf-8")
         assert "Workspace restore skipped" in content
         assert "Plan needs 3 screens; only 1 detected." in content
-        assert calls and calls[0][0] == "notepad.exe"
+        assert calls and Path(calls[0][0]).name == "notepad.exe"

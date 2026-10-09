@@ -130,6 +130,7 @@ ignore = [
 "src/desktop_manager/chrome/uia.py" = ["TID251", "BLE001"]
 "src/desktop_manager/chrome/uia_core.py" = ["TID251", "BLE001"]
 "src/desktop_manager/chrome/window_info.py" = ["TID251", "BLE001"]
+"src/desktop_manager/processes.py" = ["TID251"]
 "src/desktop_manager/projects.py" = ["TID251"]
 "src/desktop_manager/restore.py" = ["TID251", "BLE001"]
 "src/desktop_manager/chrome/scheduled.py" = ["BLE001"]

@@ -157,34 +157,34 @@ class TestRestoreLogPaths:
     def test_run_log_uses_timestamp(self, tmp_path: Path) -> None:
         config_path = tmp_path / "plan.json"
         now = datetime(2025, 6, 15, 10, 30, 45)
-        run_log, _ = restore_log_paths(config_path, now=now)
+        run_log = restore_log_paths(config_path, now=now).run
         assert "20250615-103045" in run_log.name
 
     def test_run_log_in_logs_dir(self, tmp_path: Path) -> None:
         config_path = tmp_path / "plan.json"
         now = datetime(2025, 1, 1, 0, 0, 0)
-        run_log, _ = restore_log_paths(config_path, now=now)
+        run_log = restore_log_paths(config_path, now=now).run
         assert run_log.parent == workspace_logs_dir(config_path)
 
     def test_latest_log_fixed_name(self, tmp_path: Path) -> None:
         config_path = tmp_path / "plan.json"
-        _, latest_log = restore_log_paths(config_path, now=datetime(2025, 1, 1))
+        latest_log = restore_log_paths(config_path, now=datetime(2025, 1, 1)).latest
         assert latest_log.name == "workspace-restore-latest.log"
 
     def test_latest_log_in_same_dir_as_run_log(self, tmp_path: Path) -> None:
         config_path = tmp_path / "plan.json"
-        run_log, latest_log = restore_log_paths(config_path, now=datetime(2025, 1, 1))
-        assert run_log.parent == latest_log.parent
+        paths = restore_log_paths(config_path, now=datetime(2025, 1, 1))
+        assert paths.run.parent == paths.latest.parent
 
     def test_different_timestamps_produce_different_run_logs(self, tmp_path: Path) -> None:
         config_path = tmp_path / "plan.json"
-        run_log_a, _ = restore_log_paths(config_path, now=datetime(2025, 1, 1, 9, 0, 0))
-        run_log_b, _ = restore_log_paths(config_path, now=datetime(2025, 1, 1, 9, 0, 1))
+        run_log_a = restore_log_paths(config_path, now=datetime(2025, 1, 1, 9, 0, 0)).run
+        run_log_b = restore_log_paths(config_path, now=datetime(2025, 1, 1, 9, 0, 1)).run
         assert run_log_a != run_log_b
 
     def test_run_log_has_log_extension(self, tmp_path: Path) -> None:
         config_path = tmp_path / "plan.json"
-        run_log, _ = restore_log_paths(config_path, now=datetime(2025, 3, 22, 8, 15, 5))
+        run_log = restore_log_paths(config_path, now=datetime(2025, 3, 22, 8, 15, 5)).run
         assert run_log.suffix == ".log"
 
 

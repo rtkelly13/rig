@@ -1,3 +1,4 @@
+# pyright: reportAttributeAccessIssue=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 """Process-tree inspection used to tell a disposable terminal from a working one.
 
 Cleanup after a restore cannot work on image names alone. Warp and Windows Terminal
@@ -21,7 +22,6 @@ import ctypes
 import os
 from ctypes import wintypes
 from dataclasses import dataclass
-from typing import Any, cast
 
 # Shell images that a terminal host runs as its per-window child process.
 SHELL_IMAGE_NAMES = frozenset({"pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe", "zsh.exe", "nu.exe"})
@@ -59,16 +59,6 @@ class _ProcessEntry32(ctypes.Structure):
     )
 
 
-def _kernel32() -> Any:
-    """The kernel32 handle, typed as ``Any``.
-
-    ``ctypes.windll`` exists only on Windows, so on a Linux type-check every call
-    through it reads as unknown. Confining that to one annotated accessor keeps the
-    call sites clean instead of spraying ignores across each one.
-    """
-    return cast(Any, ctypes).windll.kernel32
-
-
 def _process_created_at(pid: int) -> float | None:
     """Unix timestamp the process started, or None if it cannot be queried.
 
@@ -77,7 +67,7 @@ def _process_created_at(pid: int) -> float | None:
     """
     if not IS_WINDOWS:
         return None
-    kernel32 = _kernel32()
+    kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return None
@@ -110,7 +100,7 @@ def snapshot_processes(*, with_times: bool = False) -> list[ProcessInfo]:
     """
     if not IS_WINDOWS:
         return []
-    kernel32 = _kernel32()
+    kernel32 = ctypes.windll.kernel32
     snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snapshot == _INVALID_HANDLE_VALUE:
         return []

@@ -108,7 +108,7 @@ class TestFilesystemProbes:
         os.utime(older, (now - 600, now - 600))
         os.utime(newer, (now, now))
 
-        versions = [version for version, _ in staged_warp_installers()]
+        versions = [staged.version for staged in staged_warp_installers()]
 
         assert versions == ["v0.2026.08.05.08.11.stable_01", "v0.2026.07.01.00.00.stable_01"]
 

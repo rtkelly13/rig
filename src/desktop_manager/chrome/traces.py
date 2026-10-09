@@ -27,15 +27,20 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated
+
+from pydantic import Field, StrictStr
 
 from desktop_manager.chrome.scheduled import install_root
+from desktop_manager.models import JsonObject, JsonValue
+from shared_utilities.typed_json import decode, try_decode
 
 SCOPE = "desktop_manager.chrome"
 RUN_SPAN = "chrome_tabs.organise"
 KEEP_DAYS = 30
 FLUSH_INTERVAL_S = 30.0
 _PRUNE_MARKER = ".last-prune"
+_OTLP_STATUS_ERROR = 2
 _FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.ndjson$")
 
 
@@ -111,7 +116,7 @@ def prune_daily(directory: Path, *, today: date | None = None) -> list[Path] | N
 class SpanEvent:
     name: str
     at_ns: int
-    attributes: dict[str, Any]
+    attributes: dict[str, JsonValue]
 
 
 @dataclass(frozen=True)
@@ -123,7 +128,7 @@ class SpanRecord:
     start_ns: int
     end_ns: int
     error: str
-    attributes: dict[str, Any]
+    attributes: dict[str, JsonValue]
     events: tuple[SpanEvent, ...] = ()
 
     @property
@@ -134,39 +139,93 @@ class SpanRecord:
     def incomplete(self) -> bool:
         return bool(self.attributes.get("span.incomplete"))
 
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: JsonValue = None) -> JsonValue:
         return self.attributes.get(key, default)
 
+    def count(self, key: str) -> int:
+        """An integer attribute, or 0 when it is absent or not a number."""
+        value = self.attributes.get(key)
+        return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0
 
-def _value(raw: dict[str, Any]) -> Any:
-    if "arrayValue" in raw:
-        return [_value(item) for item in raw["arrayValue"].get("values", [])]
+
+@dataclass(frozen=True, slots=True)
+class _OtlpAttribute:
+    key: StrictStr
+    value: JsonObject = field(default_factory=dict[str, JsonValue])
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpStatus:
+    code: JsonValue = None
+    message: JsonValue = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpEvent:
+    name: StrictStr = ""
+    time_ns: Annotated[int, Field(alias="timeUnixNano")] = 0
+    attributes: list[_OtlpAttribute] = field(default_factory=list[_OtlpAttribute])
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpSpan:
+    span_id: Annotated[StrictStr, Field(alias="spanId")]
+    trace_id: Annotated[StrictStr, Field(alias="traceId")] = ""
+    parent_id: Annotated[StrictStr, Field(alias="parentSpanId")] = ""
+    name: StrictStr = ""
+    start_ns: Annotated[int, Field(alias="startTimeUnixNano")] = 0
+    end_ns: Annotated[int, Field(alias="endTimeUnixNano")] = 0
+    status: _OtlpStatus = field(default_factory=_OtlpStatus)
+    attributes: list[_OtlpAttribute] = field(default_factory=list[_OtlpAttribute])
+    events: list[_OtlpEvent] = field(default_factory=list[_OtlpEvent])
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpScope:
+    spans: list[object] = field(default_factory=list[object])
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpResource:
+    scope_spans: Annotated[list[_OtlpScope], Field(alias="scopeSpans")] = field(default_factory=list[_OtlpScope])
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpEnvelope:
+    resource_spans: Annotated[list[_OtlpResource], Field(alias="resourceSpans")] = field(
+        default_factory=list[_OtlpResource]
+    )
+
+
+def _value(raw: JsonValue) -> JsonValue:
+    """An OTLP ``AnyValue`` as plain JSON: arrays become lists, ``intValue`` strings become ints."""
+    if not isinstance(raw, dict):
+        return None
+    array = raw.get("arrayValue")
+    if isinstance(array, dict):
+        values = array.get("values", [])
+        return [_value(item) for item in values] if isinstance(values, list) else []
     if "intValue" in raw:
-        return int(raw["intValue"])
+        return int(str(raw["intValue"]))
     return next(iter(raw.values()), None)
 
 
-def _attributes(items: Iterable[dict[str, Any]]) -> dict[str, Any]:
-    return {item["key"]: _value(item.get("value", {})) for item in items}
+def _attributes(items: Iterable[_OtlpAttribute]) -> dict[str, JsonValue]:
+    return {item.key: _value(item.value) for item in items}
 
 
-def _span(raw: dict[str, Any]) -> SpanRecord:
-    status = raw.get("status", {})
+def _span(raw: object) -> SpanRecord:
+    span = decode(_OtlpSpan, raw)
     return SpanRecord(
-        trace_id=str(raw.get("traceId", "")),
-        span_id=str(raw["spanId"]),
-        parent_id=str(raw.get("parentSpanId", "")),
-        name=str(raw.get("name", "")),
-        start_ns=int(raw.get("startTimeUnixNano", 0)),
-        end_ns=int(raw.get("endTimeUnixNano", 0)),
-        error=str(status.get("message", "")) if status.get("code") == 2 else "",
-        attributes=_attributes(raw.get("attributes", [])),
-        events=tuple(
-            SpanEvent(
-                str(event.get("name", "")), int(event.get("timeUnixNano", 0)), _attributes(event.get("attributes", []))
-            )
-            for event in raw.get("events", [])
-        ),
+        trace_id=span.trace_id,
+        span_id=span.span_id,
+        parent_id=span.parent_id,
+        name=span.name,
+        start_ns=span.start_ns,
+        end_ns=span.end_ns,
+        error=str(span.status.message) if span.status.code == _OTLP_STATUS_ERROR else "",
+        attributes=_attributes(span.attributes),
+        events=tuple(SpanEvent(event.name, event.time_ns, _attributes(event.attributes)) for event in span.events),
     )
 
 
@@ -183,19 +242,16 @@ def parse_lines(lines: Iterable[str]) -> list[SpanRecord]:
     spans: dict[_SpanKey, SpanRecord] = {}
     for line in lines:
         try:
-            envelope = json.loads(line)
-            raws: list[dict[str, Any]] = [
-                raw
-                for resource in envelope.get("resourceSpans", [])
-                for scope in resource.get("scopeSpans", [])
-                for raw in scope.get("spans", [])
-            ]
-        except (ValueError, AttributeError, TypeError):
+            envelope = try_decode(_OtlpEnvelope, json.loads(line))
+        except ValueError:
             continue
+        if envelope is None:
+            continue
+        raws = [raw for resource in envelope.resource_spans for scope in resource.scope_spans for raw in scope.spans]
         for raw in raws:
             try:
                 record = _span(raw)
-            except (KeyError, ValueError, TypeError):
+            except ValueError:
                 continue
             key = _SpanKey(record.trace_id, record.span_id)
             seen = spans.get(key)
@@ -251,11 +307,11 @@ class Run:
         if waited is None:
             wait = next((span for span in self.spans if span.name == "chrome_tabs.wait_for_idle"), None)
             return wait.seconds if wait is not None else None
-        return float(waited)
+        return float(waited) if isinstance(waited, int | float) and not isinstance(waited, bool) else None
 
     @property
     def checks(self) -> int:
-        return int(self.root.get("wait.checks", 0))
+        return self.root.count("wait.checks")
 
     @property
     def blocks(self) -> list[str]:
@@ -289,7 +345,7 @@ def runs(spans: Sequence[SpanRecord]) -> list[Run]:
     return sorted(found, key=lambda run: run.root.start_ns)
 
 
-def run_dict(run: Run) -> dict[str, Any]:
+def run_dict(run: Run) -> JsonObject:
     """A run's headline facts, for `--json`."""
     return {
         "id": run.id,
@@ -307,7 +363,7 @@ def run_dict(run: Run) -> dict[str, Any]:
         "waited_seconds": run.waited_seconds,
         "checks": run.checks,
         "last_block": run.root.get("wait.last_block"),
-        "blocks": run.blocks,
+        "blocks": [*run.blocks],
         "error": run.root.error or None,
     }
 
@@ -364,7 +420,7 @@ def render_runs(found: Sequence[Run]) -> list[str]:
     return lines
 
 
-def _attr_text(attributes: dict[str, Any], width: int = 60) -> str:
+def _attr_text(attributes: dict[str, JsonValue], width: int = 60) -> str:
     shown = {key: value for key, value in attributes.items() if key not in {"cli.argv", "span.incomplete"}}
     return " ".join(f"{key}={_short(str(value), width)}" for key, value in shown.items())
 
@@ -430,7 +486,7 @@ def summarise(found: Sequence[Run]) -> Summary:
         grouping=dict(Counter(run.grouping for run in found)),
         waits=waits,
         durations=[run.root.seconds for run in completed],
-        closed=sum(int(run.root.get("tabs.closed", 0)) for run in found),
+        closed=sum(run.root.count("tabs.closed") for run in found),
         blocks=[BlockCount(reason, count) for reason, count in reasons.most_common(5)],
     )
 

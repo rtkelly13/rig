@@ -41,8 +41,16 @@ COMMAND_TIMEOUT_SECONDS = 300
 SYNC_TIMEOUT_SECONDS = 1800
 TIMED_OUT = 124
 
-#: Runs a command, returning (exit code, combined output).
-Runner = Callable[[Sequence[str], Path | None], tuple[int, str]]
+
+@dataclass(frozen=True, slots=True)
+class Ran:
+    """How a command ended: its exit code and its stdout and stderr, joined and stripped."""
+
+    code: int
+    output: str
+
+
+Runner = Callable[[Sequence[str], Path | None], Ran]
 
 
 class InstallError(Exception):
@@ -115,7 +123,7 @@ def read_installed(copy: Path) -> dict[str, str]:
     return data
 
 
-def run(command: Sequence[str], cwd: Path | None = None) -> tuple[int, str]:
+def run(command: Sequence[str], cwd: Path | None = None) -> Ran:
     """Run without a terminal prompt and within a time limit, so a stalled fetch or sync fails the install."""
     env = {key: value for key, value in os.environ.items() if key not in {"VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"}}
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -133,15 +141,15 @@ def run(command: Sequence[str], cwd: Path | None = None) -> tuple[int, str]:
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return TIMED_OUT, f"timed out after {timeout}s"
-    return result.returncode, (result.stdout + result.stderr).strip()
+        return Ran(TIMED_OUT, f"timed out after {timeout}s")
+    return Ran(result.returncode, (result.stdout + result.stderr).strip())
 
 
 def _must(runner: Runner, command: Sequence[str], cwd: Path | None = None) -> str:
-    code, output = runner(command, cwd)
-    if code != 0:
-        raise InstallError(f"{' '.join(command)} failed ({code}): {output}")
-    return output
+    ran = runner(command, cwd)
+    if ran.code != 0:
+        raise InstallError(f"{' '.join(command)} failed ({ran.code}): {ran.output}")
+    return ran.output
 
 
 def resolve_commit(repo: Path, ref: str, *, fetch: bool, runner: Runner = run) -> str:
@@ -191,9 +199,9 @@ def check(copy: Path, runner: Runner = run) -> list[str]:
         commands.append([desktop_manager, "workspace", "validate-plan", "--config", str(plan)])
     problems: list[str] = []
     for command in commands:
-        code, output = runner(command, copy)
-        if code != 0:
-            problems.append(f"{' '.join(command[1:])} exited {code}: {output[-2000:]}")
+        ran = runner(command, copy)
+        if ran.code != 0:
+            problems.append(f"{' '.join(command[1:])} exited {ran.code}: {ran.output[-2000:]}")
     return problems
 
 
@@ -334,5 +342,5 @@ def rollback(root: Path | None = None) -> State:
 
 
 def commits_behind(repo: Path, sha: str, ref: str, runner: Runner = run) -> int | None:
-    code, output = runner(["git", "-C", str(repo), "rev-list", "--count", f"{sha}..{ref}"], None)
-    return int(output) if code == 0 and output.isdigit() else None
+    ran = runner(["git", "-C", str(repo), "rev-list", "--count", f"{sha}..{ref}"], None)
+    return int(ran.output) if ran.code == 0 and ran.output.isdigit() else None

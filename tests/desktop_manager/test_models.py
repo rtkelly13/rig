@@ -24,7 +24,7 @@ class TestCoerceDict:
     def test_returns_dict_unchanged(self) -> None:
         d = {"key": "value", "num": 42}
         result = coerce_dict(d)
-        assert result is d
+        assert result == d
 
     def test_raises_for_list(self) -> None:
         with pytest.raises(ValueError, match="JSON objects"):

@@ -45,14 +45,14 @@ class FakeTools:
         self.calls: list[list[str]] = []
         self.failing = failing
 
-    def __call__(self, command: Sequence[str], cwd: Path | None) -> tuple[int, str]:
+    def __call__(self, command: Sequence[str], cwd: Path | None) -> runtime.Ran:
         command = list(command)
         if command[0] == "git":
             return runtime.run(command, cwd)
         self.calls.append(command)
         if self.failing and self.failing in " ".join(command):
-            return 1, "Traceback: boom"
-        return 0, ""
+            return runtime.Ran(1, "Traceback: boom")
+        return runtime.Ran(0, "")
 
 
 def test_install_copies_the_commit_not_the_working_tree(repo: Path, tmp_path: Path):
@@ -176,10 +176,10 @@ def test_a_command_that_hangs_fails_instead_of_blocking(monkeypatch):
 
     monkeypatch.setattr(runtime.subprocess, "run", hang)
 
-    code, output = runtime.run(["git", "fetch"])
+    ran = runtime.run(["git", "fetch"])
 
-    assert code == runtime.TIMED_OUT
-    assert "timed out" in output
+    assert ran.code == runtime.TIMED_OUT
+    assert "timed out" in ran.output
 
 
 def test_running_copy_is_true_only_under_the_runtime_root(tmp_path: Path):

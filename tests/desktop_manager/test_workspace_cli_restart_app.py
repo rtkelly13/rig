@@ -40,7 +40,7 @@ def _plan() -> WorkspacePlan:
 @pytest.mark.ci
 def test_find_launch_entries_by_name_is_case_insensitive_and_spans_desktops():
     matches = find_launch_entries_by_name(_plan(), "fork")
-    assert [(desktop.name, entry.name) for _index, desktop, entry in matches] == [
+    assert [(match.desktop.name, match.entry.name) for match in matches] == [
         ("Work", "Fork"),
         ("Review", "Fork"),
     ]
@@ -50,7 +50,7 @@ def test_find_launch_entries_by_name_is_case_insensitive_and_spans_desktops():
 def test_find_launch_entries_by_name_scopes_to_desktop():
     matches = find_launch_entries_by_name(_plan(), "Fork", target_desktop="Review")
     assert len(matches) == 1
-    assert matches[0][1].name == "Review"
+    assert matches[0].desktop.name == "Review"
 
 
 @pytest.mark.ci

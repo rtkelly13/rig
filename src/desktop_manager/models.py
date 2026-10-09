@@ -7,9 +7,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated
 
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
+
+from shared_utilities.typed_json import try_decode
 
 WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
@@ -130,10 +132,11 @@ type FeatureFlag = Annotated[bool, BeforeValidator(_feature_flag)]
 type LaunchItem = Annotated[LaunchEntry, BeforeValidator(_default_terminal_shell)]
 
 
-def coerce_dict(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
+def coerce_dict(value: object) -> dict[str, object]:
+    decoded = try_decode(dict[str, object], value)
+    if decoded is None:
         raise ValueError("Workspace plan entries must be JSON objects.")
-    return cast(dict[str, Any], value)
+    return decoded
 
 
 def _empty_string_list() -> list[str]:

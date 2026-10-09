@@ -1,5 +1,4 @@
 # pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnnecessaryCast=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
-# ruff: noqa: F401, PLC0414
 
 """Re-export facade for backward compatibility.
 
@@ -17,7 +16,7 @@ This module re-exports every public name so that existing imports from
 
 from __future__ import annotations
 
-import time as time  # noqa: PLC0414 — keep importable for test patching
+import time
 
 from desktop_manager.models import (
     IGNORED_PROCESS_NAMES,

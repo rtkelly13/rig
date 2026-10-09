@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from desktop_manager.models import LaunchEntry, LiveWindow, PlacementOutcome, RestoreRunLogger, WorkspacePlan
 
 if TYPE_CHECKING:
-    from desktop_manager.restore import RestoreFailureFallbacks
+    from desktop_manager.restore import RestoreFailureFallbacks, WindowMove
 
 
 class WorkspaceCommands:
@@ -52,9 +52,7 @@ class WorkspaceCommands:
 
         return close_current_desktop_windows(preserved_hwnds=preserved_hwnds)
 
-    def move_existing_window_to_entry(
-        self, window: LiveWindow, desktop_index: int, entry: LaunchEntry
-    ) -> tuple[bool, bool]:
+    def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> WindowMove:
         from desktop_manager.restore import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)
@@ -148,9 +146,7 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
                 raise
             return launch_entry(entry, substitutions)
 
-    def move_existing_window_to_entry(
-        self, window: LiveWindow, desktop_index: int, entry: LaunchEntry
-    ) -> tuple[bool, bool]:
+    def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> WindowMove:
         from desktop_manager.restore import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)

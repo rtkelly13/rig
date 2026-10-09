@@ -20,11 +20,14 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
 
+from pydantic import StrictBool, StrictStr
+
+from desktop_manager.models import JsonObject, JsonValue
 from shared_utilities import tracing
+from shared_utilities.typed_json import try_decode
 
 # ---------------------------------------------------------------------------
 # Path helpers
@@ -187,6 +190,28 @@ class ManagedProjectStatus:
     is_linked: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _ManagedProjectsFile:
+    projects: list[object] = field(default_factory=list[object])
+
+
+@dataclass(frozen=True, slots=True)
+class _ManagedProjectEntry:
+    name: StrictStr
+    repo: StrictStr
+    description: StrictStr = ""
+    branch: StrictStr | None = None
+    enabled: StrictBool = True
+    clone: StrictBool = True
+    link: StrictBool = True
+
+
+@dataclass(frozen=True, slots=True)
+class ClonedProject:
+    path: Path
+    link_path: Path | None
+
+
 def infer_repo_name(repo_url: str) -> str:
     """Infer a local directory name from a git URL or path-like remote."""
     candidate = repo_url.rstrip("/")
@@ -201,31 +226,26 @@ def infer_repo_name(repo_url: str) -> str:
 def load_managed_projects(config_path: Path | None = None) -> list[ManagedProject]:
     """Load the managed virtual-monorepo project list from JSON."""
     path = config_path or managed_projects_config_path()
-    raw_data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw_data, dict):
-        msg = f"Invalid managed-project config: {path}"
-        raise ValueError(msg)
-    data = cast(dict[str, Any], raw_data)
-    raw_projects = data.get("projects", [])
-    if not isinstance(raw_projects, list):
+    data = try_decode(_ManagedProjectsFile, json.loads(path.read_text(encoding="utf-8")))
+    if data is None:
         msg = f"Invalid managed-project config: {path}"
         raise ValueError(msg)
 
     projects: list[ManagedProject] = []
-    for item in cast(list[Any], raw_projects):
-        if not isinstance(item, dict):
+    for item in data.projects:
+        entry = try_decode(_ManagedProjectEntry, item)
+        if entry is None:
             msg = f"Invalid managed-project entry in {path}"
             raise ValueError(msg)
-        entry = cast(dict[str, Any], item)
         projects.append(
             ManagedProject(
-                name=str(entry["name"]),
-                repo=str(entry["repo"]),
-                description=str(entry.get("description", "")),
-                branch=str(entry["branch"]) if entry.get("branch") is not None else None,
-                enabled=bool(entry.get("enabled", True)),
-                clone=bool(entry.get("clone", True)),
-                link=bool(entry.get("link", True)),
+                name=entry.name,
+                repo=entry.repo,
+                description=entry.description,
+                branch=entry.branch,
+                enabled=entry.enabled,
+                clone=entry.clone,
+                link=entry.link,
             )
         )
     return projects
@@ -342,12 +362,12 @@ def generate_vscode_workspace(output_path: Path | None = None) -> Path:
     repo_root = get_repo_root()
     target = output_path or vscode_workspace_path()
 
-    folders: list[dict[str, str]] = [{"path": "."}]
+    folders: list[JsonValue] = [{"path": "."}]
     for project in collect_linked_projects():
         relative = os.path.relpath(project.path, repo_root).replace(os.sep, "/")
         folders.append({"path": relative, "name": project.name})
 
-    workspace: dict[str, Any] = {"folders": folders, "settings": {}}
+    workspace: JsonObject = {"folders": folders, "settings": {}}
     target.write_text(json.dumps(workspace, indent=2) + "\n", encoding="utf-8")
     return target
 
@@ -446,7 +466,7 @@ def clone_project(
     name: str | None = None,
     branch: str | None = None,
     link: bool = True,
-) -> tuple[Path, Path | None]:
+) -> ClonedProject:
     """Clone a repository into the peer dir and optionally link it into ``projects/``."""
     repo_name = name or infer_repo_name(repo_url)
     target_path = get_peer_dir() / repo_name
@@ -463,8 +483,7 @@ def clone_project(
         tracing.run(command, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as exc:
         _cleanup_failed_clone(target_path)
-        stderr = getattr(exc, "stderr", None)
-        output = str(stderr) if stderr is not None else str(exc)
+        output = str(exc.stderr) if exc.stderr is not None else str(exc)
         if sys.platform == "win32" and "invalid path" in output.lower():
             msg = (
                 f"Clone failed for {repo_name}: repository contains Windows-incompatible paths. "
@@ -474,7 +493,7 @@ def clone_project(
         raise
 
     link_path = link_project(target_path, name=repo_name) if link else None
-    return target_path, link_path
+    return ClonedProject(target_path, link_path)
 
 
 def _cleanup_failed_clone(target_path: Path) -> None:
@@ -500,7 +519,7 @@ def _cleanup_failed_clone(target_path: Path) -> None:
 def _create_directory_link(link_path: Path, resolved: Path) -> None:
     """Create a directory junction or symlink for *resolved* at *link_path*."""
     if sys.platform == "win32":
-        import _winapi  # noqa: PLC0415
+        import _winapi
 
         _winapi.CreateJunction(str(resolved), str(link_path))
     else:
@@ -546,13 +565,7 @@ def unlink_project(name: str) -> Path:
 
 def _is_junction(path: Path) -> bool:
     """Return True if *path* is a Windows junction point."""
-    if sys.platform != "win32":
-        return False
     try:
-        import ctypes  # noqa: PLC0415
-
-        _reparse_point = 0x0400
-        attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))  # pyright: ignore[reportAttributeAccessIssue]
-        return bool(attrs != -1 and attrs & _reparse_point)
-    except (OSError, AttributeError):
+        return path.is_junction()
+    except OSError:
         return False

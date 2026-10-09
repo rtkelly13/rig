@@ -20,6 +20,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from desktop_manager.projects import ClonedProject
+
 pytestmark = pytest.mark.usefixtures("as_windows")
 
 # ---------------------------------------------------------------------------
@@ -207,7 +209,7 @@ def test_projects_clone_clones_and_links_repo(monkeypatch, tmp_path: Path) -> No
 
     monkeypatch.setattr(
         "desktop_manager.projects.clone_project",
-        lambda repo, name=None, branch=None, link=True: (cloned_to, link_to),
+        lambda repo, name=None, branch=None, link=True: ClonedProject(cloned_to, link_to),
     )
 
     result = runner.invoke(app, ["projects", "clone", "--repo", "https://github.com/example/tooling.git"])

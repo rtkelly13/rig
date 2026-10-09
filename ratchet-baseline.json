@@ -1,24 +1,9 @@
 {
   "cast": {
-    "src/desktop_manager/app_updates.py": 1,
-    "src/desktop_manager/models.py": 1,
-    "src/desktop_manager/plan.py": 2,
-    "src/desktop_manager/processes.py": 1,
-    "src/desktop_manager/projects.py": 3,
     "src/shared_utilities/estate/discovery.py": 3,
     "src/shared_utilities/tracing.py": 1
   },
   "fixed-tuple": {
-    "src/desktop_manager/app_updates.py": 1,
-    "src/desktop_manager/cli.py": 3,
-    "src/desktop_manager/commands/workspace_commands.py": 2,
-    "src/desktop_manager/handlers/restore_handler.py": 1,
-    "src/desktop_manager/plan.py": 1,
-    "src/desktop_manager/projects.py": 1,
-    "src/desktop_manager/restore.py": 9,
-    "src/desktop_manager/restore_planner.py": 1,
-    "src/desktop_manager/runtime.py": 1,
-    "src/desktop_manager/visualization.py": 2,
     "src/shared_utilities/estate/checks.py": 1,
     "src/shared_utilities/estate/cleanup.py": 1,
     "src/shared_utilities/estate/cli.py": 1,
@@ -32,13 +17,9 @@
     "src/shared_utilities/tracing.py": 1
   },
   "getattr-family": {
-    "src/desktop_manager/projects.py": 1,
-    "src/desktop_manager/restore.py": 4,
     "src/shared_utilities/github_prs.py": 1
   },
   "ignore-comment": {
-    "src/desktop_manager/cli.py": 1,
-    "src/desktop_manager/projects.py": 1,
     "src/shared_utilities/image_drift/rhombille_builder.py": 1,
     "src/shared_utilities/tracing.py": 1
   },
@@ -50,9 +31,6 @@
     "src/shared_utilities/image_drift/diamond_parquet_builder.py": 1
   },
   "noqa": {
-    "src/desktop_manager/projects.py": 2,
-    "src/desktop_manager/restore.py": 2,
-    "src/desktop_manager/windows_workspace.py": 1,
     "src/shared_utilities/image_drift/imaging.py": 1,
     "src/shared_utilities/image_drift/simplifier/pipeline.py": 1,
     "src/shared_utilities/image_drift/simplifier/syntactic.py": 1,

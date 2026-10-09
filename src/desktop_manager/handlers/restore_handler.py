@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from desktop_manager.commands.workspace_commands import WorkspaceCommands
@@ -412,13 +413,14 @@ def _refresh_desktop_execution_plan(
         description = describe_launch(entry, substitutions)
         # Claim the window even for a satisfied entry, so a later entry on this
         # desktop cannot grab the window the completion check matched it against.
-        reusable_window, remaining_windows = claim_reusable_window(
+        claim = claim_reusable_window(
             entry,
             remaining_windows,
             substitutions,
             target_desktop_number=desktop_step.desktop_index,
             competing_titles=competing_sibling_titles(desktop_step.desktop.launch, entry),
         )
+        reusable_window, remaining_windows = claim.window, claim.remaining
         if entry.name in desktop_step.satisfied_entry_names:
             desktop_step.entry_steps.append(_satisfied_step(entry))
             continue
@@ -580,17 +582,17 @@ def _execute_reuse_step(
             f"desktop={reusable_window.desktop_number}"
         )
     try:
-        moved_to_desktop, moved_to_placement = commands.move_existing_window_to_entry(
+        move = commands.move_existing_window_to_entry(
             reusable_window,
             entry_step.desktop_index,
             entry_step.entry,
         )
-        if logger is not None and moved_to_desktop:
+        if logger is not None and move.moved_to_desktop:
             logger.log(
                 f"Moved reused window {reusable_window.hwnd} for {entry_step.entry.name} "
                 f"from desktop {reusable_window.desktop_number or '?'} to {entry_step.desktop_index}"
             )
-        if logger is not None and moved_to_placement and entry_step.entry.placement is not None:
+        if logger is not None and move.moved_to_placement and entry_step.entry.placement is not None:
             logger.log(
                 f"Repositioned reused window {reusable_window.hwnd} for {entry_step.entry.name} "
                 f"to {entry_step.entry.placement.to_dict()}"
@@ -794,13 +796,16 @@ def _execute_desktop_with_retries(
                 fallback_state=fallback_state,
             )
             with tracing.span("restore.verify_desktop", scope=_SCOPE, **{"desktop.index": desktop_step.desktop_index}):
-                desktop_complete, completion_diff, satisfied_entries = _verify_desktop_completion(
+                completion = _verify_desktop_completion(
                     plan,
                     desktop_step,
                     logger=logger,
                     queries=queries,
                     commands=commands,
                 )
+                desktop_complete = completion.is_complete
+                completion_diff = completion.diff
+                satisfied_entries = completion.satisfied_entry_names
             attempt_span.set(**{"desktop.complete": desktop_complete})
         # Carry forward for the next attempt's plan refresh: whatever is already in
         # its planned slot must not be relaunched or re-matched.
@@ -849,6 +854,19 @@ def _raise_planned_windows_on_desktop(
         logger.log(f"Desktop {desktop_step.desktop_index} raised {raised} planned window(s) above orphan windows")
 
 
+@dataclass(frozen=True, slots=True)
+class DesktopCompletion:
+    """How a desktop compares with its plan after a restore attempt.
+
+    ``satisfied_entry_names`` names the entries already sitting in their planned
+    slot so the next attempt can leave them alone instead of relaunching them.
+    """
+
+    is_complete: bool
+    diff: str
+    satisfied_entry_names: set[str]
+
+
 def _verify_desktop_completion(
     plan: WorkspacePlan,
     desktop_step: PlannedDesktopExecution,
@@ -856,13 +874,8 @@ def _verify_desktop_completion(
     logger: RestoreRunLogger | None,
     queries: WorkspaceQueries,
     commands: WorkspaceCommands,
-) -> tuple[bool, str, set[str]]:
-    """Check the desktop against its plan.
-
-    Returns ``(is_complete, diff, satisfied_entry_names)``. The third element names
-    the entries already sitting in their planned slot so the next attempt can leave
-    them alone instead of relaunching them.
-    """
+) -> DesktopCompletion:
+    """Check the desktop against its plan."""
     from desktop_manager.visualization import entries_matched_on_planned_screen, render_workspace_diff
 
     _ensure_desktop_anchor(
@@ -898,7 +911,7 @@ def _verify_desktop_completion(
     # already-open Slack) that a retry can never resolve, so they must not force
     # the desktop to burn all its attempts.
     is_complete = all(token not in diff for token in ("missing:", "misplaced:"))
-    return is_complete, diff, satisfied
+    return DesktopCompletion(is_complete, diff, satisfied)
 
 
 def _ensure_desktop_anchor(

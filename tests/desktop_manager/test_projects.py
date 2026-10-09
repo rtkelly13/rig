@@ -130,11 +130,11 @@ def test_clone_project_runs_git_clone_and_links(monkeypatch, tmp_path: Path) -> 
         "desktop_manager.projects.link_project", lambda path, name=None: tmp_path / "projects" / (name or path.name)
     )
 
-    repo_path, link_path = clone_project("https://github.com/example/tooling.git")
+    cloned = clone_project("https://github.com/example/tooling.git")
 
     assert called == [["git", "clone", "https://github.com/example/tooling.git", str(peer_dir / "tooling")]]
-    assert repo_path == peer_dir / "tooling"
-    assert link_path == tmp_path / "projects" / "tooling"
+    assert cloned.path == peer_dir / "tooling"
+    assert cloned.link_path == tmp_path / "projects" / "tooling"
 
 
 def test_load_managed_projects_reads_config(tmp_path: Path) -> None:

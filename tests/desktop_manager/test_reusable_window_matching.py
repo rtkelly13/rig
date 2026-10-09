@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from desktop_manager.restore import claim_reusable_window, move_existing_window_to_entry
+from desktop_manager.restore import WindowMove, claim_reusable_window, move_existing_window_to_entry
 from desktop_manager.visualization import competing_sibling_titles
 from desktop_manager.windows_workspace import (
     LaunchEntry,
@@ -406,7 +406,7 @@ def test_move_existing_window_to_entry_skips_reposition_when_inventory_already_m
         inferred_placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1)),
     )
 
-    assert move_existing_window_to_entry(window, 1, entry) == (False, False)
+    assert move_existing_window_to_entry(window, 1, entry) == WindowMove(False, False)
     assert move_calls == []
 
 
@@ -438,15 +438,15 @@ def test_claim_reusable_window_removes_allocated_candidate(tmp_path: Path):
         inferred_placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=3)),
     )
 
-    selected, remaining = claim_reusable_window(
+    claim = claim_reusable_window(
         entry,
         [matched, other],
         {"workspace": str(tmp_path)},
         target_desktop_number=1,
     )
 
-    assert selected is matched
-    assert remaining == [other]
+    assert claim.window is matched
+    assert claim.remaining == [other]
 
 
 def _vscode_entry(name: str, window_title: str, slot: int) -> LaunchEntry:
@@ -511,14 +511,15 @@ def test_claim_reusable_window_leaves_prs_window_for_its_owner(tmp_path: Path):
     remaining = [prs_window]
     claimed: dict[str, LiveWindow | None] = {}
     for entry in entries:
-        selected, remaining = claim_reusable_window(
+        claim = claim_reusable_window(
             entry,
             remaining,
             subs,
             target_desktop_number=1,
             competing_titles=competing_sibling_titles(entries, entry),
         )
-        claimed[entry.name] = selected
+        remaining = claim.remaining
+        claimed[entry.name] = claim.window
 
     assert claimed["VS Code Workspace"] is None
     assert claimed["PRs To Review"] is prs_window

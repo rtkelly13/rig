@@ -7,16 +7,17 @@ import os
 import re
 import sys
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
 
 from desktop_manager.models import (
     MACHINE_PLAN_TEMPLATE_PATH,
     SAMPLE_PLAN_SCREEN_COUNT,
     SAMPLE_PLAN_TEMPLATE_PATH,
     DesktopPlan,
+    JsonObject,
+    JsonValue,
     LaunchEntry,
     RestoreRunLogger,
     WindowSnapshot,
@@ -28,6 +29,7 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
+from shared_utilities.typed_json import try_decode
 
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
@@ -56,15 +58,23 @@ def workspace_logs_dir(config_path: Path) -> Path:
     return Path(override) if override else config_path.parent / "logs"
 
 
-def restore_log_paths(config_path: Path, now: datetime | None = None) -> tuple[Path, Path]:
+@dataclass(frozen=True, slots=True)
+class RestoreLogPaths:
+    """Where one restore run logs: its own timestamped file, and the file that always holds the latest run."""
+
+    run: Path
+    latest: Path
+
+
+def restore_log_paths(config_path: Path, now: datetime | None = None) -> RestoreLogPaths:
     timestamp = (now or datetime.now().astimezone()).strftime("%Y%m%d-%H%M%S")
     log_dir = workspace_logs_dir(config_path)
-    return log_dir / f"workspace-restore-{timestamp}.log", log_dir / "workspace-restore-latest.log"
+    return RestoreLogPaths(log_dir / f"workspace-restore-{timestamp}.log", log_dir / "workspace-restore-latest.log")
 
 
 def create_restore_run_logger(config_path: Path, now: datetime | None = None) -> RestoreRunLogger:
-    run_log_path, latest_log_path = restore_log_paths(config_path, now=now)
-    return RestoreRunLogger(run_log_path=run_log_path, latest_log_path=latest_log_path)
+    paths = restore_log_paths(config_path, now=now)
+    return RestoreRunLogger(run_log_path=paths.run, latest_log_path=paths.latest)
 
 
 def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list[Path]:
@@ -206,7 +216,7 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
     desktop_dir = path.parent / desktop_dir_name
     desktop_dir.mkdir(parents=True, exist_ok=True)
 
-    desktop_refs: list[dict[str, Any]] = []
+    desktop_refs: list[JsonValue] = []
     used_names: set[str] = set()
     for index, desktop in enumerate(plan.desktops, start=1):
         base_name = _slugify_filename(desktop.name) or f"desktop-{index}"
@@ -214,14 +224,14 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
         desktop_path = desktop_dir / f"{file_name}.json"
         desktop_path.write_text(json.dumps(desktop.to_dict(), indent=2) + "\n", encoding="utf-8")
         relative_path = Path(os.path.relpath(desktop_path, path.parent)).as_posix()
-        ref: dict[str, Any] = {"path": relative_path}
+        ref: JsonObject = {"path": relative_path}
         if desktop.feature:
             ref["feature"] = desktop.feature
         if desktop.disabled:
             ref["disabled"] = True
         desktop_refs.append(ref)
 
-    bundle_root: dict[str, Any] = {
+    bundle_root: JsonObject = {
         "version": plan.version,
         "switch_delay_ms": plan.switch_delay_ms,
         "bundle": {"desktops": desktop_refs},
@@ -231,9 +241,9 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
     if plan.personal_workspace:
         bundle_root["personal-workspace"] = plan.personal_workspace
     if plan.notes:
-        bundle_root["notes"] = plan.notes
+        bundle_root["notes"] = [*plan.notes]
     if plan.aliases:
-        bundle_root["aliases"] = plan.aliases
+        bundle_root["aliases"] = {**plan.aliases}
     if plan.features:
         bundle_root["features"] = dict(plan.features)
 
@@ -274,22 +284,20 @@ def parse_plan_json(raw_text: str, *, source: str = "<memory>", base_dir: Path |
     return WorkspacePlan.from_dict(merged)
 
 
-def _resolve_plan_bundle(data: dict[str, Any], *, source: str, base_dir: Path | None) -> dict[str, Any]:
+def _resolve_plan_bundle(data: dict[str, object], *, source: str, base_dir: Path | None) -> dict[str, object]:
     if "bundle" not in data:
         return data
 
     bundle = coerce_dict(data["bundle"])
-    root: dict[str, Any] = {key: value for key, value in data.items() if key != "bundle"}
+    root: dict[str, object] = {key: value for key, value in data.items() if key != "bundle"}
 
-    alias_map: dict[str, str] = {}
-    for alias, value in cast(dict[str, object], coerce_dict(bundle.get("aliases", {}))).items():
-        alias_map[str(alias)] = str(value)
+    alias_map = {alias: str(value) for alias, value in coerce_dict(bundle.get("aliases", {})).items()}
 
-    desktop_specs = bundle.get("desktops", [])
-    if not isinstance(desktop_specs, list):
+    desktop_specs = try_decode(list[object], bundle.get("desktops", []))
+    if desktop_specs is None:
         raise ValueError(f"Bundle desktops must be a list in {source}")
 
-    desktops: list[dict[str, Any]] = []
+    desktops: list[dict[str, object]] = []
     for item in desktop_specs:
         spec = coerce_dict(item)
         relative_path = spec.get("path")
@@ -315,8 +323,8 @@ def _resolve_plan_bundle(data: dict[str, Any], *, source: str, base_dir: Path | 
     if desktops:
         root["desktops"] = desktops
 
-    existing_aliases = coerce_dict(root.get("aliases", {})) if isinstance(root.get("aliases"), dict) else {}
-    merged_aliases = {str(key): str(value) for key, value in cast(dict[str, object], existing_aliases).items()}
+    existing_aliases = try_decode(dict[str, object], root.get("aliases")) or {}
+    merged_aliases = {key: str(value) for key, value in existing_aliases.items()}
     merged_aliases.update(alias_map)
     if merged_aliases:
         root["aliases"] = merged_aliases

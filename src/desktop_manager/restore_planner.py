@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from desktop_manager.models import LiveWindow, WorkspacePlan
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution, RestoreExecutionPlan
 
@@ -14,6 +16,14 @@ def resolve_target_desktop_index(plan: WorkspacePlan, target_desktop: str | None
     raise ValueError(f"Desktop '{target_desktop}' not found in plan. Available: {available}")
 
 
+@dataclass(frozen=True, slots=True)
+class BuiltRestorePlan:
+    """The planned restore plus the live windows no entry claimed for reuse."""
+
+    execution_plan: RestoreExecutionPlan
+    remaining_windows: list[LiveWindow]
+
+
 def build_restore_execution_plan(
     plan: WorkspacePlan,
     *,
@@ -21,7 +31,7 @@ def build_restore_execution_plan(
     diff_existing: bool,
     target_desktop: str | None,
     reusable_windows: list[LiveWindow],
-) -> tuple[RestoreExecutionPlan, list[LiveWindow]]:
+) -> BuiltRestorePlan:
     from desktop_manager.restore import claim_reusable_window, describe_launch
     from desktop_manager.visualization import competing_sibling_titles
 
@@ -40,13 +50,14 @@ def build_restore_execution_plan(
             description = describe_launch(entry, substitutions)
             reusable_window = None
             if diff_existing and not close_existing:
-                reusable_window, remaining_reusable_windows = claim_reusable_window(
+                claim = claim_reusable_window(
                     entry,
                     remaining_reusable_windows,
                     substitutions,
                     target_desktop_number=desktop_index,
                     competing_titles=competing_sibling_titles(desktop.launch, entry),
                 )
+                reusable_window, remaining_reusable_windows = claim.window, claim.remaining
             if reusable_window is not None:
                 entry_steps.append(
                     PlannedEntryExecution(
@@ -77,7 +88,7 @@ def build_restore_execution_plan(
             )
         )
 
-    return (
+    return BuiltRestorePlan(
         RestoreExecutionPlan(
             desktops=planned_desktops,
             target_desktop=target_desktop,

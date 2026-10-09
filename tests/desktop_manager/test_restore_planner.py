@@ -28,13 +28,15 @@ def test_build_restore_execution_plan_reuses_non_terminal_window() -> None:
     reusable_window = LiveWindow(hwnd=55, title="Slack", process_name="slack.exe", desktop_number=1, screen_number=1)
 
     # Act
-    execution_plan, remaining_windows = build_restore_execution_plan(
+    built = build_restore_execution_plan(
         plan,
         close_existing=False,
         diff_existing=True,
         target_desktop=None,
         reusable_windows=[reusable_window],
     )
+    execution_plan = built.execution_plan
+    remaining_windows = built.remaining_windows
 
     # Assert
     assert execution_plan.desktops[0].entry_steps[0].action_kind == "reuse"
@@ -66,13 +68,15 @@ def test_build_restore_execution_plan_reuses_wt_terminal() -> None:
     )
 
     # Act
-    execution_plan, remaining_windows = build_restore_execution_plan(
+    built = build_restore_execution_plan(
         plan,
         close_existing=False,
         diff_existing=True,
         target_desktop=None,
         reusable_windows=[reusable_window],
     )
+    execution_plan = built.execution_plan
+    remaining_windows = built.remaining_windows
 
     # Assert
     assert execution_plan.desktops[0].entry_steps[0].action_kind == "reuse"
@@ -90,13 +94,13 @@ def test_build_restore_execution_plan_filters_to_target_desktop() -> None:
     )
 
     # Act
-    execution_plan, _remaining_windows = build_restore_execution_plan(
+    execution_plan = build_restore_execution_plan(
         plan,
         close_existing=False,
         diff_existing=False,
         target_desktop="Admin",
         reusable_windows=[],
-    )
+    ).execution_plan
 
     # Assert
     assert [desktop.desktop.name for desktop in execution_plan.desktops] == ["Admin"]

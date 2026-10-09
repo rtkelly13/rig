@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import contextlib
 import getpass
+import io
 import os
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Generator
+from dataclasses import dataclass
 from pathlib import Path
 
 import typer
@@ -45,8 +47,9 @@ def _make_output_encoding_safe() -> None:
     mid-render and aborts the run. Degrade such characters instead.
     """
     for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError):
-            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        if isinstance(stream, io.TextIOWrapper):
+            with contextlib.suppress(ValueError):
+                stream.reconfigure(errors="replace")
 
 
 _make_output_encoding_safe()
@@ -67,8 +70,15 @@ def _virtual_desktop_event_callback(logger: RestoreRunLogger | None) -> Callable
     return _callback
 
 
-def _wait_diff_sections(diff: str) -> list[tuple[str, str, tuple[str, ...]]]:
-    sections: list[tuple[str, str, tuple[str, ...]]] = []
+@dataclass(frozen=True, slots=True)
+class _DiffSection:
+    desktop: str
+    screen: str
+    lines: tuple[str, ...]
+
+
+def _wait_diff_sections(diff: str) -> list[_DiffSection]:
+    sections: list[_DiffSection] = []
     current_desktop: str | None = None
     current_screen: str | None = None
     current_lines: list[str] = []
@@ -78,7 +88,7 @@ def _wait_diff_sections(diff: str) -> list[tuple[str, str, tuple[str, ...]]]:
         if current_desktop is None or current_screen is None:
             current_lines = []
             return
-        sections.append((current_desktop, current_screen, tuple(current_lines)))
+        sections.append(_DiffSection(current_desktop, current_screen, tuple(current_lines)))
         current_lines = []
 
     for raw_line in diff.splitlines():
@@ -101,22 +111,39 @@ def _wait_diff_sections(diff: str) -> list[tuple[str, str, tuple[str, ...]]]:
     return sections
 
 
+@dataclass(frozen=True, slots=True)
+class _PlannedProcess:
+    desktop_name: str
+    entry_name: str
+    process_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _DiffSectionKey:
+    desktop: str
+    screen: str
+
+
 def _wait_diff_for_console(diff: str, previous_diff: str | None) -> str:
     if previous_diff is None:
         return diff
 
-    previous_sections = {(desktop, screen): lines for desktop, screen, lines in _wait_diff_sections(previous_diff)}
+    previous_sections = {
+        _DiffSectionKey(section.desktop, section.screen): section.lines
+        for section in _wait_diff_sections(previous_diff)
+    }
     changed_sections = [
-        (desktop, screen, lines)
-        for desktop, screen, lines in _wait_diff_sections(diff)
-        if previous_sections.get((desktop, screen)) != lines
+        section
+        for section in _wait_diff_sections(diff)
+        if previous_sections.get(_DiffSectionKey(section.desktop, section.screen)) != section.lines
     ]
     if not changed_sections:
         return diff
 
     lines = ["Workspace Diff"]
     last_desktop: str | None = None
-    for desktop, screen, section_lines in changed_sections:
+    for section in changed_sections:
+        desktop, screen, section_lines = section.desktop, section.screen, section.lines
         if desktop != last_desktop:
             lines.append("")
             lines.append(desktop)
@@ -1300,21 +1327,22 @@ def detect_app(
 
     plan = load_plan(config_path)
 
-    entries: list[tuple[str, str, str | None]] = []  # (desktop_name, entry_name, process_name)
+    entries: list[_PlannedProcess] = []
     for dp in plan.desktops:
         if desktop is not None and dp.name != desktop:
             continue
         for entry in dp.launch:
             if name is not None and entry.name != name:
                 continue
-            entries.append((dp.name, entry.name, entry.window_process_name))
+            entries.append(_PlannedProcess(dp.name, entry.name, entry.window_process_name))
 
     if not entries:
         console.print("[yellow]No matching entries found in the plan.[/yellow]")
         raise typer.Exit(code=1)
 
     found_any = False
-    for desktop_name, entry_name, process_name in entries:
+    for planned in entries:
+        desktop_name, entry_name, process_name = planned.desktop_name, planned.entry_name, planned.process_name
         if not process_name:
             console.print(f"  [dim]{desktop_name}[/dim] / {entry_name}  [dim]— no process name configured[/dim]")
             continue
@@ -1516,15 +1544,15 @@ def projects_clone(
     from desktop_manager.projects import clone_project
 
     try:
-        repo_path, link_path = clone_project(repo, name=name, branch=branch, link=not no_link)
+        cloned = clone_project(repo, name=name, branch=branch, link=not no_link)
     except (FileExistsError, CalledProcessError, ValueError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
-    console.print(f"[green]Cloned[/green] {repo} -> {repo_path}")
-    if link_path is not None:
-        console.print(f"[green]Linked[/green] {link_path.name}")
-        console.print(f"  [dim]{link_path}[/dim]")
+    console.print(f"[green]Cloned[/green] {repo} -> {cloned.path}")
+    if cloned.link_path is not None:
+        console.print(f"[green]Linked[/green] {cloned.link_path.name}")
+        console.print(f"  [dim]{cloned.link_path}[/dim]")
 
 
 @projects_app.command(name="unlink")

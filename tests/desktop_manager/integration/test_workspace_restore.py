@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from desktop_manager.models import DesktopPlan, PlacementOutcome, WindowMatch
+from desktop_manager.restore import WindowMove
 from desktop_manager.windows_workspace import (
     LiveWindow,
     WindowSnapshot,
@@ -630,7 +631,7 @@ def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(
         "desktop_manager.restore.move_existing_window_to_entry",
-        lambda live_window, *_args, **_kwargs: moved.append(live_window.hwnd) or (False, False),
+        lambda live_window, *_args, **_kwargs: moved.append(live_window.hwnd) or WindowMove(False, False),
     )
     monkeypatch.setattr(
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: [918290]
@@ -751,7 +752,7 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "desktop_manager.restore.move_existing_window_to_entry",
         lambda live_window, desktop_index, entry: (
-            moved.append((live_window.hwnd, desktop_index, entry.name)) or (False, True)
+            moved.append((live_window.hwnd, desktop_index, entry.name)) or WindowMove(False, True)
         ),
     )
     # Reuse means *not* launching. Left unpatched this really started the plan's terminal:
