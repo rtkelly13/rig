@@ -23,11 +23,14 @@ Two passes, because "most recent 200" and "mine" are different windows:
 
 from __future__ import annotations
 
-import json
 import pathlib
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, cast
+from functools import cache
+from typing import Annotated
+
+from pydantic import Field, TypeAdapter, ValidationError
 
 #: One GraphQL page. GitHub caps `first` at 100.
 PAGE = 100
@@ -71,63 +74,135 @@ class PullRequest:
         return self.state == "OPEN"
 
 
-def _graphql(args: list[str], cwd: pathlib.Path) -> dict[str, Any]:
-    """Run one `gh api graphql` call. Returns {} on any failure."""
+@dataclass(slots=True, frozen=True)
+class RepoSlug:
+    owner: str
+    name: str
+
+
+@dataclass(slots=True, frozen=True)
+class _PageInfo:
+    has_next_page: Annotated[bool, Field(alias="hasNextPage")] = False
+    end_cursor: Annotated[str | None, Field(alias="endCursor")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _PullNode:
+    """A search hit that is an issue, not a PR, arrives as ``{}`` and decodes to the defaults."""
+
+    number: int | None = None
+    state: str | None = None
+    head_ref_name: Annotated[str | None, Field(alias="headRefName")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _Connection:
+    page_info: Annotated[_PageInfo, Field(alias="pageInfo")] = _PageInfo()
+    nodes: tuple[_PullNode | None, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _Repository:
+    pull_requests: Annotated[_Connection | None, Field(alias="pullRequests")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _RecentData:
+    repository: _Repository | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _RecentResponse:
+    data: _RecentData | None = None
+
+    @property
+    def connection(self) -> _Connection | None:
+        if self.data is None or self.data.repository is None:
+            return None
+        return self.data.repository.pull_requests
+
+
+@dataclass(slots=True, frozen=True)
+class _MineData:
+    search: _Connection | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _MineResponse:
+    data: _MineData | None = None
+
+    @property
+    def connection(self) -> _Connection | None:
+        return self.data.search if self.data else None
+
+
+@dataclass(slots=True, frozen=True)
+class _Owner:
+    login: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _RepoView:
+    owner: _Owner | None = None
+    name: str | None = None
+
+
+@cache
+def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
+    return TypeAdapter(kind)
+
+
+def _gh_json[T](kind: type[T], args: list[str], cwd: pathlib.Path, timeout: int) -> T | None:
+    """Run one `gh` call and decode its JSON stdout. Returns None on any failure."""
     try:
         done = subprocess.run(
-            ["gh", "api", "graphql", *args],
+            ["gh", *args],
             cwd=cwd,
             capture_output=True,
             text=True,
             check=False,
-            timeout=60,
+            timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError):
-        return {}
+        return None
     if done.returncode != 0 or not done.stdout.strip():
-        return {}
+        return None
     try:
-        parsed = json.loads(done.stdout)
-    except json.JSONDecodeError:
-        return {}
-    return cast("dict[str, Any]", parsed) if isinstance(parsed, dict) else {}
+        return _adapter(kind).validate_json(done.stdout)
+    except ValidationError:
+        return None
 
 
-def _nested(payload: dict[str, Any], *path: str) -> dict[str, Any]:
-    """Walk a GraphQL response, returning {} rather than raising on any gap."""
-    node: Any = payload
-    for key in path:
-        if not isinstance(node, dict):
-            return {}
-        node = cast("dict[str, Any]", node).get(key)
-    return cast("dict[str, Any]", node) if isinstance(node, dict) else {}
+type _Extract = Callable[[list[str], pathlib.Path], _Connection | None]
 
 
-def _collect(connection: dict[str, Any], into: dict[str, PullRequest]) -> tuple[bool, str]:
-    """Fold one page into *into*. Returns (has_next, cursor).
+def _recent(args: list[str], cwd: pathlib.Path) -> _Connection | None:
+    response = _gh_json(_RecentResponse, ["api", "graphql", *args], cwd, timeout=60)
+    return response.connection if response else None
+
+
+def _mine(args: list[str], cwd: pathlib.Path) -> _Connection | None:
+    response = _gh_json(_MineResponse, ["api", "graphql", *args], cwd, timeout=60)
+    return response.connection if response else None
+
+
+def _collect(connection: _Connection, into: dict[str, PullRequest]) -> None:
+    """Fold one page into *into*.
 
     The newest PR number wins per head ref, and it brings its own state. That
     ordering is the whole point: a branch reused after a merge has a higher
     open PR number, so the open state is what a caller sees.
     """
-    for raw in cast("list[Any]", connection.get("nodes") or []):
-        if not isinstance(raw, dict):
+    for node in connection.nodes:
+        if node is None or not node.head_ref_name or node.number is None:
             continue
-        node = cast("dict[str, Any]", raw)
-        head = str(node.get("headRefName") or "")
-        number = node.get("number")
-        state = str(node.get("state") or "")
-        if not head or not isinstance(number, int):
-            continue
+        head = node.head_ref_name
         existing = into.get(head)
-        if existing is None or number > existing.number:
-            into[head] = PullRequest(number=number, state=state, head_ref=head)
-
-    info = cast("dict[str, Any]", connection.get("pageInfo") or {})
-    return bool(info.get("hasNextPage")), str(info.get("endCursor") or "")
+        if existing is None or node.number > existing.number:
+            into[head] = PullRequest(number=node.number, state=node.state or "", head_ref=head)
 
 
-def _paged(query: str, base: list[str], root: tuple[str, ...], cwd: pathlib.Path, limit: int) -> dict[str, PullRequest]:
+def _paged(query: str, base: list[str], extract: _Extract, cwd: pathlib.Path, limit: int) -> dict[str, PullRequest]:
     """Page a GraphQL connection until exhausted or *limit* nodes are seen."""
     found: dict[str, PullRequest] = {}
     cursor = ""
@@ -136,38 +211,23 @@ def _paged(query: str, base: list[str], root: tuple[str, ...], cwd: pathlib.Path
         args = [*base, "-f", f"query={query}", "-F", f"page={min(PAGE, limit - seen)}"]
         if cursor:
             args += ["-f", f"cursor={cursor}"]
-        connection = _nested(_graphql(args, cwd), *root)
-        if not connection:
+        connection = extract(args, cwd)
+        if connection is None:
             break
-        before = len(found)
-        has_next, cursor = _collect(connection, found)
+        _collect(connection, found)
         seen += PAGE
-        if not has_next or not cursor or len(found) == before and not has_next:
+        cursor = connection.page_info.end_cursor or ""
+        if not connection.page_info.has_next_page or not cursor:
             break
     return found
 
 
-def origin_slug(repo: pathlib.Path) -> tuple[str, str]:
-    """Return ``(owner, name)`` for the clone's origin, or ``("", "")``."""
-    try:
-        done = subprocess.run(
-            ["gh", "repo", "view", "--json", "owner,name"],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "", ""
-    if done.returncode != 0:
-        return "", ""
-    try:
-        data = cast("dict[str, Any]", json.loads(done.stdout))
-    except json.JSONDecodeError:
-        return "", ""
-    owner = cast("dict[str, Any]", data.get("owner") or {}).get("login")
-    return str(owner or ""), str(data.get("name") or "")
+def origin_slug(repo: pathlib.Path) -> RepoSlug | None:
+    """Return the clone's origin owner and name, or None when `gh` cannot tell."""
+    view = _gh_json(_RepoView, ["repo", "view", "--json", "owner,name"], repo, timeout=30)
+    if view is None or view.owner is None or not view.owner.login or not view.name:
+        return None
+    return RepoSlug(owner=view.owner.login, name=view.name)
 
 
 def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bool = True) -> dict[str, PullRequest]:
@@ -177,26 +237,14 @@ def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bo
     *include_mine* to False to skip the author-filtered pass when the repo has a
     single contributor and the recent window is already complete.
     """
-    owner, name = origin_slug(repo)
-    if not owner or not name:
+    slug = origin_slug(repo)
+    if slug is None:
         return {}
 
-    heads = _paged(
-        _RECENT,
-        ["-f", f"owner={owner}", "-f", f"name={name}"],
-        ("data", "repository", "pullRequests"),
-        repo,
-        limit,
-    )
+    heads = _paged(_RECENT, ["-f", f"owner={slug.owner}", "-f", f"name={slug.name}"], _recent, repo, limit)
 
     if include_mine:
-        mine = _paged(
-            _MINE,
-            ["-f", f"q=repo:{owner}/{name} is:pr author:@me"],
-            ("data", "search"),
-            repo,
-            limit,
-        )
+        mine = _paged(_MINE, ["-f", f"q=repo:{slug.owner}/{slug.name} is:pr author:@me"], _mine, repo, limit)
         for head, pull in mine.items():
             existing = heads.get(head)
             if existing is None or pull.number > existing.number:
