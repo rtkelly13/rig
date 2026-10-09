@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
@@ -14,11 +17,28 @@ from rich.table import Table
 from desktop_manager.claude_sessions.discovery import (
     Discovery,
     SessionRecord,
+    claude_home,
     discover,
     process_is_alive,
+    read_live_sessions,
+    read_transcript,
 )
-from desktop_manager.claude_sessions.plan import assign_slots, is_idle_shell_title
+from desktop_manager.claude_sessions.plan import (
+    Placement,
+    PlanError,
+    Slot,
+    assign_slots,
+    is_idle_shell_title,
+    parse_groups,
+    plan_from_json,
+    plan_groups,
+    plan_to_json,
+    stale_slots,
+)
 from shared_utilities.platforms import Platform, requires
+
+if TYPE_CHECKING:
+    from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
 
 claude_sessions_app = typer.Typer(
     name="claude-sessions",
@@ -52,10 +72,23 @@ def _crashed_only_option() -> bool:
     )
 
 
-def _discover(since: str, crashed_only: bool) -> Discovery:
-    return discover(
-        since=datetime.now(UTC) - parse_since(since), is_alive=process_is_alive, include_exited=not crashed_only
+def _include_cleared_option() -> bool:
+    return typer.Option(
+        False, "--include-cleared", help="Also offer sessions you ended with /clear (left out by default)."
     )
+
+
+def _discover(since: str, crashed_only: bool, include_cleared: bool = False) -> Discovery:
+    return discover(
+        since=datetime.now(UTC) - parse_since(since),
+        is_alive=process_is_alive,
+        include_exited=not crashed_only,
+        include_cleared=include_cleared,
+    )
+
+
+def _ended(record: SessionRecord) -> str:
+    return "cleared" if record.cleared else record.exit_kind
 
 
 def _when(record: SessionRecord) -> str:
@@ -81,7 +114,7 @@ def _session_table(records: list[SessionRecord]) -> Table:
         table.add_row(
             record.session_id[:8],
             _when(record),
-            "[red]crashed[/red]" if record.exit_kind == "crashed" else "exited",
+            "[red]crashed[/red]" if record.exit_kind == "crashed" else _ended(record),
             _TURN_LABELS[record.turn_state],
             str(record.prompt_count),
             f"{record.size_bytes / 1_048_576:.1f}",
@@ -101,7 +134,7 @@ def _session_facts(record: SessionRecord, *, reply_chars: int) -> dict[str, obje
         "session_id": record.session_id,
         "title": record.label,
         "last_activity": record.last_activity.isoformat() if record.last_activity else None,
-        "ended": record.exit_kind,
+        "ended": _ended(record),
         "turn_state": record.turn_state,
         "prompts": record.prompt_count,
         "size_bytes": record.size_bytes,
@@ -122,16 +155,20 @@ def _reply_chars_option() -> int:
 def list_cmd(
     since: str = _since_option(),
     crashed_only: bool = _crashed_only_option(),
+    include_cleared: bool = _include_cleared_option(),
     as_json: bool = typer.Option(False, "--json", help="Full facts per session, for the recover skill to triage."),
     reply_chars: int = _reply_chars_option(),
 ) -> None:
     """List recent sessions that are not running, newest first. Read-only.
 
-    `--json` is the triage input: how each session ended and stopped, the directory it
-    started in (where it resumes), the directory it was last working in with its repo,
-    worktree and branch, and its last prompt and the end of its last reply.
+    Sessions you ended with /clear are left out (under `skipped` in --json): the Claude
+    Code SessionEnd hook records each /clear in the session-end ledger
+    (~/.claude/session-ends, or $CLAUDE_SESSION_LEDGER_DIR). `--json` is the triage
+    input: how each session ended and stopped, the directory it started in (where it
+    resumes), the directory it was last working in with its repo, worktree and branch,
+    and its last prompt and the end of its last reply.
     """
-    found = _discover(since, crashed_only)
+    found = _discover(since, crashed_only, include_cleared)
     if as_json:
         payload = {
             "candidates": [_session_facts(r, reply_chars=reply_chars) for r in found.candidates],
@@ -140,7 +177,11 @@ def list_cmd(
         }
         typer.echo(json.dumps(payload, indent=2))
         return
-    console.print(f"[dim]{len(found.live)} session(s) running now; never offered for resume.[/dim]")
+    cleared = sum(why == "cleared with /clear" for _, why in found.skipped)
+    console.print(
+        f"[dim]{len(found.live)} session(s) running now, never offered; {cleared} ended with /clear, left out"
+        " (--include-cleared to offer them).[/dim]"
+    )
     if not found.candidates:
         console.print("No resumable sessions in that window.")
         return
@@ -250,16 +291,10 @@ def place_cmd(
     orientation: str = typer.Option("vertical", "--orientation", help="For halves: vertical or horizontal."),
 ) -> None:
     """Move a terminal window into a workspace-plan slot, in the bundles' screen/layout vocabulary."""
-    from desktop_manager.placement import (
-        format_placement,
-        infer_placement_for_window,
-        placement_rect_for,
-        placement_spec,
-    )
-    from desktop_manager.win32 import adjust_rect_for_window_frame, move_window
+    from desktop_manager.claude_sessions.recover import place_window
+    from desktop_manager.placement import format_placement, infer_placement_for_window
 
-    spec = placement_spec(screen, mode, slot, orientation=orientation if mode == "halves" else None)
-    move_window(hwnd, adjust_rect_for_window_frame(hwnd, placement_rect_for(spec)))
+    place_window(hwnd, Placement(screen=screen, mode=mode, slot=slot, orientation=orientation))
     placed = infer_placement_for_window(hwnd)
     console.print(f"window {hwnd}: {format_placement(placed) if placed else 'moved (slot not recognised)'}")
 
@@ -274,59 +309,53 @@ def _resolve(ids: list[str], found: Discovery) -> list[SessionRecord]:
             skipped = [f"{r.session_id[:8]} ({why})" for r, why in found.skipped if r.session_id.startswith(wanted)]
             hint = f" Skipped: {', '.join(skipped)}." if skipped else " Widen --since?"
             raise typer.BadParameter(f"{wanted} matches {len(matches)} resumable sessions.{hint}")
+        if any(record.session_id == matches[0].session_id for record in chosen):
+            raise typer.BadParameter(f"{matches[0].session_id[:8]} is named twice; resume each session once")
         chosen.append(matches[0])
     return chosen
 
 
-@claude_sessions_app.command(name="recover")
-def recover_cmd(
-    session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),  # noqa: B008
-    all_sessions: bool = typer.Option(False, "--all", help="Resume every session `list` would show."),
-    since: str = _since_option(),
-    crashed_only: bool = _crashed_only_option(),
-    window: int | None = typer.Option(None, "--window", help="Only use this terminal window (hwnd from `terminals`)."),
-    reuse_idle: bool = typer.Option(True, "--reuse-idle/--no-reuse-idle", help="Type into idle shell tabs first."),
-    max_tabs: int = typer.Option(8, "--max-tabs", min=1, help="Open a new window once a window has this many tabs."),
-    stagger: float = typer.Option(5.0, "--stagger", min=0, help="Seconds between launches; spreads the memory spike."),
-    verify_timeout: float = typer.Option(60.0, "--verify-timeout", help="Seconds to wait for each session to run."),
-    claude_arg: list[str] = typer.Option(  # noqa: B008
+def _claude_arg_option() -> list[str]:
+    return typer.Option(
         [], "--claude-arg", help="Extra argument for `claude --resume`, repeatable (e.g. --claude-arg=--model=opus)."
-    ),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show the tab plan; type nothing."),
-    print_only: bool = typer.Option(
+    )
+
+
+def _max_starting_option() -> int:
+    return typer.Option(
+        4,
+        "--max-starting",
+        min=1,
+        help="Most sessions starting at once (typed, not yet running); caps the memory spike of loading transcripts.",
+    )
+
+
+def _stagger_option() -> float:
+    return typer.Option(0.0, "--stagger", min=0, help="Minimum seconds between typing one resume and the next.")
+
+
+def _verify_timeout_option() -> float:
+    return typer.Option(60.0, "--verify-timeout", help="Seconds to wait for each session to run once typed.")
+
+
+def _print_option() -> bool:
+    return typer.Option(
         False, "--print", help="Print each session's resume command instead of typing it. The default off Windows."
-    ),
-) -> None:
-    """Resume sessions inside the open Windows Terminal: idle tabs first, then new default-profile tabs.
-
-    Drives the real terminal (UI Automation + keystrokes), so it briefly takes focus for
-    each tab and hands it back at the end. Each session is verified as running before
-    the next starts. Off Windows, or with `--print`, it drives nothing and prints a
-    `cd <start dir> && claude --resume <id>` line per session to paste instead.
-    """
-    from desktop_manager.claude_sessions.backends import ResumeOptions, select_backend
-
-    found = _discover(since, crashed_only)
-    if all_sessions == bool(session_ids):
-        raise typer.BadParameter("name session ids or pass --all (not both)")
-    chosen = found.candidates if all_sessions else _resolve(session_ids, found)
-    if not chosen:
-        console.print("Nothing to resume.")
-        return
-
-    backend = select_backend(print_only=print_only)
-    slots = assign_slots(
-        chosen, backend.list_windows(), reuse_idle=reuse_idle, max_tabs_per_window=max_tabs, only_window=window
     )
-    options = ResumeOptions(
-        claude_args=claude_arg, stagger_seconds=stagger, verify_timeout=verify_timeout, max_tabs_per_window=max_tabs
-    )
-    if not backend.drives_terminal:
-        backend.resume(slots, options=options, on_event=lambda _: None)
-        return
+
+
+def _show_slots(slots: list[Slot]) -> None:
     for slot in slots:
         label = escape(slot.session.label[:50])
         console.print(f"  {slot.session.session_id[:8]}  {label:<50}  -> {escape(slot.describe)}")
+
+
+def _run(slots: list[Slot], backend: TerminalBackend, options: ResumeOptions, *, dry_run: bool) -> None:
+    """Show the slots, then resume them and report; exits 1 if any session did not come up."""
+    if not backend.drives_terminal:
+        backend.resume(slots, options=options, on_event=lambda _: None)
+        return
+    _show_slots(slots)
     if dry_run:
         console.print("[dim]dry run: nothing typed[/dim]")
         return
@@ -343,3 +372,146 @@ def recover_cmd(
             console.print(f"  [red]{outcome.slot.session.session_id[:8]}[/red] {escape(outcome.detail)}")
     if succeeded != len(slots):
         raise typer.Exit(1)
+
+
+def _read_json(path: str) -> object:
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        raise typer.BadParameter(f"{path} is not JSON: {error}") from error
+
+
+@claude_sessions_app.command(name="plan")
+def plan_cmd(
+    groups_file: str = typer.Argument(..., help="Groups JSON file, or - for stdin."),
+    out: Path | None = typer.Option(None, "--out", help="Write the plan here and print a summary; default stdout."),  # noqa: B008
+    since: str = _since_option(),
+    include_cleared: bool = _include_cleared_option(),
+    print_only: bool = _print_option(),
+) -> None:
+    """Turn your grouping of sessions into a tab plan for `apply`. Reads the terminals; types nothing.
+
+    The groups file says which sessions belong together, and where:
+
+        {"groups": [
+          {"name": "data-platform", "window": 591312, "sessions": ["eb5b321d", "030a66f7"]},
+          {"name": "personal", "window": "new",
+           "place": {"screen": 3, "mode": "halves", "slot": 1, "orientation": "vertical"},
+           "sessions": ["6d6bc997"]}]}
+
+    `window` is a handle from `terminals`, or "new" (opens on the current desktop;
+    `place` puts it in a workspace-plan screen slot). A group's idle tabs are used
+    first (`"reuse_idle": false` to skip them), then new tabs. Running sessions,
+    cleared ones and sessions named twice are refused.
+    """
+    from desktop_manager.claude_sessions.backends import select_backend
+
+    found = _discover(since, crashed_only=False, include_cleared=include_cleared)
+    backend = select_backend(print_only=print_only)
+    try:
+        groups = parse_groups(_read_json(groups_file), lambda ids: _resolve(ids, found))
+        slots = plan_groups(groups, backend.list_windows())
+    except PlanError as error:
+        raise typer.BadParameter(str(error)) from error
+    payload = json.dumps(plan_to_json(slots), indent=2)
+    if out is None:
+        typer.echo(payload)
+        return
+    out.write_text(payload + "\n", encoding="utf-8")
+    for group in groups:
+        ids = {session.session_id for session in group.sessions}
+        where = "new window" if group.window is None else f"window {group.window}"
+        console.print(f"[bold]{escape(group.name or where)}[/bold]")
+        _show_slots([slot for slot in slots if slot.session.session_id in ids])
+    console.print(f"[dim]plan written to {escape(str(out))}; carry it out with `apply {escape(str(out))}`[/dim]")
+
+
+@claude_sessions_app.command(name="apply")
+def apply_cmd(
+    plan_file: str = typer.Argument(..., help="Plan JSON from `plan`, or - for stdin."),
+    max_starting: int = _max_starting_option(),
+    stagger: float = _stagger_option(),
+    verify_timeout: float = _verify_timeout_option(),
+    claude_arg: list[str] = _claude_arg_option(),  # noqa: B008
+    dry_run: bool = typer.Option(False, "--dry-run", help="Re-check the plan and show it; type nothing."),
+    print_only: bool = _print_option(),
+) -> None:
+    """Carry out a plan from `plan`, once it is checked against the terminals and the running sessions.
+
+    A window or idle tab the plan names that has since closed or got busy stops the run
+    before anything is typed: re-run `plan`. A session running now is left alone and
+    reported. The rest open their tabs first, then are typed in turn and verified
+    together, at most --max-starting coming up at once.
+    """
+    from desktop_manager.claude_sessions.backends import ResumeOptions, select_backend
+
+    try:
+        slots = plan_from_json(_read_json(plan_file), read_transcript)
+    except (PlanError, OSError) as error:
+        raise typer.BadParameter(str(error)) from error
+    backend = select_backend(print_only=print_only)
+    if backend.drives_terminal and (problems := stale_slots(slots, backend.list_windows())):
+        console.print("[red]The plan no longer fits the open terminals; nothing typed. Re-run `plan`.[/red]")
+        for problem in problems:
+            console.print(f"  {escape(problem)}")
+        raise typer.Exit(1)
+    live = read_live_sessions(claude_home() / "sessions", process_is_alive)
+    for slot in slots:
+        if slot.session.session_id in live:
+            pid = live[slot.session.session_id].pid
+            console.print(f"[yellow]{slot.session.session_id[:8]} is running now (pid {pid}); left alone[/yellow]")
+    slots = [slot for slot in slots if slot.session.session_id not in live]
+    if not slots:
+        console.print("Nothing to resume.")
+        return
+    options = ResumeOptions(
+        claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
+    )
+    _run(slots, backend, options, dry_run=dry_run)
+
+
+@claude_sessions_app.command(name="recover")
+def recover_cmd(
+    session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),  # noqa: B008
+    all_sessions: bool = typer.Option(False, "--all", help="Resume every session `list` would show."),
+    since: str = _since_option(),
+    crashed_only: bool = _crashed_only_option(),
+    include_cleared: bool = _include_cleared_option(),
+    window: int | None = typer.Option(None, "--window", help="Only use this terminal window (hwnd from `terminals`)."),
+    reuse_idle: bool = typer.Option(True, "--reuse-idle/--no-reuse-idle", help="Type into idle shell tabs first."),
+    max_tabs: int = typer.Option(8, "--max-tabs", min=1, help="Open a new window once a window has this many tabs."),
+    max_starting: int = _max_starting_option(),
+    stagger: float = _stagger_option(),
+    verify_timeout: float = _verify_timeout_option(),
+    claude_arg: list[str] = _claude_arg_option(),  # noqa: B008
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the tab plan; type nothing."),
+    print_only: bool = _print_option(),
+) -> None:
+    """Resume sessions inside the open Windows Terminal, choosing tabs itself: idle tabs first, then new tabs.
+
+    To choose which sessions go together and where, use `plan` then `apply`. Drives the
+    real terminal (UI Automation + keystrokes), so it briefly takes focus for each tab
+    and hands it back at the end. Every tab opens first; sessions are then typed in turn
+    and verified together, at most --max-starting coming up at once. Off Windows, or
+    with `--print`, it drives nothing and prints a `cd <start dir> && claude --resume
+    <id>` line per session to paste instead.
+    """
+    from desktop_manager.claude_sessions.backends import ResumeOptions, select_backend
+
+    found = _discover(since, crashed_only, include_cleared)
+    if all_sessions == bool(session_ids):
+        raise typer.BadParameter("name session ids or pass --all (not both)")
+    chosen = found.candidates if all_sessions else _resolve(session_ids, found)
+    if not chosen:
+        console.print("Nothing to resume.")
+        return
+
+    backend = select_backend(print_only=print_only)
+    slots = assign_slots(
+        chosen, backend.list_windows(), reuse_idle=reuse_idle, max_tabs_per_window=max_tabs, only_window=window
+    )
+    options = ResumeOptions(
+        claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
+    )
+    _run(slots, backend, options, dry_run=dry_run)

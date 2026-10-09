@@ -18,6 +18,15 @@ Two sources, both under the Claude config directory:
   pid still exists *with the same start time*, so a recycled pid does not keep a dead
   session looking alive. Resuming a live session would put two writers on one transcript,
   so live sessions are never candidates.
+
+A third source is the user's own, not Claude's:
+
+- **The session-end ledger** (`session-ends/<session-id>.json`, or `$CLAUDE_SESSION_LEDGER_DIR`).
+  A `SessionEnd` hook installed by the workspace repo's devenv setup records why each
+  session ended. `reason: "clear"` means the user ran `/clear`: they were done with it,
+  so it is not offered again. A crash fires no hook, so a missing record means nothing.
+  A record older than the transcript's last activity is stale (the session was resumed
+  and used after it ended) and is ignored.
 """
 
 from __future__ import annotations
@@ -26,7 +35,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -68,6 +77,12 @@ class SessionRecord:
     turn_state: TurnState = "answered"
     last_prompt: str | None = None
     last_reply: str | None = None
+    #: Why the session ended, from the session-end ledger; None when nothing was recorded.
+    end_reason: str | None = None
+
+    @property
+    def cleared(self) -> bool:
+        return self.end_reason == "clear"
 
     @property
     def label(self) -> str:
@@ -220,6 +235,47 @@ def read_live_sessions(sessions_dir: Path, is_alive: LivenessCheck) -> dict[str,
     return live
 
 
+@dataclass(frozen=True)
+class SessionEnd:
+    reason: str | None
+    ended_at: datetime | None
+
+
+def ledger_dir(home: Path | None = None) -> Path:
+    configured = os.environ.get("CLAUDE_SESSION_LEDGER_DIR")
+    return Path(configured) if configured else (home or claude_home()) / "session-ends"
+
+
+def read_session_ends(directory: Path) -> dict[str, SessionEnd]:
+    """The session-end ledger, keyed by session id. Unreadable records are skipped."""
+    ends: dict[str, SessionEnd] = {}
+    if not directory.is_dir():
+        return ends
+    for path in directory.glob("*.json"):
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        record = cast("dict[str, Any]", entry)
+        session_id, reason = record.get("session_id"), record.get("reason")
+        if isinstance(session_id, str):
+            ends[session_id] = SessionEnd(
+                reason if isinstance(reason, str) else None, _parse_timestamp(record.get("ended_at"))
+            )
+    return ends
+
+
+def _end_reason(record: SessionRecord, end: SessionEnd | None) -> str | None:
+    """The ledger's reason, unless the session was used again after that ending."""
+    if end is None:
+        return None
+    if end.ended_at is not None and record.last_activity is not None and record.last_activity > end.ended_at:
+        return None
+    return end.reason
+
+
 def iter_transcripts(projects_dir: Path, *, modified_since: datetime) -> Iterable[Path]:
     """Top-level transcripts touched since the cutoff. Subagent transcripts sit deeper and are skipped."""
     cutoff = modified_since.timestamp()
@@ -244,22 +300,28 @@ def discover(
     is_alive: LivenessCheck,
     home: Path | None = None,
     include_exited: bool = True,
+    include_cleared: bool = False,
     exclude_ids: Iterable[str] = (),
 ) -> Discovery:
     """Sessions active since `since` that are not running now, newest first.
 
     A clean exit is usually a closed tab, not a decision to stop, so exited sessions are
-    kept unless `include_exited` is False. Print-mode sessions, sessions nobody typed
-    into, and sessions whose directory has gone are always skipped.
+    kept unless `include_exited` is False. Sessions the user ended with `/clear` are
+    skipped unless `include_cleared`. Print-mode sessions, sessions nobody typed into,
+    and sessions whose directory has gone are always skipped.
     """
     root = home or claude_home()
     live = read_live_sessions(root / "sessions", is_alive)
+    ends = read_session_ends(ledger_dir(root))
     excluded = set(exclude_ids)
     candidates: list[SessionRecord] = []
     skipped: list[tuple[SessionRecord, str]] = []
     for path in iter_transcripts(root / "projects", modified_since=since):
         record = read_transcript(path)
-        reason = _skip_reason(record, live=live, excluded=excluded, include_exited=include_exited)
+        record = replace(record, end_reason=_end_reason(record, ends.get(record.session_id)))
+        reason = _skip_reason(
+            record, live=live, excluded=excluded, include_exited=include_exited, include_cleared=include_cleared
+        )
         if reason is None:
             candidates.append(record)
         else:
@@ -270,7 +332,12 @@ def discover(
 
 
 def _skip_reason(
-    record: SessionRecord, *, live: Mapping[str, LiveSession], excluded: set[str], include_exited: bool
+    record: SessionRecord,
+    *,
+    live: Mapping[str, LiveSession],
+    excluded: set[str],
+    include_exited: bool,
+    include_cleared: bool,
 ) -> str | None:
     if record.session_id in live:
         return f"running (pid {live[record.session_id].pid})"
@@ -280,6 +347,8 @@ def _skip_reason(
         return "not an interactive session"
     if record.prompt_count == 0:
         return "no typed prompts"
+    if record.cleared and not include_cleared:
+        return "cleared with /clear"
     if record.exit_kind == "exited" and not include_exited:
         return "exited cleanly"
     if record.start_cwd is None or not Path(record.start_cwd).is_dir():

@@ -4,7 +4,7 @@ A backend does two things. It reports the terminal windows sessions can go into,
 `plan.assign_slots` fills, and it carries out the resulting slots.
 
 - **Windows Terminal** (Windows): types each resume command into a tab of an open
-  window via UI Automation, and verifies the session is running before the next one.
+  window via UI Automation, and verifies every session comes up (see `recover`).
 - **Print** (everywhere else, or `recover --print`): drives nothing. It reports no
   windows, so every session plans into a terminal of its own, and prints each one's
   resume command for the user to paste.
@@ -43,9 +43,9 @@ class Outcome:
 @dataclass(frozen=True)
 class ResumeOptions:
     claude_args: Sequence[str] = ()
-    stagger_seconds: float = 5.0
+    max_starting: int = 4
+    stagger_seconds: float = 0.0
     verify_timeout: float = 60.0
-    max_tabs_per_window: int = 8
 
 
 class TerminalBackend(Protocol):
@@ -94,9 +94,9 @@ class WindowsTerminalBackend:
             sessions_dir=self._sessions_dir,
             is_alive=self._is_alive,
             claude_args=options.claude_args,
+            max_starting=options.max_starting,
             stagger_seconds=options.stagger_seconds,
             verify_timeout=options.verify_timeout,
-            max_tabs_per_window=options.max_tabs_per_window,
             on_event=on_event,
         )
 

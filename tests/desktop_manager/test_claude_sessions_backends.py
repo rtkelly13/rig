@@ -126,7 +126,7 @@ class TestWindowsTerminalBackend:
         uia = _FakeUia()
         backend = WindowsTerminalBackend(uia, sessions_dir=tmp_path)  # pyright: ignore[reportArgumentType]
         slots = assign_slots([_session("abc", "/w")], backend.list_windows())
-        options = ResumeOptions(claude_args=["--x"], stagger_seconds=0, verify_timeout=3, max_tabs_per_window=2)
+        options = ResumeOptions(claude_args=["--x"], stagger_seconds=0, verify_timeout=3, max_starting=2)
 
         outcomes = backend.resume(slots, options=options, on_event=print)
 
@@ -136,14 +136,14 @@ class TestWindowsTerminalBackend:
         assert kwargs["uia"] is uia
         assert kwargs["sessions_dir"] == tmp_path
         assert (kwargs["claude_args"], kwargs["stagger_seconds"], kwargs["verify_timeout"]) == (["--x"], 0, 3)
-        assert kwargs["max_tabs_per_window"] == 2
+        assert kwargs["max_starting"] == 2
 
 
 class TestRecoverCommand:
     @pytest.fixture
     def found(self, monkeypatch: pytest.MonkeyPatch) -> Discovery:
         discovery = Discovery(candidates=[_session("aaaaaaaa-1111", "/work/a")], live={}, skipped=[])
-        monkeypatch.setattr(cli, "_discover", lambda since, crashed_only: discovery)  # noqa: ARG005
+        monkeypatch.setattr(cli, "_discover", lambda since, crashed_only, include_cleared=False: discovery)  # noqa: ARG005
         return discovery
 
     @pytest.mark.usefixtures("found")

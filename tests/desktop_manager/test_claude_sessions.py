@@ -284,7 +284,7 @@ class TestAssignSlots:
         assert [(s.window, s.tab) for s in slots] == [(1, None), (None, None), (None, None)]
 
     def test_no_windows_means_new_windows(self):
-        assert [s.describe for s in assign_slots([_session("a")], [])] == ["new window"]
+        assert [s.describe for s in assign_slots([_session("a")], [])] == ["new window 1"]
 
     def test_reuse_idle_off_and_window_filter(self):
         windows = [_window(1, "pwsh in code"), _window(2, "pwsh in code")]
