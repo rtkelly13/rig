@@ -113,13 +113,23 @@ windows. Duplicates are closed before grouping, so they are never grouped.
 
 With `--unattended`, which is what the scheduled task runs:
 
+- nothing runs while a call is live, so a meeting never sees tabs close or
+  windows jump. A call is live when a tab is recording (camera or microphone)
+  or sharing a tab or the desktop, when a call site's tab is audible, or when
+  Windows' privacy settings show Chrome using the microphone or camera right
+  now. That last signal catches a muted call and a Meet app window, which
+  has no tab strip to read;
 - pruning holds back the selected tab of every window and every tab in the
   foreground window, as `prune --unattended` does;
 - grouping starts only when the keyboard and mouse have been idle for
-  `--idle-minutes` (default 5), and never while a call tab is playing audio.
-  Otherwise it is deferred to the next run;
+  `--idle-minutes` (default 5), and never while a call is live. Otherwise it
+  is deferred to the next run;
 - grouping stops at the first key press or mouse move after one of its own
   steps, leaving the rest for the next run.
+
+Closing, grouping and saved-group deletes each note the virtual desktop you are
+on before they start. If bringing a window forward, or sending one home, took
+you to another desktop, they switch back when they finish.
 
 ## Saved groups
 
@@ -227,7 +237,7 @@ Each command takes `--dir` to read another directory.
 | `desktop_manager/chrome/grouping.py` | Pure repo and site grouping planner | `repo_of(title)`, `site_of(title, host=)`, `plan_groups(windows, current_desktop=, min_size=, all_desktops=, hosts=)`, `GroupPlan`, `GroupMove`, `Ungroup` |
 | `desktop_manager/chrome/saved_groups.py` | Pure saved-group chip parsing and consolidation planner | `parse_chip_name(name)`, `union_of_bars(bars)`, `plan_consolidation(groups)`, `ConsolidationPlan`, `SavedGroup` |
 | `desktop_manager/chrome/history.py` | Read-only lookup of the hosts a title was visited on, from the profile's `History` database | `history_path(profile_dir)`, `hosts_by_title(profile_dir, titles)` |
-| `desktop_manager/chrome/presence.py` | Keyboard and mouse idle time, for unattended grouping | `idle_seconds()`, `InputWatch` |
+| `desktop_manager/chrome/presence.py` | Keyboard and mouse idle time, and Chrome's microphone and camera use, for unattended runs | `idle_seconds()`, `InputWatch`, `devices_in_use()` |
 | `desktop_manager/chrome/install.py` | Snapshot environment, shim and scheduled task | `build_environment`, `write_shim`, `render_task_xml`, `register_task`, `unregister_task` |
 | `desktop_manager/chrome/scheduled.py` | Entry point for the scheduled task (logs to `organise.log`) | `main()` |
 | `desktop_manager/chrome/traces.py` | Organise-run trace files: where they go, retention, and the report | `start()`, `prune(dir)`, `prune_daily(dir)`, `load_spans(dir, days=)`, `runs(spans)`, `render_runs`, `render_tree`, `summarise` |

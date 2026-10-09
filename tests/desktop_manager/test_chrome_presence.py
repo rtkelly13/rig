@@ -5,8 +5,9 @@ import sys
 import pytest
 
 from desktop_manager.chrome import presence
-from desktop_manager.chrome.cli import unattended_group_block
+from desktop_manager.chrome.cli import live_call, unattended_group_block
 from desktop_manager.chrome.presence import Block, wait_until_clear
+from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, parse_tab_name
 
 
 class _Clock:
@@ -76,6 +77,87 @@ def test_capped_pauses_catch_an_idle_spell_well_before_a_five_minute_lock():
     assert clock.now - went_idle < 300
 
 
+def _window(*names: str) -> ChromeWindow:
+    tabs: list[ChromeTab] = []
+    for index, name in enumerate(names):
+        parsed = parse_tab_name(name)
+        tabs.append(
+            ChromeTab(
+                runtime_id=(42, 1, index),
+                window_hwnd=1,
+                index=index,
+                name=name,
+                title=parsed.title,
+                selected=index == 0,
+                pinned=False,
+                loaded=parsed.loaded,
+                audible=parsed.audible,
+                alerts=parsed.alerts,
+            )
+        )
+    return ChromeWindow(
+        hwnd=1,
+        title="w",
+        profile_dir="Profile 4",
+        profile_name="Ryan",
+        age_rank=1,
+        minimized=False,
+        desktop_number=1,
+        tabs=tuple(tabs),
+    )
+
+
+@pytest.fixture
+def no_devices(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(presence, "devices_in_use", lambda: [])
+
+
+@pytest.mark.ci
+@pytest.mark.parametrize(
+    ("name", "says"),
+    [
+        ("Meet – abc-defg-hij - Desktop content shared - Memory usage - 300 MB", "desktop content shared"),
+        ("Meet – abc-defg-hij – Microphone recording", "microphone recording"),
+        ("Quarterly review - Google Slides - Tab content shared", "tab content shared"),
+        ("Meet – abc-defg-hij - Audio playing", "a call is live (Meet"),
+    ],
+)
+def test_a_recording_sharing_or_audible_call_tab_is_live(no_devices: None, name: str, says: str):
+    live = live_call([_window("Inbox - Gmail", name)])
+    assert live is not None
+    assert says in live
+
+
+@pytest.mark.ci
+def test_quiet_tabs_and_idle_devices_are_not_live(no_devices: None):
+    assert live_call([_window("Meet – abc-defg-hij", "Lo-fi beats - YouTube - Audio playing")]) is None
+
+
+@pytest.mark.ci
+def test_chrome_holding_the_microphone_is_live_without_any_tab_alert(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(presence, "devices_in_use", lambda: ["microphone", "camera"])
+    assert live_call([]) == "a call is live: Chrome is using the microphone and camera"
+
+
+@pytest.mark.ci
+def test_a_device_check_that_fails_is_not_live(monkeypatch: pytest.MonkeyPatch):
+    def broken() -> list[str]:
+        raise OSError("no registry")
+
+    monkeypatch.setattr(presence, "devices_in_use", broken)
+    assert live_call([]) is None
+
+
+@pytest.mark.ci
+def test_block_reports_a_live_call_once_idle(monkeypatch: pytest.MonkeyPatch, no_devices: None):
+    monkeypatch.setattr(presence, "session_locked", lambda: False)
+    monkeypatch.setattr(presence, "idle_seconds", lambda: 120.0)
+    windows = [_window("Meet – abc-defg-hij - Camera and microphone recording")]
+    reason, hint = unattended_group_block(lambda: windows, idle_minutes=1) or ("", 0.0)
+    assert "camera and microphone recording" in reason
+    assert hint is None
+
+
 @pytest.mark.ci
 def test_block_reports_a_locked_session_first(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(presence, "session_locked", lambda: True)
@@ -93,7 +175,7 @@ def test_block_says_how_long_until_idle_is_enough(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.ci
-def test_idle_unlocked_machine_without_a_call_is_clear(monkeypatch: pytest.MonkeyPatch):
+def test_idle_unlocked_machine_without_a_call_is_clear(monkeypatch: pytest.MonkeyPatch, no_devices: None):
     monkeypatch.setattr(presence, "session_locked", lambda: False)
     monkeypatch.setattr(presence, "idle_seconds", lambda: 61.0)
     assert unattended_group_block(lambda: [], idle_minutes=1) is None
@@ -103,3 +185,9 @@ def test_idle_unlocked_machine_without_a_call_is_clear(monkeypatch: pytest.Monke
 @pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows input desktop")
 def test_session_is_not_locked_while_tests_run():
     assert presence.session_locked() is False
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(sys.platform != "win32", reason="reads the Windows privacy settings")
+def test_devices_in_use_reads_the_registry_without_failing():
+    assert set(presence.devices_in_use()) <= {"microphone", "camera"}

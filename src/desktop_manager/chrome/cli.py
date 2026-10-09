@@ -359,7 +359,8 @@ def prune(
     unattended: bool = typer.Option(
         False,
         "--unattended",
-        help="For scheduled runs: hold back every window's active tab and everything in the foreground window.",
+        help="For scheduled runs: close nothing while a call is live, and hold back every window's active tab "
+        "and everything in the foreground window.",
     ),
 ) -> None:
     """Close merged, duplicate and superseded GitHub PR tabs, and duplicate pages, per profile across windows.
@@ -373,6 +374,8 @@ def prune(
     total_started = time.perf_counter()
     uia = ChromeUia()
     windows = _list_windows(uia, profile, phase="initial")
+    if unattended and not dry_run and _skip_if_live(windows):
+        return
     enumerated = time.perf_counter()
 
     resolution = _resolve(windows, github)
@@ -403,7 +406,8 @@ def prune(
         return
 
     order = [window.hwnd for window in screen_order(windows, current_desktop=get_current_desktop_number())]
-    applied = apply_plans(plans, windows, uia, order=order)
+    with _keep_desktop():
+        applied = apply_plans(plans, windows, uia, order=order)
     failures = _report_failed_closes(applied)
     closed = len(applied) - len(failures)
     per_close = sum(result.seconds for result in applied) / len(applied)
@@ -574,7 +578,8 @@ def _run_group_plan(
 
     `interrupted` is asked before every step; a reason stops the run there."""
     with _span("group", **{"group.moves": len(plan.moves), "group.ungroups": len(plan.ungroups)}) as span:
-        moved, error = _run_group_steps(uia, plan, interrupted=interrupted)
+        with _keep_desktop():
+            moved, error = _run_group_steps(uia, plan, interrupted=interrupted)
         span.set(**{"group.moved": moved, **({"group.stopped": error} if error else {})})
         return moved, error
 
@@ -786,6 +791,13 @@ def _consolidate_saved_groups(
     """Delete the plan's closed duplicates one chip at a time (deleted, what failed).
 
     A title that fails is left for the next run; the other titles still go."""
+    with _keep_desktop():
+        return _consolidate_saved_group_steps(uia, plan, fullest)
+
+
+def _consolidate_saved_group_steps(
+    uia: ChromeUia, plan: ConsolidationPlan, fullest: dict[str, int]
+) -> tuple[int, str | None]:
     deleted = 0
     failed: list[str] = []
     for delete in plan.deletes:
@@ -890,10 +902,15 @@ def organise(
     A consolidation that failed or deleted anything is looked at again next run,
     since a delete can bring chips out of the overflow.
 
-    `--unattended` is what the hourly task runs. Grouping then waits, for up to
+    `--unattended` is what the hourly task runs. It does nothing at all while a call
+    is live: a tab recording or sharing the screen, an audible call site, or Chrome
+    holding the microphone or camera. Grouping then waits, for up to
     `--wait-minutes`, until the machine has been idle for `--idle-minutes` and is not
-    locked, never starts during a live (audible) call, and stops at the first key
-    press or mouse move. The wait backs off between checks, so it costs next to nothing.
+    locked or on a call, and stops at the first key press or mouse move. The wait
+    backs off between checks, so it costs next to nothing.
+
+    Every step that brings windows forward puts you back on the virtual desktop you
+    were on when it started.
 
     Every run is traced to the `chrome-tabs traces` directory; see `traces runs`.
     """
@@ -948,6 +965,8 @@ def _organise(
     started = time.perf_counter()
     uia = ChromeUia()
     windows = _list_windows(uia, profile, phase="initial")
+    if unattended and _skip_if_live(windows, run):
+        return False
     plans = _close_plans(windows, _resolve(windows, github), github=github, sites=sites, max_memory=None)
     current = get_current_desktop_number()
     ordered = screen_order(windows, current_desktop=current)
@@ -983,7 +1002,8 @@ def _organise(
 
     with _span("close_tabs") as closing:
         order = [window.hwnd for window in ordered]
-        applied = apply_plans(plans, windows, uia, order=order, after_window=report_closes)
+        with _keep_desktop():
+            applied = apply_plans(plans, windows, uia, order=order, after_window=report_closes)
         failures = _report_failed_closes(applied)
         counts = {"tabs.closed": len(applied) - len(failures), "tabs.close_failed": len(failures)}
         closing.set(**counts)
@@ -1131,17 +1151,68 @@ def _check_attributes(block: Block | None) -> dict[str, Any]:
 def unattended_group_block(read_windows: Callable[[], Sequence[ChromeWindow]], idle_minutes: float) -> Block | None:
     """Why an unattended run must not take the mouse now, and when it might; None when it may."""
     from desktop_manager.chrome.presence import idle_seconds, session_locked
-    from desktop_manager.chrome.site_rules import is_call
 
     if session_locked():
         return "the session is locked", None
     idle, needed = idle_seconds(), idle_minutes * 60
     if idle < needed:
         return f"the machine was used {idle:.0f}s ago (waits for {idle_minutes:g} min idle)", needed - idle
-    live = [tab for window in read_windows() for tab in window.tabs if tab.audible and is_call(tab.title)]
-    if live:
-        return f"a call is live ({_short(live[0].title)})", None
+    live = live_call(read_windows())
+    if live is not None:
+        return live, None
     return None
+
+
+def live_call(windows: Sequence[ChromeWindow]) -> str | None:
+    """Why the user looks to be on a call or sharing their screen; None when they do not.
+
+    A tab recording or sharing, or an audible call site, gives it away; failing that,
+    Chrome holding the microphone or camera does (a muted call, a Meet app window)."""
+    from desktop_manager.chrome.presence import devices_in_use
+    from desktop_manager.chrome.site_rules import is_call
+    from desktop_manager.chrome.tabs import LIVE_ALERTS
+
+    for tab in (tab for window in windows for tab in window.tabs):
+        alert = next((alert for alert in tab.alerts if alert in LIVE_ALERTS), None)
+        if alert is not None:
+            return f"a call is live: {alert.lower()} ({_short(tab.title)})"
+        if tab.audible and is_call(tab.title):
+            return f"a call is live ({_short(tab.title)})"
+    with suppress(Exception):
+        devices = devices_in_use()
+        if devices:
+            return f"a call is live: Chrome is using the {' and '.join(devices)}"
+    return None
+
+
+def _skip_if_live(windows: Sequence[ChromeWindow], run: tracing.Span | None = None) -> bool:
+    """For unattended runs: True, having said why, when a call is live and the run must leave Chrome alone."""
+    live = live_call(windows)
+    if live is None:
+        return False
+    console.print(f"[yellow]Skipped[/yellow]: {escape(live)}; left everything for the next run")
+    if run is not None:
+        run.set(**{"run.outcome": "skipped_live", "run.skipped": live})
+    return True
+
+
+@contextmanager
+def _keep_desktop() -> Iterator[None]:
+    """Put the user back on the virtual desktop they were on, if the steps inside moved them.
+
+    Bringing a window forward, or sending it back home while it has the focus, can
+    take Windows to that window's desktop."""
+    from desktop_manager.win32 import get_current_desktop_number, go_to_desktop_number
+
+    start = get_current_desktop_number()
+    try:
+        yield
+    finally:
+        with suppress(Exception):
+            now = get_current_desktop_number()
+            if start is not None and now is not None and now != start:
+                with _span("restore_desktop", **{"desktop.from": now, "desktop.to": start}):
+                    go_to_desktop_number(start)
 
 
 def _stop_on_input() -> Callable[[], str | None]:

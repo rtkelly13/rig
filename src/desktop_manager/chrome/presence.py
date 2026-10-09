@@ -1,6 +1,6 @@
 # pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportAttributeAccessIssue=false
 
-"""Whether the user is at the keyboard, for runs that must not move the mouse under them.
+"""Whether the user is at the keyboard or on a call, for runs that must not move the mouse under them.
 
 Windows records the time of the last keyboard or mouse input, from any source.
 Synthetic input (the grouping's own clicks) counts too, so `InputWatch` notes
@@ -10,6 +10,7 @@ the time after each of its own steps and treats anything later as the user's.
 from __future__ import annotations
 
 import ctypes
+import sys
 import time
 from collections.abc import Callable
 from ctypes import wintypes
@@ -17,6 +18,9 @@ from dataclasses import dataclass
 
 _TICK_WRAP = 2**32
 _DESKTOP_SWITCHDESKTOP = 0x0100
+_CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+#: The privacy settings' names for the devices, and how a block reports them.
+_DEVICES = (("microphone", "microphone"), ("webcam", "camera"))
 
 
 class _LastInputInfo(ctypes.Structure):
@@ -49,6 +53,41 @@ def session_locked() -> bool:
         return not ctypes.windll.user32.SwitchDesktop(desktop)
     finally:
         ctypes.windll.user32.CloseDesktop(desktop)
+
+
+def devices_in_use(executable: str = "chrome.exe") -> list[str]:
+    """The devices ("microphone", "camera") a desktop app is using right now.
+
+    Windows keeps, per app, when it last started and stopped using each device (the
+    privacy settings' "recent activity"); a stop time of 0 means it still is. That
+    holds while a call is muted, and for a Meet app window, which has no tab to read.
+    """
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    exe = executable.lower()
+    using: list[str] = []
+    for store, device in _DEVICES:
+        try:
+            apps = winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{_CONSENT_STORE}\{store}\NonPackaged")
+        except OSError:
+            continue
+        with apps:
+            for index in range(winreg.QueryInfoKey(apps)[0]):
+                name = winreg.EnumKey(apps, index)
+                if not name.lower().endswith(f"#{exe}"):
+                    continue
+                with winreg.OpenKey(apps, name) as app:
+                    try:
+                        started = winreg.QueryValueEx(app, "LastUsedTimeStart")[0]
+                        stopped = winreg.QueryValueEx(app, "LastUsedTimeStop")[0]
+                    except OSError:
+                        continue
+                    if started and not stopped:
+                        using.append(device)
+                        break
+    return using
 
 
 #: Why the caller may not go ahead yet, and how many seconds until it might (None: unknown).

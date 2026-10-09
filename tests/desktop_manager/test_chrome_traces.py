@@ -422,6 +422,7 @@ class _Grouped:
 
 class _FakeUia:
     windows: list[ChromeWindow] = []
+    desktop: _FakeDesktops
 
     def list_windows(self) -> list[ChromeWindow]:
         return list(self.windows)
@@ -449,6 +450,16 @@ class _FakeUia:
         return outcome
 
 
+class _FakeDesktops:
+    def __init__(self) -> None:
+        self.current = 1
+        self.went: list[int] = []
+
+    def go(self, number: int) -> None:
+        self.went.append(number)
+        self.current = number
+
+
 class _NoInput:
     def mark(self) -> None:
         pass
@@ -464,17 +475,21 @@ def chrome(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[_Fa
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setitem(sys.modules, "desktop_manager.chrome.uia", types.SimpleNamespace(ChromeUia=_FakeUia))
+    desktop = _FakeDesktops()
     win32 = types.SimpleNamespace(
-        get_current_desktop_number=lambda: 1,
+        get_current_desktop_number=lambda: desktop.current,
+        go_to_desktop_number=desktop.go,
         get_window_desktop_number=lambda hwnd: 1,
         move_window_to_desktop_number=lambda hwnd, number: None,
     )
     monkeypatch.setitem(sys.modules, "desktop_manager.win32", win32)
+    monkeypatch.setattr(_FakeUia, "desktop", desktop, raising=False)
     monkeypatch.setitem(
         sys.modules, "win32gui", types.SimpleNamespace(GetForegroundWindow=lambda: 0, IsWindow=lambda hwnd: True)
     )
     monkeypatch.setattr(history, "hosts_by_title", lambda profile_dir, titles: {})
     monkeypatch.setattr(presence, "session_locked", lambda: False)
+    monkeypatch.setattr(presence, "devices_in_use", lambda: [])
     monkeypatch.setattr(presence, "InputWatch", _NoInput)
     monkeypatch.setattr(_FakeUia, "windows", [_pr_window(1001, 11, 12, 13)])
     yield _FakeUia
@@ -561,6 +576,52 @@ class TestOrganiseFlow:
         assert [event.attributes["blocked"] for event in wait.events] == [True, True, False]
         [window] = [span for span in run.spans if span.name == "chrome_tabs.group_window"]
         assert window.get("group.moved") == 3
+
+    def test_a_live_call_leaves_chrome_alone(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        monkeypatch.setattr(presence, "devices_in_use", lambda: ["microphone"])
+
+        _organise()
+
+        run = _run(isolate_trace_output)
+        assert run.root.get("run.outcome") == "skipped_live"
+        assert "microphone" in str(run.root.get("run.skipped"))
+        assert [span.name for span in run.spans if span.name != "chrome_tabs.read_windows"] == []
+
+    def test_grouping_that_switched_desktops_switches_back(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+
+        def group_tab(self: _FakeUia, tab: ChromeTab, **_: Any) -> _Grouped:
+            self.desktop.current = 3
+            return _Grouped()
+
+        monkeypatch.setattr(_FakeUia, "group_tab", group_tab)
+
+        _organise()
+
+        assert (chrome.desktop.current, chrome.desktop.went) == (1, [1])
+        run = _run(isolate_trace_output)
+        [restored] = [span for span in run.spans if span.name == "chrome_tabs.restore_desktop"]
+        assert (restored.get("desktop.from"), restored.get("desktop.to")) == (3, 1)
+
+    def test_a_run_that_stays_on_its_desktop_does_not_switch(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+
+        _organise()
+
+        assert chrome.desktop.went == []
 
     def test_a_run_that_created_a_group_consolidates_saved_groups(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch

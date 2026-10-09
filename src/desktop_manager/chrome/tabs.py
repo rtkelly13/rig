@@ -47,6 +47,17 @@ _AUDIBLE_ALERTS = (
     "Picture-in-picture",
     "Sending content to headset",
 )
+#: The alerts that say the user is on a call or showing their screen: an unattended run leaves Chrome alone.
+LIVE_ALERTS = frozenset(
+    {
+        "Camera or microphone recording",
+        "Camera and microphone recording",
+        "Microphone recording",
+        "Camera recording",
+        "Tab content shared",
+        "Desktop content shared",
+    }
+)
 _OTHER_ALERTS = (
     "Connected to a Bluetooth device",
     "Connected to a USB device",
