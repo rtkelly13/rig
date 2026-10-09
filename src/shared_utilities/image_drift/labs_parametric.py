@@ -25,8 +25,9 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Literal
 
+from shared_utilities.image_drift.hex_geometry import Point, hexagon_vertices
 from shared_utilities.image_drift.labs_builder import FEATURE_REGIONS as _MASTER_FEATURE_REGIONS
-from shared_utilities.image_drift.svg_builder import FeatureRegion, hexagon_vertices
+from shared_utilities.image_drift.svg_builder import FeatureRegion
 from shared_utilities.image_drift.variants import resolve_variant
 
 Vec2 = tuple[float, float]
@@ -198,6 +199,10 @@ def facet_gradient_vector(points: Sequence[Vec2], light_deg: float) -> tuple[flo
     )
 
 
+def _hexagon(radius: float, centre: Vec2) -> list[Vec2]:
+    return [(p.x, p.y) for p in hexagon_vertices(radius, Point(*centre))]
+
+
 def _fmt(points: Sequence[Vec2]) -> str:
     return " ".join(f"{x:.2f},{y:.2f}" for x, y in points)
 
@@ -216,9 +221,9 @@ def generate_svg(variant: str | None = DEFAULT_PRESET, params: IsoLoopParams | N
 
     # --- the two hexagonal loops -------------------------------------------
     for loop_center in (cfg.loop_center, rot180(cfg.loop_center, cfg.center)):
-        outer = hexagon_vertices(cfg.r_outer, loop_center)
-        mid = hexagon_vertices(cfg.r_mid, loop_center)
-        inner = hexagon_vertices(cfg.r_inner, loop_center)
+        outer = _hexagon(cfg.r_outer, loop_center)
+        mid = _hexagon(cfg.r_mid, loop_center)
+        inner = _hexagon(cfg.r_inner, loop_center)
 
         # Top annulus band between the outer and mid rings.
         for i in range(6):

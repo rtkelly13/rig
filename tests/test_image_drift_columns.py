@@ -8,12 +8,13 @@ small cut uses fewer columns because five merge below ~24px.
 
 from __future__ import annotations
 
-import math
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+from shared_utilities.image_drift.hex_geometry import Point, distance
 from shared_utilities.image_drift.imaging import chromium_available, load_normalised, render_svg
 from shared_utilities.image_drift.svg_builder import (
     COLUMN_BOX,
@@ -58,18 +59,18 @@ def test_negative_space_inverts_between_neighbouring_columns() -> None:
     blocks = parquet_blocks()
     pitch = COLUMN_SEGMENT + COLUMN_SEGMENT_GAP
     by_column: dict[int, list[float]] = {}
-    for _, y, _, height, index in blocks:
-        by_column.setdefault(index, []).append(y + height / 2.0)
+    for block in blocks:
+        by_column.setdefault(block.index, []).append(block.y + block.height / 2.0)
 
     # Sample a height that falls inside a block in column 0.
     covered = {index: set() for index in by_column}
-    for _, y, _, height, index in blocks:
-        for probe in range(int(y), int(y + height)):
-            covered[index].add(probe)
+    for block in blocks:
+        for probe in range(int(block.y), int(block.y + block.height)):
+            covered[block.index].add(probe)
 
     inverted = [
         probe
-        for probe in range(int(COLUMN_BOX[1]) + 4, int(COLUMN_BOX[3]) - 4)
+        for probe in range(int(COLUMN_BOX.y0) + 4, int(COLUMN_BOX.y1) - 4)
         if (probe in covered[0]) != (probe in covered[1])
     ]
     assert len(inverted) > 40, "columns 0 and 1 should disagree over much of the height"
@@ -78,32 +79,29 @@ def test_negative_space_inverts_between_neighbouring_columns() -> None:
 
 def test_every_column_carries_blocks() -> None:
     blocks = parquet_blocks()
-    assert {index for *_, index in blocks} == set(range(COLUMN_COUNT))
+    assert {block.index for block in blocks} == set(range(COLUMN_COUNT))
 
 
 def test_blocks_stay_inside_the_field() -> None:
-    x0, y0, x1, y1 = COLUMN_BOX
-    for x, y, width, height, _ in parquet_blocks():
-        assert x >= x0 - 0.01
-        assert x + width <= x1 + 0.01
-        assert y >= y0 - 0.01
-        assert y + height <= y1 + 0.01
+    box = COLUMN_BOX
+    for block in parquet_blocks():
+        assert block.x >= box.x0 - 0.01
+        assert block.x + block.width <= box.x1 + 0.01
+        assert block.y >= box.y0 - 0.01
+        assert block.y + block.height <= box.y1 + 0.01
 
 
 def test_fork_graph_roots_at_the_bottom_left() -> None:
     """A single root, in the leftmost lane, at the footer."""
-    paths, _ = fork_graph()
-    lanes = column_lanes()
-    root = paths[0][0]
-    assert root[0] == pytest.approx(lanes[0])
-    assert root[1] == pytest.approx(COLUMN_BOX[3] + COLUMN_FOOTER_GAP)
+    root = fork_graph().paths[0][0]
+    assert root.x == pytest.approx(column_lanes()[0])
+    assert root.y == pytest.approx(COLUMN_BOX.y1 + COLUMN_FOOTER_GAP)
 
 
 def test_every_lane_ends_in_its_own_node_at_the_top() -> None:
     """More than one node at the top: one tip per lane, all at the same height."""
-    _, nodes = fork_graph()
-    top = COLUMN_BOX[1] + COLUMN_TIP_INSET
-    tips = sorted(x for x, y, _ in nodes if y == pytest.approx(top))
+    top = COLUMN_BOX.y0 + COLUMN_TIP_INSET
+    tips = sorted(node.centre.x for node in fork_graph().nodes if node.centre.y == pytest.approx(top))
     assert tips == pytest.approx(column_lanes())
 
 
@@ -114,8 +112,8 @@ def test_branches_cascade_from_the_previous_turn() -> None:
     later forks where that neighbour had no line yet, so the branch appeared to
     start in mid-air.
     """
-    paths, _ = fork_graph()
-    drawn: list[list[tuple[float, float]]] = [paths[0]]
+    paths = fork_graph().paths
+    drawn = [paths[0]]
     for branch in paths[1:]:
         start = branch[0]
         on_existing = any(_point_on_polyline(start, path) for path in drawn)
@@ -123,45 +121,43 @@ def test_branches_cascade_from_the_previous_turn() -> None:
         drawn.append(branch)
 
 
-def _point_on_polyline(point: tuple[float, float], path: list[tuple[float, float]]) -> bool:
+def _point_on_polyline(point: Point, path: Sequence[Point]) -> bool:
     for a, b in zip(path, path[1:], strict=False):
-        length = math.dist(a, b)
+        length = distance(a, b)
         if length < 1e-9:
             continue
         # Distance from the point to the segment.
-        t = max(0.0, min(1.0, ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / length**2))
-        nearest = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
-        if math.dist(point, nearest) < 0.5:
+        t = max(0.0, min(1.0, ((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / length**2))
+        nearest = Point(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
+        if distance(point, nearest) < 0.5:
             return True
     return False
 
 
 def test_branch_diagonals_are_forty_five_degrees() -> None:
     """One lane of rise per lane of run, so the cascade is visually regular."""
-    paths, _ = fork_graph()
-    for branch in paths[1:]:
-        run = branch[1][0] - branch[0][0]
-        rise = branch[0][1] - branch[1][1]
+    for branch in fork_graph().paths[1:]:
+        run = branch[1].x - branch[0].x
+        rise = branch[0].y - branch[1].y
         assert run == pytest.approx(rise), f"{branch[0]} -> {branch[1]} is not 45 degrees"
 
 
 def test_fork_graph_stays_inside_the_mark() -> None:
-    paths, nodes = fork_graph()
-    for path in paths:
-        for x, y in path:
-            assert COLUMN_BOX[0] < x < COLUMN_BOX[2]
-            assert COLUMN_BOX[1] < y < COLUMN_BOX[3] + COLUMN_FOOTER_GAP + COLUMN_FOOTER_HEIGHT
-    assert len(nodes) >= COLUMN_COUNT + 1, "expected a root plus a tip per lane"
+    graph = fork_graph()
+    for path in graph.paths:
+        for point in path:
+            assert COLUMN_BOX.x0 < point.x < COLUMN_BOX.x1
+            assert COLUMN_BOX.y0 < point.y < COLUMN_BOX.y1 + COLUMN_FOOTER_GAP + COLUMN_FOOTER_HEIGHT
+    assert len(graph.nodes) >= COLUMN_COUNT + 1, "expected a root plus a tip per lane"
 
 
 def test_footer_sits_below_the_field_and_spans_it() -> None:
     """Parquet files end in a footer holding schema and row-group metadata."""
-    x0, _, x1, y1 = COLUMN_BOX
-    fx, fy, fw, fh = column_footer()
-    assert fy > y1
-    assert fx == pytest.approx(x0)
-    assert fw == pytest.approx(x1 - x0)
-    assert fh == pytest.approx(COLUMN_FOOTER_HEIGHT)
+    footer = column_footer()
+    assert footer.y > COLUMN_BOX.y1
+    assert footer.x == pytest.approx(COLUMN_BOX.x0)
+    assert footer.width == pytest.approx(COLUMN_BOX.x1 - COLUMN_BOX.x0)
+    assert footer.height == pytest.approx(COLUMN_FOOTER_HEIGHT)
 
 
 def test_lanes_match_the_column_centres() -> None:
@@ -232,8 +228,8 @@ def test_graph_survives_a_one_colour_threshold(tmp_path: Path) -> None:
     flat = ImageOps.grayscale(load_normalised(png)).point(lambda value: 255 if value > 110 else 0)
 
     # A horizontal slice across the tips must show one run per lane.
-    top = int(COLUMN_BOX[1] + COLUMN_TIP_INSET)
-    row = [flat.getpixel((x, top)) for x in range(int(COLUMN_BOX[0]) - 6, int(COLUMN_BOX[2]) + 6)]
+    top = int(COLUMN_BOX.y0 + COLUMN_TIP_INSET)
+    row = [flat.getpixel((x, top)) for x in range(int(COLUMN_BOX.x0) - 6, int(COLUMN_BOX.x1) + 6)]
     runs = sum(1 for i, v in enumerate(row) if v and (i == 0 or not row[i - 1]))
     assert runs >= COLUMN_COUNT, f"expected at least {COLUMN_COUNT} tips, found {runs}"
 

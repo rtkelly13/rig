@@ -1,14 +1,7 @@
 """Modular SVG Builder Engine powered by `svgwrite`.
 
-Reconstructs `icon.jpg` as a fully deterministic vector logo. Geometry is
-derived from measurements taken off the reference normalised to 500x500:
-
-* stroke centreline fitted per edge (cool-hued pixels only, rms < 0.5px) gives a
-  perpendicular of ~161 and so `FRAME_RADIUS` ~186.2. Measuring the *glow* instead
-  reads ~188, because the bloom extends outward past the stroke.
-* wood mask spanning x 100..399, y 80..423 -> `WOOD_RADIUS` ~173
-* frame node measured at (330, 114), projected onto the frame edge so it sits
-  exactly on the line rather than floating beside it
+Reconstructs `icon.jpg` as a fully deterministic vector logo. The measured
+hexagon geometry lives in `hex_geometry`.
 
 Layer order:
 
@@ -31,31 +24,19 @@ A `herringbone` tiling is also available for candidate comparison.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import svgwrite
 from svgwrite.container import Group
 
+from shared_utilities.image_drift.hex_geometry import Block, Box, Circuit, Node, Point, Rect
+
 # ---------------------------------------------------------------------------
 # Measured canvas constants
 # ---------------------------------------------------------------------------
 
 CANVAS = 500
-HEX_CENTER = (250.0, 250.0)
-FRAME_RADIUS = 186.2
-WOOD_RADIUS = 173.0
-
-# Radius the original circuit coordinates below were authored against. Paths
-# are scaled by WOOD_RADIUS / LEGACY_WOOD_RADIUS so they stay locked to the
-# tiling when the measured radius changes.
-LEGACY_WOOD_RADIUS = 182.0
-
-# Where the reference's upper-right frame node reads on the 500x500 grid. The
-# drawn node is this point projected onto the frame edge.
-MEASURED_FRAME_NODE = (330.0, 114.0)
 
 # Ring radius as a multiple of the dot radius it encircles.
 NOTCH_RING_RATIO = 2.0
@@ -127,208 +108,6 @@ def strip_unused_root_attributes(path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Geometry helpers
-# ---------------------------------------------------------------------------
-
-
-def hexagon_vertices(radius: float, center: tuple[float, float] = HEX_CENTER) -> list[tuple[float, float]]:
-    """Pointy-top hexagon vertices, starting at the top and running clockwise."""
-    cx, cy = center
-    return [
-        (
-            round(cx + radius * math.cos(math.radians(60 * i - 90)), 3),
-            round(cy + radius * math.sin(math.radians(60 * i - 90)), 3),
-        )
-        for i in range(6)
-    ]
-
-
-def _project_onto_segment(
-    point: tuple[float, float],
-    start: tuple[float, float],
-    end: tuple[float, float],
-) -> tuple[tuple[float, float], float]:
-    """Project `point` onto the segment `start`->`end`.
-
-    Returns:
-        (projected_point, distance_along_segment).
-    """
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    length = math.hypot(dx, dy)
-    ux, uy = dx / length, dy / length
-    t = (point[0] - start[0]) * ux + (point[1] - start[1]) * uy
-    t = max(0.0, min(length, t))
-    return (start[0] + ux * t, start[1] + uy * t), t
-
-
-def frame_node_position(
-    radius: float = FRAME_RADIUS, measured: tuple[float, float] = MEASURED_FRAME_NODE
-) -> tuple[float, float]:
-    """The socket node, guaranteed to lie on the frame's upper-right edge.
-
-    The previous constant (329, 103) sat off the edge line, which is why the
-    notch rendered as a lump rather than a socket seated on the frame.
-    """
-    verts = hexagon_vertices(radius)
-    projected, _ = _project_onto_segment(measured, verts[0], verts[1])
-    return (round(projected[0], 3), round(projected[1], 3))
-
-
-FRAME_NODE = frame_node_position()
-
-
-def scaled_circuit_point(point: tuple[float, float]) -> tuple[float, float]:
-    """Rescale a legacy circuit coordinate to the measured wood radius."""
-    factor = WOOD_RADIUS / LEGACY_WOOD_RADIUS
-    cx, cy = HEX_CENTER
-    return (
-        round(cx + (point[0] - cx) * factor, 3),
-        round(cy + (point[1] - cy) * factor, 3),
-    )
-
-
-def arc_center(
-    start: tuple[float, float],
-    end: tuple[float, float],
-    radius: float,
-    large_arc: int,
-    sweep: int,
-) -> tuple[float, float]:
-    """Centre of the circle an SVG elliptical-arc command actually draws.
-
-    Used to pick the sweep flag by construction instead of by trial: the ring
-    is only correct when its centre lands on the commit dot.
-    """
-    mid = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    chord = math.hypot(dx, dy)
-    height = math.sqrt(max(0.0, radius * radius - (chord / 2.0) ** 2))
-    # Perpendicular to the chord, matching the sign convention in SVG spec
-    # F.6.5: the centre offset is s * h * (-dy, dx) / chord.
-    perp = (-dy / chord, dx / chord)
-    sign = 1.0 if large_arc != sweep else -1.0
-    return (mid[0] + sign * height * perp[0], mid[1] + sign * height * perp[1])
-
-
-def line_circle_intersections(
-    origin: tuple[float, float],
-    direction: tuple[float, float],
-    centre: tuple[float, float],
-    radius: float,
-) -> list[float]:
-    """Parameters along `origin + t * direction` where the line meets the circle.
-
-    Returned in ascending order; empty when the line misses. `direction` need not
-    be normalised, but the returned parameters are in its units.
-    """
-    fx, fy = origin[0] - centre[0], origin[1] - centre[1]
-    dx, dy = direction
-    a = dx * dx + dy * dy
-    b = 2.0 * (fx * dx + fy * dy)
-    c = fx * fx + fy * fy - radius * radius
-    discriminant = b * b - 4.0 * a * c
-    if discriminant < 0.0:
-        return []
-    root = math.sqrt(discriminant)
-    return sorted(((-b - root) / (2.0 * a), (-b + root) / (2.0 * a)))
-
-
-def frame_outline_path(radius: float, node: tuple[float, float], ring_radius: float) -> str:
-    """Hexagon outline that stops exactly where it meets the socket ring.
-
-    Built in the order the geometry actually depends on: the dot is placed first,
-    the ring is a circle of `ring_radius` about it, and each straight run is then
-    terminated at its true intersection with that circle -- solved, not assumed.
-
-    Doing it by intersection rather than by stepping `ring_radius` along the edge
-    matters whenever the dot is not perfectly on the line: the shortcut would put
-    the two ends at different distances from the ring and the join would sit
-    visibly off-centre. Every point still lies on a hexagon edge, so the outline
-    cannot bow.
-    """
-    verts = hexagon_vertices(radius)
-    top, upper_right = verts[0], verts[1]
-
-    length = math.dist(top, upper_right)
-    direction = (
-        (upper_right[0] - top[0]) / length,
-        (upper_right[1] - top[1]) / length,
-    )
-
-    hits = line_circle_intersections(top, direction, node, ring_radius)
-    if len(hits) < 2:
-        # Ring does not reach the edge: draw the hexagon unbroken.
-        return "M " + " L ".join(f"{vx:g} {vy:g}" for vx, vy in [*verts, top])
-
-    enter, leave = hits[0], hits[-1]
-    before = (top[0] + direction[0] * enter, top[1] + direction[1] * enter)
-    after = (top[0] + direction[0] * leave, top[1] + direction[1] * leave)
-
-    # One open subpath: resume after the gap, run the whole way round, stop
-    # just before it.
-    points = [after, *verts[1:], top, before]
-    return "M " + " L ".join(f"{px:g} {py:g}" for px, py in points)
-
-
-def dome_path(
-    node: tuple[float, float],
-    ring_radius: float,
-    line_origin: tuple[float, float],
-    line_direction: tuple[float, float],
-    outward: tuple[float, float],
-) -> str:
-    """Arch over a dot, stopping exactly where it meets a straight line.
-
-    The dot sits on the line, so the line crosses the circle at two
-    diametrically opposite points. The notch is the half on the `outward` side,
-    terminating at both crossings -- it must not continue round the other side,
-    which would close the shape off and leave any feeder trace crossing its own
-    ring.
-
-    Emitted as two quarter arcs via the apex rather than one semicircle: a
-    180-degree arc has radius exactly equal to half its chord, the degenerate
-    case renderers disagree about. Two quarters have chord `r * sqrt(2)`, safely
-    inside the diameter, and describe the identical curve.
-    """
-    hits = line_circle_intersections(line_origin, line_direction, node, ring_radius)
-    if len(hits) < 2:
-        return ""
-    entry = (
-        line_origin[0] + line_direction[0] * hits[0],
-        line_origin[1] + line_direction[1] * hits[0],
-    )
-    leave = (
-        line_origin[0] + line_direction[0] * hits[-1],
-        line_origin[1] + line_direction[1] * hits[-1],
-    )
-    apex = (node[0] + outward[0] * ring_radius, node[1] + outward[1] * ring_radius)
-
-    def quarter(start: tuple[float, float], end: tuple[float, float]) -> str:
-        sweep = next(
-            candidate
-            for candidate in (1, 0)
-            if math.dist(arc_center(start, end, ring_radius, 0, candidate), node) < 0.01
-        )
-        return f"A {ring_radius:g} {ring_radius:g} 0 0 {sweep} {end[0]:g} {end[1]:g}"
-
-    return f"M {entry[0]:g} {entry[1]:g} {quarter(entry, apex)} {quarter(apex, leave)}"
-
-
-def socket_dome_path(radius: float, node: tuple[float, float], ring_radius: float) -> str:
-    """The hexagon frame's socket dome: `dome_path` along the upper-right edge."""
-    verts = hexagon_vertices(radius)
-    top, upper_right = verts[0], verts[1]
-    length = math.dist(top, upper_right)
-    direction = ((upper_right[0] - top[0]) / length, (upper_right[1] - top[1]) / length)
-
-    # Normal pointing away from the hexagon centre.
-    outward = (-direction[1], direction[0])
-    if outward[0] * (node[0] - HEX_CENTER[0]) + outward[1] * (node[1] - HEX_CENTER[1]) < 0:
-        outward = (direction[1], -direction[0])
-    return dome_path(node, ring_radius, top, direction, outward)
-
-
-# ---------------------------------------------------------------------------
 # Feature Region Definition
 # ---------------------------------------------------------------------------
 
@@ -391,12 +170,37 @@ FEATURE_REGIONS: list[FeatureRegion] = [
 
 
 # ---------------------------------------------------------------------------
-# Wood palettes: (light face, mid face, dark face), each a gradient stop pair
+# Wood palettes
 # ---------------------------------------------------------------------------
 
-TONES: dict[str, tuple[tuple[str, str], tuple[str, str], tuple[str, str]]] = {
-    "warm": (("#f2ddc0", "#e3c39a"), ("#dfb98c", "#c99f6c"), ("#c49a68", "#a87f4c")),
-    "amber": (("#e2af7b", "#ce9b66"), ("#c9955f", "#b4763f"), ("#a97741", "#8b5a28")),
+
+@dataclass(slots=True, frozen=True)
+class GradientStops:
+    start: str
+    end: str
+
+
+@dataclass(slots=True, frozen=True)
+class Tone:
+    """One wood palette: a gradient per rhombus face."""
+
+    light: GradientStops
+    mid: GradientStops
+    dark: GradientStops
+
+    @property
+    def faces(self) -> tuple[GradientStops, ...]:
+        """Indexed by a face's tone: 0 light, 1 mid, 2 dark."""
+        return (self.light, self.mid, self.dark)
+
+
+TONES: dict[str, Tone] = {
+    "warm": Tone(
+        GradientStops("#f2ddc0", "#e3c39a"), GradientStops("#dfb98c", "#c99f6c"), GradientStops("#c49a68", "#a87f4c")
+    ),
+    "amber": Tone(
+        GradientStops("#e2af7b", "#ce9b66"), GradientStops("#c9955f", "#b4763f"), GradientStops("#a97741", "#8b5a28")
+    ),
 }
 
 
@@ -483,139 +287,6 @@ VARIANTS: dict[str, dict[str, object]] = {
 
 
 # ---------------------------------------------------------------------------
-# Tiling generators
-# ---------------------------------------------------------------------------
-
-
-def hexagon_half_planes(radius: float) -> list[tuple[float, float, tuple[float, float]]]:
-    """Outward half-plane normals for the clip hexagon, one per edge."""
-    verts = hexagon_vertices(radius)
-    cx, cy = HEX_CENTER
-    planes: list[tuple[float, float, tuple[float, float]]] = []
-    for index in range(6):
-        a, b = verts[index], verts[(index + 1) % 6]
-        nx, ny = -(b[1] - a[1]), b[0] - a[0]
-        # Orient outward: the centre must land on the negative side.
-        if nx * (cx - a[0]) + ny * (cy - a[1]) > 0:
-            nx, ny = -nx, -ny
-        planes.append((nx, ny, a))
-    return planes
-
-
-def touches_hexagon(
-    points: Sequence[tuple[float, float]],
-    planes: list[tuple[float, float, tuple[float, float]]],
-    slack: float = 2.0,
-) -> bool:
-    """Whether a convex face might overlap the clip hexagon.
-
-    Uses the hexagon's edge normals as separating axes. A face is discarded only
-    when every one of its vertices sits outside a single edge, which can never
-    be true of a face that overlaps -- so this errs toward keeping faces and can
-    never change the rendered result. `slack` retains faces whose seam stroke
-    reaches inside even though their fill does not.
-
-    Culling matters: without it four fifths of the emitted geometry is invisible
-    but still parsed by every consumer.
-    """
-    for nx, ny, (ax, ay) in planes:
-        scale = math.hypot(nx, ny)
-        if all((nx * (px - ax) + ny * (py - ay)) / scale > slack for px, py in points):
-            return False
-    return True
-
-
-def rhombille_faces(cell: float, radius: float) -> list[tuple[list[tuple[float, float]], int]]:
-    """Rhombille 60/120 tiling: three rhombus faces per hexagonal cell.
-
-    Returns:
-        Tuples of (polygon_points, face_index) where face_index 0/1/2 selects
-        the light/mid/dark wood gradient.
-    """
-    cx, cy = HEX_CENTER
-    rings = int(math.ceil(radius / cell)) + 1
-
-    def cell_vertices(hx: float, hy: float) -> list[tuple[float, float]]:
-        return [
-            (
-                hx + cell * math.cos(math.radians(60 * i - 30)),
-                hy + cell * math.sin(math.radians(60 * i - 30)),
-            )
-            for i in range(6)
-        ]
-
-    planes = hexagon_half_planes(radius)
-    faces: list[tuple[list[tuple[float, float]], int]] = []
-    for q in range(-rings, rings + 1):
-        lo = max(-rings, -q - rings)
-        hi = min(rings, -q + rings)
-        for r in range(lo, hi + 1):
-            hx = cx + cell * math.sqrt(3) * (q + r / 2.0)
-            hy = cy + cell * 1.5 * r
-            verts = cell_vertices(hx, hy)
-            center = (hx, hy)
-            for face_index, (first, second, third) in enumerate(
-                ((verts[0], verts[1], verts[2]), (verts[2], verts[3], verts[4]), (verts[4], verts[5], verts[0]))
-            ):
-                points = [center, first, second, third]
-                if touches_hexagon(points, planes):
-                    faces.append((points, face_index))
-    return faces
-
-
-def herringbone_planks(cell: float, radius: float) -> list[tuple[float, float, float, float, int]]:
-    """45-degree herringbone plank layout, as 2:1 planks on a `cell` lattice.
-
-    Uses the classic domino colouring: cell (i, j) with (i - j) mod 4 == 0
-    starts a horizontal plank and == 3 starts a vertical one. Each lattice
-    cell is then covered exactly once, so planks tile with no gaps or overlap.
-    Callers rotate the result 45 degrees to get the diagonal weave.
-
-    Returns:
-        Tuples of (x, y, w, h, face_index) in unrotated pattern space.
-    """
-    cx, cy = HEX_CENTER
-    # Cover the circumscribed circle, enlarged so the 45-degree rotation
-    # cannot expose a bare corner.
-    reach = radius * math.sqrt(2) + 2 * cell
-    steps = int(math.ceil(reach / cell))
-
-    planes = hexagon_half_planes(radius)
-    planks: list[tuple[float, float, float, float, int]] = []
-    for i in range(-steps, steps + 1):
-        for j in range(-steps, steps + 1):
-            phase = (i - j) % 4
-            if phase not in (0, 3):
-                continue
-            x = cx + i * cell
-            y = cy + j * cell
-            width, height, face = (2 * cell, cell, 0) if phase == 0 else (cell, 2 * cell, 2)
-            corners = [
-                (x, y),
-                (x + width, y),
-                (x + width, y + height),
-                (x, y + height),
-            ]
-            # Planks are laid out then rotated 45 degrees, so test the rotated
-            # corners against the clip.
-            rotated = [_rotate_about_centre(corner, 45.0) for corner in corners]
-            if touches_hexagon(rotated, planes):
-                planks.append((x, y, width, height, face))
-    return planks
-
-
-def _rotate_about_centre(point: tuple[float, float], degrees: float) -> tuple[float, float]:
-    """Rotate a point about the hexagon centre, matching the wood group transform."""
-    angle = math.radians(degrees)
-    cx, cy = HEX_CENTER
-    dx, dy = point[0] - cx, point[1] - cy
-    return (
-        cx + dx * math.cos(angle) - dy * math.sin(angle),
-        cy + dx * math.sin(angle) + dy * math.cos(angle),
-    )
-
-
-# ---------------------------------------------------------------------------
 # Column mark (Direction A): interlocking columns
 # ---------------------------------------------------------------------------
 #
@@ -624,7 +295,7 @@ def _rotate_about_centre(point: tuple[float, float], degrees: float) -> tuple[fl
 # floor at the same time -- the format and the pun -- without the bar-chart
 # connotation that varying heights would add.
 
-COLUMN_BOX = (128.0, 120.0, 372.0, 352.0)
+COLUMN_BOX = Box(128.0, 120.0, 372.0, 352.0)
 COLUMN_COUNT = 3
 COLUMN_GAP = 26.0
 COLUMN_SEGMENT = 46.0
@@ -656,23 +327,22 @@ COLUMN_FOOTER_HEIGHT = 14.0
 
 
 def column_lanes(
-    box: tuple[float, float, float, float] = COLUMN_BOX,
+    box: Box = COLUMN_BOX,
     count: int = COLUMN_COUNT,
     gap: float = COLUMN_GAP,
 ) -> list[float]:
     """Centre x of each column: the lanes the commit graph runs along."""
-    x0, _, x1, _ = box
-    width = (x1 - x0 - (count - 1) * gap) / count
-    return [x0 + index * (width + gap) + width / 2.0 for index in range(count)]
+    width = (box.x1 - box.x0 - (count - 1) * gap) / count
+    return [box.x0 + index * (width + gap) + width / 2.0 for index in range(count)]
 
 
 def parquet_blocks(
-    box: tuple[float, float, float, float] = COLUMN_BOX,
+    box: Box = COLUMN_BOX,
     count: int = COLUMN_COUNT,
     gap: float = COLUMN_GAP,
     segment: float = COLUMN_SEGMENT,
     segment_gap: float = COLUMN_SEGMENT_GAP,
-) -> list[tuple[float, float, float, float, int]]:
+) -> list[Block]:
     """Parquet sections whose negative space inverts between neighbours.
 
     Adjacent columns are offset by half a pitch, so where one column has a block
@@ -680,42 +350,40 @@ def parquet_blocks(
     what makes the field read as a laid floor rather than as a set of bars.
 
     Returns:
-        (x, y, width, height, column_index) blocks, clipped to the box.
+        Blocks clipped to the box, each `index` the column it belongs to.
     """
-    x0, y0, x1, y1 = box
-    width = (x1 - x0 - (count - 1) * gap) / count
+    width = (box.x1 - box.x0 - (count - 1) * gap) / count
     pitch = segment + segment_gap
 
-    blocks: list[tuple[float, float, float, float, int]] = []
+    blocks: list[Block] = []
     for index in range(count):
-        x = x0 + index * (width + gap)
-        edge = y0 - (pitch / 2.0 if index % 2 else 0.0)
-        while edge < y1:
-            top = max(edge, y0)
-            bottom = min(edge + segment, y1)
+        x = box.x0 + index * (width + gap)
+        edge = box.y0 - (pitch / 2.0 if index % 2 else 0.0)
+        while edge < box.y1:
+            top = max(edge, box.y0)
+            bottom = min(edge + segment, box.y1)
             if bottom - top > 4.0:
-                blocks.append((x, top, width, bottom - top, index))
+                blocks.append(Block(x, top, width, bottom - top, index))
             edge += pitch
     return blocks
 
 
 def column_footer(
-    box: tuple[float, float, float, float] = COLUMN_BOX,
-) -> tuple[float, float, float, float]:
-    """The footer bar beneath the columns: (x, y, width, height).
+    box: Box = COLUMN_BOX,
+) -> Rect:
+    """The footer bar beneath the columns.
 
     Parquet files end in a footer holding the schema and row-group metadata, so
     the bar is structural. The commit trunk rises out of it.
     """
-    x0, _, x1, y1 = box
-    return (x0, y1 + COLUMN_FOOTER_GAP, x1 - x0, COLUMN_FOOTER_HEIGHT)
+    return Rect(box.x0, box.y1 + COLUMN_FOOTER_GAP, box.x1 - box.x0, COLUMN_FOOTER_HEIGHT)
 
 
 def fork_graph(
-    box: tuple[float, float, float, float] = COLUMN_BOX,
+    box: Box = COLUMN_BOX,
     count: int = COLUMN_COUNT,
     gap: float = COLUMN_GAP,
-) -> tuple[list[list[tuple[float, float]]], list[tuple[float, float, float]]]:
+) -> Circuit:
     """A commit graph forking out of the bottom-left, one tip per lane.
 
     The trunk rises from the footer in the leftmost lane. Branches *cascade*:
@@ -728,38 +396,32 @@ def fork_graph(
     left-hand neighbour puts the later forks at a point where that neighbour has
     no line yet, and the branch appears to start in mid-air.
 
-    Returns:
-        (polyline paths, (x, y, radius) nodes).
     """
     lanes = column_lanes(box, count, gap)
-    _, y0, _, y1 = box
-    footer_top = y1 + COLUMN_FOOTER_GAP
-    top = y0 + COLUMN_TIP_INSET
+    footer_top = box.y1 + COLUMN_FOOTER_GAP
+    top = box.y0 + COLUMN_TIP_INSET
 
     # Every diagonal rises by one lane spacing, so the first fork has to sit high
     # enough above the tips for the whole cascade to fit.
     run = lanes[1] - lanes[0] if len(lanes) > 1 else 0.0
     first_fork_y = min(footer_top - COLUMN_ROOT_RUN, top + run * (len(lanes) - 1))
 
-    root = (lanes[0], footer_top)
-    paths: list[list[tuple[float, float]]] = [[root, (lanes[0], top)]]
-    nodes: list[tuple[float, float, float]] = [
-        (root[0], root[1], COLUMN_NODE_RADIUS),
-        (lanes[0], top, COLUMN_TIP_RADIUS),
-    ]
+    root = Point(lanes[0], footer_top)
+    paths: list[tuple[Point, ...]] = [(root, Point(lanes[0], top))]
+    nodes = [Node(root, COLUMN_NODE_RADIUS), Node(Point(lanes[0], top), COLUMN_TIP_RADIUS)]
 
-    fork = (lanes[0], first_fork_y)
+    fork = Point(lanes[0], first_fork_y)
     for index in range(1, len(lanes)):
-        turn = (lanes[index], fork[1] - run)
+        turn = Point(lanes[index], fork.y - run)
         branch = [fork, turn]
-        if turn[1] - top > 1.0:
-            branch.append((lanes[index], top))
-        paths.append(branch)
-        nodes.append((fork[0], fork[1], COLUMN_NODE_RADIUS))
-        nodes.append((lanes[index], top, COLUMN_TIP_RADIUS))
+        if turn.y - top > 1.0:
+            branch.append(Point(lanes[index], top))
+        paths.append(tuple(branch))
+        nodes.append(Node(fork, COLUMN_NODE_RADIUS))
+        nodes.append(Node(Point(lanes[index], top), COLUMN_TIP_RADIUS))
         # The next branch leaves from this one's turn, where it is already drawn.
         fork = turn
-    return paths, nodes
+    return Circuit(tuple(paths), tuple(nodes))
 
 
 def prepare_document(
@@ -767,7 +429,7 @@ def prepare_document(
     width: int,
     height: int,
     style: dict[str, float],
-    faces: tuple[tuple[str, str], tuple[str, str], tuple[str, str]],
+    tone: Tone,
     desc: str = LOGO_DESC,
 ) -> svgwrite.Drawing:
     """Create the document, its gradients, glow filter and card.
@@ -793,10 +455,10 @@ def prepare_document(
     dwg.attribs.pop("height", None)
     defs = dwg.defs
 
-    for index, (stop_a, stop_b) in enumerate(faces):
+    for index, stops in enumerate(tone.faces):
         grad = dwg.linearGradient(id=f"wood-face-{index}", x1="0%", y1="0%", x2="100%", y2="100%")
-        grad.add_stop_color(offset="0%", color=stop_a)
-        grad.add_stop_color(offset="100%", color=stop_b)
+        grad.add_stop_color(offset="0%", color=stops.start)
+        grad.add_stop_color(offset="100%", color=stops.end)
         defs.add(grad)
 
     # userSpaceOnUse makes this one gradient spanning the whole canvas, as in the
@@ -868,14 +530,14 @@ def build_svg_logo(
 
     The hexagon-and-circuit mark this project started from lives in
     `rhombille_builder.py`; drive it with the CLI's --builder-module. Both share
-    the geometry helpers and `prepare_document` in this module, so a fix lands
-    once for both.
+    `prepare_document` in this module and the shapes in `hex_geometry`, so a
+    fix lands once for both.
     """
     config = VARIANTS.get(variant, VARIANTS[DEFAULT_VARIANT])
     style = variant_style(config)
-    faces = TONES[str(config.get("tone", "warm"))]
+    tone = TONES[str(config.get("tone", "warm"))]
 
-    dwg = prepare_document(output_path, width, height, style, faces)
+    dwg = prepare_document(output_path, width, height, style, tone)
     _add_column_mark(dwg, style)
     dwg.save(pretty=True)
     strip_unused_root_attributes(output_path)
@@ -901,11 +563,11 @@ def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
     group = Group(filter="url(#glow-circuit)")
 
     field = Group()
-    for x, y, width, height, _ in parquet_blocks(box, count, gap, style["column_segment"], COLUMN_SEGMENT_GAP):
+    for block in parquet_blocks(box, count, gap, style["column_segment"], COLUMN_SEGMENT_GAP):
         field.add(
             dwg.rect(
-                insert=(round(x, 2), round(y, 2)),
-                size=(round(width, 2), round(height, 2)),
+                insert=(round(block.x, 2), round(block.y, 2)),
+                size=(round(block.width, 2), round(block.height, 2)),
                 rx=COLUMN_CORNER,
                 ry=COLUMN_CORNER,
                 fill="url(#mark-grad)",
@@ -913,11 +575,11 @@ def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
             )
         )
     if style["show_footer"]:
-        fx, fy, fw, fh = column_footer(box)
+        footer = column_footer(box)
         field.add(
             dwg.rect(
-                insert=(round(fx, 2), round(fy, 2)),
-                size=(round(fw, 2), round(fh, 2)),
+                insert=(round(footer.x, 2), round(footer.y, 2)),
+                size=(round(footer.width, 2), round(footer.height, 2)),
                 rx=COLUMN_FOOTER_HEIGHT / 2.0,
                 ry=COLUMN_FOOTER_HEIGHT / 2.0,
                 fill="url(#mark-grad)",
@@ -925,7 +587,7 @@ def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
         )
     group.add(field)
 
-    paths, nodes = fork_graph(box, count, gap)
+    graph = fork_graph(box, count, gap)
     for colour, extra in ((CARD_FILL, COLUMN_CHANNEL_PAD), ("url(#mark-grad)", 0.0)):
         layer = Group(
             stroke=colour,
@@ -934,13 +596,13 @@ def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
             stroke_linejoin="round",
             fill="none",
         )
-        for path in paths:
-            layer.add(dwg.polyline(points=[(round(x, 2), round(y, 2)) for x, y in path]))
-        for nx, ny, radius in nodes:
+        for path in graph.paths:
+            layer.add(dwg.polyline(points=[(round(p.x, 2), round(p.y, 2)) for p in path]))
+        for node in graph.nodes:
             layer.add(
                 dwg.circle(
-                    center=(round(nx, 2), round(ny, 2)),
-                    r=radius + extra,
+                    center=(round(node.centre.x, 2), round(node.centre.y, 2)),
+                    r=node.radius + extra,
                     fill=colour,
                     stroke="none",
                 )

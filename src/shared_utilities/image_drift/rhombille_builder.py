@@ -12,8 +12,8 @@ a structurally different mark:
         --variant rhombille_reference --svg /tmp/hex.svg
     uv run image-reconcile build-preview -B src/shared_utilities/image_drift/rhombille_builder.py
 
-Every geometry helper, gradient and glow definition is imported from
-`svg_builder`, so fixes to the shared parts -- the arc-sweep convention, the
+Every geometry helper comes from `hex_geometry` and every gradient and glow
+definition from `svg_builder`, so fixes to the shared parts -- the arc-sweep convention, the
 global gradient units, off-clip culling -- apply here too rather than drifting.
 """
 # svgwrite ships no type stubs, so every element it constructs is Unknown to
@@ -24,34 +24,44 @@ global gradient units, off-clip culling -- apply here too rather than drifting.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import svgwrite
 from svgwrite.container import Group
 
+from shared_utilities.image_drift.hex_geometry import (
+    FRAME_NODE,
+    FRAME_RADIUS,
+    HEX_CENTER,
+    WOOD_RADIUS,
+    Box,
+    Circuit,
+    Node,
+    Point,
+    distance,
+    frame_outline_path,
+    herringbone_planks,
+    hexagon_vertices,
+    rhombille_faces,
+    scaled_circuit_point,
+    socket_dome_path,
+)
 from shared_utilities.image_drift.svg_builder import (
     BEVEL_COLOUR,
     CANVAS,
     CARD_FILL,
     DOT_NOTCH_WIDTH,
-    FRAME_NODE,
     FRAME_NODE_RADIUS,
-    FRAME_RADIUS,
     HEX_BASE_FILL,
-    HEX_CENTER,
     NODE_RADIUS_SCALE,
     SEAM_COLOUR,
     SOCKET_HALO_WIDTH,
     TONES,
-    WOOD_RADIUS,
     FeatureRegion,
-    frame_outline_path,
-    herringbone_planks,
-    hexagon_vertices,
+    Tone,
     prepare_document,
-    rhombille_faces,
-    scaled_circuit_point,
-    socket_dome_path,
     strip_unused_root_attributes,
     variant_style,
 )
@@ -212,57 +222,55 @@ SEAM_ANGLES: dict[str, tuple[float, ...]] = {
 }
 
 # Rhombille seams run at 30/90/150 degrees, so these segments do too.
-_RHOMBILLE_PATHS: list[list[tuple[float, float]]] = [
-    [(92, 159), (171, 204), (250, 250), (329, 295), (408, 341)],
-    [(171, 204), (250, 159), (329, 204), (329, 295)],
-    [(171, 204), (171, 295), (250, 340), (329, 295)],
-    [(250, 68), (250, 159)],
+_RHOMBILLE_PATHS: list[list[Point]] = [
+    [Point(92, 159), Point(171, 204), Point(250, 250), Point(329, 295), Point(408, 341)],
+    [Point(171, 204), Point(250, 159), Point(329, 204), Point(329, 295)],
+    [Point(171, 204), Point(171, 295), Point(250, 340), Point(329, 295)],
+    [Point(250, 68), Point(250, 159)],
     # Bottom spur detours left of the `</>` emblem, staying on 30/150-degree
     # seam directions, then rejoins the frame's bottom vertex.
-    [(250, 340), (211, 363), (211, 409), (250, 432)],
+    [Point(250, 340), Point(211, 363), Point(211, 409), Point(250, 432)],
 ]
 
-_RHOMBILLE_NODES: list[tuple[float, float, float]] = [
-    (92, 159, 7.5),
-    (171, 204, 8.0),
-    (250, 159, 7.0),
-    (329, 204, 7.0),
-    (171, 295, 7.0),
-    (250, 250, 9.0),
-    (250, 340, 7.5),
-    (329, 295, 8.0),
-    (408, 341, 7.5),
-    (250, 68, 7.5),
-    (250, 432, 7.5),
+_RHOMBILLE_NODES: list[Node] = [
+    Node(Point(92, 159), 7.5),
+    Node(Point(171, 204), 8.0),
+    Node(Point(250, 159), 7.0),
+    Node(Point(329, 204), 7.0),
+    Node(Point(171, 295), 7.0),
+    Node(Point(250, 250), 9.0),
+    Node(Point(250, 340), 7.5),
+    Node(Point(329, 295), 8.0),
+    Node(Point(408, 341), 7.5),
+    Node(Point(250, 68), 7.5),
+    Node(Point(250, 432), 7.5),
 ]
 
 # A 45-degree weave has seams in only two directions, so neither horizontal nor
 # vertical runs are on-seam. Every segment here is a diamond diagonal.
-_HERRINGBONE_PATHS: list[list[tuple[float, float]]] = [
-    [(92, 250), (171, 171), (250, 92)],
-    [(92, 250), (171, 329), (250, 408)],
-    [(408, 250), (329, 171), (250, 92)],
-    [(408, 250), (329, 329), (250, 408)],
-    [(171, 171), (250, 250), (329, 329)],
-    [(329, 171), (250, 250), (171, 329)],
+_HERRINGBONE_PATHS: list[list[Point]] = [
+    [Point(92, 250), Point(171, 171), Point(250, 92)],
+    [Point(92, 250), Point(171, 329), Point(250, 408)],
+    [Point(408, 250), Point(329, 171), Point(250, 92)],
+    [Point(408, 250), Point(329, 329), Point(250, 408)],
+    [Point(171, 171), Point(250, 250), Point(329, 329)],
+    [Point(329, 171), Point(250, 250), Point(171, 329)],
 ]
 
-_HERRINGBONE_NODES: list[tuple[float, float, float]] = [
-    (92, 250, 8.0),
-    (408, 250, 8.0),
-    (250, 92, 7.5),
-    (250, 408, 7.5),
-    (250, 250, 9.0),
-    (171, 171, 7.0),
-    (329, 171, 7.0),
-    (171, 329, 7.0),
-    (329, 329, 7.0),
+_HERRINGBONE_NODES: list[Node] = [
+    Node(Point(92, 250), 8.0),
+    Node(Point(408, 250), 8.0),
+    Node(Point(250, 92), 7.5),
+    Node(Point(250, 408), 7.5),
+    Node(Point(250, 250), 9.0),
+    Node(Point(171, 171), 7.0),
+    Node(Point(329, 171), 7.0),
+    Node(Point(171, 329), 7.0),
+    Node(Point(329, 329), 7.0),
 ]
 
 
-def circuit_geometry(
-    tiling: str, node_scale: float = NODE_RADIUS_SCALE, trunk_only: bool = False
-) -> tuple[list[list[tuple[float, float]]], list[tuple[float, float, float]]]:
+def circuit_geometry(tiling: str, node_scale: float = NODE_RADIUS_SCALE, trunk_only: bool = False) -> Circuit:
     """Seam-locked circuit paths and nodes, scaled to the measured wood radius.
 
     A feeder connects the socket node to the nearest node below it using only
@@ -277,49 +285,49 @@ def circuit_geometry(
         # Keep the main spine only, and the dots that terminate it.
         raw_paths = raw_paths[:1]
         spine = {point for path in raw_paths for point in path}
-        raw_nodes = [node for node in raw_nodes if (node[0], node[1]) in spine]
+        raw_nodes = [node for node in raw_nodes if node.centre in spine]
 
-    paths = [[scaled_circuit_point(p) for p in path] for path in raw_paths]
-    nodes = [(*scaled_circuit_point((nx, ny)), r * node_scale) for nx, ny, r in raw_nodes]
+    paths = [tuple(scaled_circuit_point(p) for p in path) for path in raw_paths]
+    nodes = [Node(scaled_circuit_point(node.centre), node.radius * node_scale) for node in raw_nodes]
 
     feeder = _feeder_path(tiling, nodes)
     if feeder is not None:
         paths.append(feeder)
-    nodes.append((*FRAME_NODE, FRAME_NODE_RADIUS))
-    return paths, nodes
+    nodes.append(Node(FRAME_NODE, FRAME_NODE_RADIUS))
+    return Circuit(tuple(paths), tuple(nodes))
 
 
-def _feeder_path(tiling: str, nodes: list[tuple[float, float, float]]) -> list[tuple[float, float]] | None:
+def _feeder_path(tiling: str, nodes: Sequence[Node]) -> tuple[Point, ...] | None:
     """Route the socket node into the network along seam directions only."""
     angles = SEAM_ANGLES[tiling]
     # "Steep" means vertical when the tiling has a vertical seam -- not the
     # largest angle, since 150 degrees is shallower than 90, just mirrored.
     steep = 90.0 if 90.0 in angles else max(angles)
     shallow = min(angles)
-    fx, fy = FRAME_NODE
+    fx, fy = FRAME_NODE.x, FRAME_NODE.y
 
-    below = [n for n in nodes if n[1] > fy]
+    below = [node.centre for node in nodes if node.centre.y > fy]
     if not below:
         return None
-    target = min(below, key=lambda n: (abs(n[0] - fx), n[1]))
-    tx, ty = target[0], target[1]
+    target = min(below, key=lambda centre: (abs(centre.x - fx), centre.y))
+    tx, ty = target.x, target.y
 
     run = abs(tx - fx)
     # The shallow diagonal consumes this much vertical distance.
     drop = run * math.tan(math.radians(shallow))
     if math.isclose(run, 0.0, abs_tol=1e-9):
-        return [(fx, fy), (tx, ty)]
+        return (FRAME_NODE, target)
 
     if steep == 90.0 and ty - drop >= fy:
         # Vertical drop, then a diagonal into the node.
-        return [(fx, fy), (round(fx, 3), round(ty - drop, 3)), (tx, ty)]
+        return (FRAME_NODE, Point(round(fx, 3), round(ty - drop, 3)), target)
 
     # No steep vertical available (herringbone): a single diagonal only works
     # when the node already sits on one, so fall back to a two-diagonal dogleg.
     sign = 1.0 if tx > fx else -1.0
     half = (ty - fy + sign * (tx - fx) * math.tan(math.radians(shallow))) / 2.0
-    bend = (round(fx + sign * half / math.tan(math.radians(shallow)), 3), round(fy + half, 3))
-    return [(fx, fy), bend, (tx, ty)]
+    bend = Point(round(fx + sign * half / math.tan(math.radians(shallow)), 3), round(fy + half, 3))
+    return (FRAME_NODE, bend, target)
 
 
 # ---------------------------------------------------------------------------
@@ -357,11 +365,28 @@ _GLYPHS: dict[str, tuple[str, ...]] = {
     " ": (),
 }
 
-# Emblems: (centre_x, centre_y, text, colour, em_size). Positions measured off
-# the reference at 500x500. The reference carries exactly these three.
-EMBLEMS: list[tuple[float, float, str, str, float]] = [
-    (174.0, 192.0, "{}", "#7ef9ff", 26.0),
-    (252.0, 375.0, "</>", "#c9a4ff", 22.0),
+
+@dataclass(slots=True, frozen=True)
+class Emblem:
+    centre: Point
+    text: str
+    colour: str
+    em_size: float
+
+
+@dataclass(slots=True, frozen=True)
+class GlyphRun:
+    """Stroke path commands for a string, and its total advance width."""
+
+    commands: tuple[str, ...]
+    width: float
+
+
+# Positions measured off the reference at 500x500. The reference carries
+# exactly these.
+EMBLEMS: list[Emblem] = [
+    Emblem(Point(174.0, 192.0), "{}", "#7ef9ff", 26.0),
+    Emblem(Point(252.0, 375.0), "</>", "#c9a4ff", 22.0),
 ]
 
 
@@ -390,29 +415,21 @@ def _translate_path(d: str, dx: float) -> str:
 # ---------------------------------------------------------------------------
 
 
-def emblem_box(
-    cx: float, cy: float, text: str, em_size: float, margin: float = 3.0
-) -> tuple[float, float, float, float]:
-    """The rectangle an emblem occupies, as (x0, y0, x1, y1)."""
-    _, ink_width = glyph_paths(text)
+def emblem_box(centre: Point, text: str, em_size: float, margin: float = 3.0) -> Box:
+    """The rectangle an emblem occupies."""
+    ink_width = glyph_paths(text).width
     half_w = (ink_width * em_size / GLYPH_EM) / 2.0 + margin
     half_h = em_size / 2.0 + margin
-    return (cx - half_w, cy - half_h, cx + half_w, cy + half_h)
+    return Box(centre.x - half_w, centre.y - half_h, centre.x + half_w, centre.y + half_h)
 
 
-def _segment_hits_box(
-    start: tuple[float, float],
-    end: tuple[float, float],
-    box: tuple[float, float, float, float],
-    pad: float,
-) -> bool:
+def _segment_hits_box(start: Point, end: Point, box: Box, pad: float) -> bool:
     """Liang-Barsky test for a segment overlapping a padded axis-aligned box."""
-    x0, y0, x1, y1 = box
-    x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    dx, dy = end[0] - start[0], end[1] - start[1]
+    x0, y0, x1, y1 = box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad
+    dx, dy = end.x - start.x, end.y - start.y
     t_enter, t_exit = 0.0, 1.0
 
-    for delta, origin, lo, hi in ((dx, start[0], x0, x1), (dy, start[1], y0, y1)):
+    for delta, origin, lo, hi in ((dx, start.x, x0, x1), (dy, start.y, y0, y1)):
         if abs(delta) < 1e-12:
             if origin < lo or origin > hi:
                 return False
@@ -426,23 +443,14 @@ def _segment_hits_box(
     return True
 
 
-def _circle_hits_box(center: tuple[float, float], radius: float, box: tuple[float, float, float, float]) -> bool:
+def _circle_hits_box(center: Point, radius: float, box: Box) -> bool:
     """True when a circle overlaps an axis-aligned box."""
-    x0, y0, x1, y1 = box
-    nearest_x = max(x0, min(center[0], x1))
-    nearest_y = max(y0, min(center[1], y1))
-    return math.hypot(center[0] - nearest_x, center[1] - nearest_y) <= radius
+    nearest_x = max(box.x0, min(center.x, box.x1))
+    nearest_y = max(box.y0, min(center.y, box.y1))
+    return math.hypot(center.x - nearest_x, center.y - nearest_y) <= radius
 
 
-def resolve_emblem_center(
-    cx: float,
-    cy: float,
-    text: str,
-    em_size: float,
-    paths: list[list[tuple[float, float]]],
-    nodes: list[tuple[float, float, float]],
-    circuit_width: float,
-) -> tuple[float, float]:
+def resolve_emblem_center(emblem: Emblem, circuit: Circuit, circuit_width: float) -> Point:
     """Nudge an emblem off the circuit while keeping it near its measured spot.
 
     The measured reference positions are the intent, but the house circuit
@@ -457,29 +465,31 @@ def resolve_emblem_center(
     """
     pad = circuit_width / 2.0 + 2.0
 
-    def is_clear(px: float, py: float) -> bool:
-        box = emblem_box(px, py, text, em_size)
-        for path in paths:
+    def is_clear(centre: Point) -> bool:
+        box = emblem_box(centre, emblem.text, emblem.em_size)
+        for path in circuit.paths:
             for start, end in zip(path, path[1:], strict=False):
                 if _segment_hits_box(start, end, box, pad):
                     return False
-        return all(not _circle_hits_box((nx, ny), nr + 2.0, box) for nx, ny, nr in nodes)
+        return all(not _circle_hits_box(node.centre, node.radius + 2.0, box) for node in circuit.nodes)
 
-    if is_clear(cx, cy):
-        return (cx, cy)
+    if is_clear(emblem.centre):
+        return emblem.centre
 
     for step in range(1, 17):
         radius = step * 3.0
         for index in range(24):
             angle = math.radians(index * 15)
-            px = round(cx + radius * math.cos(angle), 3)
-            py = round(cy + radius * math.sin(angle), 3)
-            if is_clear(px, py):
-                return (px, py)
-    return (cx, cy)
+            candidate = Point(
+                round(emblem.centre.x + radius * math.cos(angle), 3),
+                round(emblem.centre.y + radius * math.sin(angle), 3),
+            )
+            if is_clear(candidate):
+                return candidate
+    return emblem.centre
 
 
-def glyph_paths(text: str) -> tuple[list[str], float]:
+def glyph_paths(text: str) -> GlyphRun:
     """Translate `text` into stroke path commands plus total advance width.
 
     Unknown characters advance without drawing, so an unsupported glyph
@@ -489,7 +499,11 @@ def glyph_paths(text: str) -> tuple[list[str], float]:
     for index, char in enumerate(text):
         offset = index * GLYPH_ADVANCE
         commands.extend(_translate_path(d, offset) for d in _GLYPHS.get(char, ()))
-    return commands, len(text) * GLYPH_ADVANCE
+    return GlyphRun(tuple(commands), len(text) * GLYPH_ADVANCE)
+
+
+def _svg_points(points: Iterable[Point]) -> list[Sequence[float]]:
+    return [(p.x, p.y) for p in points]
 
 
 def build_svg_logo(
@@ -510,54 +524,53 @@ def build_svg_logo(
     show_frame = bool(style["show_frame"])
     show_circuit = bool(style["show_circuit"])
     flat_faces = bool(style["flat_faces"])
-    faces = TONES[str(config["tone"])]
+    tone = TONES[str(config["tone"])]
 
-    dwg = prepare_document(output_path, width, height, style, faces, desc=LOGO_DESC)
+    dwg = prepare_document(output_path, width, height, style, tone, desc=LOGO_DESC)
     defs = dwg.defs
 
     wood_verts = hexagon_vertices(WOOD_RADIUS)
     clip_hex = dwg.clipPath(id="wood-hex-clip")
-    clip_hex.add(dwg.polygon(points=wood_verts))
+    clip_hex.add(dwg.polygon(points=_svg_points(wood_verts)))
     defs.add(clip_hex)
 
     # Circuit geometry is resolved first: the socket ring's neck has to open the
     # way the feeder trace actually leaves the dot.
-    paths, nodes = circuit_geometry(tiling, node_scale=node_scale, trunk_only=bool(style["trunk_only"]))
+    circuit = circuit_geometry(tiling, node_scale=node_scale, trunk_only=bool(style["trunk_only"]))
     frame_outline_d = frame_outline_path(FRAME_RADIUS, FRAME_NODE, ring_radius)
     socket_dome_d = socket_dome_path(FRAME_RADIUS, FRAME_NODE, ring_radius)
     if not show_circuit:
-        paths, nodes = [], []
+        circuit = Circuit((), ())
 
     # The base is a plain closed hexagon; only the stroked outline carries the
     # socket gap, so the fill has no notch artefact.
-    dwg.add(dwg.polygon(points=hexagon_vertices(FRAME_RADIUS), fill=HEX_BASE_FILL, stroke="none"))
+    dwg.add(dwg.polygon(points=_svg_points(hexagon_vertices(FRAME_RADIUS)), fill=HEX_BASE_FILL, stroke="none"))
 
     # The base is a plain closed hexagon; only the stroked outline carries the
     # socket gap, so the fill has no notch artefact.
-    dwg.add(dwg.polygon(points=hexagon_vertices(FRAME_RADIUS), fill=HEX_BASE_FILL, stroke="none"))
+    dwg.add(dwg.polygon(points=_svg_points(hexagon_vertices(FRAME_RADIUS)), fill=HEX_BASE_FILL, stroke="none"))
 
     # --- Layer 1: tiling ---------------------------------------------------
-    cx, cy = HEX_CENTER
     if tiling == "rhombille":
         wood_group = Group(clip_path="url(#wood-hex-clip)")
-        for points, face_index in rhombille_faces(cell, WOOD_RADIUS):
+        for face in rhombille_faces(cell, WOOD_RADIUS):
             wood_group.add(
                 dwg.polygon(
-                    points=points,
-                    fill=_face_fill(face_index, flat_faces, faces),
+                    points=_svg_points(face.points),
+                    fill=_face_fill(face.tone, flat_faces, tone),
                     stroke=SEAM_COLOUR,
                     stroke_width=1.5,
                 )
             )
     else:
-        wood_group = Group(clip_path="url(#wood-hex-clip)", transform=f"rotate(45 {cx:g} {cy:g})")
+        wood_group = Group(clip_path="url(#wood-hex-clip)", transform=f"rotate(45 {HEX_CENTER.x:g} {HEX_CENTER.y:g})")
         inset = 0.7
-        for px, py, pw, ph, face_index in herringbone_planks(cell, WOOD_RADIUS):
+        for plank in herringbone_planks(cell, WOOD_RADIUS):
             wood_group.add(
                 dwg.rect(
-                    insert=(px + inset, py + inset),
-                    size=(pw - 2 * inset, ph - 2 * inset),
-                    fill=_face_fill(face_index, flat_faces, faces),
+                    insert=(plank.x + inset, plank.y + inset),
+                    size=(plank.width - 2 * inset, plank.height - 2 * inset),
+                    fill=_face_fill(plank.index, flat_faces, tone),
                     stroke=SEAM_COLOUR,
                     stroke_width=1.4,
                 )
@@ -570,7 +583,7 @@ def build_svg_logo(
     # the six corners sharp instead of rounding them off.
     dwg.add(
         dwg.polygon(
-            points=wood_verts,
+            points=_svg_points(wood_verts),
             fill="none",
             stroke=BEVEL_COLOUR,
             stroke_width=4.5,
@@ -579,7 +592,7 @@ def build_svg_logo(
     )
     dwg.add(
         dwg.polygon(
-            points=hexagon_vertices(WOOD_RADIUS - 4.0),
+            points=_svg_points(hexagon_vertices(WOOD_RADIUS - 4.0)),
             fill="none",
             stroke="#3a2717",
             stroke_width=1.2,
@@ -616,15 +629,15 @@ def build_svg_logo(
         stroke_linejoin="round",
         fill="none",
     )
-    for path in paths:
-        backing.add(dwg.polyline(points=path))
-    for node_x, node_y, node_r in nodes:
-        is_socket = math.dist((node_x, node_y), FRAME_NODE) < 0.5
+    for path in circuit.paths:
+        backing.add(dwg.polyline(points=_svg_points(path)))
+    for node in circuit.nodes:
+        is_socket = distance(node.centre, FRAME_NODE) < 0.5
         halo = SOCKET_HALO_WIDTH if is_socket else DOT_NOTCH_WIDTH
         backing.add(
             dwg.circle(
-                center=(node_x, node_y),
-                r=node_r + halo,
+                center=(node.centre.x, node.centre.y),
+                r=node.radius + halo,
                 fill=CARD_FILL,
                 stroke="none",
             )
@@ -632,10 +645,10 @@ def build_svg_logo(
     dwg.add(backing)
 
     traces = Group(filter="url(#glow-circuit)")
-    for path in paths:
+    for path in circuit.paths:
         traces.add(
             dwg.polyline(
-                points=path,
+                points=_svg_points(path),
                 fill="none",
                 stroke="url(#circuit-global-grad)",
                 stroke_width=circuit_width,
@@ -643,11 +656,11 @@ def build_svg_logo(
                 stroke_linejoin="round",
             )
         )
-    for node_x, node_y, node_r in nodes:
+    for node in circuit.nodes:
         traces.add(
             dwg.circle(
-                center=(node_x, node_y),
-                r=node_r,
+                center=(node.centre.x, node.centre.y),
+                r=node.radius,
                 fill="url(#circuit-global-grad)",
                 stroke="none",
             )
@@ -655,47 +668,36 @@ def build_svg_logo(
     dwg.add(traces)
 
     # --- Layer 4: developer emblems ---------------------------------------
-    for ex, ey, text, colour, em_size in EMBLEMS if style["show_emblems"] else []:
-        px, py = resolve_emblem_center(ex, ey, text, em_size, paths, nodes, circuit_width)
-        _add_emblem(dwg, px, py, text, colour, em_size)
+    for emblem in EMBLEMS if style["show_emblems"] else []:
+        _add_emblem(dwg, resolve_emblem_center(emblem, circuit, circuit_width), emblem)
 
     dwg.save(pretty=True)
     strip_unused_root_attributes(output_path)
 
 
-def _face_fill(
-    face_index: int,
-    flat: bool,
-    faces: tuple[tuple[str, str], tuple[str, str], tuple[str, str]],
-) -> str:
+def _face_fill(face_index: int, flat: bool, tone: Tone) -> str:
     """Gradient fill per face, or a flat tone when the variant asks for it.
 
     Flat tones drop the pseudo-material shading, which is what makes the tiling
     read as a graphic mark rather than as a photograph of a floor.
     """
     if flat:
-        return faces[face_index][0]
+        return tone.faces[face_index].start
     return f"url(#wood-face-{face_index})"
 
 
-def _add_emblem(
-    dwg: svgwrite.Drawing,
-    cx: float,
-    cy: float,
-    text: str,
-    colour: str,
-    em_size: float,
-) -> None:
+def _add_emblem(dwg: svgwrite.Drawing, centre: Point, emblem: Emblem) -> None:
     """Draw a glyph string as stroked geometry, etched into the tiling.
 
     A faint dark wash sits behind the strokes for legibility. The reference
     etches its emblems into the surface; the previous 90%-opaque black card
     read as a pasted sticker.
     """
-    commands, ink_width = glyph_paths(text)
+    run = glyph_paths(emblem.text)
+    ink_width, em_size = run.width, emblem.em_size
     scale = em_size / GLYPH_EM
-    origin_x = cx - (ink_width * scale) / 2.0
-    origin_y = cy - em_size / 2.0
+    origin_x = centre.x - (ink_width * scale) / 2.0
+    origin_y = centre.y - em_size / 2.0
 
     group = Group(filter="url(#glow-circuit)")
     # 0.55 occludes the tiling enough to hold contrast -- the reference does
@@ -713,14 +715,14 @@ def _add_emblem(
     )
     stroked = Group(
         transform=f"translate({origin_x:g} {origin_y:g}) scale({scale:g})",
-        stroke=colour,
+        stroke=emblem.colour,
         stroke_width=1.7,
         stroke_linecap="round",
         stroke_linejoin="round",
         fill="none",
         stroke_opacity=0.97,
     )
-    for d in commands:
+    for d in run.commands:
         stroked.add(dwg.path(d=d))
     group.add(stroked)
     dwg.add(group)

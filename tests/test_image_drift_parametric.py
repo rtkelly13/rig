@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift import cli, labs_builder, labs_parametric, svg_builder
+from shared_utilities.image_drift import cli, hex_geometry, labs_builder, labs_parametric
 from shared_utilities.image_drift.variants import UnknownVariantError
 
 pytestmark = pytest.mark.ci
@@ -86,9 +86,9 @@ def test_explorer_is_not_a_registered_project_builder() -> None:
 
 
 def test_reuses_shared_hexagon_geometry() -> None:
-    """Hexagon vertices come from svg_builder, not a second local copy."""
+    """Hexagon vertices come from hex_geometry, not a second local copy."""
     assert not hasattr(labs_parametric, "hex_verts")
-    assert labs_parametric.hexagon_vertices is svg_builder.hexagon_vertices
+    assert labs_parametric.hexagon_vertices is hex_geometry.hexagon_vertices
 
 
 def test_loops_are_half_turn_symmetric() -> None:

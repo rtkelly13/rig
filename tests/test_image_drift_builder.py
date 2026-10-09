@@ -14,10 +14,30 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from shared_utilities.image_drift.hex_geometry import (
+    FRAME_NODE,
+    FRAME_RADIUS,
+    HEX_CENTER,
+    MEASURED_FRAME_NODE,
+    WOOD_RADIUS,
+    Point,
+    _project_onto_segment,
+    _rotate_about_centre,
+    arc_center,
+    distance,
+    frame_outline_path,
+    herringbone_planks,
+    hexagon_half_planes,
+    hexagon_vertices,
+    rhombille_faces,
+    socket_dome_path,
+    touches_hexagon,
+)
 from shared_utilities.image_drift.rhombille_builder import (
     DEFAULT_VARIANT,
     EMBLEMS,
@@ -34,25 +54,10 @@ from shared_utilities.image_drift.svg_builder import (
     CANVAS,
     CARD_INSET,
     FRAME_LINE_WIDTH,
-    FRAME_NODE,
     FRAME_NODE_RADIUS,
-    FRAME_RADIUS,
-    HEX_CENTER,
-    MEASURED_FRAME_NODE,
     NOTCH_RING_RATIO,
     SOCKET_HALO_WIDTH,
-    WOOD_RADIUS,
     FeatureRegion,
-    _project_onto_segment,
-    _rotate_about_centre,
-    arc_center,
-    frame_outline_path,
-    herringbone_planks,
-    hexagon_half_planes,
-    hexagon_vertices,
-    rhombille_faces,
-    socket_dome_path,
-    touches_hexagon,
     variant_style,
 )
 from shared_utilities.image_drift.variants import UnknownVariantError
@@ -134,12 +139,12 @@ def test_circuit_gradient_spans_the_whole_canvas(tmp_path: Path, variant: str) -
 
 def test_vertical_traces_exist_to_justify_the_global_gradient() -> None:
     """Guards the assumption above: a zero-width trace really is present."""
-    paths, _ = circuit_geometry("rhombille")
+    paths = circuit_geometry("rhombille").paths
     verticals = [
         (start, end)
         for path in paths
         for start, end in zip(path, path[1:], strict=False)
-        if abs(end[0] - start[0]) < 1e-9 and abs(end[1] - start[1]) > 1e-9
+        if abs(end.x - start.x) < 1e-9 and abs(end.y - start.y) > 1e-9
     ]
     assert verticals
 
@@ -157,13 +162,12 @@ def test_output_declares_expected_canvas(tmp_path: Path) -> None:
 def test_frame_node_lies_on_the_frame_edge() -> None:
     """The old constant (329, 103) floated off the edge; this must not regress."""
     top, upper_right = hexagon_vertices(FRAME_RADIUS)[:2]
-    cross = (upper_right[0] - top[0]) * (FRAME_NODE[1] - top[1]) - (upper_right[1] - top[1]) * (FRAME_NODE[0] - top[0])
-    distance = abs(cross) / math.dist(top, upper_right)
-    assert distance < 0.01
+    cross = (upper_right.x - top.x) * (FRAME_NODE.y - top.y) - (upper_right.y - top.y) * (FRAME_NODE.x - top.x)
+    assert abs(cross) / distance(top, upper_right) < 0.01
 
 
 def test_frame_node_stays_near_its_measured_position() -> None:
-    assert math.dist(FRAME_NODE, MEASURED_FRAME_NODE) < 12.0
+    assert distance(FRAME_NODE, MEASURED_FRAME_NODE) < 12.0
 
 
 def _parse_ring(d: str) -> dict[str, object]:
@@ -179,8 +183,8 @@ def _parse_ring(d: str) -> dict[str, object]:
     }
 
 
-def _outline_points(d: str) -> list[tuple[float, float]]:
-    return [(float(pair.split()[0]), float(pair.split()[1])) for pair in d.removeprefix("M ").split(" L ")]
+def _outline_points(d: str) -> list[Point]:
+    return [Point(float(pair.split()[0]), float(pair.split()[1])) for pair in d.removeprefix("M ").split(" L ")]
 
 
 def test_arc_center_matches_the_svg_spec_convention() -> None:
@@ -189,12 +193,12 @@ def test_arc_center_matches_the_svg_spec_convention() -> None:
     Getting this sign wrong put the ring's centre on the mirror point, so the
     dot sat on its own ring's rim instead of inside it.
     """
-    p1, p2 = (1.0, 0.0), (0.0, 1.0)
+    p1, p2 = Point(1.0, 0.0), Point(0.0, 1.0)
     on_origin = {
         (large_arc, sweep)
         for large_arc in (0, 1)
         for sweep in (0, 1)
-        if math.dist(arc_center(p1, p2, 1.0, large_arc, sweep), (0.0, 0.0)) < 1e-9
+        if distance(arc_center(p1, p2, 1.0, large_arc, sweep), Point(0.0, 0.0)) < 1e-9
     }
     assert on_origin == {(0, 1), (1, 0)}
 
@@ -209,7 +213,7 @@ def test_frame_outline_never_leaves_the_hexagon_edges(ring_radius: float) -> Non
     verts = hexagon_vertices(FRAME_RADIUS)
     edges = list(zip(verts, [*verts[1:], verts[0]], strict=True))
     for point in _outline_points(frame_outline_path(FRAME_RADIUS, FRAME_NODE, ring_radius)):
-        distances = [math.dist(point, _project_onto_segment(point, a, b)[0]) for a, b in edges]
+        distances = [distance(point, _project_onto_segment(point, a, b).point) for a, b in edges]
         assert min(distances) < 0.01, f"{point} is {min(distances):.3f}px off every edge"
 
 
@@ -219,10 +223,10 @@ def test_frame_outline_gap_straddles_the_socket_dot() -> None:
     points = _outline_points(frame_outline_path(FRAME_RADIUS, FRAME_NODE, ring_radius))
     # Open subpath: it resumes after the gap and stops just before it.
     after, before = points[0], points[-1]
-    assert math.dist(after, FRAME_NODE) == pytest.approx(ring_radius, abs=0.01)
-    assert math.dist(before, FRAME_NODE) == pytest.approx(ring_radius, abs=0.01)
-    midpoint = ((after[0] + before[0]) / 2.0, (after[1] + before[1]) / 2.0)
-    assert math.dist(midpoint, FRAME_NODE) < 0.01
+    assert distance(after, FRAME_NODE) == pytest.approx(ring_radius, abs=0.01)
+    assert distance(before, FRAME_NODE) == pytest.approx(ring_radius, abs=0.01)
+    midpoint = Point((after.x + before.x) / 2.0, (after.y + before.y) / 2.0)
+    assert distance(midpoint, FRAME_NODE) < 0.01
 
 
 def test_frame_outline_is_a_single_open_subpath() -> None:
@@ -235,7 +239,8 @@ def test_frame_outline_is_a_single_open_subpath() -> None:
 def _parse_dome(d: str) -> dict[str, object]:
     """Split the two-quarter dome into its endpoints and arc parameters."""
     head, *arcs = d.replace("M ", "").split(" A ")
-    start = tuple(float(v) for v in head.split())
+    x, y = (float(v) for v in head.split())
+    start = Point(x, y)
     parsed = []
     for arc in arcs:
         tokens = arc.replace(",", " ").split()
@@ -244,7 +249,7 @@ def _parse_dome(d: str) -> dict[str, object]:
                 "radius": float(tokens[0]),
                 "large_arc": int(tokens[3]),
                 "sweep": int(tokens[4]),
-                "end": (float(tokens[5]), float(tokens[6])),
+                "end": Point(float(tokens[5]), float(tokens[6])),
             }
         )
     return {"start": start, "arcs": parsed}
@@ -257,7 +262,7 @@ def test_socket_dome_arcs_are_centred_on_the_commit_dot(ring_radius: float) -> N
     point = dome["start"]
     for arc in dome["arcs"]:
         centre = arc_center(point, arc["end"], arc["radius"], arc["large_arc"], arc["sweep"])
-        assert math.dist(centre, FRAME_NODE) < 0.05
+        assert distance(centre, FRAME_NODE) < 0.05
         point = arc["end"]
 
 
@@ -273,7 +278,7 @@ def test_socket_dome_stops_where_it_meets_the_frame_line(ring_radius: float) -> 
     dome_ends = [dome["start"], dome["arcs"][-1]["end"]]
     gap_ends = [outline[0], outline[-1]]
     for end in dome_ends:
-        assert min(math.dist(end, gap) for gap in gap_ends) < 0.01
+        assert min(distance(end, gap) for gap in gap_ends) < 0.01
 
 
 @pytest.mark.parametrize("ring_radius", [12.0, 15.0, 20.0])
@@ -281,7 +286,7 @@ def test_socket_dome_bulges_outward(ring_radius: float) -> None:
     """The apex must sit further from the centre than the dot does."""
     dome = _parse_dome(socket_dome_path(FRAME_RADIUS, FRAME_NODE, ring_radius))
     apex = dome["arcs"][0]["end"]
-    assert math.dist(apex, HEX_CENTER) > math.dist(FRAME_NODE, HEX_CENTER)
+    assert distance(apex, HEX_CENTER) > distance(FRAME_NODE, HEX_CENTER)
 
 
 def test_socket_dome_avoids_the_degenerate_semicircle() -> None:
@@ -294,7 +299,7 @@ def test_socket_dome_avoids_the_degenerate_semicircle() -> None:
     assert len(dome["arcs"]) == 2
     point = dome["start"]
     for arc in dome["arcs"]:
-        chord = math.dist(point, arc["end"])
+        chord = distance(point, arc["end"])
         assert arc["large_arc"] == 0
         assert arc["radius"] > chord / 2 + 0.5
         point = arc["end"]
@@ -311,11 +316,11 @@ def test_socket_ring_clears_the_dot_and_its_halo() -> None:
 def test_hexagon_is_regular_and_centred() -> None:
     verts = hexagon_vertices(FRAME_RADIUS)
     assert len(verts) == 6
-    for vx, vy in verts:
-        assert math.dist((vx, vy), HEX_CENTER) == pytest.approx(FRAME_RADIUS, abs=0.01)
+    for vertex in verts:
+        assert distance(vertex, HEX_CENTER) == pytest.approx(FRAME_RADIUS, abs=0.01)
     # Pointy-top: first vertex sits directly above the centre.
-    assert verts[0][0] == pytest.approx(HEX_CENTER[0])
-    assert verts[0][1] < HEX_CENTER[1]
+    assert verts[0].x == pytest.approx(HEX_CENTER.x)
+    assert verts[0].y < HEX_CENTER.y
 
 
 def test_wood_sits_inside_the_frame() -> None:
@@ -330,16 +335,16 @@ def test_wood_sits_inside_the_frame() -> None:
 def test_rhombille_covers_hexagon_with_three_faces_per_cell() -> None:
     faces = rhombille_faces(52.3, WOOD_RADIUS)
     assert len(faces) % 3 == 0
-    assert {index for _, index in faces} == {0, 1, 2}
+    assert {face.tone for face in faces} == {0, 1, 2}
     # Every face is a quad, and the tiling reaches past the clip radius.
-    assert all(len(points) == 4 for points, _ in faces)
-    reach = max(math.dist(point, HEX_CENTER) for points, _ in faces for point in points)
+    assert all(len(face.points) == 4 for face in faces)
+    reach = max(distance(point, HEX_CENTER) for face in faces for point in face.points)
     assert reach >= WOOD_RADIUS
 
 
 def test_herringbone_planks_are_two_to_one() -> None:
-    for _, _, w, h, _ in herringbone_planks(23.0, WOOD_RADIUS):
-        long_side, short_side = max(w, h), min(w, h)
+    for plank in herringbone_planks(23.0, WOOD_RADIUS):
+        long_side, short_side = max(plank.width, plank.height), min(plank.width, plank.height)
         assert long_side == pytest.approx(2 * short_side)
 
 
@@ -348,10 +353,10 @@ def test_herringbone_planks_do_not_overlap() -> None:
     cell = 23.0
     planks = herringbone_planks(cell, 60.0)
     covered: set[tuple[int, int]] = set()
-    for x, y, w, h, _ in planks:
-        for i in range(int(round(w / cell))):
-            for j in range(int(round(h / cell))):
-                key = (int(round((x + i * cell) / cell)), int(round((y + j * cell) / cell)))
+    for plank in planks:
+        for i in range(int(round(plank.width / cell))):
+            for j in range(int(round(plank.height / cell))):
+                key = (int(round((plank.x + i * cell) / cell)), int(round((plank.y + j * cell) / cell)))
                 assert key not in covered, f"cell {key} covered twice"
                 covered.add(key)
     assert covered, "expected the herringbone to produce planks"
@@ -362,10 +367,10 @@ def test_herringbone_covers_a_contiguous_block() -> None:
     cell = 23.0
     planks = herringbone_planks(cell, 60.0)
     covered: set[tuple[int, int]] = set()
-    for x, y, w, h, _ in planks:
-        for i in range(int(round(w / cell))):
-            for j in range(int(round(h / cell))):
-                covered.add((int(round((x + i * cell) / cell)), int(round((y + j * cell) / cell))))
+    for plank in planks:
+        for i in range(int(round(plank.width / cell))):
+            for j in range(int(round(plank.height / cell))):
+                covered.add((int(round((plank.x + i * cell) / cell)), int(round((plank.y + j * cell) / cell))))
     xs = [k[0] for k in covered]
     ys = [k[1] for k in covered]
     # Probe well inside the generated block so edge truncation cannot matter.
@@ -381,18 +386,16 @@ def test_herringbone_covers_a_contiguous_block() -> None:
 
 @pytest.mark.parametrize("tiling", ["rhombille", "herringbone"])
 def test_circuit_includes_the_frame_node(tiling: str) -> None:
-    _, nodes = circuit_geometry(tiling)
-    assert any(math.isclose(nx, FRAME_NODE[0]) and math.isclose(ny, FRAME_NODE[1]) for nx, ny, _ in nodes)
+    assert any(node.centre == FRAME_NODE for node in circuit_geometry(tiling).nodes)
 
 
 @pytest.mark.parametrize("tiling", ["rhombille", "herringbone"])
 def test_circuit_segments_run_along_seam_directions(tiling: str) -> None:
     """Rhombille admits 30/90/150; a 45-degree weave admits only 45/135."""
     allowed = SEAM_ANGLES[tiling]
-    paths, _ = circuit_geometry(tiling)
-    for path in paths:
+    for path in circuit_geometry(tiling).paths:
         for start, end in zip(path, path[1:], strict=False):
-            dx, dy = end[0] - start[0], end[1] - start[1]
+            dx, dy = end.x - start.x, end.y - start.y
             if math.hypot(dx, dy) < 1e-9:
                 continue
             angle = math.degrees(math.atan2(dy, dx)) % 180.0
@@ -403,12 +406,13 @@ def test_circuit_segments_run_along_seam_directions(tiling: str) -> None:
 
 @pytest.mark.parametrize("tiling", ["rhombille", "herringbone"])
 def test_circuit_stays_inside_the_canvas(tiling: str) -> None:
-    paths, nodes = circuit_geometry(tiling)
-    for path in paths:
-        for x, y in path:
-            assert 0 <= x <= CANVAS and 0 <= y <= CANVAS
-    for x, y, r in nodes:
-        assert -r <= x <= CANVAS + r and -r <= y <= CANVAS + r
+    circuit = circuit_geometry(tiling)
+    for path in circuit.paths:
+        for point in path:
+            assert 0 <= point.x <= CANVAS and 0 <= point.y <= CANVAS
+    for node in circuit.nodes:
+        r = node.radius
+        assert -r <= node.centre.x <= CANVAS + r and -r <= node.centre.y <= CANVAS + r
 
 
 # ---------------------------------------------------------------------------
@@ -417,61 +421,58 @@ def test_circuit_stays_inside_the_canvas(tiling: str) -> None:
 
 
 def test_glyph_paths_are_font_independent_geometry() -> None:
-    commands, width = glyph_paths("int")
-    assert width == pytest.approx(30.0)
-    assert commands, "expected drawn geometry for a supported string"
-    assert all(cmd.startswith("M ") for cmd in commands)
+    run = glyph_paths("int")
+    assert run.width == pytest.approx(30.0)
+    assert run.commands, "expected drawn geometry for a supported string"
+    assert all(cmd.startswith("M ") for cmd in run.commands)
 
 
 def test_unknown_glyph_advances_without_drawing() -> None:
     """An unsupported character must leave a gap, not a missing-glyph box."""
-    commands, width = glyph_paths("§")
-    assert commands == []
-    assert width == pytest.approx(10.0)
+    run = glyph_paths("§")
+    assert run.commands == ()
+    assert run.width == pytest.approx(10.0)
 
 
 def test_glyph_advance_offsets_successive_characters() -> None:
-    single, _ = glyph_paths("<")
-    double, _ = glyph_paths("<<")
+    single = glyph_paths("<").commands
+    double = glyph_paths("<<").commands
     assert len(double) == 2 * len(single)
     assert double[0] != double[1], "second glyph should be shifted along x"
 
 
 def test_emblems_are_clear_of_circuit_geometry() -> None:
     """Every emblem must resolve to a position no trace or node intrudes on."""
-    paths, nodes = circuit_geometry("rhombille")
+    circuit = circuit_geometry("rhombille")
     circuit_width = variant_style(VARIANTS[DEFAULT_VARIANT])["trace_width"]
-    for cx, cy, text, _, em_size in EMBLEMS:
-        px, py = resolve_emblem_center(cx, cy, text, em_size, paths, nodes, circuit_width)
-        box = emblem_box(px, py, text, em_size)
+    for emblem in EMBLEMS:
+        box = emblem_box(resolve_emblem_center(emblem, circuit, circuit_width), emblem.text, emblem.em_size)
         pad = circuit_width / 2.0 + 2.0
-        for node_x, node_y, node_r in nodes:
-            nearest_x = max(box[0] - pad, min(node_x, box[2] + pad))
-            nearest_y = max(box[1] - pad, min(node_y, box[3] + pad))
-            assert math.hypot(node_x - nearest_x, node_y - nearest_y) > node_r, (
-                f"node ({node_x}, {node_y}) intrudes on emblem {text!r}"
+        for node in circuit.nodes:
+            nearest = Point(
+                max(box.x0 - pad, min(node.centre.x, box.x1 + pad)),
+                max(box.y0 - pad, min(node.centre.y, box.y1 + pad)),
             )
+            assert distance(node.centre, nearest) > node.radius, f"node {node} intrudes on emblem {emblem.text!r}"
 
 
 def test_emblem_nudge_stays_close_to_the_measured_position() -> None:
     """Collision avoidance may move an emblem, but not relocate it."""
-    paths, nodes = circuit_geometry("rhombille")
-    for cx, cy, text, _, em_size in EMBLEMS:
-        px, py = resolve_emblem_center(cx, cy, text, em_size, paths, nodes, 7.5)
-        assert math.dist((cx, cy), (px, py)) <= 30.0
+    circuit = circuit_geometry("rhombille")
+    for emblem in EMBLEMS:
+        assert distance(emblem.centre, resolve_emblem_center(emblem, circuit, 7.5)) <= 30.0
 
 
 def test_emblem_resolution_is_deterministic() -> None:
-    paths, nodes = circuit_geometry("rhombille")
-    cx, cy, text, _, em_size = EMBLEMS[0]
-    first = resolve_emblem_center(cx, cy, text, em_size, paths, nodes, 7.5)
-    second = resolve_emblem_center(cx, cy, text, em_size, paths, nodes, 7.5)
+    circuit = circuit_geometry("rhombille")
+    first = resolve_emblem_center(EMBLEMS[0], circuit, 7.5)
+    second = resolve_emblem_center(EMBLEMS[0], circuit, 7.5)
     assert first == second
 
 
 def test_emblem_set_is_braces_and_angle_tag() -> None:
     """`int` was dropped by request; these two remain."""
-    assert [text for _, _, text, _, _ in EMBLEMS] == ["{}", "</>"]
+    assert [emblem.text for emblem in EMBLEMS] == ["{}", "</>"]
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +549,7 @@ def test_every_emitted_face_can_reach_the_clip() -> None:
     planes = hexagon_half_planes(WOOD_RADIUS)
     faces = rhombille_faces(52.3, WOOD_RADIUS)
     assert faces
-    assert all(touches_hexagon(points, planes) for points, _ in faces)
+    assert all(touches_hexagon(face.points, planes) for face in faces)
 
 
 def test_culling_discards_the_bulk_of_the_lattice() -> None:
@@ -564,22 +565,20 @@ def test_culling_keeps_faces_covering_the_hexagon_centre() -> None:
     """A conservative cull must never drop geometry that is actually visible."""
     faces = rhombille_faces(52.3, WOOD_RADIUS)
     # The centre and a point near each vertex must all be covered by some face.
-    probes = [HEX_CENTER]
-    for vx, vy in hexagon_vertices(WOOD_RADIUS * 0.85):
-        probes.append((vx, vy))
+    probes = [HEX_CENTER, *hexagon_vertices(WOOD_RADIUS * 0.85)]
     for probe in probes:
-        covered = any(_point_in_polygon(probe, points) for points, _ in faces)
+        covered = any(_point_in_polygon(probe, face.points) for face in faces)
         assert covered, f"no face covers {probe}"
 
 
-def _point_in_polygon(point: tuple[float, float], polygon: list[tuple[float, float]]) -> bool:
+def _point_in_polygon(point: Point, polygon: Sequence[Point]) -> bool:
     """Even-odd ray cast, for verifying coverage."""
-    x, y = point
+    x, y = point.x, point.y
     inside = False
     count = len(polygon)
     for index in range(count):
-        ax, ay = polygon[index]
-        bx, by = polygon[(index + 1) % count]
+        ax, ay = polygon[index].x, polygon[index].y
+        bx, by = polygon[(index + 1) % count].x, polygon[(index + 1) % count].y
         if (ay > y) != (by > y):
             crossing = ax + (y - ay) / (by - ay) * (bx - ax)
             if x < crossing:
@@ -592,8 +591,9 @@ def test_herringbone_culling_keeps_only_reachable_planks(cell: float) -> None:
     planes = hexagon_half_planes(WOOD_RADIUS)
     planks = herringbone_planks(cell, WOOD_RADIUS)
     assert planks
-    for x, y, w, h, _ in planks:
-        corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+    for plank in planks:
+        x, y, w, h = plank.x, plank.y, plank.width, plank.height
+        corners = [Point(x, y), Point(x + w, y), Point(x + w, y + h), Point(x, y + h)]
         rotated = [_rotate_about_centre(corner, 45.0) for corner in corners]
         assert touches_hexagon(rotated, planes)
 
@@ -606,8 +606,8 @@ def test_herringbone_culling_keeps_only_reachable_planks(cell: float) -> None:
 def test_card_is_square_and_concentric_with_the_hexagon() -> None:
     """It was 436x430 at (32, 33), so the artwork sat 2px above centre."""
     size = CANVAS - 2 * CARD_INSET
-    centre = (CARD_INSET + size / 2, CARD_INSET + size / 2)
-    assert centre == pytest.approx(HEX_CENTER)
+    assert CARD_INSET + size / 2 == pytest.approx(HEX_CENTER.x)
+    assert CARD_INSET + size / 2 == pytest.approx(HEX_CENTER.y)
 
 
 # ---------------------------------------------------------------------------
@@ -634,12 +634,12 @@ def test_favicon_output_contains_no_emblem_geometry(tmp_path: Path) -> None:
 
 
 def test_trunk_only_reduces_the_network() -> None:
-    full_paths, full_nodes = circuit_geometry("rhombille")
-    trunk_paths, trunk_nodes = circuit_geometry("rhombille", trunk_only=True)
-    assert len(trunk_paths) < len(full_paths)
-    assert len(trunk_nodes) < len(full_nodes)
+    full = circuit_geometry("rhombille")
+    trunk = circuit_geometry("rhombille", trunk_only=True)
+    assert len(trunk.paths) < len(full.paths)
+    assert len(trunk.nodes) < len(full.nodes)
     # The socket dot must survive: it is the logo's signature detail.
-    assert any(math.dist((nx, ny), FRAME_NODE) < 0.5 for nx, ny, _ in trunk_nodes)
+    assert any(distance(node.centre, FRAME_NODE) < 0.5 for node in trunk.nodes)
 
 
 # ---------------------------------------------------------------------------
