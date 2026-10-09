@@ -705,14 +705,14 @@ def _execute_launch_step(
 
     try:
         placement_started_at = time.monotonic()
-        _applied, moved_to_desktop = commands.apply_window_placement(
+        moved_to_desktop = commands.apply_window_placement(
             entry,
             hwnd=ready_hwnd,
             target_desktop_number=entry_step.desktop_index,
             excluded_hwnds=existing_process_handles,
             diagnostic_callback=_diagnostic_callback(logger),
             timeout_seconds=entry_window_wait_timeout_seconds(entry),
-        )
+        ).moved_to_target_desktop
         if logger is not None and moved_to_desktop:
             logger.log(
                 f"Moved launched window for {entry.name} onto desktop {entry_step.desktop_index} before placement"
@@ -972,7 +972,7 @@ def _sibling_owned_hwnds(
     if not sibling_titles:
         return set()
     try:
-        from desktop_manager.win32 import window_titles_for_process
+        from desktop_manager.win32.inventory import window_titles_for_process
 
         live_titles = window_titles_for_process(process_name)
     except Exception:
@@ -996,7 +996,7 @@ def _entry_process_is_running(entry: LaunchEntry) -> bool:
     if not entry.window_process_name:
         return False
     try:
-        from desktop_manager.win32 import is_process_running
+        from desktop_manager.win32.inventory import is_process_running
 
         return is_process_running(entry.window_process_name)
     except Exception:
@@ -1025,14 +1025,14 @@ def _wait_for_launched_entry_ready(
                 f"Waiting for launch readiness for {entry.name} on desktop {desktop_index} "
                 f"excluded_hwnds={sorted(excluded_hwnds or set())}"
             )
-        hwnd, _moved_to_desktop = queries.wait_for_window_for_entry(
+        hwnd = queries.wait_for_window_for_entry(
             entry,
             timeout_seconds=10.0,
             target_desktop_number=desktop_index,
             excluded_hwnds=excluded_hwnds,
             allow_process_fallback_for_terminals=True,
             diagnostic_callback=_diagnostic_callback(logger),
-        )
+        ).hwnd
         if hwnd is None:
             raise RuntimeError(f"Could not detect launched window for {entry.name}")
         if logger is not None:

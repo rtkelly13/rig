@@ -93,10 +93,8 @@ class RestoreFailureFallbacks:
 
 
 def capture_workspace_plan(desktop_count: int | None = None, workspace: Path | None = None) -> WorkspacePlan:
-    from desktop_manager.win32 import (
-        ensure_windows,
-        get_virtual_desktop_count,
-    )
+    from desktop_manager.win32 import ensure_windows
+    from desktop_manager.win32.desktops import get_virtual_desktop_count
 
     ensure_windows()
     resolved_count = desktop_count if desktop_count is not None else get_virtual_desktop_count()
@@ -119,10 +117,8 @@ def capture_workspace_plan(desktop_count: int | None = None, workspace: Path | N
 
 
 def current_workspace_status(desktop_count: int | None = None) -> WorkspacePlan:
-    from desktop_manager.win32 import (
-        ensure_windows,
-        get_virtual_desktop_count,
-    )
+    from desktop_manager.win32 import ensure_windows
+    from desktop_manager.win32.desktops import get_virtual_desktop_count
 
     ensure_windows()
     resolved_count = desktop_count if desktop_count is not None else get_virtual_desktop_count()
@@ -180,7 +176,7 @@ def _captured_desktop_plans_from_inventory(desktop_count: int, workspace: Path |
 
 
 def _inventory_windows_by_desktop() -> dict[int, list[WindowSnapshot]]:
-    from desktop_manager.win32 import inventory_reusable_windows
+    from desktop_manager.win32.inventory import inventory_reusable_windows
 
     windows_by_desktop: dict[int, list[WindowSnapshot]] = {}
     for window in inventory_reusable_windows():
@@ -210,9 +206,9 @@ def collect_desktop_plans(
     *,
     settle_seconds: float = 0.35,
 ) -> list[DesktopPlan]:
-    from desktop_manager.win32 import (
+    from desktop_manager.win32 import ensure_windows
+    from desktop_manager.win32.desktops import (
         ensure_current_desktop_number,
-        ensure_windows,
         move_right,
         switch_leftmost,
     )
@@ -243,7 +239,7 @@ def capture_current_desktop_plan(
     *,
     desktop_name: str | None = None,
 ) -> DesktopPlan:
-    from desktop_manager.win32 import list_current_desktop_windows
+    from desktop_manager.win32.inventory import list_current_desktop_windows
 
     windows = list_current_desktop_windows()
     return DesktopPlan(
@@ -254,7 +250,7 @@ def capture_current_desktop_plan(
 
 
 def current_desktop_status(*, desktop_name: str | None = None) -> DesktopPlan:
-    from desktop_manager.win32 import list_current_desktop_windows
+    from desktop_manager.win32.inventory import list_current_desktop_windows
 
     return DesktopPlan(name=desktop_name or "Current Desktop", captured_windows=list_current_desktop_windows())
 
@@ -303,11 +299,9 @@ def restore_desktop_with_options(
     current_desktop: DesktopPlan | None = None,
     fallback_state: RestoreFailureFallbacks | None = None,
 ) -> tuple[list[str], list[LiveWindow], list[LaunchEntry]]:
-    from desktop_manager.win32 import (
-        apply_window_placement,
-        close_current_desktop_windows,
-        ensure_current_desktop_number,
-    )
+    from desktop_manager.win32.desktops import ensure_current_desktop_number
+    from desktop_manager.win32.entry_windows import apply_window_placement
+    from desktop_manager.win32.inventory import close_current_desktop_windows
 
     del current_desktop
     actions = [f"Desktop {desktop_index}: {desktop.name}"]
@@ -396,7 +390,7 @@ def restore_desktop_with_options(
                 _new_terminal_restore_token(entry) if _should_force_terminal_relaunch(entry) else None
             )
             if entry.window_process_name:
-                from desktop_manager.win32 import collect_windows_matching_process
+                from desktop_manager.win32.inventory import collect_windows_matching_process
 
                 existing_process_handles = set(
                     collect_windows_matching_process(entry.window_process_name.casefold(), current_desktop_only=False)
@@ -431,14 +425,14 @@ def restore_desktop_with_options(
             if entry.placement:
                 try:
                     placement_started_at = time.monotonic()
-                    _applied, moved_to_desktop = apply_window_placement(
+                    moved_to_desktop = apply_window_placement(
                         entry,
                         entry_window_wait_timeout_seconds(entry),
                         hwnd=ready_hwnd,
                         target_desktop_number=desktop_index,
                         excluded_hwnds=existing_process_handles,
                         diagnostic_callback=_logger_callback(logger),
-                    )
+                    ).moved_to_target_desktop
                     if logger is not None and moved_to_desktop:
                         logger.log(
                             f"Moved launched window for {entry.name} onto desktop {desktop_index} before placement"
@@ -492,7 +486,8 @@ def launch_single_entry(
     dry_run: bool = False,
     logger: RestoreRunLogger | None = None,
 ) -> list[str]:
-    from desktop_manager.win32 import apply_window_placement, ensure_current_desktop_number
+    from desktop_manager.win32.desktops import ensure_current_desktop_number
+    from desktop_manager.win32.entry_windows import apply_window_placement
 
     desktop_index, desktop, entry = find_launch_entry(plan, desktop_name, entry_name)
     actions = [f"Desktop {desktop_index}: {desktop.name}", f"  - {describe_launch(entry, plan.substitutions())}"]
@@ -513,12 +508,12 @@ def launch_single_entry(
     ready_hwnd = _wait_for_launched_entry_ready(entry, desktop_index=desktop_index, logger=logger)
     if entry.placement:
         placement_started_at = time.monotonic()
-        _applied, moved_to_desktop = apply_window_placement(
+        moved_to_desktop = apply_window_placement(
             entry,
             hwnd=ready_hwnd,
             target_desktop_number=desktop_index,
             diagnostic_callback=_logger_callback(logger),
-        )
+        ).moved_to_target_desktop
         if logger is not None and moved_to_desktop:
             logger.log(f"Moved launched window for {entry.name} onto desktop {desktop_index} before placement")
         if logger is not None:
@@ -561,10 +556,10 @@ def restart_app_entries(
     The app is identified by launch-entry name (e.g. ``Fork``). Every matching entry is
     re-launched and placed via the normal launch path so it lands in the right shape.
     """
-    from desktop_manager.win32 import (
+    from desktop_manager.win32.geometry import request_close_window
+    from desktop_manager.win32.inventory import (
         collect_windows_matching_process,
         process_ids_for_process_name,
-        request_close_window,
         terminate_process_id,
         wait_for_process_exit,
     )
@@ -741,7 +736,7 @@ def _wait_for_launched_entry_ready(
     logger: RestoreRunLogger | None,
     excluded_hwnds: set[int] | None = None,
 ) -> int | None:
-    from desktop_manager.win32 import wait_for_window_for_entry, wait_for_window_title_change
+    from desktop_manager.win32.entry_windows import wait_for_window_for_entry, wait_for_window_title_change
 
     if _should_poll_for_launch_readiness(entry):
         started_at = time.monotonic()
@@ -750,7 +745,7 @@ def _wait_for_launched_entry_ready(
                 f"Waiting for launch readiness for {entry.name} on desktop {desktop_index} "
                 f"excluded_hwnds={sorted(excluded_hwnds or set())}"
             )
-        hwnd, _moved_to_desktop = wait_for_window_for_entry(
+        hwnd = wait_for_window_for_entry(
             entry,
             timeout_seconds=10.0,
             current_desktop_only=False,
@@ -759,7 +754,7 @@ def _wait_for_launched_entry_ready(
             excluded_hwnds=excluded_hwnds,
             allow_process_fallback_for_terminals=True,
             diagnostic_callback=_logger_callback(logger),
-        )
+        ).hwnd
         if hwnd is None:
             raise RuntimeError(f"Could not detect launched window for {entry.name}")
         if logger is not None:
@@ -868,7 +863,8 @@ def open_missing_path_fallbacks(
     *,
     logger: RestoreRunLogger | None,
 ) -> list[str]:
-    from desktop_manager.win32 import apply_window_placement, ensure_current_desktop_number
+    from desktop_manager.win32.desktops import ensure_current_desktop_number
+    from desktop_manager.win32.entry_windows import apply_window_placement
 
     actions: list[str] = []
     for (_kind, error_message), (desktop_index, entries) in fallback_state.missing_path_entries.items():
@@ -1027,11 +1023,11 @@ def _identity_score_includes_title(entry: LaunchEntry, window_title: str) -> boo
 
 
 def move_existing_window_to_entry(window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> tuple[bool, bool]:
-    from desktop_manager.win32 import (
+    from desktop_manager.win32.desktops import (
         get_window_desktop_number,
-        move_window,
         move_window_to_desktop_number,
     )
+    from desktop_manager.win32.geometry import move_window
 
     current_desktop = get_window_desktop_number(window.hwnd)
     moved_to_desktop = False
@@ -1054,7 +1050,7 @@ def move_existing_window_to_entry(window: LiveWindow, desktop_index: int, entry:
 
 
 def window_matches_placement(hwnd: int, placement: PlacementSpec, *, minimum_similarity: float = 0.92) -> bool:
-    from desktop_manager.win32 import window_bounds
+    from desktop_manager.win32.geometry import window_bounds
 
     current_bounds = window_bounds(hwnd)
     if current_bounds is None:
@@ -1069,12 +1065,14 @@ def apply_second_pass_placements(
     *,
     entries_by_desktop: dict[int, list[LaunchEntry]] | None = None,
 ) -> list[str]:
-    from desktop_manager.win32 import (
-        apply_window_placement,
+    from desktop_manager.win32 import ensure_windows
+    from desktop_manager.win32.desktops import (
         ensure_current_desktop_number,
-        ensure_windows,
         move_right,
         switch_leftmost,
+    )
+    from desktop_manager.win32.entry_windows import (
+        apply_window_placement,
         wait_for_window_by_process,
         wait_for_window_by_title,
     )
@@ -1126,12 +1124,12 @@ def apply_second_pass_placements(
                     )
                 if existing_hwnd is not None and window_matches_placement(existing_hwnd, entry.placement):
                     continue
-                applied, moved_to_desktop = apply_window_placement(
+                outcome = apply_window_placement(
                     entry,
                     timeout_seconds=1.0,
                     target_desktop_number=desktop_index,
                 )
-                if logger is not None and moved_to_desktop:
+                if logger is not None and outcome.moved_to_target_desktop:
                     logger.log(
                         f"Moved launched window for {entry.name} onto desktop {desktop_index} during second pass"
                     )
@@ -1139,7 +1137,7 @@ def apply_second_pass_placements(
                 if logger is not None:
                     logger.log(f"FAILED second-pass placement {entry.name}: {err}")
                 continue
-            if applied:
+            if outcome.placed:
                 actions.append(f"  - reposition `{entry.name}`")
                 if logger is not None:
                     logger.log(f"Second-pass placement applied to {entry.name}")
@@ -1151,21 +1149,21 @@ def apply_second_pass_placements(
 
 
 def is_entry_target_confirmed(entry: LaunchEntry, desktop_index: int, *, timeout_seconds: float = 0.35) -> bool:
-    from desktop_manager.win32 import wait_for_window_for_entry
+    from desktop_manager.win32.entry_windows import wait_for_window_for_entry
 
-    hwnd, _moved_to_desktop = wait_for_window_for_entry(
+    hwnd = wait_for_window_for_entry(
         entry,
         timeout_seconds=timeout_seconds,
         current_desktop_only=False,
         target_desktop_number=desktop_index,
-    )
+    ).hwnd
     if hwnd is None:
         return False
     return is_window_target_confirmed(hwnd, desktop_index, entry)
 
 
 def is_window_target_confirmed(hwnd: int, desktop_index: int, entry: LaunchEntry) -> bool:
-    from desktop_manager.win32 import get_window_desktop_number
+    from desktop_manager.win32.desktops import get_window_desktop_number
 
     current_desktop = get_window_desktop_number(hwnd)
     if current_desktop is not None and current_desktop != desktop_index:

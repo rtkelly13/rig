@@ -102,7 +102,7 @@ class UiaCore:
     def _read_window(self, hwnd: int, enum_index: int) -> ChromeWindow | None:
         import win32gui
 
-        from desktop_manager.win32 import get_window_desktop_number
+        from desktop_manager.win32.desktops import get_window_desktop_number
 
         try:
             root = self._uia.ElementFromHandle(hwnd)

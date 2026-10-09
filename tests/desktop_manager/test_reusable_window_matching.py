@@ -379,13 +379,13 @@ def test_match_reusable_window_prefers_existing_copilot_terminal_for_terminal_fo
 def test_move_existing_window_to_entry_skips_reposition_when_inventory_already_matches(monkeypatch):
     move_calls: list[tuple[int, int]] = []
 
-    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_window_desktop_number", lambda _hwnd: 1)
     monkeypatch.setattr(
-        "desktop_manager.win32.move_window_to_desktop_number",
+        "desktop_manager.win32.desktops.move_window_to_desktop_number",
         lambda hwnd, desktop_index: move_calls.append((hwnd, desktop_index)),
     )
     monkeypatch.setattr(
-        "desktop_manager.win32.move_window",
+        "desktop_manager.win32.geometry.move_window",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("window should not be repositioned")),
     )
 

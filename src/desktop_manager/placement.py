@@ -93,7 +93,7 @@ def placement_spec(
 
 
 def validate_plan(plan: WorkspacePlan, *, require_existing_paths: bool = False) -> list[str]:
-    from desktop_manager.win32 import monitor_work_areas
+    from desktop_manager.win32.geometry import monitor_work_areas
 
     errors: list[str] = []
     monitor_count = 0
@@ -289,7 +289,7 @@ def monitor_shortfall(plan: WorkspacePlan) -> MonitorShortfall | None:
     or when detection is unavailable (non-Windows / query failure), so the caller
     falls through to normal validation rather than skipping.
     """
-    from desktop_manager.win32 import monitor_work_areas
+    from desktop_manager.win32.geometry import monitor_work_areas
 
     required = max(
         (entry.placement.screen for desktop in plan.desktops for entry in desktop.launch if entry.placement),
@@ -347,7 +347,7 @@ def _validate_layout(layout: PlacementLayout, prefix: str, allow_orientation: bo
 
 
 def resolve_screen_count(plan: WorkspacePlan, expected_screen_count: int | None = None) -> int:
-    from desktop_manager.win32 import monitor_work_areas
+    from desktop_manager.win32.geometry import monitor_work_areas
 
     if expected_screen_count is not None:
         return max(0, expected_screen_count)
@@ -463,7 +463,7 @@ def _fractional_quarter_rect(rect: UnitRect, index: int) -> UnitRect:
 
 
 def placement_rect_for(placement: PlacementSpec) -> Rect:
-    from desktop_manager.win32 import monitor_work_area_by_number
+    from desktop_manager.win32.geometry import monitor_work_area_by_number
 
     rect = monitor_work_area_by_number(placement.screen)
     rect = _rect_from_layout(rect, placement.layout)
@@ -542,7 +542,7 @@ def _quarter_rect(rect: Rect, index: int) -> Rect:
 
 
 def infer_placement_for_window(hwnd: int) -> PlacementSpec | None:
-    from desktop_manager.win32 import monitor_display_areas, window_bounds
+    from desktop_manager.win32.geometry import monitor_display_areas, window_bounds
 
     rect = window_bounds(hwnd)
     if rect is None:

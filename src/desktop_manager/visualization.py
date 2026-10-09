@@ -24,7 +24,7 @@ from desktop_manager.plan import substitute_placeholders
 
 
 def render_workspace_visualizer(plan: WorkspacePlan, *, width: int = 84) -> str:
-    from desktop_manager.win32 import monitor_display_areas
+    from desktop_manager.win32.geometry import monitor_display_areas
 
     screens = monitor_display_areas()
     if not screens:
@@ -62,7 +62,7 @@ def render_workspace_visualizer(plan: WorkspacePlan, *, width: int = 84) -> str:
 
 
 def render_planned_workspace_visualizer(plan: WorkspacePlan, *, width: int = 84) -> str:
-    from desktop_manager.win32 import monitor_display_areas
+    from desktop_manager.win32.geometry import monitor_display_areas
 
     screens = monitor_display_areas()
     if not screens:

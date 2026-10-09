@@ -76,7 +76,7 @@ def test_validate_plan_command_reports_missing_installed_app(monkeypatch, tmp_pa
 
     # Pin the detected monitor count so structural validation matches the
     # single-screen plan regardless of how many monitors the host has.
-    monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
+    monkeypatch.setattr("desktop_manager.win32.geometry.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
 
     runner = CliRunner()
     config = tmp_path / "workspace.json"

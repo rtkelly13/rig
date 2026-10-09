@@ -442,6 +442,30 @@ class WindowHandleCollector:
         self.handles.append(hwnd)
 
 
+@dataclass(frozen=True, slots=True)
+class ProcessDetails:
+    """A process's image name and executable path; both ``None`` when Windows will not say."""
+
+    name: str | None = None
+    exe_path: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WindowMatch:
+    """The window found for a launch entry, if any, and whether it was moved to the target desktop."""
+
+    hwnd: int | None
+    moved_to_target_desktop: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PlacementOutcome:
+    """Whether a launch entry's window was placed, and whether it was moved to the target desktop first."""
+
+    placed: bool
+    moved_to_target_desktop: bool = False
+
+
 def _resolve_placeholder_map(values: dict[str, str]) -> dict[str, str]:
     resolved: dict[str, str] = {}
 

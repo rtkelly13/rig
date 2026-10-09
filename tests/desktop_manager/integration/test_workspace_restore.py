@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from desktop_manager.models import DesktopPlan
+from desktop_manager.models import DesktopPlan, PlacementOutcome, WindowMatch
 from desktop_manager.windows_workspace import (
     LiveWindow,
     WindowSnapshot,
@@ -22,8 +22,8 @@ def test_restore_workspace_dry_run_reports_actions(tmp_path: Path):
     logger = create_restore_run_logger(tmp_path / "workspace.json")
 
     monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
     try:
         actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True, logger=logger)
     finally:
@@ -41,21 +41,30 @@ def test_restore_workspace_logs_post_entry_state(monkeypatch, tmp_path: Path):
     logger = create_restore_run_logger(tmp_path / "workspace.json")
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
     )
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
+    )
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger, target_desktop="Work")
@@ -74,18 +83,27 @@ def test_restore_names_desktops_and_retires_switched_off_ones(monkeypatch, tmp_p
     plan = apply_feature_flags(plan)
     logger = create_restore_run_logger(tmp_path / "workspace.json")
 
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
     )
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
+    )
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
 
     restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger)
 
@@ -102,34 +120,42 @@ def test_restore_workspace_reanchors_before_post_entry_status_when_desktop_drift
     ensure_calls: list[int] = []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current_desktop["value"])
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: current_desktop["value"])
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
 
     def fake_ensure_current_desktop_number(desktop_index, **_kwargs):
         ensure_calls.append(desktop_index)
         current_desktop["value"] = desktop_index
         return True
 
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", fake_ensure_current_desktop_number)
+    monkeypatch.setattr(
+        "desktop_manager.win32.desktops.ensure_current_desktop_number", fake_ensure_current_desktop_number
+    )
 
     def fake_current_desktop_status(desktop_name=None):
         status_desktops.append(current_desktop["value"])
         return DesktopPlan(name=desktop_name or "Work", captured_windows=[])
 
     monkeypatch.setattr("desktop_manager.restore.current_desktop_status", fake_current_desktop_status)
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
+    )
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
 
     def fake_apply_window_placement(*_args, **_kwargs):
         current_desktop["value"] = 2
-        return (True, False)
+        return PlacementOutcome(placed=True)
 
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", fake_apply_window_placement)
+    monkeypatch.setattr("desktop_manager.win32.entry_windows.apply_window_placement", fake_apply_window_placement)
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger, target_desktop="Work")
@@ -150,13 +176,13 @@ def test_restore_workspace_retries_desktop_when_completion_check_fails(monkeypat
     status_calls = {"count": 0}
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current_desktop["value"])
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: current_desktop["value"])
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.move_right", lambda _steps: None)
     monkeypatch.setattr(
-        "desktop_manager.win32.ensure_current_desktop_number",
+        "desktop_manager.win32.desktops.ensure_current_desktop_number",
         lambda desktop_index, **_kwargs: current_desktop.__setitem__("value", desktop_index) or True,
     )
 
@@ -174,14 +200,23 @@ def test_restore_workspace_retries_desktop_when_completion_check_fails(monkeypat
             ]
         return []
 
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", fake_inventory_reusable_windows)
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
+    )
     monkeypatch.setattr(
         "desktop_manager.restore.launch_entry", lambda entry, *_args, **_kwargs: launches.append(entry.name)
     )
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
 
     def fake_current_desktop_status(desktop_name=None):
         status_calls["count"] += 1
@@ -222,7 +257,7 @@ def test_restore_workspace_with_diff_dry_run_reports_reuse(monkeypatch, tmp_path
     plan = build_sample_plan(tmp_path, terminal_count=1)
 
     monkeypatch.setattr(
-        "desktop_manager.win32.inventory_reusable_windows",
+        "desktop_manager.win32.inventory.inventory_reusable_windows",
         lambda **_kwargs: [
             LiveWindow(
                 hwnd=101,
@@ -311,8 +346,8 @@ def test_restore_workspace_diff_dry_run_refreshes_inventory_per_desktop(monkeypa
             )
         ]
 
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", fake_inventory_reusable_windows)
 
     actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True)
 
@@ -326,7 +361,7 @@ def test_restore_workspace_diff_dry_run_reports_orphan_open_windows(monkeypatch,
     plan = build_sample_plan(tmp_path, terminal_count=1)
 
     monkeypatch.setattr(
-        "desktop_manager.win32.inventory_reusable_windows",
+        "desktop_manager.win32.inventory.inventory_reusable_windows",
         lambda **_kwargs: [
             LiveWindow(
                 hwnd=777,
@@ -378,13 +413,13 @@ def test_restore_workspace_opens_deduplicated_missing_app_fallback(monkeypatch, 
     placed: list[tuple[str, int | None]] = []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.move_right", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
@@ -397,8 +432,10 @@ def test_restore_workspace_opens_deduplicated_missing_app_fallback(monkeypatch, 
 
     monkeypatch.setattr("desktop_manager.restore.launch_entry", fake_launch_entry)
     monkeypatch.setattr(
-        "desktop_manager.win32.apply_window_placement",
-        lambda entry, **kwargs: placed.append((entry.name, kwargs.get("target_desktop_number"))) or (True, False),
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda entry, **kwargs: (
+            placed.append((entry.name, kwargs.get("target_desktop_number"))) or PlacementOutcome(placed=True)
+        ),
     )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
@@ -436,12 +473,12 @@ def test_restore_workspace_missing_arg_path_does_not_open_fallback(monkeypatch, 
     launched: list[str] = []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Personal"),
@@ -469,24 +506,31 @@ def test_restore_workspace_returns_to_starting_desktop(monkeypatch, tmp_path: Pa
     desktop_calls: list[int] = []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 3)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 3)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
     monkeypatch.setattr(
-        "desktop_manager.win32.ensure_current_desktop_number",
+        "desktop_manager.win32.desktops.ensure_current_desktop_number",
         lambda desktop_index, **_kwargs: desktop_calls.append(desktop_index) or True,
     )
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.move_right", lambda _steps: None)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None, **_kwargs: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
     )
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True)
@@ -500,9 +544,9 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
     plan = build_sample_plan(tmp_path, terminal_count=1)
     first_entry = plan.desktops[0].launch[0]
 
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
     monkeypatch.setattr(
-        "desktop_manager.win32.inventory_reusable_windows",
+        "desktop_manager.win32.inventory.inventory_reusable_windows",
         lambda **_kwargs: [
             LiveWindow(
                 hwnd=101,
@@ -527,7 +571,10 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
     )
     launched: list[str] = []
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True)
 
@@ -545,9 +592,9 @@ def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
     plan = build_sample_plan(tmp_path, terminal_count=1)
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 3)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", lambda: {918290})
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 3)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", lambda: {918290})
 
     inventory_excluded: list[set[int]] = []
 
@@ -565,10 +612,10 @@ def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
         ]
         return [window for window in windows if window.hwnd not in excluded]
 
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", fake_inventory_reusable_windows)
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.move_right", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", fake_inventory_reusable_windows)
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.move_right", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(
@@ -585,17 +632,26 @@ def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
         "desktop_manager.restore.move_existing_window_to_entry",
         lambda live_window, *_args, **_kwargs: moved.append(live_window.hwnd) or (False, False),
     )
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [918290])
-    monkeypatch.setattr("desktop_manager.win32.raise_window_to_front", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: [918290]
+    )
+    monkeypatch.setattr("desktop_manager.win32.geometry.raise_window_to_front", lambda *_args, **_kwargs: None)
 
     launched: list[str] = []
 
     monkeypatch.setattr(
         "desktop_manager.restore.launch_entry", lambda entry, *_args, **_kwargs: launched.append(entry.name)
     )
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "Claude")
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "Claude"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=True, target_desktop="Work")
@@ -615,24 +671,24 @@ def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path
     placement_calls: list[int | None] = []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
     )
     monkeypatch.setattr(
-        "desktop_manager.win32.collect_windows_matching_process",
+        "desktop_manager.win32.inventory.collect_windows_matching_process",
         lambda *_args, **_kwargs: [91],
     )
-    monkeypatch.setattr("desktop_manager.win32.raise_window_to_front", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.raise_window_to_front", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
-        "desktop_manager.win32.wait_for_window_for_entry",
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry",
         lambda entry, **kwargs: (
             readiness_calls.append(
                 (
@@ -642,13 +698,15 @@ def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path
                     kwargs.get("allow_process_fallback_for_terminals"),
                 )
             )
-            or (123, False)
+            or WindowMatch(hwnd=123)
         ),
     )
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
     monkeypatch.setattr(
-        "desktop_manager.win32.apply_window_placement",
-        lambda *_args, **kwargs: placement_calls.append(kwargs.get("hwnd")) or (True, False),
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **kwargs: placement_calls.append(kwargs.get("hwnd")) or PlacementOutcome(placed=True),
     )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
@@ -663,11 +721,11 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     plan = build_sample_plan(tmp_path, terminal_count=1)
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
     monkeypatch.setattr(
-        "desktop_manager.win32.inventory_reusable_windows",
+        "desktop_manager.win32.inventory.inventory_reusable_windows",
         lambda **_kwargs: [
             LiveWindow(
                 hwnd=101,
@@ -677,10 +735,12 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
             )
         ],
     )
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", lambda _steps: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr("desktop_manager.win32.raise_window_to_front", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
+    )
+    monkeypatch.setattr("desktop_manager.win32.geometry.raise_window_to_front", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
@@ -725,11 +785,11 @@ def test_restore_workspace_does_not_retry_failed_reuse_candidate(monkeypatch, tm
     )
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [candidate])
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [candidate])
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
@@ -741,9 +801,16 @@ def test_restore_workspace_does_not_retry_failed_reuse_candidate(monkeypatch, tm
 
     launched: list[str] = []
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     # Act

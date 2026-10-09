@@ -6,7 +6,7 @@
 All implementation has been split into submodules:
   - models.py       : dataclasses, constants, coercion helpers
   - placement.py    : geometry, validation, inference
-  - win32.py        : Win32 API wrappers
+  - win32/          : Win32 API wrappers
   - plan.py         : IO, templates, substitution
   - visualization.py: rendering, diff, scoring
   - restore.py      : orchestration, capture, launch, matching
@@ -127,49 +127,55 @@ from desktop_manager.visualization import (
     truncate_text,
     window_identity_match_score,
 )
-from desktop_manager.win32 import (
-    adjust_rect_for_window_frame,
-    apply_window_placement,
-    choose_best_window_handle,
+from desktop_manager.win32 import ensure_windows
+from desktop_manager.win32.desktops import (
     clear_virtual_desktop_event_callback,
-    close_current_desktop_windows,
-    collect_matching_windows,
-    collect_windows_matching_process,
-    current_window_handles_to_preserve,
     ensure_current_desktop_number,
     ensure_desktop_count,
-    ensure_windows,
-    extended_frame_bounds,
     get_current_desktop_number,
-    get_process_details,
     get_virtual_desktop_count,
     get_window_desktop_number,
     go_to_desktop_number,
-    inventory_reusable_windows,
     is_window_on_current_desktop,
-    list_current_desktop_window_handles,
-    list_current_desktop_windows,
-    monitor_display_areas,
-    monitor_work_area_by_number,
-    monitor_work_area_by_slot,
-    monitor_work_areas,
     move_right,
-    move_window,
     move_window_to_desktop_number,
-    primary_monitor_work_area,
     rename_desktop,
-    request_close_window,
     retire_surplus_desktops,
-    screen_number_for_window,
     send_hotkey,
     set_virtual_desktop_event_callback,
     switch_leftmost,
+)
+from desktop_manager.win32.entry_windows import (
+    apply_window_placement,
+    choose_best_window_handle,
     wait_for_window_by_process,
     wait_for_window_by_title,
     wait_for_window_for_entry,
     wait_for_window_title_change,
+)
+from desktop_manager.win32.geometry import (
+    adjust_rect_for_window_frame,
+    current_window_handles_to_preserve,
+    extended_frame_bounds,
+    monitor_display_areas,
+    monitor_work_area_by_number,
+    monitor_work_area_by_slot,
+    monitor_work_areas,
+    move_window,
+    primary_monitor_work_area,
+    request_close_window,
+    screen_number_for_window,
     window_bounds,
     window_title,
+)
+from desktop_manager.win32.inventory import (
+    close_current_desktop_windows,
+    collect_matching_windows,
+    collect_windows_matching_process,
+    get_process_details,
+    inventory_reusable_windows,
+    list_current_desktop_window_handles,
+    list_current_desktop_windows,
 )
 
 __all__ = [

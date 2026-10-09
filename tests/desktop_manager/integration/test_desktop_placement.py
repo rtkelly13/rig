@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from desktop_manager.models import PlacementOutcome
 from desktop_manager.windows_workspace import (
     DesktopPlan,
     LaunchEntry,
@@ -44,7 +45,10 @@ def test_apply_second_pass_placements_skips_terminal_entries(
     )
     logs: list[str] = []
 
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
 
     class _Logger:
         def log(self, message: str) -> None:
@@ -64,11 +68,11 @@ def test_is_window_target_confirmed_checks_desktop_and_placement(monkeypatch):
         placement=PlacementSpec(screen=3, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical")),
     )
 
-    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 2)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_window_desktop_number", lambda _hwnd: 2)
     monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: True)
     assert is_window_target_confirmed(123, 3, entry) is False
 
-    monkeypatch.setattr("desktop_manager.win32.get_window_desktop_number", lambda _hwnd: 3)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_window_desktop_number", lambda _hwnd: 3)
     monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: False)
     assert is_window_target_confirmed(123, 3, entry) is False
 
@@ -79,13 +83,13 @@ def test_is_window_target_confirmed_checks_desktop_and_placement(monkeypatch):
 def test_ensure_current_desktop_number_uses_pyvda_current(monkeypatch, fake_desktop_navigation: dict[str, list[Any]]):
     current = {"value": 2}
 
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["value"])
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: current["value"])
 
     def fake_go_to_desktop_number(desktop_index: int) -> None:
         fake_desktop_navigation["go_to_desktop"].append(desktop_index)
         current["value"] = desktop_index
 
-    monkeypatch.setattr("desktop_manager.win32.go_to_desktop_number", fake_go_to_desktop_number)
+    monkeypatch.setattr("desktop_manager.win32.desktops.go_to_desktop_number", fake_go_to_desktop_number)
 
     assert ensure_current_desktop_number(4, settle_seconds=0.1) is True
     assert fake_desktop_navigation["go_to_desktop"] == [4]
@@ -96,7 +100,7 @@ def test_ensure_current_desktop_number_falls_back_to_leftmost_anchor_when_pyvda_
 ):
     current = {"value": 2}
 
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: current["value"])
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: current["value"])
 
     def fake_go_to_desktop_number(desktop_index: int) -> None:
         fake_desktop_navigation["go_to_desktop"].append(desktop_index)
@@ -110,10 +114,10 @@ def test_ensure_current_desktop_number_falls_back_to_leftmost_anchor_when_pyvda_
         fake_desktop_navigation["move_right"].append(steps)
         current["value"] = 1 + steps
 
-    monkeypatch.setattr("desktop_manager.win32.go_to_desktop_number", fake_go_to_desktop_number)
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", fake_switch_leftmost)
-    monkeypatch.setattr("desktop_manager.win32.move_right", fake_move_right)
-    monkeypatch.setattr("desktop_manager.win32._send_virtual_desktop_hotkey", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.go_to_desktop_number", fake_go_to_desktop_number)
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", fake_switch_leftmost)
+    monkeypatch.setattr("desktop_manager.win32.desktops.move_right", fake_move_right)
+    monkeypatch.setattr("desktop_manager.win32.desktops._send_virtual_desktop_hotkey", lambda *_args, **_kwargs: None)
 
     assert ensure_current_desktop_number(4, settle_seconds=0.1, max_attempts=1) is True
     assert fake_desktop_navigation["go_to_desktop"] == [4]

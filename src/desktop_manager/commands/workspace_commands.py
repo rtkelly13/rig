@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from desktop_manager.models import LaunchEntry, LiveWindow, RestoreRunLogger, WorkspacePlan
+from desktop_manager.models import LaunchEntry, LiveWindow, PlacementOutcome, RestoreRunLogger, WorkspacePlan
 
 if TYPE_CHECKING:
     from desktop_manager.restore import RestoreFailureFallbacks
@@ -18,37 +18,37 @@ class WorkspaceCommands:
         ensure_windows()
 
     def ensure_desktop_count(self, count: int, settle_seconds: float) -> None:
-        from desktop_manager.win32 import ensure_desktop_count
+        from desktop_manager.win32.desktops import ensure_desktop_count
 
         ensure_desktop_count(count, settle_seconds)
 
     def ensure_current_desktop_number(self, desktop_index: int, *, settle_seconds: float) -> bool:
-        from desktop_manager.win32 import ensure_current_desktop_number
+        from desktop_manager.win32.desktops import ensure_current_desktop_number
 
         return ensure_current_desktop_number(desktop_index, settle_seconds=settle_seconds)
 
     def rename_desktop(self, desktop_index: int, name: str) -> bool:
-        from desktop_manager.win32 import rename_desktop
+        from desktop_manager.win32.desktops import rename_desktop
 
         return rename_desktop(desktop_index, name)
 
     def retire_surplus_desktops(self, keep_count: int, retired_names: list[str]) -> list[str]:
-        from desktop_manager.win32 import retire_surplus_desktops
+        from desktop_manager.win32.desktops import retire_surplus_desktops
 
         return retire_surplus_desktops(keep_count, retired_names)
 
     def move_right(self, steps: int) -> None:
-        from desktop_manager.win32 import move_right
+        from desktop_manager.win32.desktops import move_right
 
         move_right(steps)
 
     def switch_leftmost(self, steps: int) -> None:
-        from desktop_manager.win32 import switch_leftmost
+        from desktop_manager.win32.desktops import switch_leftmost
 
         switch_leftmost(steps)
 
     def close_current_desktop_windows(self, *, preserved_hwnds: set[int]) -> int:
-        from desktop_manager.win32 import close_current_desktop_windows
+        from desktop_manager.win32.inventory import close_current_desktop_windows
 
         return close_current_desktop_windows(preserved_hwnds=preserved_hwnds)
 
@@ -75,8 +75,8 @@ class WorkspaceCommands:
         excluded_hwnds: set[int] | None = None,
         diagnostic_callback: Callable[[str], None] | None = None,
         timeout_seconds: float = 10.0,
-    ) -> tuple[bool, bool]:
-        from desktop_manager.win32 import apply_window_placement
+    ) -> PlacementOutcome:
+        from desktop_manager.win32.entry_windows import apply_window_placement
 
         return apply_window_placement(
             entry,
@@ -88,7 +88,7 @@ class WorkspaceCommands:
         )
 
     def raise_window_to_front(self, hwnd: int) -> None:
-        from desktop_manager.win32 import raise_window_to_front
+        from desktop_manager.win32.geometry import raise_window_to_front
 
         raise_window_to_front(hwnd)
 
@@ -99,7 +99,8 @@ class WorkspaceCommands:
         orphan windows (login prompts, auth popups, auto-started apps) that grabbed
         the foreground mid-restore. Orphans belong to other processes and stay put.
         """
-        from desktop_manager.win32 import collect_windows_matching_process, raise_window_to_front
+        from desktop_manager.win32.geometry import raise_window_to_front
+        from desktop_manager.win32.inventory import collect_windows_matching_process
 
         raised = 0
         for process_name in process_names:
@@ -163,8 +164,8 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
         excluded_hwnds: set[int] | None = None,
         diagnostic_callback: Callable[[str], None] | None = None,
         timeout_seconds: float = 10.0,
-    ) -> tuple[bool, bool]:
-        from desktop_manager.win32 import apply_window_placement
+    ) -> PlacementOutcome:
+        from desktop_manager.win32.entry_windows import apply_window_placement
 
         return apply_window_placement(
             entry,

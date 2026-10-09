@@ -76,7 +76,7 @@ def chrome_window_handles() -> list[int]:
     import win32gui
     import win32process
 
-    from desktop_manager.win32 import get_process_details
+    from desktop_manager.win32.inventory import get_process_details
 
     handles: list[int] = []
     pid_names: dict[int, str | None] = {}
@@ -87,7 +87,7 @@ def chrome_window_handles() -> list[int]:
             return True
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
         if pid not in pid_names:
-            pid_names[pid] = get_process_details(pid)[0]
+            pid_names[pid] = get_process_details(pid).name
         if (pid_names[pid] or "").lower() == CHROME_PROCESS_NAME:
             handles.append(hwnd)
         return True

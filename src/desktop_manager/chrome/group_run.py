@@ -97,7 +97,7 @@ def _run_group_steps(uia: ChromeUia, plan: GroupPlan, *, interrupted: Callable[[
 
 def _desktop_note(hwnd: int) -> str:
     from desktop_manager.chrome.presence import session_locked
-    from desktop_manager.win32 import get_current_desktop_number, get_window_desktop_number
+    from desktop_manager.win32.desktops import get_current_desktop_number, get_window_desktop_number
 
     with suppress(Exception):
         if session_locked():
@@ -117,7 +117,7 @@ def _on_this_desktop(hwnds: set[int]) -> Generator[None]:
     window here does not."""
     import win32gui
 
-    from desktop_manager.win32 import (
+    from desktop_manager.win32.desktops import (
         get_current_desktop_number,
         get_window_desktop_number,
         move_window_to_desktop_number,

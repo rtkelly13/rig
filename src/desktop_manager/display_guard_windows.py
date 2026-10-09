@@ -19,12 +19,9 @@ from desktop_manager.display_guard import (
     is_lock_held,
 )
 from desktop_manager.models import IGNORED_PROCESS_NAMES, IGNORED_WINDOW_TITLES, Rect
-from desktop_manager.win32 import (
-    ensure_current_desktop_number,
-    ensure_windows,
-    get_current_desktop_number,
-    get_process_details,
-)
+from desktop_manager.win32 import ensure_windows
+from desktop_manager.win32.desktops import ensure_current_desktop_number, get_current_desktop_number
+from desktop_manager.win32.inventory import get_process_details
 
 _WM_DISPLAYCHANGE = 0x007E
 _WM_POWERBROADCAST = 0x0218
@@ -187,7 +184,7 @@ def capture_placements() -> list[WindowPlacementRecord]:
             if pid in {0, own_pid}:
                 return True
             if pid not in process_names:
-                process_names[pid] = get_process_details(pid)[0]
+                process_names[pid] = get_process_details(pid).name
             process_name = process_names[pid]
             if process_name and process_name.lower() in IGNORED_PROCESS_NAMES:
                 return True

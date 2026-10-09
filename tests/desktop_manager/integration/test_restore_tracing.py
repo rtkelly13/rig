@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from desktop_manager.models import DesktopPlan
+from desktop_manager.models import DesktopPlan, PlacementOutcome, WindowMatch
 from desktop_manager.windows_workspace import (
     build_sample_plan,
     create_restore_run_logger,
@@ -45,18 +45,27 @@ def _restore_with_fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     plan = apply_feature_flags(plan)
     logger = create_restore_run_logger(tmp_path / "workspace.json")
 
-    monkeypatch.setattr("desktop_manager.win32.get_current_desktop_number", lambda: 1)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
     monkeypatch.setattr(
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
     )
-    monkeypatch.setattr("desktop_manager.win32.collect_windows_matching_process", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
+    )
     monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_for_entry", lambda *_args, **_kwargs: (123, False))
-    monkeypatch.setattr("desktop_manager.win32.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode")
-    monkeypatch.setattr("desktop_manager.win32.apply_window_placement", lambda *_args, **_kwargs: (True, False))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: "OpenCode"
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.apply_window_placement",
+        lambda *_args, **_kwargs: PlacementOutcome(placed=True),
+    )
 
     restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger)
     assert "Trace spans: " in logger.run_log_path.read_text(encoding="utf-8")
@@ -97,8 +106,8 @@ def test_dry_run_lists_the_desktop_it_would_retire(tmp_path: Path, monkeypatch: 
     plan.features = {"personal-desktop": False}
     plan.desktops.append(DesktopPlan(name="Personal", feature="personal-desktop"))
     plan = apply_feature_flags(plan)
-    monkeypatch.setattr("desktop_manager.win32.current_window_handles_to_preserve", set)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda **_kwargs: [])
+    monkeypatch.setattr("desktop_manager.win32.geometry.current_window_handles_to_preserve", set)
+    monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", lambda **_kwargs: [])
 
     actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True)
 

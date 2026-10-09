@@ -616,40 +616,6 @@
                 }
             }
         ],
-        "./src/desktop_manager/win32.py": [
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 40,
-                    "endColumn": 43,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 40,
-                    "endColumn": 43,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 42,
-                    "endColumn": 45,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 58,
-                    "endColumn": 61,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/shared_utilities/agent_browser/prefs.py": [
             {
                 "code": "reportExplicitAny",

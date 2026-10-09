@@ -275,7 +275,7 @@ def prune(
     is put back before the next window starts."""
     from desktop_manager.chrome.pr_prune import apply_plans
     from desktop_manager.chrome.uia import ChromeUia
-    from desktop_manager.win32 import get_current_desktop_number
+    from desktop_manager.win32.desktops import get_current_desktop_number
 
     total_started = time.perf_counter()
     uia = ChromeUia()
@@ -396,7 +396,7 @@ def group(
     brought onto this one while it is worked on, then sent back. Call tabs never move.
     """
     from desktop_manager.chrome.uia import ChromeUia
-    from desktop_manager.win32 import get_current_desktop_number
+    from desktop_manager.win32.desktops import get_current_desktop_number
 
     started = time.perf_counter()
     uia = ChromeUia()
@@ -566,7 +566,7 @@ def _organise(
     """`organise`, with its counts and verdicts recorded on the run span: True when the run failed."""
     from desktop_manager.chrome.pr_prune import apply_plans
     from desktop_manager.chrome.uia import ChromeUia
-    from desktop_manager.win32 import get_current_desktop_number
+    from desktop_manager.win32.desktops import get_current_desktop_number
 
     started = time.perf_counter()
     uia = ChromeUia()

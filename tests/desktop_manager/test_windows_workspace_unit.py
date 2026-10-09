@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from desktop_manager.models import ProcessDetails
 from desktop_manager.plan import save_plan_bundle, substitute_placeholders
 from desktop_manager.visualization import window_identity_match_score
 from desktop_manager.windows_workspace import (
@@ -543,13 +544,16 @@ def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "win32gui", fake_win32gui)
     monkeypatch.setitem(__import__("sys").modules, "win32process", fake_win32process)
     monkeypatch.setitem(__import__("sys").modules, "win32con", fake_win32con)
-    monkeypatch.setattr("desktop_manager.win32.is_window_on_current_desktop", lambda hwnd: hwnd == 10)
+    monkeypatch.setattr("desktop_manager.win32.desktops.is_window_on_current_desktop", lambda hwnd: hwnd == 10)
     monkeypatch.setattr(
-        "desktop_manager.win32.get_process_details",
-        lambda pid: {100: ("chrome.exe", r"C:\chrome.exe"), 200: ("slack.exe", r"C:\slack.exe")}[pid],
+        "desktop_manager.win32.inventory.get_process_details",
+        lambda pid: {
+            100: ProcessDetails("chrome.exe", r"C:\chrome.exe"),
+            200: ProcessDetails("slack.exe", r"C:\slack.exe"),
+        }[pid],
     )
     monkeypatch.setattr(
-        "desktop_manager.win32.monitor_display_areas",
+        "desktop_manager.win32.geometry.monitor_display_areas",
         lambda: [
             SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
             SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),
@@ -568,7 +572,7 @@ def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):
 def test_screen_number_for_window_uses_window_center(monkeypatch):
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr(
-        "desktop_manager.win32.monitor_display_areas",
+        "desktop_manager.win32.geometry.monitor_display_areas",
         lambda: [
             SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
             SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),
@@ -587,7 +591,7 @@ def test_screen_number_for_window_uses_window_center(monkeypatch):
 def test_infer_placement_for_window_matches_known_layout(monkeypatch):
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
     monkeypatch.setattr(
-        "desktop_manager.win32.monitor_display_areas",
+        "desktop_manager.win32.geometry.monitor_display_areas",
         lambda: [SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=300, height=120))],
     )
 
@@ -1090,7 +1094,7 @@ def test_render_planned_workspace_visualizer_shows_terminal_and_chrome_summaries
         ]
     )
     monkeypatch.setattr(
-        "desktop_manager.win32.monitor_display_areas",
+        "desktop_manager.win32.geometry.monitor_display_areas",
         lambda: [
             SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
             SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),

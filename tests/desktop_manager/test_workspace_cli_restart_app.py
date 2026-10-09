@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from desktop_manager import restore, win32
+from desktop_manager import restore
+from desktop_manager.win32 import geometry, inventory
 from desktop_manager.windows_workspace import (
     DesktopPlan,
     LaunchEntry,
@@ -60,12 +61,12 @@ def test_restart_app_entries_raises_when_no_match():
 
 @pytest.mark.ci
 def test_restart_app_entries_dry_run_does_not_kill_or_relaunch(monkeypatch):
-    monkeypatch.setattr(win32, "process_ids_for_process_name", lambda _name, current_desktop_only=False: {111})
+    monkeypatch.setattr(inventory, "process_ids_for_process_name", lambda _name, current_desktop_only=False: {111})
 
     def fail(*_args, **_kwargs):
         raise AssertionError("dry-run must not act")
 
-    monkeypatch.setattr(win32, "terminate_process_id", fail)
+    monkeypatch.setattr(inventory, "terminate_process_id", fail)
     monkeypatch.setattr(restore, "launch_single_entry", fail)
 
     actions = restart_app_entries(_plan(), "Fork", dry_run=True)
@@ -82,9 +83,9 @@ def test_restart_app_entries_force_kills_then_relaunches(monkeypatch):
     relaunched: list[tuple[str, str]] = []
 
     monkeypatch.setattr(restore.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(win32, "process_ids_for_process_name", lambda _name, current_desktop_only=False: {111, 222})
-    monkeypatch.setattr(win32, "terminate_process_id", lambda pid, exit_code=1: killed.append(pid) or True)
-    monkeypatch.setattr(win32, "wait_for_process_exit", lambda _pid, timeout_seconds=5.0: True)
+    monkeypatch.setattr(inventory, "process_ids_for_process_name", lambda _name, current_desktop_only=False: {111, 222})
+    monkeypatch.setattr(inventory, "terminate_process_id", lambda pid, exit_code=1: killed.append(pid) or True)
+    monkeypatch.setattr(inventory, "wait_for_process_exit", lambda _pid, timeout_seconds=5.0: True)
 
     def fake_launch(plan, desktop_name, entry_name, *, dry_run=False, logger=None):
         _ = (plan, dry_run, logger)
@@ -108,20 +109,20 @@ def test_restart_app_entries_graceful_force_kills_only_survivors(monkeypatch):
 
     monkeypatch.setattr(restore.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(
-        win32,
+        inventory,
         "collect_windows_matching_process",
         lambda _name, current_desktop_only=False: [10, 20],
     )
-    monkeypatch.setattr(win32, "request_close_window", lambda hwnd: closed_windows.append(hwnd))
+    monkeypatch.setattr(geometry, "request_close_window", lambda hwnd: closed_windows.append(hwnd))
 
     def fake_pids(_name, current_desktop_only=False):
         calls["count"] += 1
         # first call: initial inventory; second call: survivors after polite close
         return {111, 222} if calls["count"] == 1 else {222}
 
-    monkeypatch.setattr(win32, "process_ids_for_process_name", fake_pids)
-    monkeypatch.setattr(win32, "terminate_process_id", lambda pid, exit_code=1: killed.append(pid) or True)
-    monkeypatch.setattr(win32, "wait_for_process_exit", lambda _pid, timeout_seconds=5.0: True)
+    monkeypatch.setattr(inventory, "process_ids_for_process_name", fake_pids)
+    monkeypatch.setattr(inventory, "terminate_process_id", lambda pid, exit_code=1: killed.append(pid) or True)
+    monkeypatch.setattr(inventory, "wait_for_process_exit", lambda _pid, timeout_seconds=5.0: True)
     monkeypatch.setattr(restore, "launch_single_entry", lambda *a, **k: ["relaunched"])
 
     actions = restart_app_entries(_plan(), "Fork", target_desktop="Review", graceful=True)

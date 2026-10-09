@@ -31,7 +31,9 @@ def test_current_workspace_status_collects_windows_without_switching(monkeypatch
         ),
     ]
 
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda excluded_hwnds=None: windows)
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.inventory_reusable_windows", lambda excluded_hwnds=None: windows
+    )
 
     plan = current_workspace_status(desktop_count=2)
     expected = {
@@ -74,7 +76,9 @@ def test_current_workspace_status_for_desktop_indexes_uses_cross_desktop_invento
     ]
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.inventory_reusable_windows", lambda excluded_hwnds=None: windows)
+    monkeypatch.setattr(
+        "desktop_manager.win32.inventory.inventory_reusable_windows", lambda excluded_hwnds=None: windows
+    )
 
     plan = current_workspace_status_for_desktop_indexes([3, 1])
 

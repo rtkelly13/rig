@@ -156,7 +156,7 @@ def staged_warp_installers() -> list[tuple[str, Path]]:
 
 def warp_updater_running() -> bool:
     """True while the Inno Setup updater process is alive."""
-    from desktop_manager.win32 import running_process_names
+    from desktop_manager.win32.inventory import running_process_names
 
     return any(_WARP_UPDATER_PROCESS_HINT in name for name in running_process_names())
 
@@ -176,7 +176,7 @@ def warp_update_log_active(*, within_seconds: float = _UPDATE_LOG_ACTIVE_WINDOW_
 
 def warp_running() -> bool:
     """True while any Warp holds the single-instance mutex the installer waits on."""
-    from desktop_manager.win32 import running_process_names
+    from desktop_manager.win32.inventory import running_process_names
 
     return any(name.casefold() == WARP_PROCESS_NAME for name in running_process_names())
 
@@ -213,7 +213,7 @@ def wait_for_warp_updater_to_finish(
 
 
 def _wait_for_warp_window(*, timeout_seconds: float, log: Logged | None = None) -> bool:
-    from desktop_manager.win32 import collect_windows_matching_process
+    from desktop_manager.win32.inventory import collect_windows_matching_process
 
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:

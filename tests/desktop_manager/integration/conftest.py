@@ -113,13 +113,13 @@ def fake_desktop_navigation(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[s
         return []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_desktop_count", lambda _count, _delay: None)
-    monkeypatch.setattr("desktop_manager.win32.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr("desktop_manager.win32.switch_leftmost", tracker["switch_leftmost"].append)
-    monkeypatch.setattr("desktop_manager.win32.move_right", tracker["move_right"].append)
-    monkeypatch.setattr("desktop_manager.win32.go_to_desktop_number", tracker["go_to_desktop"].append)
-    monkeypatch.setattr("desktop_manager.win32.rename_desktop", _fake_rename)
-    monkeypatch.setattr("desktop_manager.win32.retire_surplus_desktops", _fake_retire)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", tracker["switch_leftmost"].append)
+    monkeypatch.setattr("desktop_manager.win32.desktops.move_right", tracker["move_right"].append)
+    monkeypatch.setattr("desktop_manager.win32.desktops.go_to_desktop_number", tracker["go_to_desktop"].append)
+    monkeypatch.setattr("desktop_manager.win32.desktops.rename_desktop", _fake_rename)
+    monkeypatch.setattr("desktop_manager.win32.desktops.retire_surplus_desktops", _fake_retire)
     monkeypatch.setattr("time.sleep", tracker["sleeps"].append)
 
     yield tracker

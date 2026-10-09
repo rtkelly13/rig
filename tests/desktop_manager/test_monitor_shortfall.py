@@ -44,20 +44,20 @@ class TestMonitorShortfall:
 
     def test_shortfall_when_fewer_live_than_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("sys.platform", "win32")
-        monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
+        monkeypatch.setattr("desktop_manager.win32.geometry.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
         assert monitor_shortfall(_plan(1, 2, 3)) == MonitorShortfall(required=3, live=1)
 
     def test_none_when_enough_monitors(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("sys.platform", "win32")
         monkeypatch.setattr(
-            "desktop_manager.win32.monitor_work_areas",
+            "desktop_manager.win32.geometry.monitor_work_areas",
             lambda: [(0, 0, 1, 1), (0, 0, 1, 1), (0, 0, 1, 1)],
         )
         assert monitor_shortfall(_plan(1, 2, 3)) is None
 
     def test_none_for_single_screen_plan(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("sys.platform", "win32")
-        monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [])
+        monkeypatch.setattr("desktop_manager.win32.geometry.monitor_work_areas", lambda: [])
         assert monitor_shortfall(_plan(1)) is None
 
     def test_none_when_detection_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,7 +66,7 @@ class TestMonitorShortfall:
         def _boom() -> list[tuple[int, int, int, int]]:
             raise RuntimeError("no display")
 
-        monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", _boom)
+        monkeypatch.setattr("desktop_manager.win32.geometry.monitor_work_areas", _boom)
         assert monitor_shortfall(_plan(1, 2)) is None
 
 

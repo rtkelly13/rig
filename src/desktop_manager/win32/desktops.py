@@ -1,0 +1,297 @@
+# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownLambdaType=false
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from desktop_manager import win32
+from shared_utilities import tracing
+
+_SCOPE = "desktop_manager.win32"
+
+
+@dataclass(slots=True)
+class _DesktopEventSink:
+    callback: Callable[[str], None] | None = None
+
+
+_EVENT_SINK = _DesktopEventSink()
+
+
+def set_virtual_desktop_event_callback(callback: Callable[[str], None] | None) -> None:
+    _EVENT_SINK.callback = callback
+
+
+def clear_virtual_desktop_event_callback() -> None:
+    set_virtual_desktop_event_callback(None)
+
+
+def _emit_virtual_desktop_event(message: str) -> None:
+    callback = _EVENT_SINK.callback
+    if callback is None:
+        return
+    callback(message)
+
+
+def _record_virtual_desktop_change(before: int | None, after: int | None, *, reason: str) -> None:
+    if before == after:
+        return
+    before_label = "?" if before is None else str(before)
+    after_label = "?" if after is None else str(after)
+    _emit_virtual_desktop_event(f"Virtual desktop changed: {before_label} -> {after_label} ({reason})")
+
+
+def _send_virtual_desktop_hotkey(direction: str, *, settle_seconds: float, reason: str) -> None:
+    before = get_current_desktop_number()
+    send_hotkey(direction)
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+    after = get_current_desktop_number()
+    _record_virtual_desktop_change(before, after, reason=reason)
+
+
+def switch_leftmost(steps: int) -> None:
+    for _ in range(max(1, steps)):
+        _send_virtual_desktop_hotkey("left", settle_seconds=0.08, reason="switch_leftmost")
+
+
+def move_right(steps: int) -> None:
+    for _ in range(max(1, steps)):
+        _send_virtual_desktop_hotkey("right", settle_seconds=0.08, reason="move_right")
+
+
+def send_hotkey(direction: str) -> None:
+    win32.ensure_windows()
+    import win32api
+    import win32con
+
+    combos = {
+        "left": [win32con.VK_LCONTROL, win32con.VK_LWIN, win32con.VK_LEFT],
+        "right": [win32con.VK_LCONTROL, win32con.VK_LWIN, win32con.VK_RIGHT],
+        "create": [win32con.VK_LCONTROL, win32con.VK_LWIN, 0x44],
+    }
+    keys = [int(key) for key in combos[direction]]
+    for key in keys:
+        win32api.keybd_event(key, 0, 0, 0)
+    for key in reversed(keys):
+        win32api.keybd_event(key, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+
+def ensure_desktop_count(target_count: int, switch_delay_seconds: float) -> None:
+    with tracing.span("win32.ensure_desktop_count", scope=_SCOPE, **{"desktop.target_count": target_count}) as s:
+        current_count = get_virtual_desktop_count()
+        s.set(**{"desktop.current_count": current_count, "desktop.created": max(0, target_count - current_count)})
+        if current_count >= target_count:
+            return
+
+        switch_leftmost(current_count + 2)
+        time.sleep(switch_delay_seconds)
+        for _ in range(target_count - current_count):
+            _send_virtual_desktop_hotkey("create", settle_seconds=switch_delay_seconds, reason="ensure_desktop_count")
+
+
+def get_virtual_desktop_count() -> int:
+    win32.ensure_windows()
+    import winreg
+
+    registry_paths = [
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops",
+    ]
+    for registry_path in registry_paths:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, registry_path) as key:
+                value, _ = winreg.QueryValueEx(key, "VirtualDesktopIDs")
+        except FileNotFoundError:
+            continue
+
+        if isinstance(value, bytes) and value:
+            return max(1, len(value) // 16)
+
+    return 1
+
+
+def get_current_desktop_number() -> int | None:
+    win32.ensure_windows()
+    try:
+        import pyvda
+
+        return int(pyvda.VirtualDesktop.current().number)
+    except Exception:
+        return None
+
+
+def go_to_desktop_number(desktop_index: int) -> None:
+    win32.ensure_windows()
+    import pyvda
+
+    with tracing.span("win32.go_to_desktop", scope=_SCOPE, **{"desktop.target": desktop_index}) as s:
+        before = get_current_desktop_number()
+        pyvda.VirtualDesktop(number=desktop_index).go()
+        after = get_current_desktop_number()
+        s.set(**{"desktop.before": before or 0, "desktop.after": after or 0})
+    _record_virtual_desktop_change(before, after, reason=f"go_to_desktop_number target={desktop_index}")
+
+
+def rename_desktop(desktop_index: int, name: str) -> bool:
+    """Set the Windows name of the virtual desktop at ``desktop_index`` (1-based).
+
+    Windows periodically drops user-assigned virtual-desktop names (e.g. across
+    some updates and desktop add/remove churn), so restore re-applies the plan's
+    names on every run. Returns True if the desktop already had the target name
+    or was successfully renamed, False if the rename could not be applied — a
+    rename failure must never abort a restore.
+    """
+    with tracing.span(
+        "win32.rename_desktop", scope=_SCOPE, **{"desktop.index": desktop_index, "desktop.name": name}
+    ) as s:
+        try:
+            win32.ensure_windows()
+            import pyvda
+
+            desktop = pyvda.VirtualDesktop(number=desktop_index)
+            previous = str(desktop.name or "")
+            s.set(**{"desktop.previous_name": previous})
+            if previous == name:
+                s.set(**{"desktop.changed": False})
+                return True
+            desktop.rename(name)
+            renamed = pyvda.VirtualDesktop(number=desktop_index).name == name
+            s.set(**{"desktop.changed": renamed})
+            return renamed
+        except Exception as err:
+            s.set(**{"desktop.rename_error": f"{type(err).__name__}: {err}"})
+            return False
+
+
+def retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
+    """Remove virtual desktops past ``keep_count`` whose name is in ``retired_names``.
+
+    ``ensure_desktop_count`` only ever adds desktops, so a desktop whose feature is
+    switched off would otherwise linger after the plan stops managing it. Only
+    desktops beyond the planned count *and* named after a switched-off plan desktop
+    are removed; any other surplus desktop is the user's own and is left alone.
+    Windows moves a removed desktop's windows onto the fallback (the last kept
+    desktop), so nothing is closed. Returns the names removed; never raises.
+    """
+    with tracing.span(
+        "win32.retire_surplus_desktops",
+        scope=_SCOPE,
+        **{"desktop.keep_count": keep_count, "desktop.retire_candidates": list(retired_names)},
+    ) as s:
+        removed = _retire_surplus_desktops(keep_count, retired_names)
+        s.set(**{"desktop.retired": removed})
+        return removed
+
+
+def _retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
+    wanted = {name.casefold() for name in retired_names if name}
+    if not wanted or keep_count < 1:
+        return []
+    removed: list[str] = []
+    try:
+        win32.ensure_windows()
+        import pyvda
+
+        desktops = list(pyvda.get_virtual_desktops())
+        fallback = pyvda.VirtualDesktop(number=min(keep_count, len(desktops)))
+        # Highest number first so removing one does not renumber the rest still to check.
+        for desktop in sorted(desktops, key=lambda item: item.number, reverse=True):
+            if desktop.number <= keep_count:
+                break
+            name = str(desktop.name or "")
+            if name.casefold() in wanted:
+                desktop.remove(fallback=fallback)
+                removed.append(name)
+    except Exception:
+        return removed
+    return removed
+
+
+def _anchor_to_desktop_via_hotkeys(desktop_index: int, *, settle_seconds: float) -> int | None:
+    switch_leftmost(desktop_index + 2)
+    anchored_desktop = get_current_desktop_number()
+    if anchored_desktop != 1 and desktop_index > 1:
+        anchored_desktop = 1
+    if desktop_index > 1:
+        move_right(desktop_index - 1)
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+    return get_current_desktop_number()
+
+
+def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float = 0.0, max_attempts: int = 3) -> bool:
+    with tracing.span("win32.ensure_current_desktop", scope=_SCOPE, **{"desktop.target": desktop_index}) as s:
+        confirmed = _ensure_current_desktop_number(
+            desktop_index, settle_seconds=settle_seconds, max_attempts=max_attempts
+        )
+        s.set(**{"desktop.confirmed": confirmed})
+        return confirmed
+
+
+def _ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float, max_attempts: int) -> bool:
+    win32.ensure_windows()
+    for _ in range(max(1, max_attempts)):
+        current_desktop = get_current_desktop_number()
+        if current_desktop == desktop_index:
+            return True
+        try:
+            go_to_desktop_number(desktop_index)
+        except Exception:
+            break
+        if settle_seconds > 0:
+            time.sleep(settle_seconds)
+        current_desktop = get_current_desktop_number()
+        if current_desktop == desktop_index:
+            return True
+
+    current_desktop = get_current_desktop_number()
+    if current_desktop == desktop_index:
+        return True
+
+    if current_desktop is None:
+        final_desktop = _anchor_to_desktop_via_hotkeys(desktop_index, settle_seconds=settle_seconds)
+        return final_desktop == desktop_index
+    elif current_desktop > desktop_index:
+        for _ in range(current_desktop - desktop_index):
+            _send_virtual_desktop_hotkey("left", settle_seconds=0.08, reason="ensure_current_desktop_number")
+    else:
+        for _ in range(desktop_index - current_desktop):
+            _send_virtual_desktop_hotkey("right", settle_seconds=0.08, reason="ensure_current_desktop_number")
+
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+    final_desktop = get_current_desktop_number()
+    if final_desktop == desktop_index:
+        return True
+
+    final_desktop = _anchor_to_desktop_via_hotkeys(desktop_index, settle_seconds=settle_seconds)
+    return final_desktop == desktop_index
+
+
+def get_window_desktop_number(hwnd: int) -> int | None:
+    win32.ensure_windows()
+    try:
+        import pyvda
+
+        return int(pyvda.AppView(hwnd=hwnd).desktop.number)
+    except Exception:
+        return None
+
+
+def move_window_to_desktop_number(hwnd: int, desktop_index: int) -> None:
+    win32.ensure_windows()
+    import pyvda
+
+    pyvda.AppView(hwnd=hwnd).move(pyvda.VirtualDesktop(number=desktop_index))
+
+
+def is_window_on_current_desktop(hwnd: int) -> bool:
+    win32.ensure_windows()
+    try:
+        import pyvda
+
+        return bool(pyvda.AppView(hwnd=hwnd).is_on_current_desktop())
+    except Exception:
+        return True

@@ -1087,7 +1087,7 @@ def name_desktops(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
-    from desktop_manager.win32 import rename_desktop, retire_surplus_desktops
+    from desktop_manager.win32.desktops import rename_desktop, retire_surplus_desktops
 
     if plan.retired_desktop_names:
         if dry_run:
@@ -1168,7 +1168,7 @@ def test_item(
 
     resolved_desktop = desktop
     if resolved_desktop is None:
-        from desktop_manager.win32 import get_current_desktop_number
+        from desktop_manager.win32.desktops import get_current_desktop_number
 
         current = get_current_desktop_number()
         if current is None or current < 1 or current > len(plan.desktops):
@@ -1290,7 +1290,7 @@ def detect_app(
     ),
 ) -> None:
     """Detect whether applications from the workspace plan are currently running."""
-    from desktop_manager.win32 import collect_windows_matching_process
+    from desktop_manager.win32.inventory import collect_windows_matching_process
     from desktop_manager.windows_workspace import load_plan
 
     config_path = config or _config_option()

@@ -476,13 +476,13 @@ def chrome(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[_Fa
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setitem(sys.modules, "desktop_manager.chrome.uia", types.SimpleNamespace(ChromeUia=_FakeUia))
     desktop = _FakeDesktops()
-    win32 = types.SimpleNamespace(
+    desktops = types.SimpleNamespace(
         get_current_desktop_number=lambda: desktop.current,
         go_to_desktop_number=desktop.go,
         get_window_desktop_number=lambda hwnd: 1,
         move_window_to_desktop_number=lambda hwnd, number: None,
     )
-    monkeypatch.setitem(sys.modules, "desktop_manager.win32", win32)
+    monkeypatch.setitem(sys.modules, "desktop_manager.win32.desktops", desktops)
     monkeypatch.setattr(_FakeUia, "desktop", desktop, raising=False)
     monkeypatch.setitem(
         sys.modules, "win32gui", types.SimpleNamespace(GetForegroundWindow=lambda: 0, IsWindow=lambda hwnd: True)

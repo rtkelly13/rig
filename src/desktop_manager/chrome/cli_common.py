@@ -64,7 +64,7 @@ def keep_desktop() -> Generator[None]:
 
     Bringing a window forward, or sending it back home while it has the focus, can
     take Windows to that window's desktop."""
-    from desktop_manager.win32 import get_current_desktop_number, go_to_desktop_number
+    from desktop_manager.win32.desktops import get_current_desktop_number, go_to_desktop_number
 
     start = get_current_desktop_number()
     try:

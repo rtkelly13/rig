@@ -159,7 +159,7 @@ class TestSiblingOwnedHwnds:
         its already-placed sibling's window and dragged it to the wrong screen."""
         desktop = self._review_desktop()
         monkeypatch.setattr(
-            "desktop_manager.win32.window_titles_for_process",
+            "desktop_manager.win32.inventory.window_titles_for_process",
             lambda _process, **_kwargs: {
                 330112: "prs-to-review.md - Visual Studio Code",
                 461332: "some-other-file.py - Visual Studio Code",
@@ -174,7 +174,7 @@ class TestSiblingOwnedHwnds:
     def test_does_not_reserve_the_entrys_own_window(self, monkeypatch: pytest.MonkeyPatch):
         desktop = self._review_desktop()
         monkeypatch.setattr(
-            "desktop_manager.win32.window_titles_for_process",
+            "desktop_manager.win32.inventory.window_titles_for_process",
             lambda _process, **_kwargs: {900: "shared-utilities (Workspace) - Visual Studio Code"},
         )
         step = PlannedDesktopExecution(desktop=desktop, desktop_index=1, close_existing=False)
@@ -203,7 +203,7 @@ class TestSiblingOwnedHwnds:
             ],
         )
         monkeypatch.setattr(
-            "desktop_manager.win32.window_titles_for_process",
+            "desktop_manager.win32.inventory.window_titles_for_process",
             lambda _process, **_kwargs: {700: "design.md - shared-utilities - Visual Studio Code"},
         )
         step = PlannedDesktopExecution(desktop=desktop, desktop_index=4, close_existing=False)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, WorkspacePlan
+from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, WindowMatch, WorkspacePlan
 
 
 class WorkspaceQueries:
@@ -29,22 +29,22 @@ class WorkspaceQueries:
         return current_desktop_status(desktop_name=desktop_name)
 
     def current_window_handles_to_preserve(self) -> set[int]:
-        from desktop_manager.win32 import current_window_handles_to_preserve
+        from desktop_manager.win32.geometry import current_window_handles_to_preserve
 
         return current_window_handles_to_preserve()
 
     def get_current_desktop_number(self) -> int | None:
-        from desktop_manager.win32 import get_current_desktop_number
+        from desktop_manager.win32.desktops import get_current_desktop_number
 
         return get_current_desktop_number()
 
     def inventory_reusable_windows(self, *, excluded_hwnds: set[int]) -> list[LiveWindow]:
-        from desktop_manager.win32 import inventory_reusable_windows
+        from desktop_manager.win32.inventory import inventory_reusable_windows
 
         return inventory_reusable_windows(excluded_hwnds=excluded_hwnds)
 
     def collect_windows_matching_process(self, process_name: str) -> set[int]:
-        from desktop_manager.win32 import collect_windows_matching_process
+        from desktop_manager.win32.inventory import collect_windows_matching_process
 
         return set(collect_windows_matching_process(process_name.casefold(), current_desktop_only=False))
 
@@ -57,8 +57,8 @@ class WorkspaceQueries:
         excluded_hwnds: set[int] | None = None,
         allow_process_fallback_for_terminals: bool = False,
         diagnostic_callback: Callable[[str], None] | None = None,
-    ) -> tuple[int | None, bool]:
-        from desktop_manager.win32 import wait_for_window_for_entry
+    ) -> WindowMatch:
+        from desktop_manager.win32.entry_windows import wait_for_window_for_entry
 
         return wait_for_window_for_entry(
             entry,
@@ -79,7 +79,7 @@ class WorkspaceQueries:
         timeout_seconds: float,
         diagnostic_callback: Callable[[str], None] | None = None,
     ) -> str | None:
-        from desktop_manager.win32 import wait_for_window_title_change
+        from desktop_manager.win32.entry_windows import wait_for_window_title_change
 
         return wait_for_window_title_change(
             hwnd,
