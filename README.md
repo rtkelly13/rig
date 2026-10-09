@@ -129,7 +129,7 @@ uv run ruff format src/
 uv run ruff check src/
 
 # Type check
-uv run pyright
+uv run basedpyright
 ```
 
 ## License

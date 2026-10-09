@@ -26,7 +26,7 @@ def find_broken_links(vault_path: Path) -> list[BrokenLink]:
         from obsidiantools.api import Vault as ObsidianVault  # pyright: ignore[reportMissingTypeStubs]
 
         vault = ObsidianVault(vault_path).connect()
-        broken: list[BrokenLink] = []
+        found: list[BrokenLink] = []
         for note_name in vault.nonexistent_notes or []:
             # obsidiantools indexes notes by shortest name only, so a path-style
             # link such as [[Areas/Career]] is flagged even when the file exists.
@@ -47,8 +47,8 @@ def find_broken_links(vault_path: Path) -> list[BrokenLink]:
                         continue
                 else:
                     rel_path = src_path.as_posix()
-                broken.append(BrokenLink(source=rel_path, target=note_name, line=0, context=""))
-        return broken
+                found.append(BrokenLink(source=rel_path, target=note_name, line=0, context=""))
+        return found
     except Exception:
         pass
 

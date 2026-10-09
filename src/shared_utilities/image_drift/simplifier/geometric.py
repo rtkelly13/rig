@@ -95,17 +95,17 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
             if simplified.is_empty:
                 return subpath.commands
 
-            out_cmds: list[PathCommand] = []
+            poly_cmds: list[PathCommand] = []
             if isinstance(simplified, Polygon):
-                out_cmds.extend(_polygon_ring_to_commands(simplified.exterior.coords))
+                poly_cmds.extend(_polygon_ring_to_commands(simplified.exterior.coords))
                 for interior in simplified.interiors:
-                    out_cmds.extend(_polygon_ring_to_commands(interior.coords))
+                    poly_cmds.extend(_polygon_ring_to_commands(interior.coords))
             elif isinstance(simplified, MultiPolygon):
                 for sub_poly in simplified.geoms:
-                    out_cmds.extend(_polygon_ring_to_commands(sub_poly.exterior.coords))
+                    poly_cmds.extend(_polygon_ring_to_commands(sub_poly.exterior.coords))
                     for interior in sub_poly.interiors:
-                        out_cmds.extend(_polygon_ring_to_commands(interior.coords))
-            return out_cmds
+                        poly_cmds.extend(_polygon_ring_to_commands(interior.coords))
+            return poly_cmds
         else:
             # Open Polyline via Shapely LineString
             try:
@@ -121,10 +121,10 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
             if not line_coords:
                 return subpath.commands
 
-            out_cmds = [PathCommand("M", [line_coords[0][0], line_coords[0][1]])]
+            line_cmds = [PathCommand("M", [line_coords[0][0], line_coords[0][1]])]
             for pt in line_coords[1:]:
-                out_cmds.append(PathCommand("L", [pt[0], pt[1]]))
-            return out_cmds
+                line_cmds.append(PathCommand("L", [pt[0], pt[1]]))
+            return line_cmds
 
     # Path contains curves: apply curvature-aware knot decimation
     out_cmds: list[PathCommand] = []

@@ -73,7 +73,6 @@ markers = [
 dev = [
     "deepdiff>=8.6.1",
     "types-pyyaml>=6.0.12",
-    "pyright>=1.1.408",
     "ty>=0.0.24",
     "pytest>=9.0.2",
     "pytest-bdd>=8.1.0",
@@ -89,6 +88,7 @@ dev = [
     "mdformat-frontmatter>=2.0.10",
     "pre-commit>=4.0.0",
     "types-defusedxml>=0.7.0.20260504",
+    "basedpyright>=1.40.2",
 ]
 
 [tool.ruff]
@@ -151,9 +151,11 @@ ignore = [
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
-[tool.pyright]
+[tool.basedpyright]
 include = ["src"]
 typeCheckingMode = "standard"
+reportExplicitAny = "error"
+reportIgnoreCommentWithoutRule = "error"
 pythonVersion = "3.13"
 reportMissingImports = true
 reportMissingTypeStubs = false

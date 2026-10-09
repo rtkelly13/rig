@@ -23,8 +23,8 @@ jobs:
       # own health gate disagrees with the pipeline and main drifts unformatted.
       - name: Ruff Format Check
         run: uv run ruff format --check .
-      - name: Pyright
-        run: uv run pyright
+      - name: Basedpyright
+        run: uv run basedpyright
       - name: Bandit Security Scan
         run: uv run bandit -r src/ -ll
       # The preview gallery's CSS is Tailwind output that has to be committed,

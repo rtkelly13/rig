@@ -64,7 +64,7 @@ def _quality_results(root: Path) -> list[_Result]:
         ("Lockfile", ["uv", "lock", "--check"]),
         ("Lint", ["uv", "run", "ruff", "check", "src/", "--quiet"]),
         ("Format", ["uv", "run", "ruff", "format", "src/", "--check", "--quiet"]),
-        ("Types", ["uv", "run", "pyright"]),
+        ("Types", ["uv", "run", "basedpyright"]),
         ("Security", ["uv", "run", "bandit", "-r", "src/", "-q", "-ll"]),
     ]
 

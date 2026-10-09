@@ -55,7 +55,7 @@ import ctypes
 import re
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any, cast
@@ -567,7 +567,7 @@ class ChromeUia:
     # --- grouping (mouse and keyboard; foreground only) -------------------------------------------
 
     @contextmanager
-    def foreground(self, hwnd: int, *, timeout_seconds: float = 2.0) -> Iterator[bool]:
+    def foreground(self, hwnd: int, *, timeout_seconds: float = 2.0) -> Generator[bool]:
         """Bring a window to the front for the duration, then put the cursor, the previous
         foreground window and a minimised window's state back. Yields whether it got there."""
         import pywintypes

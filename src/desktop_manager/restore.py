@@ -16,7 +16,7 @@ import threading
 import time
 import types
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -1489,7 +1489,7 @@ def close_idle_terminal_shells(*, created_after: float, images: frozenset[str] |
 @contextlib.contextmanager
 def track_launched_processes(
     *, terminate: bool = True, close_leaked_terminal_windows: bool = False
-) -> Iterator[list[LaunchedProcess]]:
+) -> Generator[list[LaunchedProcess]]:
     """Cleanup mode: collect what ``launch_entry`` started and reap it on exit.
 
     Tests that exercise a real (non-dry-run) restore would otherwise leave a trail of

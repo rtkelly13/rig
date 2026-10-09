@@ -30,9 +30,9 @@ repos:
         types_or: [python, pyi]
         require_serial: true
 
-      - id: pyright
-        name: pyright (resolve type errors before committing — do not --no-verify)
-        entry: uv run pyright
+      - id: basedpyright
+        name: basedpyright (resolve type errors before committing — do not --no-verify)
+        entry: uv run basedpyright
         language: system
         types: [python]
         pass_filenames: false

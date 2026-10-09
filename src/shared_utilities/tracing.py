@@ -56,7 +56,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import Executor, Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -182,7 +182,7 @@ def _attrs(attrs: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 @contextmanager
-def span(name: str, *, scope: str = "shared_utilities", **attrs: Any) -> Iterator[Span]:
+def span(name: str, *, scope: str = "shared_utilities", **attrs: Any) -> Generator[Span]:
     """Time the enclosed block as a child of whatever span is current."""
     parent = _current.get()
     current = Span(name=name, scope=scope, parent_id=parent.span_id if parent else "", attributes=dict(attrs))

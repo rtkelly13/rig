@@ -35,7 +35,7 @@ We follow a strict, modern GitHub workflow across our repositories:
      ```bash
      uv run ruff check .
      uv run ruff format --check .
-     uv run pyright
+     uv run basedpyright
      uv run pytest
      ```
    - For TypeScript/Node projects:

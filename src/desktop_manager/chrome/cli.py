@@ -6,7 +6,7 @@ import contextvars
 import json
 import re
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -620,7 +620,7 @@ def _desktop_note(hwnd: int) -> str:
 
 
 @contextmanager
-def _on_this_desktop(hwnds: set[int]) -> Iterator[None]:
+def _on_this_desktop(hwnds: set[int]) -> Generator[None]:
     """Bring windows on other virtual desktops onto the current one, and send them back after.
 
     Clicking into a window on another desktop would switch desktops; moving the
@@ -1197,7 +1197,7 @@ def _skip_if_live(windows: Sequence[ChromeWindow], run: tracing.Span | None = No
 
 
 @contextmanager
-def _keep_desktop() -> Iterator[None]:
+def _keep_desktop() -> Generator[None]:
     """Put the user back on the virtual desktop they were on, if the steps inside moved them.
 
     Bringing a window forward, or sending it back home while it has the focus, can
