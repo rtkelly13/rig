@@ -8,14 +8,20 @@ from typer.testing import CliRunner
 
 from shared_utilities.repo_governance.align_repo_conventions import app
 from shared_utilities.repo_governance.github_apps_manager import (
-    align_coderabbit_config,
-    align_review_configs,
+    Installation,
+    Outcome,
+    SyncResult,
     audit_account_apps,
-    inspect_coderabbit_config,
-    inspect_review_configs,
     sync_account_app_repos,
 )
 from shared_utilities.repo_governance.policy_config import PolicyConfig, load_policy_config
+from shared_utilities.repo_governance.review_tool_configs import (
+    ConfigChange,
+    align_coderabbit_config,
+    align_review_configs,
+    inspect_coderabbit_config,
+    inspect_review_configs,
+)
 
 runner = CliRunner()
 
@@ -133,13 +139,7 @@ def test_audit_account_apps_missing(apps_policy: PolicyConfig):
 
 @pytest.mark.ci
 def test_audit_account_apps_installed_selected(apps_policy: PolicyConfig):
-    mock_installs = [
-        {
-            "id": 12345,
-            "app_slug": "chatgpt-codex-connector",
-            "repository_selection": "selected",
-        }
-    ]
+    mock_installs = [Installation(id=12345, app_slug="chatgpt-codex-connector", repository_selection="selected")]
     with (
         patch(
             "shared_utilities.repo_governance.github_apps_manager.fetch_org_installations",
@@ -159,13 +159,7 @@ def test_audit_account_apps_installed_selected(apps_policy: PolicyConfig):
 
 @pytest.mark.ci
 def test_sync_account_app_repos_adds_missing(apps_policy: PolicyConfig):
-    mock_installs = [
-        {
-            "id": 12345,
-            "app_slug": "chatgpt-codex-connector",
-            "repository_selection": "selected",
-        }
-    ]
+    mock_installs = [Installation(id=12345, app_slug="chatgpt-codex-connector", repository_selection="selected")]
     with (
         patch(
             "shared_utilities.repo_governance.github_apps_manager.fetch_org_installations",
@@ -178,49 +172,40 @@ def test_sync_account_app_repos_adds_missing(apps_policy: PolicyConfig):
         patch("shared_utilities.repo_governance.github_apps_manager.get_repo_id", return_value=987654),
         patch(
             "shared_utilities.repo_governance.github_apps_manager.add_repo_to_installation",
-            return_value=(True, "added"),
+            return_value=Outcome(True, "added"),
         ),
     ):
-        ok, msgs = sync_account_app_repos("rtkelly-labs", "chatgpt-codex-connector", config=apps_policy, dry_run=False)
-        assert ok is True
-        assert any("Parquet.SourceGenerator: added" in m for m in msgs)
+        sync = sync_account_app_repos("rtkelly-labs", "chatgpt-codex-connector", config=apps_policy, dry_run=False)
+        assert sync.ok is True
+        assert any("Parquet.SourceGenerator: added" in m for m in sync.messages)
 
 
 @pytest.mark.ci
 def test_coderabbit_config_inspection_and_align(tmp_path: pathlib.Path):
     res = inspect_coderabbit_config(tmp_path)
-    assert res["is_aligned"] is False
+    assert res.is_aligned is False
 
     # Dry run
-    changed, msg = align_coderabbit_config(tmp_path, dry_run=True)
-    assert changed is True
+    assert align_coderabbit_config(tmp_path, dry_run=True) == ConfigChange(
+        True, "dry-run: would create .coderabbit.yaml"
+    )
     assert not (tmp_path / ".coderabbit.yaml").exists()
 
     # Apply
-    changed, msg = align_coderabbit_config(tmp_path, dry_run=False)
-    assert changed is True
+    assert align_coderabbit_config(tmp_path, dry_run=False) == ConfigChange(True, "created .coderabbit.yaml")
     cfg_file = tmp_path / ".coderabbit.yaml"
     assert cfg_file.exists()
     assert "CodeRabbit Configuration" in cfg_file.read_text(encoding="utf-8")
 
     # Second run is idempotent
-    changed, msg = align_coderabbit_config(tmp_path, dry_run=False)
-    assert changed is False
+    assert align_coderabbit_config(tmp_path, dry_run=False) == ConfigChange(False, "already configured")
 
 
 @pytest.mark.ci
 def test_cli_apps_command(apps_policy: PolicyConfig):
     mock_installs = [
-        {
-            "id": 12345,
-            "app_slug": "chatgpt-codex-connector",
-            "repository_selection": "all",
-        },
-        {
-            "id": 67890,
-            "app_slug": "coderabbitai",
-            "repository_selection": "all",
-        },
+        Installation(id=12345, app_slug="chatgpt-codex-connector", repository_selection="all"),
+        Installation(id=67890, app_slug="coderabbitai", repository_selection="all"),
     ]
     with (
         patch("shared_utilities.repo_governance.github_apps_manager.load_policy_config", return_value=apps_policy),
@@ -241,11 +226,11 @@ def test_cli_apps_command(apps_policy: PolicyConfig):
 def test_review_configs_inspection_and_alignment(tmp_path: pathlib.Path):
     # Initially missing
     status = inspect_review_configs(tmp_path)
-    assert status["coderabbit"]["is_aligned"] is False
-    assert status["codecov"]["is_aligned"] is False
-    assert status["deepsource"]["is_aligned"] is False
+    assert status.coderabbit.is_aligned is False
+    assert status.codecov.is_aligned is False
+    assert status.deepsource.is_aligned is False
     # tmp_path is not a .NET repo, so qodana is optional
-    assert status["qodana"]["applicable"] is False
+    assert status.qodana.applicable is False
 
     # Dry-run alignment
     results = align_review_configs(tmp_path, org="rtkelly-labs", dry_run=True)
@@ -263,9 +248,9 @@ def test_review_configs_inspection_and_alignment(tmp_path: pathlib.Path):
 
     # Inspect again - now aligned
     status_after = inspect_review_configs(tmp_path)
-    assert status_after["coderabbit"]["is_aligned"] is True
-    assert status_after["codecov"]["is_aligned"] is True
-    assert status_after["deepsource"]["is_aligned"] is True
+    assert status_after.coderabbit.is_aligned is True
+    assert status_after.codecov.is_aligned is True
+    assert status_after.deepsource.is_aligned is True
 
     # Test .NET repo Qodana alignment
     dotnet_repo = tmp_path / "dotnet_repo"
@@ -273,16 +258,16 @@ def test_review_configs_inspection_and_alignment(tmp_path: pathlib.Path):
     (dotnet_repo / "App.sln").write_text("", encoding="utf-8")
 
     status_dotnet = inspect_review_configs(dotnet_repo)
-    assert status_dotnet["qodana"]["applicable"] is True
-    assert status_dotnet["qodana"]["is_aligned"] is False
+    assert status_dotnet.qodana.applicable is True
+    assert status_dotnet.qodana.is_aligned is False
 
     dotnet_results = align_review_configs(dotnet_repo, org="rtkelly-labs", dry_run=False)
-    assert any("Qodana" in r[0] and r[1] is True for r in dotnet_results)
+    assert any("Qodana" in r.tool and r.changed is True for r in dotnet_results)
     assert (dotnet_repo / "qodana.yaml").is_file()
     assert (dotnet_repo / ".github" / "workflows" / "qodana.yml").is_file()
 
     status_dotnet_after = inspect_review_configs(dotnet_repo)
-    assert status_dotnet_after["qodana"]["is_aligned"] is True
+    assert status_dotnet_after.qodana.is_aligned is True
 
 
 @pytest.mark.ci
@@ -294,23 +279,23 @@ def test_align_review_configs_disallowed_repo(tmp_path: pathlib.Path):
     results = align_review_configs(vault_dir, org="rtkelly13", dry_run=False)
 
     # CodeRabbit should have deployed the suppressor (auto_review: false)
-    rabbit_result = next(r for r in results if "CodeRabbit" in r[0])
-    assert rabbit_result[1] is True
-    assert "configured suppressor" in rabbit_result[2]
+    rabbit_result = next(r for r in results if "CodeRabbit" in r.tool)
+    assert rabbit_result.changed is True
+    assert "configured suppressor" in rabbit_result.message
 
     suppressor_file = vault_dir / ".coderabbit.yaml"
     assert suppressor_file.exists()
     assert "enabled: false" in suppressor_file.read_text(encoding="utf-8")
 
     # Codecov, DeepSource, Qodana should be skipped
-    codecov_result = next(r for r in results if "Codecov" in r[0])
-    assert codecov_result[1] is False
-    assert "disallowed by policy" in codecov_result[2]
+    codecov_result = next(r for r in results if "Codecov" in r.tool)
+    assert codecov_result.changed is False
+    assert "disallowed by policy" in codecov_result.message
     assert not (vault_dir / "codecov.yml").exists()
 
-    deepsource_result = next(r for r in results if "DeepSource" in r[0])
-    assert deepsource_result[1] is False
-    assert "disallowed by policy" in deepsource_result[2]
+    deepsource_result = next(r for r in results if "DeepSource" in r.tool)
+    assert deepsource_result.changed is False
+    assert "disallowed by policy" in deepsource_result.message
     assert not (vault_dir / ".deepsource.toml").exists()
 
 
@@ -333,19 +318,19 @@ def test_fetch_installations_uses_user_endpoint_for_personal_account():
     from shared_utilities.repo_governance.github_apps_manager import fetch_org_installations
 
     responses = {
-        "users/rtkelly13": {"type": "User"},
+        "users/rtkelly13": {"login": "rtkelly13", "type": "User"},
         "user/installations": [
             {
                 "installations": [
-                    {"id": 1, "app_slug": "a", "account": {"login": "rtkelly13"}},
-                    {"id": 2, "app_slug": "b", "account": {"login": "someone-else"}},
+                    {"id": 1, "app_slug": "a", "account": {"login": "rtkelly13", "type": "User"}},
+                    {"id": 2, "app_slug": "b", "account": {"login": "someone-else", "type": "User"}},
                 ]
             }
         ],
     }
     with patch("subprocess.run", side_effect=_fake_gh(responses)):
         result = fetch_org_installations("rtkelly13")
-    assert [i["id"] for i in result] == [1]
+    assert [i.id for i in result] == [1]
 
 
 @pytest.mark.ci
@@ -374,12 +359,12 @@ def test_apps_command_exits_nonzero_on_lookup_failure():
 
 @pytest.mark.ci
 def test_apps_enforce_fails_when_sync_fails(tmp_path: pathlib.Path):
-    inst = [{"id": 1, "app_slug": "chatgpt-codex-connector", "repository_selection": "selected"}]
+    inst = [Installation(id=1, app_slug="chatgpt-codex-connector", repository_selection="selected")]
     base = "shared_utilities.repo_governance.github_apps_manager"
     with (
         patch(f"{base}.fetch_org_installations", return_value=inst),
         patch(f"{base}.fetch_installation_repos", return_value=[]),
-        patch(f"{base}.sync_account_app_repos", return_value=(False, ["Could not resolve repository ID"])),
+        patch(f"{base}.sync_account_app_repos", return_value=SyncResult(False, ("Could not resolve repository ID",))),
     ):
         res = runner.invoke(app, ["apps", "--org", "rtkelly-labs", "--enforce", "--dry-run", str(tmp_path)])
     assert res.exit_code == 1
@@ -388,7 +373,7 @@ def test_apps_enforce_fails_when_sync_fails(tmp_path: pathlib.Path):
 
 @pytest.mark.ci
 def test_qodana_workflow_uses_supported_input_and_requires_workflow(tmp_path: pathlib.Path):
-    from shared_utilities.repo_governance.github_apps_manager import DEFAULT_QODANA_WORKFLOW_DOTNET
+    from shared_utilities.repo_governance.review_tool_configs import DEFAULT_QODANA_WORKFLOW_DOTNET
 
     assert "linter:" not in DEFAULT_QODANA_WORKFLOW_DOTNET
     assert "args: --linter" in DEFAULT_QODANA_WORKFLOW_DOTNET
@@ -396,13 +381,13 @@ def test_qodana_workflow_uses_supported_input_and_requires_workflow(tmp_path: pa
     (tmp_path / "src" / "deep" / "er").mkdir(parents=True)
     (tmp_path / "src" / "deep" / "er" / "X.csproj").write_text("<Project/>")
     (tmp_path / "qodana.yaml").write_text("version: '1.0'\n")
-    from shared_utilities.repo_governance.github_apps_manager import inspect_qodana_config
+    from shared_utilities.repo_governance.review_tool_configs import inspect_qodana_config
 
-    assert inspect_qodana_config(tmp_path)["is_aligned"] is False
+    assert inspect_qodana_config(tmp_path).is_aligned is False
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "qodana.yml").write_text("name: q\n")
-    assert inspect_qodana_config(tmp_path)["is_aligned"] is True
+    assert inspect_qodana_config(tmp_path).is_aligned is True
 
 
 @pytest.mark.ci
@@ -411,8 +396,8 @@ def test_disallowed_coderabbit_preserves_existing_config(tmp_path: pathlib.Path)
     repo.mkdir()
     (repo / ".coderabbit.yml").write_text("reviews:\n  auto_review:\n    enabled: true\n")
     results = align_review_configs(repo, org="rtkelly13")
-    cr = results[0]
-    assert cr[1] is False and "CONFLICT" in cr[2]
+    (cr, *_) = results
+    assert cr.changed is False and "CONFLICT" in cr.message
     assert "enabled: true" in (repo / ".coderabbit.yml").read_text()
     assert not (repo / ".coderabbit.yaml").exists()
 
@@ -433,7 +418,7 @@ def test_all_repos_policy_enumerates_github_repos_then_applies_disallow():
             },
         }
     )
-    inst = [{"id": 1, "app_slug": "coderabbitai", "repository_selection": "selected"}]
+    inst = [Installation(id=1, app_slug="coderabbitai", repository_selection="selected")]
     base = "shared_utilities.repo_governance.github_apps_manager"
     with (
         patch(f"{base}.fetch_org_installations", return_value=inst),
@@ -445,3 +430,48 @@ def test_all_repos_policy_enumerates_github_repos_then_applies_disallow():
     ):
         (res,) = audit_account_apps("acct", config=cfg)
     assert res.expected_repos == ("one",)
+
+
+_ACME = {"login": "acme", "type": "Organization"}
+
+
+@pytest.mark.ci
+@pytest.mark.parametrize(
+    ("account", "pages"),
+    [
+        pytest.param(_ACME, [{"installations": [{"app_slug": "a"}]}], id="installation-without-id"),
+        pytest.param(_ACME, [{}], id="page-without-installations"),
+        pytest.param({"login": "acme"}, [{"installations": []}], id="account-without-type"),
+    ],
+)
+def test_fetch_installations_rejects_a_misshapen_answer(account: object, pages: object):
+    """A misshapen answer is a lookup failure, never a silently shorter list or a wrong endpoint."""
+    from shared_utilities.repo_governance.github_apps_manager import GitHubLookupError, fetch_org_installations
+
+    responses = {"users/acme": account, "orgs/acme/installations": pages, "user/installations": pages}
+    with patch("subprocess.run", side_effect=_fake_gh(responses)), pytest.raises(GitHubLookupError, match="unexpected"):
+        fetch_org_installations("acme")
+
+
+@pytest.mark.ci
+def test_installation_without_a_selection_counts_as_selected():
+    assert Installation(id=1, repository_selection=None).selection == "selected"
+
+
+@pytest.mark.ci
+@pytest.mark.parametrize(
+    ("text", "disabled"),
+    [
+        ("reviews:\n  auto_review:\n    enabled: false\n", True),
+        ("reviews:\n  auto_review:\n    enabled: 'false'\n", False),
+        ("reviews: nope\n", False),
+        ("- a list\n", False),
+        ("", False),
+    ],
+)
+def test_suppressor_detection_needs_a_literal_false(tmp_path: pathlib.Path, text: str, disabled: bool):
+    from shared_utilities.repo_governance.review_tool_configs import _coderabbit_auto_review_disabled
+
+    config = tmp_path / ".coderabbit.yaml"
+    config.write_text(text, encoding="utf-8")
+    assert _coderabbit_auto_review_disabled(config) is disabled

@@ -1625,12 +1625,14 @@ def apps_command(
 
     from shared_utilities.repo_governance.github_apps_manager import (
         GitHubLookupError,
+        audit_account_apps,
+        sync_account_app_repos,
+    )
+    from shared_utilities.repo_governance.review_tool_configs import (
         align_coderabbit_config,
         align_review_configs,
-        audit_account_apps,
         inspect_coderabbit_config,
         inspect_review_configs,
-        sync_account_app_repos,
     )
 
     mode_title = "ENFORCE (SYNC)" if enforce else "AUDIT"
@@ -1702,11 +1704,11 @@ def apps_command(
             if not r.installed:
                 console.print(f"[yellow]Skipping {r.app_slug}: install manually before connecting repos.[/yellow]")
                 continue
-            ok, msgs = sync_account_app_repos(org, r.app_slug, dry_run=dry_run)
-            if not ok:
+            sync = sync_account_app_repos(org, r.app_slug, dry_run=dry_run)
+            if not sync.ok:
                 sync_failures += 1
-            for m in msgs:
-                style = "green" if ok else "yellow"
+            for m in sync.messages:
+                style = "green" if sync.ok else "yellow"
                 console.print(f"   [{style}]· {m}[/{style}]")
 
     # In-repo config (e.g. CodeRabbit, Codecov, SonarCloud)
@@ -1717,13 +1719,13 @@ def apps_command(
         console.print("\n[bold cyan]Auditing/Enforcing .coderabbit.yaml configurations...[/bold cyan]")
         for target in targets:
             if enforce:
-                changed, msg = align_coderabbit_config(target, dry_run=dry_run)
-                style = "green" if changed else "dim"
-                console.print(f"   [{style}]· {target.name}: {msg}[/{style}]")
+                change = align_coderabbit_config(target, dry_run=dry_run)
+                style = "green" if change.changed else "dim"
+                console.print(f"   [{style}]· {target.name}: {change.message}[/{style}]")
             else:
                 res = inspect_coderabbit_config(target)
-                style = "green" if res["is_aligned"] else "yellow"
-                console.print(f"   [{style}]· {target.name}: {res['status']}[/{style}]")
+                style = "green" if res.is_aligned else "yellow"
+                console.print(f"   [{style}]· {target.name}: {res.status}[/{style}]")
 
     if review_tools:
         console.print(
@@ -1734,14 +1736,14 @@ def apps_command(
             console.print(f" [bold white]{target.name}:[/bold white]")
             if enforce:
                 align_results = align_review_configs(target, org=org, dry_run=dry_run)
-                for tool_name, changed, msg in align_results:
-                    style = "green" if changed else "dim"
-                    console.print(f"   [{style}]· {tool_name}: {msg}[/{style}]")
+                for tool in align_results:
+                    style = "green" if tool.changed else "dim"
+                    console.print(f"   [{style}]· {tool.tool}: {tool.message}[/{style}]")
             else:
                 review_status = inspect_review_configs(target)
-                for tool_key, tool_info in review_status.items():
-                    style = "green" if tool_info["is_aligned"] else "yellow"
-                    console.print(f"   [{style}]· {tool_key}: {tool_info['status']}[/{style}]")
+                for row in review_status.by_tool():
+                    style = "green" if row.status.is_aligned else "yellow"
+                    console.print(f"   [{style}]· {row.tool}: {row.status.status}[/{style}]")
 
     if enforce and sync_failures > 0:
         console.print(f"\n[bold red]FAILED: {sync_failures} GitHub App sync(s) failed on @{org}.[/bold red]")
