@@ -53,7 +53,6 @@
     "src/desktop_manager/cli.py": 3,
     "src/desktop_manager/commands/workspace_commands.py": 4,
     "src/desktop_manager/handlers/restore_handler.py": 1,
-    "src/desktop_manager/placement.py": 19,
     "src/desktop_manager/plan.py": 1,
     "src/desktop_manager/projects.py": 1,
     "src/desktop_manager/queries/workspace_queries.py": 1,

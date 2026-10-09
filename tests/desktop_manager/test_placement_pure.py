@@ -19,6 +19,7 @@ from desktop_manager.models import (
     WorkspacePlan,
 )
 from desktop_manager.placement import (
+    UnitRect,
     _candidate_layouts,
     _candidate_subdivide_layouts,
     _extract_local_path_arg,
@@ -152,43 +153,43 @@ class TestValidatePlacementSpec:
 class TestNormalizedPlacementRect:
     def test_full_covers_entire_screen(self) -> None:
         spec = PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1))
-        left, top, width, height = normalized_placement_rect(spec)
-        assert (left, top, width, height) == (Fraction(0), Fraction(0), Fraction(1), Fraction(1))
+        rect = normalized_placement_rect(spec)
+        assert (rect.left, rect.top, rect.width, rect.height) == (Fraction(0), Fraction(0), Fraction(1), Fraction(1))
 
     def test_halves_vertical_slot1(self) -> None:
         spec = PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"))
-        left, top, width, height = normalized_placement_rect(spec)
-        assert width == Fraction(1, 2)
-        assert left == Fraction(0)
+        rect = normalized_placement_rect(spec)
+        assert rect.width == Fraction(1, 2)
+        assert rect.left == Fraction(0)
 
     def test_halves_vertical_slot2(self) -> None:
         spec = PlacementSpec(screen=1, layout=PlacementLayout(mode="halves", slot=2, orientation="vertical"))
-        left, top, width, height = normalized_placement_rect(spec)
-        assert left == Fraction(1, 2)
-        assert width == Fraction(1, 2)
+        rect = normalized_placement_rect(spec)
+        assert rect.left == Fraction(1, 2)
+        assert rect.width == Fraction(1, 2)
 
     def test_thirds_slot1(self) -> None:
         spec = PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1))
-        left, top, width, height = normalized_placement_rect(spec)
-        assert width == Fraction(1, 3)
-        assert left == Fraction(0)
+        rect = normalized_placement_rect(spec)
+        assert rect.width == Fraction(1, 3)
+        assert rect.left == Fraction(0)
 
     def test_thirds_slots_non_overlapping(self) -> None:
         rects = [
             normalized_placement_rect(PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=s)))
             for s in (1, 2, 3)
         ]
-        _, overlap = coverage_summary(rects)
-        assert overlap == Fraction(0)
+        coverage = coverage_summary(rects)
+        assert coverage.overlap == Fraction(0)
 
     def test_quarters_four_rects_cover_screen(self) -> None:
         rects = [
             normalized_placement_rect(PlacementSpec(screen=1, layout=PlacementLayout(mode="quarters", slot=s)))
             for s in (1, 2, 3, 4)
         ]
-        empty, overlap = coverage_summary(rects)
-        assert empty == Fraction(0)
-        assert overlap == Fraction(0)
+        coverage = coverage_summary(rects)
+        assert coverage.empty == Fraction(0)
+        assert coverage.overlap == Fraction(0)
 
     def test_subdivide_narrows_rect(self) -> None:
         spec = PlacementSpec(
@@ -196,9 +197,9 @@ class TestNormalizedPlacementRect:
             layout=PlacementLayout(mode="halves", slot=1, orientation="vertical"),
             subdivide=PlacementLayout(mode="halves", slot=2, orientation="vertical"),
         )
-        left, top, width, height = normalized_placement_rect(spec)
-        assert width == Fraction(1, 4)
-        assert left == Fraction(1, 4)
+        rect = normalized_placement_rect(spec)
+        assert rect.width == Fraction(1, 4)
+        assert rect.left == Fraction(1, 4)
 
 
 # ---------------------------------------------------------------------------
@@ -208,37 +209,37 @@ class TestNormalizedPlacementRect:
 
 class TestCoverageSummary:
     def test_single_full_rect_no_empty_no_overlap(self) -> None:
-        rects = [(Fraction(0), Fraction(0), Fraction(1), Fraction(1))]
-        empty, overlap = coverage_summary(rects)
-        assert empty == Fraction(0)
-        assert overlap == Fraction(0)
+        rects = [UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1))]
+        coverage = coverage_summary(rects)
+        assert coverage.empty == Fraction(0)
+        assert coverage.overlap == Fraction(0)
 
     def test_two_non_overlapping_halves(self) -> None:
         rects = [
-            (Fraction(0), Fraction(0), Fraction(1, 2), Fraction(1)),
-            (Fraction(1, 2), Fraction(0), Fraction(1, 2), Fraction(1)),
+            UnitRect(Fraction(0), Fraction(0), Fraction(1, 2), Fraction(1)),
+            UnitRect(Fraction(1, 2), Fraction(0), Fraction(1, 2), Fraction(1)),
         ]
-        empty, overlap = coverage_summary(rects)
-        assert empty == Fraction(0)
-        assert overlap == Fraction(0)
+        coverage = coverage_summary(rects)
+        assert coverage.empty == Fraction(0)
+        assert coverage.overlap == Fraction(0)
 
     def test_gap_between_thirds_slot1_and_slot3(self) -> None:
         rects = [
-            (Fraction(0), Fraction(0), Fraction(1, 3), Fraction(1)),
-            (Fraction(2, 3), Fraction(0), Fraction(1, 3), Fraction(1)),
+            UnitRect(Fraction(0), Fraction(0), Fraction(1, 3), Fraction(1)),
+            UnitRect(Fraction(2, 3), Fraction(0), Fraction(1, 3), Fraction(1)),
         ]
-        empty, overlap = coverage_summary(rects)
-        assert empty == Fraction(1, 3)
-        assert overlap == Fraction(0)
+        coverage = coverage_summary(rects)
+        assert coverage.empty == Fraction(1, 3)
+        assert coverage.overlap == Fraction(0)
 
     def test_two_overlapping_full_rects(self) -> None:
         rects = [
-            (Fraction(0), Fraction(0), Fraction(1), Fraction(1)),
-            (Fraction(0), Fraction(0), Fraction(1), Fraction(1)),
+            UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)),
+            UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)),
         ]
-        empty, overlap = coverage_summary(rects)
-        assert empty == Fraction(0)
-        assert overlap == Fraction(1)
+        coverage = coverage_summary(rects)
+        assert coverage.empty == Fraction(0)
+        assert coverage.overlap == Fraction(1)
 
 
 # ---------------------------------------------------------------------------
@@ -268,19 +269,19 @@ class TestFormatFractionPercent:
 
 class TestFractionalHorizontalFraction:
     def test_slot1_of_2(self) -> None:
-        x, w = _fractional_horizontal_fraction(Fraction(0), Fraction(1), 2, 1)
-        assert x == Fraction(0)
-        assert w == Fraction(1, 2)
+        span = _fractional_horizontal_fraction(Fraction(0), Fraction(1), 2, 1)
+        assert span.start == Fraction(0)
+        assert span.length == Fraction(1, 2)
 
     def test_slot2_of_2(self) -> None:
-        x, w = _fractional_horizontal_fraction(Fraction(0), Fraction(1), 2, 2)
-        assert x == Fraction(1, 2)
-        assert w == Fraction(1, 2)
+        span = _fractional_horizontal_fraction(Fraction(0), Fraction(1), 2, 2)
+        assert span.start == Fraction(1, 2)
+        assert span.length == Fraction(1, 2)
 
     def test_slot3_of_3(self) -> None:
-        x, w = _fractional_horizontal_fraction(Fraction(0), Fraction(1), 3, 3)
-        assert x == Fraction(2, 3)
-        assert w == Fraction(1, 3)
+        span = _fractional_horizontal_fraction(Fraction(0), Fraction(1), 3, 3)
+        assert span.start == Fraction(2, 3)
+        assert span.length == Fraction(1, 3)
 
     def test_out_of_range_raises(self) -> None:
         with pytest.raises(ValueError, match="out of range"):
@@ -289,14 +290,14 @@ class TestFractionalHorizontalFraction:
 
 class TestFractionalVerticalFraction:
     def test_slot1_of_2(self) -> None:
-        y, h = _fractional_vertical_fraction(Fraction(0), Fraction(1), 2, 1)
-        assert y == Fraction(0)
-        assert h == Fraction(1, 2)
+        span = _fractional_vertical_fraction(Fraction(0), Fraction(1), 2, 1)
+        assert span.start == Fraction(0)
+        assert span.length == Fraction(1, 2)
 
     def test_slot2_of_2(self) -> None:
-        y, h = _fractional_vertical_fraction(Fraction(0), Fraction(1), 2, 2)
-        assert y == Fraction(1, 2)
-        assert h == Fraction(1, 2)
+        span = _fractional_vertical_fraction(Fraction(0), Fraction(1), 2, 2)
+        assert span.start == Fraction(1, 2)
+        assert span.length == Fraction(1, 2)
 
     def test_out_of_range_raises(self) -> None:
         with pytest.raises(ValueError, match="out of range"):
@@ -305,14 +306,14 @@ class TestFractionalVerticalFraction:
 
 class TestFractionalHorizontalTwoThirds:
     def test_slot1_is_two_thirds_wide_from_left(self) -> None:
-        x, w = _fractional_horizontal_two_thirds(Fraction(0), Fraction(1), 1)
-        assert x == Fraction(0)
-        assert w == Fraction(2, 3)
+        span = _fractional_horizontal_two_thirds(Fraction(0), Fraction(1), 1)
+        assert span.start == Fraction(0)
+        assert span.length == Fraction(2, 3)
 
     def test_slot2_starts_at_one_third(self) -> None:
-        x, w = _fractional_horizontal_two_thirds(Fraction(0), Fraction(1), 2)
-        assert x == Fraction(1, 3)
-        assert w == Fraction(2, 3)
+        span = _fractional_horizontal_two_thirds(Fraction(0), Fraction(1), 2)
+        assert span.start == Fraction(1, 3)
+        assert span.length == Fraction(2, 3)
 
     def test_invalid_slot_raises(self) -> None:
         with pytest.raises(ValueError, match="out of range"):
@@ -321,28 +322,28 @@ class TestFractionalHorizontalTwoThirds:
 
 class TestFractionalQuarterRect:
     def test_slot1_top_left(self) -> None:
-        (x, w), (y, h) = _fractional_quarter_rect(Fraction(0), Fraction(0), Fraction(1), Fraction(1), 1)
-        assert (x, w) == (Fraction(0), Fraction(1, 2))
-        assert (y, h) == (Fraction(0), Fraction(1, 2))
+        rect = _fractional_quarter_rect(UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)), 1)
+        assert (rect.left, rect.width) == (Fraction(0), Fraction(1, 2))
+        assert (rect.top, rect.height) == (Fraction(0), Fraction(1, 2))
 
     def test_slot2_top_right(self) -> None:
-        (x, w), (y, h) = _fractional_quarter_rect(Fraction(0), Fraction(0), Fraction(1), Fraction(1), 2)
-        assert x == Fraction(1, 2)
-        assert y == Fraction(0)
+        rect = _fractional_quarter_rect(UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)), 2)
+        assert rect.left == Fraction(1, 2)
+        assert rect.top == Fraction(0)
 
     def test_slot3_bottom_right(self) -> None:
-        (x, w), (y, h) = _fractional_quarter_rect(Fraction(0), Fraction(0), Fraction(1), Fraction(1), 3)
-        assert x == Fraction(1, 2)
-        assert y == Fraction(1, 2)
+        rect = _fractional_quarter_rect(UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)), 3)
+        assert rect.left == Fraction(1, 2)
+        assert rect.top == Fraction(1, 2)
 
     def test_slot4_bottom_left(self) -> None:
-        (x, w), (y, h) = _fractional_quarter_rect(Fraction(0), Fraction(0), Fraction(1), Fraction(1), 4)
-        assert x == Fraction(0)
-        assert y == Fraction(1, 2)
+        rect = _fractional_quarter_rect(UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)), 4)
+        assert rect.left == Fraction(0)
+        assert rect.top == Fraction(1, 2)
 
     def test_invalid_slot_raises(self) -> None:
         with pytest.raises(ValueError, match="out of range"):
-            _fractional_quarter_rect(Fraction(0), Fraction(0), Fraction(1), Fraction(1), 5)
+            _fractional_quarter_rect(UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1)), 5)
 
 
 # ---------------------------------------------------------------------------
@@ -352,23 +353,23 @@ class TestFractionalQuarterRect:
 
 class TestHorizontalFraction:
     def test_slot1_of_2_even_width(self) -> None:
-        x, w = _horizontal_fraction(0, 1000, 2, 1)
-        assert x == 0
-        assert w == 500
+        span = _horizontal_fraction(0, 1000, 2, 1)
+        assert span.start == 0
+        assert span.length == 500
 
     def test_slot2_of_2_even_width(self) -> None:
-        x, w = _horizontal_fraction(0, 1000, 2, 2)
-        assert x == 500
-        assert w == 500
+        span = _horizontal_fraction(0, 1000, 2, 2)
+        assert span.start == 500
+        assert span.length == 500
 
     def test_last_slot_absorbs_remainder(self) -> None:
         # 1001 / 3 = 333 remainder 2; last slot gets remainder
-        x, w = _horizontal_fraction(0, 1001, 3, 3)
-        assert x + w == 1001
+        span = _horizontal_fraction(0, 1001, 3, 3)
+        assert span.start + span.length == 1001
 
     def test_left_offset_applied(self) -> None:
-        x, w = _horizontal_fraction(100, 600, 2, 1)
-        assert x == 100
+        span = _horizontal_fraction(100, 600, 2, 1)
+        assert span.start == 100
 
     def test_out_of_range_raises(self) -> None:
         with pytest.raises(ValueError):
@@ -377,14 +378,14 @@ class TestHorizontalFraction:
 
 class TestVerticalFraction:
     def test_slot1_of_2(self) -> None:
-        y, h = _vertical_fraction(0, 800, 2, 1)
-        assert y == 0
-        assert h == 400
+        span = _vertical_fraction(0, 800, 2, 1)
+        assert span.start == 0
+        assert span.length == 400
 
     def test_slot2_of_2(self) -> None:
-        y, h = _vertical_fraction(0, 800, 2, 2)
-        assert y == 400
-        assert h == 400
+        span = _vertical_fraction(0, 800, 2, 2)
+        assert span.start == 400
+        assert span.length == 400
 
     def test_out_of_range_raises(self) -> None:
         with pytest.raises(ValueError):
@@ -393,18 +394,18 @@ class TestVerticalFraction:
 
 class TestHorizontalTwoThirds:
     def test_slot1_left_two_thirds(self) -> None:
-        x, w = _horizontal_two_thirds(0, 900, 1)
-        assert x == 0
-        assert w == 600
+        span = _horizontal_two_thirds(0, 900, 1)
+        assert span.start == 0
+        assert span.length == 600
 
     def test_slot2_right_two_thirds(self) -> None:
-        x, w = _horizontal_two_thirds(0, 900, 2)
-        assert x == 300
-        assert w == 600
+        span = _horizontal_two_thirds(0, 900, 2)
+        assert span.start == 300
+        assert span.length == 600
 
     def test_slot2_absorbs_remainder(self) -> None:
-        x, w = _horizontal_two_thirds(0, 1001, 2)
-        assert x + w == 1001
+        span = _horizontal_two_thirds(0, 1001, 2)
+        assert span.start + span.length == 1001
 
     def test_invalid_slot_raises(self) -> None:
         with pytest.raises(ValueError):
@@ -413,28 +414,28 @@ class TestHorizontalTwoThirds:
 
 class TestQuarterRect:
     def test_slot1_top_left(self) -> None:
-        (x, w), (y, h) = _quarter_rect(0, 0, 1000, 800, 1)
-        assert x == 0
-        assert y == 0
+        rect = _quarter_rect(Rect(left=0, top=0, width=1000, height=800), 1)
+        assert rect.left == 0
+        assert rect.top == 0
 
     def test_slot2_top_right(self) -> None:
-        (x, w), (y, h) = _quarter_rect(0, 0, 1000, 800, 2)
-        assert x == 500
-        assert y == 0
+        rect = _quarter_rect(Rect(left=0, top=0, width=1000, height=800), 2)
+        assert rect.left == 500
+        assert rect.top == 0
 
     def test_slot3_bottom_right(self) -> None:
-        (x, w), (y, h) = _quarter_rect(0, 0, 1000, 800, 3)
-        assert x == 500
-        assert y == 400
+        rect = _quarter_rect(Rect(left=0, top=0, width=1000, height=800), 3)
+        assert rect.left == 500
+        assert rect.top == 400
 
     def test_slot4_bottom_left(self) -> None:
-        (x, w), (y, h) = _quarter_rect(0, 0, 1000, 800, 4)
-        assert x == 0
-        assert y == 400
+        rect = _quarter_rect(Rect(left=0, top=0, width=1000, height=800), 4)
+        assert rect.left == 0
+        assert rect.top == 400
 
     def test_invalid_slot_raises(self) -> None:
         with pytest.raises(ValueError):
-            _quarter_rect(0, 0, 1000, 800, 0)
+            _quarter_rect(Rect(left=0, top=0, width=1000, height=800), 0)
 
 
 # ---------------------------------------------------------------------------

@@ -361,11 +361,10 @@ def restore(
             load_plan_context(config_path, enable_features=enable_feature, disable_features=disable_feature)
         )
         if shortfall is not None:
-            required, live = shortfall
-            note_path = open_monitor_shortfall_note(required, live)
+            note_path = open_monitor_shortfall_note(shortfall.required, shortfall.live)
             console.print(
-                f"[yellow]Workspace restore skipped:[/yellow] plan needs {required} screens, "
-                f"only {live} detected. Opened note {note_path}."
+                f"[yellow]Workspace restore skipped:[/yellow] plan needs {shortfall.required} screens, "
+                f"only {shortfall.live} detected. Opened note {note_path}."
             )
             raise typer.Exit(code=0)
 

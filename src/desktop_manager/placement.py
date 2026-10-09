@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -14,6 +15,65 @@ from desktop_manager.models import (
     Rect,
     WorkspacePlan,
 )
+
+
+@dataclass(slots=True, frozen=True)
+class Span[N: (int, Fraction)]:
+    """One axis of a slot: where it starts and how long it is."""
+
+    start: N
+    length: N
+
+
+@dataclass(slots=True, frozen=True)
+class UnitRect:
+    """A placement as fractions of its screen's work area."""
+
+    left: Fraction
+    top: Fraction
+    width: Fraction
+    height: Fraction
+
+    @property
+    def right(self) -> Fraction:
+        return self.left + self.width
+
+    @property
+    def bottom(self) -> Fraction:
+        return self.top + self.height
+
+    def with_columns(self, span: Span[Fraction]) -> UnitRect:
+        return replace(self, left=span.start, width=span.length)
+
+    def with_rows(self, span: Span[Fraction]) -> UnitRect:
+        return replace(self, top=span.start, height=span.length)
+
+
+_FULL_SCREEN = UnitRect(Fraction(0), Fraction(0), Fraction(1), Fraction(1))
+
+#: Quarter slots run clockwise from the top left.
+_QUARTER_COLUMN = {1: 1, 2: 2, 3: 2, 4: 1}
+_QUARTER_ROW = {1: 1, 2: 1, 3: 2, 4: 2}
+
+
+@dataclass(slots=True, frozen=True)
+class Coverage:
+    """How much of a screen no window covers, and how much more than one does."""
+
+    empty: Fraction
+    overlap: Fraction
+
+
+@dataclass(slots=True, frozen=True)
+class MonitorShortfall:
+    required: int
+    live: int
+
+
+@dataclass(slots=True, frozen=True)
+class _LayoutMatch:
+    layout: PlacementLayout
+    score: float
 
 
 def placement_spec(
@@ -207,21 +267,21 @@ def validate_plan_structure(
                 issues.append(f"{desktop.name}: screen {screen_number} is empty")
                 continue
 
-            empty_fraction, overlap_fraction = coverage_summary(screen_rects)
-            if empty_fraction > 0:
+            coverage = coverage_summary(screen_rects)
+            if coverage.empty > 0:
                 issues.append(
-                    f"{desktop.name}: screen {screen_number} leaves {_format_fraction_percent(empty_fraction)} empty"
+                    f"{desktop.name}: screen {screen_number} leaves {_format_fraction_percent(coverage.empty)} empty"
                 )
-            if strict and overlap_fraction > 0:
+            if strict and coverage.overlap > 0:
                 issues.append(
-                    f"{desktop.name}: screen {screen_number} overlaps {_format_fraction_percent(overlap_fraction)}"
+                    f"{desktop.name}: screen {screen_number} overlaps {_format_fraction_percent(coverage.overlap)}"
                 )
 
     return issues
 
 
-def monitor_shortfall(plan: WorkspacePlan) -> tuple[int, int] | None:
-    """Return ``(required, live)`` when fewer monitors are live than the plan needs.
+def monitor_shortfall(plan: WorkspacePlan) -> MonitorShortfall | None:
+    """The shortfall when fewer monitors are live than the plan needs.
 
     ``required`` is the highest screen index referenced by any placement -- the same
     set :func:`validate_plan` checks against the detected monitor count. ``live`` is
@@ -242,7 +302,7 @@ def monitor_shortfall(plan: WorkspacePlan) -> tuple[int, int] | None:
     except Exception:
         return None
     if 0 < live < required:
-        return required, live
+        return MonitorShortfall(required, live)
     return None
 
 
@@ -306,25 +366,21 @@ def resolve_screen_count(plan: WorkspacePlan, expected_screen_count: int | None 
     return max(referenced_screens, default=0)
 
 
-def normalized_placement_rect(placement: PlacementSpec) -> tuple[Fraction, Fraction, Fraction, Fraction]:
-    left = Fraction(0)
-    top = Fraction(0)
-    width = Fraction(1)
-    height = Fraction(1)
-    left, top, width, height = _normalized_rect_from_layout(left, top, width, height, placement.layout)
+def normalized_placement_rect(placement: PlacementSpec) -> UnitRect:
+    rect = _normalized_rect_from_layout(_FULL_SCREEN, placement.layout)
     if placement.subdivide is not None:
-        left, top, width, height = _normalized_rect_from_layout(left, top, width, height, placement.subdivide)
-    return left, top, width, height
+        rect = _normalized_rect_from_layout(rect, placement.subdivide)
+    return rect
 
 
-def coverage_summary(rects: list[tuple[Fraction, Fraction, Fraction, Fraction]]) -> tuple[Fraction, Fraction]:
+def coverage_summary(rects: list[UnitRect]) -> Coverage:
     xs = {Fraction(0), Fraction(1)}
     ys = {Fraction(0), Fraction(1)}
-    for left, top, width, height in rects:
-        xs.add(left)
-        xs.add(left + width)
-        ys.add(top)
-        ys.add(top + height)
+    for rect in rects:
+        xs.add(rect.left)
+        xs.add(rect.right)
+        ys.add(rect.top)
+        ys.add(rect.bottom)
 
     sorted_xs = sorted(xs)
     sorted_ys = sorted(ys)
@@ -337,93 +393,73 @@ def coverage_summary(rects: list[tuple[Fraction, Fraction, Fraction, Fraction]])
             if area <= 0:
                 continue
             coverage_count = sum(
-                1
-                for left, top, width, height in rects
-                if left <= x0 and top <= y0 and left + width >= x1 and top + height >= y1
+                1 for rect in rects if rect.left <= x0 and rect.top <= y0 and rect.right >= x1 and rect.bottom >= y1
             )
             if coverage_count == 0:
                 empty += area
             elif coverage_count > 1:
                 overlap += area
 
-    return empty, overlap
+    return Coverage(empty, overlap)
 
 
 def _format_fraction_percent(value: Fraction) -> str:
     return f"{float(value * 100):.1f}%"
 
 
-def _normalized_rect_from_layout(
-    left: Fraction, top: Fraction, width: Fraction, height: Fraction, layout: PlacementLayout
-) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+def _normalized_rect_from_layout(rect: UnitRect, layout: PlacementLayout) -> UnitRect:
     if layout.mode == "full":
-        return left, top, width, height
+        return rect
     if layout.mode == "halves":
-        return _normalized_rect_for_halves(left, top, width, height, layout)
+        return _normalized_rect_for_halves(rect, layout)
     if layout.mode == "thirds":
-        x, w = _fractional_horizontal_fraction(left, width, 3, layout.slot)
-        return x, top, w, height
+        return rect.with_columns(_fractional_horizontal_fraction(rect.left, rect.width, 3, layout.slot))
     if layout.mode == "two-thirds":
-        x, w = _fractional_horizontal_two_thirds(left, width, layout.slot)
-        return x, top, w, height
+        return rect.with_columns(_fractional_horizontal_two_thirds(rect.left, rect.width, layout.slot))
     if layout.mode == "quarters":
-        (x, w), (y, h) = _fractional_quarter_rect(left, top, width, height, layout.slot)
-        return x, y, w, h
+        return _fractional_quarter_rect(rect, layout.slot)
     raise ValueError(f"Unknown layout mode: {layout.mode}")
 
 
-def _normalized_rect_for_halves(
-    left: Fraction, top: Fraction, width: Fraction, height: Fraction, layout: PlacementLayout
-) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+def _normalized_rect_for_halves(rect: UnitRect, layout: PlacementLayout) -> UnitRect:
     orientation = layout.orientation or "vertical"
     if orientation == "vertical":
-        x, w = _fractional_horizontal_fraction(left, width, 2, layout.slot)
-        return x, top, w, height
+        return rect.with_columns(_fractional_horizontal_fraction(rect.left, rect.width, 2, layout.slot))
     if orientation == "horizontal":
-        y, h = _fractional_vertical_fraction(top, height, 2, layout.slot)
-        return left, y, width, h
+        return rect.with_rows(_fractional_vertical_fraction(rect.top, rect.height, 2, layout.slot))
     raise ValueError(f"Unknown halves orientation: {orientation}")
 
 
-def _fractional_horizontal_fraction(
-    left: Fraction, width: Fraction, denominator: int, index: int
-) -> tuple[Fraction, Fraction]:
+def _fractional_horizontal_fraction(left: Fraction, width: Fraction, denominator: int, index: int) -> Span[Fraction]:
     if index < 1 or index > denominator:
         raise ValueError(f"Horizontal fraction index out of range: {index}/{denominator}")
     slice_width = width / denominator
-    return left + slice_width * (index - 1), slice_width
+    return Span(left + slice_width * (index - 1), slice_width)
 
 
-def _fractional_vertical_fraction(
-    top: Fraction, height: Fraction, denominator: int, index: int
-) -> tuple[Fraction, Fraction]:
+def _fractional_vertical_fraction(top: Fraction, height: Fraction, denominator: int, index: int) -> Span[Fraction]:
     if index < 1 or index > denominator:
         raise ValueError(f"Vertical fraction index out of range: {index}/{denominator}")
     slice_height = height / denominator
-    return top + slice_height * (index - 1), slice_height
+    return Span(top + slice_height * (index - 1), slice_height)
 
 
-def _fractional_horizontal_two_thirds(left: Fraction, width: Fraction, index: int) -> tuple[Fraction, Fraction]:
+def _fractional_horizontal_two_thirds(left: Fraction, width: Fraction, index: int) -> Span[Fraction]:
     third_width = width / 3
     if index == 1:
-        return left, third_width * 2
+        return Span(left, third_width * 2)
     if index == 2:
-        return left + third_width, third_width * 2
+        return Span(left + third_width, third_width * 2)
     raise ValueError(f"Two-thirds index out of range: {index}")
 
 
-def _fractional_quarter_rect(
-    left: Fraction, top: Fraction, width: Fraction, height: Fraction, index: int
-) -> tuple[tuple[Fraction, Fraction], tuple[Fraction, Fraction]]:
-    if index == 1:
-        return _fractional_horizontal_fraction(left, width, 2, 1), _fractional_vertical_fraction(top, height, 2, 1)
-    if index == 2:
-        return _fractional_horizontal_fraction(left, width, 2, 2), _fractional_vertical_fraction(top, height, 2, 1)
-    if index == 3:
-        return _fractional_horizontal_fraction(left, width, 2, 2), _fractional_vertical_fraction(top, height, 2, 2)
-    if index == 4:
-        return _fractional_horizontal_fraction(left, width, 2, 1), _fractional_vertical_fraction(top, height, 2, 2)
-    raise ValueError(f"Quarter index out of range: {index}")
+def _fractional_quarter_rect(rect: UnitRect, index: int) -> UnitRect:
+    if index not in _QUARTER_COLUMN:
+        raise ValueError(f"Quarter index out of range: {index}")
+    column, row = _QUARTER_COLUMN[index], _QUARTER_ROW[index]
+    return rect.with_columns(_fractional_horizontal_fraction(rect.left, rect.width, 2, column)).with_rows(
+        _fractional_vertical_fraction(rect.top, rect.height, 2, row)
+    )
 
 
 def placement_rect_for(placement: PlacementSpec) -> Rect:
@@ -436,73 +472,73 @@ def placement_rect_for(placement: PlacementSpec) -> Rect:
     return rect
 
 
+def _with_columns(rect: Rect, span: Span[int]) -> Rect:
+    return Rect(left=span.start, top=rect.top, width=span.length, height=rect.height)
+
+
+def _with_rows(rect: Rect, span: Span[int]) -> Rect:
+    return Rect(left=rect.left, top=span.start, width=rect.width, height=span.length)
+
+
 def _rect_from_layout(rect: Rect, layout: PlacementLayout) -> Rect:
     if layout.mode == "full":
         return rect
     if layout.mode == "halves":
         return _rect_for_halves(rect, layout)
     if layout.mode == "thirds":
-        x, w = _horizontal_fraction(rect.left, rect.width, 3, layout.slot)
-        return Rect(left=x, top=rect.top, width=w, height=rect.height)
+        return _with_columns(rect, _horizontal_fraction(rect.left, rect.width, 3, layout.slot))
     if layout.mode == "two-thirds":
-        x, w = _horizontal_two_thirds(rect.left, rect.width, layout.slot)
-        return Rect(left=x, top=rect.top, width=w, height=rect.height)
+        return _with_columns(rect, _horizontal_two_thirds(rect.left, rect.width, layout.slot))
     if layout.mode == "quarters":
-        (x, w), (y, h) = _quarter_rect(rect.left, rect.top, rect.width, rect.height, layout.slot)
-        return Rect(left=x, top=y, width=w, height=h)
+        return _quarter_rect(rect, layout.slot)
     raise ValueError(f"Unknown layout mode: {layout.mode}")
 
 
 def _rect_for_halves(rect: Rect, layout: PlacementLayout) -> Rect:
     orientation = layout.orientation or "vertical"
     if orientation == "vertical":
-        x, w = _horizontal_fraction(rect.left, rect.width, 2, layout.slot)
-        return Rect(left=x, top=rect.top, width=w, height=rect.height)
+        return _with_columns(rect, _horizontal_fraction(rect.left, rect.width, 2, layout.slot))
     if orientation == "horizontal":
-        y, h = _vertical_fraction(rect.top, rect.height, 2, layout.slot)
-        return Rect(left=rect.left, top=y, width=rect.width, height=h)
+        return _with_rows(rect, _vertical_fraction(rect.top, rect.height, 2, layout.slot))
     raise ValueError(f"Unknown halves orientation: {orientation}")
 
 
-def _horizontal_fraction(left: int, width: int, denominator: int, index: int) -> tuple[int, int]:
+def _horizontal_fraction(left: int, width: int, denominator: int, index: int) -> Span[int]:
     if index < 1 or index > denominator:
         raise ValueError(f"Horizontal fraction index out of range: {index}/{denominator}")
     slice_width = max(1, width // denominator)
     x = left + slice_width * (index - 1)
     if index == denominator:
-        return x, width - slice_width * (denominator - 1)
-    return x, slice_width
+        return Span(x, width - slice_width * (denominator - 1))
+    return Span(x, slice_width)
 
 
-def _vertical_fraction(top: int, height: int, denominator: int, index: int) -> tuple[int, int]:
+def _vertical_fraction(top: int, height: int, denominator: int, index: int) -> Span[int]:
     if index < 1 or index > denominator:
         raise ValueError(f"Vertical fraction index out of range: {index}/{denominator}")
     slice_height = max(1, height // denominator)
     y = top + slice_height * (index - 1)
     if index == denominator:
-        return y, height - slice_height * (denominator - 1)
-    return y, slice_height
+        return Span(y, height - slice_height * (denominator - 1))
+    return Span(y, slice_height)
 
 
-def _horizontal_two_thirds(left: int, width: int, index: int) -> tuple[int, int]:
+def _horizontal_two_thirds(left: int, width: int, index: int) -> Span[int]:
     third_width = max(1, width // 3)
     if index == 1:
-        return left, third_width * 2
+        return Span(left, third_width * 2)
     if index == 2:
-        return left + third_width, width - third_width
+        return Span(left + third_width, width - third_width)
     raise ValueError(f"Two-thirds index out of range: {index}")
 
 
-def _quarter_rect(left: int, top: int, width: int, height: int, index: int) -> tuple[tuple[int, int], tuple[int, int]]:
-    if index == 1:
-        return _horizontal_fraction(left, width, 2, 1), _vertical_fraction(top, height, 2, 1)
-    if index == 2:
-        return _horizontal_fraction(left, width, 2, 2), _vertical_fraction(top, height, 2, 1)
-    if index == 3:
-        return _horizontal_fraction(left, width, 2, 2), _vertical_fraction(top, height, 2, 2)
-    if index == 4:
-        return _horizontal_fraction(left, width, 2, 1), _vertical_fraction(top, height, 2, 2)
-    raise ValueError(f"Quarter index out of range: {index}")
+def _quarter_rect(rect: Rect, index: int) -> Rect:
+    if index not in _QUARTER_COLUMN:
+        raise ValueError(f"Quarter index out of range: {index}")
+    column, row = _QUARTER_COLUMN[index], _QUARTER_ROW[index]
+    columns = _horizontal_fraction(rect.left, rect.width, 2, column)
+    rows = _vertical_fraction(rect.top, rect.height, 2, row)
+    return Rect(left=columns.start, top=rows.start, width=columns.length, height=rows.length)
 
 
 def infer_placement_for_window(hwnd: int) -> PlacementSpec | None:
@@ -518,9 +554,9 @@ def infer_placement_for_window(hwnd: int) -> PlacementSpec | None:
         screen_match = _infer_layout_for_rect(rect, screen.bounds)
         if screen_match is None:
             continue
-        placement, score = screen_match
-        if score > best_score:
-            best_score = score
+        placement = screen_match.layout
+        if screen_match.score > best_score:
+            best_score = screen_match.score
             best_match = PlacementSpec(screen=screen.screen_number, layout=placement)
 
         for subdivide in _candidate_subdivide_layouts():
@@ -534,7 +570,7 @@ def infer_placement_for_window(hwnd: int) -> PlacementSpec | None:
     return best_match if best_score >= 0.82 else None
 
 
-def _infer_layout_for_rect(rect: Rect, screen_rect: Rect) -> tuple[PlacementLayout, float] | None:
+def _infer_layout_for_rect(rect: Rect, screen_rect: Rect) -> _LayoutMatch | None:
     best_layout: PlacementLayout | None = None
     best_score = 0.0
     for layout in _candidate_layouts():
@@ -545,7 +581,7 @@ def _infer_layout_for_rect(rect: Rect, screen_rect: Rect) -> tuple[PlacementLayo
             best_layout = layout
     if best_layout is None:
         return None
-    return best_layout, best_score
+    return _LayoutMatch(best_layout, best_score)
 
 
 def _candidate_layouts() -> list[PlacementLayout]:

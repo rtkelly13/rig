@@ -19,7 +19,7 @@ from desktop_manager.models import (
     PlacementSpec,
     WorkspacePlan,
 )
-from desktop_manager.placement import monitor_shortfall
+from desktop_manager.placement import MonitorShortfall, monitor_shortfall
 from desktop_manager.restore import open_monitor_shortfall_note
 
 
@@ -45,7 +45,7 @@ class TestMonitorShortfall:
     def test_shortfall_when_fewer_live_than_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("sys.platform", "win32")
         monkeypatch.setattr("desktop_manager.win32.monitor_work_areas", lambda: [(0, 0, 1920, 1080)])
-        assert monitor_shortfall(_plan(1, 2, 3)) == (3, 1)
+        assert monitor_shortfall(_plan(1, 2, 3)) == MonitorShortfall(required=3, live=1)
 
     def test_none_when_enough_monitors(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("sys.platform", "win32")
