@@ -9,6 +9,7 @@ from typing import Final
 from rich.console import Console
 
 from shared_utilities.skills.engine import (
+    SkillFrontmatter,
     discover_all_skills,
     get_system_directory,
     install_skill_link,
@@ -34,16 +35,16 @@ class SkillManifest:
     plugin_name: str = "local"
 
 
-def parse_skill_frontmatter(skill_md: Path) -> tuple[str, str]:
+def parse_skill_frontmatter(skill_md: Path) -> SkillFrontmatter:
     """Use the canonical YAML-aware parser."""
     from shared_utilities.skills.engine import parse_skill_frontmatter as parse
 
     return parse(skill_md)
 
 
-def get_global_agent_skill_dirs() -> list[tuple[str, Path]]:
-    """Return canonical target directories, including the cross-agent path."""
-    return [(CLI_SYSTEM_DISPLAY_NAMES[system], get_system_directory(system)) for system in CliSystem]
+def get_global_agent_skill_dirs() -> dict[str, Path]:
+    """Canonical target directories by display name, including the cross-agent path."""
+    return {CLI_SYSTEM_DISPLAY_NAMES[system]: get_system_directory(system) for system in CliSystem}
 
 
 def get_registered_plugins() -> list[SkillPluginSource]:

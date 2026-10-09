@@ -11,7 +11,9 @@ in line with ADR 0015: never clobber what the user wrote.
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from rich.console import Console
 
@@ -73,14 +75,19 @@ def render() -> str:
     return f"{BEGIN}\n{MANAGED_BLOCK}{END}\n"
 
 
-def merge_estate_rules(existing: str | None) -> tuple[str, str]:
-    """Splice the managed block into existing content.
+@dataclass(frozen=True, slots=True)
+class EstateRulesMerge:
+    """The AGENTS.md content to write, and what writing it would do."""
 
-    Returns (content, action) where action is 'created', 'updated' or 'unchanged'.
-    """
+    content: str
+    action: Literal["created", "updated", "unchanged"]
+
+
+def merge_estate_rules(existing: str | None) -> EstateRulesMerge:
+    """Splice the managed block into existing content."""
     block = render()
     if existing is None:
-        return f"{HEADER}\n{block}", "created"
+        return EstateRulesMerge(f"{HEADER}\n{block}", "created")
 
     if BEGIN in existing and END in existing:
         head = existing[: existing.index(BEGIN)]
@@ -90,7 +97,7 @@ def merge_estate_rules(existing: str | None) -> tuple[str, str]:
         # No markers: append rather than overwrite. The user's file wins.
         new = existing.rstrip("\n") + f"\n\n{block}"
 
-    return new, ("unchanged" if new == existing else "updated")
+    return EstateRulesMerge(new, "unchanged" if new == existing else "updated")
 
 
 def setup_estate_rules(dry_run: bool = False, root: Path | None = None) -> None:
@@ -102,7 +109,8 @@ def setup_estate_rules(dry_run: bool = False, root: Path | None = None) -> None:
 
     target = base / "AGENTS.md"
     existing = target.read_text(encoding="utf-8") if target.is_file() else None
-    content, action = merge_estate_rules(existing)
+    merged = merge_estate_rules(existing)
+    content, action = merged.content, merged.action
 
     if action == "unchanged":
         console.print(f"[green]✓ Estate agent rules up to date:[/green] {target}")

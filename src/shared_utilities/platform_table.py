@@ -16,15 +16,16 @@ import importlib
 import sys
 import tomllib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
 
 import click
 import typer
 import typer.main
+from pydantic import StrictStr
 
 from shared_utilities.platforms import Platform, platform_label, supported_platforms
+from shared_utilities.typed_json import decode
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 START_MARKER = "<!-- platform-table:start -->"
@@ -61,13 +62,21 @@ class CommandRecord:
         return " ".join(self.path)
 
 
+@dataclass(frozen=True, slots=True)
+class _Project:
+    scripts: dict[str, StrictStr] = field(default_factory=dict[str, StrictStr])
+
+
+@dataclass(frozen=True, slots=True)
+class _Pyproject:
+    project: _Project = field(default_factory=_Project)
+
+
 def load_entry_points(pyproject: Path | None = None) -> list[EntryPoint]:
     """The console scripts declared in ``pyproject.toml``, in file order."""
     path = pyproject or REPO_ROOT / "pyproject.toml"
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    project = cast(dict[str, object], data.get("project", {}))
-    scripts = cast(dict[str, str], project.get("scripts", {}))
-    return [EntryPoint(script=name, target=target) for name, target in scripts.items()]
+    pyproject_file = decode(_Pyproject, tomllib.loads(path.read_text(encoding="utf-8")))
+    return [EntryPoint(script=name, target=target) for name, target in pyproject_file.project.scripts.items()]
 
 
 def resolve_app(entry: EntryPoint) -> typer.Typer | None:
@@ -129,14 +138,19 @@ def splice_readme(readme: str, table: str) -> str:
     return f"{head}\n\n{table}\n\n{readme[end:]}"
 
 
+class _Args(argparse.Namespace):
+    write: bool = False
+    readme: Path = REPO_ROOT / "README.md"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render the README table of platform-restricted commands.")
     parser.add_argument("--write", action="store_true", help="Rewrite the table in README.md.")
     parser.add_argument("--readme", type=Path, default=REPO_ROOT / "README.md")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=_Args())
     table = render_table(restricted_commands())
-    readme_path = cast(Path, args.readme)
-    if not cast(bool, args.write):
+    readme_path = args.readme
+    if not args.write:
         sys.stdout.write(table + "\n")
         return 0
     current = readme_path.read_text(encoding="utf-8")

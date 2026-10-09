@@ -142,7 +142,8 @@ def test_non_string_allow_entries_are_kept_as_their_string_form():
 
 
 def test_estate_rules_created_when_absent():
-    content, action = merge_estate_rules(None)
+    merged = merge_estate_rules(None)
+    content, action = merged.content, merged.action
 
     assert action == "created"
     assert content.startswith("# AGENTS.md")
@@ -152,11 +153,12 @@ def test_estate_rules_created_when_absent():
 
 def test_estate_rules_refresh_preserves_content_outside_markers():
     """Hand-written sections above and below the block survive a refresh."""
-    existing, _ = merge_estate_rules(None)
+    existing = merge_estate_rules(None).content
     existing = existing.replace(END, END + "\n\n## My own notes\n\nKeep me.\n")
     existing = existing.replace(BEGIN, "## Preamble\n\nAlso keep me.\n\n" + BEGIN)
 
-    refreshed, action = merge_estate_rules(existing)
+    merged = merge_estate_rules(existing)
+    refreshed, action = merged.content, merged.action
 
     assert "Keep me." in refreshed
     assert "Also keep me." in refreshed
@@ -168,7 +170,8 @@ def test_estate_rules_never_overwrite_an_unmanaged_file():
     """A file with no markers is appended to, never replaced."""
     existing = "# AGENTS.md\n\nMy hand-written estate rules.\n"
 
-    content, action = merge_estate_rules(existing)
+    merged = merge_estate_rules(existing)
+    content, action = merged.content, merged.action
 
     assert "My hand-written estate rules." in content
     assert BEGIN in content
@@ -176,8 +179,9 @@ def test_estate_rules_never_overwrite_an_unmanaged_file():
 
 
 def test_estate_rules_are_idempotent():
-    once, _ = merge_estate_rules(None)
-    twice, action = merge_estate_rules(once)
+    once = merge_estate_rules(None).content
+    merged = merge_estate_rules(once)
+    twice, action = merged.content, merged.action
 
     assert twice == once
     assert action == "unchanged"

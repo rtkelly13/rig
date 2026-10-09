@@ -5,10 +5,11 @@ from __future__ import annotations
 import fnmatch
 import shutil
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Annotated
 
-from pydantic import TypeAdapter
+from pydantic import StrictStr, TypeAdapter, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
 from yaml import YAMLError, safe_load
 
 from shared_utilities.skills.models import (
@@ -19,6 +20,7 @@ from shared_utilities.skills.models import (
     SkillsAuditReport,
     SystemSkillStatus,
 )
+from shared_utilities.typed_json import try_decode
 
 
 def get_canonical_repo_skills_dir() -> Path:
@@ -267,39 +269,61 @@ def get_system_directory(system: CliSystem, home: Path | None = None) -> Path:
             return base_home / ".agents" / "skills"
 
 
-def parse_skill_frontmatter(skill_md: Path) -> tuple[str, str]:
+def _or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    """A field of the wrong type reads as absent; the other fields still count."""
+    try:
+        return handler(value)
+    except ValidationError:
+        return None
+
+
+type _Lenient[T] = Annotated[T | None, WrapValidator(_or_none)]
+
+
+@dataclass(frozen=True, slots=True)
+class _FrontmatterInput:
+    """The SKILL.md frontmatter fields this module reads."""
+
+    name: _Lenient[StrictStr] = None
+    description: _Lenient[StrictStr] = None
+
+
+@dataclass(frozen=True, slots=True)
+class SkillFrontmatter:
+    """The name and one-line description a SKILL.md declares."""
+
+    name: str
+    description: str
+
+
+def parse_skill_frontmatter(skill_md: Path) -> SkillFrontmatter:
     """Extract name and description from SKILL.md YAML frontmatter."""
     default_name = skill_md.parent.name
     default_desc = "Custom AI agent skill"
 
     if not skill_md.is_file():
-        return default_name, default_desc
+        return SkillFrontmatter(default_name, default_desc)
 
     try:
         content = skill_md.read_text(encoding="utf-8", errors="replace")
         if not content.startswith("---"):
-            return default_name, default_desc
+            return SkillFrontmatter(default_name, default_desc)
 
         parts = content.split("---", 2)
         if len(parts) < 3:
-            return default_name, default_desc
+            return SkillFrontmatter(default_name, default_desc)
 
-        loaded_metadata = safe_load(parts[1])
-        if not isinstance(loaded_metadata, dict):
-            return default_name, default_desc
-        metadata = cast(dict[str, object], loaded_metadata)
+        metadata = try_decode(_FrontmatterInput, safe_load(parts[1]))
+        if metadata is None:
+            return SkillFrontmatter(default_name, default_desc)
 
-        name = metadata.get("name", default_name)
-        desc = metadata.get("description", default_desc)
-        if not isinstance(name, str) or not name.strip():
-            name = default_name
-        if not isinstance(desc, str) or not desc.strip():
-            desc = default_desc
-        return name.strip().strip("'\""), " ".join(desc.split())
+        name = metadata.name if metadata.name and metadata.name.strip() else default_name
+        desc = metadata.description if metadata.description and metadata.description.strip() else default_desc
+        return SkillFrontmatter(name.strip().strip("'\""), " ".join(desc.split()))
     except (OSError, UnicodeError, YAMLError):
         pass
 
-    return default_name, default_desc
+    return SkillFrontmatter(default_name, default_desc)
 
 
 def discover_all_skills(
@@ -372,7 +396,8 @@ def discover_all_skills(
                 continue
 
             folder = skill_md.parent
-            name, desc = parse_skill_frontmatter(skill_md)
+            frontmatter = parse_skill_frontmatter(skill_md)
+            name, desc = frontmatter.name, frontmatter.description
 
             effective_source = source_name
             if "vendored" in skill_md.parts:

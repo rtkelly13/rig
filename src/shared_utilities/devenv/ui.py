@@ -7,7 +7,7 @@ import io
 import json
 import os
 import sys
-from typing import IO, Any, cast
+from typing import TextIO
 
 from rich import box
 from rich.console import Console
@@ -30,7 +30,7 @@ def is_plain_mode() -> bool:
     return TerminalState.plain_mode
 
 
-def _stdout_supports_unicode(file: Any = None) -> bool:
+def _stdout_supports_unicode(file: TextIO | None = None) -> bool:
     """Return True if file (default sys.stdout) can render Unicode safely."""
     f = file or sys.stdout
 
@@ -48,8 +48,7 @@ def _stdout_supports_unicode(file: Any = None) -> bool:
         return True
 
     # Encoding probe
-    raw_enc = getattr(f, "encoding", None)
-    encoding = raw_enc if isinstance(raw_enc, str) and raw_enc else "ascii"
+    encoding = f.encoding or "ascii"
     if encoding.lower() in ("utf-8", "utf8", "utf_8"):
         return True
 
@@ -143,54 +142,65 @@ def sanitize_text(text: str) -> str:
     for symbol, replacement in _UNICODE_REPLACEMENTS.items():
         cleaned = cleaned.replace(symbol, replacement)
 
-    encoding = getattr(sys.stdout, "encoding", None)
+    encoding = sys.stdout.encoding
     if encoding:
         with contextlib.suppress(Exception):
             cleaned = cleaned.encode(encoding, errors="replace").decode(encoding)
     return cleaned
 
 
-class _SanitizingWriter:
-    """Proxy writer that sanitizes Unicode on write() for non-Unicode environments."""
+class _SanitizingWriter(io.StringIO):
+    """Text stream that sanitizes Unicode on write() for non-Unicode environments, then forwards it."""
 
-    __slots__ = ("_explicit",)
-
-    def __init__(self, file: IO[str] | None = None) -> None:
+    def __init__(self, file: TextIO | None = None) -> None:
+        super().__init__()
         self._explicit = file
 
     @property
-    def _file(self) -> IO[str]:
+    def _file(self) -> TextIO:
         return self._explicit if self._explicit is not None else sys.stdout
 
-    def write(self, text: str) -> int:
-        return self._file.write(sanitize_text(text))
+    @property
+    def target_encoding(self) -> str | None:
+        """The encoding of the stream written through to, which Rich should render for."""
+        return self._file.encoding
+
+    def write(self, s: str, /) -> int:
+        return self._file.write(sanitize_text(s))
 
     def flush(self) -> None:
         self._file.flush()
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._file, name)
+    def isatty(self) -> bool:
+        return self._file.isatty()
+
+    def fileno(self) -> int:
+        return self._file.fileno()
 
 
-def make_console(file: Any = None) -> Console:
+class _SanitizingConsole(Console):
+    """A Console over a `_SanitizingWriter` that picks glyphs for the stream behind it."""
+
+    def __init__(self, writer: _SanitizingWriter, *, width: int | None = None) -> None:
+        super().__init__(file=writer, width=width, force_terminal=True, legacy_windows=False)
+        self._writer = writer
+
+    @property
+    def encoding(self) -> str:
+        return (self._writer.target_encoding or "utf-8").lower()
+
+
+def make_console(file: TextIO | None = None) -> Console:
     """Create a Rich Console that degrades safely on any terminal environment."""
     f = file or sys.stdout
     supports_unicode = _stdout_supports_unicode(f)
 
     if not supports_unicode:
-        return Console(
-            file=cast(IO[str], _SanitizingWriter(file)),
-            force_terminal=True,
-            legacy_windows=False,
-        )
+        return _SanitizingConsole(_SanitizingWriter(file))
 
     if sys.platform == "win32":
-        if hasattr(f, "reconfigure") and getattr(f, "encoding", "").lower() not in (
-            "utf-8",
-            "utf8",
-            "utf_8",
-        ):
-            cast(Any, f).reconfigure(encoding="utf-8")
+        if isinstance(f, io.TextIOWrapper) and f.encoding.lower() not in ("utf-8", "utf8", "utf_8"):
+            f.reconfigure(encoding="utf-8")
         return Console(file=file, legacy_windows=False)
 
     return Console()
@@ -219,7 +229,7 @@ def md_table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def print_json(data: Any) -> None:
+def print_json(data: object) -> None:
     """Print data formatted as indented JSON."""
     formatted = json.dumps(data, indent=2, ensure_ascii=True)
     sys.stdout.write(formatted + "\n")
@@ -229,12 +239,7 @@ def render_table_to_string(table: Table, width: int = 100, force_legacy: bool = 
     """Render a Rich Table to a plain string buffer with terminal emulation."""
     buf = io.StringIO()
     if force_legacy:
-        test_console = Console(
-            file=cast(IO[str], _SanitizingWriter(buf)),
-            width=width,
-            force_terminal=True,
-            legacy_windows=False,
-        )
+        test_console = _SanitizingConsole(_SanitizingWriter(buf), width=width)
     else:
         test_console = Console(file=buf, width=width, highlight=False)
     test_console.print(table)

@@ -29,9 +29,15 @@ def _repo_root() -> Path:
     return Path(r.stdout.strip()) if r.returncode == 0 else Path.cwd()
 
 
-def _run(cmd: list[str], cwd: Path) -> tuple[bool, str]:
+@dataclass(frozen=True, slots=True)
+class _Ran:
+    ok: bool
+    output: str
+
+
+def _run(cmd: list[str], cwd: Path) -> _Ran:
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
-    return r.returncode == 0, (r.stdout + r.stderr).strip()
+    return _Ran(r.returncode == 0, (r.stdout + r.stderr).strip())
 
 
 def _last_line(text: str) -> str:
@@ -42,15 +48,15 @@ def _last_line(text: str) -> str:
 def _git_results(root: Path) -> list[_Result]:
     results: list[_Result] = []
 
-    _, branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], root)
+    branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], root).output
     results.append(_Result("Branch", True, branch))
 
-    _, porcelain = _run(["git", "status", "--porcelain"], root)
+    porcelain = _run(["git", "status", "--porcelain"], root).output
     dirty = bool(porcelain.strip())
     first_change = porcelain.splitlines()[0].strip() if dirty else ""
     results.append(_Result("Clean worktree", not dirty, first_change if dirty else ""))
 
-    _, ab = _run(["git", "rev-list", "--count", "--left-right", "HEAD...@{u}"], root)
+    ab = _run(["git", "rev-list", "--count", "--left-right", "HEAD...@{u}"], root).output
     if "\t" in ab:
         ahead, behind = ab.split("\t", 1)
         synced = ahead == "0" and behind == "0"
@@ -60,19 +66,19 @@ def _git_results(root: Path) -> list[_Result]:
 
 
 def _quality_results(root: Path) -> list[_Result]:
-    checks: list[tuple[str, list[str]]] = [
-        ("Lockfile", ["uv", "lock", "--check"]),
-        ("Lint", ["uv", "run", "ruff", "check", "src/", "--quiet"]),
-        ("Format", ["uv", "run", "ruff", "format", "src/", "--check", "--quiet"]),
-        ("Types", ["uv", "run", "basedpyright"]),
-        ("Ratchet", ["uv", "run", "ratchet"]),
-        ("Security", ["uv", "run", "bandit", "-r", "src/", "-q", "-ll"]),
-    ]
+    checks: dict[str, list[str]] = {
+        "Lockfile": ["uv", "lock", "--check"],
+        "Lint": ["uv", "run", "ruff", "check", "src/", "--quiet"],
+        "Format": ["uv", "run", "ruff", "format", "src/", "--check", "--quiet"],
+        "Types": ["uv", "run", "basedpyright"],
+        "Ratchet": ["uv", "run", "ratchet"],
+        "Security": ["uv", "run", "bandit", "-r", "src/", "-q", "-ll"],
+    }
 
     results: list[_Result] = []
-    for name, cmd in checks:
-        ok, out = _run(cmd, root)
-        results.append(_Result(name, ok, "" if ok else _last_line(out)))
+    for name, cmd in checks.items():
+        ran = _run(cmd, root)
+        results.append(_Result(name, ran.ok, "" if ran.ok else _last_line(ran.output)))
 
     return results
 
@@ -91,8 +97,8 @@ def status(
         cmd = ["uv", "run", "pytest", "-q", "--tb=no"]
         if ci_only:
             cmd += ["-m", "ci"]
-        ok, out = _run(cmd, root)
-        all_results.append(_Result("Tests", ok, _last_line(out)))
+        ran = _run(cmd, root)
+        all_results.append(_Result("Tests", ran.ok, _last_line(ran.output)))
 
     all_passed = all(r.passed for r in all_results)
 

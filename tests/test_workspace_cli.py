@@ -119,13 +119,13 @@ def test_clean_estate_item(tmp_path: pathlib.Path):
         kind=EstateItemKind.UNMANAGED_FILE,
         is_dir=False,
     )
-    ok, msg = clean_estate_item(item_file, dry_run=True)
-    assert ok
-    assert "[dry-run]" in msg
+    outcome = clean_estate_item(item_file, dry_run=True)
+    assert outcome.ok
+    assert "[dry-run]" in outcome.message
     assert stray_file.exists()
 
-    ok, msg = clean_estate_item(item_file, dry_run=False)
-    assert ok
+    outcome = clean_estate_item(item_file, dry_run=False)
+    assert outcome.ok
     assert not stray_file.exists()
 
     # 2. Refusal on managed item
@@ -135,9 +135,9 @@ def test_clean_estate_item(tmp_path: pathlib.Path):
         kind=EstateItemKind.MANAGED_REPO,
         is_dir=True,
     )
-    ok, msg = clean_estate_item(managed_item, dry_run=False)
-    assert not ok
-    assert "Refused" in msg
+    outcome = clean_estate_item(managed_item, dry_run=False)
+    assert not outcome.ok
+    assert "Refused" in outcome.message
 
 
 def test_cli_audit_and_json(mock_estate: tuple[pathlib.Path, pathlib.Path]):

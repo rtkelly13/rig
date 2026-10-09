@@ -68,12 +68,12 @@ def setup(
     # Lazy import: keeps startup fast when using other subcommands.
     from shared_utilities.agent_browser.config import apply_env_config
 
-    applied, skipped = apply_env_config(dry_run=dry_run, force=force)
+    outcome = apply_env_config(dry_run=dry_run, force=force)
 
-    if skipped and not applied:
+    if outcome.skipped and not outcome.applied:
         pass  # apply_env_config already printed the "already configured" message.
-    elif skipped:
-        _console.print(f"[dim]{skipped} var(s) already set — left untouched.[/dim]")
+    elif outcome.skipped:
+        _console.print(f"[dim]{outcome.skipped} var(s) already set — left untouched.[/dim]")
 
 
 # ---------------------------------------------------------------------------

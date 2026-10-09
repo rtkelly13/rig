@@ -6,6 +6,9 @@ from functools import cache
 
 from pydantic import TypeAdapter, ValidationError
 
+type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+type JsonObject = dict[str, JsonValue]
+
 
 @cache
 def _adapter[T](kind: type[T]) -> TypeAdapter[T]:

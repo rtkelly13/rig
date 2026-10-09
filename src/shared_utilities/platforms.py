@@ -17,17 +17,15 @@ Two kinds of platform check exist, and each has one spelling:
 from __future__ import annotations
 
 import functools
+import inspect
 import sys
 from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, TypeVar, cast
 
 import click
 import typer
 
-F = TypeVar("F", bound=Callable[..., Any])
-
-PLATFORMS_ATTR = "__platforms__"
+_DECLARED: dict[Callable[..., object], tuple[Platform, ...]] = {}
 
 
 class Platform(StrEnum):
@@ -59,15 +57,15 @@ def platform_label(platforms: tuple[Platform, ...]) -> str:
     return "/".join(p.value for p in platforms)
 
 
-def supported_platforms(func: Callable[..., Any]) -> tuple[Platform, ...] | None:
-    """The platforms a :func:`requires`-decorated function declared, else None (portable)."""
-    value: object = getattr(func, PLATFORMS_ATTR, None)
-    if not isinstance(value, tuple):
-        return None
-    return tuple(p for p in cast(tuple[object, ...], value) if isinstance(p, Platform))
+def supported_platforms(func: Callable[..., object]) -> tuple[Platform, ...] | None:
+    """The platforms a :func:`requires`-decorated function declared, else None (portable).
+
+    Follows ``__wrapped__``, so it also finds the declaration through wrappers Typer adds.
+    """
+    return _DECLARED.get(inspect.unwrap(func, stop=lambda f: f in _DECLARED))
 
 
-def requires(*platforms: Platform) -> Callable[[F], F]:
+def requires[**P, R](*platforms: Platform) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Mark a CLI command as running only on ``platforms``.
 
     Off-platform the command prints ``<name> is only available on <platforms>.`` to
@@ -80,22 +78,22 @@ def requires(*platforms: Platform) -> Callable[[F], F]:
     declared = tuple(platforms)
     label = platform_label(declared)
 
-    def decorator(func: F) -> F:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
         @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             if get_current_platform() not in declared:
                 typer.echo(f"{_command_name(func)} is only available on {label}.", err=True)
                 raise typer.Exit(code=1)
             return func(*args, **kwargs)
 
         wrapper.__doc__ = _tag_doc(func.__doc__, label)
-        setattr(wrapper, PLATFORMS_ATTR, declared)
-        return wrapper  # type: ignore[return-value]
+        _DECLARED[wrapper] = declared
+        return wrapper
 
     return decorator
 
 
-def _command_name(func: Callable[..., Any]) -> str:
+def _command_name(func: Callable[..., object]) -> str:
     """The name the user typed (``status``), falling back to the function name."""
     ctx = click.get_current_context(silent=True)
     if ctx is not None and ctx.info_name:
@@ -112,7 +110,6 @@ def _tag_doc(doc: str | None, label: str) -> str:
 
 
 __all__ = [
-    "PLATFORMS_ATTR",
     "Platform",
     "get_current_platform",
     "platform_label",

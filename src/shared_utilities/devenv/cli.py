@@ -184,7 +184,7 @@ def skills_list_cmd() -> None:
     console.print(table)
     console.print()
     console.print(f"[bold cyan]Configured Global Deployment Targets ({len(target_dirs)}):[/bold cyan]")
-    for name, path in target_dirs:
+    for name, path in target_dirs.items():
         console.print(f"  • [green]{name}:[/green] {path}")
 
 

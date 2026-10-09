@@ -179,11 +179,9 @@ def clean_command(
             console.print(f"  [yellow]Skipped repo {item.name} (requires --force to remove git clones)[/yellow]")
             continue
 
-        ok, msg = clean_estate_item(item, dry_run=dry_run)
-        if ok:
-            console.print(f"  [green]{msg}[/green]")
-        else:
-            console.print(f"  [red]{msg}[/red]")
+        outcome = clean_estate_item(item, dry_run=dry_run)
+        colour = "green" if outcome.ok else "red"
+        console.print(f"  [{colour}]{outcome.message}[/{colour}]")
 
 
 @gitignore_app.command(name="audit")

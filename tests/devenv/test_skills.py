@@ -26,7 +26,8 @@ def test_parse_skill_frontmatter(tmp_path: Path):
         encoding="utf-8",
     )
 
-    name, desc = parse_skill_frontmatter(skill_file)
+    frontmatter = parse_skill_frontmatter(skill_file)
+    name, desc = frontmatter.name, frontmatter.description
     assert name == "my-awesome-skill"
     assert desc == "A test skill for AI agents"
 
@@ -39,7 +40,8 @@ def test_parse_skill_frontmatter_supports_yaml_block_descriptions(tmp_path: Path
         encoding="utf-8",
     )
 
-    name, desc = parse_skill_frontmatter(skill_file)
+    frontmatter = parse_skill_frontmatter(skill_file)
+    name, desc = frontmatter.name, frontmatter.description
 
     assert name == "block-skill"
     assert desc == "A folded description with multiple lines."

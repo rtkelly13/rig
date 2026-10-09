@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.console import Console
@@ -136,7 +137,7 @@ def set_user_env_var(var_name: str, value: str) -> bool:
     profile_path = _unix_shell_profile()
     try:
         export_line = f'\nexport {var_name}="{value}"\n'
-        with open(profile_path, "a", encoding="utf-8") as f:  # noqa: PTH123
+        with profile_path.open("a", encoding="utf-8") as f:
             f.write(export_line)
         return True
     except OSError as e:
@@ -154,12 +155,9 @@ def build_target_env() -> dict[str, str]:
     return dict(BASELINE_ENV)
 
 
-def plan_env_changes(target: dict[str, str]) -> list[tuple[str, str]]:
-    """Filter ``target`` to only the vars not already persisted (never-clobber).
-
-    Returns a list of ``(name, value)`` pairs that need to be written.
-    """
-    return [(name, value) for name, value in target.items() if get_user_env_var(name) is None]
+def plan_env_changes(target: dict[str, str]) -> dict[str, str]:
+    """Filter ``target`` to only the vars not already persisted (never-clobber): name to value."""
+    return {name: value for name, value in target.items() if get_user_env_var(name) is None}
 
 
 def detect_legacy_auto_connect_default() -> bool:
@@ -202,7 +200,7 @@ def is_agent_browser_daemon_running() -> bool:
             return result.returncode == 0 and bool(result.stdout.strip())
         result = subprocess.run(["pgrep", "-f", "agent-browser"], capture_output=True, text=True)
         return result.returncode == 0 and bool(result.stdout.strip())
-    except Exception:  # noqa: BLE001
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -211,7 +209,15 @@ def is_agent_browser_daemon_running() -> bool:
 # ---------------------------------------------------------------------------
 
 
-def apply_env_config(*, dry_run: bool = False, force: bool = False) -> tuple[int, int]:
+@dataclass(frozen=True, slots=True)
+class EnvConfigOutcome:
+    """How many variables were written, and how many were already set and left alone."""
+
+    applied: int
+    skipped: int
+
+
+def apply_env_config(*, dry_run: bool = False, force: bool = False) -> EnvConfigOutcome:
     """Provision agent-browser user-scoped environment variables.
 
     Args:
@@ -219,10 +225,10 @@ def apply_env_config(*, dry_run: bool = False, force: bool = False) -> tuple[int
         force: Overwrite already-set variables (ignores never-clobber).
 
     Returns:
-        ``(applied, skipped)`` counts.
+        The applied and skipped counts.
     """
     target = build_target_env()
-    changes = plan_env_changes(target) if not force else list(target.items())
+    changes = plan_env_changes(target) if not force else dict(target)
 
     if detect_legacy_auto_connect_default():
         _console.print(
@@ -238,18 +244,18 @@ def apply_env_config(*, dry_run: bool = False, force: bool = False) -> tuple[int
     if not changes:
         _console.print("[green]✓[/] agent-browser environment already configured.")
         _print_signin_hint()
-        return 0, skipped
+        return EnvConfigOutcome(0, skipped)
 
     _console.print("[bold]Planned user-scope environment variables:[/]")
-    for name, value in changes:
+    for name, value in changes.items():
         _console.print(f"  [green]+ {name}={value}[/green]")
     _console.print()
 
     if dry_run:
         _console.print("[dim]Dry run — no changes written.[/dim]")
-        return 0, skipped
+        return EnvConfigOutcome(0, skipped)
 
-    applied = sum(1 for name, value in changes if set_user_env_var(name, value))
+    applied = sum(1 for name, value in changes.items() if set_user_env_var(name, value))
 
     if applied:
         _console.print(
@@ -259,7 +265,7 @@ def apply_env_config(*, dry_run: bool = False, force: bool = False) -> tuple[int
         _warn_daemon_restart_needed()
         _print_signin_hint()
 
-    return applied, skipped
+    return EnvConfigOutcome(applied, skipped)
 
 
 def _warn_daemon_restart_needed() -> None:

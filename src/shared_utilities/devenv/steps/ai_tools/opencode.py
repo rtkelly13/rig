@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, cast
 
 from rich.console import Console
 
+from shared_utilities.typed_json import JsonObject, JsonValue, try_decode
+
 console = Console()
 
-OPENCODE_DEFAULT_CONFIG: dict[str, Any] = {
+OPENCODE_DEFAULT_CONFIG: JsonObject = {
     "$schema": "https://opencode.ai/config.json",
     "agent": {
         "explore": {"model": "github-copilot/gemini-3-flash-preview"},
@@ -25,27 +26,25 @@ def get_opencode_config_path() -> Path:
     return Path.home() / ".config" / "opencode" / "config.json"
 
 
-def merge_dicts_non_destructive(target: dict[str, Any], defaults: dict[str, Any]) -> None:
+def merge_dicts_non_destructive(target: JsonObject, defaults: JsonObject) -> None:
     """Recursively merge defaults without overwriting existing user keys."""
     for key, val in defaults.items():
         if key not in target:
             target[key] = deepcopy(val)
-        elif isinstance(target[key], dict) and isinstance(val, dict):
-            child_target = cast(dict[str, Any], target[key])
-            child_defaults = cast(dict[str, Any], val)
-            merge_dicts_non_destructive(child_target, child_defaults)
+        else:
+            current = target[key]
+            if isinstance(current, dict) and isinstance(val, dict):
+                merge_dicts_non_destructive(current, val)
 
 
 def setup_opencode(dry_run: bool = False) -> None:
     """Set up OpenCode user configuration."""
     path = get_opencode_config_path()
-    existing: dict[str, Any] = {}
+    existing: JsonObject = {}
     if path.is_file():
         try:
             with path.open(encoding="utf-8") as f:
-                data: object = json.load(f)
-                if isinstance(data, dict):
-                    existing = cast(dict[str, Any], data)
+                existing = try_decode(dict[str, JsonValue], json.load(f)) or {}
         except Exception:
             existing = {}
 

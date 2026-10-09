@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from pydantic import BaseModel, Field
+
+from shared_utilities.typed_json import JsonValue
 
 
 class ToolInstallSpec(BaseModel):
@@ -59,4 +59,4 @@ class DevenvConfig(BaseModel):
     preferred_agent: str | None = "claude"
     custom_catalogs: list[str] = Field(default_factory=list[str])
     skill_plugins: list[SkillPluginSource] = Field(default_factory=list[SkillPluginSource])
-    extra_settings: dict[str, Any] = Field(default_factory=dict[str, Any])
+    extra_settings: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])

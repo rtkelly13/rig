@@ -10,8 +10,11 @@ import json
 import pathlib
 import shutil
 import subprocess
-from typing import Any, cast
+from dataclasses import dataclass, field
 
+from pydantic import StrictBool, StrictStr
+
+from shared_utilities.typed_json import JsonValue, try_decode
 from shared_utilities.workspace.models import (
     EstateItem,
     EstateItemKind,
@@ -62,33 +65,58 @@ def config_file_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path
     return pathlib.Path.cwd() / CONFIG_RELATIVE_PATH
 
 
+@dataclass(frozen=True, slots=True)
+class _ProjectsFile:
+    projects: list[object] = field(default_factory=list[object])
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectEntry:
+    name: StrictStr = ""
+    repo: StrictStr = ""
+    description: StrictStr = ""
+    domain: StrictStr = ""
+    stack: StrictStr = ""
+    branch: StrictStr | None = None
+    enabled: StrictBool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkspaceFile:
+    settings: dict[str, JsonValue] = field(default_factory=dict[str, JsonValue])
+
+
+@dataclass(frozen=True, slots=True)
+class CleanOutcome:
+    """Whether an estate item was (or would be) removed, and the line to show for it."""
+
+    ok: bool
+    message: str
+
+
 def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec]:
     """Loads all managed repository specifications from JSON configuration."""
     cfg = path or config_file_path()
     if not cfg.is_file():
         return []
     try:
-        raw = json.loads(cfg.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return []
-        raw_dict = cast("dict[str, object]", raw)
-        items = raw_dict.get("projects", [])
-        if not isinstance(items, list):
+        config = try_decode(_ProjectsFile, json.loads(cfg.read_text(encoding="utf-8")))
+        if config is None:
             return []
         specs: list[ManagedRepoSpec] = []
-        for item in cast("list[object]", items):
-            if not isinstance(item, dict):
+        for item in config.projects:
+            entry = try_decode(_ProjectEntry, item)
+            if entry is None:
                 continue
-            entry = cast("dict[str, Any]", item)
             specs.append(
                 ManagedRepoSpec(
-                    name=str(entry.get("name", "")),
-                    repo=str(entry.get("repo", "")),
-                    description=str(entry.get("description", "")),
-                    domain=str(entry.get("domain", "")),
-                    stack=str(entry.get("stack", "")),
-                    branch=str(entry.get("branch")) if entry.get("branch") is not None else None,
-                    enabled=bool(entry.get("enabled", True)),
+                    name=entry.name,
+                    repo=entry.repo,
+                    description=entry.description,
+                    domain=entry.domain,
+                    stack=entry.stack,
+                    branch=entry.branch,
+                    enabled=entry.enabled,
                 )
             )
         return specs
@@ -260,13 +288,13 @@ def clean_estate_item(
     item: EstateItem,
     *,
     dry_run: bool = False,
-) -> tuple[bool, str]:
+) -> CleanOutcome:
     """Purges or removes an unmanaged item from the estate directory."""
     if item.kind in {EstateItemKind.MANAGED_REPO, EstateItemKind.KNOWN_SYSTEM}:
-        return False, f"Refused: {item.name} is a managed or system item"
+        return CleanOutcome(False, f"Refused: {item.name} is a managed or system item")
 
     if dry_run:
-        return True, f"[dry-run] Would remove {item.kind.value}: {item.path}"
+        return CleanOutcome(True, f"[dry-run] Would remove {item.kind.value}: {item.path}")
 
     try:
         if item.is_dir:
@@ -279,13 +307,13 @@ def clean_estate_item(
                     text=True,
                 )
                 if res.stdout.strip():
-                    return False, f"Refused to delete dirty unmanaged repo: {item.name}"
+                    return CleanOutcome(False, f"Refused to delete dirty unmanaged repo: {item.name}")
             shutil.rmtree(item.path)
         else:
             item.path.unlink()
-        return True, f"Removed {item.name}"
+        return CleanOutcome(True, f"Removed {item.name}")
     except Exception as exc:
-        return False, f"Failed to remove {item.name}: {exc}"
+        return CleanOutcome(False, f"Failed to remove {item.name}: {exc}")
 
 
 def render_managed_projects_table(specs: list[ManagedRepoSpec]) -> str:
@@ -368,12 +396,12 @@ def sync_estate_code_workspace(
         if target_path.exists():
             folders.append({"name": spec.name, "path": spec.name})
 
-    existing_settings: dict[str, Any] = {}
+    existing_settings: dict[str, JsonValue] = {}
     if workspace_file.is_file():
         try:
-            raw = json.loads(workspace_file.read_text(encoding="utf-8"))
-            if isinstance(raw, dict) and "settings" in raw and isinstance(raw["settings"], dict):
-                existing_settings = cast("dict[str, Any]", raw["settings"])
+            existing = try_decode(_WorkspaceFile, json.loads(workspace_file.read_text(encoding="utf-8")))
+            if existing is not None:
+                existing_settings = existing.settings
         except Exception:
             pass
 
