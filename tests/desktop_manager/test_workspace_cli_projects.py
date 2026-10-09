@@ -183,6 +183,37 @@ def test_projects_link_all_links_all_discovered(monkeypatch, tmp_path: Path) -> 
     assert linked == ["alpha", "beta"]
 
 
+def test_projects_link_all_fails_when_a_project_is_skipped(monkeypatch, tmp_path: Path) -> None:
+    from desktop_manager.cli import app
+    from desktop_manager.projects import ProjectInfo
+
+    runner = CliRunner()
+    linked: list[str] = []
+
+    monkeypatch.setattr(
+        "desktop_manager.projects.discover_unlinked_projects",
+        lambda: [
+            ProjectInfo(name="alpha", path=tmp_path / "alpha", summary="", is_linked=False),
+            ProjectInfo(name="beta", path=tmp_path / "beta", summary="", is_linked=False),
+        ],
+    )
+
+    def fake_link(path: Path, name: str | None = None) -> Path:
+        if name == "alpha":
+            raise FileExistsError("projects/alpha already exists")
+        linked.append(name or path.name)
+        return tmp_path / "projects" / (name or path.name)
+
+    monkeypatch.setattr("desktop_manager.projects.link_project", fake_link)
+
+    result = runner.invoke(app, ["projects", "link-all"])
+
+    assert result.exit_code == 1
+    assert "Skipped" in result.stdout
+    assert "1 project(s) skipped" in result.stdout
+    assert linked == ["beta"]
+
+
 def test_projects_link_all_shows_none_found_message(monkeypatch) -> None:
     from desktop_manager.cli import app
 

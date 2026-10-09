@@ -544,8 +544,13 @@ def unlink_project(name: str) -> Path:
     FileNotFoundError
         If no link with *name* exists.
     ValueError
-        If the path exists but is not a symlink or junction.
+        If *name* is a path rather than a bare name, or the path exists but is
+        not a symlink or junction.
     """
+    if not name or name in {".", ".."} or "/" in name or "\\" in name or Path(name).name != name:
+        msg = f"'{name}' is not a project name; pass the link's name, not a path"
+        raise ValueError(msg)
+
     link_path = get_projects_dir() / name
 
     if not link_path.exists() and not link_path.is_symlink():

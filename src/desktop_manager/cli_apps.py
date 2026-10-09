@@ -57,7 +57,11 @@ def test_item(
     logger = None if dry_run else create_restore_run_logger(config_path)
     set_virtual_desktop_event_callback(virtual_desktop_event_callback(logger))
     try:
-        actions = launch_single_entry(plan, resolved_desktop, name, dry_run=dry_run, logger=logger)
+        try:
+            actions = launch_single_entry(plan, resolved_desktop, name, dry_run=dry_run, logger=logger)
+        except ValueError as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            raise typer.Exit(code=1) from None
         for action in actions:
             console.print(action)
     finally:

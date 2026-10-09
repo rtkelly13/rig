@@ -162,6 +162,7 @@ def projects_link_all() -> None:
         return
 
     linked_count = 0
+    skipped_count = 0
     for proj in unlinked:
         try:
             link_project(proj.path, name=proj.name)
@@ -169,8 +170,12 @@ def projects_link_all() -> None:
             linked_count += 1
         except (FileExistsError, ValueError) as exc:
             console.print(f"  [red]Skipped[/red] {proj.name}: {exc}")
+            skipped_count += 1
 
     console.print(f"\n[bold]{linked_count}[/bold] project(s) linked.")
+    if skipped_count:
+        console.print(f"[red]{skipped_count} project(s) skipped.[/red]")
+        raise typer.Exit(code=1)
 
 
 @projects_app.command(name="clone")

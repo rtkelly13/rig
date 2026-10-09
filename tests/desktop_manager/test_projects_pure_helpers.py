@@ -236,3 +236,24 @@ class TestUnlinkProject:
 
         with pytest.raises(ValueError, match="not a symlink or junction"):
             unlink_project("plaindir")
+
+    @pytest.mark.parametrize("name", ["../outside", "nested/child", "nested\\child", "..", ".", ""])
+    def test_refuses_paths_before_touching_the_filesystem(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+    ) -> None:
+        projects_dir = tmp_path / "projects"
+        nested = projects_dir / "nested"
+        child = nested / "child"
+        child.mkdir(parents=True)
+        outside = tmp_path / "outside"
+        outside.write_text("keep", encoding="utf-8")
+
+        def fail() -> Path:
+            raise AssertionError("unlink_project looked up the projects dir before validating the name")
+
+        monkeypatch.setattr("desktop_manager.projects.get_projects_dir", fail)
+
+        with pytest.raises(ValueError, match="is not a project name"):
+            unlink_project(name)
+        assert child.is_dir()
+        assert outside.read_text(encoding="utf-8") == "keep"
