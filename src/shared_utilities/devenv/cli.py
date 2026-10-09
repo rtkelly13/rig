@@ -151,9 +151,9 @@ def git_cmd() -> None:
 
 @app.command("gh")
 def gh_cmd(
-    dry_run: bool = typer.Option(False, "--dry-run", help="Report drift and the reconcile command without running it"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be written without writing it"),
 ) -> None:
-    """Check gh token scopes against the declared policy and refresh to match."""
+    """Install the personal gh scope overlay that the workspace devenv enforces."""
     platform = get_current_platform()
     ctx = StepContext(platform=platform, mode="full", dry_run=dry_run)
     github_cli.run_github_cli_setup(ctx)

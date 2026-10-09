@@ -1,103 +1,50 @@
-"""Tests for the gh token scope policy step."""
+"""Tests for the personal gh scope overlay step."""
 
-import json
-import subprocess
-from typing import Any
+from pathlib import Path
 
 import pytest
 
+from shared_utilities.devenv.engine.context import StepContext, get_current_platform
 from shared_utilities.devenv.steps import github_cli
-from shared_utilities.devenv.steps.github_cli import (
-    GhScopePolicy,
-    ScopeEntry,
-    evaluate_scopes,
-    expand_scopes,
-    get_token_scopes,
-    load_scope_policy,
-    login_command,
-    refresh_command,
-)
+from shared_utilities.devenv.steps.github_cli import OVERLAY_SOURCE, OverlayState, load_overlay, overlay_state
 
 
-def _policy() -> GhScopePolicy:
-    return GhScopePolicy(
-        required=[ScopeEntry(scope=s, rationale="r") for s in ("repo", "admin:org", "read:packages")],
-        disallowed=[ScopeEntry(scope="delete_repo", rationale="r")],
-    )
+@pytest.fixture
+def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    return tmp_path / "devenv" / "gh-scopes.json"
 
 
 @pytest.mark.ci
-def test_bundled_policy_loads_with_unique_scopes():
-    policy = load_scope_policy()
-    scopes = [e.scope for e in policy.required + policy.disallowed]
+def test_bundled_overlay_validates_with_unique_scopes():
+    overlay = load_overlay()
+    scopes = [e.scope for e in overlay.required + overlay.optional + overlay.disallowed]
+    assert scopes
     assert len(scopes) == len(set(scopes))
-    assert "repo" in scopes
 
 
 @pytest.mark.ci
-def test_expand_scopes_is_transitive():
-    assert {"write:org", "read:org"} <= expand_scopes({"admin:org"})
+def test_overlay_target_honours_xdg_config_home(target: Path):
+    assert github_cli.overlay_target() == target
 
 
 @pytest.mark.ci
-def test_compliant_when_parent_scope_covers_required():
-    policy = _policy()
-    policy.required.append(ScopeEntry(scope="read:org", rationale="r"))
-    report = evaluate_scopes(policy, frozenset({"repo", "admin:org", "write:packages"}))
-    assert report.compliant
-    assert report.undeclared == ("write:packages",)
-    assert refresh_command(policy, report) is None
+def test_overlay_state_transitions(target: Path):
+    assert overlay_state(target=target) is OverlayState.MISSING
+    target.parent.mkdir(parents=True)
+    target.write_text('{"required": []}', encoding="utf-8")
+    assert overlay_state(target=target) is OverlayState.OUT_OF_DATE
+    target.write_text(OVERLAY_SOURCE.read_text(encoding="utf-8"), encoding="utf-8")
+    assert overlay_state(target=target) is OverlayState.IN_SYNC
 
 
 @pytest.mark.ci
-def test_refresh_adds_missing_and_removes_disallowed():
-    policy = _policy()
-    report = evaluate_scopes(policy, frozenset({"repo", "delete_repo", "gist"}))
-    assert report.missing == ("admin:org", "read:packages")
-    assert report.disallowed == ("delete_repo",)
-    assert report.undeclared == ("gist",)
-    assert refresh_command(policy, report) == [
-        "gh",
-        "auth",
-        "refresh",
-        "--hostname",
-        "github.com",
-        "--scopes",
-        "admin:org,read:packages",
-        "--remove-scopes",
-        "delete_repo",
-    ]
+def test_step_installs_overlay(target: Path):
+    github_cli.run_github_cli_setup(StepContext(platform=get_current_platform(), mode="full"))
+    assert overlay_state(target=target) is OverlayState.IN_SYNC
 
 
 @pytest.mark.ci
-def test_login_command_requests_every_required_scope():
-    assert login_command(_policy())[-1] == "repo,admin:org,read:packages"
-
-
-def _fake_run(payload: dict[str, Any]):
-    def run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-
-    return run
-
-
-@pytest.mark.ci
-def test_get_token_scopes_reads_active_account(monkeypatch: pytest.MonkeyPatch):
-    payload = {
-        "hosts": {
-            "github.com": [
-                {"state": "success", "active": False, "scopes": "repo"},
-                {"state": "success", "active": True, "scopes": "repo, gist, workflow"},
-            ]
-        }
-    }
-    monkeypatch.setattr(github_cli.shutil, "which", lambda _: "gh")
-    monkeypatch.setattr(github_cli.subprocess, "run", _fake_run(payload))
-    assert get_token_scopes("github.com") == frozenset({"repo", "gist", "workflow"})
-
-
-@pytest.mark.ci
-def test_get_token_scopes_none_when_logged_out(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(github_cli.shutil, "which", lambda _: "gh")
-    monkeypatch.setattr(github_cli.subprocess, "run", _fake_run({"hosts": {}}))
-    assert get_token_scopes("github.com") is None
+def test_step_dry_run_writes_nothing(target: Path):
+    github_cli.run_github_cli_setup(StepContext(platform=get_current_platform(), mode="full", dry_run=True))
+    assert not target.exists()

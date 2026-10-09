@@ -16,7 +16,7 @@ from ..steps.ai_tools.claude_code import get_claude_settings_path
 from ..steps.ai_tools.discovery import detect_installed_agents
 from ..steps.fonts import NERD_FONTS, StepContext, is_nerd_font_installed
 from ..steps.git import get_git_config_val
-from ..steps.github_cli import evaluate_scopes, get_token_scopes, load_scope_policy, refresh_command
+from ..steps.github_cli import OverlayState, overlay_state, overlay_target
 from ..tool_manager import ToolManager
 from ..ui import console, table_box
 
@@ -107,21 +107,12 @@ def run_doctor() -> int:
     ssh_key = (Path.home() / ".ssh" / "id_ed25519").exists() or (Path.home() / ".ssh" / "id_rsa").exists()
     g_table.add_row("SSH Key", "[green]✓ Found[/green]" if ssh_key else "[yellow]! Missing[/yellow]", "~/.ssh")
 
-    policy = load_scope_policy()
-    granted = get_token_scopes(policy.host)
-    if granted is None:
-        g_table.add_row("gh Token Scopes", "[red]✗ Not logged in[/red]", "Run 'devenv gh'")
-        issues_found += 1
+    overlay = overlay_state()
+    if overlay is OverlayState.IN_SYNC:
+        g_table.add_row("gh Scope Overlay", "[green]✓ In sync[/green]", str(overlay_target()))
     else:
-        report = evaluate_scopes(policy, granted)
-        if report.compliant:
-            detail = "Matches gh_scopes.json"
-            if report.undeclared:
-                detail += f"; undeclared: {', '.join(report.undeclared)}"
-            g_table.add_row("gh Token Scopes", "[green]✓ Compliant[/green]", detail)
-        else:
-            g_table.add_row("gh Token Scopes", "[red]✗ Drift[/red]", " ".join(refresh_command(policy, report) or []))
-            issues_found += 1
+        g_table.add_row("gh Scope Overlay", f"[yellow]! {overlay.value.capitalize()}[/yellow]", "Run 'devenv gh'")
+        issues_found += 1
 
     console.print(g_table)
     console.print()

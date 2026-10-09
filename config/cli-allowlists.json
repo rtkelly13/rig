@@ -33,7 +33,25 @@
       {"pattern": "workspace skills status", "rationale": "Audit skill links."},
       {"pattern": "workspace skills list*", "rationale": "Inspect the skill catalog."},
       {"pattern": "workspace policy *", "rationale": "Inspect or evaluate estate policy."},
-      {"pattern": "git push*", "rationale": "Branches require pull requests and status checks before merge."}
+      {"pattern": "git push*", "rationale": "Branches require pull requests and status checks before merge."},
+      {"pattern": "gh auth status*", "rationale": "Shows the account and token scopes; never prints the token."},
+      {"pattern": "gh pr view*", "rationale": "Reads a pull request."},
+      {"pattern": "gh pr list*", "rationale": "Lists pull requests."},
+      {"pattern": "gh pr status*", "rationale": "Summarises pull requests relevant to the current branch."},
+      {"pattern": "gh pr checks*", "rationale": "Reads CI check results for a pull request."},
+      {"pattern": "gh pr diff*", "rationale": "Reads a pull request diff."},
+      {"pattern": "gh run list*", "rationale": "Lists workflow runs."},
+      {"pattern": "gh run view*", "rationale": "Reads a workflow run and its logs."},
+      {"pattern": "gh workflow list*", "rationale": "Lists workflows."},
+      {"pattern": "gh workflow view*", "rationale": "Reads a workflow definition and recent runs."},
+      {"pattern": "gh repo view*", "rationale": "Reads repository metadata and README."},
+      {"pattern": "gh repo list*", "rationale": "Lists repositories."},
+      {"pattern": "gh issue view*", "rationale": "Reads an issue."},
+      {"pattern": "gh issue list*", "rationale": "Lists issues."},
+      {"pattern": "gh release list*", "rationale": "Lists releases."},
+      {"pattern": "gh release view*", "rationale": "Reads a release."},
+      {"pattern": "gh label list*", "rationale": "Lists labels."},
+      {"pattern": "gh search *", "rationale": "Searches GitHub; read-only."}
     ],
     "local": [
       {"pattern": "uv run ruff format*", "rationale": "Writes formatting changes."},
@@ -59,7 +77,11 @@
       {"pattern": "git reset --hard*", "rationale": "Discards tracked changes."},
       {"pattern": "git clean -fd*", "rationale": "Deletes untracked files."},
       {"pattern": "git branch -D*", "rationale": "Force-deleting branches requires explicit confirmation."},
-      {"pattern": "rm -rf *", "rationale": "Broad deletion requires an explicit, reviewed exception."}
+      {"pattern": "rm -rf *", "rationale": "Broad deletion requires an explicit, reviewed exception."},
+      {"pattern": "gh auth refresh*", "rationale": "Token scopes change through the declared scope policy (devenv doctor git auth), never ad hoc."},
+      {"pattern": "gh auth logout*", "rationale": "Logging out breaks every gh-backed tool on the machine."},
+      {"pattern": "gh auth token*", "rationale": "Prints the OAuth token into the transcript."},
+      {"pattern": "gh repo delete*", "rationale": "Repository deletion is never an agent task."}
     ]
   }
 }
