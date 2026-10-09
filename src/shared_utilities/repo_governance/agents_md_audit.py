@@ -165,7 +165,7 @@ def _waiver_findings(repo_path: pathlib.Path, waivers: Sequence[Waiver], keys_se
     """Report waivers that are unreasoned, lapsed, or no longer suppressing anything."""
     if not (repo_path / WAIVER_FILENAME).is_file():
         return []
-    today = dt.date.today()
+    today = dt.datetime.now().astimezone().date()
     out: list[Finding] = []
     for waiver in waivers:
         if not waiver.reason.strip():
@@ -505,7 +505,7 @@ def audit_repo(repo_path: pathlib.Path, rules: AgentsMdRules) -> AuditResult:
         raw.extend(check_path_liveness(repo_path, text))
 
     waiver_file = load_waivers(repo_path)
-    today = dt.date.today()
+    today = dt.datetime.now().astimezone().date()
     active = {w.key for w in waiver_file.waivers if w.reason.strip() and not w.expired_on(today)}
 
     for finding in raw:

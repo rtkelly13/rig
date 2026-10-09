@@ -485,7 +485,7 @@ class RestoreRunLogger:
     lines: list[str] = field(default_factory=_empty_string_list)
 
     def log(self, message: str) -> str:
-        line = f"[{datetime.now().isoformat(timespec='seconds')}] {message}"
+        line = f"[{datetime.now().astimezone().isoformat(timespec='seconds')}] {message}"
         self.run_log_path.parent.mkdir(parents=True, exist_ok=True)
         self.lines.append(line)
         with self.run_log_path.open("a", encoding="utf-8") as handle:

@@ -64,6 +64,7 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 - **Quality tools**:
   - **Ruff**: Strict styling, complexity, and logic rules.
   - **basedpyright**: Strict-mode type checking; `reportExplicitAny` is an error, with existing violations in `.basedpyright/baseline.json`. Regenerate it with `uv run basedpyright --writebaseline` when a PR removes violations.
+  - **Type-soup ratchet**: `uv run ratchet` gates per-file counts of fixed tuples, `cast()`, ignore comments, `noqa`, `getattr` and long modules against `ratchet-baseline.json`. Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements, and run `uv run ratchet --update` when a PR lowers a count.
   - **Bandit**: Automated security scanning.
   - **Pytest**: Coverage-enforced testing.
 

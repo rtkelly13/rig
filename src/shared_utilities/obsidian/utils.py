@@ -586,7 +586,7 @@ def generate_prospective_markdown(item: QueueItemDict) -> str:
     cat = item.get("cat") or item.get("cat_s") or "Resources"
     bid = item.get("bid", "")
 
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
 
     # PARA Header
     lines = [

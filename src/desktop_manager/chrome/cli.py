@@ -1275,7 +1275,7 @@ def install(
     installer.write_shim(paths)
     console.print(f"Command: {escape(str(paths.shim))}")
     if schedule:
-        start = installer.first_run_at(datetime.now(), every)
+        start = installer.first_run_at(datetime.now().astimezone(), every)
         xml = installer.render_task_xml(paths.pythonw, user_id=_current_user_id(), every_minutes=every, start=start)
         installer.register_task(xml, paths)
         console.print(

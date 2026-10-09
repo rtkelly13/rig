@@ -37,6 +37,7 @@ desktop-manager = "desktop_manager.cli:main"
 estate = "shared_utilities.estate.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
+ratchet = "repo_health.ratchet:main"
 agent-browser = "shared_utilities.agent_browser.cli:main"
 image-reconcile = "shared_utilities.image_drift.cli:main"
 vault = "shared_utilities.obsidian.cli:main"
@@ -96,7 +97,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "B", "I", "N", "UP", "PL", "C90", "T20", "SIM", "ARG", "PTH", "ERA", "TID251"]
+select = ["E", "F", "B", "I", "N", "UP", "PL", "C90", "T20", "SIM", "ARG", "PTH", "ERA", "TID251", "BLE001", "DTZ", "S602", "PGH004"]
 ignore = [
     "PLR0913", # Too many arguments
     "PLR0915", # Too many statements
@@ -114,18 +115,56 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Test doubles use interface-compliant mock signatures and lambda stubs whose
 # arguments are intentionally unused; mirrors the global ARG001 rationale.
-"tests/**" = ["ARG002", "ARG005", "PLW0108"]
+"tests/**" = ["ARG002", "ARG005", "PLW0108", "BLE001", "DTZ"]
 "**/*_windows.py" = ["TID251"]
 "**/windows/**" = ["TID251"]
-"src/desktop_manager/win32.py" = ["TID251"]
+"src/desktop_manager/win32.py" = ["TID251", "BLE001"]
 "src/desktop_manager/claude_sessions/wt_uia.py" = ["TID251"]
 "src/desktop_manager/claude_sessions/cli.py" = ["TID251"]
 "src/desktop_manager/claude_sessions/discovery.py" = ["TID251"]
 "src/desktop_manager/chrome/cli.py" = ["TID251"]
 "src/desktop_manager/chrome/presence.py" = ["TID251"]
-"src/desktop_manager/chrome/uia.py" = ["TID251"]
+"src/desktop_manager/chrome/uia.py" = ["TID251", "BLE001"]
 "src/desktop_manager/projects.py" = ["TID251"]
-"src/desktop_manager/restore.py" = ["TID251"]
+"src/desktop_manager/restore.py" = ["TID251", "BLE001"]
+"src/desktop_manager/chrome/scheduled.py" = ["BLE001"]
+"src/desktop_manager/handlers/restore_handler.py" = ["BLE001"]
+"src/desktop_manager/models.py" = ["BLE001"]
+"src/desktop_manager/placement.py" = ["BLE001"]
+"src/shared_utilities/devenv/config/loader.py" = ["BLE001"]
+"src/shared_utilities/devenv/doctor/core.py" = ["BLE001"]
+"src/shared_utilities/devenv/engine/runner.py" = ["BLE001"]
+"src/shared_utilities/devenv/steps/ai_tools/agent_browser.py" = ["BLE001"]
+"src/shared_utilities/devenv/steps/ai_tools/claude_code.py" = ["BLE001"]
+"src/shared_utilities/devenv/steps/ai_tools/opencode.py" = ["BLE001"]
+"src/shared_utilities/devenv/steps/fonts.py" = ["BLE001"]
+"src/shared_utilities/devenv/steps/runtimes.py" = ["BLE001"]
+"src/shared_utilities/image_drift/indexer.py" = ["BLE001"]
+"src/shared_utilities/image_drift/server.py" = ["BLE001"]
+"src/shared_utilities/image_drift/simplifier/geometric.py" = ["BLE001"]
+"src/shared_utilities/image_drift/simplifier/syntactic.py" = ["BLE001"]
+"src/shared_utilities/obsidian/commands/youtube/cleanup.py" = ["BLE001"]
+"src/shared_utilities/obsidian/commands/youtube/duckdb.py" = ["BLE001"]
+"src/shared_utilities/obsidian/commands/youtube/fetch.py" = ["BLE001"]
+"src/shared_utilities/obsidian/commands/youtube/paths.py" = ["BLE001"]
+"src/shared_utilities/obsidian/commands/youtube/taxonomy.py" = ["BLE001"]
+"src/shared_utilities/obsidian/commands/youtube/triage.py" = ["BLE001"]
+"src/shared_utilities/obsidian/link_manager.py" = ["BLE001"]
+"src/shared_utilities/obsidian/lint_manager.py" = ["BLE001"]
+"src/shared_utilities/obsidian/orphan_manager.py" = ["BLE001"]
+"src/shared_utilities/obsidian/utils.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/action_sha_updater.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/github_apps_manager.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/github_rulesets.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/issue_triage.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/label_taxonomy.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/license_manager.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/pages_manager.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/policy_template_engine.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/pr_triage.py" = ["BLE001"]
+"src/shared_utilities/repo_governance/repo_discovery.py" = ["BLE001"]
+"src/shared_utilities/skills/engine.py" = ["BLE001"]
+"src/shared_utilities/workspace/engine.py" = ["BLE001"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "_winapi".msg = "Windows-only: use it in a Windows module (win32.py, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"

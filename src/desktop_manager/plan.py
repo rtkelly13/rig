@@ -57,7 +57,7 @@ def workspace_logs_dir(config_path: Path) -> Path:
 
 
 def restore_log_paths(config_path: Path, now: datetime | None = None) -> tuple[Path, Path]:
-    timestamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    timestamp = (now or datetime.now().astimezone()).strftime("%Y%m%d-%H%M%S")
     log_dir = workspace_logs_dir(config_path)
     return log_dir / f"workspace-restore-{timestamp}.log", log_dir / "workspace-restore-latest.log"
 
