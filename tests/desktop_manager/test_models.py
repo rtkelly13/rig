@@ -452,3 +452,30 @@ class TestWorkspacePlan:
         # Should not raise or hang; just return partially resolved values
         assert "a" in subs
         assert "b" in subs
+
+
+class TestHandEditedPlanTolerance:
+    def test_numbers_where_text_belongs_read_as_text(self) -> None:
+        plan = WorkspacePlan.from_dict(
+            {
+                "notes": [1],
+                "aliases": {"n": 2},
+                "desktops": [{"name": 3, "launch": [{"name": "x", "args": [123], "cwd": 4}]}],
+            }
+        )
+        entry = plan.desktops[0].launch[0]
+        assert (plan.notes, plan.aliases, plan.desktops[0].name) == (["1"], {"n": "2"}, "3")
+        assert (entry.args, entry.cwd) == (["123"], "4")
+
+    def test_unreadable_optional_values_are_absent(self) -> None:
+        window = WindowSnapshot.from_dict({"title": "t", "pid": "unknown", "inferred_placement": "left"})
+        assert (window.pid, window.inferred_placement) == (None, None)
+        entry = LaunchEntry.from_dict({"name": "x", "window_wait_timeout_ms": [], "placement": 5})
+        assert (entry.window_wait_timeout_ms, entry.placement) == (None, None)
+
+    def test_non_object_maps_read_as_empty(self) -> None:
+        plan = WorkspacePlan.from_dict({"aliases": "nope", "features": ["a"]})
+        assert (plan.aliases, plan.features) == ({}, {})
+
+    def test_a_plan_file_cannot_set_runtime_only_retired_names(self) -> None:
+        assert WorkspacePlan.from_dict({"retired_desktop_names": ["Personal"]}).retired_desktop_names == []

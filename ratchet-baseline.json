@@ -4,7 +4,7 @@
     "src/desktop_manager/chrome/traces.py": 1,
     "src/desktop_manager/chrome/uia.py": 18,
     "src/desktop_manager/claude_sessions/discovery.py": 5,
-    "src/desktop_manager/models.py": 14,
+    "src/desktop_manager/models.py": 1,
     "src/desktop_manager/plan.py": 2,
     "src/desktop_manager/processes.py": 1,
     "src/desktop_manager/projects.py": 3,

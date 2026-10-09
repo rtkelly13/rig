@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from desktop_manager.models import Rect, _optional_rect
+from desktop_manager.models import Rect, WindowSnapshot
 from desktop_manager.plan import (
     _dedupe_file_name,
     _inferred_terminal_command,
@@ -239,6 +239,10 @@ class TestRectSerialisation:
 # ---------------------------------------------------------------------------
 
 
+def _optional_rect(value: object) -> Rect | None:
+    return WindowSnapshot.from_dict({"title": "t", "bounds": value}).bounds
+
+
 class TestOptionalRect:
     def test_returns_none_for_none_input(self) -> None:
         assert _optional_rect(None) is None
@@ -261,7 +265,7 @@ class TestOptionalRect:
         assert _optional_rect([0, 0, 1920]) is None
 
     def test_returns_none_from_list_with_none_element(self) -> None:
-        # _optional_int(None) returns None, which triggers the None-guard
+
         assert _optional_rect([0, 0, None, 1080]) is None
 
     def test_returns_none_from_empty_list(self) -> None:

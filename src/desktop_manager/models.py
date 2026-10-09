@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cache
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
+
+from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
 
 WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
@@ -43,22 +46,94 @@ IGNORED_PROCESS_NAMES = {
 }
 
 
-def _optional_str(value: object) -> str | None:
-    if value is None:
+type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+type JsonObject = dict[str, JsonValue]
+
+
+@cache
+def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
+    return TypeAdapter(kind)
+
+
+def _decode[T](kind: type[T], data: object) -> T:
+    """Validate parsed plan JSON into *kind*. Raises `pydantic.ValidationError` (a `ValueError`)."""
+    return _adapter(kind).validate_python(data)
+
+
+def _rect_or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    """Bounds may be an object or a ``[left, top, width, height]`` list; anything unreadable is absent."""
+    if isinstance(value, list) and len(value) == 4:
+        value = dict(zip(("left", "top", "width", "height"), value, strict=True))
+    try:
+        return handler(value)
+    except ValidationError:
         return None
-    return str(value)
+
+
+def _feature_flag(value: object) -> bool:
+    """JSON booleans are the intended form; strings are accepted so a hand-edited
+    plan saying ``"off"`` does not silently read as enabled (every non-empty
+    string is truthy in Python)."""
+    if isinstance(value, str):
+        return value.strip().casefold() in {"1", "on", "true", "yes"}
+    return bool(value)
+
+
+def _default_terminal_shell(value: object) -> object:
+    """A terminal entry with no shell opens in Windows Terminal running pwsh."""
+    if isinstance(value, dict) and value.get("type") == "terminal" and not value.get("shell"):
+        return {**value, "shell": "wt-pwsh"}
+    return value
+
+
+def _list_or_empty(value: object) -> object:
+    """A list field holding anything but a list reads as empty, as hand-edited plans expect."""
+    return value if isinstance(value, list) else []
+
+
+def _text(value: object) -> object:
+    """Plans are hand-edited, so a number where text belongs is read as its digits."""
+    return value if value is None else str(value)
+
+
+def _int_or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    """An optional number that cannot be read is absent."""
+    try:
+        return handler(value)
+    except ValidationError:
+        return None
+
+
+def _object_or_none(value: object) -> object:
+    """An optional nested object that is not a JSON object is absent."""
+    return value if isinstance(value, dict) else None
+
+
+def _dict_or_empty(value: object) -> object:
+    return value if isinstance(value, dict) else {}
+
+
+def _ignore_input(_value: object) -> object:
+    """Runtime-only state: a plan file must never set it."""
+    return []
+
+
+type Text = Annotated[str, BeforeValidator(_text)]
+type OptionalText = Annotated[str | None, BeforeValidator(_text)]
+type OptionalInt = Annotated[int | None, WrapValidator(_int_or_none)]
+type OptionalObject[T] = Annotated[T | None, BeforeValidator(_object_or_none)]
+type ListOrEmpty[T] = Annotated[list[T], BeforeValidator(_list_or_empty)]
+type DictOrEmpty[V] = Annotated[dict[Text, V], BeforeValidator(_dict_or_empty)]
+type RuntimeOnly[T] = Annotated[list[T], BeforeValidator(_ignore_input)]
+type OptionalRect = Annotated[Rect | None, WrapValidator(_rect_or_none)]
+type FeatureFlag = Annotated[bool, BeforeValidator(_feature_flag)]
+type LaunchItem = Annotated[LaunchEntry, BeforeValidator(_default_terminal_shell)]
 
 
 def coerce_dict(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("Workspace plan entries must be JSON objects.")
     return cast(dict[str, Any], value)
-
-
-def _coerce_string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value]
 
 
 def _empty_string_list() -> list[str]:
@@ -85,61 +160,6 @@ def _empty_feature_map() -> dict[str, bool]:
     return {}
 
 
-def _coerce_feature_map(value: object) -> dict[str, bool]:
-    """Coerce the plan-level ``features`` block into name -> default-enabled.
-
-    JSON booleans are the intended form; strings are accepted so a hand-edited
-    plan saying ``"off"`` does not silently read as enabled (every non-empty
-    string is truthy in Python).
-    """
-    if not isinstance(value, dict):
-        return {}
-    result: dict[str, bool] = {}
-    for key, item in cast(dict[object, object], value).items():
-        if isinstance(item, str):
-            result[str(key)] = item.strip().casefold() in {"1", "on", "true", "yes"}
-        else:
-            result[str(key)] = bool(item)
-    return result
-
-
-def _optional_int(value: object) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        return int(value)
-    return None
-
-
-def _coerce_string_map(value: object) -> dict[str, str]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): str(item) for key, item in cast(dict[object, object], value).items()}
-
-
-def _optional_rect(value: object) -> Rect | None:
-    if isinstance(value, dict):
-        try:
-            return Rect.from_dict(cast(dict[str, object], value))
-        except Exception:
-            return None
-    if not isinstance(value, list) or len(value) != 4:
-        return None
-    converted = [_optional_int(item) for item in value]
-    if any(item is None for item in converted):
-        return None
-    return Rect(
-        left=cast(int, converted[0]),
-        top=cast(int, converted[1]),
-        width=cast(int, converted[2]),
-        height=cast(int, converted[3]),
-    )
-
-
 @dataclass(slots=True)
 class Rect:
     left: int
@@ -163,7 +183,7 @@ class Rect:
     def center_y(self) -> int:
         return self.top + self.height // 2
 
-    def to_dict(self) -> dict[str, int]:
+    def to_dict(self) -> JsonObject:
         return {
             "left": self.left,
             "top": self.top,
@@ -172,13 +192,8 @@ class Rect:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, object]) -> Rect:
-        return cls(
-            left=int(cast(int | str, data["left"])),
-            top=int(cast(int | str, data["top"])),
-            width=int(cast(int | str, data["width"])),
-            height=int(cast(int | str, data["height"])),
-        )
+    def from_dict(cls, data: object) -> Rect:
+        return _decode(cls, data)
 
 
 @dataclass(slots=True)
@@ -189,17 +204,17 @@ class DisplayArea:
 
 @dataclass(slots=True)
 class WindowSnapshot:
-    title: str
-    pid: int | None = None
-    process_name: str | None = None
-    exe_path: str | None = None
-    class_name: str | None = None
-    screen_number: int | None = None
-    inferred_placement: PlacementSpec | None = None
-    bounds: Rect | None = None
+    title: Text
+    pid: OptionalInt = None
+    process_name: OptionalText = None
+    exe_path: OptionalText = None
+    class_name: OptionalText = None
+    screen_number: OptionalInt = None
+    inferred_placement: OptionalObject[PlacementSpec] = None
+    bounds: OptionalRect = None
 
-    def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {"title": self.title}
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {"title": self.title}
         if self.pid is not None:
             data["pid"] = self.pid
         if self.process_name:
@@ -217,23 +232,8 @@ class WindowSnapshot:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> WindowSnapshot:
-        raw_inferred_placement = data.get("inferred_placement")
-        raw_bounds = data.get("bounds")
-        return cls(
-            title=str(data["title"]),
-            pid=_optional_int(data.get("pid")),
-            process_name=_optional_str(data.get("process_name")),
-            exe_path=_optional_str(data.get("exe_path")),
-            class_name=_optional_str(data.get("class_name")),
-            screen_number=_optional_int(data.get("screen_number")),
-            inferred_placement=(
-                PlacementSpec.from_dict(coerce_dict(raw_inferred_placement))
-                if isinstance(raw_inferred_placement, dict)
-                else None
-            ),
-            bounds=_optional_rect(raw_bounds),
-        )
+    def from_dict(cls, data: object) -> WindowSnapshot:
+        return _decode(cls, data)
 
 
 @dataclass(slots=True)
@@ -252,69 +252,60 @@ class LiveWindow:
 
 @dataclass(slots=True)
 class PlacementLayout:
-    mode: str
+    mode: Text
     slot: int = 1
-    orientation: str | None = None
+    orientation: OptionalText = None
 
-    def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {"mode": self.mode, "slot": self.slot}
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {"mode": self.mode, "slot": self.slot}
         if self.orientation:
             data["orientation"] = self.orientation
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> PlacementLayout:
-        return cls(
-            mode=str(data["mode"]),
-            slot=int(data.get("slot", 1)),
-            orientation=_optional_str(data.get("orientation")),
-        )
+    def from_dict(cls, data: object) -> PlacementLayout:
+        return _decode(cls, data)
 
 
 @dataclass(slots=True)
 class PlacementSpec:
     screen: int
     layout: PlacementLayout
-    subdivide: PlacementLayout | None = None
+    subdivide: OptionalObject[PlacementLayout] = None
 
-    def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {"screen": self.screen, "layout": self.layout.to_dict()}
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {"screen": self.screen, "layout": self.layout.to_dict()}
         if self.subdivide:
             data["subdivide"] = self.subdivide.to_dict()
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> PlacementSpec:
-        subdivide = data.get("subdivide")
-        return cls(
-            screen=int(data["screen"]),
-            layout=PlacementLayout.from_dict(coerce_dict(data["layout"])),
-            subdivide=PlacementLayout.from_dict(coerce_dict(subdivide)) if isinstance(subdivide, dict) else None,
-        )
+    def from_dict(cls, data: object) -> PlacementSpec:
+        return _decode(cls, data)
 
 
 @dataclass(slots=True)
 class LaunchEntry:
-    name: str
-    type: str = "app"
-    path: str | None = None
-    args: list[str] = field(default_factory=_empty_string_list)
-    command: str | None = None
-    cwd: str | None = None
-    shell: str | None = None
+    name: Text
+    type: Text = "app"
+    path: OptionalText = None
+    args: ListOrEmpty[Text] = field(default_factory=_empty_string_list)
+    command: OptionalText = None
+    cwd: OptionalText = None
+    shell: OptionalText = None
     delay_ms: int = 900
-    placement: PlacementSpec | None = None
-    window_title: str | None = None
-    window_process_name: str | None = None
-    window_wait_timeout_ms: int | None = None
+    placement: OptionalObject[PlacementSpec] = None
+    window_title: OptionalText = None
+    window_process_name: OptionalText = None
+    window_wait_timeout_ms: OptionalInt = None
     single_instance: bool = False
-    summary: str | None = None
-    notes: str | None = None
+    summary: OptionalText = None
+    notes: OptionalText = None
     disabled: bool = False
-    feature: str | None = None
+    feature: OptionalText = None
 
-    def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {
             "name": self.name,
             "type": self.type,
             "delay_ms": self.delay_ms,
@@ -328,7 +319,7 @@ class LaunchEntry:
         if self.path:
             data["path"] = self.path
         if self.args:
-            data["args"] = self.args
+            data["args"] = list[JsonValue](self.args)
         if self.command:
             data["command"] = self.command
         if self.cwd:
@@ -350,45 +341,20 @@ class LaunchEntry:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> LaunchEntry:
-        args = _coerce_string_list(data.get("args", []))
-        raw_type = str(data.get("type", "app"))
-        raw_shell = _optional_str(data.get("shell"))
-        shell = raw_shell or ("wt-pwsh" if raw_type == "terminal" else None)
-        raw_placement = data.get("placement")
-        return cls(
-            name=str(data["name"]),
-            type=raw_type,
-            path=_optional_str(data.get("path")),
-            args=args,
-            command=_optional_str(data.get("command")),
-            cwd=_optional_str(data.get("cwd")),
-            shell=shell,  # nosec B604
-            delay_ms=int(data.get("delay_ms", 900)),
-            placement=PlacementSpec.from_dict(coerce_dict(raw_placement)) if isinstance(raw_placement, dict) else None,
-            window_title=_optional_str(data.get("window_title")),
-            window_process_name=_optional_str(data.get("window_process_name")),
-            window_wait_timeout_ms=(
-                int(data["window_wait_timeout_ms"]) if data.get("window_wait_timeout_ms") is not None else None
-            ),
-            single_instance=bool(data.get("single_instance", False)),
-            summary=_optional_str(data.get("summary")),
-            notes=_optional_str(data.get("notes")),
-            disabled=bool(data.get("disabled", False)),
-            feature=_optional_str(data.get("feature")),
-        )
+    def from_dict(cls, data: object) -> LaunchEntry:
+        return _decode(cls, _default_terminal_shell(data))
 
 
 @dataclass(slots=True)
 class DesktopPlan:
-    name: str
-    launch: list[LaunchEntry] = field(default_factory=_empty_launch_entry_list)
-    captured_windows: list[WindowSnapshot] = field(default_factory=_empty_window_snapshot_list)
+    name: Text
+    launch: ListOrEmpty[LaunchItem] = field(default_factory=_empty_launch_entry_list)
+    captured_windows: ListOrEmpty[WindowSnapshot] = field(default_factory=_empty_window_snapshot_list)
     disabled: bool = False
-    feature: str | None = None
+    feature: OptionalText = None
 
-    def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {
             "name": self.name,
             "launch": [entry.to_dict() for entry in self.launch],
         }
@@ -401,55 +367,41 @@ class DesktopPlan:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> DesktopPlan:
-        raw_launch: object = data.get("launch", [])
-        raw_windows: object = data.get("captured_windows", [])
-        launch: list[LaunchEntry] = []
-        captured_windows: list[WindowSnapshot] = []
-        if isinstance(raw_launch, list):
-            launch = [LaunchEntry.from_dict(coerce_dict(item)) for item in cast(list[object], raw_launch)]
-        if isinstance(raw_windows, list):
-            captured_windows = [WindowSnapshot.from_dict(coerce_dict(item)) for item in cast(list[object], raw_windows)]
-        return cls(
-            name=str(data["name"]),
-            launch=launch,
-            captured_windows=captured_windows,
-            disabled=bool(data.get("disabled", False)),
-            feature=_optional_str(data.get("feature")),
-        )
+    def from_dict(cls, data: object) -> DesktopPlan:
+        return _decode(cls, data)
 
 
 @dataclass(slots=True)
 class WorkspacePlan:
     version: int = PLAN_VERSION
-    workspace: str | None = None
-    personal_workspace: str | None = None
+    workspace: OptionalText = None
+    personal_workspace: Annotated[OptionalText, Field(alias="personal-workspace")] = None
     switch_delay_ms: int = 650
-    desktops: list[DesktopPlan] = field(default_factory=_empty_desktop_plan_list)
-    notes: list[str] = field(default_factory=_empty_string_list)
-    aliases: dict[str, str] = field(default_factory=_empty_string_map)
-    features: dict[str, bool] = field(default_factory=_empty_feature_map)
+    desktops: ListOrEmpty[DesktopPlan] = field(default_factory=_empty_desktop_plan_list)
+    notes: ListOrEmpty[Text] = field(default_factory=_empty_string_list)
+    aliases: DictOrEmpty[Text] = field(default_factory=_empty_string_map)
+    features: DictOrEmpty[FeatureFlag] = field(default_factory=_empty_feature_map)
     # Names of desktops a switched-off feature dropped from ``desktops`` this run.
     # Runtime-only (never serialized): restore uses it to remove a leftover virtual
     # desktop of that name, so switching a desktop's feature off retires it.
-    retired_desktop_names: list[str] = field(default_factory=_empty_string_list)
+    retired_desktop_names: RuntimeOnly[str] = field(default_factory=_empty_string_list)
 
-    def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {
             "version": self.version,
             "switch_delay_ms": self.switch_delay_ms,
             "desktops": [desktop.to_dict() for desktop in self.desktops],
         }
         if self.features:
-            data["features"] = dict(self.features)
+            data["features"] = dict[str, JsonValue](self.features)
         if self.workspace:
             data["workspace"] = self.workspace
         if self.personal_workspace:
             data["personal-workspace"] = self.personal_workspace
         if self.notes:
-            data["notes"] = self.notes
+            data["notes"] = list[JsonValue](self.notes)
         if self.aliases:
-            data["aliases"] = self.aliases
+            data["aliases"] = dict[str, JsonValue](self.aliases)
         return data
 
     def substitutions(self) -> dict[str, str]:
@@ -462,20 +414,8 @@ class WorkspacePlan:
         return _resolve_placeholder_map(result)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> WorkspacePlan:
-        raw_desktops: object = data.get("desktops", [])
-        desktops = _coerce_desktop_plan_list(raw_desktops)
-        notes = _coerce_string_list(data.get("notes", []))
-        return cls(
-            version=int(data.get("version", PLAN_VERSION)),
-            workspace=_optional_str(data.get("workspace")),
-            personal_workspace=_optional_str(data.get("personal-workspace")),
-            switch_delay_ms=int(data.get("switch_delay_ms", 650)),
-            desktops=desktops,
-            notes=notes,
-            aliases=_coerce_string_map(data.get("aliases", {})),
-            features=_coerce_feature_map(data.get("features", {})),
-        )
+    def from_dict(cls, data: object) -> WorkspacePlan:
+        return _decode(cls, data)
 
 
 @dataclass(slots=True)
@@ -500,12 +440,6 @@ class WindowHandleCollector:
 
     def add(self, hwnd: int) -> None:
         self.handles.append(hwnd)
-
-
-def _coerce_desktop_plan_list(value: object) -> list[DesktopPlan]:
-    if not isinstance(value, list):
-        return []
-    return [DesktopPlan.from_dict(coerce_dict(item)) for item in value]
 
 
 def _resolve_placeholder_map(values: dict[str, str]) -> dict[str, str]:
