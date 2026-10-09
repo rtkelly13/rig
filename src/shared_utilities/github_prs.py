@@ -1,7 +1,7 @@
 """Pull-request state and merge chains from GitHub, through the already-authenticated ``gh`` CLI.
 
-Self-contained on purpose (standard library only, no imports from other ``shared_utilities`` packages), so
-every caller that needs PR state shares this one resolver. Public API:
+Self-contained on purpose (no imports from other ``shared_utilities`` packages), so every caller that needs
+PR state shares this one resolver. Responses decode through pydantic into private dataclasses. Public API:
 
 - ``PrRef`` / ``PrRef.parse`` / ``parse_ref``: an ``owner/repo#n`` reference, lowercased and validated.
 - ``resolve_pr_states(refs) -> dict[PrRef, PrState]``: the state of each PR.
@@ -23,7 +23,10 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Literal, cast
+from functools import cache
+from typing import Annotated, Literal
+
+from pydantic import Field, TypeAdapter, ValidationError
 
 LOCK_LABEL = "locked-merging"
 AUTOMERGE_LABEL = "automerge"
@@ -222,8 +225,14 @@ def build_stack_chains(open_prs: Iterable[OpenPr]) -> list[Chain]:
     return chains
 
 
-def _label_order(pr: OpenPr, label: str) -> tuple[str, int]:
-    return (pr.labeled_at.get(label) or pr.created_at, pr.number)
+@dataclass(slots=True, frozen=True, order=True)
+class _LabelOrder:
+    labeled_at: str
+    number: int
+
+
+def _label_order(pr: OpenPr, label: str) -> _LabelOrder:
+    return _LabelOrder(pr.labeled_at.get(label) or pr.created_at, pr.number)
 
 
 def build_queue_chains(open_prs: Iterable[OpenPr]) -> list[Chain]:
@@ -286,34 +295,171 @@ def build_query(owner: str, repo: str, numbers: Sequence[int], *, open_list: boo
     return f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(repo)}) {{ {' '.join(parts)} }} }}"
 
 
-def _dict(value: object) -> dict[str, object]:
-    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+@dataclass(slots=True, frozen=True)
+class _Label:
+    name: str = ""
 
 
-def _list(value: object) -> list[object]:
-    return cast(list[object], value) if isinstance(value, list) else []
+@dataclass(slots=True, frozen=True)
+class _Labels:
+    nodes: tuple[_Label | None, ...] = ()
 
 
-def _nodes(value: object) -> list[dict[str, object]]:
-    return [_dict(node) for node in _list(_dict(value).get("nodes"))]
+@dataclass(slots=True, frozen=True)
+class _LabeledEvent:
+    """Any other timeline item arrives as ``{}`` and decodes to the defaults."""
+
+    created_at: Annotated[str, Field(alias="createdAt")] = ""
+    label: _Label | None = None
 
 
-def parse_open_pr(node: dict[str, object]) -> OpenPr:
-    labels = frozenset(str(label.get("name", "")).lower() for label in _nodes(node.get("labels")))
+@dataclass(slots=True, frozen=True)
+class _Timeline:
+    nodes: tuple[_LabeledEvent | None, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _QueueEntry:
+    position: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _OpenNode:
+    number: int
+    head_ref_name: Annotated[str, Field(alias="headRefName")] = ""
+    base_ref_name: Annotated[str, Field(alias="baseRefName")] = ""
+    created_at: Annotated[str, Field(alias="createdAt")] = ""
+    is_cross_repository: Annotated[bool, Field(alias="isCrossRepository")] = False
+    merge_queue_entry: Annotated[_QueueEntry | None, Field(alias="mergeQueueEntry")] = None
+    labels: _Labels | None = None
+    timeline_items: Annotated[_Timeline | None, Field(alias="timelineItems")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _PageInfo:
+    has_next_page: Annotated[bool, Field(alias="hasNextPage")] = False
+    end_cursor: Annotated[str | None, Field(alias="endCursor")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _OpenList:
+    page_info: Annotated[_PageInfo, Field(alias="pageInfo")] = _PageInfo()
+    nodes: tuple[_OpenNode | None, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _Reviewer:
+    """A team reviewer arrives as ``{}``: team requests are not attributed to the viewer."""
+
+    is_viewer: Annotated[bool, Field(alias="isViewer")] = False
+
+
+@dataclass(slots=True, frozen=True)
+class _ReviewRequest:
+    requested_reviewer: Annotated[_Reviewer | None, Field(alias="requestedReviewer")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _ReviewRequests:
+    nodes: tuple[_ReviewRequest | None, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _Rollup:
+    state: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _Commit:
+    status_check_rollup: Annotated[_Rollup | None, Field(alias="statusCheckRollup")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _CommitNode:
+    commit: _Commit | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _Commits:
+    nodes: tuple[_CommitNode | None, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _Lookup:
+    state: str | None = None
+    merged: bool | None = None
+    additions: int | None = None
+    deletions: int | None = None
+    changed_files: Annotated[int | None, Field(alias="changedFiles")] = None
+    is_draft: Annotated[bool | None, Field(alias="isDraft")] = None
+    review_decision: Annotated[str | None, Field(alias="reviewDecision")] = None
+    viewer_did_author: Annotated[bool | None, Field(alias="viewerDidAuthor")] = None
+    review_requests: Annotated[_ReviewRequests | None, Field(alias="reviewRequests")] = None
+    commits: _Commits | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _GraphQlError:
+    message: str | None = None
+    type: str | None = None
+    path: tuple[str | int, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _Data:
+    #: Keyed by alias (``open``, ``pr<n>``), each a different shape, so each value is decoded on its own.
+    repository: dict[str, object] | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _Body:
+    data: _Data | None = None
+    errors: tuple[_GraphQlError, ...] | None = None
+
+
+@cache
+def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
+    return TypeAdapter(kind)
+
+
+def _validate[T](kind: type[T], value: object) -> T:
+    return _adapter(kind).validate_python(value)
+
+
+def _decode[T](kind: type[T], value: object) -> T | None:
+    try:
+        return _validate(kind, value)
+    except ValidationError:
+        return None
+
+
+def _decode_json[T](kind: type[T], text: str) -> T | None:
+    try:
+        return _adapter(kind).validate_json(text)
+    except ValidationError:
+        return None
+
+
+def parse_open_pr(node: object) -> OpenPr:
+    """One node of the open-PR listing. Raises ``pydantic.ValidationError`` (a ``ValueError``) when misshapen."""
+    return _open_pr(_validate(_OpenNode, node))
+
+
+def _open_pr(pr: _OpenNode) -> OpenPr:
+    labels = frozenset(label.name.lower() for label in (pr.labels.nodes if pr.labels else ()) if label)
     labeled_at: dict[str, str] = {}
-    for event in _nodes(node.get("timelineItems")):
-        name = str(_dict(event.get("label")).get("name", "")).lower()
-        when = str(event.get("createdAt") or "")
+    for event in pr.timeline_items.nodes if pr.timeline_items else ():
+        name = event.label.name.lower() if event and event.label else ""
+        when = event.created_at if event else ""
         if name and when > labeled_at.get(name, ""):
             labeled_at[name] = when
-    position = _dict(node.get("mergeQueueEntry")).get("position")
     return OpenPr(
-        number=int(str(node.get("number"))),
-        head=str(node.get("headRefName") or ""),
-        base=str(node.get("baseRefName") or ""),
-        created_at=str(node.get("createdAt") or ""),
-        cross_repo=bool(node.get("isCrossRepository")),
-        queue_position=int(str(position)) if position is not None else None,
+        number=pr.number,
+        head=pr.head_ref_name,
+        base=pr.base_ref_name,
+        created_at=pr.created_at,
+        cross_repo=pr.is_cross_repository,
+        queue_position=pr.merge_queue_entry.position if pr.merge_queue_entry else None,
         labels=labels,
         labeled_at=labeled_at,
     )
@@ -323,67 +469,82 @@ class _GhError(RuntimeError):
     pass
 
 
-def _run(runner: GhRunner, query: str) -> tuple[dict[str, object], dict[str, str]]:
+@dataclass(slots=True, frozen=True)
+class _Answer:
+    #: Alias (``open``, ``pr<n>``) -> its raw value.
+    repository: dict[str, object]
+    #: Alias -> why GitHub could not answer it.
+    alias_errors: dict[str, str]
+
+
+def _run(runner: GhRunner, query: str) -> _Answer:
     """The repository object, plus GraphQL errors keyed by alias. Raises _GhError when there is no data.
 
     ``gh`` exits 1 when any alias fails (a PR number that does not exist) but still prints the data.
     """
     result = runner(query)
-    try:
-        body = _dict(json.loads(result.stdout)) if result.stdout.strip() else {}
-    except json.JSONDecodeError:
-        body = {}
+    body = (_decode_json(_Body, result.stdout) if result.stdout.strip() else None) or _Body()
     alias_errors: dict[str, str] = {}
     messages: list[str] = []
-    for raw in _list(body.get("errors")):
-        error = _dict(raw)
-        message = str(error.get("message") or error.get("type") or "error")
-        path = [str(part) for part in _list(error.get("path"))]
-        if len(path) >= 2:
-            alias_errors[path[1]] = message
+    for error in body.errors or ():
+        message = error.message or error.type or "error"
+        if len(error.path) >= 2:
+            alias_errors[str(error.path[1])] = message
         else:
             messages.append(message)
-    repository = _dict(body.get("data")).get("repository")
-    if not isinstance(repository, dict):
+    if body.data is None or body.data.repository is None:
         detail = "; ".join(messages) or result.stderr.strip() or f"gh exited {result.returncode}"
         raise _GhError(detail)
-    return cast(dict[str, object], repository), alias_errors
+    return _Answer(body.data.repository, alias_errors)
 
 
-def _lookup_state(repository: dict[str, object], alias_errors: dict[str, str], number: int) -> PrState:
+def _lookup_state(answer: _Answer, number: int) -> PrState:
     alias = f"pr{number}"
-    node = repository.get(alias)
-    if not isinstance(node, dict):
-        return PrState("UNKNOWN", alias_errors.get(alias, "not found"))
-    lookup = cast(dict[str, object], node)
-    details = parse_details(lookup)
-    if lookup.get("merged") is True:
+    raw = answer.repository.get(alias)
+    lookup = _decode(_Lookup, raw)
+    if lookup is None:
+        return PrState("UNKNOWN", answer.alias_errors.get(alias, "not found"))
+    details = _details(lookup)
+    if lookup.merged is True:
         return PrState("MERGED", details=details)
-    state = str(lookup.get("state") or "")
-    if state in ("OPEN", "MERGED", "CLOSED"):
-        return PrState(cast(State, state), details=details)
-    return PrState("UNKNOWN", f"unexpected state {state!r}")
+    match lookup.state:
+        case "OPEN" | "MERGED" | "CLOSED" as state:
+            return PrState(state, details=details)
+        case state:
+            return PrState("UNKNOWN", f"unexpected state {state or ''!r}")
 
 
-def _int(value: object) -> int:
-    return value if isinstance(value, int) else 0
+def _open_list(answer: _Answer) -> _OpenList:
+    raw = answer.repository.get("open")
+    if raw is None:
+        return _OpenList()
+    listing = _decode(_OpenList, raw)
+    if listing is None:
+        # Chains built from a partial list would be wrong, so this fails the repository.
+        raise _GhError("unreadable open-PR list")
+    return listing
 
 
-def parse_details(node: dict[str, object]) -> PrDetails:
+def parse_details(node: object) -> PrDetails:
+    """What a PR lookup says about size, review and checks. Every field is optional."""
+    return _details(_decode(_Lookup, node) or _Lookup())
+
+
+def _details(lookup: _Lookup) -> PrDetails:
     requested = any(
-        _dict(request.get("requestedReviewer")).get("isViewer") is True
-        for request in _nodes(node.get("reviewRequests"))
+        request is not None and request.requested_reviewer is not None and request.requested_reviewer.is_viewer
+        for request in (lookup.review_requests.nodes if lookup.review_requests else ())
     )
-    head = next(iter(_nodes(node.get("commits"))), dict[str, object]())
-    rollup = _dict(_dict(head.get("commit")).get("statusCheckRollup"))
+    head = next(iter(lookup.commits.nodes if lookup.commits else ()), None)
+    rollup = head.commit.status_check_rollup if head and head.commit else None
     return PrDetails(
-        additions=_int(node.get("additions")),
-        deletions=_int(node.get("deletions")),
-        changed_files=_int(node.get("changedFiles")),
-        draft=node.get("isDraft") is True,
-        review_decision=str(node.get("reviewDecision") or ""),
-        checks=str(rollup.get("state") or ""),
-        authored_by_viewer=node.get("viewerDidAuthor") is True,
+        additions=lookup.additions or 0,
+        deletions=lookup.deletions or 0,
+        changed_files=lookup.changed_files or 0,
+        draft=lookup.is_draft is True,
+        review_decision=lookup.review_decision or "",
+        checks=(rollup.state if rollup else None) or "",
+        authored_by_viewer=lookup.viewer_did_author is True,
         review_requested=requested,
     )
 
@@ -405,51 +566,58 @@ def resolve_repo(owner: str, repo: str, numbers: Sequence[int], runner: GhRunner
         cursor: str | None = None
         for page in range(MAX_OPEN_PAGES):
             lookups = chunks[0] if page == 0 else []
-            repository, alias_errors = _run(runner, build_query(owner, repo, lookups, open_list=True, after=cursor))
+            answer = _run(runner, build_query(owner, repo, lookups, open_list=True, after=cursor))
             for number in lookups:
-                states[number] = _lookup_state(repository, alias_errors, number)
-            listing = _dict(repository.get("open"))
-            open_prs.extend(parse_open_pr(node) for node in _nodes(listing))
-            info = _dict(listing.get("pageInfo"))
-            if not info.get("hasNextPage"):
+                states[number] = _lookup_state(answer, number)
+            listing = _open_list(answer)
+            open_prs.extend(_open_pr(node) for node in listing.nodes if node)
+            if not listing.page_info.has_next_page:
                 break
-            cursor = str(info.get("endCursor") or "")
+            cursor = listing.page_info.end_cursor or ""
         else:
             raise _GhError(f"more than {MAX_OPEN_PAGES * 100} open PRs")
         for chunk in chunks[1:]:
-            repository, alias_errors = _run(runner, build_query(owner, repo, chunk, open_list=False))
+            answer = _run(runner, build_query(owner, repo, chunk, open_list=False))
             for number in chunk:
-                states[number] = _lookup_state(repository, alias_errors, number)
+                states[number] = _lookup_state(answer, number)
     except _GhError as exc:
         # Chains need the complete open list, so a partial answer yields none.
         return RepoResolution({n: states.get(n, PrState("UNKNOWN", str(exc))) for n in wanted}, [], str(exc))
     return RepoResolution(states, build_chains(open_prs))
 
 
+@dataclass(slots=True, frozen=True, order=True)
+class _RepoKey:
+    owner: str
+    repo: str
+
+
 def resolve(refs: Iterable[PrRef], *, runner: GhRunner = run_gh, max_workers: int = 8) -> Resolution:
     """States for ``refs``, and every chain that includes one of them. Repositories are queried in parallel."""
     started = time.perf_counter()
-    by_repo: dict[tuple[str, str], list[int]] = defaultdict(list)
+    by_repo: dict[_RepoKey, list[int]] = defaultdict(list)
     for ref in refs:
-        by_repo[(ref.owner, ref.repo)].append(ref.number)
+        by_repo[_RepoKey(ref.owner, ref.repo)].append(ref.number)
     repos = sorted(by_repo)
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(repos) or 1))) as pool:
 
-        def resolve_one(key: tuple[str, str]) -> RepoResolution:
-            return resolve_repo(key[0], key[1], by_repo[key], runner)
+        def resolve_one(key: _RepoKey) -> RepoResolution:
+            return resolve_repo(key.owner, key.repo, by_repo[key], runner)
 
         resolved = list(pool.map(resolve_one, repos))
 
     states: dict[PrRef, PrState] = {}
     chains: list[RepoChain] = []
     failed: dict[str, str] = {}
-    for (owner, repo), result in zip(repos, resolved, strict=True):
+    for key, result in zip(repos, resolved, strict=True):
         if result.error:
-            failed[f"{owner}/{repo}"] = result.error
+            failed[f"{key.owner}/{key.repo}"] = result.error
         for number, status in sorted(result.states.items()):
-            states[PrRef(owner, repo, number)] = status
-        wanted = set(by_repo[(owner, repo)])
-        chains.extend(RepoChain.of(owner, repo, chain) for chain in result.chains if wanted.intersection(chain.members))
+            states[PrRef(key.owner, key.repo, number)] = status
+        wanted = set(by_repo[key])
+        chains.extend(
+            RepoChain.of(key.owner, key.repo, chain) for chain in result.chains if wanted.intersection(chain.members)
+        )
     return Resolution(states, chains, failed, round((time.perf_counter() - started) * 1000))
 
 

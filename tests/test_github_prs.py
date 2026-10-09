@@ -355,6 +355,13 @@ def test_whole_repo_failure_is_unknown_with_no_chains(fake_gh: FakeFactory) -> N
     assert resolution.failed_repos == {"o/gone": "Could not resolve to a Repository"}
 
 
+def test_unreadable_open_list_fails_the_repo_instead_of_building_partial_chains(fake_gh: FakeFactory) -> None:
+    fake_gh({"o/r": FakeRepo(states={1: "OPEN"}, open_nodes=[_node(1, "a"), {"headRefName": "no-number"}])})
+    resolution = resolve(_refs("o/r#1"))
+    assert resolution.chains == []
+    assert resolution.errors == ["o/r: unreadable open-PR list"]
+
+
 def test_gh_missing_is_unknown_everywhere(fake_gh: FakeFactory) -> None:
     fake_gh({"o/r": FakeRepo(states={1: "OPEN"})}, missing=True)
     resolution = resolve(_refs("o/r#1"))
