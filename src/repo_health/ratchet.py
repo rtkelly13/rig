@@ -1,15 +1,13 @@
-"""Type-soup ratchet: per-file counts of code smells that may only go down.
+"""Type-soup gate: code smells that must not appear under src/.
 
-Gated rules fail when any file's count rises above the committed baseline, and
-when the baseline is looser than the code (so a fix is locked in by the PR that
-makes it). Tracked rules are reported but never fail. See docs/python-types.md.
+Gated rules fail on any occurrence. Tracked rules are reported but never fail.
+See docs/python-types.md.
 """
 
 from __future__ import annotations
 
 import ast
 import io
-import json
 import re
 import subprocess
 import sys
@@ -24,7 +22,6 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-BASELINE_FILE = "ratchet-baseline.json"
 SOURCE_ROOT = "src"
 LONG_MODULE_LINES = 800
 
@@ -60,18 +57,7 @@ type RuleCounts = dict[Rule, FileCounts]
 class Violation:
     rule: Rule
     path: str
-    baseline: int
-    actual: int
-
-
-@dataclass(slots=True, frozen=True)
-class Comparison:
-    regressions: tuple[Violation, ...]
-    stale: tuple[Violation, ...]
-
-    @property
-    def passed(self) -> bool:
-        return not self.regressions and not self.stale
+    count: int
 
 
 @dataclass(slots=True)
@@ -237,29 +223,14 @@ def measure(root: Path) -> RuleCounts:
     return result
 
 
-def load_baseline(path: Path) -> RuleCounts:
-    raw: dict[str, dict[str, int]] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return {rule: dict(raw.get(rule.value, {})) for rule in GATED}
-
-
-def dump_baseline(counts: RuleCounts) -> str:
-    gated = {rule.value: dict(sorted(counts[rule].items())) for rule in sorted(GATED)}
-    return json.dumps(gated, indent=2) + "\n"
-
-
-def compare(baseline: RuleCounts, actual: RuleCounts) -> Comparison:
-    regressions: list[Violation] = []
-    stale: list[Violation] = []
-    for rule in sorted(GATED):
-        files = baseline.get(rule, {}).keys() | actual.get(rule, {}).keys()
-        for path in sorted(files):
-            was = baseline.get(rule, {}).get(path, 0)
-            now = actual.get(rule, {}).get(path, 0)
-            if now > was:
-                regressions.append(Violation(rule, path, was, now))
-            elif now < was:
-                stale.append(Violation(rule, path, was, now))
-    return Comparison(tuple(regressions), tuple(stale))
+def violations(actual: RuleCounts) -> tuple[Violation, ...]:
+    """Every file with a gated occurrence, in rule then path order."""
+    return tuple(
+        Violation(rule, path, count)
+        for rule in sorted(GATED)
+        for path, count in sorted(actual.get(rule, {}).items())
+        if count
+    )
 
 
 def _repo_root() -> Path:
@@ -267,50 +238,33 @@ def _repo_root() -> Path:
     return Path(r.stdout.strip())
 
 
-def _totals_table(baseline: RuleCounts, actual: RuleCounts) -> Table:
-    table = Table(title="Type-soup ratchet")
+def _totals_table(actual: RuleCounts) -> Table:
+    table = Table(title="Type-soup gate")
     table.add_column("Rule")
     table.add_column("Gate")
-    table.add_column("Baseline", justify="right")
     table.add_column("Now", justify="right")
     for rule in Rule:
-        gated = rule in GATED
-        was = str(sum(baseline.get(rule, {}).values())) if gated else ""
-        table.add_row(rule.value, "gated" if gated else "tracked", was, str(sum(actual[rule].values())))
+        table.add_row(rule.value, "gated" if rule in GATED else "tracked", str(sum(actual[rule].values())))
     return table
 
 
 @_app.command()
 def ratchet(
-    update: bool = typer.Option(False, "--update", help="Rewrite the baseline to match the code."),
     report: bool = typer.Option(False, "--report", help="Print totals for every rule."),
 ) -> None:
-    """Fail if any gated code-smell count rose above, or fell below, the committed baseline."""
-    root = _repo_root()
-    baseline_path = root / BASELINE_FILE
-    baseline = load_baseline(baseline_path)
-    actual = measure(root)
+    """Fail if any gated code smell appears under src/."""
+    actual = measure(_repo_root())
 
     if report:
-        _console.print(_totals_table(baseline, actual))
+        _console.print(_totals_table(actual))
 
-    if update:
-        baseline_path.write_text(dump_baseline(actual), encoding="utf-8", newline="\n")
-        _console.print(f"Wrote {BASELINE_FILE}")
-        return
-
-    result = compare(baseline, actual)
-    for v in result.regressions:
-        _console.print(f"[red]{v.path}[/]: {v.rule.value} rose from {v.baseline} to {v.actual}")
-    for v in result.stale:
-        _console.print(f"[yellow]{v.path}[/]: {v.rule.value} fell from {v.baseline} to {v.actual}")
-    if result.regressions:
-        _console.print("Remove the new occurrences. See docs/python-types.md for the replacements.")
-    if result.stale:
-        _console.print("Lock in the improvement: run `uv run ratchet --update` and commit the baseline.")
-    if not result.passed:
+    found = violations(actual)
+    for v in found:
+        _console.print(f"[red]{v.path}[/]: {v.count} {v.rule.value}")
+    if found:
+        _console.print("Remove them. See docs/python-types.md for the replacements.")
         sys.exit(1)
-    _console.print("Ratchet holds.")
+    _console.print("No gated type soup.")
 
 
 def main() -> None:

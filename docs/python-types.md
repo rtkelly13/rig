@@ -34,25 +34,18 @@ dict records read by string key are only tracked in the report for now, so revie
 
 ## How CI enforces it
 
-| Gate | Covers | Baseline |
+| Gate | Covers | Allowance |
 | --- | --- | --- |
-| basedpyright `reportExplicitAny` | every explicit `Any`, including `dict[str, Any]` | `.basedpyright/baseline.json` |
-| `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | `ratchet-baseline.json` |
+| basedpyright `reportExplicitAny` | every explicit `Any`, including `dict[str, Any]` | none |
+| `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
 | ruff `BLE001` | `except Exception` | burndown entries in `[tool.ruff.lint.per-file-ignores]` |
-| ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none; already at zero |
+| ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |
 
 The ratchet also reports string-key reads, `isinstance(x, dict)` and `json.loads` with `uv run ratchet --report`.
 Those are tracked, not gated. They fall as boundaries get typed.
 
-A file's count may never rise. When a PR lowers a count, lock it in:
-
-```bash
-uv run basedpyright --writebaseline
-uv run ratchet --update
-```
-
-`uv run ratchet` fails on a baseline that is looser than the code, so the improvement has to be committed with the
-change that made it. Moving code between files can raise one file's count while lowering another's. Regenerate the
-baseline in that PR; the diff shows what moved.
+There are no baselines. A new occurrence fails CI in the PR that adds it, so fix it there rather than suppressing
+it. Where a third-party COM or ctypes surface really is untyped, a file-level `# pyright: reportX=false` pragma at
+the top of the one module that wraps it is the accepted escape hatch; keep that module small.
 
 Remove a file's `BLE001` entry from `per-file-ignores` once it no longer catches bare `Exception`.

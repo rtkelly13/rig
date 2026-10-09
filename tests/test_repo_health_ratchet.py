@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import textwrap
-from pathlib import Path
 
 import pytest
 
-from repo_health.ratchet import Rule, compare, count_source, dump_baseline, load_baseline
+from repo_health.ratchet import Rule, count_source, violations
 
 pytestmark = pytest.mark.ci
 
@@ -114,27 +113,10 @@ def test_long_module_counts_once() -> None:
     assert _count("x = 1\n" * 800).get(Rule.LONG_MODULE, 0) == 0
 
 
-def test_compare_flags_rises_and_stale_baselines() -> None:
-    baseline = {Rule.CAST: {"a.py": 2, "b.py": 1}}
-    actual = {Rule.CAST: {"a.py": 3, "c.py": 1}}
-    result = compare(baseline, actual)
-    assert [(v.path, v.baseline, v.actual) for v in result.regressions] == [("a.py", 2, 3), ("c.py", 0, 1)]
-    assert [(v.path, v.baseline, v.actual) for v in result.stale] == [("b.py", 1, 0)]
-    assert not result.passed
+def test_any_gated_occurrence_is_a_violation() -> None:
+    found = violations({Rule.CAST: {"b.py": 1, "a.py": 2, "c.py": 0}})
+    assert [(v.rule, v.path, v.count) for v in found] == [(Rule.CAST, "a.py", 2), (Rule.CAST, "b.py", 1)]
 
 
 def test_tracked_rules_never_gate() -> None:
-    result = compare({}, {Rule.STR_KEY_GET: {"a.py": 50}})
-    assert result.passed
-
-
-def test_baseline_round_trips_gated_rules_only(tmp_path: Path) -> None:
-    counts: dict[Rule, dict[str, int]] = {rule: {} for rule in Rule} | {
-        Rule.CAST: {"b.py": 1, "a.py": 2},
-        Rule.STR_KEY_GET: {"a.py": 9},
-    }
-    path = tmp_path / "baseline.json"
-    path.write_text(dump_baseline(counts), encoding="utf-8")
-    loaded = load_baseline(path)
-    assert loaded[Rule.CAST] == {"a.py": 2, "b.py": 1}
-    assert Rule.STR_KEY_GET not in loaded
+    assert violations({Rule.STR_KEY_GET: {"a.py": 50}}) == ()

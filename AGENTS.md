@@ -56,15 +56,15 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 
 - **Package Manager**: `uv` for Python, `pnpm` for the Tailwind build
 - **Local Relational & Analytics Database**: DuckDB (`duckdb`). Always prefer DuckDB for local analytics, structured ledger querying, and cross-referencing high-volume JSON/metadata feeds to prevent repetitive API calls.
-- **Lint/Format**: Ruff (strict rules), basedpyright (strict type checking, explicit `Any` banned with a baseline), Bandit (security)
+- **Lint/Format**: Ruff (strict rules), basedpyright (strict type checking, explicit `Any` banned), Bandit (security)
 - **Workflow**:
   - All changes **MUST** be made via Pull Request (no direct pushes to `main`).
   - All CI checks (Lint, Typecheck, Tests) **MUST** pass before merge.
   - Merges **MUST** use Squash only (strictly enforced in repo settings).
 - **Quality tools**:
   - **Ruff**: Strict styling, complexity, and logic rules.
-  - **basedpyright**: Strict-mode type checking; `reportExplicitAny` is an error, with existing violations in `.basedpyright/baseline.json`. Regenerate it with `uv run basedpyright --writebaseline` when a PR removes violations.
-  - **Type-soup ratchet**: `uv run ratchet` gates per-file counts of fixed tuples, `cast()`, ignore comments, `noqa`, `getattr` and long modules against `ratchet-baseline.json`. Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements, and run `uv run ratchet --update` when a PR lowers a count.
+  - **basedpyright**: Strict-mode type checking; `reportExplicitAny` is an error and there is no baseline, so every error fails CI.
+  - **Type-soup ratchet**: `uv run ratchet` fails on any fixed tuple, `cast()`, ignore comment, `noqa`, `getattr` or long module under `src/`. Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements.
   - **Bandit**: Automated security scanning.
   - **Pytest**: Coverage-enforced testing.
 
