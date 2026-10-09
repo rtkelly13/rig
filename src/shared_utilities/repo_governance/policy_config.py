@@ -5,42 +5,53 @@ be read, diffed and changed without touching the enforcement code — and the
 same file already declares which repos belong to which profile, so keeping the
 rules beside it means one place to look.
 
-Resolution is two layers: `defaults` applies to every repo, and a profile may
-override any key wholesale. There is no deep merge — a profile that declares
-`gitignore_entries` replaces the default list rather than appending to it. Deep
-merge reads as convenient until you need to *remove* an inherited entry and
-find you cannot.
+Resolution is three layers: `defaults` applies to every repo, a profile may
+override any key wholesale, and `repo_overrides` beats both. There is no deep
+merge — a profile that declares `gitignore_entries` replaces the default list
+rather than appending to it. Deep merge reads as convenient until you need to
+*remove* an inherited entry and find you cannot.
 
 A repo not listed in any profile still gets `defaults`. That is deliberate:
 governance should apply to a new repo before someone remembers to register it.
+
+The file is decoded once, at load, into the `PolicyFile` dataclasses below;
+nothing past `PolicyConfig.parse` reads it by string key.
 """
 
 from __future__ import annotations
 
 import fnmatch
 import json
+import logging
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, cast
+from typing import Annotated, Literal
+
+from pydantic import BeforeValidator, TypeAdapter
 
 __all__ = [
+    "AgentsMdRules",
     "BranchCleanupRules",
     "EnvironmentPolicy",
+    "GitHubAppAccountPolicy",
+    "GitHubAppPolicy",
+    "GitignoreEntry",
     "LanguagePreset",
     "ManageDecision",
     "PagesPolicy",
+    "PolicyConfig",
+    "PolicyFile",
     "RepoSelectionRules",
     "VercelGatingRules",
-    "should_manage_repo",
-    "GitignoreEntry",
-    "PolicyConfig",
     "config_path",
     "load_policy_config",
+    "should_manage_repo",
 ]
 
 _CONFIG_RELATIVE = pathlib.Path("config") / "repo_policies.json"
+_log = logging.getLogger(__name__)
 
 
 def config_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
@@ -112,6 +123,9 @@ def _is_gitignore_token_satisfied(token: str, lines: set[str]) -> bool:
     )
 
 
+type MatchMode = Literal["any", "all"]
+
+
 @dataclass(frozen=True)
 class GitignoreEntry:
     """One required `.gitignore` rule or rule group.
@@ -129,7 +143,7 @@ class GitignoreEntry:
     comment: str
     write: tuple[str, ...]
     satisfied_by: tuple[str, ...]
-    match_mode: str = "any"
+    match_mode: MatchMode = "any"
 
     def missing_lines(self, gitignore_text: str) -> list[str]:
         """Return the lines from write that are not satisfied by gitignore_text."""
@@ -163,15 +177,24 @@ class GitignoreEntry:
         """Return the block to append when this entry is missing."""
         return self.render_missing(self.write)
 
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> GitignoreEntry:
-        write = tuple(str(x) for x in raw.get("write", []))
-        return cls(
-            name=str(raw.get("name") or (write[0] if write else "entry")),
-            comment=str(raw.get("comment") or ""),
-            write=write,
-            satisfied_by=tuple(str(x) for x in raw.get("satisfied_by", write)),
-            match_mode=str(raw.get("match_mode", "any")),
+
+@dataclass(slots=True, frozen=True)
+class GitignoreEntrySpec:
+    """A `gitignore_entries` item as written: name and `satisfied_by` may be omitted."""
+
+    write: tuple[str, ...] = ()
+    name: str = ""
+    comment: str = ""
+    satisfied_by: tuple[str, ...] | None = None
+    match_mode: MatchMode = "any"
+
+    def to_entry(self) -> GitignoreEntry:
+        return GitignoreEntry(
+            name=self.name or (self.write[0] if self.write else "entry"),
+            comment=self.comment,
+            write=self.write,
+            satisfied_by=self.write if self.satisfied_by is None else self.satisfied_by,
+            match_mode=self.match_mode,
         )
 
 
@@ -189,15 +212,23 @@ class LanguagePreset:
         """Return True if filename matches any pattern in detect_files."""
         return any(pattern == filename or fnmatch.fnmatch(filename, pattern) for pattern in self.detect_files)
 
-    @classmethod
-    def from_dict(cls, preset_id: str, raw: dict[str, Any]) -> LanguagePreset:
-        entries_raw = cast("list[dict[str, Any]]", raw.get("gitignore_entries", []))
-        return cls(
+
+@dataclass(slots=True, frozen=True)
+class LanguagePresetSpec:
+    """A `language_presets` value as written; its id is the key it sits under."""
+
+    name: str = ""
+    aliases: tuple[str, ...] = ()
+    detect_files: tuple[str, ...] = ()
+    gitignore_entries: tuple[GitignoreEntrySpec, ...] = ()
+
+    def to_preset(self, preset_id: str) -> LanguagePreset:
+        return LanguagePreset(
             id=preset_id,
-            name=str(raw.get("name") or preset_id),
-            aliases=tuple(str(x).lower() for x in raw.get("aliases", [])),
-            detect_files=tuple(str(x) for x in raw.get("detect_files", [])),
-            gitignore_entries=tuple(GitignoreEntry.from_dict(item) for item in entries_raw),
+            name=self.name or preset_id,
+            aliases=tuple(a.lower() for a in self.aliases),
+            detect_files=self.detect_files,
+            gitignore_entries=tuple(e.to_entry() for e in self.gitignore_entries),
         )
 
 
@@ -219,15 +250,6 @@ class BranchCleanupRules:
             return True
         return any(branch.startswith(prefix) for prefix in self.protect_prefixes)
 
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> BranchCleanupRules:
-        return cls(
-            enabled=bool(raw.get("enabled", True)),
-            protected=tuple(str(x) for x in raw.get("protected", ("main", "master"))),
-            protect_open_pr_heads=bool(raw.get("protect_open_pr_heads", True)),
-            protect_prefixes=tuple(str(x) for x in raw.get("protect_prefixes", ())),
-        )
-
 
 @dataclass(frozen=True)
 class EnvironmentPolicy:
@@ -243,13 +265,16 @@ class EnvironmentPolicy:
     wait_timer: int = 0
     reviewers: tuple[str, ...] = ()
 
-    @classmethod
-    def from_dict(cls, name: str, raw: dict[str, Any]) -> EnvironmentPolicy:
-        return cls(
-            name=name,
-            wait_timer=int(raw.get("wait_timer") or 0),
-            reviewers=tuple(str(x) for x in raw.get("reviewers", [])),
-        )
+
+@dataclass(slots=True, frozen=True)
+class EnvironmentSpec:
+    """An `environments` value as written; its name is the key it sits under."""
+
+    wait_timer: int | None = None
+    reviewers: tuple[str, ...] = ()
+
+    def to_policy(self, name: str) -> EnvironmentPolicy:
+        return EnvironmentPolicy(name=name, wait_timer=self.wait_timer or 0, reviewers=self.reviewers)
 
 
 @dataclass(frozen=True)
@@ -266,20 +291,6 @@ class RepoSelectionRules:
     manage_forks: bool = False
     require_push_access: bool = True
 
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> RepoSelectionRules:
-        return cls(
-            manage_forks=bool(raw.get("manage_forks", False)),
-            require_push_access=bool(raw.get("require_push_access", True)),
-        )
-
-
-def _str_tuple(raw: Any, fallback: tuple[str, ...]) -> tuple[str, ...]:
-    """Coerce a config list of strings, falling back when absent or misshapen."""
-    if not isinstance(raw, list):
-        return fallback
-    return tuple(str(x) for x in cast("list[Any]", raw))
-
 
 @dataclass(frozen=True)
 class AgentsMdRules:
@@ -294,24 +305,10 @@ class AgentsMdRules:
     max_lines: int = 120
     #: ``symlink`` | ``absent`` | ``any``. A copy drifts from its source, so the
     #: estate default is a symlink or nothing at all.
-    claude_md: str = "any"
+    claude_md: Literal["symlink", "absent", "any"] = "any"
     require: tuple[str, ...] = ("description", "package_manager", "commands")
     check_paths: bool = True
     report_only: tuple[str, ...] = ("instruction-count", "forcing-language", "section-outlier")
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> AgentsMdRules:
-        defaults = cls()
-        claude_md = str(raw.get("claude_md", defaults.claude_md))
-        if claude_md not in ("symlink", "absent", "any"):
-            claude_md = defaults.claude_md
-        return cls(
-            max_lines=int(raw.get("max_lines", defaults.max_lines)),
-            claude_md=claude_md,
-            require=_str_tuple(raw.get("require"), defaults.require),
-            check_paths=bool(raw.get("check_paths", defaults.check_paths)),
-            report_only=_str_tuple(raw.get("report_only"), defaults.report_only),
-        )
 
 
 @dataclass(frozen=True)
@@ -326,31 +323,15 @@ class VercelGatingRules:
     team_id: str = ""
     window_days: int = 3
 
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> VercelGatingRules:
-        return cls(
-            team_id=str(raw.get("team_id") or ""),
-            window_days=int(raw.get("window_days") or 3),
-        )
-
 
 @dataclass(frozen=True)
 class PagesPolicy:
     """GitHub Pages configuration policy for a repository."""
 
     enabled: bool = False
-    build_type: str = "workflow"  # "workflow" (GitHub Actions) or "legacy"
+    build_type: Literal["workflow", "legacy"] = "workflow"
     cname: str | None = None
     https_enforced: bool = True
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> PagesPolicy:
-        return cls(
-            enabled=bool(raw.get("enabled", False)),
-            build_type=str(raw.get("build_type") or "workflow"),
-            cname=str(raw.get("cname")) if raw.get("cname") else None,
-            https_enforced=bool(raw.get("https_enforced", True)),
-        )
 
 
 @dataclass(frozen=True)
@@ -373,15 +354,24 @@ class GitHubAppAccountPolicy:
         excluded = set(self.disallow_repos)
         return tuple(r for r in candidates if r not in excluded)
 
-    @classmethod
-    def from_dict(cls, account: str, raw: dict[str, Any]) -> GitHubAppAccountPolicy:
-        disallowed: list[Any] = raw.get("disallow_repos") or raw.get("exclude_repos") or []
-        return cls(
+
+@dataclass(slots=True, frozen=True)
+class AppAccountSpec:
+    """An app's `accounts` value as written. `exclude_repos` is the older name for `disallow_repos`."""
+
+    required: bool = False
+    repos: tuple[str, ...] = ()
+    all_repos: bool = False
+    disallow_repos: tuple[str, ...] = ()
+    exclude_repos: tuple[str, ...] = ()
+
+    def to_policy(self, account: str) -> GitHubAppAccountPolicy:
+        return GitHubAppAccountPolicy(
             account=account,
-            required=bool(raw.get("required", False)),
-            repos=tuple(str(r) for r in cast("list[Any]", raw.get("repos") or [])),
-            all_repos=bool(raw.get("all_repos", False)),
-            disallow_repos=tuple(str(r) for r in disallowed),
+            required=self.required,
+            repos=self.repos,
+            all_repos=self.all_repos,
+            disallow_repos=self.disallow_repos or self.exclude_repos,
         )
 
 
@@ -399,21 +389,81 @@ class GitHubAppPolicy:
     config_template: str | None = None
     accounts: dict[str, GitHubAppAccountPolicy] = field(default_factory=_empty_account_policies)
 
-    @classmethod
-    def from_dict(cls, slug: str, raw: dict[str, Any]) -> GitHubAppPolicy:
-        accounts_raw = cast("dict[str, Any]", raw.get("accounts") or {})
-        accounts = {
-            acc: GitHubAppAccountPolicy.from_dict(acc, cast("dict[str, Any]", acc_data))
-            for acc, acc_data in accounts_raw.items()
-            if isinstance(acc_data, dict)
-        }
-        return cls(
+
+@dataclass(slots=True, frozen=True)
+class AppSpec:
+    """A `github_apps` value as written; its slug is the key it sits under."""
+
+    name: str = ""
+    install_url: str = ""
+    config_template: str | None = None
+    accounts: dict[str, AppAccountSpec] = field(default_factory=dict[str, AppAccountSpec])
+
+    def to_policy(self, slug: str) -> GitHubAppPolicy:
+        return GitHubAppPolicy(
             slug=slug,
-            name=str(raw.get("name") or slug),
-            install_url=str(raw.get("install_url") or f"https://github.com/apps/{slug}/installations/new"),
-            config_template=str(raw.get("config_template")) if raw.get("config_template") else None,
-            accounts=accounts,
+            name=self.name or slug,
+            install_url=self.install_url or f"https://github.com/apps/{slug}/installations/new",
+            config_template=self.config_template or None,
+            accounts={acc: spec.to_policy(acc) for acc, spec in self.accounts.items()},
         )
+
+
+@dataclass(slots=True, frozen=True)
+class LicenseSpec:
+    type: str = ""
+
+
+def _null_clears(value: object) -> object:
+    """An explicit `null` stops inheritance; the validator never runs for an absent key."""
+    return "" if value is None else value
+
+
+@dataclass(slots=True, frozen=True)
+class PolicyLayer:
+    """Keys any of `defaults`, a profile or a repo override may set. `None` means "not declared here".
+
+    `expected_owner: null` is kept as `""`, so a profile can say "no expected owner" instead
+    of inheriting the default.
+    """
+
+    expected_owner: Annotated[str | None, BeforeValidator(_null_clears)] = None
+    allowed_owners: tuple[str, ...] | None = None
+    copyright_holder: str | None = None
+    contact_email: str | None = None
+    license: LicenseSpec | str | None = None
+    languages: tuple[str, ...] | None = None
+    gitignore_entries: tuple[GitignoreEntrySpec, ...] | None = None
+    repo_settings: dict[str, bool] | None = None
+    branch_cleanup: BranchCleanupRules | None = None
+    repo_selection: RepoSelectionRules | None = None
+    environments: dict[str, EnvironmentSpec] | None = None
+    required_checks: tuple[str, ...] | None = None
+    agents_md_hygiene: AgentsMdRules | None = None
+    vercel: VercelGatingRules | None = None
+    pages: PagesPolicy | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class Profile(PolicyLayer):
+    """A named group of repos and the layer of settings they share."""
+
+    repos: tuple[str, ...] = ()
+    policies: tuple[str, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class PolicyFile:
+    """`config/repo_policies.json` as decoded. Unknown keys (`$schema`, `description`) are ignored."""
+
+    defaults: PolicyLayer = field(default_factory=PolicyLayer)
+    profiles: dict[str, Profile] = field(default_factory=dict[str, Profile])
+    repo_overrides: dict[str, PolicyLayer] = field(default_factory=dict[str, PolicyLayer])
+    language_presets: dict[str, LanguagePresetSpec] = field(default_factory=dict[str, LanguagePresetSpec])
+    github_apps: dict[str, AppSpec] = field(default_factory=dict[str, AppSpec])
+
+
+_POLICY_FILE: TypeAdapter[PolicyFile] = TypeAdapter(PolicyFile)
 
 
 @dataclass(frozen=True)
@@ -447,16 +497,16 @@ def should_manage_repo(
     return ManageDecision(True)
 
 
-def _empty_raw() -> dict[str, Any]:
-    """Typed factory — bare ``dict`` resolves as ``dict[Unknown, Unknown]``."""
-    return {}
-
-
 @dataclass(frozen=True)
 class PolicyConfig:
     """The parsed policy file, with per-repo resolution."""
 
-    raw: dict[str, Any] = field(default_factory=_empty_raw)
+    file: PolicyFile = field(default_factory=PolicyFile)
+
+    @classmethod
+    def parse(cls, raw: object) -> PolicyConfig:
+        """Decode a parsed JSON document. Raises `pydantic.ValidationError` on a misshapen file."""
+        return cls(_POLICY_FILE.validate_python(raw))
 
     # -- profile lookup ---------------------------------------------------
 
@@ -467,87 +517,67 @@ class PolicyConfig:
         segment is matched, since the config lists bare names.
         """
         bare = repo.rsplit("/", 1)[-1]
-        for name, profile in self._profiles().items():
-            if bare in (profile.get("repos") or []):
-                return str(name)
+        for name, profile in self.file.profiles.items():
+            if bare in profile.repos:
+                return name
         return None
 
-    def _profiles(self) -> dict[str, dict[str, Any]]:
-        """Return the profiles block, typed. The only place it is read raw."""
-        raw = self.raw.get("profiles")
-        return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
-
-    def _repo_overrides(self) -> dict[str, dict[str, Any]]:
-        """Return the repo_overrides block, typed."""
-        raw = self.raw.get("repo_overrides")
-        return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
-
-    def _defaults(self) -> dict[str, Any]:
-        """Return the defaults block, typed."""
-        raw = self.raw.get("defaults")
-        return cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
-
-    def _resolve(self, repo: str, key: str) -> Any:
-        """Return *key* for *repo*: repo override if present, else profile value if present, else default."""
-        bare = repo.rsplit("/", 1)[-1]
-        repo_cfg = self._repo_overrides().get(bare)
-        if repo_cfg and key in repo_cfg:
-            return repo_cfg[key]
+    def _layers(self, repo: str) -> list[PolicyLayer]:
+        """The layers that apply to *repo*, most specific first."""
+        layers: list[PolicyLayer] = []
+        override = self.file.repo_overrides.get(repo.rsplit("/", 1)[-1])
+        if override is not None:
+            layers.append(override)
         profile_name = self.profile_for(repo)
-        if profile_name:
-            profile = self._profiles().get(profile_name) or {}
-            if key in profile:
-                return profile[key]
-        return self._defaults().get(key)
+        if profile_name is not None:
+            layers.append(self.file.profiles[profile_name])
+        layers.append(self.file.defaults)
+        return layers
+
+    def _resolve[T](self, repo: str, pick: Callable[[PolicyLayer], T | None]) -> T | None:
+        """Return the first layer's value for one key: repo override, then profile, then defaults."""
+        for layer in self._layers(repo):
+            value = pick(layer)
+            if value is not None:
+                return value
+        return None
 
     # -- typed accessors --------------------------------------------------
 
     def allowed_owners(self, repo: str) -> tuple[str, ...]:
         """Return allowed GitHub owners/orgs for this repo/profile."""
-        owners = cast("list[Any] | tuple[Any, ...] | None", self._resolve(repo, "allowed_owners"))
-        if isinstance(owners, (list, tuple)):
-            return tuple(str(o) for o in owners)
-        return ("rtkelly13", "rtkelly-labs")
+        owners = self._resolve(repo, lambda layer: layer.allowed_owners)
+        return owners if owners is not None else ("rtkelly13", "rtkelly-labs")
 
     def expected_owner(self, repo: str) -> str | None:
         """Return specific expected owner/org if explicitly configured."""
-        owner = self._resolve(repo, "expected_owner")
-        return str(owner) if owner else None
+        return self._resolve(repo, lambda layer: layer.expected_owner) or None
 
     def copyright_holder(self, repo: str) -> str:
         """Return expected copyright holder for *repo*, falling back to 'Ryan Kelly'."""
-        holder = self._resolve(repo, "copyright_holder")
-        return str(holder) if holder else "Ryan Kelly"
+        return self._resolve(repo, lambda layer: layer.copyright_holder) or "Ryan Kelly"
 
     def contact_email(self, repo: str) -> str:
         """Return contact email for *repo*, falling back to 'ryan@ryankelly.dev'."""
-        email = self._resolve(repo, "contact_email")
-        return str(email) if email else "ryan@ryankelly.dev"
+        return self._resolve(repo, lambda layer: layer.contact_email) or "ryan@ryankelly.dev"
 
     def license_type(self, repo: str) -> str:
         """Return expected license type for *repo*, falling back to 'MIT'."""
-        lic = self._resolve(repo, "license")
-        if isinstance(lic, dict):
-            lic_dict = cast("dict[str, Any]", lic)
-            val = lic_dict.get("type")
-            return str(val) if val else "MIT"
-        if isinstance(lic, str):
-            return lic
-        return "MIT"
+        lic = self._resolve(repo, lambda layer: layer.license)
+        if isinstance(lic, LicenseSpec):
+            return lic.type or "MIT"
+        return lic or "MIT"
 
     def repos_for_org(self, org: str) -> tuple[str, ...]:
         """Return repository names explicitly registered under *org*."""
         org_lower = org.lower()
         repos: list[str] = []
-        for _, profile in self._profiles().items():
-            expected = profile.get("expected_owner")
-            if expected and str(expected).lower() == org_lower:
-                profile_repos = cast("list[Any] | None", profile.get("repos"))
-                if profile_repos:
-                    repos.extend(str(r) for r in profile_repos)
-        for repo_name, override in self._repo_overrides().items():
-            expected = override.get("expected_owner")
-            if expected and str(expected).lower() == org_lower and repo_name not in repos:
+        for profile in self.file.profiles.values():
+            if profile.expected_owner and profile.expected_owner.lower() == org_lower:
+                repos.extend(profile.repos)
+        for repo_name, override in self.file.repo_overrides.items():
+            expected = override.expected_owner
+            if expected and expected.lower() == org_lower and repo_name not in repos:
                 repos.append(repo_name)
         return tuple(repos)
 
@@ -566,11 +596,7 @@ class PolicyConfig:
 
     def language_presets(self) -> dict[str, LanguagePreset]:
         """Return available language presets keyed by preset ID."""
-        raw = self.raw.get("language_presets")
-        if not isinstance(raw, dict):
-            return {}
-        raw_dict = cast("dict[str, dict[str, Any]]", raw)
-        return {str(k): LanguagePreset.from_dict(str(k), v) for k, v in raw_dict.items()}
+        return {pid: spec.to_preset(pid) for pid, spec in self.file.language_presets.items()}
 
     def detect_languages(self, repo_path: pathlib.Path) -> tuple[str, ...]:
         """Detect language presets based on files present in the repo root or depth-1 dirs."""
@@ -627,10 +653,9 @@ class PolicyConfig:
                         resolved.append(norm)
             return tuple(resolved)
 
-        configured = self._resolve(repo, "languages")
-        if isinstance(configured, list) and configured:
-            raw_list = cast("list[Any]", configured)
-            return tuple(self.normalize_language(str(x)) for x in raw_list)
+        configured = self._resolve(repo, lambda layer: layer.languages)
+        if configured:
+            return tuple(self.normalize_language(x) for x in configured)
 
         if repo_path and repo_path.is_dir():
             return self.detect_languages(repo_path)
@@ -648,8 +673,8 @@ class PolicyConfig:
         Combines default/profile base entries with language-specific entries
         for resolved languages.
         """
-        raw = cast("list[dict[str, Any]]", self._resolve(repo, "gitignore_entries") or [])
-        entries = list(GitignoreEntry.from_dict(item) for item in raw)
+        specs = self._resolve(repo, lambda layer: layer.gitignore_entries) or ()
+        entries = [spec.to_entry() for spec in specs]
         seen_names = {e.name for e in entries}
 
         resolved_langs = self.resolve_languages(repo, repo_path=repo_path, explicit_languages=languages)
@@ -668,18 +693,15 @@ class PolicyConfig:
 
     def repo_settings(self, repo: str) -> dict[str, bool]:
         """Return the expected GitHub repo settings for *repo*."""
-        raw = cast("dict[str, Any]", self._resolve(repo, "repo_settings") or {})
-        return {str(k): bool(v) for k, v in raw.items()}
+        return dict(self._resolve(repo, lambda layer: layer.repo_settings) or {})
 
     def branch_cleanup(self, repo: str) -> BranchCleanupRules:
         """Return the branch-cleanup rules for *repo*."""
-        raw = cast("dict[str, Any]", self._resolve(repo, "branch_cleanup") or {})
-        return BranchCleanupRules.from_dict(raw)
+        return self._resolve(repo, lambda layer: layer.branch_cleanup) or BranchCleanupRules()
 
     def repo_selection(self, repo: str) -> RepoSelectionRules:
         """Return the selection rules for *repo*."""
-        raw = cast("dict[str, Any]", self._resolve(repo, "repo_selection") or {})
-        return RepoSelectionRules.from_dict(raw)
+        return self._resolve(repo, lambda layer: layer.repo_selection) or RepoSelectionRules()
 
     def environments(self, repo: str) -> dict[str, EnvironmentPolicy]:
         """Return the declared deployment environments for *repo*, keyed by name.
@@ -688,8 +710,8 @@ class PolicyConfig:
         none is reported as drift. Environments are opt-in per profile because
         most repos in the estate do not publish.
         """
-        raw = cast("dict[str, Any]", self._resolve(repo, "environments") or {})
-        return {str(name): EnvironmentPolicy.from_dict(str(name), body or {}) for name, body in raw.items()}
+        specs = self._resolve(repo, lambda layer: layer.environments) or {}
+        return {name: spec.to_policy(name) for name, spec in specs.items()}
 
     def is_registered(self, repo: str) -> bool:
         """Return True if *repo* is named in a profile — an explicit opt-in."""
@@ -697,43 +719,30 @@ class PolicyConfig:
 
     def required_checks(self, repo: str) -> tuple[str, ...]:
         """Return the profile's required check names for *repo*."""
-        raw = cast("list[Any]", self._resolve(repo, "required_checks") or [])
-        return tuple(str(x) for x in raw)
+        return self._resolve(repo, lambda layer: layer.required_checks) or ()
 
     def agents_md(self, repo: str) -> AgentsMdRules:
         """Return the `AGENTS.md` hygiene rules for *repo*."""
-        raw = cast("dict[str, Any]", self._resolve(repo, "agents_md_hygiene") or {})
-        return AgentsMdRules.from_dict(raw)
+        return self._resolve(repo, lambda layer: layer.agents_md_hygiene) or AgentsMdRules()
 
     def vercel_gating(self, repo: str) -> VercelGatingRules:
         """Return the Vercel account facts used by the creation-gate audit."""
-        raw = cast("dict[str, Any]", self._resolve(repo, "vercel") or {})
-        return VercelGatingRules.from_dict(raw)
+        return self._resolve(repo, lambda layer: layer.vercel) or VercelGatingRules()
 
     def pages(self, repo: str) -> PagesPolicy:
         """Return the GitHub Pages policy for *repo*."""
-        raw = cast("dict[str, Any]", self._resolve(repo, "pages") or {})
-        return PagesPolicy.from_dict(raw)
+        return self._resolve(repo, lambda layer: layer.pages) or PagesPolicy()
 
     def has_policy(self, repo: str, policy: str) -> bool:
         """Return True if *repo*'s profile declares *policy* in its policies list."""
         profile_name = self.profile_for(repo)
         if not profile_name:
             return False
-        profile = self._profiles().get(profile_name) or {}
-        return policy in cast("list[Any]", profile.get("policies") or [])
+        return policy in self.file.profiles[profile_name].policies
 
     def github_apps(self) -> dict[str, GitHubAppPolicy]:
         """Return declared GitHub Apps indexed by slug."""
-        raw = self.raw.get("github_apps")
-        if not isinstance(raw, dict):
-            return {}
-        raw_dict = cast("dict[str, Any]", raw)
-        return {
-            slug: GitHubAppPolicy.from_dict(slug, cast("dict[str, Any]", data))
-            for slug, data in raw_dict.items()
-            if isinstance(data, dict)
-        }
+        return {slug: spec.to_policy(slug) for slug, spec in self.file.github_apps.items()}
 
     def apps_for_account(self, account: str) -> tuple[GitHubAppPolicy, ...]:
         """Return GitHub Apps declared for *account* (organization or user)."""
@@ -766,14 +775,17 @@ class PolicyConfig:
 def _load_cached(path_str: str) -> PolicyConfig:
     path = pathlib.Path(path_str)
     if not path.is_file():
-        return PolicyConfig(raw={})
+        return PolicyConfig()
     try:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
-        return PolicyConfig(raw=cast("dict[str, Any]", parsed) if isinstance(parsed, dict) else {})
-    except (OSError, json.JSONDecodeError):
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
         # A malformed policy file must not take the CLI down; callers fall back
         # to built-in behaviour and the audit surfaces the drift.
-        return PolicyConfig(raw={})
+        _log.warning("Ignoring unreadable policy file %s: %s", path, exc)
+        return PolicyConfig()
+    # A schema error propagates: falling back would silently drop protections
+    # such as branch-cleanup prefixes, not just the one bad field.
+    return PolicyConfig.parse(raw)
 
 
 def load_policy_config(explicit: str | pathlib.Path | None = None) -> PolicyConfig:

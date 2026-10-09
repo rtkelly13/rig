@@ -29,7 +29,6 @@
     "src/shared_utilities/repo_governance/check_names.py": 5,
     "src/shared_utilities/repo_governance/github_apps_manager.py": 8,
     "src/shared_utilities/repo_governance/issue_triage.py": 5,
-    "src/shared_utilities/repo_governance/policy_config.py": 26,
     "src/shared_utilities/repo_governance/pr_triage.py": 4,
     "src/shared_utilities/repo_governance/release_environments.py": 5,
     "src/shared_utilities/repo_governance/repo_discovery.py": 2,

@@ -28,8 +28,8 @@ def _no_github_enumeration():
 
 @pytest.fixture
 def apps_policy() -> PolicyConfig:
-    return PolicyConfig(
-        raw={
+    return PolicyConfig.parse(
+        {
             "defaults": {},
             "profiles": {},
             "github_apps": {
@@ -419,8 +419,8 @@ def test_disallowed_coderabbit_preserves_existing_config(tmp_path: pathlib.Path)
 
 @pytest.mark.ci
 def test_all_repos_policy_enumerates_github_repos_then_applies_disallow():
-    cfg = PolicyConfig(
-        raw={
+    cfg = PolicyConfig.parse(
+        {
             "defaults": {},
             "profiles": {},
             "github_apps": {

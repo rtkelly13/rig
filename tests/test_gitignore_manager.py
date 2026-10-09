@@ -77,8 +77,8 @@ def test_gitignore_wildcard_does_not_falsely_satisfy_exact_name():
 
 @pytest.mark.ci
 def test_inspect_and_align_gitignore_lifecycle(tmp_path: pathlib.Path):
-    policy = PolicyConfig(
-        raw={
+    policy = PolicyConfig.parse(
+        {
             "defaults": {
                 "gitignore_entries": [
                     {
@@ -140,8 +140,8 @@ def test_inspect_and_align_gitignore_lifecycle(tmp_path: pathlib.Path):
 
 @pytest.mark.ci
 def test_align_partial_missing_lines_no_duplication(tmp_path: pathlib.Path):
-    policy = PolicyConfig(
-        raw={
+    policy = PolicyConfig.parse(
+        {
             "defaults": {
                 "gitignore_entries": [
                     {
@@ -178,8 +178,8 @@ def test_align_partial_missing_lines_no_duplication(tmp_path: pathlib.Path):
 
 @pytest.mark.ci
 def test_estate_batch_audit_and_sync(tmp_path: pathlib.Path):
-    policy = PolicyConfig(
-        raw={
+    policy = PolicyConfig.parse(
+        {
             "defaults": {
                 "gitignore_entries": [
                     {

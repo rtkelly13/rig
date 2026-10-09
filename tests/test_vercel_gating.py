@@ -160,11 +160,11 @@ class TestProductionFreshness:
 
 class TestPolicyConfigVercel:
     def test_shipped_config_declares_a_team(self):
-        cfg = PolicyConfig(raw=json.loads(config_path().read_text(encoding="utf-8")))
+        cfg = PolicyConfig.parse(json.loads(config_path().read_text(encoding="utf-8")))
         rules = cfg.vercel_gating("design-system")
         assert rules.team_id.startswith("team_")
         assert rules.window_days >= 1
 
     def test_repo_without_a_vercel_section_gets_defaults(self):
-        cfg = PolicyConfig(raw={})
+        cfg = PolicyConfig.parse({})
         assert cfg.vercel_gating("anything").window_days == 3

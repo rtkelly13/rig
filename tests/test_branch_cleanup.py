@@ -21,7 +21,7 @@ from shared_utilities.repo_governance.branch_cleanup import (
 )
 from shared_utilities.repo_governance.policy_config import (
     BranchCleanupRules,
-    GitignoreEntry,
+    GitignoreEntrySpec,
     PolicyConfig,
     load_policy_config,
 )
@@ -133,7 +133,7 @@ class TestGitignoreEntry:
             satisfied_by=("/temp", "temp/"),
         )
         base.update(over)
-        return GitignoreEntry.from_dict(base)
+        return GitignoreEntrySpec(**base).to_entry()
 
     def test_present_when_any_spelling_matches(self):
         """One intent, several spellings — appending a second is churn."""
@@ -150,14 +150,14 @@ class TestGitignoreEntry:
         assert "temp/" in rendered
 
     def test_satisfied_by_defaults_to_write(self):
-        entry = GitignoreEntry.from_dict({"name": "todo", "write": ["TODO.md"]})
+        entry = GitignoreEntrySpec(name="todo", write=("TODO.md",)).to_entry()
         assert entry.satisfied_by == ("TODO.md",)
 
 
 class TestPolicyResolution:
     def _config(self):
-        return PolicyConfig(
-            raw={
+        return PolicyConfig.parse(
+            {
                 "defaults": {
                     "gitignore_entries": [{"name": "temp", "write": ["/temp/"]}],
                     "branch_cleanup": {"enabled": True, "protected": ["main"]},
@@ -208,6 +208,12 @@ class TestPolicyResolution:
         bad.write_text("{not json")
         assert load_policy_config(bad).gitignore_entries("anything") == ()
 
+    def test_schema_error_fails_loudly_instead_of_dropping_protections(self, tmp_path):
+        bad = tmp_path / "typo.json"
+        bad.write_text(json.dumps({"defaults": {"branch_cleanup": {"protect_prefixes": "renovate/"}}}))
+        with pytest.raises(ValueError, match="protect_prefixes"):
+            load_policy_config(bad)
+
 
 class TestShippedConfig:
     """The real config/repo_policies.json must stay coherent."""
@@ -220,9 +226,9 @@ class TestShippedConfig:
         assert "defaults" in self._shipped()
 
     def test_every_profile_repo_resolves_to_that_profile(self):
-        cfg = PolicyConfig(raw=self._shipped())
-        for name, profile in cfg.raw["profiles"].items():
-            for repo in profile["repos"]:
+        cfg = PolicyConfig.parse(self._shipped())
+        for name, profile in cfg.file.profiles.items():
+            for repo in profile.repos:
                 assert cfg.profile_for(repo) == name, f"{repo} resolved wrong"
 
     def test_no_repo_is_declared_in_two_profiles(self):
@@ -233,9 +239,9 @@ class TestShippedConfig:
                 seen[repo] = name
 
     def test_main_is_protected_from_cleanup(self):
-        rules = PolicyConfig(raw=self._shipped()).branch_cleanup("Parquet.SourceGenerator")
+        rules = PolicyConfig.parse(self._shipped()).branch_cleanup("Parquet.SourceGenerator")
         assert rules.is_protected("main")
 
     def test_delete_branch_on_merge_is_the_default_policy(self):
-        settings = PolicyConfig(raw=self._shipped()).repo_settings("Parquet.SourceGenerator")
+        settings = PolicyConfig.parse(self._shipped()).repo_settings("Parquet.SourceGenerator")
         assert settings["delete_branch_on_merge"] is True

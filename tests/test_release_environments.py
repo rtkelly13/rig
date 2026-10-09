@@ -34,7 +34,7 @@ RAW_CONFIG = {
 
 
 def _policy(raw_config: dict[str, object] = RAW_CONFIG) -> PolicyConfig:
-    return PolicyConfig(raw=raw_config)  # type: ignore[arg-type]
+    return PolicyConfig.parse(raw_config)
 
 
 class TestPolicyConfigEnvironments:
@@ -49,7 +49,7 @@ class TestPolicyConfigEnvironments:
         assert _policy().environments("OtherRepo") == {}
 
     def test_shipped_config_declares_release_for_source_generator(self):
-        cfg = PolicyConfig(raw=json.loads(config_path().read_text(encoding="utf-8")))
+        cfg = PolicyConfig.parse(json.loads(config_path().read_text(encoding="utf-8")))
         envs = cfg.environments("Parquet.SourceGenerator")
         assert "release" in envs
         # Deliberately no reviewers: sole-maintainer repos cannot self-approve, and

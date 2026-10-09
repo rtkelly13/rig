@@ -23,8 +23,8 @@ runner = CliRunner()
 
 @pytest.fixture
 def org_policy() -> PolicyConfig:
-    return PolicyConfig(
-        raw={
+    return PolicyConfig.parse(
+        {
             "defaults": {
                 "expected_owner": "rtkelly13",
                 "allowed_owners": ["rtkelly13", "rtkelly-labs"],
