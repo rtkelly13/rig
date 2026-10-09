@@ -26,7 +26,7 @@ def test_restore_command_fails_strict_when_structure_issues(monkeypatch, tmp_pat
 
     runner = CliRunner()
     config = tmp_path / "workspace.json"
-    monkeypatch.setattr("desktop_manager.cli._config_option", lambda: config)
+    monkeypatch.setattr("desktop_manager.cli.config_option", lambda: config)
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.load_plan",
         lambda path, **_kwargs: (_ for _ in ()).throw(

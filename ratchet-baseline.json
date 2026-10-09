@@ -17,11 +17,7 @@
   "ignore-comment": {
     "src/shared_utilities/tracing.py": 1
   },
-  "long-module": {
-    "src/desktop_manager/cli.py": 1,
-    "src/desktop_manager/handlers/restore_handler.py": 1,
-    "src/desktop_manager/restore.py": 1
-  },
+  "long-module": {},
   "noqa": {
     "src/shared_utilities/tracing.py": 1
   }

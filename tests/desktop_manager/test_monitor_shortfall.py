@@ -20,7 +20,7 @@ from desktop_manager.models import (
     WorkspacePlan,
 )
 from desktop_manager.placement import MonitorShortfall, monitor_shortfall
-from desktop_manager.restore import open_monitor_shortfall_note
+from desktop_manager.restore_fallbacks import open_monitor_shortfall_note
 
 
 def _plan(*screens: int) -> WorkspacePlan:
@@ -75,7 +75,7 @@ class TestMonitorShortfallNote:
     def test_note_written_with_counts_and_launch_suppressed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[list[str]] = []
         monkeypatch.setattr(
-            "desktop_manager.restore.subprocess.Popen",
+            "desktop_manager.restore_fallbacks.subprocess.Popen",
             lambda args, **_kwargs: calls.append(args),
         )
         note_path = open_monitor_shortfall_note(required=3, live=1)

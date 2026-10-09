@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from desktop_manager.handlers import restore_handler
+from desktop_manager.handlers import restore_steps
 from desktop_manager.models import (
     DesktopPlan,
     LaunchEntry,
@@ -17,8 +17,8 @@ from desktop_manager.models import (
     PlacementSpec,
     WindowSnapshot,
 )
-from desktop_manager.restore import entry_window_wait_grace_seconds
 from desktop_manager.restore_models import PlannedDesktopExecution
+from desktop_manager.restore_timing import entry_window_wait_grace_seconds
 from desktop_manager.visualization import competing_sibling_titles, entries_matched_on_planned_screen
 
 pytestmark = pytest.mark.ci
@@ -167,7 +167,7 @@ class TestSiblingOwnedHwnds:
         )
         step = PlannedDesktopExecution(desktop=desktop, desktop_index=1, close_existing=False)
 
-        reserved = restore_handler._sibling_owned_hwnds(step, desktop.launch[0], logger=None)
+        reserved = restore_steps._sibling_owned_hwnds(step, desktop.launch[0], logger=None)
 
         assert reserved == {330112}
 
@@ -179,7 +179,7 @@ class TestSiblingOwnedHwnds:
         )
         step = PlannedDesktopExecution(desktop=desktop, desktop_index=1, close_existing=False)
 
-        assert restore_handler._sibling_owned_hwnds(step, desktop.launch[0], logger=None) == set()
+        assert restore_steps._sibling_owned_hwnds(step, desktop.launch[0], logger=None) == set()
 
     def test_ignores_siblings_running_other_processes(self, monkeypatch: pytest.MonkeyPatch):
         desktop = DesktopPlan(
@@ -208,7 +208,7 @@ class TestSiblingOwnedHwnds:
         )
         step = PlannedDesktopExecution(desktop=desktop, desktop_index=4, close_existing=False)
 
-        assert restore_handler._sibling_owned_hwnds(step, desktop.launch[0], logger=None) == set()
+        assert restore_steps._sibling_owned_hwnds(step, desktop.launch[0], logger=None) == set()
 
 
 def test_entries_matched_on_planned_screen_excludes_wrong_screen():

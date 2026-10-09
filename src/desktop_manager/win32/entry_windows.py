@@ -280,7 +280,7 @@ def wait_for_window_for_entry(
     allow_process_fallback_for_terminals: bool = False,
     diagnostic_callback: Callable[[str], None] | None = None,
 ) -> WindowMatch:
-    from desktop_manager.restore import entry_window_wait_grace_seconds
+    from desktop_manager.restore_timing import entry_window_wait_grace_seconds
 
     if diagnostic_callback is not None:
         diagnostic_callback(

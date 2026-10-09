@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from desktop_manager import restore
+from desktop_manager import executable_paths
 
 # `_resolve_appx_path` is anchored to the literal ``C:\Program Files\WindowsApps``
 # and resolves via ``relative_to``; on non-Windows that raises and the function
@@ -52,13 +52,13 @@ def test_appx_resolution_caches_and_skips_subprocess_on_second_call(tmp_path, mo
 
         return _Result()
 
-    monkeypatch.setattr(restore.subprocess, "run", fake_run)
+    monkeypatch.setattr(executable_paths.subprocess, "run", fake_run)
 
-    first = restore._resolve_appx_path(_stale_windows_apps_path())
+    first = executable_paths._resolve_appx_path(_stale_windows_apps_path())
     assert first == str(exe)
     assert len(calls) == 1, "first resolution should query Get-AppxPackage once"
 
-    second = restore._resolve_appx_path(_stale_windows_apps_path())
+    second = executable_paths._resolve_appx_path(_stale_windows_apps_path())
     assert second == str(exe)
     assert len(calls) == 1, "second resolution should be served from cache, no subprocess"
 
@@ -82,13 +82,13 @@ def test_appx_cache_reresolves_when_cached_path_disappears(tmp_path, monkeypatch
 
         return _Result()
 
-    monkeypatch.setattr(restore.subprocess, "run", fake_run)
+    monkeypatch.setattr(executable_paths.subprocess, "run", fake_run)
 
-    assert restore._resolve_appx_path(_stale_windows_apps_path()) == str(exe)
+    assert executable_paths._resolve_appx_path(_stale_windows_apps_path()) == str(exe)
 
     # Simulate an auto-update: the cached install dir is gone.
     exe.unlink()
     install_location.rmdir()
 
     # Cache entry now points at a non-existent path -> must re-query and refresh.
-    assert restore._resolve_appx_path(_stale_windows_apps_path()) == str(new_exe)
+    assert executable_paths._resolve_appx_path(_stale_windows_apps_path()) == str(new_exe)

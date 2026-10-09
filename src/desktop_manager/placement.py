@@ -145,8 +145,8 @@ def _validate_app_paths(
     desktop_name: str,
     entry_name: str,
 ) -> list[str]:
+    from desktop_manager.executable_paths import resolve_versioned_path
     from desktop_manager.plan import substitute_placeholders
-    from desktop_manager.restore import resolve_versioned_path
 
     if not raw_path:
         return []

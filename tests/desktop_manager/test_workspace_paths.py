@@ -55,7 +55,7 @@ def test_resolve_versioned_path_uses_where_for_bare_executable_name(monkeypatch)
         return CompletedProcess()
 
     monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("desktop_manager.restore.subprocess.run", fake_run)
+    monkeypatch.setattr("desktop_manager.executable_paths.subprocess.run", fake_run)
     monkeypatch.setattr(Path, "exists", lambda self: str(self) == expected)
 
     assert resolve_versioned_path("claude.exe") == expected
@@ -69,12 +69,12 @@ def test_resolve_versioned_path_keeps_bare_executable_name_when_where_fails(monk
         stdout = ""
 
     monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("desktop_manager.restore.subprocess.run", lambda *_args, **_kwargs: CompletedProcess())
+    monkeypatch.setattr("desktop_manager.executable_paths.subprocess.run", lambda *_args, **_kwargs: CompletedProcess())
 
     assert resolve_versioned_path("claude.exe") == "claude.exe"
 
 
 def test_resolve_versioned_path_keeps_bare_executable_name_when_where_unavailable(monkeypatch):
-    monkeypatch.setattr("desktop_manager.restore._resolve_executable_on_path", lambda _path: None)
+    monkeypatch.setattr("desktop_manager.executable_paths.resolve_executable_on_path", lambda _path: None)
 
     assert resolve_versioned_path("claude.exe") == "claude.exe"

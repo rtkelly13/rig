@@ -69,14 +69,14 @@ def test_is_window_target_confirmed_checks_desktop_and_placement(monkeypatch):
     )
 
     monkeypatch.setattr("desktop_manager.win32.desktops.get_window_desktop_number", lambda _hwnd: 2)
-    monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: True)
+    monkeypatch.setattr("desktop_manager.window_reuse.window_matches_placement", lambda _hwnd, _placement: True)
     assert is_window_target_confirmed(123, 3, entry) is False
 
     monkeypatch.setattr("desktop_manager.win32.desktops.get_window_desktop_number", lambda _hwnd: 3)
-    monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: False)
+    monkeypatch.setattr("desktop_manager.window_reuse.window_matches_placement", lambda _hwnd, _placement: False)
     assert is_window_target_confirmed(123, 3, entry) is False
 
-    monkeypatch.setattr("desktop_manager.restore.window_matches_placement", lambda _hwnd, _placement: True)
+    monkeypatch.setattr("desktop_manager.window_reuse.window_matches_placement", lambda _hwnd, _placement: True)
     assert is_window_target_confirmed(123, 3, entry) is True
 
 

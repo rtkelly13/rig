@@ -151,7 +151,7 @@ def test_validate_plan_command_accepts_bare_executable_on_path(monkeypatch, tmp_
         encoding="utf-8",
     )
 
-    monkeypatch.setattr("desktop_manager.restore._resolve_executable_on_path", lambda _path: str(discovered))
+    monkeypatch.setattr("desktop_manager.executable_paths.resolve_executable_on_path", lambda _path: str(discovered))
 
     result = runner.invoke(app, ["workspace", "validate-plan", "--config", str(config)])
 
@@ -200,7 +200,7 @@ def test_validate_plan_command_reports_missing_bare_executable(monkeypatch, tmp_
         encoding="utf-8",
     )
 
-    monkeypatch.setattr("desktop_manager.restore._resolve_executable_on_path", lambda _path: None)
+    monkeypatch.setattr("desktop_manager.executable_paths.resolve_executable_on_path", lambda _path: None)
 
     result = runner.invoke(app, ["workspace", "validate-plan", "--config", str(config)])
 

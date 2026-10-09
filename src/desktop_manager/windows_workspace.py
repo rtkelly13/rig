@@ -8,7 +8,14 @@ All implementation has been split into submodules:
   - win32/          : Win32 API wrappers
   - plan.py         : IO, templates, substitution
   - visualization.py: rendering, diff, scoring
-  - restore.py      : orchestration, capture, launch, matching
+  - restore.py          : orchestration, capture, status
+  - launching.py        : launching entries and tracking their processes
+  - terminal_init.py    : one-off CLI self-updates before terminals launch
+  - executable_paths.py : resolving executables (version wildcards, PATH, AppX)
+  - window_reuse.py     : matching, claiming and moving existing windows
+  - restore_timing.py   : launch settle delays and readiness waits
+  - restore_fallbacks.py: missing-path and monitor-shortfall notes
+  - startup_task.py     : the logon scheduled task and its runner script
 
 This module re-exports every public name so that existing imports from
 ``desktop_manager.windows_workspace`` continue to work unchanged.
@@ -18,6 +25,15 @@ from __future__ import annotations
 
 import time
 
+from desktop_manager.executable_paths import resolve_versioned_path
+from desktop_manager.launching import (
+    LaunchedProcess,
+    build_terminal_command,
+    find_windows_terminal_executable,
+    launch_entry,
+    terminate_launched_process,
+    track_launched_processes,
+)
 from desktop_manager.models import (
     IGNORED_PROCESS_NAMES,
     IGNORED_WINDOW_TITLES,
@@ -85,38 +101,21 @@ from desktop_manager.plan import (
     workspace_logs_dir,
 )
 from desktop_manager.restore import (
-    STARTUP_TASK_NAME,
-    LaunchedProcess,
-    apply_second_pass_placements,
-    build_terminal_command,
     capture_current_desktop_plan,
     capture_workspace_plan,
     collect_desktop_plans,
     current_desktop_status,
     current_workspace_status,
     current_workspace_status_for_desktop_indexes,
-    describe_launch,
     find_launch_entries_by_name,
     find_launch_entry,
-    find_windows_terminal_executable,
-    is_entry_target_confirmed,
-    is_window_target_confirmed,
-    launch_entry,
     launch_single_entry,
-    match_reusable_window,
-    move_existing_window_to_entry,
-    render_startup_runner_script,
-    render_startup_task_xml,
-    resolve_versioned_path,
     restart_app_entries,
     restore_desktop_with_options,
     restore_workspace,
     restore_workspace_with_options,
-    reusable_window_match_score,
-    terminate_launched_process,
-    track_launched_processes,
-    window_matches_placement,
 )
+from desktop_manager.startup_task import STARTUP_TASK_NAME, render_startup_runner_script, render_startup_task_xml
 from desktop_manager.visualization import (
     captured_window_match_score,
     expected_process_name,
@@ -175,6 +174,16 @@ from desktop_manager.win32.inventory import (
     inventory_reusable_windows,
     list_current_desktop_window_handles,
     list_current_desktop_windows,
+)
+from desktop_manager.window_reuse import (
+    apply_second_pass_placements,
+    describe_launch,
+    is_entry_target_confirmed,
+    is_window_target_confirmed,
+    match_reusable_window,
+    move_existing_window_to_entry,
+    reusable_window_match_score,
+    window_matches_placement,
 )
 
 __all__ = [

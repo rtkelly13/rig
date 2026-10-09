@@ -14,7 +14,7 @@ def _patch_schtasks(monkeypatch, calls: list[list[str]]) -> None:
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr("subprocess.run", fake_run)
-    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli_machine.current_user_id", lambda: "EXAMPLE\\ryan")
 
 
 def test_install_guard_from_a_runtime_copy_follows_current(monkeypatch, tmp_path: Path):
@@ -56,9 +56,9 @@ def test_install_guard_from_the_main_checkout_registers_and_starts(monkeypatch, 
     _patch_schtasks(monkeypatch, calls)
     monkeypatch.setattr("desktop_manager.runtime.running_copy", lambda *_a, **_k: False)
     monkeypatch.setattr(
-        "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
+        "desktop_manager.cli_machine.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli._main_checkout_root", lambda _root: repo_root)
+    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: repo_root)
 
     result = CliRunner().invoke(app, ["workspace", "install-guard", "--config", str(tmp_path / "plan.json")])
 

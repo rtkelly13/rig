@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from desktop_manager.restore import LaunchedProcess
+from desktop_manager.launching import LaunchedProcess
 
 
 @pytest.fixture(autouse=True)
@@ -31,11 +31,11 @@ def close_launched_processes() -> Generator[list[LaunchedProcess]]:
     so those launches cannot be reaped by PID at all and escape as real windows. The one
     test that used to do this leaked a Warp window per suite run for weeks.
 
-    So a recorded launch also fails the test. Patch ``desktop_manager.restore.launch_entry``
+    So a recorded launch also fails the test. Patch ``desktop_manager.launching.launch_entry``
     in the test — asserting on what *would* have been launched is both faster and a
     stronger check than letting it happen.
     """
-    from desktop_manager.restore import track_launched_processes
+    from desktop_manager.launching import track_launched_processes
 
     with track_launched_processes() as launched:
         yield launched
@@ -43,7 +43,7 @@ def close_launched_processes() -> Generator[list[LaunchedProcess]]:
         if escaped:
             pytest.fail(
                 f"test really launched {', '.join(escaped)}; patch "
-                "desktop_manager.restore.launch_entry instead of starting real processes"
+                "desktop_manager.launching.launch_entry instead of starting real processes"
             )
 
 
@@ -57,8 +57,8 @@ def no_terminal_command_upgrades(monkeypatch: pytest.MonkeyPatch) -> None:
     test — the bulk of the desktop_manager suite's ~10 minute wall time — plus stray
     processes and thread exceptions decoding winget's console output.
     """
-    monkeypatch.setattr("desktop_manager.restore.start_terminal_command_upgrades_for_plan", lambda _plan: None)
-    monkeypatch.setattr("desktop_manager.restore._ensure_terminal_command_initialized", lambda _entry: None)
+    monkeypatch.setattr("desktop_manager.terminal_init.start_terminal_command_upgrades_for_plan", lambda _plan: None)
+    monkeypatch.setattr("desktop_manager.launching.ensure_terminal_command_initialized", lambda _entry: None)
 
 
 @pytest.fixture(autouse=True)

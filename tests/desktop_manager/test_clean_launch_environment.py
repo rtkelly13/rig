@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
+from desktop_manager.launching import clean_launch_environment, launch_entry
 from desktop_manager.models import LaunchEntry
-from desktop_manager.restore import clean_launch_environment, launch_entry
 
 
 def test_strips_inherited_agent_session_variables():
@@ -29,15 +29,15 @@ def test_strips_inherited_agent_session_variables():
 def test_terminal_launch_does_not_inherit_no_color(monkeypatch, tmp_path):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("CLAUDE_CODE_CHILD_SESSION", "1")
-    monkeypatch.setattr("desktop_manager.restore._ensure_terminal_command_initialized", lambda _entry: None)
-    monkeypatch.setattr("desktop_manager.restore.find_windows_terminal_executable", lambda: "wt.exe")
+    monkeypatch.setattr("desktop_manager.launching.ensure_terminal_command_initialized", lambda _entry: None)
+    monkeypatch.setattr("desktop_manager.launching.find_windows_terminal_executable", lambda: "wt.exe")
     captured: dict = {}
 
     def fake_popen(command, **kwargs):
         captured.update(kwargs)
         return SimpleNamespace(pid=1234)
 
-    monkeypatch.setattr("desktop_manager.restore.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("desktop_manager.launching.subprocess.Popen", fake_popen)
     entry = LaunchEntry(
         name="Workspace Terminal 1", type="terminal", shell="wt-pwsh", cwd=str(tmp_path), command="claude"
     )

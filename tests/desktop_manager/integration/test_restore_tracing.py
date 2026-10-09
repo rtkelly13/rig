@@ -55,7 +55,7 @@ def _restore_with_fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     monkeypatch.setattr(
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
     )
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
     )

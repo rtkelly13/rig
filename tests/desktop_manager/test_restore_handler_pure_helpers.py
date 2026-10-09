@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from unittest.mock import MagicMock
 
-from desktop_manager.handlers.restore_handler import (
+from desktop_manager.handlers.restore_steps import (
     _diagnostic_callback,
     _is_missing_path_error,
     _new_terminal_restore_token,

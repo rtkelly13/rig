@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 from desktop_manager.models import LaunchEntry, LiveWindow, PlacementOutcome, RestoreRunLogger, WorkspacePlan
 
 if TYPE_CHECKING:
-    from desktop_manager.restore import RestoreFailureFallbacks, WindowMove
+    from desktop_manager.restore_fallbacks import RestoreFailureFallbacks
+    from desktop_manager.window_reuse import WindowMove
 
 
 class WorkspaceCommands:
@@ -53,14 +54,14 @@ class WorkspaceCommands:
         return close_current_desktop_windows(preserved_hwnds=preserved_hwnds)
 
     def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> WindowMove:
-        from desktop_manager.restore import move_existing_window_to_entry
+        from desktop_manager.window_reuse import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)
 
     def launch_entry(
         self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
     ) -> int | None:
-        from desktop_manager.restore import launch_entry
+        from desktop_manager.launching import launch_entry
 
         return launch_entry(entry, substitutions, restore_token=restore_token)
 
@@ -113,7 +114,7 @@ class WorkspaceCommands:
         *,
         logger: RestoreRunLogger | None,
     ) -> list[str]:
-        from desktop_manager.restore import open_missing_path_fallbacks
+        from desktop_manager.restore_fallbacks import open_missing_path_fallbacks
 
         return open_missing_path_fallbacks(fallback_state, logger=logger)
 
@@ -124,7 +125,7 @@ class WorkspaceCommands:
         logger: RestoreRunLogger | None,
         entries_by_desktop: dict[int, list[LaunchEntry]],
     ) -> list[str]:
-        from desktop_manager.restore import apply_second_pass_placements
+        from desktop_manager.window_reuse import apply_second_pass_placements
 
         return apply_second_pass_placements(plan, logger=logger, entries_by_desktop=entries_by_desktop)
 
@@ -135,7 +136,7 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
     def launch_entry(
         self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
     ) -> int | None:
-        from desktop_manager.restore import launch_entry
+        from desktop_manager.launching import launch_entry
 
         if restore_token is None:
             return launch_entry(entry, substitutions)
@@ -147,7 +148,7 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
             return launch_entry(entry, substitutions)
 
     def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> WindowMove:
-        from desktop_manager.restore import move_existing_window_to_entry
+        from desktop_manager.window_reuse import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)
 

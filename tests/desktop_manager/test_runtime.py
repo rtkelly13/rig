@@ -203,8 +203,8 @@ def test_install_startup_from_a_copy_follows_current_and_logs_outside_it(monkeyp
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
-    monkeypatch.setattr("desktop_manager.cli.__file__", str(copy / "src" / "desktop_manager" / "cli.py"))
-    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli_machine.__file__", str(copy / "src" / "desktop_manager" / "cli.py"))
+    monkeypatch.setattr("desktop_manager.cli_machine.current_user_id", lambda: "EXAMPLE\\ryan")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: tmp_path / "startup")
     monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n")
     monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_runner_script", fake_runner)
@@ -225,7 +225,7 @@ def test_install_startup_from_a_copy_follows_current_and_logs_outside_it(monkeyp
 
 
 def test_the_runner_hands_its_log_dir_to_the_restore(tmp_path: Path):
-    from desktop_manager.restore import render_startup_runner_script
+    from desktop_manager.startup_task import render_startup_runner_script
 
     script = render_startup_runner_script(tmp_path / "current", tmp_path / "plan.json", log_dir=tmp_path / "logs")
 

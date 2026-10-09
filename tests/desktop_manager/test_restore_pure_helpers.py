@@ -5,41 +5,40 @@ import re
 import pytest
 
 from desktop_manager.models import LaunchEntry
-from desktop_manager.restore import (
+from desktop_manager.restore_fallbacks import (
     _build_missing_path_note,
-    _is_missing_path_error,
-    _new_terminal_restore_token,
     _sanitize_notepad_stem,
-    _should_force_terminal_relaunch,
-    describe_launch,
+    is_missing_path_error,
     normalize_missing_path_error_message,
 )
+from desktop_manager.restore_timing import new_terminal_restore_token, should_force_terminal_relaunch
+from desktop_manager.window_reuse import describe_launch
 
 # ---------------------------------------------------------------------------
-# _is_missing_path_error
+# is_missing_path_error
 # ---------------------------------------------------------------------------
 
 
 def test_is_missing_path_error_returns_true_for_matching_message() -> None:
     err = ValueError("Launch entry `MyApp` resolved path does not exist: C:\\missing\\app.exe")
-    assert _is_missing_path_error(err) is True
+    assert is_missing_path_error(err) is True
 
 
 def test_is_missing_path_error_returns_false_for_generic_error() -> None:
     err = RuntimeError("Something went wrong")
-    assert _is_missing_path_error(err) is False
+    assert is_missing_path_error(err) is False
 
 
 def test_is_missing_path_error_requires_both_phrases() -> None:
     err_only_path = ValueError("resolved path does not exist: C:\\foo.exe")
     err_only_entry = ValueError("Launch entry `MyApp` failed to start")
-    assert _is_missing_path_error(err_only_path) is False
-    assert _is_missing_path_error(err_only_entry) is False
+    assert is_missing_path_error(err_only_path) is False
+    assert is_missing_path_error(err_only_entry) is False
 
 
 def test_is_missing_path_error_accepts_cwd_variant() -> None:
     err = ValueError("Launch entry `Term` resolved path does not exist: C:\\missing\\cwd")
-    assert _is_missing_path_error(err) is True
+    assert is_missing_path_error(err) is True
 
 
 # ---------------------------------------------------------------------------
@@ -145,19 +144,19 @@ def test_build_missing_path_note_preserves_error_message_verbatim() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _new_terminal_restore_token
+# new_terminal_restore_token
 # ---------------------------------------------------------------------------
 
 
 def test_new_terminal_restore_token_contains_normalized_entry_name() -> None:
     entry = LaunchEntry(name="Workspace Terminal 1", type="terminal", shell="wt-pwsh")
-    token = _new_terminal_restore_token(entry)
+    token = new_terminal_restore_token(entry)
     assert token.startswith("workspace-terminal-1-")
 
 
 def test_new_terminal_restore_token_ends_with_hex_suffix() -> None:
     entry = LaunchEntry(name="My Terminal", type="terminal", shell="wt-pwsh")
-    token = _new_terminal_restore_token(entry)
+    token = new_terminal_restore_token(entry)
     parts = token.rsplit("-", 1)
     assert len(parts) == 2
     assert len(parts[1]) == 8
@@ -166,13 +165,13 @@ def test_new_terminal_restore_token_ends_with_hex_suffix() -> None:
 
 def test_new_terminal_restore_token_unique_per_call() -> None:
     entry = LaunchEntry(name="Terminal", type="terminal", shell="wt-pwsh")
-    tokens = {_new_terminal_restore_token(entry) for _ in range(10)}
+    tokens = {new_terminal_restore_token(entry) for _ in range(10)}
     assert len(tokens) == 10
 
 
 def test_new_terminal_restore_token_strips_special_chars_from_name() -> None:
     entry = LaunchEntry(name="My App: (v2)", type="terminal", shell="wt-pwsh")
-    token = _new_terminal_restore_token(entry)
+    token = new_terminal_restore_token(entry)
     # name should be normalized: lowercase, special chars replaced by dashes
     prefix = token.rsplit("-", 1)[0]
     assert re.fullmatch(r"[a-z0-9\-]+", prefix)
@@ -180,33 +179,33 @@ def test_new_terminal_restore_token_strips_special_chars_from_name() -> None:
 
 def test_new_terminal_restore_token_fallback_for_empty_name() -> None:
     entry = LaunchEntry(name="!!!", type="terminal", shell="wt-pwsh")
-    token = _new_terminal_restore_token(entry)
+    token = new_terminal_restore_token(entry)
     assert token.startswith("terminal-")
 
 
 # ---------------------------------------------------------------------------
-# _should_force_terminal_relaunch
+# should_force_terminal_relaunch
 # ---------------------------------------------------------------------------
 
 
 def test_should_force_terminal_relaunch_true_for_wt_pwsh() -> None:
     entry = LaunchEntry(name="Term", type="terminal", shell="wt-pwsh")
-    assert _should_force_terminal_relaunch(entry) is True
+    assert should_force_terminal_relaunch(entry) is True
 
 
 def test_should_force_terminal_relaunch_false_for_app() -> None:
     entry = LaunchEntry(name="Chrome", type="app", path=r"C:\chrome.exe")
-    assert _should_force_terminal_relaunch(entry) is False
+    assert should_force_terminal_relaunch(entry) is False
 
 
 def test_should_force_terminal_relaunch_false_for_terminal_without_wt_pwsh() -> None:
     entry = LaunchEntry(name="CMD", type="terminal", shell="cmd")
-    assert _should_force_terminal_relaunch(entry) is False
+    assert should_force_terminal_relaunch(entry) is False
 
 
 def test_should_force_terminal_relaunch_false_for_command_type() -> None:
     entry = LaunchEntry(name="Script", type="command", command="run.sh")
-    assert _should_force_terminal_relaunch(entry) is False
+    assert should_force_terminal_relaunch(entry) is False
 
 
 # ---------------------------------------------------------------------------

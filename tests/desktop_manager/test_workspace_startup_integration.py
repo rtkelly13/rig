@@ -204,38 +204,38 @@ def test_launch_entry_returns_pid_and_records_it_for_cleanup(monkeypatch, tmp_pa
     Without it a non-dry-run restore is fire-and-forget, so tests that exercise one
     leave real terminals and editors behind.
     """
-    from desktop_manager import restore
+    from desktop_manager import launching
 
-    monkeypatch.setattr(restore.subprocess, "Popen", lambda *_args, **_kwargs: _FakeProcess(4321))
+    monkeypatch.setattr(launching.subprocess, "Popen", lambda *_args, **_kwargs: _FakeProcess(4321))
     entry = _fake_app_entry(tmp_path)
 
-    with restore.track_launched_processes(terminate=False) as launched:
-        assert restore.launch_entry(entry, {}) == 4321
+    with launching.track_launched_processes(terminate=False) as launched:
+        assert launching.launch_entry(entry, {}) == 4321
 
     assert [item.pid for item in launched] == [4321]
     assert [item.image_name for item in launched] == ["Fork.exe"]
 
 
 def test_track_launched_processes_terminates_matching_process_on_exit(monkeypatch, tmp_path: Path):
-    from desktop_manager import restore
+    from desktop_manager import launching
 
     # terminate_launched_process is gated on the platform, so the guard logic under test
     # never runs on the Linux CI box unless that is forced. The gate is patched through
-    # restore.IS_WINDOWS rather than os.name because the latter also switches pathlib
+    # launching.IS_WINDOWS rather than os.name because the latter also switches pathlib
     # over to WindowsPath, which cannot be instantiated off Windows.
-    monkeypatch.setattr(restore, "IS_WINDOWS", True)
-    monkeypatch.setattr(restore.subprocess, "Popen", lambda *_args, **_kwargs: _FakeProcess(99))
-    monkeypatch.setattr(restore, "process_image_name", lambda _pid: "Fork.exe")
+    monkeypatch.setattr(launching, "IS_WINDOWS", True)
+    monkeypatch.setattr(launching.subprocess, "Popen", lambda *_args, **_kwargs: _FakeProcess(99))
+    monkeypatch.setattr(launching, "process_image_name", lambda _pid: "Fork.exe")
 
     killed: list[list[str]] = []
     monkeypatch.setattr(
-        restore.subprocess,
+        launching.subprocess,
         "run",
         lambda args, **_kwargs: killed.append(args) or SimpleNamespace(returncode=0, stdout=""),
     )
 
-    with restore.track_launched_processes():
-        restore.launch_entry(_fake_app_entry(tmp_path), {})
+    with launching.track_launched_processes():
+        launching.launch_entry(_fake_app_entry(tmp_path), {})
 
     assert killed == [["taskkill", "/PID", "99", "/T", "/F"]]
 
@@ -246,34 +246,38 @@ def test_terminate_launched_process_skips_protected_images(monkeypatch):
     The PID we hold is the launcher, not the window owner, so a kill would land on the
     user's terminal — and any Claude session inside it.
     """
-    from desktop_manager import restore
+    from desktop_manager import launching
 
-    monkeypatch.setattr(restore, "process_image_name", lambda _pid: "warp.exe")
-    monkeypatch.setattr(restore.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("protected image was killed"))
+    monkeypatch.setattr(launching, "process_image_name", lambda _pid: "warp.exe")
+    monkeypatch.setattr(
+        launching.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("protected image was killed")
+    )
 
-    launched = restore.LaunchedProcess(pid=123, image_name="warp.exe", handle=_FakeProcess(123))
+    launched = launching.LaunchedProcess(pid=123, image_name="warp.exe", handle=_FakeProcess(123))
 
-    assert restore.terminate_launched_process(launched) is False
+    assert launching.terminate_launched_process(launched) is False
 
 
 def test_terminate_launched_process_skips_exited_handle(monkeypatch):
     """A finished launcher's PID can be recycled onto an unrelated process."""
-    from desktop_manager import restore
+    from desktop_manager import launching
 
-    monkeypatch.setattr(restore.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("recycled PID was killed"))
+    monkeypatch.setattr(launching.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("recycled PID was killed"))
 
-    launched = restore.LaunchedProcess(pid=123, image_name="Fork.exe", handle=_FakeProcess(123, exited=True))
+    launched = launching.LaunchedProcess(pid=123, image_name="Fork.exe", handle=_FakeProcess(123, exited=True))
 
-    assert restore.terminate_launched_process(launched) is False
+    assert launching.terminate_launched_process(launched) is False
 
 
 def test_terminate_launched_process_skips_when_image_no_longer_matches(monkeypatch):
     """Second recycling guard for launches where no handle is held."""
-    from desktop_manager import restore
+    from desktop_manager import launching
 
-    monkeypatch.setattr(restore, "process_image_name", lambda _pid: "pwsh.exe")
-    monkeypatch.setattr(restore.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("mismatched image was killed"))
+    monkeypatch.setattr(launching, "process_image_name", lambda _pid: "pwsh.exe")
+    monkeypatch.setattr(
+        launching.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("mismatched image was killed")
+    )
 
-    launched = restore.LaunchedProcess(pid=123, image_name="Fork.exe")
+    launched = launching.LaunchedProcess(pid=123, image_name="Fork.exe")
 
-    assert restore.terminate_launched_process(launched) is False
+    assert launching.terminate_launched_process(launched) is False

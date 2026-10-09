@@ -720,7 +720,7 @@ def install(
     from desktop_manager import runtime
     from desktop_manager.chrome import install as installer
     from desktop_manager.chrome.scheduled import LOG_NAME
-    from desktop_manager.cli import current_user_id
+    from desktop_manager.cli_machine import current_user_id
 
     if source is None and runtime.running_copy(__file__):
         paths = installer.runtime_paths()

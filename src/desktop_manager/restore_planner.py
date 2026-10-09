@@ -32,8 +32,8 @@ def build_restore_execution_plan(
     target_desktop: str | None,
     reusable_windows: list[LiveWindow],
 ) -> BuiltRestorePlan:
-    from desktop_manager.restore import claim_reusable_window, describe_launch
     from desktop_manager.visualization import competing_sibling_titles
+    from desktop_manager.window_reuse import claim_reusable_window, describe_launch
 
     target_desktop_index = resolve_target_desktop_index(plan, target_desktop)
     substitutions = plan.substitutions()

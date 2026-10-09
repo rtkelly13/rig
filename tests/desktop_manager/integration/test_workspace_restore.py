@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from desktop_manager.models import DesktopPlan, PlacementOutcome, WindowMatch
-from desktop_manager.restore import WindowMove
+from desktop_manager.window_reuse import WindowMove
 from desktop_manager.windows_workspace import (
     LiveWindow,
     WindowSnapshot,
@@ -55,7 +55,7 @@ def test_restore_workspace_logs_post_entry_state(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
     )
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
     )
@@ -94,7 +94,7 @@ def test_restore_names_desktops_and_retires_switched_off_ones(monkeypatch, tmp_p
     monkeypatch.setattr(
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
     )
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
     )
@@ -144,7 +144,7 @@ def test_restore_workspace_reanchors_before_post_entry_status_when_desktop_drift
     monkeypatch.setattr(
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
     )
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
     )
@@ -206,7 +206,7 @@ def test_restore_workspace_retries_desktop_when_completion_check_fails(monkeypat
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.launch_entry", lambda entry, *_args, **_kwargs: launches.append(entry.name)
+        "desktop_manager.launching.launch_entry", lambda entry, *_args, **_kwargs: launches.append(entry.name)
     )
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
@@ -431,7 +431,7 @@ def test_restore_workspace_opens_deduplicated_missing_app_fallback(monkeypatch, 
         if entry.path == r"C:\missing\app.exe":
             raise ValueError(f"Launch entry `{entry.name}` resolved path does not exist: C:\\missing\\app.exe")
 
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", fake_launch_entry)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", fake_launch_entry)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.apply_window_placement",
         lambda entry, **kwargs: (
@@ -491,7 +491,7 @@ def test_restore_workspace_missing_arg_path_does_not_open_fallback(monkeypatch, 
             "Launch entry `Obsidian Vault` resolved arg does not exist: C:\\code\\personal\\obsidian-vault\\Vault"
         )
 
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", fake_launch_entry)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", fake_launch_entry)
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
     actions = restore_workspace_with_options(plan, dry_run=False, diff_existing=False)
@@ -521,7 +521,7 @@ def test_restore_workspace_returns_to_starting_desktop(monkeypatch, tmp_path: Pa
         "desktop_manager.restore.current_desktop_status",
         lambda desktop_name=None, **_kwargs: DesktopPlan(name=desktop_name or "Work", captured_windows=[]),
     )
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
     )
@@ -558,7 +558,7 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
         ],
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.match_reusable_window",
+        "desktop_manager.window_reuse.match_reusable_window",
         lambda entry, _windows, _substitutions, **_kwargs: LiveWindow(
             hwnd=101,
             title=entry.window_title or entry.name,
@@ -567,11 +567,11 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
         ),
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.move_existing_window_to_entry",
+        "desktop_manager.window_reuse.move_existing_window_to_entry",
         lambda _live_window, _desktop_index, entry: (_ for _ in ()).throw(RuntimeError(f"failed to move {entry.name}")),
     )
     launched: list[str] = []
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda entry, _subs: launched.append(entry.name))
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.apply_window_placement",
         lambda *_args, **_kwargs: PlacementOutcome(placed=True),
@@ -630,7 +630,7 @@ def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
     moved: list[int] = []
 
     monkeypatch.setattr(
-        "desktop_manager.restore.move_existing_window_to_entry",
+        "desktop_manager.window_reuse.move_existing_window_to_entry",
         lambda live_window, *_args, **_kwargs: moved.append(live_window.hwnd) or WindowMove(False, False),
     )
     monkeypatch.setattr(
@@ -641,7 +641,7 @@ def test_restore_workspace_retains_invoking_window(monkeypatch, tmp_path: Path):
     launched: list[str] = []
 
     monkeypatch.setattr(
-        "desktop_manager.restore.launch_entry", lambda entry, *_args, **_kwargs: launched.append(entry.name)
+        "desktop_manager.launching.launch_entry", lambda entry, *_args, **_kwargs: launched.append(entry.name)
     )
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
@@ -687,7 +687,7 @@ def test_restore_workspace_polls_for_wt_terminal_readiness(monkeypatch, tmp_path
         lambda *_args, **_kwargs: [91],
     )
     monkeypatch.setattr("desktop_manager.win32.geometry.raise_window_to_front", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.wait_for_window_for_entry",
         lambda entry, **kwargs: (
@@ -750,7 +750,7 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     moved: list[tuple[int, int, str]] = []
 
     monkeypatch.setattr(
-        "desktop_manager.restore.move_existing_window_to_entry",
+        "desktop_manager.window_reuse.move_existing_window_to_entry",
         lambda live_window, desktop_index, entry: (
             moved.append((live_window.hwnd, desktop_index, entry.name)) or WindowMove(False, True)
         ),
@@ -760,7 +760,7 @@ def test_restore_workspace_reuses_wt_terminals(monkeypatch, tmp_path: Path):
     # to its running instance and the shell inside stays busy.
     launched: list[str] = []
     monkeypatch.setattr(
-        "desktop_manager.restore.launch_entry",
+        "desktop_manager.launching.launch_entry",
         lambda entry, _subs, **_kwargs: launched.append(entry.name),
     )
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
@@ -796,12 +796,12 @@ def test_restore_workspace_does_not_retry_failed_reuse_candidate(monkeypatch, tm
         lambda desktop_name=None: DesktopPlan(name=desktop_name or "Work"),
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.move_existing_window_to_entry",
+        "desktop_manager.window_reuse.move_existing_window_to_entry",
         lambda _live_window, _desktop_index, entry: (_ for _ in ()).throw(RuntimeError(f"failed to move {entry.name}")),
     )
 
     launched: list[str] = []
-    monkeypatch.setattr("desktop_manager.restore.launch_entry", lambda entry, _subs: launched.append(entry.name))
+    monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda entry, _subs: launched.append(entry.name))
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.apply_window_placement",
         lambda *_args, **_kwargs: PlacementOutcome(placed=True),

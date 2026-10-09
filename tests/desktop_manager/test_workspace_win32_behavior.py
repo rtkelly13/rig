@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from desktop_manager.models import PlacementOutcome, WindowMatch
-from desktop_manager.restore import _launch_settle_delay_seconds, _should_poll_for_launch_readiness
+from desktop_manager.restore_timing import _launch_settle_delay_seconds, _should_poll_for_launch_readiness
 from desktop_manager.windows_workspace import (
     LaunchEntry,
     LiveWindow,
@@ -385,36 +385,36 @@ def test_build_terminal_command_includes_restore_metadata(tmp_path: Path):
 
 @pytest.mark.windows
 def test_terminal_command_name_handles_bare_and_pathed_commands():
-    from desktop_manager.restore import _terminal_command_name
+    from desktop_manager.terminal_init import terminal_command_name
 
-    assert _terminal_command_name("opencode") == "opencode"
-    assert _terminal_command_name("copilot --help") == "copilot"
-    assert _terminal_command_name(r'"C:\Tools\claude.exe" --version') == "claude.exe"
+    assert terminal_command_name("opencode") == "opencode"
+    assert terminal_command_name("copilot --help") == "copilot"
+    assert terminal_command_name(r'"C:\Tools\claude.exe" --version') == "claude.exe"
 
 
 def test_terminal_command_initializer_matches_known_tools():
-    from desktop_manager.restore import _terminal_command_initializer_for_entry
+    from desktop_manager.terminal_init import terminal_command_initializer_for_entry
 
     assert (
-        _terminal_command_initializer_for_entry(
+        terminal_command_initializer_for_entry(
             LaunchEntry(name="OpenCode", type="terminal", command="opencode", cwd="{workspace}", shell="wt-pwsh")
         )
         is not None
     )
     assert (
-        _terminal_command_initializer_for_entry(
+        terminal_command_initializer_for_entry(
             LaunchEntry(name="Claude", type="terminal", command="claude", cwd="{workspace}", shell="wt-pwsh")
         )
         is not None
     )
     assert (
-        _terminal_command_initializer_for_entry(
+        terminal_command_initializer_for_entry(
             LaunchEntry(name="Copilot", type="terminal", command="copilot", cwd="{workspace}", shell="wt-pwsh")
         )
         is not None
     )
     assert (
-        _terminal_command_initializer_for_entry(
+        terminal_command_initializer_for_entry(
             LaunchEntry(name="Pwsh", type="terminal", command="pwsh", cwd="{workspace}", shell="wt-pwsh")
         )
         is None
@@ -460,7 +460,7 @@ def test_build_terminal_command_wraps_self_updating_command_in_wait_and_retry(tm
 def test_launch_entry_expands_home_directory_in_app_args(monkeypatch, tmp_path: Path):
     from pathlib import Path as PathlibPath
 
-    from desktop_manager.restore import launch_entry
+    from desktop_manager.launching import launch_entry
 
     vscode_path = tmp_path / "Code.exe"
     vscode_path.write_text("", encoding="utf-8")
@@ -468,9 +468,9 @@ def test_launch_entry_expands_home_directory_in_app_args(monkeypatch, tmp_path: 
     popen_calls: list[list[str]] = []
 
     expected_target = str(PathlibPath(r"~\OneDrive - Believe\Bureau\prs-to-review.md").expanduser())
-    monkeypatch.setattr("desktop_manager.restore._validate_launch_path_exists", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching._validate_launch_path_exists", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
-        "desktop_manager.restore.subprocess.Popen",
+        "desktop_manager.launching.subprocess.Popen",
         lambda args, **_kwargs: popen_calls.append(args) or SimpleNamespace(pid=1234),
     )
 
@@ -495,12 +495,12 @@ def test_launch_entry_passes_command_to_cmd_without_escaping_its_quotes(monkeypa
     recognized as an internal or external command". stdout/stderr are discarded and
     cmd.exe still exits 1, so the entry silently never opened a window.
     """
-    from desktop_manager.restore import launch_entry
+    from desktop_manager.launching import launch_entry
 
     popen_calls: list[object] = []
-    monkeypatch.setattr("desktop_manager.restore._validate_launch_path_exists", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("desktop_manager.launching._validate_launch_path_exists", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
-        "desktop_manager.restore.subprocess.Popen",
+        "desktop_manager.launching.subprocess.Popen",
         lambda args, **_kwargs: popen_calls.append(args) or SimpleNamespace(pid=1234),
     )
 
@@ -519,17 +519,18 @@ def test_launch_entry_passes_command_to_cmd_without_escaping_its_quotes(monkeypa
 def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
     runs: list[tuple[list[str], dict[str, str]]] = []
 
-    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr("desktop_manager.terminal_init._TERMINAL_COMMAND_INIT_RESULTS", {})
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"]
+        "desktop_manager.terminal_init._resolve_opencode_update_command",
+        lambda: [r"C:\baseline\opencode.exe", "upgrade"],
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.subprocess.run",
+        "desktop_manager.terminal_init.subprocess.run",
         lambda args, **kwargs: runs.append((args, kwargs["env"])) or SimpleNamespace(returncode=0, stderr=""),
     )
-    monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", Path.cwd() / "tmp-opencode-init.lock")
+    monkeypatch.setattr("desktop_manager.terminal_init._OPENCODE_INIT_LOCK_PATH", Path.cwd() / "tmp-opencode-init.lock")
 
-    from desktop_manager.restore import _ensure_terminal_command_initializer, _terminal_command_initializers
+    from desktop_manager.terminal_init import _ensure_terminal_command_initializer, _terminal_command_initializers
 
     initializer = _terminal_command_initializers()[0]
     _ensure_terminal_command_initializer(initializer)
@@ -542,17 +543,17 @@ def test_terminal_command_initializer_runs_opencode_upgrade_once(monkeypatch):
 def test_terminal_command_initializer_runs_claude_update_once(monkeypatch, tmp_path: Path):
     runs: list[list[str]] = []
 
-    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr("desktop_manager.terminal_init._TERMINAL_COMMAND_INIT_RESULTS", {})
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_claude_update_command", lambda: [r"C:\npm\claude.exe", "update"]
+        "desktop_manager.terminal_init._resolve_claude_update_command", lambda: [r"C:\npm\claude.exe", "update"]
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.subprocess.run",
+        "desktop_manager.terminal_init.subprocess.run",
         lambda args, **kwargs: runs.append(args) or SimpleNamespace(returncode=0, stderr=""),
     )
-    monkeypatch.setattr("desktop_manager.restore._CLAUDE_INIT_LOCK_PATH", tmp_path / "claude-init.lock")
+    monkeypatch.setattr("desktop_manager.terminal_init._CLAUDE_INIT_LOCK_PATH", tmp_path / "claude-init.lock")
 
-    from desktop_manager.restore import _ensure_terminal_command_initializer, _terminal_command_initializers
+    from desktop_manager.terminal_init import _ensure_terminal_command_initializer, _terminal_command_initializers
 
     initializer = next(i for i in _terminal_command_initializers() if "claude" in i.command_names)
     _ensure_terminal_command_initializer(initializer)
@@ -563,13 +564,13 @@ def test_terminal_command_initializer_runs_claude_update_once(monkeypatch, tmp_p
 
 
 def test_resolve_claude_update_command_prefers_npm_binary_behind_cmd_shim(monkeypatch, tmp_path: Path):
-    from desktop_manager.restore import _resolve_claude_update_command
+    from desktop_manager.terminal_init import _resolve_claude_update_command
 
     npm_binary = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
     npm_binary.parent.mkdir(parents=True)
     npm_binary.write_bytes(b"")
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_executable_on_path",
+        "desktop_manager.terminal_init.resolve_executable_on_path",
         lambda name: {"claude.cmd": str(tmp_path / "claude.cmd"), "claude.exe": r"C:\native\claude.exe"}.get(name),
     )
 
@@ -577,10 +578,10 @@ def test_resolve_claude_update_command_prefers_npm_binary_behind_cmd_shim(monkey
 
 
 def test_resolve_claude_update_command_falls_back_to_native_install(monkeypatch, tmp_path: Path):
-    from desktop_manager.restore import _resolve_claude_update_command
+    from desktop_manager.terminal_init import _resolve_claude_update_command
 
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_executable_on_path",
+        "desktop_manager.terminal_init.resolve_executable_on_path",
         lambda name: {"claude.cmd": str(tmp_path / "claude.cmd"), "claude.exe": r"C:\native\claude.exe"}.get(name),
     )
 
@@ -588,13 +589,13 @@ def test_resolve_claude_update_command_falls_back_to_native_install(monkeypatch,
 
 
 def test_resolve_update_commands_for_supported_tools(monkeypatch):
-    from desktop_manager.restore import _resolve_opencode_update_command, _resolve_path_update_command
+    from desktop_manager.terminal_init import _resolve_opencode_update_command, _resolve_path_update_command
 
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_opencode_baseline_binary", lambda: r"C:\baseline\opencode.exe"
+        "desktop_manager.terminal_init._resolve_opencode_baseline_binary", lambda: r"C:\baseline\opencode.exe"
     )
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_executable_on_path",
+        "desktop_manager.terminal_init.resolve_executable_on_path",
         lambda name: {
             "claude": r"C:\Tools\claude.exe",
             "copilot": r"C:\Tools\copilot.exe",
@@ -617,21 +618,22 @@ def test_launch_entry_runs_terminal_initializer_once_before_multiple_terminal_la
     init_runs: list[list[str]] = []
     popen_commands: list[list[str]] = []
 
-    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_RESULTS", {})
-    monkeypatch.setattr("desktop_manager.restore._TERMINAL_COMMAND_INIT_THREADS", {})
-    monkeypatch.setattr("desktop_manager.restore._OPENCODE_INIT_LOCK_PATH", tmp_path / "opencode-init.lock")
+    monkeypatch.setattr("desktop_manager.terminal_init._TERMINAL_COMMAND_INIT_RESULTS", {})
+    monkeypatch.setattr("desktop_manager.terminal_init._TERMINAL_COMMAND_INIT_THREADS", {})
+    monkeypatch.setattr("desktop_manager.terminal_init._OPENCODE_INIT_LOCK_PATH", tmp_path / "opencode-init.lock")
     monkeypatch.setattr(
-        "desktop_manager.restore._resolve_opencode_update_command", lambda: [r"C:\baseline\opencode.exe", "upgrade"]
+        "desktop_manager.terminal_init._resolve_opencode_update_command",
+        lambda: [r"C:\baseline\opencode.exe", "upgrade"],
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.subprocess.run",
+        "desktop_manager.terminal_init.subprocess.run",
         lambda args, **_kwargs: init_runs.append(args) or SimpleNamespace(returncode=0, stderr=""),
     )
     monkeypatch.setattr(
-        "desktop_manager.restore.subprocess.Popen",
+        "desktop_manager.launching.subprocess.Popen",
         lambda command, **_kwargs: popen_commands.append(command) or SimpleNamespace(pid=1234),
     )
-    monkeypatch.setattr("desktop_manager.restore.find_windows_terminal_executable", lambda: "wt.exe")
+    monkeypatch.setattr("desktop_manager.launching.find_windows_terminal_executable", lambda: "wt.exe")
 
     launch_entry(entry, {"workspace": str(tmp_path)})
     launch_entry(entry, {"workspace": str(tmp_path)})

@@ -26,12 +26,12 @@ def test_install_startup_registers_scheduled_task(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr("subprocess.run", fake_run)
-    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli_machine.current_user_id", lambda: "EXAMPLE\\ryan")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: startup_dir)
     monkeypatch.setattr(
-        "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
+        "desktop_manager.cli_machine.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli._main_checkout_root", lambda _root: repo_root)
+    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: repo_root)
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_startup_task_xml",
         lambda *_args, **_kwargs: "<Task/>\n",
@@ -65,12 +65,12 @@ def test_install_startup_reports_schtasks_failure(monkeypatch, tmp_path: Path):
     (repo_root / "desktop-manager").mkdir(parents=True)
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
-    monkeypatch.setattr("desktop_manager.cli.current_user_id", lambda: "EXAMPLE\\ryan")
+    monkeypatch.setattr("desktop_manager.cli_machine.current_user_id", lambda: "EXAMPLE\\ryan")
     monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: tmp_path / "startup")
     monkeypatch.setattr(
-        "desktop_manager.cli.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
+        "desktop_manager.cli_machine.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli._main_checkout_root", lambda _root: repo_root)
+    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: repo_root)
     monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n")
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_startup_runner_script", lambda *_a, **_k: "@echo off\n"
@@ -97,10 +97,10 @@ def test_install_startup_refuses_a_linked_worktree(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
     monkeypatch.setattr(
-        "desktop_manager.cli.Path.resolve", lambda self: worktree / "src" / "desktop_manager" / "cli.py"
+        "desktop_manager.cli_machine.Path.resolve", lambda self: worktree / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli._main_checkout_root", lambda _root: main_checkout)
-    monkeypatch.setattr("desktop_manager.cli.subprocess.run", lambda cmd, *_a, **_k: schtasks_calls.append(cmd))
+    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: main_checkout)
+    monkeypatch.setattr("desktop_manager.cli_machine.subprocess.run", lambda cmd, *_a, **_k: schtasks_calls.append(cmd))
 
     result = runner.invoke(app, ["workspace", "install-startup", "--config", str(tmp_path / "workspace.json")])
 
@@ -114,7 +114,7 @@ def test_install_startup_refuses_a_linked_worktree(monkeypatch, tmp_path: Path):
 def test_main_checkout_root_is_the_same_from_a_linked_worktree(tmp_path: Path):
     import subprocess
 
-    from desktop_manager.cli import _main_checkout_root, _same_path
+    from desktop_manager.cli_machine import _main_checkout_root, _same_path
 
     main_checkout = tmp_path / "main"
     main_checkout.mkdir()
