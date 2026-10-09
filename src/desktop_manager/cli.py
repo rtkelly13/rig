@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import typer
@@ -392,6 +392,11 @@ def restore(
                 console.print(f"[red]Structure issue:[/red] {issue}")
             raise typer.Exit(code=1)
 
+    # The display guard pauses while this lock is held, so it neither snapshots a
+    # half-restored layout nor drags windows back while the restore moves them.
+    restore_lock = contextlib.ExitStack()
+    if not dry_run:
+        restore_lock.enter_context(_hold_restore_lock())
     set_virtual_desktop_event_callback(_virtual_desktop_event_callback(logger))
     try:
         diff_existing = not relaunch
@@ -429,6 +434,21 @@ def restore(
             console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
     finally:
         clear_virtual_desktop_event_callback()
+        restore_lock.close()
+
+
+@contextlib.contextmanager
+def _hold_restore_lock() -> Generator[None]:
+    from desktop_manager.display_guard import RESTORE_LOCK_FILE_NAME, hold_lock, lock_dir
+
+    lock_path = lock_dir() / RESTORE_LOCK_FILE_NAME
+    with hold_lock(lock_path, timeout_seconds=2.0, sleep=time.sleep) as acquired:
+        # Two restores fighting over the same windows leave neither layout, and the
+        # guard would resume and snapshot mid-restore once the first one finished.
+        if not acquired:
+            console.print(f"[red]Another workspace restore is already running ({lock_path}).[/red]")
+            raise typer.Exit(code=1)
+        yield
 
 
 def _wait_for_restore_success(
@@ -904,6 +924,144 @@ def install_startup(
         console.print(f"[dim]Removed legacy launcher:[/dim] {path}")
     console.print(f"[dim]Config:[/dim] {config_path}")
     console.print(f"[dim]Repo root:[/dim] {repo_root}")
+
+
+@workspace_app.command(name="guard")
+@requires(Platform.WINDOWS)
+def guard(
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Workspace plan path. Only used to find the logs directory shared with restore.",
+    ),
+    poll_seconds: float = typer.Option(1.0, "--poll-seconds", min=0.1, help="Seconds between topology checks."),
+    settle_seconds: float = typer.Option(
+        6.0, "--settle-seconds", min=0.0, help="How long a topology must hold before windows are put back."
+    ),
+    snapshot_seconds: float = typer.Option(
+        5.0, "--snapshot-seconds", min=1.0, help="Seconds between placement snapshots while displays are stable."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Log what would be moved without moving anything."),
+) -> None:
+    """Watch for monitors dropping out or the machine waking, and put windows back.
+
+    Runs until stopped. It logs to display-guard.log in the workspace logs directory,
+    because the scheduled task runs it under pythonw.exe with no console. Install it
+    with ``workspace install-guard``.
+    """
+    import logging
+    from logging.handlers import RotatingFileHandler
+
+    from desktop_manager import runtime
+    from desktop_manager.display_guard import (
+        GUARD_LOCK_FILE_NAME,
+        GUARD_LOG_FILE_NAME,
+        RESTORE_LOCK_FILE_NAME,
+        DisplayGuard,
+        DisplayGuardSettings,
+        lock_dir,
+        run_guard,
+        try_hold_lock,
+    )
+    from desktop_manager.display_guard_windows import (
+        DisplayEventListener,
+        Win32DisplayGuardPorts,
+        make_process_per_monitor_dpi_aware,
+    )
+    from desktop_manager.plan import workspace_logs_dir
+
+    config_path = config or _config_option()
+    # From a runtime copy, log beside Workspace Restore's logs, which outlive the copy.
+    log_dir = runtime.workspace_logs_dir() if runtime.running_copy(__file__) else workspace_logs_dir(config_path)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    locks = lock_dir()
+    locks.mkdir(parents=True, exist_ok=True)
+    guard_logger = logging.getLogger("desktop_manager.display_guard")
+    guard_logger.setLevel(logging.INFO)
+    guard_logger.propagate = False
+    handler = RotatingFileHandler(log_dir / GUARD_LOG_FILE_NAME, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    guard_logger.addHandler(handler)
+
+    def log(message: str) -> None:
+        guard_logger.info(message)
+        console.print(_console_safe_text(message))
+
+    with try_hold_lock(locks / GUARD_LOCK_FILE_NAME) as acquired:
+        if not acquired:
+            log("Another display guard is already running; exiting.")
+            return
+        make_process_per_monitor_dpi_aware()
+        events = DisplayEventListener(log)
+        events.start()
+        ports = Win32DisplayGuardPorts(
+            restore_lock_path=locks / RESTORE_LOCK_FILE_NAME, log=log, clock=time.time, events=events
+        )
+        settings = DisplayGuardSettings(
+            settle_seconds=settle_seconds,
+            snapshot_interval_seconds=snapshot_seconds,
+            dry_run=dry_run,
+        )
+        log(f"Display guard started (pid {os.getpid()}{', dry run' if dry_run else ''}).")
+        try:
+            run_guard(DisplayGuard(ports=ports, settings=settings), poll_seconds=poll_seconds, sleep=time.sleep)
+        except KeyboardInterrupt:
+            log("Display guard stopped.")
+        except Exception:
+            guard_logger.exception("Display guard crashed")
+            raise
+
+
+@workspace_app.command(name="install-guard")
+@requires(Platform.WINDOWS)
+def install_guard(
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Workspace plan path, used to find the logs directory when run from a checkout.",
+    ),
+    start: bool = typer.Option(True, "--start/--no-start", help="Start the guard now as well as at each logon."),
+) -> None:
+    """Register a logon task that keeps ``workspace guard`` running for the session.
+
+    Run from an installed runtime copy, the task follows ``current``, like
+    ``install-startup``, so a later ``runtime install`` or ``rollback`` moves it.
+    """
+    from desktop_manager import runtime
+    from desktop_manager.display_guard import GUARD_TASK_NAME, render_guard_task_xml
+
+    if runtime.running_copy(__file__):
+        repo_root = runtime.current_link()
+        config_path = config or repo_root / runtime.PLAN_RELATIVE
+        task_dir = runtime.runtime_root()
+    else:
+        config_path = config or _config_option()
+        repo_root = Path(__file__).resolve().parents[2]
+        task_dir = repo_root / "desktop-manager"
+        main_checkout = _main_checkout_root(repo_root)
+        if main_checkout is not None and not _same_path(main_checkout, repo_root):
+            console.print("[red]install-guard must run from the main checkout, not a linked worktree.[/red]")
+            console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
+            raise typer.Exit(code=1)
+
+    user_id = current_user_id()
+    task_xml_path = task_dir / "workspace-display-guard-task.xml"
+    task_xml_path.write_text(render_guard_task_xml(repo_root, config_path, user_id=user_id), encoding="utf-16")
+
+    commands = [["schtasks", "/Create", "/TN", GUARD_TASK_NAME, "/XML", str(task_xml_path), "/F"]]
+    if start:
+        commands.append(["schtasks", "/Run", "/TN", GUARD_TASK_NAME])
+    for command in commands:
+        result = tracing.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            console.print(f"[red]{' '.join(command[:2])} failed for '{GUARD_TASK_NAME}'.[/red]")
+            console.print(_console_safe_text((result.stderr or result.stdout).strip()))
+            raise typer.Exit(code=1)
+
+    console.print(f"[green]Registered scheduled task:[/green] {GUARD_TASK_NAME} (at logon, {user_id})")
+    if start:
+        console.print("[green]Started the guard.[/green]")
+    console.print(f"[dim]Task definition:[/dim] {task_xml_path}")
 
 
 @workspace_app.command(name="name-desktops")

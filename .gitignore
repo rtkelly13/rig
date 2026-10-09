@@ -59,6 +59,7 @@ todo.md
 test_mcp_diag.py
 tmp-opencode-init.lock
 desktop-manager/workspace-restore-task.xml
+desktop-manager/workspace-display-guard-task.xml
 .vercel/
 
 # Local TODO file

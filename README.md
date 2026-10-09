@@ -105,6 +105,8 @@ regenerate it with `uv run python -m shared_utilities.platform_table --write`.
 | `desktop-manager workspace audit` | Windows |
 | `desktop-manager workspace detect-app` | Windows |
 | `desktop-manager workspace export-plan` | Windows |
+| `desktop-manager workspace guard` | Windows |
+| `desktop-manager workspace install-guard` | Windows |
 | `desktop-manager workspace install-startup` | Windows |
 | `desktop-manager workspace launch-file` | Windows |
 | `desktop-manager workspace name-desktops` | Windows |

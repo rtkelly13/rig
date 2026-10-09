@@ -210,11 +210,25 @@ Add `--close` when installing startup if you want login restore to clear the exi
 
 Add `--strict` when installing startup if you want login restore to abort instead of launching an incomplete layout.
 
-If you prefer Task Scheduler instead, point it at:
+## Monitor drop-outs and sleep (display guard)
+
+Windows moves every window off a monitor that disappears. When the monitor comes back, it often leaves the windows where it moved them. A monitor that drops out on each display sleep/wake cycle scrambles the workspace even after a good restore.
+
+`uv run desktop-manager workspace install-guard` registers the "Workspace Display Guard" scheduled task and starts it. The task runs `workspace guard` under `pythonw.exe` for the whole session, so there is no console window. While it runs, the guard:
+
+- Takes a snapshot of every managed window's placement every few seconds while the monitor set is stable. It keeps one snapshot for each monitor topology it has seen.
+- Treats each of these as a display change: a change in the monitor set, a `WM_DISPLAYCHANGE` broadcast, a resume from sleep, or a session unlock.
+- Waits for the topology to hold for `--settle-seconds` (default 6s) after a change. It then puts back any window that has moved away from that topology's snapshot, including maximized windows that Windows parked on another monitor. It checks twice more a few seconds later, in case Windows shuffles them again.
+- Pauses while `workspace restore` is running. The restore holds `workspace-restore.lock` in the logs directory, so the guard neither snapshots a half-built layout nor undoes the restore.
+- Exits straight away if another guard is already running (`display-guard.lock`).
+
+It logs every topology change and every window it moves to `display-guard.log` in the workspace logs directory. To watch it interactively without moving anything:
 
 ```bash
-uv run desktop-manager workspace restore --config "%APPDATA%\workspace-manager\windows-workspace.json"
+uv run desktop-manager workspace guard --dry-run
 ```
+
+The guard only puts windows back where they already were. It does not launch anything that closed. If a monitor was missing when the logon restore ran, the restore skips, and it is not re-run when the monitor returns. Run `workspace restore` by hand in that case.
 
 ## Exporting the current layout
 
