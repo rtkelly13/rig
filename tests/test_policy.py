@@ -1,5 +1,6 @@
 """Tests for estate-wide command policy evaluation."""
 
+import json
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -58,6 +59,62 @@ def test_history_summary_does_not_expose_raw_commands(tmp_path: Path):
     counts = summarize_history(history)
 
     assert counts == {"uv validation": 1, "pnpm validation": 1}
+
+
+def _write_policy(tmp_path: Path, policy: object) -> Path:
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    return path
+
+
+@pytest.mark.ci
+def test_policy_file_accepts_bare_and_annotated_rules(tmp_path: Path):
+    path = _write_policy(
+        tmp_path,
+        {
+            "skills": {"allow": ["one"]},
+            "commands": {"safe": ["uv run help", {"pattern": "uv run pytest*", "rationale": "Tests."}]},
+        },
+    )
+
+    policy = load_policy(path)
+
+    assert policy.skills_allowlist == ["one"]
+    assert [(rule.pattern, rule.rationale) for rule in policy.command_rules] == [
+        ("uv run help", ""),
+        ("uv run pytest*", "Tests."),
+    ]
+
+
+@pytest.mark.ci
+@pytest.mark.parametrize(
+    "policy",
+    [
+        pytest.param({"commands": {"denied": [{"rationale": "No pattern."}]}}, id="rule-without-pattern"),
+        pytest.param({"commands": {"denied": "git push*"}}, id="tier-not-a-list"),
+        pytest.param({"commands": {"forbidden": ["git push*"]}}, id="unknown-tier"),
+        pytest.param({"skills": {"allow": []}}, id="no-commands"),
+    ],
+)
+def test_policy_file_fails_closed_on_a_misshapen_rule(tmp_path: Path, policy: object):
+    """A dropped deny rule would let a broader allow rule match, so a bad rule is an error."""
+    with pytest.raises(ValueError):
+        load_policy(_write_policy(tmp_path, policy))
+
+
+@pytest.mark.ci
+def test_native_projection_reports_a_misshapen_permissions_block(tmp_path: Path):
+    home = tmp_path / "home"
+    claude = home / ".claude" / "settings.json"
+    claude.parent.mkdir(parents=True)
+    original = '{"permissions":{"allow":"Bash(git:*)"}}'
+    claude.write_text(original, encoding="utf-8")
+
+    (result,) = project_native_permissions(load_policy(), systems=["claude"], home=home)
+
+    assert result.status is ProjectionStatus.FAILED
+    assert result.detail == "permissions.allow must be an array"
+    assert claude.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.ci

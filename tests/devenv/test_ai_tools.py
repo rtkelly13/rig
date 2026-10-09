@@ -1,10 +1,14 @@
 """Tests for AI tools configuration merging."""
 
+import json
+
 import pytest
 
 from shared_utilities.devenv.steps.ai_tools.claude_code import (
     BASELINE_MCP_SERVERS,
     BASELINE_PERMISSIONS_ALLOW,
+    SettingsMerge,
+    load_settings,
     merge_claude_settings,
 )
 from shared_utilities.devenv.steps.ai_tools.estate_rules import (
@@ -15,6 +19,11 @@ from shared_utilities.devenv.steps.ai_tools.estate_rules import (
 from shared_utilities.devenv.steps.ai_tools.opencode import (
     merge_dicts_non_destructive,
 )
+
+
+def _written(merge: SettingsMerge):
+    """The merged settings as they land on disk."""
+    return json.loads(json.dumps(merge.settings))
 
 
 @pytest.mark.ci
@@ -28,19 +37,20 @@ def test_claude_code_union_merge():
         },
     }
 
-    merged, changes = merge_claude_settings(existing)
+    merge = merge_claude_settings(existing)
+    settings = _written(merge)
 
     # Custom model preference should NOT be clobbered
-    assert merged["model"] == "claude-3-5-sonnet"
+    assert settings["model"] == "claude-3-5-sonnet"
     # Custom permission should NOT be clobbered
-    assert merged["permissions"]["defaultMode"] == "dontAcceptEdits"
+    assert settings["permissions"]["defaultMode"] == "dontAcceptEdits"
 
     # Baseline permissions should be added to allow list
     for entry in BASELINE_PERMISSIONS_ALLOW:
-        assert entry in merged["permissions"]["allow"]
+        assert entry in settings["permissions"]["allow"]
 
     # Original custom permission must still be preserved
-    assert "Bash(my_custom_script:*)" in merged["permissions"]["allow"]
+    assert "Bash(my_custom_script:*)" in settings["permissions"]["allow"]
 
 
 @pytest.mark.ci
@@ -69,11 +79,12 @@ def test_opencode_merge_non_destructive():
 
 def test_mcp_servers_added_when_absent():
     """Baseline MCP servers are added to settings that have none."""
-    merged, changes = merge_claude_settings({})
+    merge = merge_claude_settings({})
+    settings = _written(merge)
 
     for name in BASELINE_MCP_SERVERS:
-        assert name in merged["mcpServers"]
-        assert any(f"mcpServers.{name}" in c for c in changes)
+        assert name in settings["mcpServers"]
+        assert any(f"mcpServers.{name}" in c for c in merge.changes)
 
 
 def test_existing_mcp_server_is_never_clobbered():
@@ -90,20 +101,44 @@ def test_existing_mcp_server_is_never_clobbered():
         }
     }
 
-    merged, changes = merge_claude_settings(existing)
+    merge = merge_claude_settings(existing)
+    settings = _written(merge)
 
-    assert merged["mcpServers"][name]["command"] == "custom"
-    assert merged["mcpServers"][name]["env"]["API_KEY"] == "secret"
-    assert merged["mcpServers"]["obsidian"]["url"] == "http://127.0.0.1:27123/mcp/"
-    assert not any("mcpServers" in c for c in changes)
+    assert settings["mcpServers"][name]["command"] == "custom"
+    assert settings["mcpServers"][name]["env"]["API_KEY"] == "secret"
+    assert settings["mcpServers"]["obsidian"]["url"] == "http://127.0.0.1:27123/mcp/"
+    assert not any("mcpServers" in c for c in merge.changes)
 
 
 def test_unrelated_settings_survive_the_merge():
     """Keys the baseline knows nothing about are carried through untouched."""
-    merged, _ = merge_claude_settings({"statusLine": {"type": "command"}, "model": "sonnet"})
+    merge = merge_claude_settings({"statusLine": {"type": "command"}, "model": "sonnet"})
+    settings = _written(merge)
 
-    assert merged["statusLine"] == {"type": "command"}
-    assert merged["model"] == "sonnet"  # existing preference wins over the baseline
+    assert settings["statusLine"] == {"type": "command"}
+    assert settings["model"] == "sonnet"  # existing preference wins over the baseline
+
+
+@pytest.mark.parametrize("text", ["[1, 2]", "not json"])
+def test_settings_that_are_not_an_object_load_as_empty(tmp_path, text: str):
+    path = tmp_path / "settings.json"
+    path.write_text(text, encoding="utf-8")
+
+    assert load_settings(path) == {}
+
+
+def test_misshapen_permissions_are_replaced_by_the_baseline():
+    settings = _written(merge_claude_settings({"permissions": ["Bash(git:*)"], "mcpServers": "none"}))
+
+    assert settings["permissions"]["allow"] == BASELINE_PERMISSIONS_ALLOW
+    assert set(settings["mcpServers"]) == set(BASELINE_MCP_SERVERS)
+
+
+def test_non_string_allow_entries_are_kept_as_their_string_form():
+    settings = _written(merge_claude_settings({"permissions": {"allow": ["Bash(ls:*)", 7], "deny": ["Read(.env)"]}}))
+
+    assert settings["permissions"]["allow"][:2] == ["Bash(ls:*)", "7"]
+    assert settings["permissions"]["deny"] == ["Read(.env)"]
 
 
 def test_estate_rules_created_when_absent():

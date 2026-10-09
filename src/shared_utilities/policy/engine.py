@@ -8,10 +8,29 @@ import re
 import shlex
 import tomllib
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
 
 from shared_utilities.policy.models import CommandRisk, CommandRule, Policy, ProjectCommand
+from shared_utilities.typed_json import decode
+
+
+@dataclass(slots=True, frozen=True)
+class _RuleEntry:
+    pattern: str
+    rationale: str = ""
+
+
+@dataclass(slots=True, frozen=True)
+class _SkillsSection:
+    allowlist_file: str | None = None
+    allow: tuple[str, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _PolicyFile:
+    commands: dict[CommandRisk, tuple[str | _RuleEntry, ...]]
+    skills: _SkillsSection = field(default_factory=_SkillsSection)
 
 
 def get_policy_path() -> Path:
@@ -20,44 +39,25 @@ def get_policy_path() -> Path:
 
 
 def load_policy(path: Path | None = None) -> Policy:
-    """Load and validate the estate policy, failing closed on malformed rules."""
+    """Load and validate the estate policy, failing closed on malformed rules.
+
+    A misshapen rule raises ``pydantic.ValidationError`` rather than being dropped:
+    a silently missing deny rule would let a broader allow rule match instead.
+    """
     policy_path = path or get_policy_path()
-    raw = cast(dict[str, object], json.loads(policy_path.read_text(encoding="utf-8")))
-    skills = cast(dict[str, object], raw.get("skills", {}))
-    commands = cast(dict[str, object], raw.get("commands", {}))
-    rules: list[CommandRule] = []
-    for risk in CommandRisk:
-        entries = commands.get(risk.value, [])
-        if not isinstance(entries, list):
-            continue
-        entries = cast(list[object], entries)
-        for entry in entries:
-            if isinstance(entry, str):
-                rules.append(CommandRule(pattern=entry, risk=risk))
-            elif isinstance(entry, dict):
-                rule_data = cast(dict[str, object], entry)
-                pattern = rule_data.get("pattern")
-                if not isinstance(pattern, str):
-                    continue
-                rules.append(
-                    CommandRule(
-                        pattern=pattern,
-                        risk=risk,
-                        rationale=str(rule_data.get("rationale", "")),
-                    )
-                )
-    allowlist: list[object] = []
-    allowlist_path = skills.get("allowlist_file")
-    if isinstance(allowlist_path, str):
-        allowlist_data = json.loads((policy_path.parent / allowlist_path).read_text(encoding="utf-8"))
-        if isinstance(allowlist_data, list):
-            allowlist = cast(list[object], allowlist_data)
-    elif isinstance(skills.get("allow"), list):
-        allowlist = cast(list[object], skills["allow"])
-    return Policy(
-        skills_allowlist=[item for item in allowlist if isinstance(item, str)],
-        command_rules=rules,
-    )
+    policy_file = decode(_PolicyFile, json.loads(policy_path.read_text(encoding="utf-8")))
+    rules = [
+        CommandRule(pattern=entry, risk=risk)
+        if isinstance(entry, str)
+        else CommandRule(pattern=entry.pattern, risk=risk, rationale=entry.rationale)
+        for risk in CommandRisk
+        for entry in policy_file.commands.get(risk, ())
+    ]
+    allowlist = policy_file.skills.allow
+    if policy_file.skills.allowlist_file is not None:
+        allowlist_text = (policy_path.parent / policy_file.skills.allowlist_file).read_text(encoding="utf-8")
+        allowlist = decode(tuple[str, ...], json.loads(allowlist_text))
+    return Policy(skills_allowlist=list(allowlist), command_rules=rules)
 
 
 def check_command(command: str, policy: Policy | None = None) -> CommandRisk:

@@ -71,6 +71,35 @@ def test_load_tools_from_file(tmp_path: Path):
     assert tools[0].name == "My Tool"
 
 
+_TOOL = {"id": "my-tool", "name": "My Tool", "description": "Custom utility", "category": "utilities"}
+
+
+@pytest.mark.ci
+def test_load_tools_from_a_catalog_object(tmp_path: Path):
+    catalog_file = tmp_path / "custom.json"
+    catalog_file.write_text(json.dumps({"tools": [_TOOL]}), encoding="utf-8")
+
+    assert [tool.id for tool in load_tools_from_file(catalog_file)] == ["my-tool"]
+
+
+@pytest.mark.ci
+@pytest.mark.parametrize(
+    "catalog",
+    [
+        pytest.param([_TOOL, "not-a-tool"], id="entry-not-an-object"),
+        pytest.param({"catalog": [_TOOL]}, id="object-without-tools"),
+        pytest.param("my-tool", id="neither-list-nor-object"),
+    ],
+)
+def test_load_tools_rejects_a_misshapen_catalog(tmp_path: Path, catalog: object):
+    """A malformed catalog fails loudly rather than quietly contributing fewer tools."""
+    catalog_file = tmp_path / "custom.json"
+    catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_tools_from_file(catalog_file)
+
+
 @pytest.mark.ci
 def test_load_and_save_user_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake_config_path = tmp_path / "devenv" / "config.json"

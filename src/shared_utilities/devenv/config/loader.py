@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+
+from shared_utilities.typed_json import decode, try_decode
 
 from .models import DevenvConfig, ToolDefinition
 
@@ -13,23 +15,23 @@ USER_TOOLS_DIR = Path.home() / ".config" / "devenv" / "tools"
 CONFIG_PATH = Path.home() / ".config" / "devenv" / "config.json"
 
 
+@dataclass(slots=True, frozen=True)
+class _ToolCatalog:
+    tools: list[ToolDefinition]
+
+
 def load_tools_from_file(path: Path) -> list[ToolDefinition]:
-    """Parse tool definitions from a JSON file."""
+    """Parse tool definitions from a JSON file: a bare list, or an object with a ``tools`` list.
+
+    A misshapen catalog raises ``pydantic.ValidationError`` rather than quietly contributing no tools.
+    """
     if not path.is_file():
         return []
     with path.open(encoding="utf-8") as f:
         data: object = json.load(f)
-    items: list[dict[str, Any]] = []
-    if isinstance(data, list):
-        data_list = cast(list[object], data)
-        items = [cast(dict[str, Any], x) for x in data_list if isinstance(x, dict)]
-    elif isinstance(data, dict):
-        data_dict = cast(dict[str, object], data)
-        raw_tools = data_dict.get("tools")
-        if isinstance(raw_tools, list):
-            tools_list = cast(list[object], raw_tools)
-            items = [cast(dict[str, Any], x) for x in tools_list if isinstance(x, dict)]
-    return [ToolDefinition.model_validate(item) for item in items]
+    if try_decode(list[object], data) is not None:
+        return decode(list[ToolDefinition], data)
+    return decode(_ToolCatalog, data).tools
 
 
 def load_all_builtin_tools() -> list[ToolDefinition]:

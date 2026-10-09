@@ -15,10 +15,12 @@ import json
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
-from typing import Any, cast
 
 from rich.console import Console
+
+from shared_utilities.typed_json import decode, try_decode
 
 console = Console()
 
@@ -48,13 +50,34 @@ DEFAULT_CORE_PLUGINS: tuple[str, ...] = (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True, frozen=True)
 class PluginSpec:
-    """A resolved community plugin."""
+    """A resolved community plugin, as the registry lists it."""
 
     id: str
     repo: str
     name: str
+
+
+@dataclass(slots=True, frozen=True)
+class _PluginManifest:
+    version: str
+
+
+@dataclass(slots=True, frozen=True)
+class _ReleaseAsset:
+    name: str
+    browser_download_url: str
+
+
+@dataclass(slots=True, frozen=True)
+class _Release:
+    tag_name: str
+    assets: tuple[_ReleaseAsset, ...]
+
+
+#: What fetching and reading a remote file can raise: network, HTTP framing, refused URLs and bad JSON.
+_FETCH_ERRORS = (OSError, HTTPException, ValueError)
 
 
 # Asset URLs arrive from the community registry and the GitHub releases API — remote
@@ -83,21 +106,20 @@ def _get(url: str, timeout: int = 30) -> bytes:
         return r.read()
 
 
-def fetch_registry() -> list[dict[str, str]]:
+def parse_registry(data: object) -> list[PluginSpec]:
+    """The registry's well-formed entries; one bad entry must not hide every other plugin."""
+    entries = decode(list[object], data)
+    return [spec for entry in entries if (spec := try_decode(PluginSpec, entry)) is not None]
+
+
+def fetch_registry() -> list[PluginSpec]:
     """The official community plugin registry."""
-    data: object = json.loads(_get(REGISTRY_URL).decode("utf-8"))
-    if not isinstance(data, list):
-        return []
-    entries = cast(list[object], data)
-    return [cast(dict[str, str], e) for e in entries if isinstance(e, dict)]
+    return parse_registry(json.loads(_get(REGISTRY_URL).decode("utf-8")))
 
 
-def resolve_plugin(plugin_id: str, registry: list[dict[str, str]]) -> PluginSpec | None:
+def resolve_plugin(plugin_id: str, registry: list[PluginSpec]) -> PluginSpec | None:
     """Map a plugin id to its repo via the registry."""
-    for entry in registry:
-        if entry.get("id") == plugin_id:
-            return PluginSpec(id=plugin_id, repo=entry.get("repo", ""), name=entry.get("name", plugin_id))
-    return None
+    return next((spec for spec in registry if spec.id == plugin_id), None)
 
 
 def installed_version(vault: Path, plugin_id: str) -> str | None:
@@ -106,9 +128,10 @@ def installed_version(vault: Path, plugin_id: str) -> str | None:
     if not manifest.is_file():
         return None
     try:
-        return str(json.loads(manifest.read_text(encoding="utf-8")).get("version") or "")
+        parsed = try_decode(_PluginManifest, json.loads(manifest.read_text(encoding="utf-8")))
     except (OSError, json.JSONDecodeError):
         return None
+    return parsed.version if parsed else None
 
 
 def enable_plugin(vault: Path, plugin_id: str, dry_run: bool = False) -> bool:
@@ -118,7 +141,7 @@ def enable_plugin(vault: Path, plugin_id: str, dry_run: bool = False) -> bool:
     if path.is_file():
         try:
             raw: object = json.loads(path.read_text(encoding="utf-8"))
-            enabled = [str(x) for x in cast(list[object], raw)] if isinstance(raw, list) else []
+            enabled = [str(x) for x in try_decode(list[object], raw) or []]
         except (OSError, json.JSONDecodeError):
             enabled = []
     if plugin_id in enabled:
@@ -150,15 +173,14 @@ def enable_core_plugins(
         return []
 
     turned_on: list[str] = []
-    if isinstance(raw, dict):
-        mapping = cast(dict[str, Any], raw)
+    if (mapping := try_decode(dict[str, object], raw)) is not None:
         for pid in plugin_ids:
             if mapping.get(pid) is not True:
                 mapping[pid] = True
                 turned_on.append(pid)
         payload: object = mapping
-    elif isinstance(raw, list):
-        enabled = [str(x) for x in cast(list[object], raw)]
+    elif (listed := try_decode(list[object], raw)) is not None:
+        enabled = [str(x) for x in listed]
         for pid in plugin_ids:
             if pid not in enabled:
                 enabled.append(pid)
@@ -175,14 +197,13 @@ def enable_core_plugins(
 def install_plugin(vault: Path, spec: PluginSpec, dry_run: bool = False) -> str | None:
     """Download the latest release into the vault. Returns the version installed."""
     try:
-        release = cast(dict[str, Any], json.loads(_get(RELEASE_API.format(repo=spec.repo)).decode("utf-8")))
-    except Exception as e:  # noqa: BLE001 - network shape varies; report and skip
+        release = decode(_Release, json.loads(_get(RELEASE_API.format(repo=spec.repo)).decode("utf-8")))
+    except _FETCH_ERRORS as e:
         console.print(f"[red]{spec.id}: could not read latest release ({e})[/red]")
         return None
 
-    tag = str(release.get("tag_name") or "")
-    assets = cast(list[dict[str, Any]], release.get("assets") or [])
-    by_name: dict[str, str] = {str(a.get("name")): str(a.get("browser_download_url")) for a in assets}
+    tag = release.tag_name
+    by_name = {asset.name: asset.browser_download_url for asset in release.assets}
     missing = [a for a in REQUIRED if a not in by_name]
     if missing:
         console.print(f"[red]{spec.id}: release {tag} is missing {', '.join(missing)}[/red]")
@@ -199,7 +220,7 @@ def install_plugin(vault: Path, spec: PluginSpec, dry_run: bool = False) -> str 
             continue  # styles.css is genuinely optional
         try:
             (target / asset).write_bytes(_get(url))
-        except Exception as e:  # noqa: BLE001
+        except _FETCH_ERRORS as e:
             console.print(f"[red]{spec.id}: failed downloading {asset} ({e})[/red]")
             return None
     return tag
@@ -217,7 +238,7 @@ def setup_obsidian_plugins(
 
     try:
         registry = fetch_registry()
-    except Exception as e:  # noqa: BLE001
+    except _FETCH_ERRORS as e:
         console.print(f"[red]Could not fetch the Obsidian plugin registry: {e}[/red]")
         return
 

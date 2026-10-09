@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import json
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
 
 from rich.console import Console
+
+from shared_utilities.typed_json import try_decode
 
 console = Console()
 
@@ -41,7 +44,7 @@ BASELINE_PERMISSIONS_ALLOW: list[str] = [
     "Bash(pkill:*)",
 ]
 
-BASELINE_PREFERENCES: dict[str, Any] = {
+BASELINE_PREFERENCES: dict[str, object] = {
     "model": "opus[1m]",
     "effortLevel": "medium",
     "autoCompactEnabled": True,
@@ -49,14 +52,14 @@ BASELINE_PREFERENCES: dict[str, Any] = {
     "skipWorkflowUsageWarning": True,
 }
 
-BASELINE_PERMISSION_PREFERENCES: dict[str, Any] = {
+BASELINE_PERMISSION_PREFERENCES: dict[str, object] = {
     "defaultMode": "acceptEdits",
 }
 
 # MCP servers that need no credentials and no per-machine paths. Servers requiring
 # an API key or a vault path are registered per-machine via `claude mcp add`, not
 # baselined here — a baseline is only for what is safe on every machine.
-BASELINE_MCP_SERVERS: dict[str, Any] = {
+BASELINE_MCP_SERVERS: dict[str, object] = {
     "chrome-devtools": {
         "command": "npx",
         "args": ["-y", "chrome-devtools-mcp@latest"],
@@ -69,30 +72,38 @@ def get_claude_settings_path() -> Path:
     return Path.home() / ".claude" / "settings.json"
 
 
-def load_settings(path: Path) -> dict[str, Any]:
+def load_settings(path: Path) -> dict[str, object]:
     """Load settings from JSON file or return empty dict."""
     if not path.is_file():
         return {}
     try:
         with path.open(encoding="utf-8") as f:
             data: object = json.load(f)
-            return cast(dict[str, Any], data) if isinstance(data, dict) else {}
-    except Exception:
+            return try_decode(dict[str, object], data) or {}
+    except (OSError, ValueError):
         return {}
 
 
-def merge_claude_settings(existing: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+@dataclass(slots=True, frozen=True)
+class SettingsMerge:
+    """Settings with the baseline merged in, and a line per addition."""
+
+    settings: dict[str, object]
+    changes: list[str]
+
+
+def merge_claude_settings(existing: dict[str, object]) -> SettingsMerge:
     """Union-merge baseline into existing settings without clobbering."""
     changes: list[str] = []
-    merged = cast(dict[str, Any], json.loads(json.dumps(existing)))
+    merged = copy.deepcopy(existing)
 
     # permissions.allow
     raw_perms = merged.get("permissions")
-    permissions: dict[str, Any] = cast(dict[str, Any], raw_perms) if isinstance(raw_perms, dict) else {}
+    permissions = try_decode(dict[str, object], raw_perms) or {}
     merged["permissions"] = permissions
 
     raw_allow = permissions.get("allow")
-    allow: list[str] = [str(x) for x in cast(list[object], raw_allow)] if isinstance(raw_allow, list) else []
+    allow = [str(x) for x in try_decode(list[object], raw_allow) or []]
     permissions["allow"] = allow
 
     existing_allow: set[str] = set(allow)
@@ -116,18 +127,18 @@ def merge_claude_settings(existing: dict[str, Any]) -> tuple[dict[str, Any], lis
     # if its definition differs from the baseline: ADR 0015 exists because clobbering
     # a hand-configured server destroys credentials that cannot be regenerated here.
     raw_servers = merged.get("mcpServers")
-    servers: dict[str, Any] = cast(dict[str, Any], raw_servers) if isinstance(raw_servers, dict) else {}
+    servers = try_decode(dict[str, object], raw_servers) or {}
     if BASELINE_MCP_SERVERS or servers:
         merged["mcpServers"] = servers
     for name, config in BASELINE_MCP_SERVERS.items():
         if name not in servers:
-            servers[name] = cast(dict[str, Any], json.loads(json.dumps(config)))
+            servers[name] = copy.deepcopy(config)
             changes.append(f"+ mcpServers.{name}")
 
-    return merged, changes
+    return SettingsMerge(merged, changes)
 
 
-def save_claude_settings(path: Path, data: dict[str, Any]) -> bool:
+def save_claude_settings(path: Path, data: dict[str, object]) -> bool:
     """Save merged settings to disk."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,7 +155,8 @@ def setup_claude_code(dry_run: bool = False) -> None:
     """Execute Claude Code settings baseline merge."""
     path = get_claude_settings_path()
     existing = load_settings(path)
-    merged, changes = merge_claude_settings(existing)
+    merge = merge_claude_settings(existing)
+    changes = merge.changes
 
     if not changes:
         console.print(f"[green]✓ Claude Code settings up to date:[/green] {path}")
@@ -158,5 +170,5 @@ def setup_claude_code(dry_run: bool = False) -> None:
         console.print("[dim]Dry run: no changes written.[/dim]")
         return
 
-    if save_claude_settings(path, merged):
+    if save_claude_settings(path, merge.settings):
         console.print(f"[bold green]✓ Successfully updated Claude Code settings at {path}[/bold green]")

@@ -8,23 +8,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 from shared_utilities.devenv.steps.ai_tools.obsidian_plugins import (
     PluginSpec,
     enable_core_plugins,
     enable_plugin,
+    install_plugin,
     installed_version,
+    parse_registry,
     resolve_plugin,
 )
 
-REGISTRY = [
-    {
-        "id": "obsidian-local-rest-api",
-        "repo": "coddingtonbear/obsidian-local-rest-api",
-        "name": "Local REST API with MCP",
-    },
-    {"id": "dataview", "repo": "blacksmithgu/obsidian-dataview", "name": "Dataview"},
-]
+REGISTRY = parse_registry(
+    [
+        {
+            "id": "obsidian-local-rest-api",
+            "repo": "coddingtonbear/obsidian-local-rest-api",
+            "name": "Local REST API with MCP",
+        },
+        {"id": "dataview", "repo": "blacksmithgu/obsidian-dataview", "name": "Dataview"},
+    ]
+)
 
 
 def test_resolve_plugin_maps_id_to_repo():
@@ -128,8 +135,6 @@ def test_plugin_urls_must_be_https_from_a_known_host():
     A hostile or corrupted registry entry must not be able to make the installer
     read a local path or fetch from an arbitrary host.
     """
-    import pytest
-
     from shared_utilities.devenv.steps.ai_tools.obsidian_plugins import _check_url
 
     ok = "https://raw.githubusercontent.com/obsidianmd/obsidian-releases/master/community-plugins.json"
@@ -142,3 +147,49 @@ def test_plugin_urls_must_be_https_from_a_known_host():
     ):
         with pytest.raises(ValueError):
             _check_url(bad)
+
+
+def test_registry_skips_misshapen_entries_without_hiding_the_rest():
+    registry = parse_registry(
+        [
+            {"id": "no-repo", "name": "No Repo"},
+            "not-an-object",
+            {"id": "dataview", "repo": "blacksmithgu/obsidian-dataview", "name": "Dataview"},
+        ]
+    )
+
+    assert [spec.id for spec in registry] == ["dataview"]
+    assert resolve_plugin("no-repo", registry) is None
+
+
+def test_registry_that_is_not_a_list_is_an_error():
+    with pytest.raises(ValueError):
+        parse_registry({"plugins": []})
+
+
+def test_installed_version_is_none_for_a_manifest_without_a_version(tmp_path: Path):
+    d = tmp_path / ".obsidian" / "plugins" / "dataview"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"id": "dataview"}))
+
+    assert installed_version(tmp_path, "dataview") is None
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        pytest.param({"assets": []}, id="no-tag"),
+        pytest.param({"tag_name": "1.0.0"}, id="no-assets"),
+        pytest.param({"tag_name": "1.0.0", "assets": [{"name": "main.js"}]}, id="asset-without-url"),
+        pytest.param([], id="not-an-object"),
+    ],
+)
+def test_install_plugin_skips_a_misshapen_release(tmp_path: Path, release: object):
+    """A release the API answers in an unexpected shape is reported and skipped, not half-installed."""
+    spec = PluginSpec(id="dataview", repo="blacksmithgu/obsidian-dataview", name="Dataview")
+    with patch(
+        "shared_utilities.devenv.steps.ai_tools.obsidian_plugins._get",
+        return_value=json.dumps(release).encode(),
+    ):
+        assert install_plugin(tmp_path, spec) is None
+    assert not (tmp_path / ".obsidian" / "plugins" / "dataview").exists()
