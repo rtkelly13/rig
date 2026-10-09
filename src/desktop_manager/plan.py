@@ -47,8 +47,13 @@ def startup_folder_path() -> Path:
     return Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
 
+LOG_DIR_ENV = "DESKTOP_MANAGER_LOG_DIR"
+
+
 def workspace_logs_dir(config_path: Path) -> Path:
-    return config_path.parent / "logs"
+    """`logs` next to the plan, unless the startup runner set `DESKTOP_MANAGER_LOG_DIR`."""
+    override = os.environ.get(LOG_DIR_ENV)
+    return Path(override) if override else config_path.parent / "logs"
 
 
 def restore_log_paths(config_path: Path, now: datetime | None = None) -> tuple[Path, Path]:

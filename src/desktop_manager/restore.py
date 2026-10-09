@@ -36,6 +36,7 @@ from desktop_manager.placement import (
     rect_similarity,
 )
 from desktop_manager.plan import (
+    LOG_DIR_ENV,
     build_launch_entries_for_desktop,
     substitute_placeholders,
     workspace_logs_dir,
@@ -1309,6 +1310,7 @@ def render_startup_runner_script(
     close_existing: bool = False,
     strict: bool = False,
     relaunch: bool = False,
+    log_dir: Path | None = None,
 ) -> str:
     """Render the cmd shim the logon task runs.
 
@@ -1321,8 +1323,11 @@ def render_startup_runner_script(
     * The venv entry point is called directly. ``uv run`` re-resolves the environment
       on every launch, which is pure overhead on the cold-disk logon path. ``uv run``
       stays as a fallback for a repo checkout with no ``.venv`` yet.
+
+    The restore inherits ``LOG_DIR`` as its log directory, so a runner can keep logs
+    away from the plan (an installed copy is replaced wholesale on update).
     """
-    log_dir = workspace_logs_dir(config_path)
+    log_dir = log_dir or workspace_logs_dir(config_path)
     bootstrap_log = log_dir / "startup-bootstrap.log"
     close_arg = " --close" if close_existing else ""
     strict_arg = " --strict" if strict else ""
@@ -1333,6 +1338,7 @@ def render_startup_runner_script(
     probe = _SHELL_READY_PROBE.replace("TIMEOUT", str(_SHELL_READY_PROBE_TIMEOUT_SECONDS))
     return (
         f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
+        f'set "{LOG_DIR_ENV}=%LOG_DIR%"\n'
         f'set "DM_EXE={dm_exe}"\n'
         'if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"\n'
         f'cd /d "{repo_root}"\n'

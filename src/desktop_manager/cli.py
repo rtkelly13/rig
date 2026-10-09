@@ -21,6 +21,7 @@ from rich.console import Console
 from desktop_manager.chrome.cli import chrome_tabs_app, traces_app
 from desktop_manager.claude_sessions.cli import claude_sessions_app
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
+from desktop_manager.runtime_cli import runtime_app
 from shared_utilities import tracing
 from shared_utilities.platforms import Platform, requires
 
@@ -31,6 +32,7 @@ app.add_typer(workspace_app)
 app.add_typer(projects_app)
 app.add_typer(claude_sessions_app)
 app.add_typer(chrome_tabs_app)
+app.add_typer(runtime_app)
 
 
 def _make_output_encoding_safe() -> None:
@@ -830,6 +832,7 @@ def install_startup(
     silently skips Startup-folder items on fast-startup boots, lock/unlock, and
     RDP reconnects.
     """
+    from desktop_manager import runtime
     from desktop_manager.windows_workspace import (
         STARTUP_TASK_NAME,
         legacy_startup_script_paths,
@@ -838,18 +841,28 @@ def install_startup(
         startup_folder_path,
     )
 
-    config_path = config or _config_option()
-    repo_root = Path(__file__).resolve().parents[2]
+    log_dir: Path | None = None
+    if runtime.running_copy(__file__):
+        # Run from an installed copy, the task follows `current` rather than this
+        # copy, so a later `runtime install` or `rollback` moves it without re-registering.
+        repo_root = runtime.current_link()
+        config_path = config or repo_root / runtime.PLAN_RELATIVE
+        task_dir = runtime.runtime_root()
+        log_dir = runtime.workspace_logs_dir()
+    else:
+        config_path = config or _config_option()
+        repo_root = Path(__file__).resolve().parents[2]
+        task_dir = repo_root / "desktop-manager"
 
-    # The task is machine-global, so whichever checkout installs it owns every
-    # future logon. On 2026-09-25 an install from a linked worktree repointed it
-    # at that worktree's stale runner and the next restore failed silently.
-    main_checkout = _main_checkout_root(repo_root)
-    if main_checkout is not None and not _same_path(main_checkout, repo_root):
-        console.print("[red]install-startup must run from the main checkout, not a linked worktree.[/red]")
-        console.print(f"[dim]This checkout:[/dim] {repo_root}")
-        console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
-        raise typer.Exit(code=1)
+        # The task is machine-global, so whichever checkout installs it owns every
+        # future logon. On 2026-09-25 an install from a linked worktree repointed it
+        # at that worktree's stale runner and the next restore failed silently.
+        main_checkout = _main_checkout_root(repo_root)
+        if main_checkout is not None and not _same_path(main_checkout, repo_root):
+            console.print("[red]install-startup must run from the main checkout, not a linked worktree.[/red]")
+            console.print(f"[dim]This checkout:[/dim] {repo_root}")
+            console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
+            raise typer.Exit(code=1)
 
     runner_script_content = render_startup_runner_script(
         repo_root,
@@ -857,13 +870,14 @@ def install_startup(
         close_existing=close,
         strict=strict,
         relaunch=relaunch,
+        log_dir=log_dir,
     )
-    runner_script_path = repo_root / "desktop-manager" / "workspace-startup-runner.cmd"
+    runner_script_path = task_dir / "workspace-startup-runner.cmd"
     runner_script_path.write_text(runner_script_content, encoding="utf-8")
 
     user_id = _current_user_id()
     task_xml = render_startup_task_xml(repo_root, runner_script_path, user_id=user_id)
-    task_xml_path = repo_root / "desktop-manager" / "workspace-restore-task.xml"
+    task_xml_path = task_dir / "workspace-restore-task.xml"
     task_xml_path.write_text(task_xml, encoding="utf-16")
 
     result = tracing.run(

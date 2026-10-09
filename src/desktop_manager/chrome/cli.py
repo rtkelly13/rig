@@ -1256,17 +1256,22 @@ def install(
     """Install a `chrome-tabs` command on PATH and an hourly unattended organise, from a snapshot of a checkout."""
     from datetime import datetime
 
+    from desktop_manager import runtime
     from desktop_manager.chrome import install as installer
     from desktop_manager.chrome.scheduled import LOG_NAME
     from desktop_manager.cli import _current_user_id  # pyright: ignore[reportPrivateUsage]
 
-    checkout = source or installer.find_checkout(Path(__file__).resolve().parent)
-    if checkout is None:
-        console.print("[red]Not running from a checkout[/red]: pass --source <shared-utilities checkout>.")
-        raise typer.Exit(code=2)
-    paths = installer.default_paths()
-    console.print(f"Snapshot of {escape(str(checkout))} -> {escape(str(paths.venv))}")
-    installer.build_environment(checkout, paths)
+    if source is None and runtime.running_copy(__file__):
+        paths = installer.runtime_paths()
+        console.print(f"Following the installed copy: {escape(str(paths.venv))}")
+    else:
+        checkout = source or installer.find_checkout(Path(__file__).resolve().parent)
+        if checkout is None:
+            console.print("[red]Not running from a checkout[/red]: pass --source <shared-utilities checkout>.")
+            raise typer.Exit(code=2)
+        paths = installer.default_paths()
+        console.print(f"Snapshot of {escape(str(checkout))} -> {escape(str(paths.venv))}")
+        installer.build_environment(checkout, paths)
     installer.write_shim(paths)
     console.print(f"Command: {escape(str(paths.shim))}")
     if schedule:

@@ -187,6 +187,10 @@ most ten minutes. The output goes to `organise.log` in the same folder, rotated
 at 1 MB. Rerun `install` to pick up new code; `uninstall` removes the task, shim
 and environment and keeps the logs.
 
+Run from the installed runtime copy instead, `install` builds no snapshot: the shim
+and task use the runtime's `current` copy and follow `runtime install` and
+`rollback` (see [runtime.md](runtime.md)).
+
 ## Traces
 
 Every `organise` run, scheduled or by hand, is traced. One root span,

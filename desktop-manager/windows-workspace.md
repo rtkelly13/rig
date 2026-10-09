@@ -204,7 +204,7 @@ relabelled desktops 1 and 2 on every run. The integration fixtures now fake it, 
 
 ## Startup automation
 
-`uv run desktop-manager workspace install-startup` writes a `.cmd` file into the Windows Startup folder so the workspace is restored automatically at sign-in.
+`uv run desktop-manager workspace install-startup` registers the logon-triggered "Workspace Restore" scheduled task so the workspace is restored automatically at sign-in. Run it from the installed runtime copy so the task follows `runtime install` rather than the checkout (see [docs/runtime.md](../docs/runtime.md)).
 
 Add `--close` when installing startup if you want login restore to clear the existing desktop windows first.
 

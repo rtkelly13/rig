@@ -5,6 +5,10 @@ The install is a snapshot: a private virtual environment under
 non-editably from a checkout, so switching branches or deleting a worktree never
 breaks the command or the schedule. Re-run the install to pick up new code.
 
+Run from a copy that `desktop-manager runtime install` built, the install builds
+nothing: the shim and task point at the runtime's `current` copy, so later runtime
+installs and rollbacks move them with it.
+
 Two things point at it:
 
 - a `chrome-tabs.cmd` shim in `~/.local/bin`, instead of `uv tool install`,
@@ -53,6 +57,14 @@ class InstallPaths:
 def default_paths() -> InstallPaths:
     root = install_root()
     return InstallPaths(root=root, venv=root / "venv", shim=Path.home() / ".local" / "bin" / SHIM_NAME)
+
+
+def runtime_paths() -> InstallPaths:
+    """Paths that follow `desktop-manager runtime`'s `current` copy instead of a private snapshot."""
+    from desktop_manager import runtime
+
+    paths = default_paths()
+    return InstallPaths(root=paths.root, venv=runtime.current_link() / ".venv", shim=paths.shim)
 
 
 def find_checkout(start: Path) -> Path | None:
