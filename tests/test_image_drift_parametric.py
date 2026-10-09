@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift import cli, hex_geometry, labs_builder, labs_parametric
+from shared_utilities.image_drift import cli_base, hex_geometry, labs_builder, labs_parametric
 from shared_utilities.image_drift.hex_geometry import Point
 from shared_utilities.image_drift.variants import UnknownVariantError
 
@@ -82,7 +82,7 @@ def test_explorer_is_not_a_registered_project_builder() -> None:
     Registration would let `build -p rtkelly-labs` overwrite the traced master
     with a parametric render. Promotion must stay the only path.
     """
-    registered = {cfg.builder_module.name for cfg in cli.PROJECTS.values()}
+    registered = {cfg.builder_module.name for cfg in cli_base.PROJECTS.values()}
     assert "labs_parametric.py" not in registered
 
 

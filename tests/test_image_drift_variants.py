@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from shared_utilities.image_drift import (
-    cli,
+    cli_base,
     diamond_parquet_builder,
     labs_builder,
     rhombille_builder,
@@ -68,7 +68,7 @@ def test_builder_render_does_not_swallow_builder_errors(tmp_path: Path) -> None:
         calls.append({"variant": variant})
         raise TypeError("internal builder bug")
 
-    builder = cli.Builder(
+    builder = cli_base.Builder(
         feature_regions=[],
         build=exploding_build,
         variants={"master": {}},
@@ -86,12 +86,12 @@ def test_builder_render_tolerates_variantless_builder(tmp_path: Path) -> None:
     def variantless_build(output_path: Path) -> None:
         output_path.write_text("<svg/>", encoding="utf-8")
 
-    builder = cli.Builder(
+    builder = cli_base.Builder(
         feature_regions=[],
         build=variantless_build,
         variants={},
         default_variant=None,
-        accepts_variant=cli._accepts_variant(variantless_build),
+        accepts_variant=cli_base._accepts_variant(variantless_build),
     )
     out = tmp_path / "out.svg"
     builder.render(out, "anything")

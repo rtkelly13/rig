@@ -515,7 +515,11 @@ def build_svg_logo(
     """Build the hexagon-and-circuit logo for `variant` at `output_path`."""
     config = VARIANTS[resolve_variant(variant, VARIANTS, DEFAULT_VARIANT)]
     tiling = str(config["tiling"])
-    cell = float(config["cell"])  # pyright: ignore[reportArgumentType]
+    cell_size = config["cell"]
+    if not isinstance(cell_size, int | float):
+        msg = f"variant {variant!r} needs a numeric cell size, got {cell_size!r}"
+        raise TypeError(msg)
+    cell = float(cell_size)
     style = variant_style(config)
     circuit_width = style["trace_width"]
     frame_width = style["frame_width"]

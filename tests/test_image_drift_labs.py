@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift import cli, labs_builder
+from shared_utilities.image_drift import cli_base, labs_builder
 from shared_utilities.image_drift.imaging import chromium_available, render_svg
 from shared_utilities.image_drift.metrics import compute_drift
 from shared_utilities.image_drift.variants import UnknownVariantError
@@ -46,20 +46,20 @@ def test_build_svg_logo_produces_clean_vector(tmp_path: Path) -> None:
 
 def test_cli_calibrated_defaults() -> None:
     """CLI defaults must point to rtkelly-labs brand assets and builder."""
-    assert cli.PROJECT_NAME == "rtkelly-labs"
-    assert cli.DEFAULT_BUILDER_MODULE.name == "labs_builder.py"
-    assert cli.DEFAULT_BUILDER_MODULE.exists()
-    assert cli.DEFAULT_REFERENCE.name in ("02-smooth-crossover-baseline.jpg", "rtkelly-labs.png")
-    assert cli.DEFAULT_REFERENCE.exists()
-    assert cli.DEFAULT_LOGO.name == "rtkelly-labs.svg"
-    assert cli.DEFAULT_LOGO.exists()
+    assert cli_base.PROJECT_NAME == "rtkelly-labs"
+    assert cli_base.DEFAULT_BUILDER_MODULE.name == "labs_builder.py"
+    assert cli_base.DEFAULT_BUILDER_MODULE.exists()
+    assert cli_base.DEFAULT_REFERENCE.name in ("02-smooth-crossover-baseline.jpg", "rtkelly-labs.png")
+    assert cli_base.DEFAULT_REFERENCE.exists()
+    assert cli_base.DEFAULT_LOGO.name == "rtkelly-labs.svg"
+    assert cli_base.DEFAULT_LOGO.exists()
 
 
 @pytest.mark.skipif(not chromium_available(), reason="Chromium not installed for rendering")
 def test_drift_metrics_against_reference(tmp_path: Path) -> None:
     """Rendered SVG must achieve high fidelity against the baseline raster."""
-    svg_path = cli.DEFAULT_LOGO
-    ref_path = cli.DEFAULT_REFERENCE
+    svg_path = cli_base.DEFAULT_LOGO
+    ref_path = cli_base.DEFAULT_REFERENCE
     rendered_png = tmp_path / "rendered.png"
 
     render_svg(svg_path, rendered_png)
@@ -79,7 +79,7 @@ def test_committed_master_matches_builder_output() -> None:
     traced geometry to be replaced by a near-copy.
     """
     generated = labs_builder.generate_svg("master")
-    committed = cli.DEFAULT_LOGO.read_text(encoding="utf-8")
+    committed = cli_base.DEFAULT_LOGO.read_text(encoding="utf-8")
     assert generated == committed, (
         "assets/rtkelly-labs/rtkelly-labs.svg has diverged from labs_builder. "
         "Regenerate it with: uv run image-reconcile build -p rtkelly-labs"
@@ -166,6 +166,6 @@ def test_favicon_viewbox_matches_master() -> None:
 
 def test_default_logo_is_not_the_optimized_sidecar() -> None:
     """The canonical logo must never resolve to a lossy derivative."""
-    assert cli.DEFAULT_LOGO.name == "rtkelly-labs.svg"
-    assert "optimized" not in cli.DEFAULT_LOGO.name
-    assert "min" not in cli.DEFAULT_LOGO.stem.split("-")
+    assert cli_base.DEFAULT_LOGO.name == "rtkelly-labs.svg"
+    assert "optimized" not in cli_base.DEFAULT_LOGO.name
+    assert "min" not in cli_base.DEFAULT_LOGO.stem.split("-")

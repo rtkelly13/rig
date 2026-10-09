@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import tempfile
-import xml.etree.ElementTree as ET  # noqa: N817 - stdlib for serialisation only
+from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 # `simplify` can be pointed at any SVG on disk, so parsing goes through
 # defusedxml: entity expansion on an SVG is a cheap denial of service.
@@ -32,7 +33,7 @@ def count_svg_path_nodes(svg_text: str) -> int:
     """Count total path nodes/commands across all <path> elements in an SVG document."""
     try:
         root = _safe_fromstring(svg_text)
-    except ET.ParseError:
+    except ElementTree.ParseError:
         return 0
 
     total_nodes = 0
@@ -58,7 +59,7 @@ def simplify_svg_document(
     # Pass 1: Geometric & topological decimation on raw clean coordinates
     if use_geometric and tolerance > 0.0:
         try:
-            ET.register_namespace("", "http://www.w3.org/2000/svg")
+            ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
             root = _safe_fromstring(current)
             for elem in root.iter():
                 if elem.tag.endswith("path") and "d" in elem.attrib:
@@ -66,8 +67,8 @@ def simplify_svg_document(
                     simplified_d = simplify_path_geometry(original_d, tolerance=tolerance)
                     elem.attrib["d"] = simplified_d
 
-            current = ET.tostring(root, encoding="utf-8").decode("utf-8")
-        except ET.ParseError:
+            current = ElementTree.tostring(root, encoding="utf-8").decode("utf-8")
+        except ElementTree.ParseError:
             pass
 
     # Pass 2: Scour document normalization & scrubbing
@@ -84,6 +85,14 @@ def simplify_svg_document(
     return current
 
 
+@dataclass(frozen=True, slots=True)
+class GatedOutput:
+    """Where the kept candidate was written, and how it scored."""
+
+    path: Path
+    report: OptimizationReport
+
+
 def optimize_svg_with_drift_gate(
     svg_path: Path,
     output_path: Path | None = None,
@@ -94,7 +103,7 @@ def optimize_svg_with_drift_gate(
     use_scour: bool = True,
     use_svgo: bool = True,
     precision: int | None = None,
-) -> tuple[Path, OptimizationReport]:
+) -> GatedOutput:
     """Optimize an SVG with closed-loop visual regression gating via Playwright & SSIM."""
     original_text = svg_path.read_text(encoding="utf-8")
     original_size = len(original_text.encode("utf-8"))
@@ -185,4 +194,4 @@ def optimize_svg_with_drift_gate(
         gate_passed=gate_passed,
     )
 
-    return out_file, report
+    return GatedOutput(out_file, report)

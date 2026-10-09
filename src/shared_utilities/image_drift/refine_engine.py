@@ -84,6 +84,30 @@ class RefineMetrics:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class GridPoint:
+    """A whole-pixel point in a traced path."""
+
+    x: int
+    y: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Region:
+    """A crop box in pixels on the 1024x1024 comparison canvas."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
+@dataclass(frozen=True, slots=True)
+class _RegionScore:
+    rmse: float
+    ssim: float
+
+
 def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) -> RefineMetrics:
     """Compute objective, deterministic metrics comparing rendered SVG to reference raster."""
     ref_arr = np.array(ref_img.convert("RGBA"), dtype=np.float32)[:, :, :3]
@@ -97,21 +121,21 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
 
     # 5 Isolated Feature Regions on 1024x1024 canvas
     regions = {
-        "top_left": (180, 180, 520, 520),
-        "top_right": (500, 180, 840, 520),
-        "bottom_left": (180, 500, 520, 840),
-        "bottom_right": (500, 500, 840, 840),
-        "crossover_core": (340, 340, 680, 680),
+        "top_left": _Region(180, 180, 520, 520),
+        "top_right": _Region(500, 180, 840, 520),
+        "bottom_left": _Region(180, 500, 520, 840),
+        "bottom_right": _Region(500, 500, 840, 840),
+        "crossover_core": _Region(340, 340, 680, 680),
     }
 
-    reg_scores: dict[str, tuple[float, float]] = {}
-    for name, (x0, y0, x1, y1) in regions.items():
-        r_crop = ref_arr[y0:y1, x0:x1]
-        s_crop = ren_arr[y0:y1, x0:x1]
+    reg_scores: dict[str, _RegionScore] = {}
+    for name, region in regions.items():
+        r_crop = ref_arr[region.top : region.bottom, region.left : region.right]
+        s_crop = ren_arr[region.top : region.bottom, region.left : region.right]
         r_rmse_val = float(np.sqrt(np.mean((r_crop - s_crop) ** 2)))
         r_rmse_pct = (r_rmse_val / 255.0) * 100.0
         r_ssim = float(compute_ssim(r_crop, s_crop) * 100.0)
-        reg_scores[name] = (r_rmse_pct, r_ssim)
+        reg_scores[name] = _RegionScore(r_rmse_pct, r_ssim)
 
     # High-frequency edge gradient correlation via Sobel filter
     gray_ref = np.mean(ref_arr, axis=2)
@@ -129,9 +153,9 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
     # Composite loss function (Lower is better)
     composite_loss = (
         full_rmse_pct * 1.0
-        + reg_scores["top_left"][0] * 1.5
-        + reg_scores["top_right"][0] * 1.2
-        + reg_scores["crossover_core"][0] * 1.0
+        + reg_scores["top_left"].rmse * 1.5
+        + reg_scores["top_right"].rmse * 1.2
+        + reg_scores["crossover_core"].rmse * 1.0
         + (100.0 - full_ssim) * 1.5
         + (100.0 - edge_corr) * 0.4
     )
@@ -140,31 +164,31 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
         full_rmse=full_rmse_pct,
         full_ssim=full_ssim,
         full_psnr=full_psnr,
-        top_left_rmse=reg_scores["top_left"][0],
-        top_left_ssim=reg_scores["top_left"][1],
-        top_right_rmse=reg_scores["top_right"][0],
-        top_right_ssim=reg_scores["top_right"][1],
-        bottom_left_rmse=reg_scores["bottom_left"][0],
-        bottom_left_ssim=reg_scores["bottom_left"][1],
-        bottom_right_rmse=reg_scores["bottom_right"][0],
-        bottom_right_ssim=reg_scores["bottom_right"][1],
-        core_rmse=reg_scores["crossover_core"][0],
-        core_ssim=reg_scores["crossover_core"][1],
+        top_left_rmse=reg_scores["top_left"].rmse,
+        top_left_ssim=reg_scores["top_left"].ssim,
+        top_right_rmse=reg_scores["top_right"].rmse,
+        top_right_ssim=reg_scores["top_right"].ssim,
+        bottom_left_rmse=reg_scores["bottom_left"].rmse,
+        bottom_left_ssim=reg_scores["bottom_left"].ssim,
+        bottom_right_rmse=reg_scores["bottom_right"].rmse,
+        bottom_right_ssim=reg_scores["bottom_right"].ssim,
+        core_rmse=reg_scores["crossover_core"].rmse,
+        core_ssim=reg_scores["crossover_core"].ssim,
         edge_diff=edge_diff,
         edge_correlation=edge_corr,
         composite_loss=composite_loss,
     )
 
 
-def rdp_simplify(points: list[tuple[int, int]], epsilon: float = 2.5) -> list[tuple[int, int]]:
+def rdp_simplify(points: list[GridPoint], epsilon: float = 2.5) -> list[GridPoint]:
     """Ramer-Douglas-Peucker polygon simplification to eliminate micro-staircases."""
     if len(points) < 3:
         return points
-    start = np.array(points[0], dtype=float)
-    end = np.array(points[-1], dtype=float)
+    start = np.array((points[0].x, points[0].y), dtype=float)
+    end = np.array((points[-1].x, points[-1].y), dtype=float)
     d = end - start
     line_len = float(np.linalg.norm(d))
-    pts = np.array(points, dtype=float)
+    pts = np.array([(p.x, p.y) for p in points], dtype=float)
     if line_len == 0:
         dists = np.linalg.norm(pts - start, axis=1)
     else:
@@ -183,8 +207,8 @@ def rdp_simplify(points: list[tuple[int, int]], epsilon: float = 2.5) -> list[tu
 def simplify_path_d(d_str: str, epsilon: float = 2.5) -> str:
     """Simplify path data d string, keeping subpaths and command structure clean."""
     tokens = re.findall(r"([MLZ])|(-?\d+),(-?\d+)", d_str)
-    subpaths: list[list[tuple[int, int]]] = []
-    current: list[tuple[int, int]] = []
+    subpaths: list[list[GridPoint]] = []
+    current: list[GridPoint] = []
     is_closed: list[bool] = []
 
     for cmd, x_str, y_str in tokens:
@@ -199,7 +223,7 @@ def simplify_path_d(d_str: str, epsilon: float = 2.5) -> str:
                 is_closed.append(True)
                 current = []
         elif x_str and y_str:
-            current.append((int(x_str), int(y_str)))
+            current.append(GridPoint(int(x_str), int(y_str)))
 
     if current:
         subpaths.append(current)
@@ -210,7 +234,7 @@ def simplify_path_d(d_str: str, epsilon: float = 2.5) -> str:
         if len(sp) < 2:
             continue
         simp = rdp_simplify(sp, epsilon)
-        part = f"M {simp[0][0]},{simp[0][1]} " + " ".join(f"L {p[0]},{p[1]}" for p in simp[1:])
+        part = f"M {simp[0].x},{simp[0].y} " + " ".join(f"L {p.x},{p.y}" for p in simp[1:])
         if closed:
             part += " Z"
         out_parts.append(part)
@@ -236,15 +260,14 @@ class LogoRefinementEngine:
         self.scratch_dir.mkdir(parents=True, exist_ok=True)
         self.ref_img = Image.open(self.reference_path).convert("RGBA")
 
-    def evaluate_svg(self, svg_content: str, label: str = "eval") -> tuple[RefineMetrics, Path]:
+    def evaluate_svg(self, svg_content: str, label: str = "eval") -> RefineMetrics:
         """Render candidate SVG content and compute deterministic metrics."""
         cand_svg = self.scratch_dir / f"candidate_{label}.svg"
         cand_png = self.scratch_dir / f"candidate_{label}.png"
         cand_svg.write_text(svg_content, encoding="utf-8")
         render_svg(cand_svg, cand_png, 1024, 1024)
         ren_img = Image.open(cand_png).convert("RGBA")
-        metrics = compute_deterministic_metrics(self.ref_img, ren_img)
-        return metrics, cand_png
+        return compute_deterministic_metrics(self.ref_img, ren_img)
 
     def run_refinement(self, iterations: int = 5) -> RefineMetrics:
         """Run iterative deterministic refinement loop."""
@@ -252,7 +275,7 @@ class LogoRefinementEngine:
 
         # 1. Baseline Evaluation
         current_svg = self.svg_path.read_text(encoding="utf-8")
-        best_metrics, _ = self.evaluate_svg(current_svg, "baseline")
+        best_metrics = self.evaluate_svg(current_svg, "baseline")
         best_svg = current_svg
 
         table = Table(title="Logo Refinement Iterations")
@@ -300,7 +323,7 @@ class LogoRefinementEngine:
             tl_inner_tag = f'<path d="{tl_inner_subpath}" fill="url(#grad-tl-inner)" />'
             cand1 = re.sub(p4_pat, rf"\1\n{tl_inner_tag}", cand1)
 
-        m1, _ = self.evaluate_svg(cand1, "stage1_tl_inner")
+        m1 = self.evaluate_svg(cand1, "stage1_tl_inner")
         if m1.composite_loss < best_metrics.composite_loss:
             best_metrics = m1
             best_svg = cand1
@@ -339,7 +362,7 @@ class LogoRefinementEngine:
             f"</svg>"
         )
 
-        m2, _ = self.evaluate_svg(cand2, "stage2_edge_reg")
+        m2 = self.evaluate_svg(cand2, "stage2_edge_reg")
         if m2.composite_loss < best_metrics.composite_loss or m2.edge_correlation > best_metrics.edge_correlation:
             best_metrics = m2
             best_svg = cand2
@@ -372,7 +395,7 @@ class LogoRefinementEngine:
             '<stop offset="100%" stop-color="#02f0e6" />',
         )
 
-        m3, _ = self.evaluate_svg(cand3, "stage3_grad_recal")
+        m3 = self.evaluate_svg(cand3, "stage3_grad_recal")
         if m3.composite_loss < best_metrics.composite_loss:
             best_metrics = m3
             best_svg = cand3

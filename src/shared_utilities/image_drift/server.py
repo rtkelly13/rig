@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pydantic import JsonValue
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
 from shared_utilities.image_drift.indexer import (
@@ -20,6 +20,95 @@ from shared_utilities.image_drift.indexer import (
 )
 from shared_utilities.image_drift.metrics import compute_drift
 from shared_utilities.image_drift.snapshots import SnapshotManager
+
+
+class _Response(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class ReferenceResponse(_Response):
+    sequence_number: int
+    filename: str
+    description: str
+    url: str
+
+
+class ProductionCutResponse(_Response):
+    cut_type: str
+    filename: str
+    size_bytes: int
+    width: int | None
+    height: int | None
+    format: str
+    purpose: str
+    description: str
+    url: str
+
+
+class SnapshotStepResponse(_Response):
+    step_idx: int
+    step_name: str
+    timestamp: str
+    svg_url: str | None
+    png_url: str | None
+    metrics: dict[str, JsonValue]
+    notes: str
+
+
+class VariationRunResponse(_Response):
+    run_id: str
+    project: str
+    steps: list[SnapshotStepResponse]
+
+
+class CatalogResponse(_Response):
+    """One project's assets as `/api/projects` serves them, with media URLs."""
+
+    name: str
+    master_svg: str | None
+    master_png: str | None
+    references: list[ReferenceResponse]
+    production_cuts: list[ProductionCutResponse]
+    variation_runs: list[VariationRunResponse]
+
+
+class ProjectsResponse(_Response):
+    """`/api/projects`: every indexed project's catalog."""
+
+    projects: list[CatalogResponse]
+
+
+class HotspotResponse(_Response):
+    rank: int
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    error_pct: float
+    dominant_mode: str
+    summary: str
+
+
+class DecomposedResponse(_Response):
+    luminance_rmse_pct: float
+    chrominance_rmse_pct: float
+    color_to_geometry_ratio: float
+    edge_correlation: float
+    boundary_dilation_bias: float
+    hotspots: list[HotspotResponse]
+    recommendations: list[str]
+
+
+class DriftResponse(_Response):
+    """`/api/drift`'s comparison of a candidate against its reference."""
+
+    rmse_pct: float
+    ssim: float
+    psnr_db: float
+    diff_heatmap_data: str
+    ref_size_bytes: int
+    cand_size_bytes: int
+    decomposed: DecomposedResponse | None
 
 
 class StudioRequestHandler(BaseHTTPRequestHandler):
@@ -83,67 +172,67 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         return None
 
-    def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> dict[str, JsonValue]:
-        """Convert a ProjectAssetCatalog into a JSON-serializable dictionary with URLs."""
-        return {
-            "name": catalog.name,
-            "master_svg": (f"/media/assets/{catalog.name}/{catalog.master_svg.name}" if catalog.master_svg else None),
-            "master_png": (f"/media/assets/{catalog.name}/{catalog.master_png.name}" if catalog.master_png else None),
-            "references": [
-                {
-                    "sequence_number": ref.sequence_number,
-                    "filename": ref.filename,
-                    "description": ref.description,
-                    "url": f"/media/assets/{catalog.name}/reference/{ref.filename}",
-                }
+    def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> CatalogResponse:
+        """Convert a ProjectAssetCatalog into its API response, with media URLs."""
+        return CatalogResponse(
+            name=catalog.name,
+            master_svg=(f"/media/assets/{catalog.name}/{catalog.master_svg.name}" if catalog.master_svg else None),
+            master_png=(f"/media/assets/{catalog.name}/{catalog.master_png.name}" if catalog.master_png else None),
+            references=[
+                ReferenceResponse(
+                    sequence_number=ref.sequence_number,
+                    filename=ref.filename,
+                    description=ref.description,
+                    url=f"/media/assets/{catalog.name}/reference/{ref.filename}",
+                )
                 for ref in catalog.references
             ],
-            "production_cuts": [
-                {
-                    "cut_type": cut.cut_type,
-                    "filename": cut.filename,
-                    "size_bytes": cut.size_bytes,
-                    "width": cut.width,
-                    "height": cut.height,
-                    "format": cut.format,
-                    "purpose": cut.purpose,
-                    "description": cut.description,
-                    "url": (
+            production_cuts=[
+                ProductionCutResponse(
+                    cut_type=cut.cut_type,
+                    filename=cut.filename,
+                    size_bytes=cut.size_bytes,
+                    width=cut.width,
+                    height=cut.height,
+                    format=cut.format,
+                    purpose=cut.purpose,
+                    description=cut.description,
+                    url=(
                         f"/media/assets/{cut.path.relative_to(self.assets_root).as_posix()}"
                         if cut.path.is_relative_to(self.assets_root)
                         else f"/media/assets/{catalog.name}/{cut.filename}"
                     ),
-                }
+                )
                 for cut in catalog.production_cuts
             ],
-            "variation_runs": [
-                {
-                    "run_id": run.run_id,
-                    "project": run.project,
-                    "steps": [
-                        {
-                            "step_idx": step.step_idx,
-                            "step_name": step.step_name,
-                            "timestamp": step.timestamp,
-                            "svg_url": (
+            variation_runs=[
+                VariationRunResponse(
+                    run_id=run.run_id,
+                    project=run.project,
+                    steps=[
+                        SnapshotStepResponse(
+                            step_idx=step.step_idx,
+                            step_name=step.step_name,
+                            timestamp=step.timestamp,
+                            svg_url=(
                                 f"/media/variations/{catalog.name}/{run.run_id}/{step.svg_path.name}"
                                 if step.svg_path
                                 else None
                             ),
-                            "png_url": (
+                            png_url=(
                                 f"/media/variations/{catalog.name}/{run.run_id}/{step.png_path.name}"
                                 if step.png_path
                                 else None
                             ),
-                            "metrics": step.metrics,
-                            "notes": step.notes,
-                        }
+                            metrics=step.metrics,
+                            notes=step.notes,
+                        )
                         for step in run.steps
                     ],
-                }
+                )
                 for run in catalog.variation_runs
             ],
-        }
+        )
 
     def do_GET(self) -> None:
         parsed_url = urllib.parse.urlparse(self.path)
@@ -189,7 +278,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             indexer = AssetIndexer(assets_root=self.assets_root, variations_root=self.variations_root)
             catalogs = indexer.index_all()
-            self._send_json({"projects": [self._serialize_catalog(cat) for cat in catalogs.values()]})
+            self._send_json(
+                ProjectsResponse(projects=[self._serialize_catalog(cat) for cat in catalogs.values()]).model_dump(
+                    mode="json"
+                )
+            )
             return
 
         # 6. REST API: /api/project/<name>
@@ -197,7 +290,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             project_name = path[len("/api/project/") :]
             indexer = AssetIndexer(assets_root=self.assets_root, variations_root=self.variations_root)
             catalog = indexer.index_project(project_name)
-            self._send_json(self._serialize_catalog(catalog))
+            self._send_json(self._serialize_catalog(catalog).model_dump(mode="json"))
             return
 
         # 7. REST API: /api/diff
@@ -264,46 +357,46 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 cand_size = cand_path.stat().st_size
                 ref_size = ref_path.stat().st_size
 
-                decomp_data: dict[str, JsonValue] | None = None
+                decomp_data: DecomposedResponse | None = None
                 try:
                     decomp_report = analyze_decomposed_drift(
                         reference_path=ref_raster,
                         render_path=cand_raster,
                     )
-                    decomp_data = {
-                        "luminance_rmse_pct": round(decomp_report.luminance_rmse_pct, 2),
-                        "chrominance_rmse_pct": round(decomp_report.chrominance_rmse_pct, 2),
-                        "color_to_geometry_ratio": round(decomp_report.color_to_geometry_ratio, 2),
-                        "edge_correlation": round(decomp_report.edge_correlation, 1),
-                        "boundary_dilation_bias": round(decomp_report.boundary_dilation_bias, 3),
-                        "hotspots": [
-                            {
-                                "rank": h.rank,
-                                "x0": h.x0,
-                                "y0": h.y0,
-                                "x1": h.x1,
-                                "y1": h.y1,
-                                "error_pct": round(h.error_pct, 2),
-                                "dominant_mode": h.dominant_mode,
-                                "summary": h.summary,
-                            }
+                    decomp_data = DecomposedResponse(
+                        luminance_rmse_pct=round(decomp_report.luminance_rmse_pct, 2),
+                        chrominance_rmse_pct=round(decomp_report.chrominance_rmse_pct, 2),
+                        color_to_geometry_ratio=round(decomp_report.color_to_geometry_ratio, 2),
+                        edge_correlation=round(decomp_report.edge_correlation, 1),
+                        boundary_dilation_bias=round(decomp_report.boundary_dilation_bias, 3),
+                        hotspots=[
+                            HotspotResponse(
+                                rank=h.rank,
+                                x0=h.x0,
+                                y0=h.y0,
+                                x1=h.x1,
+                                y1=h.y1,
+                                error_pct=round(h.error_pct, 2),
+                                dominant_mode=h.dominant_mode,
+                                summary=h.summary,
+                            )
                             for h in decomp_report.hotspots
                         ],
-                        "recommendations": list[JsonValue](decomp_report.recommendations),
-                    }
+                        recommendations=decomp_report.recommendations,
+                    )
                 except Exception:
                     decomp_data = None
 
                 self._send_json(
-                    {
-                        "rmse_pct": round(drift.rmse_pct, 2),
-                        "ssim": round(drift.ssim, 4),
-                        "psnr_db": round(drift.psnr_db, 2) if drift.psnr_db != float("inf") else 999.0,
-                        "diff_heatmap_data": diff_data_uri,
-                        "ref_size_bytes": ref_size,
-                        "cand_size_bytes": cand_size,
-                        "decomposed": decomp_data,
-                    }
+                    DriftResponse(
+                        rmse_pct=round(drift.rmse_pct, 2),
+                        ssim=round(drift.ssim, 4),
+                        psnr_db=round(drift.psnr_db, 2) if drift.psnr_db != float("inf") else 999.0,
+                        diff_heatmap_data=diff_data_uri,
+                        ref_size_bytes=ref_size,
+                        cand_size_bytes=cand_size,
+                        decomposed=decomp_data,
+                    ).model_dump(mode="json")
                 )
             except Exception as exc:
                 self._send_json({"error": f"Error computing drift: {exc}"}, status=500)

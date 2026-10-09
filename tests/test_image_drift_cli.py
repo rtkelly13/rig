@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift import cli
+from shared_utilities.image_drift import cli, cli_base, cli_gallery, metrics
 from shared_utilities.image_drift.svg_builder import FeatureRegion
 
 pytestmark = pytest.mark.ci
@@ -42,7 +42,7 @@ def _candidate(
         "per_feature": {region.key: composite for region in REGIONS},
         "hero": PIXEL,
         "feature_crops": {region.key: PIXEL for region in REGIONS},
-        "badge_class": cli._badge_class(composite),
+        "badge_class": cli_gallery._badge_class(composite),
         "is_chosen": True,
     }
 
@@ -57,7 +57,7 @@ def _context(**overrides: object) -> dict[str, object]:
         "candidates": [_candidate()],
         "tied": False,
         "spread": 3.0,
-        "tie_threshold": cli.TIE_THRESHOLD_PCT,
+        "tie_threshold": metrics.TIE_THRESHOLD_PCT,
         "frame_weight": 50,
         "feature_weight": 50,
     }
@@ -71,15 +71,15 @@ def _context(**overrides: object) -> dict[str, object]:
 
 
 def test_template_directory_ships_with_the_package() -> None:
-    assert cli.TEMPLATE_DIR.is_dir()
-    names = {p.name for p in cli.TEMPLATE_DIR.iterdir()}
+    assert cli_base.TEMPLATE_DIR.is_dir()
+    names = {p.name for p in cli_base.TEMPLATE_DIR.iterdir()}
     assert {"base.html.jinja", "wave_gallery.html.jinja", "gallery.css"} <= names
 
 
 @pytest.mark.parametrize("template", ["wave_gallery.html.jinja", "single_gallery.html.jinja"])
 def test_gallery_renders_self_contained_html(template: str) -> None:
     """No external stylesheet or script: the file must open straight from disk."""
-    html = cli._render_gallery(template, _context())
+    html = cli_gallery._render_gallery(template, _context())
     assert html.startswith("<!DOCTYPE html>")
     assert "<style>" in html
     assert "<link" not in html
@@ -90,7 +90,7 @@ def test_gallery_renders_self_contained_html(template: str) -> None:
 
 def test_wave_gallery_includes_the_reference_hero() -> None:
     """The original regression: the gallery scored fidelity without showing the source."""
-    html = cli._render_gallery("wave_gallery.html.jinja", _context())
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
     assert "Canonical Reference" in html
     assert "icon.jpg" in html
     assert html.count(PIXEL) >= 2
@@ -98,31 +98,31 @@ def test_wave_gallery_includes_the_reference_hero() -> None:
 
 def test_labels_are_escaped_by_the_template() -> None:
     """Region labels are plain text, so the template must do the escaping."""
-    html = cli._render_gallery("wave_gallery.html.jinja", _context())
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
     assert "Alpha &amp; Ampersand" in html
     assert "&lt;beta&gt;" in html
     assert "<beta>" not in html
 
 
 def test_reference_box_override_is_flagged_in_the_matrix() -> None:
-    html = cli._render_gallery("wave_gallery.html.jinja", _context())
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
     assert "reference box offset" in html
 
 
 def test_tie_banner_appears_only_when_tied() -> None:
-    tied = cli._render_gallery("wave_gallery.html.jinja", _context(tied=True, spread=0.1))
+    tied = cli_gallery._render_gallery("wave_gallery.html.jinja", _context(tied=True, spread=0.1))
     assert "statistically indistinguishable" in tied
     assert "Default (tied)" in tied
     assert "Best Match" not in tied
 
-    ranked = cli._render_gallery("wave_gallery.html.jinja", _context(tied=False, spread=3.0))
+    ranked = cli_gallery._render_gallery("wave_gallery.html.jinja", _context(tied=False, spread=3.0))
     assert "statistically indistinguishable" not in ranked
     assert "Best Match" in ranked
 
 
 def test_rendering_is_deterministic() -> None:
-    first = cli._render_gallery("wave_gallery.html.jinja", _context())
-    second = cli._render_gallery("wave_gallery.html.jinja", _context())
+    first = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
+    second = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
     assert first == second
 
 
@@ -131,7 +131,7 @@ def test_every_candidate_appears_in_the_feature_matrix() -> None:
         _candidate(key="a", name="Candidate A: One", composite=10.0),
         _candidate(key="b", name="Candidate B: Two", composite=20.0),
     ]
-    html = cli._render_gallery("wave_gallery.html.jinja", _context(candidates=candidates))
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context(candidates=candidates))
     for region in REGIONS:
         assert region.label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") in html
     assert html.count("Candidate A") >= len(REGIONS)
@@ -144,9 +144,9 @@ def test_every_candidate_appears_in_the_feature_matrix() -> None:
 
 
 def test_badge_class_thresholds() -> None:
-    assert cli._badge_class(10.0) == "badge-good"
-    assert cli._badge_class(25.0) == "badge-warn"
-    assert cli._badge_class(40.0) == "badge-bad"
+    assert cli_gallery._badge_class(10.0) == "badge-good"
+    assert cli_gallery._badge_class(25.0) == "badge-warn"
+    assert cli_gallery._badge_class(40.0) == "badge-bad"
 
 
 def test_vectorize_cli_produces_svg(tmp_path: Path) -> None:
@@ -181,7 +181,7 @@ def test_cli_benchmark_commands_help() -> None:
 
 def test_resolve_project_canonical_and_aliases() -> None:
     """Project resolution must correctly map canonical names and aliases to existing paths."""
-    labs = cli.resolve_project("rtkelly-labs")
+    labs = cli_base.resolve_project("rtkelly-labs")
     assert labs.name == "rtkelly-labs"
     assert labs.asset_dir.is_dir()
     assert labs.reference_path.exists()
@@ -189,9 +189,9 @@ def test_resolve_project_canonical_and_aliases() -> None:
     assert labs.builder_module.exists()
 
     # Alias check
-    assert cli.resolve_project("labs") == labs
+    assert cli_base.resolve_project("labs") == labs
 
-    parquet = cli.resolve_project("parquet-source-generator")
+    parquet = cli_base.resolve_project("parquet-source-generator")
     assert parquet.name == "parquet-source-generator"
     assert parquet.asset_dir.is_dir()
     assert parquet.reference_path.exists()
@@ -199,14 +199,14 @@ def test_resolve_project_canonical_and_aliases() -> None:
     assert parquet.builder_module.exists()
 
     # Alias checks
-    assert cli.resolve_project("parquet") == parquet
-    assert cli.resolve_project("diamond") == parquet
+    assert cli_base.resolve_project("parquet") == parquet
+    assert cli_base.resolve_project("diamond") == parquet
 
 
 def test_resolve_project_unknown_exits() -> None:
     """Resolving an unrecognized project must raise typer.Exit(code=1)."""
-    with pytest.raises(cli.typer.Exit):
-        cli.resolve_project("non-existent-project")
+    with pytest.raises(cli_base.typer.Exit):
+        cli_base.resolve_project("non-existent-project")
 
 
 def test_cli_subcommands_expose_project_option() -> None:

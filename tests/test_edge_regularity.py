@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from shared_utilities.image_drift import cli
+from shared_utilities.image_drift import cli_base
 from shared_utilities.image_drift.edge_regularity import (
     ISOMETRIC_AXES,
     analyze_edges,
@@ -20,10 +20,11 @@ from shared_utilities.image_drift.edge_regularity import (
     parse_subpaths,
     regularize_svg,
 )
+from shared_utilities.image_drift.hex_geometry import Point
 
 pytestmark = pytest.mark.ci
 
-MASTER = cli.DEFAULT_LOGO.read_text(encoding="utf-8")
+MASTER = cli_base.DEFAULT_LOGO.read_text(encoding="utf-8")
 
 # Current measured conformance of the committed master. This is a ratchet: it
 # may be raised when the geometry improves, never lowered to make a change pass.
@@ -135,5 +136,5 @@ def test_curve_paths_are_skipped_not_mangled() -> None:
 def test_parse_subpaths_splits_on_moveto() -> None:
     rings = parse_subpaths("M 0,0 L 10,0 L 10,10 Z M 20,20 L 30,20 L 30,30 Z")
     assert len(rings) == 2
-    assert rings[0][0] == (0.0, 0.0)
-    assert rings[1][0] == (20.0, 20.0)
+    assert rings[0][0] == Point(0.0, 0.0)
+    assert rings[1][0] == Point(20.0, 20.0)

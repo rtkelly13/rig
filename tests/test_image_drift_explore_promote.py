@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.image_drift import cli, labs_builder
+from shared_utilities.image_drift import cli, cli_base, cli_explore, labs_builder
 from shared_utilities.image_drift.metrics import CandidateScore, DriftResult
 from shared_utilities.image_drift.svg_builder import FeatureRegion
 
@@ -26,7 +26,7 @@ def _digests() -> tuple[str, str]:
     """(committed asset, packaged master) digests."""
     master = labs_builder.BUILDER_ASSETS / "master.svg"
     return (
-        hashlib.sha256(cli.DEFAULT_LOGO.read_bytes()).hexdigest(),
+        hashlib.sha256(cli_base.DEFAULT_LOGO.read_bytes()).hexdigest(),
         hashlib.sha256(master.read_bytes()).hexdigest(),
     )
 
@@ -36,14 +36,14 @@ def _stub_scoring(monkeypatch: pytest.MonkeyPatch, *, candidate_composite: float
 
     def fake_score_svg(
         svg_text: str, reference: Path, regions: list[FeatureRegion], scratch: Path, label: str
-    ) -> cli.SvgScore:
+    ) -> cli_explore.SvgScore:
         is_incumbent = label == "incumbent"
         composite = 4.0 if is_incumbent else candidate_composite
         ssim = 0.97 if is_incumbent else candidate_ssim
         scratch.mkdir(parents=True, exist_ok=True)
         path = scratch / f"{label}.svg"
         path.write_text(svg_text, encoding="utf-8")
-        return cli.SvgScore(
+        return cli_explore.SvgScore(
             score=CandidateScore(
                 composite_pct=composite,
                 full_frame_pct=composite,
@@ -52,8 +52,8 @@ def _stub_scoring(monkeypatch: pytest.MonkeyPatch, *, candidate_composite: float
             drift=DriftResult(rmse_pct=composite, ssim=ssim, psnr_db=30.0),
         )
 
-    monkeypatch.setattr(cli, "_score_svg", fake_score_svg)
-    monkeypatch.setattr(cli, "chromium_available", lambda: True)
+    monkeypatch.setattr(cli_explore, "_score_svg", fake_score_svg)
+    monkeypatch.setattr(cli_explore, "chromium_available", lambda: True)
 
 
 def test_explore_never_touches_committed_assets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,3 +169,13 @@ def test_promote_rejects_an_unknown_run(tmp_path: Path, monkeypatch: pytest.Monk
         ],
     )
     assert result.exit_code == 1
+
+
+@pytest.mark.parametrize("command", ["explore", "promote"])
+def test_explore_and_promote_refuse_non_labs_projects(command: str, tmp_path: Path) -> None:
+    """Both commands only drive labs_builder, so another project would overwrite the wrong assets."""
+    result = CliRunner().invoke(
+        cli.app, [command, "-p", "parquet", "--run-id", "r1", "--variations-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 1
+    assert "Only 'rtkelly-labs'" in result.output

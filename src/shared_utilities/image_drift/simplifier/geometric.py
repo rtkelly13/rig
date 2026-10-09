@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
+from shared_utilities.image_drift.hex_geometry import Point
 from shared_utilities.image_drift.simplifier.ast_parser import (
     PathCommand,
     SubPath,
@@ -32,15 +33,15 @@ def point_to_segment_distance(px: float, py: float, x1: float, y1: float, x2: fl
 
 
 def is_cubic_near_linear(
-    p0: tuple[float, float],
-    p1: tuple[float, float],
-    p2: tuple[float, float],
-    p3: tuple[float, float],
+    p0: Point,
+    p1: Point,
+    p2: Point,
+    p3: Point,
     tolerance: float,
 ) -> bool:
     """Check if cubic Bézier control points p1 and p2 lie within tolerance of chord p0->p3."""
-    d1 = point_to_segment_distance(p1[0], p1[1], p0[0], p0[1], p3[0], p3[1])
-    d2 = point_to_segment_distance(p2[0], p2[1], p0[0], p0[1], p3[0], p3[1])
+    d1 = point_to_segment_distance(p1.x, p1.y, p0.x, p0.y, p3.x, p3.y)
+    d2 = point_to_segment_distance(p2.x, p2.y, p0.x, p0.y, p3.x, p3.y)
     return d1 <= tolerance and d2 <= tolerance
 
 
@@ -54,7 +55,7 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
 
     if is_linear:
         # Extract 2D coordinate polyline
-        coords: list[tuple[float, float]] = []
+        coords: list[Sequence[float]] = []
         curr_x = 0.0
         curr_y = 0.0
 
@@ -128,35 +129,35 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
 
     # Path contains curves: apply curvature-aware knot decimation
     out_cmds: list[PathCommand] = []
-    curr_pos = (0.0, 0.0)
+    curr_pos = Point(0.0, 0.0)
 
     for cmd in subpath.commands:
         c = cmd.command
         if c == "M" and len(cmd.args) >= 2:
-            curr_pos = (cmd.args[0], cmd.args[1])
+            curr_pos = Point(cmd.args[0], cmd.args[1])
             out_cmds.append(cmd)
         elif c == "C" and len(cmd.args) >= 6:
             p0 = curr_pos
-            p1 = (cmd.args[0], cmd.args[1])
-            p2 = (cmd.args[2], cmd.args[3])
-            p3 = (cmd.args[4], cmd.args[5])
+            p1 = Point(cmd.args[0], cmd.args[1])
+            p2 = Point(cmd.args[2], cmd.args[3])
+            p3 = Point(cmd.args[4], cmd.args[5])
 
             if is_cubic_near_linear(p0, p1, p2, p3, tolerance):
                 # Collapse flat curve to straight line
-                out_cmds.append(PathCommand("L", [p3[0], p3[1]]))
+                out_cmds.append(PathCommand("L", [p3.x, p3.y]))
             else:
                 out_cmds.append(cmd)
             curr_pos = p3
         elif c == "L" and len(cmd.args) >= 2:
-            target_pt = (cmd.args[0], cmd.args[1])
+            target_pt = Point(cmd.args[0], cmd.args[1])
             # Check if this line segment has zero length
-            if math.hypot(target_pt[0] - curr_pos[0], target_pt[1] - curr_pos[1]) > tolerance * 0.1:
+            if math.hypot(target_pt.x - curr_pos.x, target_pt.y - curr_pos.y) > tolerance * 0.1:
                 out_cmds.append(cmd)
                 curr_pos = target_pt
         else:
             out_cmds.append(cmd)
             if len(cmd.args) >= 2:
-                curr_pos = (cmd.args[-2], cmd.args[-1])
+                curr_pos = Point(cmd.args[-2], cmd.args[-1])
 
     return out_cmds
 

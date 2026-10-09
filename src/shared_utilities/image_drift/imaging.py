@@ -47,11 +47,14 @@ def chromium_available() -> bool:
     check first and degrade instead.
     """
     try:
+        from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
-
+    except ImportError:
+        return False
+    try:
         with sync_playwright() as playwright:
             return Path(playwright.chromium.executable_path).exists()
-    except Exception:  # noqa: BLE001 - any failure here means "not usable"
+    except (PlaywrightError, OSError):
         return False
 
 

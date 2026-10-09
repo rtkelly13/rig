@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift.cli import TEMPLATE_DIR
+from shared_utilities.image_drift.cli_base import TEMPLATE_DIR
 
 pytestmark = pytest.mark.ci
 

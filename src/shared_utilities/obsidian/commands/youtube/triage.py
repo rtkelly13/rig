@@ -6,7 +6,7 @@ import csv
 import json
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -77,6 +77,38 @@ class TriageResult:
     action: str = "keep_to_watch"
     confidence: str = ""
     reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _LedgerRow:
+    """One row of the TSV ledger, as text; rows from earlier runs are carried over verbatim."""
+
+    id: str
+    title: str = ""
+    channel: str = ""
+    duration_min: str = ""
+    url: str = ""
+    watched: str = ""
+    in_vault: str = ""
+    time_sensitivity: str = ""
+    still_current: str = ""
+    domain: str = ""
+    quality: str = ""
+    action: str = ""
+    confidence: str = ""
+    reason: str = ""
+
+    @classmethod
+    def of(cls, result: TriageResult) -> _LedgerRow:
+        return cls(**{name: str(value) for name, value in asdict(result).items()})
+
+    @classmethod
+    def read(cls, row: Mapping[str | None, str | list[str] | None]) -> _LedgerRow:
+        values = {name: row.get(name) for name in _LEDGER_FIELDS}
+        return cls(**{name: value for name, value in values.items() if isinstance(value, str)})
+
+
+_LEDGER_FIELDS = [f.name for f in fields(_LedgerRow)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,39 +350,23 @@ def triage_videos(
 
         if apply:
             tsv_path = get_triage_tsv_path()
-            existing_ledger: dict[str, Mapping[str, object]] = {}
+            existing_ledger: dict[str, _LedgerRow] = {}
             if tsv_path.exists():
                 try:
                     with tsv_path.open(encoding="utf-8") as f:
                         for row in csv.DictReader(f, delimiter="\t"):
                             if row.get("id"):
-                                existing_ledger[row["id"]] = row
+                                existing_ledger[row["id"]] = _LedgerRow.read(row)
                 except Exception:
                     pass
 
             for r in final_results:
-                existing_ledger[r.id] = asdict(r)
+                existing_ledger[r.id] = _LedgerRow.of(r)
 
-            fieldnames = [
-                "id",
-                "title",
-                "channel",
-                "duration_min",
-                "url",
-                "watched",
-                "in_vault",
-                "time_sensitivity",
-                "still_current",
-                "domain",
-                "quality",
-                "action",
-                "confidence",
-                "reason",
-            ]
             with tsv_path.open("w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter="\t", extrasaction="ignore")
+                writer = csv.DictWriter(f, fieldnames=_LEDGER_FIELDS, delimiter="\t", extrasaction="ignore")
                 writer.writeheader()
-                writer.writerows(existing_ledger.values())
+                writer.writerows(asdict(row) for row in existing_ledger.values())
             console.print(
                 f"\n[green]✓ Triage ledger updated at {tsv_path} ({len(existing_ledger)} total entries)[/green]"
             )

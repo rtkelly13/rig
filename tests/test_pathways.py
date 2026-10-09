@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift import cli, labs_parametric
+from shared_utilities.image_drift import cli_base, labs_parametric
 from shared_utilities.image_drift.edge_regularity import DEFAULT_AXES, analyze_edges
 from shared_utilities.image_drift.pathways import (
     FIT_FIELDS,
@@ -23,13 +23,13 @@ from shared_utilities.image_drift.pathways import (
 
 pytestmark = pytest.mark.ci
 
-MASTER = cli.DEFAULT_LOGO.read_text(encoding="utf-8")
+MASTER = cli_base.DEFAULT_LOGO.read_text(encoding="utf-8")
 
 
 def _ctx(score: object = None) -> PathwayContext:
     return PathwayContext(
         master_svg=MASTER,
-        reference_path=cli.DEFAULT_REFERENCE,
+        reference_path=cli_base.DEFAULT_REFERENCE,
         axes=DEFAULT_AXES,
         score=score,  # pyright: ignore[reportArgumentType]
     )
@@ -126,9 +126,9 @@ def test_pathway_keys_match_their_registry_entries() -> None:
 
 def test_writing_candidates_does_not_touch_the_master(tmp_path: Path) -> None:
     """Building candidates is read-only with respect to the committed asset."""
-    before = cli.DEFAULT_LOGO.read_bytes()
+    before = cli_base.DEFAULT_LOGO.read_bytes()
     for pathway in PATHWAYS.values():
         if pathway.needs_scoring:
             continue
         (tmp_path / f"{pathway.key}.svg").write_text(pathway.generate(_ctx()), encoding="utf-8")
-    assert cli.DEFAULT_LOGO.read_bytes() == before
+    assert cli_base.DEFAULT_LOGO.read_bytes() == before

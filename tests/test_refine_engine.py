@@ -8,8 +8,9 @@ import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
-from shared_utilities.image_drift import cli
+from shared_utilities.image_drift import cli, cli_base
 from shared_utilities.image_drift.refine_engine import (
+    GridPoint,
     LogoRefinementEngine,
     compute_deterministic_metrics,
     rdp_simplify,
@@ -24,12 +25,12 @@ def test_rdp_simplify_reduces_collinear_points() -> None:
     """RDP algorithm should compress redundant collinear points on a line."""
     # Line from (0, 0) to (100, 100) with 10 jittery intermediate points (< 1.0 px deviation)
     points = [(0, 0)] + [(i * 10, i * 10 + (1 if i % 2 == 0 else -1) * 0.5) for i in range(1, 10)] + [(100, 100)]
-    int_points = [(int(round(p[0])), int(round(p[1]))) for p in points]
+    int_points = [GridPoint(round(p[0]), round(p[1])) for p in points]
 
     simplified = rdp_simplify(int_points, epsilon=2.0)
     assert len(simplified) < len(int_points)
-    assert simplified[0] == (0, 0)
-    assert simplified[-1] == (100, 100)
+    assert simplified[0] == GridPoint(0, 0)
+    assert simplified[-1] == GridPoint(100, 100)
 
 
 def test_simplify_path_d() -> None:
@@ -66,7 +67,7 @@ def test_compute_deterministic_metrics_drift() -> None:
 
 def test_refine_engine_init(tmp_path: Path) -> None:
     """LogoRefinementEngine initializes with expected asset paths."""
-    engine = LogoRefinementEngine(repo_root=cli.REPO_ROOT)
+    engine = LogoRefinementEngine(repo_root=cli_base.REPO_ROOT)
     assert engine.reference_path.exists()
     assert engine.svg_path.exists()
 
@@ -91,7 +92,7 @@ def test_cli_export_avatar_command() -> None:
 
 def test_export_production_avatar_cuts_custom_dir(tmp_path: Path) -> None:
     """export_production_avatar_cuts should export all cuts into specified output directory."""
-    engine = LogoRefinementEngine(repo_root=cli.REPO_ROOT)
+    engine = LogoRefinementEngine(repo_root=cli_base.REPO_ROOT)
     engine.export_production_avatar_cuts(output_dir=tmp_path)
 
     assert (tmp_path / "avatar-500x500.png").exists()

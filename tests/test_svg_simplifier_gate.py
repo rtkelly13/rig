@@ -65,7 +65,7 @@ def test_failing_gate_reports_not_passed_for_explicit_output(tmp_path: Path, mon
     svg.write_text(SVG, encoding="utf-8")
     out = tmp_path / "candidate.svg"
 
-    _, report = optimize_svg_with_drift_gate(svg_path=svg, output_path=out, min_ssim=0.995, max_rmse=1.0)
+    report = optimize_svg_with_drift_gate(svg_path=svg, output_path=out, min_ssim=0.995, max_rmse=1.0).report
 
     assert report.gate_passed is False
     assert out.exists()
@@ -81,8 +81,8 @@ def test_passing_gate_writes_and_reports_passed(tmp_path: Path, monkeypatch: pyt
     svg.write_text(SVG, encoding="utf-8")
     out = tmp_path / "candidate.svg"
 
-    written, report = optimize_svg_with_drift_gate(svg_path=svg, output_path=out, min_ssim=0.995, max_rmse=1.0)
+    gated = optimize_svg_with_drift_gate(svg_path=svg, output_path=out, min_ssim=0.995, max_rmse=1.0)
 
-    assert report.gate_passed is True
-    assert written == out
+    assert gated.report.gate_passed is True
+    assert gated.path == out
     assert out.exists()

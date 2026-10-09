@@ -25,7 +25,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
-Vec2 = tuple[float, float]
+from shared_utilities.image_drift.hex_geometry import Point
+
 DefectKind = Literal["micro_segment", "off_axis", "collinear", "staircase"]
 
 ISOMETRIC_AXES: tuple[float, ...] = (30.0, 90.0, 150.0)
@@ -58,7 +59,13 @@ _POLY_RE = re.compile(r'(<polygon\b[^>]*\bpoints=")([^"]*)(")')
 _POINT_RE = re.compile(r"(-?[\d.]+)[, ](-?[\d.]+)")
 
 
-def _geometry_matches(svg_text: str) -> list[tuple[re.Match[str], bool]]:
+@dataclass(frozen=True, slots=True)
+class _Geometry:
+    match: re.Match[str]
+    is_polygon: bool
+
+
+def _geometry_matches(svg_text: str) -> list[_Geometry]:
     """Every polygonal geometry carrier in document order.
 
     Builders differ: the traced master emits `<path d="M ... L ... Z">` while
@@ -66,9 +73,9 @@ def _geometry_matches(svg_text: str) -> list[tuple[re.Match[str], bool]]:
     same thing, and the metric must see both or it silently scores a document
     it never actually read.
     """
-    found = [(m, False) for m in _PATH_RE.finditer(svg_text)]
-    found += [(m, True) for m in _POLY_RE.finditer(svg_text)]
-    return sorted(found, key=lambda pair: pair[0].start())
+    found = [_Geometry(m, is_polygon=False) for m in _PATH_RE.finditer(svg_text)]
+    found += [_Geometry(m, is_polygon=True) for m in _POLY_RE.finditer(svg_text)]
+    return sorted(found, key=lambda geometry: geometry.match.start())
 
 
 @dataclass(frozen=True)
@@ -78,8 +85,8 @@ class EdgeDefect:
     kind: DefectKind
     path_index: int
     segment_index: int
-    start: Vec2
-    end: Vec2
+    start: Point
+    end: Point
     length: float
     angle: float
     deviation: float
@@ -89,7 +96,7 @@ class EdgeDefect:
         a, b = self.start, self.end
         return (
             f"path {self.path_index} seg {self.segment_index}: {self.kind} "
-            f"({a[0]:.0f},{a[1]:.0f})->({b[0]:.0f},{b[1]:.0f}) "
+            f"({a.x:.0f},{a.y:.0f})->({b.x:.0f},{b.y:.0f}) "
             f"len={self.length:.1f}px angle={self.angle:.1f}° dev={self.deviation:+.1f}°"
         )
 
@@ -136,38 +143,45 @@ class EdgeReport:
         }
 
 
-def _angle(a: Vec2, b: Vec2) -> float:
+def _angle(a: Point, b: Point) -> float:
     """Undirected direction of a->b in [0, 180)."""
-    return math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180.0
+    return math.degrees(math.atan2(b.y - a.y, b.x - a.x)) % 180.0
 
 
-def _deviation(angle: float, axes: tuple[float, ...]) -> tuple[float, float]:
+@dataclass(frozen=True, slots=True)
+class _Deviation:
+    degrees: float
+    """Signed degrees away from `axis`."""
+    axis: float
+
+
+def _deviation(angle: float, axes: tuple[float, ...]) -> _Deviation:
     """Signed deviation from the nearest axis, and that axis."""
     best_axis, best_dev = axes[0], 999.0
     for axis in axes:
         raw = (angle - axis + 90.0) % 180.0 - 90.0
         if abs(raw) < abs(best_dev):
             best_axis, best_dev = axis, raw
-    return best_dev, best_axis
+    return _Deviation(best_dev, best_axis)
 
 
-def parse_subpaths(d: str) -> list[list[Vec2]]:
+def parse_subpaths(d: str) -> list[list[Point]]:
     """Split a path's `d` into closed point rings.
 
     Deliberately simple: these builders emit polygonal M/L/Z paths, so a curve
     command would be mis-read. `has_curves` guards against that.
     """
-    rings: list[list[Vec2]] = []
+    rings: list[list[Point]] = []
     for chunk in re.split(r"(?=[Mm])", d):
-        pts = [(float(x), float(y)) for x, y in _POINT_RE.findall(chunk)]
+        pts = [Point(float(x), float(y)) for x, y in _POINT_RE.findall(chunk)]
         if len(pts) >= 3:
             rings.append(pts)
     return rings
 
 
-def parse_points(points: str) -> list[Vec2]:
+def parse_points(points: str) -> list[Point]:
     """Parse a `<polygon points="...">` attribute into one closed ring."""
-    return [(float(x), float(y)) for x, y in _POINT_RE.findall(points)]
+    return [Point(float(x), float(y)) for x, y in _POINT_RE.findall(points)]
 
 
 def has_curves(d: str) -> bool:
@@ -185,18 +199,18 @@ def analyze_edges(
 ) -> EdgeReport:
     """Measure how well an SVG's edges conform to its canonical axes."""
     report = EdgeReport()
-    for path_index, (match, is_polygon) in enumerate(_geometry_matches(svg_text)):
-        d = match.group(2)
+    for path_index, geometry in enumerate(_geometry_matches(svg_text)):
+        d, is_polygon = geometry.match.group(2), geometry.is_polygon
         if not is_polygon and has_curves(d):
             continue
         rings = [parse_points(d)] if is_polygon else parse_subpaths(d)
         for ring in (r for r in rings if len(r) >= 3):
             for seg_index, (a, b) in enumerate(zip(ring, ring[1:] + ring[:1], strict=False)):
-                length = math.hypot(b[0] - a[0], b[1] - a[1])
+                length = math.hypot(b.x - a.x, b.y - a.y)
                 if length <= 0:
                     continue
                 angle = _angle(a, b)
-                dev, _ = _deviation(angle, axes)
+                dev = _deviation(angle, axes).degrees
                 report.total_edges += 1
                 report.total_length += length
                 if abs(dev) <= exact_tol:
@@ -226,7 +240,7 @@ def analyze_edges(
             # artefact, and invisible to a per-segment check.
             run = 0
             for a, b, c in zip(ring, ring[1:], ring[2:], strict=False):
-                short = math.hypot(b[0] - a[0], b[1] - a[1]) < min_segment
+                short = math.hypot(b.x - a.x, b.y - a.y) < min_segment
                 turn = abs(_angle(a, b) - _angle(b, c))
                 if short and min(turn, 180.0 - turn) > 20.0:
                     run += 1
@@ -238,9 +252,9 @@ def analyze_edges(
                                 segment_index=ring.index(a),
                                 start=a,
                                 end=c,
-                                length=math.hypot(c[0] - a[0], c[1] - a[1]),
+                                length=math.hypot(c.x - a.x, c.y - a.y),
                                 angle=_angle(a, c),
-                                deviation=_deviation(_angle(a, c), axes)[0],
+                                deviation=_deviation(_angle(a, c), axes).degrees,
                             )
                         )
                 else:
@@ -248,7 +262,7 @@ def analyze_edges(
     return report
 
 
-def _drop_micro_and_collinear(ring: list[Vec2], min_segment: float, collinear_tol: float) -> list[Vec2]:
+def _drop_micro_and_collinear(ring: list[Point], min_segment: float, collinear_tol: float) -> list[Point]:
     """Remove stepping artefacts and vertices that carry no direction change."""
     pts = list(ring)
     changed = True
@@ -256,7 +270,7 @@ def _drop_micro_and_collinear(ring: list[Vec2], min_segment: float, collinear_to
         changed = False
         for i in range(len(pts)):
             prev_pt, cur, nxt = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
-            if math.hypot(cur[0] - prev_pt[0], cur[1] - prev_pt[1]) < min_segment:
+            if math.hypot(cur.x - prev_pt.x, cur.y - prev_pt.y) < min_segment:
                 pts.pop(i)
                 changed = True
                 break
@@ -268,45 +282,51 @@ def _drop_micro_and_collinear(ring: list[Vec2], min_segment: float, collinear_to
     return pts
 
 
-def _intersect(p1: Vec2, d1: Vec2, p2: Vec2, d2: Vec2) -> Vec2 | None:
+def _intersect(p1: Point, d1: Point, p2: Point, d2: Point) -> Point | None:
     """Intersection of two lines given as point + direction."""
-    det = d1[0] * -d2[1] - -d2[0] * d1[1]
+    det = d1.x * -d2.y - -d2.x * d1.y
     if abs(det) < 1e-9:
         return None
-    rx, ry = p2[0] - p1[0], p2[1] - p1[1]
-    t = (rx * -d2[1] - -d2[0] * ry) / det
-    return (p1[0] + d1[0] * t, p1[1] + d1[1] * t)
+    rx, ry = p2.x - p1.x, p2.y - p1.y
+    t = (rx * -d2.y - -d2.x * ry) / det
+    return p1.offset(d1, t)
+
+
+@dataclass(frozen=True, slots=True)
+class _Line:
+    through: Point
+    direction: Point
 
 
 def regularize_ring(
-    ring: list[Vec2],
+    ring: list[Point],
     *,
     axes: tuple[float, ...],
     angle_tol: float,
     min_segment: float,
     collinear_tol: float,
-) -> list[Vec2]:
+) -> list[Point]:
     """Snap a ring's near-axis edges onto their axes and rebuild its corners."""
     pts = _drop_micro_and_collinear(ring, min_segment, collinear_tol)
     if len(pts) < 3:
         return ring
 
-    lines: list[tuple[Vec2, Vec2]] = []
+    lines: list[_Line] = []
     for a, b in zip(pts, pts[1:] + pts[:1], strict=False):
         angle = _angle(a, b)
-        dev, axis = _deviation(angle, axes)
+        deviation = _deviation(angle, axes)
         # Snap only genuine jitter. A deliberately oblique edge (a bevel) is
         # further off than angle_tol and must be left exactly as drawn.
-        use = axis if abs(dev) <= angle_tol else angle
+        use = deviation.axis if abs(deviation.degrees) <= angle_tol else angle
         rad = math.radians(use)
-        mid = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
-        lines.append((mid, (math.cos(rad), math.sin(rad))))
+        mid = Point((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+        lines.append(_Line(mid, Point(math.cos(rad), math.sin(rad))))
 
-    out: list[Vec2] = []
+    out: list[Point] = []
     for i in range(len(pts)):
         prev_line = lines[i - 1]
         cur_line = lines[i]
-        hit = _intersect(prev_line[0], prev_line[1], cur_line[0], cur_line[1])
+        hit = _intersect(prev_line.through, prev_line.direction, cur_line.through, cur_line.direction)
         # Near-parallel neighbours have no stable corner; keep the traced vertex.
         out.append(hit if hit is not None else pts[i])
     return out
@@ -323,7 +343,7 @@ def regularize_svg(
 ) -> str:
     """Return `svg_text` with its polygonal paths regularized onto the axes."""
 
-    def _fix(ring: list[Vec2]) -> list[Vec2]:
+    def _fix(ring: list[Point]) -> list[Point]:
         return regularize_ring(
             ring,
             axes=axes,
@@ -340,7 +360,7 @@ def regularize_svg(
         if not rings:
             return match.group(0)
         parts = [
-            "M " + " L ".join(f"{x:.{precision}f},{y:.{precision}f}" for x, y in _fix(ring)) + " Z" for ring in rings
+            "M " + " L ".join(f"{p.x:.{precision}f},{p.y:.{precision}f}" for p in _fix(ring)) + " Z" for ring in rings
         ]
         return head + " ".join(parts) + tail
 
@@ -349,7 +369,7 @@ def regularize_svg(
         ring = parse_points(pts)
         if len(ring) < 3:
             return match.group(0)
-        coords = " ".join(f"{x:.{precision}f},{y:.{precision}f}" for x, y in _fix(ring))
+        coords = " ".join(f"{p.x:.{precision}f},{p.y:.{precision}f}" for p in _fix(ring))
         return head + coords + tail
 
     return _POLY_RE.sub(rewrite_polygon, _PATH_RE.sub(rewrite_path, svg_text))

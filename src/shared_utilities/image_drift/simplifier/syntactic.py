@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET  # noqa: N817 - stdlib for serialisation only
+from dataclasses import dataclass
+from xml.etree import ElementTree
 
 # `simplify` can be pointed at any SVG on disk, so parsing goes through
 # defusedxml: entity expansion on an SVG is a cheap denial of service.
@@ -33,22 +34,28 @@ def calculate_viewbox_precision(width: float, height: float) -> int:
     return 1
 
 
-def extract_viewbox_dimensions(root: ET.Element) -> tuple[float, float]:
+@dataclass(frozen=True, slots=True)
+class ViewboxSize:
+    width: float
+    height: float
+
+
+def extract_viewbox_dimensions(root: ElementTree.Element) -> ViewboxSize:
     """Extract width and height from SVG element attributes or viewBox."""
     viewbox = root.attrib.get("viewBox", "")
     if viewbox:
         parts = [float(p) for p in viewbox.replace(",", " ").split() if p]
         if len(parts) >= 4:
-            return parts[2], parts[3]
+            return ViewboxSize(parts[2], parts[3])
 
     w_str = root.attrib.get("width", "1000")
     h_str = root.attrib.get("height", "1000")
     try:
         w = float("".join(c for c in w_str if c.isdigit() or c == "."))
         h = float("".join(c for c in h_str if c.isdigit() or c == "."))
-        return w, h
+        return ViewboxSize(w, h)
     except ValueError:
-        return 1000.0, 1000.0
+        return ViewboxSize(1000.0, 1000.0)
 
 
 def run_scour_pass(svg_text: str) -> str:
@@ -94,14 +101,14 @@ def run_svgo_pass(svg_text: str) -> str:
 def quantize_svg_coordinates(svg_text: str, precision: int | None = None) -> str:
     """Quantize path coordinates in SVG document to scale-appropriate decimal precision."""
     try:
-        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
         root = _safe_fromstring(svg_text)
-    except ET.ParseError:
+    except ElementTree.ParseError:
         return svg_text
 
     if precision is None:
-        w, h = extract_viewbox_dimensions(root)
-        precision = calculate_viewbox_precision(w, h)
+        size = extract_viewbox_dimensions(root)
+        precision = calculate_viewbox_precision(size.width, size.height)
 
     # Walk all path elements and quantize their d attribute
     for elem in root.iter():
@@ -111,7 +118,7 @@ def quantize_svg_coordinates(svg_text: str, precision: int | None = None) -> str
             if cmds:
                 elem.attrib["d"] = serialize_path_d(cmds, precision=precision)
 
-    return ET.tostring(root, encoding="utf-8").decode("utf-8")
+    return ElementTree.tostring(root, encoding="utf-8").decode("utf-8")
 
 
 def syntactic_minify_svg(
