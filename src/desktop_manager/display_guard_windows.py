@@ -9,9 +9,9 @@ import os
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import cast
 
 from desktop_manager.display_guard import (
+    MonitorBounds,
     MonitorInfo,
     MonitorSignature,
     ShowState,
@@ -57,19 +57,18 @@ def monitor_signature() -> MonitorSignature:
     ensure_windows()
     import win32api
 
-    get_monitor_info = cast(Callable[[object], dict[str, object]], win32api.GetMonitorInfo)
     monitors: list[MonitorInfo] = []
     for monitor in win32api.EnumDisplayMonitors():
-        info = get_monitor_info(monitor[0])
-        left, top, right, bottom = cast(tuple[int, int, int, int], info["Monitor"])
+        info = win32api.GetMonitorInfo(int(monitor[0]))
+        left, top, right, bottom = info["Monitor"]
         monitors.append(
             MonitorInfo(
                 device=str(info.get("Device", "?")).removeprefix("\\\\.\\"),
-                bounds=(left, top, right, bottom),
-                primary=bool(cast(int, info.get("Flags", 0)) & _MONITORINFOF_PRIMARY),
+                bounds=MonitorBounds(int(left), int(top), int(right), int(bottom)),
+                primary=bool(int(info.get("Flags", 0)) & _MONITORINFOF_PRIMARY),
             )
         )
-    monitors.sort(key=lambda monitor: (monitor.bounds[0], monitor.bounds[1]))
+    monitors.sort(key=lambda monitor: (monitor.bounds.left, monitor.bounds.top))
     return tuple(monitors)
 
 
@@ -135,14 +134,14 @@ class DisplayEventListener:
                 window_class.hInstance,
                 None,
             )
-        except Exception as err:  # noqa: BLE001  # pragma: no cover - the poll still catches slower changes
+        except Exception as err:  # pragma: no cover - the poll still catches slower changes
             self._log(f"Display event listener unavailable ({err}); relying on polling only.")
             return
         try:
             import win32ts
 
             win32ts.WTSRegisterSessionNotification(hwnd, win32ts.NOTIFY_FOR_THIS_SESSION)
-        except Exception as err:  # noqa: BLE001  # pragma: no cover - optional; unlocks also show as display events
+        except Exception as err:  # pragma: no cover - optional; unlocks also show as display events
             self._log(f"Session unlock notifications unavailable ({err}).")
         win32gui.PumpMessages()
 
@@ -158,10 +157,6 @@ def _show_state(show_cmd: int) -> ShowState:
 def _rect_from_ltrb(ltrb: Sequence[int]) -> Rect:
     left, top, right, bottom = ltrb
     return Rect(left=left, top=top, width=right - left, height=bottom - top)
-
-
-def _ltrb(rect: Rect) -> tuple[int, int, int, int]:
-    return (rect.left, rect.top, rect.right, rect.bottom)
 
 
 def capture_placements() -> list[WindowPlacementRecord]:
@@ -209,7 +204,7 @@ def capture_placements() -> list[WindowPlacementRecord]:
                     restore_to_maximized=bool(flags & _WPF_RESTORETOMAXIMIZED),
                 )
             )
-        except Exception:  # noqa: BLE001 - a window can close mid-enumeration; skip it
+        except Exception:  # a window can close mid-enumeration; skip it
             return True
         return True
 
@@ -222,7 +217,16 @@ def _set_placement(hwnd: int, record: WindowPlacementRecord, show_cmd: int) -> N
 
     _flags, _show_cmd, min_pos, max_pos, _normal = win32gui.GetWindowPlacement(hwnd)
     flags = _WPF_RESTORETOMAXIMIZED if record.restore_to_maximized else 0
-    win32gui.SetWindowPlacement(hwnd, (flags, show_cmd, min_pos, max_pos, _ltrb(record.normal_rect)))
+    win32gui.SetWindowPlacement(
+        hwnd,
+        (
+            flags,
+            show_cmd,
+            min_pos,
+            max_pos,
+            (record.normal_rect.left, record.normal_rect.top, record.normal_rect.right, record.normal_rect.bottom),
+        ),
+    )
 
 
 def apply_placements(records: Sequence[WindowPlacementRecord], *, log: Callable[[str], None]) -> list[int]:
@@ -252,7 +256,7 @@ def apply_placements(records: Sequence[WindowPlacementRecord], *, log: Callable[
             else:
                 _set_placement(record.hwnd, record, _SW_SHOWNOACTIVATE)
             placed.append(record.hwnd)
-        except Exception as err:  # noqa: BLE001 - one unmovable window must not stop the rest
+        except Exception as err:  # one unmovable window must not stop the rest
             # Typically an elevated window, which a non-elevated process cannot move.
             log(f"  Could not place [{record.hwnd}] '{record.title}': {err}")
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -173,11 +174,13 @@ def list_cmd(
         payload = {
             "candidates": [_session_facts(r, reply_chars=reply_chars) for r in found.candidates],
             "running": sorted(found.live),
-            "skipped": [{"session_id": r.session_id, "title": r.label, "reason": why} for r, why in found.skipped],
+            "skipped": [
+                {"session_id": s.record.session_id, "title": s.record.label, "reason": s.reason} for s in found.skipped
+            ],
         }
         typer.echo(json.dumps(payload, indent=2))
         return
-    cleared = sum(why == "cleared with /clear" for _, why in found.skipped)
+    cleared = sum(s.reason == "cleared with /clear" for s in found.skipped)
     console.print(
         f"[dim]{len(found.live)} session(s) running now, never offered; {cleared} ended with /clear, left out"
         " (--include-cleared to offer them).[/dim]"
@@ -190,7 +193,7 @@ def list_cmd(
 
 @claude_sessions_app.command(name="show")
 def show_cmd(
-    session_ids: list[str] = typer.Argument(..., help="Session ids or unique prefixes, from `list`."),  # noqa: B008
+    session_ids: list[str] = typer.Argument(..., help="Session ids or unique prefixes, from `list`."),
     since: str = _since_option(),
     reply_chars: int = _reply_chars_option(),
 ) -> None:
@@ -207,42 +210,18 @@ def show_cmd(
         console.print(escape(("..." if facts["last_reply_truncated"] else "") + (str(facts["last_reply_tail"]) or "-")))
 
 
-def _window_placement(hwnd: int) -> dict[str, object]:
+@dataclass(frozen=True, slots=True)
+class _WindowWhere:
     """Virtual desktop and screen slot for a window; a field is None when it can't be read."""
-    desktop: int | None = None
-    slot: str | None = None
-    try:
-        from pyvda import (  # pyright: ignore[reportMissingTypeStubs,reportMissingImports]
-            AppView,  # pyright: ignore[reportUnknownVariableType]
-        )
 
-        desktop = int(AppView(hwnd).desktop.number)  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
-    except Exception:  # noqa: BLE001 - facts only; a window mid-move has no desktop yet
-        desktop = None
-    try:
-        from desktop_manager.placement import format_placement, infer_placement_for_window
-
-        placement = infer_placement_for_window(hwnd)
-        slot = format_placement(placement) if placement else None
-    except Exception:  # noqa: BLE001 - facts only
-        slot = None
-    return {"desktop": desktop, "placement": slot}
+    desktop: int | None
+    placement: str | None
 
 
-def _desktops() -> list[dict[str, object]]:
-    try:
-        from pyvda import (  # pyright: ignore[reportMissingTypeStubs,reportMissingImports]
-            VirtualDesktop,  # pyright: ignore[reportUnknownVariableType]
-            get_virtual_desktops,  # pyright: ignore[reportUnknownVariableType]
-        )
+def _window_where(hwnd: int) -> _WindowWhere:
+    from desktop_manager.claude_sessions.desktop_facts import window_desktop, window_slot
 
-        current = VirtualDesktop.current().number  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
-        return [
-            {"number": d.number, "name": d.name, "current": d.number == current}  # pyright: ignore[reportUnknownMemberType]
-            for d in get_virtual_desktops()  # pyright: ignore[reportUnknownVariableType]
-        ]
-    except Exception:  # noqa: BLE001 - facts only
-        return []
+    return _WindowWhere(window_desktop(hwnd), window_slot(hwnd))
 
 
 @claude_sessions_app.command(name="terminals")
@@ -251,29 +230,31 @@ def terminals_cmd(
     as_json: bool = typer.Option(False, "--json", help="Desktops, windows, screen slots and tabs, for the skill."),
 ) -> None:
     """Show open Windows Terminal windows: virtual desktop, screen slot and tabs (idle shells marked). Read-only."""
+    from desktop_manager.claude_sessions.desktop_facts import virtual_desktops
     from desktop_manager.claude_sessions.wt_uia import WindowsTerminalUia
 
     windows = WindowsTerminalUia().list_windows()
-    desktops = _desktops()
+    desktops = virtual_desktops()
+    wheres = [_window_where(window.hwnd) for window in windows]
     facts = [
         {
             "hwnd": window.hwnd,
-            **_window_placement(window.hwnd),
+            **asdict(where),
             "tabs": [
                 {"index": t.index, "title": t.title, "idle": is_idle_shell_title(t.title), "selected": t.selected}
                 for t in window.tabs
             ],
         }
-        for window in windows
+        for window, where in zip(windows, wheres, strict=True)
     ]
     if as_json:
-        typer.echo(json.dumps({"desktops": desktops, "windows": facts}, indent=2))
+        typer.echo(json.dumps({"desktops": [asdict(d) for d in desktops], "windows": facts}, indent=2))
         return
-    names = {d["number"]: d["name"] for d in desktops}
+    names: dict[int | None, str] = {d.number: d.name for d in desktops}
     if not windows:
         console.print("No Windows Terminal windows open.")
-    for window, fact in zip(windows, facts, strict=True):
-        where = f"desktop {fact['desktop']} ({names.get(fact['desktop'], '?')}), {fact['placement'] or 'unplaced'}"
+    for window, at in zip(windows, wheres, strict=True):
+        where = f"desktop {at.desktop} ({names.get(at.desktop, '?')}), {at.placement or 'unplaced'}"
         console.print(f"[bold]window {window.hwnd}[/bold]  {escape(where)}")
         for tab in window.tabs:
             marker = "[green]idle[/green]" if is_idle_shell_title(tab.title) else "busy"
@@ -306,7 +287,11 @@ def _resolve(ids: list[str], found: Discovery) -> list[SessionRecord]:
             raise typer.BadParameter(f"{wanted} is running now; resuming it would put two writers on one transcript")
         matches = [r for r in found.candidates if r.session_id.startswith(wanted)]
         if len(matches) != 1:
-            skipped = [f"{r.session_id[:8]} ({why})" for r, why in found.skipped if r.session_id.startswith(wanted)]
+            skipped = [
+                f"{s.record.session_id[:8]} ({s.reason})"
+                for s in found.skipped
+                if s.record.session_id.startswith(wanted)
+            ]
             hint = f" Skipped: {', '.join(skipped)}." if skipped else " Widen --since?"
             raise typer.BadParameter(f"{wanted} matches {len(matches)} resumable sessions.{hint}")
         if any(record.session_id == matches[0].session_id for record in chosen):
@@ -385,7 +370,7 @@ def _read_json(path: str) -> object:
 @claude_sessions_app.command(name="plan")
 def plan_cmd(
     groups_file: str = typer.Argument(..., help="Groups JSON file, or - for stdin."),
-    out: Path | None = typer.Option(None, "--out", help="Write the plan here and print a summary; default stdout."),  # noqa: B008
+    out: Path | None = typer.Option(None, "--out", help="Write the plan here and print a summary; default stdout."),
     since: str = _since_option(),
     include_cleared: bool = _include_cleared_option(),
     print_only: bool = _print_option(),
@@ -433,7 +418,7 @@ def apply_cmd(
     max_starting: int = _max_starting_option(),
     stagger: float = _stagger_option(),
     verify_timeout: float = _verify_timeout_option(),
-    claude_arg: list[str] = _claude_arg_option(),  # noqa: B008
+    claude_arg: list[str] = _claude_arg_option(),
     dry_run: bool = typer.Option(False, "--dry-run", help="Re-check the plan and show it; type nothing."),
     print_only: bool = _print_option(),
 ) -> None:
@@ -473,7 +458,7 @@ def apply_cmd(
 
 @claude_sessions_app.command(name="recover")
 def recover_cmd(
-    session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),  # noqa: B008
+    session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),
     all_sessions: bool = typer.Option(False, "--all", help="Resume every session `list` would show."),
     since: str = _since_option(),
     crashed_only: bool = _crashed_only_option(),
@@ -484,7 +469,7 @@ def recover_cmd(
     max_starting: int = _max_starting_option(),
     stagger: float = _stagger_option(),
     verify_timeout: float = _verify_timeout_option(),
-    claude_arg: list[str] = _claude_arg_option(),  # noqa: B008
+    claude_arg: list[str] = _claude_arg_option(),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the tab plan; type nothing."),
     print_only: bool = _print_option(),
 ) -> None:

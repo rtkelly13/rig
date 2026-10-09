@@ -46,17 +46,27 @@ PLACEMENT_TOLERANCE_PX = 8
 
 
 @dataclass(frozen=True, slots=True)
+class MonitorBounds:
+    """A monitor's rectangle in virtual-screen pixels, as Win32 reports it."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
+@dataclass(frozen=True, slots=True)
 class MonitorInfo:
     """One attached monitor, as it appears in the topology signature.
 
     ``device`` is for logs only. A monitor that drops out can come back under a
     different DISPLAYn device name, so only its bounds and primary flag decide
-    whether two topologies are the same. ``bounds`` is (left, top, right, bottom),
-    a tuple so that signatures can be dict keys.
+    whether two topologies are the same. Every field is hashable, so signatures can
+    be dict keys.
     """
 
     device: str = field(compare=False)
-    bounds: tuple[int, int, int, int]
+    bounds: MonitorBounds
     primary: bool
 
 
@@ -68,7 +78,7 @@ def describe_signature(signature: MonitorSignature) -> str:
         return "no monitors"
     parts: list[str] = []
     for monitor in signature:
-        left, top, right, bottom = monitor.bounds
+        left, top, right, bottom = monitor.bounds.left, monitor.bounds.top, monitor.bounds.right, monitor.bounds.bottom
         primary = "*" if monitor.primary else ""
         parts.append(f"{monitor.device}{primary}@{left},{top} {right - left}x{bottom - top}")
     return f"{len(signature)} monitor(s): " + "; ".join(parts)
@@ -328,7 +338,7 @@ def run_guard(
 def _lock_byte(handle: IO[bytes]) -> bool:
     if sys.platform != "win32":  # pragma: no cover - no cross-process locking elsewhere
         return True
-    import msvcrt  # noqa: TID251 - guarded by the platform check above
+    import msvcrt
 
     handle.seek(0)
     try:
@@ -341,7 +351,7 @@ def _lock_byte(handle: IO[bytes]) -> bool:
 def _unlock_byte(handle: IO[bytes]) -> None:
     if sys.platform != "win32":  # pragma: no cover
         return
-    import msvcrt  # noqa: TID251 - guarded by the platform check above
+    import msvcrt
 
     handle.seek(0)
     with contextlib.suppress(OSError):

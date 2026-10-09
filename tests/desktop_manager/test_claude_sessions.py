@@ -15,7 +15,7 @@ import pytest
 import typer
 
 from desktop_manager.claude_sessions.cli import parse_since
-from desktop_manager.claude_sessions.discovery import SessionRecord, discover, read_transcript
+from desktop_manager.claude_sessions.discovery import SessionRecord, discover, read_live_sessions, read_transcript
 from desktop_manager.claude_sessions.folders import folder_facts
 from desktop_manager.claude_sessions.plan import (
     assign_slots,
@@ -24,7 +24,7 @@ from desktop_manager.claude_sessions.plan import (
     shell_kind_for_title,
 )
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
-from desktop_manager.claude_sessions.wt_uia import keystrokes_for
+from desktop_manager.claude_sessions.wt_uia import KeyEvent, keystrokes_for
 
 pytestmark = pytest.mark.ci
 
@@ -123,6 +123,24 @@ class TestReadTranscript:
         record = read_transcript(path)
         assert (record.start_cwd, record.last_cwd) == (start, worktree)
 
+    def test_misshapen_lines_and_fields_are_ignored_not_fatal(self, tmp_path: Path):
+        path = _write_transcript(
+            tmp_path,
+            "a",
+            [
+                {"type": ["not", "a", "string"], "cwd": 7},
+                _user("hi", str(tmp_path), NOW),
+                {"type": "assistant", "message": {"content": ["text", {"type": "text", "text": "Done."}]}},
+                {"type": "custom-title", "customTitle": 42},
+                {"type": "ai-title", "aiTitle": "AI title"},
+                {"type": "assistant", "message": "not an object"},
+            ],
+        )
+        path.write_text(path.read_text(encoding="utf-8") + '[1, 2]\n"text"\n', encoding="utf-8")
+        record = read_transcript(path)
+        assert (record.start_cwd, record.title, record.last_reply) == (str(tmp_path), "AI title", "Done.")
+        assert (record.prompt_count, record.turn_state) == (1, "answered")
+
     def test_print_mode_sessions_are_not_interactive(self, tmp_path: Path):
         entry = _user("hi", str(tmp_path), NOW) | {"entrypoint": "sdk-cli"}
         assert not read_transcript(_write_transcript(tmp_path, "a", [entry])).interactive
@@ -142,7 +160,22 @@ class TestDiscover:
 
         assert set(found.live) == {"live"}
         assert {r.session_id for r in found.candidates} == {"dead", "gone"}
-        assert dict((r.session_id, why) for r, why in found.skipped)["live"] == "running (pid 100)"
+        assert {s.record.session_id: s.reason for s in found.skipped}["live"] == "running (pid 100)"
+
+    def test_misshapen_registry_files_are_not_live(self, tmp_path: Path):
+        sessions = tmp_path / "sessions"
+        sessions.mkdir()
+        (sessions / "1.json").write_text("[1]", encoding="utf-8")
+        (sessions / "2.json").write_text(json.dumps({"pid": "2", "sessionId": "x"}), encoding="utf-8")
+        (sessions / "3.json").write_text(json.dumps({"pid": 3, "sessionId": "ok", "procStart": 5}), encoding="utf-8")
+        starts: list[str | None] = []
+
+        def alive(pid: int, proc_start: str | None) -> bool:
+            starts.append(proc_start)
+            return True
+
+        assert set(read_live_sessions(sessions, alive)) == {"ok"}
+        assert starts == [None]
 
     def test_skips_clean_exits_only_when_asked_and_always_skips_missing_dirs(self, tmp_path: Path):
         cwd = str(tmp_path)
@@ -157,7 +190,7 @@ class TestDiscover:
 
         assert {r.session_id for r in everything.candidates} == {"clean", "crash"}
         assert {r.session_id for r in crashes.candidates} == {"crash"}
-        reasons = dict((r.session_id, why) for r, why in everything.skipped)
+        reasons = {s.record.session_id: s.reason for s in everything.skipped}
         assert reasons["moved"].startswith("start directory missing")
         assert reasons["empty"] == "no typed prompts"
 
@@ -295,13 +328,18 @@ class TestAssignSlots:
 class TestKeystrokes:
     def test_escape_clears_the_line_then_unicode_chars_then_enter(self):
         events = keystrokes_for("a✳")
-        assert events[:2] == [(0x1B, 0, 0), (0x1B, 0, 2)]
-        assert events[2:6] == [(0, ord("a"), 4), (0, ord("a"), 6), (0, 0x2733, 4), (0, 0x2733, 6)]
-        assert events[-2:] == [(0x0D, 0, 0), (0x0D, 0, 2)]
+        assert events[:2] == [KeyEvent(0x1B, 0, 0), KeyEvent(0x1B, 0, 2)]
+        assert events[2:6] == [
+            KeyEvent(0, ord("a"), 4),
+            KeyEvent(0, ord("a"), 6),
+            KeyEvent(0, 0x2733, 4),
+            KeyEvent(0, 0x2733, 6),
+        ]
+        assert events[-2:] == [KeyEvent(0x0D, 0, 0), KeyEvent(0x0D, 0, 2)]
 
     def test_astral_characters_become_surrogate_pairs(self):
         events = keystrokes_for("😀", clear_line=False, submit=False)
-        assert [scan for _, scan, flags in events if flags == 4] == [0xD83D, 0xDE00]
+        assert [event.scan for event in events if event.flags == 4] == [0xD83D, 0xDE00]
 
 
 class TestParseSince:

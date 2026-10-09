@@ -1,14 +1,12 @@
 {
   "cast": {
     "src/desktop_manager/app_updates.py": 1,
-    "src/desktop_manager/claude_sessions/discovery.py": 5,
     "src/desktop_manager/models.py": 1,
     "src/desktop_manager/plan.py": 2,
     "src/desktop_manager/processes.py": 1,
     "src/desktop_manager/projects.py": 3,
     "src/desktop_manager/win32.py": 22,
     "src/shared_utilities/devenv/steps/ai_tools/opencode.py": 3,
-    "src/shared_utilities/devenv/steps/github_cli.py": 2,
     "src/shared_utilities/devenv/ui.py": 3,
     "src/shared_utilities/estate/discovery.py": 3,
     "src/shared_utilities/obsidian/commands/youtube/cleanup.py": 3,
@@ -29,10 +27,6 @@
   },
   "fixed-tuple": {
     "src/desktop_manager/app_updates.py": 1,
-    "src/desktop_manager/claude_sessions/discovery.py": 2,
-    "src/desktop_manager/claude_sessions/plan.py": 1,
-    "src/desktop_manager/claude_sessions/recover.py": 1,
-    "src/desktop_manager/claude_sessions/wt_uia.py": 3,
     "src/desktop_manager/cli.py": 3,
     "src/desktop_manager/commands/workspace_commands.py": 4,
     "src/desktop_manager/handlers/restore_handler.py": 1,
@@ -87,7 +81,6 @@
     "src/shared_utilities/workspace/engine.py": 1
   },
   "getattr-family": {
-    "src/desktop_manager/claude_sessions/wt_uia.py": 2,
     "src/desktop_manager/projects.py": 1,
     "src/desktop_manager/restore.py": 4,
     "src/shared_utilities/devenv/ui.py": 5,
@@ -100,8 +93,6 @@
     "src/shared_utilities/repo_governance/repo_discovery.py": 2
   },
   "ignore-comment": {
-    "src/desktop_manager/claude_sessions/cli.py": 9,
-    "src/desktop_manager/claude_sessions/discovery.py": 5,
     "src/desktop_manager/cli.py": 1,
     "src/desktop_manager/projects.py": 1,
     "src/desktop_manager/win32.py": 8,
@@ -127,11 +118,6 @@
     "src/shared_utilities/repo_governance/align_repo_conventions.py": 1
   },
   "noqa": {
-    "src/desktop_manager/claude_sessions/backends.py": 1,
-    "src/desktop_manager/claude_sessions/cli.py": 6,
-    "src/desktop_manager/claude_sessions/folders.py": 2,
-    "src/desktop_manager/claude_sessions/recover.py": 1,
-    "src/desktop_manager/claude_sessions/wt_uia.py": 5,
     "src/desktop_manager/projects.py": 2,
     "src/desktop_manager/restore.py": 2,
     "src/desktop_manager/win32.py": 1,

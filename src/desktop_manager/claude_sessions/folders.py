@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -18,14 +17,14 @@ class FolderFacts:
     #: True for a linked worktree (`git worktree add`), False for a main checkout.
     is_worktree: bool = False
 
-    def as_dict(self) -> dict[str, Any]:
+    def as_dict(self) -> dict[str, object]:
         return asdict(self)
 
 
 def _git(path: str, *args: str) -> str | None:
     try:
-        result = subprocess.run(  # noqa: S603 - fixed git arguments, no shell
-            ["git", "-C", path, *args],  # noqa: S607
+        result = subprocess.run(
+            ["git", "-C", path, *args],
             capture_output=True,
             text=True,
             timeout=10,

@@ -100,7 +100,7 @@ class TestSessionEndLedger:
         everything = discover(since=since, is_alive=lambda *_: False, home=tmp_path, include_cleared=True)
 
         assert [r.session_id for r in default.candidates] == ["crashed"]
-        assert dict((r.session_id, why) for r, why in default.skipped)["cleared"] == "cleared with /clear"
+        assert {s.record.session_id: s.reason for s in default.skipped}["cleared"] == "cleared with /clear"
         assert {r.session_id: r.cleared for r in everything.candidates} == {"cleared": True, "crashed": False}
 
     def test_a_session_used_again_after_its_recorded_end_is_not_cleared(self, tmp_path: Path):

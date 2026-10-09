@@ -18,6 +18,7 @@ from desktop_manager.display_guard import (
     DisplayGuard,
     DisplayGuardSettings,
     GuardPhase,
+    MonitorBounds,
     MonitorInfo,
     MonitorSignature,
     ShowState,
@@ -32,9 +33,9 @@ from desktop_manager.models import Rect
 
 pytestmark = pytest.mark.ci
 
-G32QC = MonitorInfo(device="DISPLAY3", bounds=(0, 0, 2560, 1440), primary=True)
-BENQ = MonitorInfo(device="DISPLAY1", bounds=(2560, -427, 4480, 653), primary=False)
-IIYAMA = MonitorInfo(device="DISPLAY2", bounds=(2560, 700, 4480, 1900), primary=False)
+G32QC = MonitorInfo(device="DISPLAY3", bounds=MonitorBounds(0, 0, 2560, 1440), primary=True)
+BENQ = MonitorInfo(device="DISPLAY1", bounds=MonitorBounds(2560, -427, 4480, 653), primary=False)
+IIYAMA = MonitorInfo(device="DISPLAY2", bounds=MonitorBounds(2560, 700, 4480, 1900), primary=False)
 ALL_THREE: MonitorSignature = (G32QC, BENQ, IIYAMA)
 G32QC_DROPPED: MonitorSignature = (BENQ, IIYAMA)
 

@@ -122,8 +122,9 @@ class PrintBackend:
         slots: Sequence[Slot],
         *,
         options: ResumeOptions,
-        on_event: Callable[[str], None],  # noqa: ARG002 - the protocol's; printing has no progress to report
+        on_event: Callable[[str], None],
     ) -> list[Outcome]:
+        del on_event  # the protocol's; printing has no progress to report
         self._write(f"# {len(slots)} session(s). Run each command in a terminal of its own.")
         for slot in slots:
             session = slot.session

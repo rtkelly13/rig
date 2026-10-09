@@ -28,9 +28,11 @@ from __future__ import annotations
 
 import ctypes
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from ctypes import wintypes
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -48,10 +50,23 @@ class TerminalAutomationError(RuntimeError):
 
 # --- win32 plumbing -----------------------------------------------------------------------------
 
-_user32: Any = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
-_EnumProc = (
-    ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM) if hasattr(ctypes, "WINFUNCTYPE") else None
-)
+_user32: Any = None
+_EnumProc = None
+if sys.platform == "win32":
+    _user32 = ctypes.windll.user32
+    _EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+
+def _uia_errors() -> tuple[type[Exception], ...]:
+    if sys.platform == "win32":
+        from _ctypes import COMError
+
+        return (TerminalAutomationError, OSError, COMError)
+    return (TerminalAutomationError, OSError)
+
+
+#: What a UI Automation read can raise: our own refusals, Win32 errors and, on Windows, COM failures.
+UIA_ERRORS = _uia_errors()
 
 
 def _class_name(hwnd: int) -> str:
@@ -107,7 +122,7 @@ def terminal_window_handles() -> list[int]:
 
 
 class _KeyboardInput(ctypes.Structure):
-    _fields_ = [  # noqa: RUF012 — ctypes layout
+    _fields_ = [
         ("wVk", wintypes.WORD),
         ("wScan", wintypes.WORD),
         ("dwFlags", wintypes.DWORD),
@@ -117,7 +132,7 @@ class _KeyboardInput(ctypes.Structure):
 
 
 class _MouseInput(ctypes.Structure):
-    _fields_ = [  # noqa: RUF012 — ctypes layout; sizes the union like the real INPUT
+    _fields_ = [
         ("dx", wintypes.LONG),
         ("dy", wintypes.LONG),
         ("mouseData", wintypes.DWORD),
@@ -128,11 +143,11 @@ class _MouseInput(ctypes.Structure):
 
 
 class _InputUnion(ctypes.Union):
-    _fields_ = [("ki", _KeyboardInput), ("mi", _MouseInput)]  # noqa: RUF012 — ctypes layout
+    _fields_ = [("ki", _KeyboardInput), ("mi", _MouseInput)]
 
 
 class _Input(ctypes.Structure):
-    _fields_ = [("type", wintypes.DWORD), ("u", _InputUnion)]  # noqa: RUF012 — ctypes layout
+    _fields_ = [("type", wintypes.DWORD), ("u", _InputUnion)]
 
 
 _INPUT_KEYBOARD = 1
@@ -143,20 +158,29 @@ _VK_ESCAPE = 0x1B
 _VK_MENU = 0x12
 
 
-def _key(vk: int, scan: int, flags: int) -> _Input:
-    return _Input(_INPUT_KEYBOARD, _InputUnion(ki=_KeyboardInput(vk, scan, flags, 0, 0)))
+@dataclass(frozen=True, slots=True)
+class KeyEvent:
+    """One keyboard event for SendInput: a virtual key, or with KEYEVENTF_UNICODE a UTF-16 unit in `scan`."""
+
+    vk: int
+    scan: int
+    flags: int
 
 
-def keystrokes_for(text: str, *, clear_line: bool = True, submit: bool = True) -> list[tuple[int, int, int]]:
-    """(vk, scan, flags) triples for `text`: Esc to clear the line, Unicode chars, then Enter."""
-    events: list[tuple[int, int, int]] = []
+def _key(event: KeyEvent) -> _Input:
+    return _Input(_INPUT_KEYBOARD, _InputUnion(ki=_KeyboardInput(event.vk, event.scan, event.flags, 0, 0)))
+
+
+def keystrokes_for(text: str, *, clear_line: bool = True, submit: bool = True) -> list[KeyEvent]:
+    """Key events for `text`: Esc to clear the line, Unicode chars, then Enter."""
+    events: list[KeyEvent] = []
     if clear_line:
-        events += [(_VK_ESCAPE, 0, 0), (_VK_ESCAPE, 0, _KEYEVENTF_KEYUP)]
+        events += [KeyEvent(_VK_ESCAPE, 0, 0), KeyEvent(_VK_ESCAPE, 0, _KEYEVENTF_KEYUP)]
     for char in text:
         for unit in _utf16_units(char):
-            events += [(0, unit, _KEYEVENTF_UNICODE), (0, unit, _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP)]
+            events += [KeyEvent(0, unit, _KEYEVENTF_UNICODE), KeyEvent(0, unit, _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP)]
     if submit:
-        events += [(_VK_RETURN, 0, 0), (_VK_RETURN, 0, _KEYEVENTF_KEYUP)]
+        events += [KeyEvent(_VK_RETURN, 0, 0), KeyEvent(_VK_RETURN, 0, _KEYEVENTF_KEYUP)]
     return events
 
 
@@ -165,8 +189,8 @@ def _utf16_units(char: str) -> list[int]:
     return [int.from_bytes(encoded[i : i + 2], "little") for i in range(0, len(encoded), 2)]
 
 
-def _send(events: list[tuple[int, int, int]]) -> None:
-    batch = (_Input * len(events))(*(_key(*event) for event in events))
+def _send(events: list[KeyEvent]) -> None:
+    batch = (_Input * len(events))(*(_key(event) for event in events))
     sent = _user32.SendInput(len(events), batch, ctypes.sizeof(_Input))
     if sent != len(events):
         raise TerminalAutomationError(f"SendInput delivered {sent} of {len(events)} key events")
@@ -335,7 +359,7 @@ class WindowsTerminalUia:
     def open_window(self) -> int:
         """Open a new Windows Terminal window in the default profile and return its handle."""
         before = set(terminal_window_handles())
-        subprocess.Popen(["wt.exe", "-w", "new"])  # noqa: S603, S607 — fixed argv, no commandline so the default profile applies
+        subprocess.Popen(["wt.exe", "-w", "new"])
         return _wait_for(
             lambda: next((h for h in terminal_window_handles() if h not in before), None),
             timeout=15,

@@ -27,6 +27,7 @@ from desktop_manager.claude_sessions.backends import Outcome
 from desktop_manager.claude_sessions.discovery import LivenessCheck, read_live_sessions
 from desktop_manager.claude_sessions.plan import Placement, Slot, resume_command, shell_kind_for_title
 from desktop_manager.claude_sessions.wt_uia import (
+    UIA_ERRORS,
     TerminalAutomationError,
     WindowsTerminalUia,
     foreground_window,
@@ -54,7 +55,7 @@ def _why_not_running(uia: WindowsTerminalUia, hwnd: int, tab: tuple[int, ...], w
     try:
         uia.select_tab(hwnd, tab)
         screen = uia.selected_text(hwnd)
-    except Exception:  # noqa: BLE001 - a diagnosis only; COM errors must not mask the outcome
+    except UIA_ERRORS:  # a diagnosis only; must not mask the outcome
         screen = ""
     if _TRUST_PROMPT in screen.lower():
         return f"waiting at Claude's folder-trust prompt in window {hwnd}; answer it there"
@@ -79,7 +80,7 @@ def _open_targets(
     uia: WindowsTerminalUia,
     place: Callable[[int, Placement], None],
     on_event: Callable[[str], None],
-) -> tuple[list[_Target], Outcome | None]:
+) -> list[_Target] | Outcome:
     """A concrete tab per slot, opening windows and tabs as needed; stops at the first failure."""
     targets: list[_Target] = []
     new_windows: dict[int, int] = {}
@@ -104,16 +105,16 @@ def _open_targets(
                     on_event(f"window {hwnd}: placed at {slot.place.describe}")
         except TerminalAutomationError as error:
             on_event(f"{_label(slot)}: stopped while opening tabs, {error}")
-            return targets, Outcome(slot, ok=False, detail=str(error))
+            return Outcome(slot, ok=False, detail=str(error))
         targets.append(_Target(slot, hwnd, tab))
-    return targets, None
+    return targets
 
 
 def _label(slot: Slot) -> str:
     return f"{slot.session.session_id[:8]} {slot.session.label[:50]}"
 
 
-def execute(  # noqa: PLR0913 - the knobs are the CLI's options, passed through
+def execute(
     slots: Sequence[Slot],
     *,
     uia: WindowsTerminalUia,
@@ -136,10 +137,10 @@ def execute(  # noqa: PLR0913 - the knobs are the CLI's options, passed through
     original_foreground = foreground_window()
     outcomes: dict[str, Outcome] = {}
     try:
-        targets, failed = _open_targets(slots, uia, place, on_event)
-        if failed is not None:
-            outcomes[failed.slot.session.session_id] = failed
-        queue = [] if failed is not None else list(targets)
+        opened = _open_targets(slots, uia, place, on_event)
+        if isinstance(opened, Outcome):
+            outcomes[opened.slot.session.session_id] = opened
+        queue = [] if isinstance(opened, Outcome) else list(opened)
         starting: list[_Starting] = []
         last_launch: float | None = None
         while queue or starting:

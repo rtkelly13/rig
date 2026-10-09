@@ -38,7 +38,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Literal
+
+from pydantic import Field, StrictInt, StrictStr, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
+
+from shared_utilities.typed_json import try_decode
 
 ExitKind = Literal["crashed", "exited"]
 #: How the conversation's last turn ended.
@@ -106,49 +110,96 @@ def _parse_timestamp(value: object) -> datetime | None:
         return None
 
 
-def _typed_prompt(entry: Mapping[str, Any]) -> str | None:
+def _or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    """A field of the wrong type reads as absent; the rest of its entry still counts."""
+    try:
+        return handler(value)
+    except ValidationError:
+        return None
+
+
+type _Lenient[T] = Annotated[T | None, WrapValidator(_or_none)]
+
+
+@dataclass(frozen=True, slots=True)
+class _Block:
+    type: _Lenient[StrictStr] = None
+    text: _Lenient[StrictStr] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Message:
+    content: _Lenient[StrictStr | list[_Lenient[_Block]]] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    """One transcript line. The format is Claude Code's, so every field is optional and read leniently."""
+
+    type: _Lenient[StrictStr] = None
+    cwd: _Lenient[StrictStr] = None
+    entrypoint: _Lenient[StrictStr] = None
+    timestamp: object = None
+    message: _Lenient[_Message] = None
+    is_compact_summary: Annotated[object, Field(alias="isCompactSummary")] = None
+    is_meta: Annotated[object, Field(alias="isMeta")] = None
+    custom_title: Annotated[_Lenient[StrictStr], Field(alias="customTitle")] = None
+    ai_title: Annotated[_Lenient[StrictStr], Field(alias="aiTitle")] = None
+    summary: _Lenient[StrictStr] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Registration:
+    """One `sessions/<pid>.json` registry file; pid and session id are required."""
+
+    pid: StrictInt
+    session_id: Annotated[StrictStr, Field(alias="sessionId")]
+    proc_start: Annotated[_Lenient[StrictStr], Field(alias="procStart")] = None
+    cwd: _Lenient[StrictStr] = None
+    status: _Lenient[StrictStr] = None
+
+
+def _content(entry: _Entry) -> str | list[_Block | None] | None:
+    return entry.message.content if entry.message is not None else None
+
+
+def _typed_prompt(entry: _Entry) -> str | None:
     """The text of a prompt the user typed; None for tool results, reminders and compaction summaries."""
-    if entry.get("isCompactSummary") or entry.get("isMeta"):
+    if entry.is_compact_summary or entry.is_meta:
         return None
-    message = entry.get("message")
-    if not isinstance(message, Mapping):
-        return None
-    content: object = cast("Mapping[str, object]", message).get("content")
+    content = _content(entry)
     if not isinstance(content, str) or content.startswith("<"):
         return None
     return content
 
 
-def _json_object(line: str) -> dict[str, Any] | None:
+def _entry(line: str) -> _Entry | None:
     try:
         parsed: object = json.loads(line)
     except json.JSONDecodeError:
         return None
-    return cast("dict[str, Any]", parsed) if isinstance(parsed, dict) else None
+    return try_decode(_Entry, parsed)
 
 
-def _content_blocks(entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    message = entry.get("message")
-    if not isinstance(message, Mapping):
-        return []
-    content: object = cast("Mapping[str, object]", message).get("content")
+def _content_blocks(entry: _Entry) -> list[_Block]:
+    content = _content(entry)
     if not isinstance(content, list):
         return []
-    return [cast("Mapping[str, Any]", block) for block in cast("list[object]", content) if isinstance(block, Mapping)]
+    return [block for block in content if block is not None]
 
 
-def _reply_text(entry: Mapping[str, Any]) -> str:
-    return "".join(str(b.get("text", "")) for b in _content_blocks(entry) if b.get("type") == "text").strip()
+def _reply_text(entry: _Entry) -> str:
+    return "".join(b.text for b in _content_blocks(entry) if b.type == "text" and b.text).strip()
 
 
-def _turn_state(entry: Mapping[str, Any]) -> TurnState:
+def _turn_state(entry: _Entry) -> TurnState:
     """How the conversation ended, judged from its last user or assistant entry."""
-    if entry.get("isCompactSummary"):
+    if entry.is_compact_summary:
         return "unanswered"
     blocks = _content_blocks(entry)
-    if entry.get("type") == "assistant":
-        return "mid-tool" if any(b.get("type") == "tool_use" for b in blocks) else "answered"
-    if any(b.get("type") == "tool_result" for b in blocks):
+    if entry.type == "assistant":
+        return "mid-tool" if any(b.type == "tool_use" for b in blocks) else "answered"
+    if any(b.type == "tool_result" for b in blocks):
         return "mid-tool"
     return "unanswered" if _typed_prompt(entry) is not None else "answered"
 
@@ -164,37 +215,37 @@ def read_transcript(path: Path) -> SessionRecord:
     last_activity_line = -1
     last_cost_state_line = -1
     entrypoint: str | None = None
-    last_turn: dict[str, Any] | None = None
+    last_turn: _Entry | None = None
     last_prompt: str | None = None
     last_reply: str | None = None
 
     with path.open(encoding="utf-8", errors="replace") as handle:
         for line_number, line in enumerate(handle):
-            entry = _json_object(line)
+            entry = _entry(line)
             if entry is None:
                 continue
-            entry_type = entry.get("type")
-            if isinstance(entry.get("cwd"), str):
-                last_cwd = entry["cwd"]
+            entry_type = entry.type
+            if entry.cwd is not None:
+                last_cwd = entry.cwd
                 start_cwd = start_cwd or last_cwd
-            if entrypoint is None and isinstance(entry.get("entrypoint"), str):
-                entrypoint = entry["entrypoint"]
+            if entrypoint is None:
+                entrypoint = entry.entrypoint
             if entry_type == "cost-state":
                 last_cost_state_line = line_number
             elif entry_type in ("custom-title", "ai-title", "summary"):
-                key = {"custom-title": "customTitle", "ai-title": "aiTitle", "summary": "summary"}[entry_type]
-                if isinstance(entry.get(key), str):
-                    titles[entry_type] = entry[key]
+                named = {"custom-title": entry.custom_title, "ai-title": entry.ai_title, "summary": entry.summary}
+                if (value := named[entry_type]) is not None:
+                    titles[entry_type] = value
             elif entry_type in _ACTIVITY_TYPES:
                 last_activity_line = line_number
-                last_activity = _parse_timestamp(entry.get("timestamp")) or last_activity
+                last_activity = _parse_timestamp(entry.timestamp) or last_activity
                 if entry_type == "user" and (prompt := _typed_prompt(entry)) is not None:
                     prompt_count += 1
                     first_prompt = first_prompt or prompt
                     last_prompt = prompt
                 if entry_type == "assistant" and (reply := _reply_text(entry)):
                     last_reply = reply
-                if entry_type in ("user", "assistant") and not entry.get("isMeta"):
+                if entry_type in ("user", "assistant") and not entry.is_meta:
                     last_turn = entry
 
     title = titles.get("custom-title") or titles.get("ai-title") or titles.get("summary")
@@ -223,15 +274,12 @@ def read_live_sessions(sessions_dir: Path, is_alive: LivenessCheck) -> dict[str,
         return live
     for path in sessions_dir.glob("*.json"):
         try:
-            entry = json.loads(path.read_text(encoding="utf-8"))
+            parsed: object = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        pid, session_id = entry.get("pid"), entry.get("sessionId")
-        if not isinstance(pid, int) or not isinstance(session_id, str):
-            continue
-        proc_start = entry.get("procStart")
-        if is_alive(pid, proc_start if isinstance(proc_start, str) else None):
-            live[session_id] = LiveSession(pid, session_id, entry.get("cwd"), entry.get("status"))
+        entry = try_decode(_Registration, parsed)
+        if entry is not None and is_alive(entry.pid, entry.proc_start):
+            live[entry.session_id] = LiveSession(entry.pid, entry.session_id, entry.cwd, entry.status)
     return live
 
 
@@ -239,6 +287,15 @@ def read_live_sessions(sessions_dir: Path, is_alive: LivenessCheck) -> dict[str,
 class SessionEnd:
     reason: str | None
     ended_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class _LedgerEntry:
+    """One session-end record, as the SessionEnd hook writes it."""
+
+    session_id: StrictStr
+    reason: _Lenient[StrictStr] = None
+    ended_at: _Lenient[StrictStr] = None
 
 
 def ledger_dir(home: Path | None = None) -> Path:
@@ -256,14 +313,9 @@ def read_session_ends(directory: Path) -> dict[str, SessionEnd]:
             entry = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if not isinstance(entry, dict):
-            continue
-        record = cast("dict[str, Any]", entry)
-        session_id, reason = record.get("session_id"), record.get("reason")
-        if isinstance(session_id, str):
-            ends[session_id] = SessionEnd(
-                reason if isinstance(reason, str) else None, _parse_timestamp(record.get("ended_at"))
-            )
+        record = try_decode(_LedgerEntry, entry)
+        if record is not None:
+            ends[record.session_id] = SessionEnd(record.reason, _parse_timestamp(record.ended_at))
     return ends
 
 
@@ -287,11 +339,17 @@ def iter_transcripts(projects_dir: Path, *, modified_since: datetime) -> Iterabl
             continue
 
 
+@dataclass(frozen=True, slots=True)
+class Skipped:
+    record: SessionRecord
+    reason: str
+
+
 @dataclass(frozen=True)
 class Discovery:
     candidates: list[SessionRecord]
     live: dict[str, LiveSession]
-    skipped: list[tuple[SessionRecord, str]]
+    skipped: list[Skipped]
 
 
 def discover(
@@ -315,7 +373,7 @@ def discover(
     ends = read_session_ends(ledger_dir(root))
     excluded = set(exclude_ids)
     candidates: list[SessionRecord] = []
-    skipped: list[tuple[SessionRecord, str]] = []
+    skipped: list[Skipped] = []
     for path in iter_transcripts(root / "projects", modified_since=since):
         record = read_transcript(path)
         record = replace(record, end_reason=_end_reason(record, ends.get(record.session_id)))
@@ -325,7 +383,7 @@ def discover(
         if reason is None:
             candidates.append(record)
         else:
-            skipped.append((record, reason))
+            skipped.append(Skipped(record, reason))
     epoch = datetime.min.replace(tzinfo=UTC)
     candidates.sort(key=lambda r: r.last_activity or epoch, reverse=True)
     return Discovery(candidates=candidates, live=live, skipped=skipped)
@@ -375,24 +433,26 @@ def process_is_alive(pid: int, proc_start: str | None) -> bool:
 
 
 def _windows_process_start(pid: int) -> int | None:
+    if sys.platform != "win32":
+        return None
     import ctypes
     from ctypes import wintypes
 
     process_query_limited_information = 0x1000
     still_active = 259
-    kernel32 = ctypes.windll.kernel32  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
     if not handle:
         return None
     try:
         exit_code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) or exit_code.value != still_active:  # pyright: ignore[reportUnknownMemberType]
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) or exit_code.value != still_active:
             return None
         creation, exit_time, kernel, user = (wintypes.FILETIME() for _ in range(4))
-        if not kernel32.GetProcessTimes(  # pyright: ignore[reportUnknownMemberType]
+        if not kernel32.GetProcessTimes(
             handle, ctypes.byref(creation), ctypes.byref(exit_time), ctypes.byref(kernel), ctypes.byref(user)
         ):
             return None
         return (creation.dwHighDateTime << 32) | creation.dwLowDateTime
     finally:
-        kernel32.CloseHandle(handle)  # pyright: ignore[reportUnknownMemberType]
+        kernel32.CloseHandle(handle)

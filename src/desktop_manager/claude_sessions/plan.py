@@ -25,10 +25,13 @@ import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Literal
+
+from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError
 
 from desktop_manager.claude_sessions.discovery import SessionRecord
-from desktop_manager.claude_sessions.terminal import TerminalWindow
+from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
+from shared_utilities.typed_json import decode
 
 ShellKind = Literal["powershell", "cmd", "posix"]
 
@@ -116,7 +119,7 @@ class Slot:
 class _WindowLoad:
     hwnd: int
     tab_count: int
-    idle: list[tuple[tuple[int, ...], str]] = field(default_factory=list[tuple[tuple[int, ...], str]])
+    idle: list[TerminalTab] = field(default_factory=list[TerminalTab])
 
 
 def assign_slots(
@@ -131,7 +134,7 @@ def assign_slots(
         _WindowLoad(
             hwnd=window.hwnd,
             tab_count=len(window.tabs),
-            idle=[(tab.runtime_id, tab.title) for tab in window.tabs if reuse_idle and is_idle_shell_title(tab.title)],
+            idle=[tab for tab in window.tabs if reuse_idle and is_idle_shell_title(tab.title)],
         )
         for window in windows
         if only_window is None or window.hwnd == only_window
@@ -141,8 +144,8 @@ def assign_slots(
 
     for load in loads:
         while pending and load.idle:
-            runtime_id, title = load.idle.pop(0)
-            slots.append(Slot(pending.pop(0), load.hwnd, runtime_id, title))
+            tab = load.idle.pop(0)
+            slots.append(Slot(pending.pop(0), load.hwnd, tab.runtime_id, tab.title))
 
     while pending:
         open_windows = [load for load in loads if load.tab_count < max_tabs_per_window]
@@ -232,25 +235,53 @@ def stale_slots(slots: Sequence[Slot], windows: Sequence[TerminalWindow]) -> lis
 # --- the groups file (agent -> plan) and the plan file (plan -> apply) ------------------------------
 
 
-def _object(value: object, where: str) -> Mapping[str, Any]:
-    if not isinstance(value, Mapping):
-        raise PlanError(f"{where}: expected an object")
-    return cast("Mapping[str, Any]", value)
+@dataclass(frozen=True, slots=True)
+class _GroupsFile:
+    groups: Annotated[list[object], Field(min_length=1)]
 
 
-def _placement(value: object, where: str) -> Placement | None:
-    if value is None:
-        return None
-    raw = _object(value, where)
-    screen = raw.get("screen")
-    if not isinstance(screen, int):
-        raise PlanError(f"{where}: `screen` must be a number")
-    return Placement(
-        screen=screen,
-        mode=str(raw.get("mode", "halves")),
-        slot=int(raw.get("slot", 1)),
-        orientation=str(raw.get("orientation", "vertical")),
-    )
+@dataclass(frozen=True, slots=True)
+class _GroupInput:
+    window: StrictInt | Literal["new"]
+    sessions: Annotated[list[StrictStr], Field(min_length=1)]
+    name: StrictStr | None = None
+    place: Placement | None = None
+    reuse_idle: StrictBool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _PlanFile:
+    version: object = None
+    slots: list[object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _SlotInput:
+    session_id: StrictStr
+    transcript: StrictStr
+    window: StrictInt | None = None
+    tab: list[StrictInt] | None = None
+    tab_title: StrictStr | None = None
+    new_window: StrictInt = 0
+    place: Placement | None = None
+
+
+def _decode[T](kind: type[T], value: object, where: str, problems: Mapping[str, str]) -> T:
+    """``value`` as ``kind``, or a PlanError naming where it is and what is wrong with it."""
+    try:
+        return decode(kind, value)
+    except ValidationError as error:
+        first = error.errors()[0]
+        field = str(first["loc"][0]) if first["loc"] else ""
+        problem = problems.get(field, f"`{field}`: {first['msg']}" if field else "expected an object")
+        raise PlanError(f"{where}: {problem}") from error
+
+
+_GROUP_PROBLEMS = {
+    "window": '`window` must be a window handle from `terminals`, or "new"',
+    "sessions": "`sessions` must be a non-empty list of session ids",
+    "place": "`place` needs a numeric `screen`; `mode`, `slot` and `orientation` are as in `place`",
+}
 
 
 def parse_groups(data: object, resolve: Callable[[list[str]], list[SessionRecord]]) -> list[Group]:
@@ -259,27 +290,17 @@ def parse_groups(data: object, resolve: Callable[[list[str]], list[SessionRecord
     Optional per group: `name` (shown in output), `place` (new windows only: `screen`,
     `mode`, `slot`, `orientation`) and `reuse_idle` (default true).
     """
-    raw_groups = _object(data, "groups file").get("groups")
-    if not isinstance(raw_groups, list) or not raw_groups:
-        raise PlanError("groups file: `groups` must be a non-empty list")
+    raw = _decode(_GroupsFile, data, "groups file", {"groups": "`groups` must be a non-empty list"})
     groups: list[Group] = []
-    for index, value in enumerate(cast("list[object]", raw_groups)):
-        where = f"groups[{index}]"
-        raw = _object(value, where)
-        window = raw.get("window")
-        if window != "new" and (not isinstance(window, int) or isinstance(window, bool)):
-            raise PlanError(f'{where}: `window` must be a window handle from `terminals`, or "new"')
-        ids = raw.get("sessions")
-        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in cast("list[object]", ids)):
-            raise PlanError(f"{where}: `sessions` must be a non-empty list of session ids")
-        name = raw.get("name")
+    for index, value in enumerate(raw.groups):
+        group = _decode(_GroupInput, value, f"groups[{index}]", _GROUP_PROBLEMS)
         groups.append(
             Group(
-                sessions=tuple(resolve(cast("list[str]", ids))),
-                window=None if window == "new" else window,
-                place=_placement(raw.get("place"), f"{where}.place"),
-                reuse_idle=bool(raw.get("reuse_idle", True)),
-                name=name if isinstance(name, str) else None,
+                sessions=tuple(resolve(group.sessions)),
+                window=None if group.window == "new" else group.window,
+                place=group.place,
+                reuse_idle=group.reuse_idle,
+                name=group.name,
             )
         )
     return groups
@@ -308,34 +329,30 @@ def plan_to_json(slots: Sequence[Slot]) -> dict[str, object]:
 
 def plan_from_json(data: object, load: Callable[[Path], SessionRecord]) -> list[Slot]:
     """Rebuild a plan's slots, re-reading each transcript so `apply` acts on current facts."""
-    raw = _object(data, "plan file")
-    if raw.get("version") != PLAN_VERSION:
-        raise PlanError(f"plan file: version {raw.get('version')!r} is not {PLAN_VERSION}; re-run `plan`")
-    raw_slots = raw.get("slots")
-    if not isinstance(raw_slots, list):
+    raw = _decode(_PlanFile, data, "plan file", {})
+    if raw.version != PLAN_VERSION:
+        raise PlanError(f"plan file: version {raw.version!r} is not {PLAN_VERSION}; re-run `plan`")
+    if raw.slots is None:
         raise PlanError("plan file: `slots` must be a list")
     slots: list[Slot] = []
     seen: set[str] = set()
-    for index, value in enumerate(cast("list[object]", raw_slots)):
-        entry = _object(value, f"slots[{index}]")
-        session_id, transcript = entry.get("session_id"), entry.get("transcript")
-        if not isinstance(session_id, str) or not isinstance(transcript, str):
-            raise PlanError(f"slots[{index}]: needs `session_id` and `transcript`")
-        if session_id in seen:
-            raise PlanError(f"{session_id[:8]} is in the plan twice; resume each session once")
-        seen.add(session_id)
-        session = load(Path(transcript))
-        if session.session_id != session_id:
-            raise PlanError(f"slots[{index}]: {transcript} is not session {session_id}")
-        window, tab, tab_title = entry.get("window"), entry.get("tab"), entry.get("tab_title")
+    needs = "needs `session_id` and `transcript`"
+    for index, value in enumerate(raw.slots):
+        entry = _decode(_SlotInput, value, f"slots[{index}]", {"session_id": needs, "transcript": needs})
+        if entry.session_id in seen:
+            raise PlanError(f"{entry.session_id[:8]} is in the plan twice; resume each session once")
+        seen.add(entry.session_id)
+        session = load(Path(entry.transcript))
+        if session.session_id != entry.session_id:
+            raise PlanError(f"slots[{index}]: {entry.transcript} is not session {entry.session_id}")
         slots.append(
             Slot(
                 session=session,
-                window=window if isinstance(window, int) else None,
-                tab=tuple(int(part) for part in cast("list[int]", tab)) if isinstance(tab, list) else None,
-                tab_title=tab_title if isinstance(tab_title, str) else None,
-                new_window=int(entry.get("new_window") or 0),
-                place=_placement(entry.get("place"), f"slots[{index}].place"),
+                window=entry.window,
+                tab=tuple(entry.tab) if entry.tab is not None else None,
+                tab_title=entry.tab_title,
+                new_window=entry.new_window,
+                place=entry.place,
             )
         )
     return slots
