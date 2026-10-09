@@ -115,9 +115,10 @@ src/
     agent_browser/       # agent-browser CLI: setup, launcher, named profiles
 tests/
   desktop_manager/       # Unit and integration tests
-desktop-manager/         # Design docs and workspace JSON configs
+desktop-manager/         # Workspace plan bundles and startup scripts
 docs/
   agent-browser/         # agent-browser CLI guide + connection approach recipes
+  desktop-manager/       # Windows workspace restore guides
 skills/                  # Reusable agent skill definitions
 infra/
   vercel/                # Pulumi: Vercel projects + domains for ryankelly.dev sites
@@ -156,6 +157,7 @@ pulumi preview
 - **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
+- **Windows Workspace (desktop-manager)**: [`docs/desktop-manager/README.md`](docs/desktop-manager/README.md) — plans, restore, feature flags, startup task, display guard
 - **Chrome Tabs via UI Automation**: [`docs/chrome-tabs-uia.md`](docs/chrome-tabs-uia.md) — `desktop-manager chrome-tabs list/prune`; reading and closing Chrome tabs without an extension
 - **Brand Assets & Image Drift**: [`docs/brand-assets.md`](docs/brand-assets.md) — **authoritative** for asset layout, thresholds, and the promotion gate
 - **Image Vectorization Harness**: [`docs/image-vectorization-harness.md`](docs/image-vectorization-harness.md)

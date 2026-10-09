@@ -1,0 +1,42 @@
+# Windows Workspace (desktop-manager)
+
+`desktop-manager workspace` captures and restores a Windows virtual-desktop setup:
+it recreates the planned desktops, reuses or launches each planned window, and
+places it on the right monitor.
+
+## Typical flow
+
+```bash
+uv run desktop-manager workspace wire-machine --workspace C:/code/workspace --personal-workspace C:/code/personal/shared-utilities
+uv run desktop-manager workspace validate-plan
+uv run desktop-manager workspace restore
+uv run desktop-manager workspace install-startup
+uv run desktop-manager workspace install-guard
+```
+
+`uv run desktop-manager workspace --help` lists every command and flag.
+
+## Guides
+
+| Guide | When to use |
+|:------|:------------|
+| [restore.md](restore.md) | Restore modes, restoring one desktop or app, inspecting live state, desktop names |
+| [plan-files.md](plan-files.md) | Writing or exporting a plan: entries, placement, placeholders, bundles, validation |
+| [feature-flags.md](feature-flags.md) | Pausing a group of entries or a whole desktop without deleting it |
+| [startup-and-display-guard.md](startup-and-display-guard.md) | Restore at sign-in, and keeping windows in place across monitor drop-outs and sleep |
+| [design.md](design.md) | Why the plan is curated rather than inferred, and the current machine layout |
+
+## Where things live
+
+- Default plan: `%APPDATA%\workspace-manager\windows-workspace.json`. The machine's
+  curated plan is `desktop-manager/workspace-plan.bundle.json` plus `desktop-manager/bundles/`.
+- Logs: a `logs/` directory beside the plan file, for restores and the display guard.
+- Traces: every run writes OTLP-JSON spans for restore phases, desktops, entries,
+  virtual-desktop calls and helper subprocesses. See [observability](../observability.md).
+- Code: `src/desktop_manager/`.
+
+## Testing
+
+Tests must never touch the live virtual desktops. The integration fixtures fake
+desktop renames, and `tests/conftest.py` fails any test that reaches a real pyvda
+rename or remove.
