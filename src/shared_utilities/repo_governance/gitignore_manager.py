@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Sequence
-from typing import Any
+from typing import Required, TypedDict
 
 from shared_utilities.repo_governance.policy_config import (
     GitignoreEntry,
@@ -17,6 +17,8 @@ from shared_utilities.repo_governance.policy_config import (
 )
 
 __all__ = [
+    "EstateGitignoreResult",
+    "GitignoreResult",
     "align_gitignore",
     "audit_estate_gitignores",
     "inspect_gitignore",
@@ -24,11 +26,30 @@ __all__ = [
 ]
 
 
+class GitignoreResult(TypedDict, total=False):
+    """Outcome of a .gitignore inspection or alignment, optionally tagged with its repo."""
+
+    status: Required[str]
+    is_aligned: bool
+    file: str
+    languages: list[str]
+    missing: list[str]
+    missing_lines: list[str]
+    added: list[str]
+
+
+class EstateGitignoreResult(GitignoreResult):
+    """A :class:`GitignoreResult` tagged with the repository it describes."""
+
+    repo_name: str
+    repo_path: str
+
+
 def inspect_gitignore(
     repo_path: pathlib.Path,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> dict[str, Any]:
+) -> GitignoreResult:
     """Inspects whether the root .gitignore holds every configured entry.
 
     The required entries come from `config/repo_policies.json`, resolved for
@@ -96,7 +117,7 @@ def align_gitignore(
     dry_run: bool = False,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> dict[str, Any]:
+) -> GitignoreResult:
     """Appends any configured .gitignore entries the file is missing.
 
     Only missing lines are appended, so re-running is a no-op rather than a
@@ -171,20 +192,15 @@ def audit_estate_gitignores(
     repos: Sequence[str] | None = None,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> list[dict[str, Any]]:
+) -> list[EstateGitignoreResult]:
     """Audits common .gitignore alignment across repositories in the estate."""
     targets = _discover_repos(estate_root, repos)
-    results: list[dict[str, Any]] = []
+    results: list[EstateGitignoreResult] = []
 
     for target in targets:
         inspection = inspect_gitignore(target, config=config, languages=languages)
-        results.append(
-            {
-                "repo_name": target.name,
-                "repo_path": str(target),
-                **inspection,
-            }
-        )
+        entry: EstateGitignoreResult = {"repo_name": target.name, "repo_path": str(target), **inspection}
+        results.append(entry)
 
     return results
 
@@ -195,19 +211,14 @@ def sync_estate_gitignores(
     dry_run: bool = False,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> list[dict[str, Any]]:
+) -> list[EstateGitignoreResult]:
     """Synchronizes common .gitignore rules across repositories in the estate."""
     targets = _discover_repos(estate_root, repos)
-    results: list[dict[str, Any]] = []
+    results: list[EstateGitignoreResult] = []
 
     for target in targets:
         alignment = align_gitignore(target, dry_run=dry_run, config=config, languages=languages)
-        results.append(
-            {
-                "repo_name": target.name,
-                "repo_path": str(target),
-                **alignment,
-            }
-        )
+        entry: EstateGitignoreResult = {"repo_name": target.name, "repo_path": str(target), **alignment}
+        results.append(entry)
 
     return results

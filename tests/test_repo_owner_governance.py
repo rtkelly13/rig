@@ -118,44 +118,44 @@ def test_audit_fails_on_owner_drift(tmp_path: pathlib.Path, mock_policy: PolicyC
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+            "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
             return_value=[tmp_path],
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value={"exists": True, "repo_name": "wrong-org/blog", "status": "EXISTS"},
         ),
-        patch("shared_utilities.repo_governance.align_repo_conventions.load_policy_config", return_value=mock_policy),
+        patch("shared_utilities.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
             return_value={"status": "PRESENT", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_pinned_shas",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value={"status": "PINNED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_check_names",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_check_names",
             return_value={"is_aligned": True, "missing": [], "warnings": {}},
         ),
     ):
@@ -170,16 +170,16 @@ def test_enforce_blocks_mutation_on_owner_drift(tmp_path: pathlib.Path, mock_pol
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+            "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
             return_value=[tmp_path],
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value={"exists": True, "repo_name": "unauthorized-owner/blog", "status": "EXISTS"},
         ),
-        patch("shared_utilities.repo_governance.align_repo_conventions.load_policy_config", return_value=mock_policy),
-        patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings") as mock_settings,
-        patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection") as mock_prot,
+        patch("shared_utilities.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
+        patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings") as mock_settings,
+        patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection") as mock_prot,
     ):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
         mock_settings.assert_not_called()

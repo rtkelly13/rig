@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass
-from functools import cache
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from shared_utilities.repo_governance.policy_config import (
     GitHubAppAccountPolicy,
     PolicyConfig,
     load_policy_config,
 )
+from shared_utilities.typed_json import decode_json
 
 
 @dataclass(frozen=True)
@@ -76,11 +76,6 @@ class SyncResult:
     messages: tuple[str, ...]
 
 
-@cache
-def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
-    return TypeAdapter(kind)
-
-
 class GitHubLookupError(RuntimeError):
     """Raised when a GitHub API lookup fails (as opposed to returning no results)."""
 
@@ -93,7 +88,7 @@ def _gh_api[T](kind: type[T], args: list[str]) -> T:
     except OSError as e:
         raise GitHubLookupError(f"gh api {' '.join(args)} could not run: {e}") from e
     try:
-        return _adapter(kind).validate_json(res.stdout)
+        return decode_json(kind, res.stdout)
     except ValidationError as e:
         raise GitHubLookupError(f"gh api {' '.join(args)} returned unexpected JSON: {e}") from e
 

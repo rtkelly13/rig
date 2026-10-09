@@ -4,25 +4,19 @@ import json
 import os
 import pathlib
 import subprocess
-import sys
-from typing import Any, cast
+from dataclasses import dataclass
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from shared_utilities.repo_governance.branch_cleanup import repo_identity
 from shared_utilities.repo_governance.policy_config import (
+    ManageDecision,
     PolicyConfig,
     load_policy_config,
     should_manage_repo,
 )
-
-
-def _compat(name: str, fallback: Any) -> Any:
-    mod = sys.modules.get("shared_utilities.repo_governance.align_repo_conventions")
-    if mod is not None and hasattr(mod, name):
-        val = getattr(mod, name)
-        if val is not fallback:
-            return val
-    return fallback
-
+from shared_utilities.typed_json import try_decode
 
 #: Where sibling personal repos live. Derived from this checkout rather than
 #: hardcoded: this repo is cloned at ``<code root>/personal/shared-utilities``,
@@ -65,7 +59,7 @@ def inspect_repo_exists(repo_path: pathlib.Path) -> dict[str, Any]:
             "message": "Local directory or .git folder missing",
         }
 
-    repo_name = _compat("get_gh_repo_name", get_gh_repo_name)(repo_path)
+    repo_name = get_gh_repo_name(repo_path)
     if not repo_name:
         return {
             "status": "NOT_LINKED_TO_GITHUB",
@@ -105,11 +99,11 @@ def inspect_repo_owner(
     config: PolicyConfig | None = None,
 ) -> dict[str, Any]:
     """Inspects whether the repository owner/organization conforms to governance policies."""
-    cfg = config or _compat("load_policy_config", load_policy_config)()
+    cfg = config or load_policy_config()
 
     full_name = repo_name
     if not full_name and repo_path:
-        full_name = _compat("get_gh_repo_name", get_gh_repo_name)(repo_path)
+        full_name = get_gh_repo_name(repo_path)
 
     if not full_name:
         return {
@@ -181,8 +175,8 @@ def inspect_repo_owner(
     }
 
 
-def is_managed_repo(repo_path: pathlib.Path) -> tuple[bool, str]:
-    """Return ``(managed, reason)`` for *repo_path*.
+def is_managed_repo(repo_path: pathlib.Path) -> ManageDecision:
+    """Decide whether *repo_path* is in scope, and why not when it is not.
 
     Governance should not touch code you merely cloned. A checkout of someone
     else's repo is indistinguishable from your own on disk, so the decision
@@ -191,21 +185,26 @@ def is_managed_repo(repo_path: pathlib.Path) -> tuple[bool, str]:
     """
     identity = repo_identity(repo_path)
     if not identity.resolved:
-        return False, "could not resolve origin"
+        return ManageDecision(managed=False, reason="could not resolve origin")
 
-    cfg = _compat("load_policy_config", load_policy_config)()
+    cfg = load_policy_config()
     decision = should_manage_repo(
         rules=cfg.repo_selection(repo_path.name),
         registered=cfg.is_registered(repo_path.name),
         is_fork=identity.is_fork,
         permission=identity.permission,
     )
-    return decision.managed, decision.reason
+    return decision
+
+
+@dataclass(slots=True, frozen=True)
+class _GhRepoName:
+    name_with_owner: Annotated[str, Field(alias="nameWithOwner")]
 
 
 def discover_org_repos(org: str) -> list[str]:
     """Discovers repositories for a GitHub organization via gh CLI with local estate fallback."""
-    cfg = _compat("load_policy_config", load_policy_config)()
+    cfg = load_policy_config()
     repos: list[str] = []
     try:
         res = subprocess.run(
@@ -214,14 +213,8 @@ def discover_org_repos(org: str) -> list[str]:
             text=True,
             check=True,
         )
-        raw_json = json.loads(res.stdout)
-        if isinstance(raw_json, list):
-            for item in cast("list[Any]", raw_json):
-                if isinstance(item, dict):
-                    item_dict = cast("dict[str, Any]", item)
-                    name_with_owner = item_dict.get("nameWithOwner")
-                    if isinstance(name_with_owner, str):
-                        repos.append(name_with_owner)
+        listed = try_decode(list[_GhRepoName], json.loads(res.stdout))
+        repos.extend(row.name_with_owner for row in listed or [])
     except Exception:
         pass
 
@@ -232,13 +225,13 @@ def discover_org_repos(org: str) -> list[str]:
             repos.append(f"{org}/{r}" if "/" not in r else r)
 
         # Also inspect local estate
-        base_dir = _compat("personal_repos_dir", personal_repos_dir)()
+        base_dir = personal_repos_dir()
         if base_dir.exists() and base_dir.is_dir():
             for child in sorted(base_dir.iterdir()):
                 if child.is_dir() and (child / ".git").exists():
                     expected = cfg.expected_owner(child.name)
                     if (expected and expected.lower() == org.lower()) or cfg.is_repo_in_org(child.name, org):
-                        gh_name = _compat("get_gh_repo_name", get_gh_repo_name)(child) or f"{org}/{child.name}"
+                        gh_name = get_gh_repo_name(child) or f"{org}/{child.name}"
                         if gh_name not in repos:
                             repos.append(gh_name)
 
@@ -259,16 +252,16 @@ def resolve_target_directories(
     filtered to those belonging to the given GitHub organization.
     """
     targets: list[pathlib.Path] = []
-    cfg = _compat("load_policy_config", load_policy_config)()
+    cfg = load_policy_config()
 
     if all_repos or (org and not path):
-        base_dir = _compat("personal_repos_dir", personal_repos_dir)()
+        base_dir = personal_repos_dir()
         if base_dir.exists() and base_dir.is_dir():
             for child in sorted(base_dir.iterdir()):
                 if not (child.is_dir() and (child / ".git").exists()):
                     continue
                 if org:
-                    gh_name = _compat("get_gh_repo_name", get_gh_repo_name)(child)
+                    gh_name = get_gh_repo_name(child)
                     expected = cfg.expected_owner(child.name)
                     in_org = (
                         (gh_name and gh_name.lower().startswith(f"{org.lower()}/"))
@@ -278,10 +271,8 @@ def resolve_target_directories(
                     if not in_org:
                         continue
 
-                if filter_unmanaged:
-                    managed, _ = _compat("is_managed_repo", is_managed_repo)(child)
-                    if not managed:
-                        continue
+                if filter_unmanaged and not is_managed_repo(child).managed:
+                    continue
                 targets.append(child)
         return targets
 
@@ -293,7 +284,7 @@ def resolve_target_directories(
 
     cwd = pathlib.Path.cwd()
     if org:
-        gh_name = _compat("get_gh_repo_name", get_gh_repo_name)(cwd)
+        gh_name = get_gh_repo_name(cwd)
         expected = cfg.expected_owner(cwd.name)
         in_org = (
             (gh_name and gh_name.lower().startswith(f"{org.lower()}/"))

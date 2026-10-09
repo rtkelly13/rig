@@ -13,6 +13,7 @@ import pathlib
 
 import pytest
 
+from shared_utilities.repo_governance import branch_cleanup
 from shared_utilities.repo_governance.branch_cleanup import (
     BranchVerdict,
     CleanupPlan,
@@ -122,6 +123,54 @@ class TestCleanupPlan:
         )
         assert [v.branch for v in plan.deletable] == ["a"]
         assert [v.branch for v in plan.of("no-pr")] == ["b"]
+
+
+class TestGhBoundary:
+    """What ``gh`` prints is decoded once; anything unreadable must never read as "no PRs"."""
+
+    @pytest.fixture
+    def gh(self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
+        replies: dict[str, str] = {}
+
+        def fake_run(args: list[str], cwd: pathlib.Path | None = None) -> str:
+            if args[:2] == ["git", "branch"]:
+                return "origin/feat/x\n"
+            if args[:3] == ["gh", "repo", "view"]:
+                return replies.get("view", "")
+            if args[:3] == ["gh", "pr", "list"]:
+                return replies.get(args[args.index("--state") + 1], "")
+            return ""
+
+        monkeypatch.setattr(branch_cleanup, "_run", fake_run)
+        branch_cleanup._repo_identity_cached.cache_clear()
+        yield replies
+        branch_cleanup._repo_identity_cached.cache_clear()
+
+    VIEW = json.dumps({"nameWithOwner": "o/r", "viewerPermission": "WRITE", "isFork": False})
+
+    def test_identity_is_decoded_from_gh_repo_view(self, gh, tmp_path):
+        gh["view"] = self.VIEW
+        assert branch_cleanup.repo_identity(tmp_path) == branch_cleanup.RepoIdentity(slug="o/r", permission="WRITE")
+
+    def test_misshapen_identity_is_unresolved(self, gh, tmp_path):
+        gh["view"] = json.dumps({"nameWithOwner": "o/r"})
+        assert not branch_cleanup.repo_identity(tmp_path).resolved
+
+    def test_pr_heads_keep_the_newest_pr_per_branch(self, gh, tmp_path):
+        gh["merged"] = json.dumps([{"number": 3, "headRefName": "a"}, {"number": 9, "headRefName": "a"}])
+        assert branch_cleanup.list_merged_pr_heads(tmp_path) == {"a": 9}
+
+    @pytest.mark.parametrize("reply", ["", "not json", json.dumps([{"number": "x"}])])
+    def test_unreadable_pr_list_is_none_not_empty(self, gh, tmp_path, reply):
+        gh["open"] = reply
+        assert branch_cleanup.list_open_pr_heads(tmp_path) is None
+
+    def test_plan_is_skipped_when_pull_requests_are_unreadable(self, gh, tmp_path):
+        gh["view"] = self.VIEW
+        gh["merged"] = json.dumps([{"number": 1, "headRefName": "feat/x"}])
+        plan = branch_cleanup.plan_cleanup(tmp_path, fetch=False)
+        assert plan.skipped == "could not read pull requests from gh"
+        assert plan.deletable == ()
 
 
 class TestGitignoreEntry:

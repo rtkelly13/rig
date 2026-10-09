@@ -31,9 +31,12 @@ import pathlib
 import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal
+
+from pydantic import Field
 
 from shared_utilities.repo_governance.policy_config import BranchCleanupRules, load_policy_config
+from shared_utilities.typed_json import try_decode
 
 __all__ = [
     "BranchVerdict",
@@ -174,17 +177,28 @@ def _fetch_repo_identity(repo_path: pathlib.Path) -> RepoIdentity:
     if not out.strip():
         return RepoIdentity()
     try:
-        parsed = json.loads(out)
+        parsed: object = json.loads(out)
     except json.JSONDecodeError:
         return RepoIdentity()
-    if not isinstance(parsed, dict):
+    view = try_decode(_RepoView, parsed)
+    if view is None:
         return RepoIdentity()
-    data = cast("dict[str, Any]", parsed)
-    return RepoIdentity(
-        slug=str(data.get("nameWithOwner") or ""),
-        permission=str(data.get("viewerPermission") or ""),
-        is_fork=bool(data.get("isFork")),
-    )
+    return RepoIdentity(slug=view.name_with_owner, permission=view.viewer_permission, is_fork=view.is_fork)
+
+
+@dataclass(slots=True, frozen=True)
+class _RepoView:
+    """The fields of ``gh repo view --json`` that decide whether a repo may be pruned."""
+
+    name_with_owner: Annotated[str, Field(alias="nameWithOwner")]
+    viewer_permission: Annotated[str, Field(alias="viewerPermission")]
+    is_fork: Annotated[bool, Field(alias="isFork")]
+
+
+@dataclass(slots=True, frozen=True)
+class _PrHead:
+    number: int
+    head_ref_name: Annotated[str, Field(alias="headRefName")]
 
 
 def can_prune(permission: str) -> bool:
@@ -192,8 +206,12 @@ def can_prune(permission: str) -> bool:
     return permission.upper() in _PUSH_PERMISSIONS
 
 
-def _pr_heads(repo_path: pathlib.Path, state: str) -> dict[str, int]:
-    """Return ``{head_ref: pr_number}`` for PRs in *state*."""
+def _pr_heads(repo_path: pathlib.Path, state: str) -> dict[str, int] | None:
+    """Return ``{head_ref: pr_number}`` for PRs in *state*, or ``None`` when ``gh`` gave no readable list.
+
+    Unreadable is not the same as empty: reading it as "no PRs" would let a branch with an
+    open PR be classified as merged and deleted.
+    """
     out = _run(
         [
             "gh",
@@ -209,33 +227,30 @@ def _pr_heads(repo_path: pathlib.Path, state: str) -> dict[str, int]:
         cwd=repo_path,
     )
     if not out.strip():
-        return {}
+        return None
     try:
-        data = json.loads(out)
+        data: object = json.loads(out)
     except json.JSONDecodeError:
-        return {}
+        return None
+    rows = try_decode(list[_PrHead], data)
+    if rows is None:
+        return None
     heads: dict[str, int] = {}
-    rows = cast("list[Any]", data) if isinstance(data, list) else []
-    for raw_item in rows:
-        if not isinstance(raw_item, dict):
-            continue
-        item = cast("dict[str, Any]", raw_item)
-        head = str(item.get("headRefName") or "")
-        number = item.get("number")
+    for row in rows:
         # Keep the highest PR number per head: a branch can be reused, and the
         # most recent PR is the one that describes its current state.
-        if head and isinstance(number, int) and number > heads.get(head, 0):
-            heads[head] = number
+        if row.head_ref_name and row.number > heads.get(row.head_ref_name, 0):
+            heads[row.head_ref_name] = row.number
     return heads
 
 
-def list_merged_pr_heads(repo_path: pathlib.Path) -> dict[str, int]:
-    """Return ``{head_ref: pr_number}`` for merged PRs."""
+def list_merged_pr_heads(repo_path: pathlib.Path) -> dict[str, int] | None:
+    """Return ``{head_ref: pr_number}`` for merged PRs, or ``None`` when unreadable."""
     return _pr_heads(repo_path, "merged")
 
 
-def list_open_pr_heads(repo_path: pathlib.Path) -> dict[str, int]:
-    """Return ``{head_ref: pr_number}`` for open PRs."""
+def list_open_pr_heads(repo_path: pathlib.Path) -> dict[str, int] | None:
+    """Return ``{head_ref: pr_number}`` for open PRs, or ``None`` when unreadable."""
     return _pr_heads(repo_path, "open")
 
 
@@ -297,12 +312,13 @@ def plan_cleanup(repo_path: pathlib.Path, *, fetch: bool = True) -> CleanupPlan:
         return CleanupPlan(repo=repo_path.name, verdicts=(), slug=identity.slug, skipped="cleanup disabled in policy")
 
     branches = list_remote_branches(repo_path, fetch=fetch)
-    verdicts = classify_branches(
-        branches,
-        merged_heads=list_merged_pr_heads(repo_path),
-        open_heads=list_open_pr_heads(repo_path),
-        rules=rules,
-    )
+    merged_heads = list_merged_pr_heads(repo_path)
+    open_heads = list_open_pr_heads(repo_path)
+    if merged_heads is None or open_heads is None:
+        return CleanupPlan(
+            repo=repo_path.name, verdicts=(), slug=identity.slug, skipped="could not read pull requests from gh"
+        )
+    verdicts = classify_branches(branches, merged_heads=merged_heads, open_heads=open_heads, rules=rules)
     return CleanupPlan(repo=repo_path.name, verdicts=verdicts, slug=identity.slug)
 
 

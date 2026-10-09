@@ -14,9 +14,10 @@ See `docs/repo-governance.md` for why, and for the incidents that prompted both.
 import difflib
 import pathlib
 import re
-from typing import cast
 
 import yaml
+
+from shared_utilities.typed_json import try_decode
 
 # Lowercase, snake_case or kebab-case, at most two words. One optional separator,
 # so `pr_title` and `pr-checks` pass, and `build_and_test_everything` does not.
@@ -148,9 +149,7 @@ def _load_workflow(path: pathlib.Path) -> dict[object, object] | None:
         loaded: object = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (yaml.YAMLError, OSError):
         return None
-    if isinstance(loaded, dict):
-        return cast("dict[object, object]", loaded)
-    return None
+    return try_decode(dict[object, object], loaded)
 
 
 def _workflow_triggers(doc: dict[object, object]) -> list[str]:
@@ -160,12 +159,14 @@ def _workflow_triggers(doc: dict[object, object]) -> list[str]:
     the string `"on"`. Reading only `doc["on"]` finds nothing in any real workflow file.
     """
     raw = doc.get("on", doc.get(True))
-    if isinstance(raw, dict):
-        return [str(key) for key in cast("dict[object, object]", raw)]
-    if isinstance(raw, list):
-        return [str(item) for item in cast("list[object]", raw)]
     if raw is None:
         return []
+    by_name = try_decode(dict[object, object], raw)
+    if by_name is not None:
+        return [str(key) for key in by_name]
+    listed = try_decode(list[object], raw)
+    if listed is not None:
+        return [str(item) for item in listed]
     return [str(raw)]
 
 
@@ -186,11 +187,11 @@ def discover_pr_check_names(repo_path: pathlib.Path) -> dict[str, str]:
         if doc is None or "pull_request" not in _workflow_triggers(doc):
             continue
 
-        jobs = doc.get("jobs")
-        if not isinstance(jobs, dict):
+        jobs = try_decode(dict[object, object], doc.get("jobs"))
+        if jobs is None:
             continue
-        for job_id, job in cast("dict[object, object]", jobs).items():
-            job_map = cast("dict[object, object]", job) if isinstance(job, dict) else {}
+        for job_id, job in jobs.items():
+            job_map = try_decode(dict[object, object], job) or {}
             name = str(job_map.get("name", job_id))
             found.setdefault(name, f"{path.name} :: {job_id}")
 

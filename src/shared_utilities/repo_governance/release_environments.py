@@ -15,14 +15,17 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import dataclass
-from typing import Any, cast
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from shared_utilities.typed_json import try_decode
 
 from .policy_config import EnvironmentPolicy
 
 __all__ = [
     "Action",
     "CurrentEnvironment",
+    "EnvironmentSync",
     "fetch_current_environments",
     "plan_environment_actions",
     "sync_repo_environments",
@@ -90,69 +93,101 @@ def plan_environment_actions(
     return actions
 
 
-def _gh_api(
-    method: str, endpoint: str, payload: dict[str, Any] | None = None
-) -> tuple[int, dict[str, Any] | list[Any] | None, str]:
-    """Run one `gh api` call. Returns (exit code, parsed body or None, stderr)."""
+@dataclass(frozen=True, slots=True)
+class EnvironmentSync:
+    """What :func:`sync_repo_environments` decided and the log of what it did about it."""
+
+    actions: list[Action]
+    log: list[str] = field(default_factory=list[str])
+
+
+@dataclass(frozen=True, slots=True)
+class _GhCall:
+    code: int
+    body: object
+    stderr: str
+
+
+@dataclass(frozen=True, slots=True)
+class _GhUser:
+    id: int
+
+
+@dataclass(frozen=True, slots=True)
+class _GhEnvironment:
+    name: str
+    wait_timer: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _GhEnvironmentList:
+    """The list endpoint wraps the array: ``{"total_count": n, "environments": [...]}``."""
+
+    environments: list[_GhEnvironment]
+
+
+@dataclass(frozen=True, slots=True)
+class _GhReviewerAccount:
+    """A user reviewer carries ``login``; a team reviewer does not and is not counted."""
+
+    login: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _GhReviewerEntry:
+    reviewer: _GhReviewerAccount
+
+
+@dataclass(frozen=True, slots=True)
+class _GhDeployReviewers:
+    reviewers: list[_GhReviewerEntry]
+
+
+def _gh_api(method: str, endpoint: str, payload: Mapping[str, object] | None = None) -> _GhCall:
+    """Run one `gh api` call; ``body`` is the parsed JSON, or ``None`` when there was none."""
     cmd = ["gh", "api", "-X", method, endpoint]
     if payload is not None:
         cmd.extend(["--input", "-"])
     res = subprocess.run(
         cmd, input=json.dumps(payload) if payload is not None else None, capture_output=True, text=True
     )
-    body: dict[str, Any] | list[Any] | None = None
+    body: object = None
     if res.stdout.strip():
         try:
-            parsed = json.loads(res.stdout)
-            body = cast("dict[str, Any] | list[Any] | None", parsed)
+            body = json.loads(res.stdout)
         except json.JSONDecodeError:
             body = None
-    return res.returncode, body, res.stderr.strip()
+    return _GhCall(code=res.returncode, body=body, stderr=res.stderr.strip())
 
 
 def _user_id(login: str) -> int | None:
-    code, body, _ = _gh_api("GET", f"users/{login}")
-    if code != 0 or not isinstance(body, dict):
+    call = _gh_api("GET", f"users/{login}")
+    user = try_decode(_GhUser, call.body) if call.code == 0 else None
+    return user.id if user else None
+
+
+def _deploy_reviewers(repo_name: str, environment: str) -> tuple[str, ...] | None:
+    """User reviewer logins, or ``None`` when GitHub does not serve the protection rules for this repo."""
+    call = _gh_api("GET", f"repos/{repo_name}/environments/{environment}/deploy_reviewers")
+    served = try_decode(_GhDeployReviewers, call.body) if call.code == 0 else None
+    if served is None:
         return None
-    raw = body.get("id")
-    return int(raw) if isinstance(raw, int) else None
+    return tuple(entry.reviewer.login for entry in served.reviewers if entry.reviewer.login)
 
 
 def fetch_current_environments(repo_name: str) -> dict[str, CurrentEnvironment]:
     """Read every environment on *repo_name*, tolerating unserved protection endpoints."""
-    code, body, _ = _gh_api("GET", f"repos/{repo_name}/environments")
-    if code != 0 or not isinstance(body, dict):
+    call = _gh_api("GET", f"repos/{repo_name}/environments")
+    listed = try_decode(_GhEnvironmentList, call.body) if call.code == 0 else None
+    if listed is None:
         return {}
-    # The list endpoint wraps the array: {"total_count": n, "environments": [...]}.
-    raw_list = body.get("environments")
-    if not isinstance(raw_list, list):
-        return {}
-
-    envs: dict[str, CurrentEnvironment] = {}
-    raw_envs = cast("list[dict[str, Any]]", raw_list)
-    for item in raw_envs:
-        name = str(item.get("name") or "")
-        if not name:
-            continue
-        wait_timer = int(item.get("wait_timer") or 0)
-        reviewers: tuple[str, ...] | None = None
-        rc, rbody, _ = _gh_api("GET", f"repos/{repo_name}/environments/{name}/deploy_reviewers")
-        if rc == 0 and isinstance(rbody, dict):
-            raw_reviewers = rbody.get("reviewers")
-            if isinstance(raw_reviewers, list):
-                entries = cast("list[Any]", raw_reviewers)
-                logins: list[str] = []
-                for entry in entries:
-                    if not isinstance(entry, dict):
-                        continue
-                    reviewer = cast("dict[str, Any]", entry).get("reviewer")
-                    if isinstance(reviewer, dict):
-                        login = cast("dict[str, Any]", reviewer).get("login")
-                        if isinstance(login, str):
-                            logins.append(login)
-                reviewers = tuple(logins)
-        envs[name] = CurrentEnvironment(name=name, wait_timer=wait_timer, reviewers=reviewers)
-    return envs
+    return {
+        env.name: CurrentEnvironment(
+            name=env.name, wait_timer=env.wait_timer, reviewers=_deploy_reviewers(repo_name, env.name)
+        )
+        for env in listed.environments
+        if env.name
+    }
 
 
 def sync_repo_environments(
@@ -160,8 +195,8 @@ def sync_repo_environments(
     desired: dict[str, EnvironmentPolicy],
     *,
     dry_run: bool = False,
-) -> tuple[list[Action], list[str]]:
-    """Apply the plan. Returns (actions taken, log lines)."""
+) -> EnvironmentSync:
+    """Apply the plan, returning the actions it decided on and a log line per action."""
     current = fetch_current_environments(repo_name)
     actions = plan_environment_actions(desired, current)
     log: list[str] = []
@@ -176,24 +211,29 @@ def sync_repo_environments(
 
         policy = desired[action.environment]
         if action.kind == "create":
-            payload: dict[str, Any] = {"wait_timer": policy.wait_timer}
-            code, _, err = _gh_api("PUT", f"repos/{repo_name}/environments/{action.environment}", payload)
-            log.append(f"created {action.environment}" if code == 0 else f"FAILED create {action.environment}: {err}")
+            call = _gh_api(
+                "PUT", f"repos/{repo_name}/environments/{action.environment}", {"wait_timer": policy.wait_timer}
+            )
+            log.append(
+                f"created {action.environment}"
+                if call.code == 0
+                else f"FAILED create {action.environment}: {call.stderr}"
+            )
 
         elif action.kind == "wait-timer":
-            code, _, err = _gh_api(
+            call = _gh_api(
                 "PUT",
                 f"repos/{repo_name}/environments/{action.environment}",
                 {"wait_timer": policy.wait_timer},
             )
             log.append(
                 f"updated wait_timer on {action.environment}"
-                if code == 0
-                else f"FAILED wait_timer {action.environment}: {err}"
+                if call.code == 0
+                else f"FAILED wait_timer {action.environment}: {call.stderr}"
             )
 
         elif action.kind == "add-reviewers" and policy.reviewers:
-            reviewers: list[dict[str, Any]] = []
+            reviewers: list[dict[str, object]] = []
             for login in policy.reviewers:
                 uid = _user_id(login)
                 if uid is None:
@@ -202,14 +242,14 @@ def sync_repo_environments(
                     break
                 reviewers.append({"reviewer_type": "User", "id": uid})
             if reviewers:
-                code, _, err = _gh_api(
+                call = _gh_api(
                     "PATCH",
                     f"repos/{repo_name}/environments/{action.environment}/deploy_reviewers",
                     {"reviewers": reviewers},
                 )
-                if code != 0:
-                    log.append(f"FAILED add-reviewers {action.environment}: {err}")
+                if call.code != 0:
+                    log.append(f"FAILED add-reviewers {action.environment}: {call.stderr}")
                 else:
                     log.append(f"configured reviewers on {action.environment}")
 
-    return actions, log
+    return EnvironmentSync(actions=actions, log=log)

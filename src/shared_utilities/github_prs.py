@@ -23,10 +23,11 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from functools import cache
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field
+
+from shared_utilities.typed_json import decode, try_decode, try_decode_json
 
 LOCK_LABEL = "locked-merging"
 AUTOMERGE_LABEL = "automerge"
@@ -417,32 +418,9 @@ class _Body:
     errors: tuple[_GraphQlError, ...] | None = None
 
 
-@cache
-def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
-    return TypeAdapter(kind)
-
-
-def _validate[T](kind: type[T], value: object) -> T:
-    return _adapter(kind).validate_python(value)
-
-
-def _decode[T](kind: type[T], value: object) -> T | None:
-    try:
-        return _validate(kind, value)
-    except ValidationError:
-        return None
-
-
-def _decode_json[T](kind: type[T], text: str) -> T | None:
-    try:
-        return _adapter(kind).validate_json(text)
-    except ValidationError:
-        return None
-
-
 def parse_open_pr(node: object) -> OpenPr:
     """One node of the open-PR listing. Raises ``pydantic.ValidationError`` (a ``ValueError``) when misshapen."""
-    return _open_pr(_validate(_OpenNode, node))
+    return _open_pr(decode(_OpenNode, node))
 
 
 def _open_pr(pr: _OpenNode) -> OpenPr:
@@ -483,7 +461,7 @@ def _run(runner: GhRunner, query: str) -> _Answer:
     ``gh`` exits 1 when any alias fails (a PR number that does not exist) but still prints the data.
     """
     result = runner(query)
-    body = (_decode_json(_Body, result.stdout) if result.stdout.strip() else None) or _Body()
+    body = (try_decode_json(_Body, result.stdout) if result.stdout.strip() else None) or _Body()
     alias_errors: dict[str, str] = {}
     messages: list[str] = []
     for error in body.errors or ():
@@ -501,7 +479,7 @@ def _run(runner: GhRunner, query: str) -> _Answer:
 def _lookup_state(answer: _Answer, number: int) -> PrState:
     alias = f"pr{number}"
     raw = answer.repository.get(alias)
-    lookup = _decode(_Lookup, raw)
+    lookup = try_decode(_Lookup, raw)
     if lookup is None:
         return PrState("UNKNOWN", answer.alias_errors.get(alias, "not found"))
     details = _details(lookup)
@@ -518,7 +496,7 @@ def _open_list(answer: _Answer) -> _OpenList:
     raw = answer.repository.get("open")
     if raw is None:
         return _OpenList()
-    listing = _decode(_OpenList, raw)
+    listing = try_decode(_OpenList, raw)
     if listing is None:
         # Chains built from a partial list would be wrong, so this fails the repository.
         raise _GhError("unreadable open-PR list")
@@ -527,7 +505,7 @@ def _open_list(answer: _Answer) -> _OpenList:
 
 def parse_details(node: object) -> PrDetails:
     """What a PR lookup says about size, review and checks. Every field is optional."""
-    return _details(_decode(_Lookup, node) or _Lookup())
+    return _details(try_decode(_Lookup, node) or _Lookup())
 
 
 def _details(lookup: _Lookup) -> PrDetails:

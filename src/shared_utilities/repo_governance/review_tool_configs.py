@@ -5,14 +5,13 @@ from __future__ import annotations
 import os
 import pathlib
 from dataclasses import dataclass
-from functools import cache
 from typing import Literal
 
 import yaml
-from pydantic import TypeAdapter, ValidationError
 
 from shared_utilities.repo_governance.github_apps_manager import is_repo_disallowed
 from shared_utilities.repo_governance.policy_config import PolicyConfig, load_policy_config
+from shared_utilities.typed_json import try_decode
 
 
 @dataclass(slots=True, frozen=True)
@@ -56,18 +55,6 @@ class _Reviews:
 @dataclass(slots=True, frozen=True)
 class _CodeRabbitYaml:
     reviews: _Reviews | None = None
-
-
-@cache
-def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
-    return TypeAdapter(kind)
-
-
-def _decode[T](kind: type[T], value: object) -> T | None:
-    try:
-        return _adapter(kind).validate_python(value)
-    except ValidationError:
-        return None
 
 
 DEFAULT_CODERABBIT_YAML = """# CodeRabbit Configuration (Governed by shared-utilities)
@@ -429,7 +416,7 @@ def _coderabbit_auto_review_disabled(config_file: pathlib.Path) -> bool:
         data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return False
-    parsed = _decode(_CodeRabbitYaml, data)
+    parsed = try_decode(_CodeRabbitYaml, data)
     auto = parsed.reviews.auto_review if parsed and parsed.reviews else None
     return auto is not None and auto.enabled is False
 

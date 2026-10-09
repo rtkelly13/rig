@@ -34,8 +34,13 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Annotated, Any
+
+from pydantic import Field
+
+from shared_utilities.typed_json import try_decode
 
 __all__ = [
     "CreatedDeployment",
@@ -95,6 +100,14 @@ class Finding:
     rule: str
     severity: str  # "error" | "warn"
     detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAudit:
+    """One project's facts and what the audit found in them."""
+
+    facts: ProjectFacts
+    findings: list[Finding]
 
 
 def ref_is_allowed(ref: str, facts: ProjectFacts) -> bool:
@@ -217,7 +230,7 @@ def _freshness_findings(facts: ProjectFacts, recent: list[CreatedDeployment]) ->
 # -- I/O ------------------------------------------------------------
 
 
-def token_is_live(entry: dict[str, Any], now_s: float) -> bool:
+def token_is_live(entry: Mapping[str, object], now_s: float) -> bool:
     """True if a CLI auth entry's token is usable right now.
 
     The CLI stores a rotating OAuth token with an ``expiresAt``; a direct API
@@ -284,10 +297,6 @@ def _refresh_through_cli(auth_file: pathlib.Path) -> str | None:
     return token if isinstance(token, str) and token else None
 
 
-def _ms(raw: Any) -> int:
-    return int(raw or 0)
-
-
 def _open_https(req: urllib.request.Request) -> Any:
     """Open a request, refusing any scheme other than https.
 
@@ -300,7 +309,7 @@ def _open_https(req: urllib.request.Request) -> Any:
     return urllib.request.urlopen(req)  # nosec B310 - scheme checked immediately above
 
 
-def _get(path: str, params: dict[str, str], token: str) -> Any:
+def _get(path: str, params: dict[str, str], token: str) -> object:
     """One authenticated Vercel API GET, stdlib only — no new dependency to lock."""
     query = urllib.parse.urlencode(params)
     request = urllib.request.Request(
@@ -311,9 +320,64 @@ def _get(path: str, params: dict[str, str], token: str) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
-def _dict(raw: Any) -> dict[str, Any]:
-    """Typed view of a JSON object — bare ``{}`` literals infer as Unknown-valued."""
-    return cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+def _dict(raw: object) -> dict[str, object]:
+    """A JSON object's members, or none when *raw* is not an object."""
+    return try_decode(dict[str, object], raw) or {}
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelLink:
+    """A project's git link; CLI-deployed projects have none, or one without ``repo``."""
+
+    repo: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelGitOptions:
+    create_deployments: Annotated[str | None, Field(alias="createDeployments")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelProject:
+    id: str
+    name: str
+    link: _VercelLink | None = None
+    root_directory: Annotated[str | None, Field(alias="rootDirectory")] = None
+    production_branch: Annotated[str | None, Field(alias="productionBranch")] = None
+    git_provider_options: Annotated[_VercelGitOptions | None, Field(alias="gitProviderOptions")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelProjects:
+    projects: list[_VercelProject]
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelDeploymentMeta:
+    github_commit_ref: Annotated[str | None, Field(alias="githubCommitRef")] = None
+    github_commit_sha: Annotated[str | None, Field(alias="githubCommitSha")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelDeployment:
+    state: str
+    created_at: Annotated[int, Field(alias="createdAt")]
+    target: str | None = None
+    meta: _VercelDeploymentMeta | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelDeployments:
+    deployments: list[_VercelDeployment]
+
+
+@dataclass(frozen=True, slots=True)
+class _CheckoutFacts:
+    """What the local checkout says: see :class:`ProjectFacts` for ``allow``/``deny``/``head_sha``."""
+
+    allow: tuple[str, ...] | None = None
+    deny: tuple[str, ...] | None = None
+    head_sha: str | None = None
 
 
 def audit_projects(
@@ -322,48 +386,60 @@ def audit_projects(
     window_days: int,
     repos_dir: pathlib.Path | None = None,
     only_repo: str | None = None,
-) -> list[tuple[ProjectFacts, list[Finding]]]:
+) -> list[ProjectAudit]:
     """Fetch facts per project and plan. ``only_repo`` narrows to one repo's projects."""
     token = vercel_token()
     now_ms = int(time.time() * 1000)
-    listing = _get("/v9/projects", {"teamId": team_id, "limit": "100"}, token)
-    projects = cast("list[dict[str, Any]]", listing["projects"])
-    results: list[tuple[ProjectFacts, list[Finding]]] = []
-    for project in projects:
-        link = _dict(project.get("link"))
-        repo = link.get("repo")
-        if not isinstance(repo, str):
+    listing = try_decode(_VercelProjects, _get("/v9/projects", {"teamId": team_id, "limit": "100"}, token))
+    if listing is None:
+        raise RuntimeError("Vercel /v9/projects returned an unreadable project list")
+    results: list[ProjectAudit] = []
+    for project in listing.projects:
+        repo = project.link.repo if project.link else None
+        if repo is None:
             continue  # CLI-deployed project: no pushes, no budget burn
         if only_repo and repo != only_repo:
             continue
         raw = _get(
             "/v6/deployments",
-            {"teamId": team_id, "projectId": str(project["id"]), "limit": "100"},
+            {"teamId": team_id, "projectId": project.id, "limit": "100"},
             token,
         )
-        deployments = cast("list[dict[str, Any]]", raw["deployments"])
+        deployments = try_decode(_VercelDeployments, raw)
         recent = tuple(
             CreatedDeployment(
-                ref=str(_dict(d.get("meta")).get("githubCommitRef") or "?"),
-                target=d.get("target"),
-                state=str(d.get("state")),
-                created_at_ms=_ms(d.get("createdAt")),
-                commit_sha=_dict(d.get("meta")).get("githubCommitSha"),
+                ref=(d.meta.github_commit_ref if d.meta else None) or "?",
+                target=d.target,
+                state=d.state,
+                created_at_ms=d.created_at,
+                commit_sha=d.meta.github_commit_sha if d.meta else None,
             )
-            for d in deployments
+            for d in (deployments.deployments if deployments else ())
         )
-        allow, deny, head_sha = _repo_facts(repo, project.get("rootDirectory"), repos_dir)
+        checkout = _repo_facts(repo, project.root_directory, repos_dir)
         facts = ProjectFacts(
-            name=str(project["name"]),
+            name=project.name,
             repo=repo,
-            create_deployments=_dict(project.get("gitProviderOptions")).get("createDeployments"),
-            production_ref=str(project.get("productionBranch") or "main"),
-            allow=allow,
-            deny=deny,
+            create_deployments=project.git_provider_options.create_deployments
+            if project.git_provider_options
+            else None,
+            production_ref=project.production_branch or "main",
+            allow=checkout.allow,
+            deny=checkout.deny,
             recent_deployments=recent,
-            head_sha=head_sha,
+            head_sha=checkout.head_sha,
         )
-        results.append((facts, plan_project_findings(facts, now_ms=now_ms, window_days=window_days)))
+        findings = plan_project_findings(facts, now_ms=now_ms, window_days=window_days)
+        if deployments is None:
+            findings.append(
+                Finding(
+                    project.name,
+                    "deployments-unreadable",
+                    "warn",
+                    "Vercel /v6/deployments returned an unreadable response; deployment rules were not evaluated.",
+                )
+            )
+        results.append(ProjectAudit(facts, findings))
     return results
 
 
@@ -371,7 +447,7 @@ def _repo_facts(
     repo: str,
     root_directory: str | None,
     repos_dir: pathlib.Path | None,
-) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None, str | None]:
+) -> _CheckoutFacts:
     """Read the local checkout: the vercel.json creation map and the branch tip.
 
     A repo that is not checked out contributes ``None``s — absence is not a finding,
@@ -381,22 +457,20 @@ def _repo_facts(
     deny: tuple[str, ...] | None = None
     head_sha: str | None = None
     if repos_dir is None:
-        return None, None, None
+        return _CheckoutFacts()
     checkout = repos_dir / repo
     if not checkout.is_dir():
-        return None, None, None
+        return _CheckoutFacts()
     vercel_json = checkout / (root_directory or "") / "vercel.json"
     try:
         loaded: object = json.loads(vercel_json.read_text())
     except (OSError, json.JSONDecodeError):
         loaded = None
-    config = cast("dict[str, Any]", loaded) if isinstance(loaded, dict) else {}
-    git_section = _dict(config.get("git"))
-    deployment_enabled = git_section.get("deploymentEnabled")
-    if isinstance(deployment_enabled, dict):
-        entries = cast("dict[str, Any]", deployment_enabled)
-        allow = tuple(str(k) for k, v in entries.items() if v is True)
-        deny = tuple(str(k) for k, v in entries.items() if v is False)
+    deployment_enabled = _dict(_dict(loaded).get("git")).get("deploymentEnabled")
+    entries = try_decode(dict[str, object], deployment_enabled)
+    if entries is not None:
+        allow = tuple(k for k, v in entries.items() if v is True)
+        deny = tuple(k for k, v in entries.items() if v is False)
     elif deployment_enabled is False:
         allow, deny = (), ("**",)
     head = subprocess.run(
@@ -406,4 +480,4 @@ def _repo_facts(
     )
     if head.returncode == 0:
         head_sha = head.stdout.strip() or None
-    return allow, deny, head_sha
+    return _CheckoutFacts(allow=allow, deny=deny, head_sha=head_sha)

@@ -27,10 +27,11 @@ import pathlib
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
 from typing import Annotated
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field
+
+from shared_utilities.typed_json import try_decode_json
 
 #: One GraphQL page. GitHub caps `first` at 100.
 PAGE = 100
@@ -147,11 +148,6 @@ class _RepoView:
     name: str | None = None
 
 
-@cache
-def _adapter[T](kind: type[T]) -> TypeAdapter[T]:
-    return TypeAdapter(kind)
-
-
 def _gh_json[T](kind: type[T], args: list[str], cwd: pathlib.Path, timeout: int) -> T | None:
     """Run one `gh` call and decode its JSON stdout. Returns None on any failure."""
     try:
@@ -167,10 +163,7 @@ def _gh_json[T](kind: type[T], args: list[str], cwd: pathlib.Path, timeout: int)
         return None
     if done.returncode != 0 or not done.stdout.strip():
         return None
-    try:
-        return _adapter(kind).validate_json(done.stdout)
-    except ValidationError:
-        return None
+    return try_decode_json(kind, done.stdout)
 
 
 type _Extract = Callable[[list[str], pathlib.Path], _Connection | None]

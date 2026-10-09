@@ -13,17 +13,19 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel, Field
 
 from shared_utilities.repo_governance.policy_config import load_policy_config
+from shared_utilities.repo_governance.sync_outcome import SyncOutcome
 
 TEMPLATES_DIR = Path(__file__).parent / "templates" / "oss"
 
-TEMPLATE_MAPPINGS: list[tuple[str, str]] = [
-    ("bug_report.yml.jinja", ".github/ISSUE_TEMPLATE/bug_report.yml"),
-    ("feature_request.yml.jinja", ".github/ISSUE_TEMPLATE/feature_request.yml"),
-    ("config.yml.jinja", ".github/ISSUE_TEMPLATE/config.yml"),
-    ("PULL_REQUEST_TEMPLATE.md.jinja", ".github/PULL_REQUEST_TEMPLATE.md"),
-    ("CONTRIBUTING.md.jinja", "CONTRIBUTING.md"),
-    ("CODE_OF_CONDUCT.md.jinja", "CODE_OF_CONDUCT.md"),
-]
+#: Template file -> path it renders to in the target repo.
+TEMPLATE_MAPPINGS: dict[str, str] = {
+    "bug_report.yml.jinja": ".github/ISSUE_TEMPLATE/bug_report.yml",
+    "feature_request.yml.jinja": ".github/ISSUE_TEMPLATE/feature_request.yml",
+    "config.yml.jinja": ".github/ISSUE_TEMPLATE/config.yml",
+    "PULL_REQUEST_TEMPLATE.md.jinja": ".github/PULL_REQUEST_TEMPLATE.md",
+    "CONTRIBUTING.md.jinja": "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md.jinja": "CODE_OF_CONDUCT.md",
+}
 
 
 class OSSTemplateAudit(BaseModel):
@@ -63,7 +65,7 @@ def inspect_oss_templates(repo_path: Path) -> OSSTemplatesAuditResult:
     missing: list[str] = []
     aligned: list[str] = []
 
-    for _, target_rel in TEMPLATE_MAPPINGS:
+    for target_rel in TEMPLATE_MAPPINGS.values():
         file_path = repo_path / target_rel
         exists = file_path.exists()
         if exists:
@@ -101,7 +103,7 @@ def sync_oss_templates(
     repo_path: Path,
     context: dict[str, Any] | None = None,
     dry_run: bool = False,
-) -> tuple[bool, list[str]]:
+) -> SyncOutcome:
     """Renders and writes all standard OSS templates to the target repository."""
     cfg = load_policy_config()
     ctx = context or {}
@@ -114,7 +116,7 @@ def sync_oss_templates(
     changes: list[str] = []
     any_changed = False
 
-    for tmpl_file, target_rel in TEMPLATE_MAPPINGS:
+    for tmpl_file, target_rel in TEMPLATE_MAPPINGS.items():
         template = env.get_template(tmpl_file)
         rendered = template.render(**ctx)
         target_path = repo_path / target_rel
@@ -133,4 +135,4 @@ def sync_oss_templates(
             target_path.write_text(rendered.strip() + "\n", encoding="utf-8")
             changes.append(f"Wrote {target_rel}")
 
-    return any_changed, changes
+    return SyncOutcome(changed=any_changed, messages=changes)

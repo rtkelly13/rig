@@ -44,14 +44,14 @@ def test_inspect_and_align_license(tmp_path: Path):
     assert any("No LICENSE file found" in d for d in res.details)
 
     # 2. Dry-run align
-    changed, msg = align_license(tmp_path, license_type="MIT", copyright_holder="Ryan Kelly", dry_run=True)
-    assert changed
-    assert "[Dry Run]" in msg
+    aligned = align_license(tmp_path, license_type="MIT", copyright_holder="Ryan Kelly", dry_run=True)
+    assert aligned.changed
+    assert "[Dry Run]" in aligned.message
     assert not (tmp_path / "LICENSE").exists()
 
     # 3. Actual align
-    changed, msg = align_license(tmp_path, license_type="MIT", copyright_holder="Ryan Kelly", dry_run=False)
-    assert changed
+    aligned = align_license(tmp_path, license_type="MIT", copyright_holder="Ryan Kelly", dry_run=False)
+    assert aligned.changed
     assert (tmp_path / "LICENSE").exists()
 
     # 4. Inspect aligned license
@@ -63,9 +63,9 @@ def test_inspect_and_align_license(tmp_path: Path):
     assert res.copyright_years_valid
 
     # 5. Idempotent re-align
-    changed, msg = align_license(tmp_path, license_type="MIT", copyright_holder="Ryan Kelly", dry_run=False)
-    assert not changed
-    assert "Already up to date" in msg
+    aligned = align_license(tmp_path, license_type="MIT", copyright_holder="Ryan Kelly", dry_run=False)
+    assert not aligned.changed
+    assert "Already up to date" in aligned.message
 
 
 def test_inspect_wrong_license_type(tmp_path: Path):

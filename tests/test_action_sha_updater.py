@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 from typer.testing import CliRunner
 
 from shared_utilities.repo_governance.action_sha_updater import app, fetch_latest_release
+from shared_utilities.repo_governance.repo_hygiene import ActionPin
 
 runner = CliRunner()
 
@@ -20,9 +21,9 @@ def test_fetch_latest_release_success():
             MagicMock(__enter__=MagicMock(return_value=mock_resp_commit)),
         ]
 
-        sha, tag = fetch_latest_release("actions/checkout")
-        assert tag == "v4.2.2"
-        assert sha == "11bd71901bbe5b1630ceea73d27597364c9af683"
+        assert fetch_latest_release("actions/checkout") == ActionPin(
+            sha="11bd71901bbe5b1630ceea73d27597364c9af683", tag="v4.2.2"
+        )
 
 
 def test_update_map_dry_run(tmp_path):
@@ -31,7 +32,7 @@ def test_update_map_dry_run(tmp_path):
 
     with patch(
         "shared_utilities.repo_governance.action_sha_updater.fetch_latest_release",
-        return_value=("new_sha", "v4.2.2"),
+        return_value=ActionPin(sha="new_sha", tag="v4.2.2"),
     ):
         result = runner.invoke(app, ["--map-file", str(map_file), "--dry-run"])
         assert result.exit_code == 0

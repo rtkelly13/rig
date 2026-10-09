@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 import pathlib
 import re
-from typing import Any
+from dataclasses import dataclass
+from typing import Required, TypedDict
+
+from shared_utilities.typed_json import decode
 
 EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
 
@@ -21,12 +24,23 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 AGENTS_CONVENTIONS_HEADING = "## 🛑 Repository Conventions & Workflow Policy"
 
 
+class HygieneResult(TypedDict, total=False):
+    """Outcome of one in-repo hygiene inspection or alignment."""
+
+    status: Required[str]
+    is_aligned: bool
+    file: str
+    files: list[str]
+    reason: str
+    unpinned_count: int
+
+
 def _conventions_present(content: str) -> bool:
     """Return True if the governance-owned conventions section already exists."""
     return AGENTS_CONVENTIONS_HEADING in content or "Repository Conventions & Workflow Policy" in content
 
 
-def inspect_agents_md(repo_path: pathlib.Path) -> dict[str, Any]:
+def inspect_agents_md(repo_path: pathlib.Path) -> HygieneResult:
     """Inspects if AGENTS.md exists and contains expected governance directives."""
     agents_file = repo_path / "AGENTS.md"
     if not agents_file.exists():
@@ -38,7 +52,7 @@ def inspect_agents_md(repo_path: pathlib.Path) -> dict[str, Any]:
     return {"status": "PARTIAL", "is_aligned": False}
 
 
-def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResult:
     """Ensures AGENTS.md exists and declares the governance conventions section.
 
     Creates the file when missing and appends the expected block when the section
@@ -75,7 +89,7 @@ def align_agents_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str,
     return {"status": "already_configured", "file": str(agents_file)}
 
 
-def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
+def inspect_npmrc(repo_path: pathlib.Path) -> HygieneResult:
     """Inspects if .npmrc is present and configured for GitHub Packages."""
     package_json = repo_path / "package.json"
     if not package_json.exists():
@@ -90,7 +104,7 @@ def inspect_npmrc(repo_path: pathlib.Path) -> dict[str, Any]:
     return {"status": "MISSING / DRIFTED", "is_aligned": False}
 
 
-def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResult:
     """Ensures .npmrc is configured for GitHub Packages if package.json is present."""
     package_json = repo_path / "package.json"
     if not package_json.exists():
@@ -113,7 +127,7 @@ def align_npmrc(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any
     return {"status": "aligned", "file": str(npmrc_file)}
 
 
-def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
+def inspect_ci_workflow(repo_path: pathlib.Path) -> HygieneResult:
     """Inspects if .github/workflows/ contains a CI workflow file."""
     workflows_dir = repo_path / ".github" / "workflows"
     if workflows_dir.exists() and (any(workflows_dir.glob("*.yml")) or any(workflows_dir.glob("*.yaml"))):
@@ -121,22 +135,30 @@ def inspect_ci_workflow(repo_path: pathlib.Path) -> dict[str, Any]:
     return {"status": "MISSING", "is_aligned": False}
 
 
-def load_action_sha_map() -> dict[str, tuple[str, str]]:
+@dataclass(frozen=True, slots=True)
+class ActionPin:
+    """The commit an action's version tag resolves to; ``action_shas.json`` stores it as ``[sha, tag]``."""
+
+    sha: str
+    tag: str
+
+
+def load_action_sha_map() -> dict[str, ActionPin]:
     """Loads ACTION_SHA_MAP from action_shas.json file."""
     json_path = pathlib.Path(__file__).parent / "action_shas.json"
     if json_path.exists():
-        data = json.loads(json_path.read_text(encoding="utf-8"))
-        return {k: (v[0], v[1]) for k, v in data.items()}
+        data = decode(dict[str, list[str]], json.loads(json_path.read_text(encoding="utf-8")))
+        return {k: ActionPin(sha=v[0], tag=v[1]) for k, v in data.items()}
     return {}
 
 
-ACTION_SHA_MAP: dict[str, tuple[str, str]] = load_action_sha_map()
+ACTION_SHA_MAP: dict[str, ActionPin] = load_action_sha_map()
 
 HEX_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
 USES_PATTERN = re.compile(r"(uses:\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)(.*)")
 
 
-def inspect_pinned_shas(repo_path: pathlib.Path) -> dict[str, Any]:
+def inspect_pinned_shas(repo_path: pathlib.Path) -> HygieneResult:
     """Inspects if workflow files under .github/workflows/ have pinned commit SHAs."""
     workflows_dir = repo_path / ".github" / "workflows"
     if not workflows_dir.exists():
@@ -166,7 +188,7 @@ def inspect_pinned_shas(repo_path: pathlib.Path) -> dict[str, Any]:
     }
 
 
-def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResult:
     """Pins unpinned GitHub actions in .github/workflows/*.yml to full commit SHAs."""
     workflows_dir = repo_path / ".github" / "workflows"
     if not workflows_dir.exists():
@@ -191,10 +213,10 @@ def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> dict[st
                 if not HEX_SHA_PATTERN.match(ref):
                     key = f"{action_name}@{ref}"
                     if key in ACTION_SHA_MAP:
-                        sha, comment_tag = ACTION_SHA_MAP[key]
+                        pin = ACTION_SHA_MAP[key]
                         indent_len = line.find("uses:")
                         indent = line[:indent_len]
-                        new_line = f"{indent}uses: {action_name}@{sha} # {comment_tag}"
+                        new_line = f"{indent}uses: {action_name}@{pin.sha} # {pin.tag}"
                         new_lines.append(new_line)
                         file_modified = True
                         continue
@@ -230,7 +252,7 @@ exit 0
 """
 
 
-def inspect_git_hooks(repo_path: pathlib.Path) -> dict[str, Any]:
+def inspect_git_hooks(repo_path: pathlib.Path) -> HygieneResult:
     """Inspects if .git/hooks/pre-push is present and enforcing main push blocks."""
     hook_file = repo_path / ".git" / "hooks" / "pre-push"
     if hook_file.exists():
@@ -240,7 +262,7 @@ def inspect_git_hooks(repo_path: pathlib.Path) -> dict[str, Any]:
     return {"status": "MISSING", "is_aligned": False}
 
 
-def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResult:
     """Installs protective pre-push hook into .git/hooks/pre-push."""
     hooks_dir = repo_path / ".git" / "hooks"
     if not hooks_dir.exists():
@@ -259,14 +281,14 @@ def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str,
     return {"status": "aligned", "file": str(hook_file)}
 
 
-def inspect_todo_md(repo_path: pathlib.Path) -> dict[str, Any]:
+def inspect_todo_md(repo_path: pathlib.Path) -> HygieneResult:
     """Inspects if local root TODO.md exists (exact uppercase casing)."""
     if any(p.name == "TODO.md" for p in repo_path.iterdir()):
         return {"status": "PRESENT", "is_aligned": True}
     return {"status": "MISSING", "is_aligned": False}
 
 
-def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> dict[str, Any]:
+def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResult:
     """Ensures root TODO.md exists locally for task tracking (exact uppercase casing)."""
     todo_file = repo_path / "TODO.md"
     lowercase_todo = repo_path / "todo.md"

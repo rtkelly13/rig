@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import pathlib
 import subprocess
-import sys
 from typing import Any
 
 from shared_utilities.repo_governance.check_names import (
@@ -11,16 +10,6 @@ from shared_utilities.repo_governance.check_names import (
     lint_check_name,
 )
 from shared_utilities.repo_governance.policy_config import load_policy_config
-
-
-def _compat(name: str, fallback: Any) -> Any:
-    mod = sys.modules.get("shared_utilities.repo_governance.align_repo_conventions")
-    if mod is not None and hasattr(mod, name):
-        val = getattr(mod, name)
-        if val is not fallback:
-            return val
-    return fallback
-
 
 # Required status check names, per repository.
 #
@@ -68,7 +57,7 @@ def get_required_checks_for_repo(repo_name: str) -> list[str]:
     """
     if repo_name in REPO_REQUIRED_CHECKS_MAP:
         return REPO_REQUIRED_CHECKS_MAP[repo_name]
-    cfg = _compat("load_policy_config", load_policy_config)()
+    cfg = load_policy_config()
     checks = cfg.required_checks(repo_name)
     if checks:
         return list(checks)
@@ -77,7 +66,7 @@ def get_required_checks_for_repo(repo_name: str) -> list[str]:
 
 def build_ruleset_payload(repo_name: str) -> dict[str, Any]:
     """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks."""
-    req_checks = _compat("get_required_checks_for_repo", get_required_checks_for_repo)(repo_name)
+    req_checks = get_required_checks_for_repo(repo_name)
     return {
         "name": "Main Branch Governance Ruleset",
         "target": "branch",
@@ -183,7 +172,7 @@ def inspect_branch_protection(repo_name: str, branch: str = "main", allow_force_
         force_pushes_allowed = data.get("allow_force_pushes", {}).get("enabled", False)
         raw_checks: list[Any] = data.get("required_status_checks", {}).get("contexts") or []
         actual_checks: list[str] = [str(c) for c in raw_checks]
-        expected_checks = _compat("get_required_checks_for_repo", get_required_checks_for_repo)(repo_name)
+        expected_checks = get_required_checks_for_repo(repo_name)
         checks_enforced = set(expected_checks).issubset(set(actual_checks))
 
         is_aligned = (
@@ -218,7 +207,7 @@ def align_branch_protection(
     payload = {
         "required_status_checks": {
             "strict": True,
-            "contexts": _compat("get_required_checks_for_repo", get_required_checks_for_repo)(repo_name),
+            "contexts": get_required_checks_for_repo(repo_name),
         },
         "enforce_admins": False,
         "required_pull_request_reviews": {
@@ -262,7 +251,7 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> dict[str, An
     `warnings` is shape — a name that breaks the lexicon — and is advisory.
     See docs/repo-governance.md.
     """
-    required = _compat("get_required_checks_for_repo", get_required_checks_for_repo)(repo_name)
+    required = get_required_checks_for_repo(repo_name)
     declared = discover_pr_check_names(repo_path)
     # An unregistered repo silently inherits this project's own check names, which fits only a repo
     # shaped like this one. That fallback hid two broken repos; reported explicitly now.
@@ -313,7 +302,7 @@ def inspect_github_ruleset(repo_name: str) -> dict[str, Any]:
 
 def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any]:
     """Applies or updates Main Branch Governance Ruleset via gh api."""
-    existing = _compat("inspect_github_ruleset", inspect_github_ruleset)(repo_name)
+    existing = inspect_github_ruleset(repo_name)
     if existing.get("status") == "ACTIVE":
         return {"status": "already_active"}
     if existing.get("status") == "N/A (Private Repo)":
@@ -331,7 +320,7 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> dict[str, Any
     try:
         subprocess.run(
             ["gh", "api", "-X", cmd_type, api_endpoint, "--input", "-"],
-            input=json.dumps(_compat("build_ruleset_payload", build_ruleset_payload)(repo_name)),
+            input=json.dumps(build_ruleset_payload(repo_name)),
             capture_output=True,
             text=True,
             check=True,

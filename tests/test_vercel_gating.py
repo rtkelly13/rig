@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from shared_utilities.repo_governance import vercel_gating
 from shared_utilities.repo_governance.policy_config import PolicyConfig, config_path
 from shared_utilities.repo_governance.vercel_gating import (
     CreatedDeployment,
@@ -168,3 +171,27 @@ class TestPolicyConfigVercel:
     def test_repo_without_a_vercel_section_gets_defaults(self):
         cfg = PolicyConfig.parse({})
         assert cfg.vercel_gating("anything").window_days == 3
+
+
+class TestAuditProjectsBoundary:
+    """A malformed API response degrades one project or fails cleanly, never with a validation traceback."""
+
+    PROJECT = {"id": "prj_1", "name": "site", "link": {"repo": "site"}}
+
+    def _audit(self, monkeypatch: pytest.MonkeyPatch, responses: dict[str, object]):
+        monkeypatch.setattr(vercel_gating, "vercel_token", lambda: "token")
+        monkeypatch.setattr(vercel_gating, "_get", lambda path, params, token: responses[path])
+        return vercel_gating.audit_projects(team_id="team_x", window_days=3, repos_dir=None)
+
+    def test_unreadable_deployments_are_reported_and_the_audit_continues(self, monkeypatch: pytest.MonkeyPatch):
+        results = self._audit(
+            monkeypatch,
+            {"/v9/projects": {"projects": [self.PROJECT]}, "/v6/deployments": {"deployments": "nope"}},
+        )
+        [audit] = results
+        assert audit.facts.recent_deployments == ()
+        assert "deployments-unreadable" in _rules(audit.findings)
+
+    def test_unreadable_project_list_raises_runtime_error(self, monkeypatch: pytest.MonkeyPatch):
+        with pytest.raises(RuntimeError, match="unreadable project list"):
+            self._audit(monkeypatch, {"/v9/projects": {"projects": "nope"}})

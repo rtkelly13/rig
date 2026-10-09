@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import datetime
 import re
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -143,9 +143,18 @@ class LicenseAuditResult(BaseModel):
     details: list[str] = Field(default_factory=list)
 
 
-class SPDXScanResult(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class SPDXScanResult:
     total_files: int
     missing_spdx: list[Path]
+
+
+@dataclass(frozen=True, slots=True)
+class LicenseAlignment:
+    """Whether :func:`align_license` changed (or, on a dry run, would change) the LICENSE, and what it did."""
+
+    changed: bool
+    message: str
 
 
 def find_license_file(repo_path: Path) -> Path | None:
@@ -285,7 +294,7 @@ def align_license(
     copyright_holder: str | None = None,
     start_year: int | None = None,
     dry_run: bool = False,
-) -> tuple[bool, str]:
+) -> LicenseAlignment:
     """Ensures canonical LICENSE file exists and is formatted correctly."""
     cfg = load_policy_config()
     target_type = license_type or cfg.license_type(repo_path.name)
@@ -302,12 +311,14 @@ def align_license(
         current_content = target_file.read_text(encoding="utf-8", errors="replace")
         content = _preserve_existing_notices(content, current_content, target_holder)
         if current_content.strip() == content.strip():
-            return False, "Already up to date."
+            return LicenseAlignment(changed=False, message="Already up to date.")
 
     if not dry_run:
         target_file.write_text(content, encoding="utf-8")
-        return True, f"Wrote canonical {target_type} LICENSE to {target_file.name}."
-    return True, f"[Dry Run] Would write canonical {target_type} LICENSE to {target_file.name}."
+        return LicenseAlignment(changed=True, message=f"Wrote canonical {target_type} LICENSE to {target_file.name}.")
+    return LicenseAlignment(
+        changed=True, message=f"[Dry Run] Would write canonical {target_type} LICENSE to {target_file.name}."
+    )
 
 
 def audit_spdx_headers(

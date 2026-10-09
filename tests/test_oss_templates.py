@@ -17,26 +17,26 @@ def test_inspect_empty_repo(tmp_path: Path):
 
 
 def test_sync_oss_templates_dry_run(tmp_path: Path):
-    changed, messages = sync_oss_templates(tmp_path, dry_run=True)
-    assert changed
-    assert len(messages) == len(TEMPLATE_MAPPINGS)
-    assert all("[Dry Run]" in m for m in messages)
+    synced = sync_oss_templates(tmp_path, dry_run=True)
+    assert synced.changed
+    assert len(synced.messages) == len(TEMPLATE_MAPPINGS)
+    assert all("[Dry Run]" in m for m in synced.messages)
     assert not (tmp_path / "CONTRIBUTING.md").exists()
     assert not (tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md").exists()
 
 
 def test_sync_oss_templates_apply_and_inspect(tmp_path: Path):
     # 1. Apply templates
-    changed, messages = sync_oss_templates(
+    synced = sync_oss_templates(
         tmp_path,
         context={"repo_name": "test-repo", "repo_full_name": "test-owner/test-repo"},
         dry_run=False,
     )
-    assert changed
-    assert len(messages) == len(TEMPLATE_MAPPINGS)
+    assert synced.changed
+    assert len(synced.messages) == len(TEMPLATE_MAPPINGS)
 
     # 2. Verify all files exist on disk
-    for _, target_rel in TEMPLATE_MAPPINGS:
+    for target_rel in TEMPLATE_MAPPINGS.values():
         path = tmp_path / target_rel
         assert path.exists(), f"Expected {target_rel} to exist"
         assert path.stat().st_size > 0
@@ -59,10 +59,10 @@ def test_sync_oss_templates_apply_and_inspect(tmp_path: Path):
     assert len(audit_res.aligned) == len(TEMPLATE_MAPPINGS)
 
     # 5. Re-sync is idempotent
-    re_changed, re_messages = sync_oss_templates(
+    resynced = sync_oss_templates(
         tmp_path,
         context={"repo_name": "test-repo", "repo_full_name": "test-owner/test-repo"},
         dry_run=False,
     )
-    assert not re_changed
-    assert len(re_messages) == 0
+    assert not resynced.changed
+    assert len(resynced.messages) == 0

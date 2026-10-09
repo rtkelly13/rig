@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import NamedTuple
+from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
+
+from shared_utilities.repo_governance.sync_outcome import SyncOutcome
 
 
 class StandardLabel(BaseModel):
@@ -52,7 +54,8 @@ STANDARD_LABEL_TAXONOMY: list[StandardLabel] = [
 ]
 
 
-class LabelDifference(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class LabelDifference:
     label_name: str
     action: str  # "create" or "update"
     details: str
@@ -153,11 +156,11 @@ def sync_repo_labels(
     repo_name: str,
     dry_run: bool = False,
     existing_labels: dict[str, dict[str, str]] | None = None,
-) -> tuple[bool, list[str]]:
+) -> SyncOutcome:
     """Synchronizes labels in the target repository to match the standard taxonomy."""
     audit = inspect_repo_labels(repo_name, existing_labels)
     if audit.is_fully_aligned:
-        return False, ["All standard labels already aligned."]
+        return SyncOutcome(changed=False, messages=["All standard labels already aligned."])
 
     messages: list[str] = []
     for diff in audit.differences:
@@ -210,4 +213,4 @@ def sync_repo_labels(
         except subprocess.CalledProcessError as e:
             messages.append(f"Failed to {diff.action} '{diff.label_name}': {e.stderr.strip()}")
 
-    return True, messages
+    return SyncOutcome(changed=True, messages=messages)

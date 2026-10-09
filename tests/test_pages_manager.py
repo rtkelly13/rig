@@ -134,10 +134,10 @@ def test_cli_pages_command():
     runner = CliRunner()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.cli_sync.get_gh_repo_name",
             return_value="rtkelly13/docs",
         ),
-        patch("shared_utilities.repo_governance.align_repo_conventions.inspect_pages") as mock_inspect,
+        patch("shared_utilities.repo_governance.cli_sync.inspect_pages") as mock_inspect,
     ):
         mock_inspect.return_value = {"is_aligned": True, "cname": "docs.ryankelly.dev"}
         result = runner.invoke(app, ["pages", "--audit"])

@@ -17,10 +17,14 @@ from __future__ import annotations
 import datetime
 import json
 import subprocess
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, cast
+from typing import Annotated
 
 from pydantic import BaseModel, Field
+
+from shared_utilities.repo_governance.github_rulesets import get_required_checks_for_repo
+from shared_utilities.typed_json import try_decode
 
 
 class PRBucket(StrEnum):
@@ -114,6 +118,46 @@ def categorize_pr(
     return PRBucket.OTHER
 
 
+@dataclass(slots=True, frozen=True)
+class _GhLogin:
+    login: str = ""
+
+
+@dataclass(slots=True, frozen=True)
+class _GhCheck:
+    """A ``statusCheckRollup`` entry.
+
+    A check run carries ``name``/``status``/``conclusion``; a status context carries ``context``/``state``.
+    """
+
+    name: str | None = None
+    context: str | None = None
+    status: str | None = None
+    conclusion: str | None = None
+    state: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class _GhPr:
+    number: int
+    title: str
+    url: str
+    head_ref_name: Annotated[str, Field(alias="headRefName")]
+    base_ref_name: Annotated[str, Field(alias="baseRefName")]
+    author: _GhLogin | None
+    is_draft: Annotated[bool, Field(alias="isDraft")]
+    mergeable: str
+    merge_state_status: Annotated[str, Field(alias="mergeStateStatus")]
+    updated_at: Annotated[str | None, Field(alias="updatedAt")]
+    status_check_rollup: Annotated[list[_GhCheck], Field(alias="statusCheckRollup")]
+
+
+@dataclass(slots=True, frozen=True)
+class PRActionResult:
+    ok: bool
+    message: str
+
+
 def fetch_repo_prs(repo_name: str) -> list[PRItem]:
     """Fetches open PRs for a given repository via the GitHub CLI and evaluates check states."""
     cmd = [
@@ -131,90 +175,46 @@ def fetch_repo_prs(repo_name: str) -> list[PRItem]:
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        raw_json = json.loads(res.stdout)
-        if not isinstance(raw_json, list):
+        rows = try_decode(list[_GhPr], json.loads(res.stdout))
+        if rows is None:
             return []
-
-        from shared_utilities.repo_governance.align_repo_conventions import (
-            get_required_checks_for_repo,
-        )
 
         required_checks = set(get_required_checks_for_repo(repo_name))
         prs: list[PRItem] = []
-
-        raw_list: list[dict[str, Any]] = [x for x in cast("list[Any]", raw_json) if isinstance(x, dict)]
-        for raw in raw_list:
-            author_val: Any = raw.get("author")
-            author_login = ""
-            if isinstance(author_val, dict):
-                val: Any = cast("dict[str, Any]", author_val).get("login")
-                if isinstance(val, str):
-                    author_login = val
-            elif isinstance(author_val, str):
-                author_login = author_val
-
-            status_rollup: Any = raw.get("statusCheckRollup")
+        for row in rows:
             passed_checks: list[str] = []
             failed_checks: list[str] = []
             pending_checks: list[str] = []
             reported_checks: set[str] = set()
 
-            if isinstance(status_rollup, list):
-                for chk in cast("list[Any]", status_rollup):
-                    if not isinstance(chk, dict):
-                        continue
-                    chk_dict = cast("dict[str, Any]", chk)
-                    name_val: Any = chk_dict.get("name") or chk_dict.get("context")
-                    name = str(name_val) if name_val is not None else ""
-                    if not name:
-                        continue
-                    reported_checks.add(name)
+            for chk in row.status_check_rollup:
+                name = chk.name or chk.context
+                if not name:
+                    continue
+                reported_checks.add(name)
 
-                    status = str(chk_dict.get("status") or "")
-                    conclusion = str(chk_dict.get("conclusion") or "")
-                    state = str(chk_dict.get("state") or "")
-
-                    if conclusion in ("SUCCESS", "NEUTRAL") or state == "SUCCESS":
-                        passed_checks.append(name)
-                    elif conclusion in ("FAILURE", "TIMED_OUT", "ACTION_REQUIRED") or state in ("FAILURE", "ERROR"):
-                        failed_checks.append(name)
-                    elif status in ("IN_PROGRESS", "QUEUED", "WAITING", "PENDING") or state == "PENDING":
-                        pending_checks.append(name)
+                if chk.conclusion in ("SUCCESS", "NEUTRAL") or chk.state == "SUCCESS":
+                    passed_checks.append(name)
+                elif chk.conclusion in ("FAILURE", "TIMED_OUT", "ACTION_REQUIRED") or chk.state in ("FAILURE", "ERROR"):
+                    failed_checks.append(name)
+                elif chk.status in ("IN_PROGRESS", "QUEUED", "WAITING", "PENDING") or chk.state == "PENDING":
+                    pending_checks.append(name)
 
             missing_reqs = [req for req in required_checks if req not in reported_checks]
-
-            num_val: Any = raw.get("number")
-            number = int(num_val) if isinstance(num_val, (int, float, str)) and str(num_val).isdigit() else 0
-            title_val: Any = raw.get("title")
-            title = str(title_val) if title_val is not None else ""
-            url_val: Any = raw.get("url")
-            url = str(url_val) if url_val is not None else ""
-            head_val: Any = raw.get("headRefName")
-            head_branch = str(head_val) if head_val is not None else ""
-            base_val: Any = raw.get("baseRefName")
-            base_branch = str(base_val) if base_val is not None else "main"
-            draft_val: Any = raw.get("isDraft")
-            is_draft = bool(draft_val) if isinstance(draft_val, bool) else False
-            mergeable_val: Any = raw.get("mergeable")
-            mergeable = str(mergeable_val) if mergeable_val is not None else ""
-            status_val: Any = raw.get("mergeStateStatus")
-            merge_state_status = str(status_val) if status_val is not None else ""
-            updated_at_val: Any = raw.get("updatedAt")
-            updated_at_str = str(updated_at_val) if isinstance(updated_at_val, str) else None
 
             prs.append(
                 PRItem(
                     repo=repo_name,
-                    number=number,
-                    title=title,
-                    url=url,
-                    head_branch=head_branch,
-                    base_branch=base_branch,
-                    author=author_login,
-                    is_draft=is_draft,
-                    mergeable=mergeable,
-                    merge_state_status=merge_state_status,
-                    updated_at=parse_datetime(updated_at_str),
+                    number=row.number,
+                    title=row.title,
+                    url=row.url,
+                    head_branch=row.head_ref_name,
+                    base_branch=row.base_ref_name,
+                    author=row.author.login if row.author else "",
+                    is_draft=row.is_draft,
+                    mergeable=row.mergeable,
+                    merge_state_status=row.merge_state_status,
+                    updated_at=parse_datetime(row.updated_at),
                     passed_checks=passed_checks,
                     failed_checks=failed_checks,
                     pending_checks=pending_checks,
@@ -249,16 +249,16 @@ def build_pr_triage_dashboard(
     return dashboard
 
 
-def update_behind_pr(pr: PRItem) -> tuple[bool, str]:
+def update_behind_pr(pr: PRItem) -> PRActionResult:
     """Updates a PR branch with latest main via GitHub CLI."""
     cmd = ["gh", "pr", "update-branch", str(pr.number), "--repo", pr.repo]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode == 0:
-        return True, f"Successfully updated branch for {pr.short_ref}"
-    return False, f"Failed to update branch for {pr.short_ref}: {res.stderr.strip()}"
+        return PRActionResult(ok=True, message=f"Successfully updated branch for {pr.short_ref}")
+    return PRActionResult(ok=False, message=f"Failed to update branch for {pr.short_ref}: {res.stderr.strip()}")
 
 
-def merge_ready_pr(pr: PRItem) -> tuple[bool, str]:
+def merge_ready_pr(pr: PRItem) -> PRActionResult:
     """Squash-merges a ready PR and deletes its branch."""
     cmd = [
         "gh",
@@ -272,5 +272,5 @@ def merge_ready_pr(pr: PRItem) -> tuple[bool, str]:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode == 0:
-        return True, f"Successfully merged {pr.short_ref} and deleted branch"
-    return False, f"Failed to merge {pr.short_ref}: {res.stderr.strip()}"
+        return PRActionResult(ok=True, message=f"Successfully merged {pr.short_ref} and deleted branch")
+    return PRActionResult(ok=False, message=f"Failed to merge {pr.short_ref}: {res.stderr.strip()}")

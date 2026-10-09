@@ -38,7 +38,7 @@ def test_inspect_repo_exists_success(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.repo_discovery.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
         patch("subprocess.run") as mock_run,
@@ -58,7 +58,7 @@ def test_inspect_repo_exists_missing_local(tmp_path: pathlib.Path):
 
 def test_inspect_repo_exists_not_linked(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
-    with patch("shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name", return_value=None):
+    with patch("shared_utilities.repo_governance.repo_discovery.get_gh_repo_name", return_value=None):
         res = inspect_repo_exists(tmp_path)
         assert res["exists"] is False
         assert res["status"] == "NOT_LINKED_TO_GITHUB"
@@ -69,7 +69,7 @@ def test_inspect_repo_exists_not_found_on_github(tmp_path: pathlib.Path):
     err = subprocess.CalledProcessError(1, "gh", stderr="Could not resolve")
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.repo_discovery.get_gh_repo_name",
             return_value="rtkelly13/nonexistent",
         ),
         patch("subprocess.run", side_effect=err),
@@ -244,39 +244,39 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
             return_value={"status": "PRESENT", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_pinned_shas",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value={"status": "PINNED", "is_aligned": True},
         ),
     ):
@@ -290,35 +290,35 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value={"is_aligned": False},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
             return_value={"status": "PRESENT", "is_aligned": True},
         ),
     ):
@@ -331,39 +331,39 @@ def test_audit_command_success(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value={"is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
             return_value={"status": "CONFIGURED", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
             return_value={"status": "PRESENT", "is_aligned": True},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_pinned_shas",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value={"status": "PINNED", "is_aligned": True},
         ),
     ):
@@ -376,35 +376,35 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
+            "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
             return_value="rtkelly13/test-repo",
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_settings",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value={"is_aligned": False},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_branch_protection",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value={"is_aligned": False},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_npmrc",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value={"status": "MISSING", "is_aligned": False},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_agents_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
             return_value={"status": "MISSING", "is_aligned": False},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_gitignore",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
             return_value={"status": "MISSING", "is_aligned": False},
         ),
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_todo_md",
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
             return_value={"status": "MISSING", "is_aligned": False},
         ),
     ):
@@ -413,47 +413,46 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
         assert "AUDIT FAILED" in result.output
 
 
+_CHECKS = "shared_utilities.repo_governance.cli_repo_checks"
+
+
+def _patch_enforce_remote() -> dict[str, MagicMock]:
+    """Mocks for every GitHub-touching call `enforce` makes, so no test reaches the network."""
+    return {
+        "inspect_repo_exists": MagicMock(
+            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"}
+        ),
+        "inspect_repo_owner": MagicMock(return_value={"is_aligned": True, "actual_owner": "rtkelly13"}),
+        "align_github_repo_settings": MagicMock(return_value={"status": "success"}),
+        "align_branch_protection": MagicMock(return_value={"status": "success"}),
+        "align_github_ruleset": MagicMock(return_value={"status": "success"}),
+    }
+
+
 def test_enforce_command_dry_run(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
-    with patch(
-        "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name", return_value="rtkelly13/test-repo"
-    ):
+    mocks = _patch_enforce_remote()
+    with patch.multiple(_CHECKS, **mocks):
         result = runner.invoke(app, ["enforce", str(tmp_path), "--dry-run"])
-        assert result.exit_code == 0
-        assert "Conventions Enforcement Complete!" in result.output
+    assert result.exit_code == 0, result.output
+    assert "Conventions Enforcement Complete!" in result.output
+    mocks["align_github_repo_settings"].assert_called_once_with("rtkelly13/test-repo", dry_run=True)
+    assert not (tmp_path / "AGENTS.md").exists()
 
 
 def test_enforce_command_execution(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
+    mocks = _patch_enforce_remote()
     with (
-        patch(
-            "shared_utilities.repo_governance.align_repo_conventions.get_gh_repo_name",
-            return_value="rtkelly13/test-repo",
-        ),
-        patch(
-            "shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings",
-            return_value={"status": "success"},
-        ),
-        patch(
-            "shared_utilities.repo_governance.align_repo_conventions.align_branch_protection",
-            return_value={"status": "success"},
-        ),
-        patch(
-            "shared_utilities.repo_governance.align_repo_conventions.align_git_hooks",
-            return_value={"status": "success"},
-        ),
-        patch(
-            "shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset",
-            return_value={"status": "success"},
-        ),
-        patch(
-            "shared_utilities.repo_governance.align_repo_conventions.align_npmrc",
-            return_value={"status": "already_configured"},
-        ),
+        patch.multiple(_CHECKS, **mocks),
+        patch(f"{_CHECKS}.align_git_hooks", return_value={"status": "success"}) as hooks,
+        patch(f"{_CHECKS}.align_npmrc", return_value={"status": "already_configured"}),
     ):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
-        assert result.exit_code == 0
-        assert "Conventions Enforcement Complete" in result.output
+    assert result.exit_code == 0, result.output
+    assert "Conventions Enforcement Complete" in result.output
+    mocks["align_github_repo_settings"].assert_called_once_with("rtkelly13/test-repo", dry_run=False)
+    hooks.assert_called_once_with(tmp_path, dry_run=False)
 
 
 def test_verify_pr_checks_all_passing():
@@ -467,6 +466,15 @@ def test_verify_pr_checks_all_passing():
         result = runner.invoke(app, ["verify-pr-checks", "123"])
         assert result.exit_code == 0
         assert "All hardcoded required status checks passed" in result.output
+
+
+def test_verify_pr_checks_unreadable_output_exits_cleanly():
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = '{"not": "a list"}'
+        result = runner.invoke(app, ["verify-pr-checks", "123"])
+        assert result.exit_code == 1
+        assert "Unreadable check list" in result.output
 
 
 def test_verify_pr_checks_missing_hardcoded_check():
@@ -816,23 +824,23 @@ class TestEnforceRefusesStaleCheckNames:
 
         with (
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+                "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
                 return_value=[tmp_path],
             ),
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+                "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
                 return_value={"exists": True, "repo_name": "rtkelly13/r"},
             ),
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset") as mock_ruleset,
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_npmrc"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_agents_md"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_gitignore"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_todo_md"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_git_hooks"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_pinned_shas"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection", return_value={}),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_npmrc"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_agents_md"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_gitignore"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_todo_md"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_git_hooks"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_pinned_shas"),
         ):
             result = CliRunner().invoke(app, ["enforce"])
 
@@ -844,23 +852,23 @@ class TestEnforceRefusesStaleCheckNames:
 
         with (
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+                "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
                 return_value=[tmp_path],
             ),
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+                "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
                 return_value={"exists": True, "repo_name": "rtkelly13/r"},
             ),
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset") as mock_ruleset,
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_npmrc"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_agents_md"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_gitignore"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_todo_md"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_git_hooks"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_pinned_shas"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection", return_value={}),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_npmrc"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_agents_md"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_gitignore"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_todo_md"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_git_hooks"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_pinned_shas"),
         ):
             result = CliRunner().invoke(app, ["enforce"])
 
@@ -876,26 +884,26 @@ class TestEnforceRefusesStaleCheckNames:
 
         with (
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.resolve_target_directories",
+                "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
                 return_value=[tmp_path],
             ),
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_exists",
+                "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
                 return_value={"exists": True, "repo_name": "rtkelly13/r"},
             ),
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch(
-                "shared_utilities.repo_governance.align_repo_conventions.align_github_ruleset",
+                "shared_utilities.repo_governance.cli_repo_checks.align_github_ruleset",
                 return_value={"status": "created"},
             ) as mock_ruleset,
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_github_repo_settings"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_branch_protection", return_value={}),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_npmrc"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_agents_md"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_gitignore"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_todo_md"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_git_hooks"),
-            patch("shared_utilities.repo_governance.align_repo_conventions.align_pinned_shas"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection", return_value={}),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_npmrc"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_agents_md"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_gitignore"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_todo_md"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_git_hooks"),
+            patch("shared_utilities.repo_governance.cli_repo_checks.align_pinned_shas"),
         ):
             CliRunner().invoke(app, ["enforce"])
 
@@ -1004,3 +1012,43 @@ def test_align_agents_md_dry_run_writes_nothing(tmp_path: pathlib.Path):
     res = align_agents_md(tmp_path, dry_run=True)
     assert res["status"] == "appended"
     assert "Repository Conventions" not in agents.read_text(encoding="utf-8")
+
+
+def test_sync_policies_rejects_a_misshapen_config(tmp_path: pathlib.Path):
+    cfg = tmp_path / "repo_policies.json"
+    cfg.write_text(json.dumps({"profiles": ["not", "a", "mapping"]}), encoding="utf-8")
+    result = runner.invoke(app, ["sync-policies", "--config", str(cfg)])
+    assert result.exit_code == 1
+    assert "Invalid policy config" in result.output
+
+
+def test_sync_policies_walks_declared_profiles(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    cfg = tmp_path / "repo_policies.json"
+    cfg.write_text(
+        json.dumps({"profiles": {"public_open_source": {"repos": ["absent-repo"], "policies": ["ai_policy"]}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["sync-policies", "--config", str(cfg), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Skipping absent-repo" in result.output
+
+
+def test_sync_policies_rejects_malformed_json(tmp_path: pathlib.Path):
+    cfg = tmp_path / "repo_policies.json"
+    cfg.write_text("{not json", encoding="utf-8")
+    result = runner.invoke(app, ["sync-policies", "--config", str(cfg)])
+    assert result.exit_code == 1
+    assert "Invalid policy config" in result.output
+
+
+def test_verify_pr_checks_always_targets_the_resolved_repo():
+    with (
+        patch("shared_utilities.repo_governance.cli_triage.get_gh_repo_name", return_value=None),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = "[]"
+        runner.invoke(app, ["verify-pr-checks", "123"])
+    cmd = mock_run.call_args.args[0]
+    assert cmd[cmd.index("--repo") + 1] == "rtkelly13/shared-utilities"

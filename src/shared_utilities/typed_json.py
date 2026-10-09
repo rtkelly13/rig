@@ -26,3 +26,16 @@ def try_decode[T](kind: type[T], value: object) -> T | None:
         return decode(kind, value)
     except ValidationError:
         return None
+
+
+def decode_json[T](kind: type[T], text: str | bytes) -> T:
+    """Parse and validate JSON ``text`` as ``kind``; malformed JSON raises ``ValidationError`` too."""
+    return _adapter(kind).validate_json(text)
+
+
+def try_decode_json[T](kind: type[T], text: str | bytes) -> T | None:
+    """Parse and validate JSON ``text`` as ``kind``, or ``None`` when it is malformed or does not fit."""
+    try:
+        return decode_json(kind, text)
+    except ValidationError:
+        return None

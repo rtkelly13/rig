@@ -16,7 +16,7 @@ from shared_utilities.repo_governance.align_repo_conventions import (
 )
 from shared_utilities.repo_governance.license_manager import align_license, inspect_license
 from shared_utilities.repo_governance.oss_templates import sync_oss_templates
-from shared_utilities.repo_governance.policy_config import PolicyConfig, load_policy_config
+from shared_utilities.repo_governance.policy_config import ManageDecision, PolicyConfig, load_policy_config
 
 runner = CliRunner()
 
@@ -102,8 +102,8 @@ def test_sync_oss_templates_with_org_owner(tmp_path: pathlib.Path, org_policy: P
     tool_dir.mkdir()
 
     with patch("shared_utilities.repo_governance.oss_templates.load_policy_config", return_value=org_policy):
-        changed, _ = sync_oss_templates(tool_dir, dry_run=False)
-        assert changed
+        synced = sync_oss_templates(tool_dir, dry_run=False)
+        assert synced.changed
         coc = tool_dir / "CODE_OF_CONDUCT.md"
         assert coc.exists()
         assert "ryan@ryankelly.dev" in coc.read_text(encoding="utf-8")
@@ -115,8 +115,8 @@ def test_license_manager_respects_org_copyright_holder(tmp_path: pathlib.Path, o
     tool_dir.mkdir()
 
     with patch("shared_utilities.repo_governance.license_manager.load_policy_config", return_value=org_policy):
-        changed, msg = align_license(tool_dir, dry_run=False)
-        assert changed
+        aligned = align_license(tool_dir, dry_run=False)
+        assert aligned.changed
         lic_text = (tool_dir / "LICENSE").read_text(encoding="utf-8")
         assert "Copyright (c)" in lic_text
         assert "rtkelly-labs" in lic_text
@@ -145,7 +145,7 @@ def test_discover_org_repos_gh_cli(org_policy: PolicyConfig):
 def test_discover_org_repos_fallback(org_policy: PolicyConfig):
     with (
         patch("subprocess.run", side_effect=Exception("gh not found")),
-        patch("shared_utilities.repo_governance.align_repo_conventions.load_policy_config", return_value=org_policy),
+        patch("shared_utilities.repo_governance.repo_discovery.load_policy_config", return_value=org_policy),
     ):
         repos = discover_org_repos("rtkelly-labs")
         assert "rtkelly-labs/.github" in repos
@@ -166,9 +166,11 @@ def test_resolve_target_directories_filters_by_org(tmp_path: pathlib.Path, org_p
     (repo_org / ".git").mkdir()
 
     with (
-        patch("shared_utilities.repo_governance.align_repo_conventions.personal_repos_dir", return_value=personal_dir),
-        patch("shared_utilities.repo_governance.align_repo_conventions.load_policy_config", return_value=org_policy),
-        patch("shared_utilities.repo_governance.align_repo_conventions.is_managed_repo", return_value=(True, "")),
+        patch("shared_utilities.repo_governance.repo_discovery.personal_repos_dir", return_value=personal_dir),
+        patch("shared_utilities.repo_governance.repo_discovery.load_policy_config", return_value=org_policy),
+        patch(
+            "shared_utilities.repo_governance.repo_discovery.is_managed_repo", return_value=ManageDecision(managed=True)
+        ),
     ):
         # Without org: both returned
         all_targets = resolve_target_directories(None, all_repos=True)
@@ -184,8 +186,8 @@ def test_resolve_target_directories_filters_by_org(tmp_path: pathlib.Path, org_p
 def test_issue_triage_command_with_org():
     mock_gh_output = json.dumps([{"nameWithOwner": "rtkelly-labs/sample-repo"}])
     with (
-        patch("shared_utilities.repo_governance.align_repo_conventions.subprocess.run") as mock_gh,
-        patch("shared_utilities.repo_governance.align_repo_conventions.fetch_repo_issues", return_value=[]),
+        patch("subprocess.run") as mock_gh,
+        patch("shared_utilities.repo_governance.cli_triage.fetch_repo_issues", return_value=[]),
     ):
         mock_gh.return_value = MagicMock(stdout=mock_gh_output, returncode=0)
         res = runner.invoke(app, ["issue-triage", "--org", "rtkelly-labs"])
@@ -197,9 +199,9 @@ def test_issue_triage_command_with_org():
 def test_sync_labels_command_with_org():
     mock_gh_output = json.dumps([{"nameWithOwner": "rtkelly-labs/sample-repo"}])
     with (
-        patch("shared_utilities.repo_governance.align_repo_conventions.subprocess.run") as mock_gh,
+        patch("subprocess.run") as mock_gh,
         patch(
-            "shared_utilities.repo_governance.align_repo_conventions.inspect_repo_labels",
+            "shared_utilities.repo_governance.cli_sync.inspect_repo_labels",
             return_value=MagicMock(is_fully_aligned=True, total_standard=11, missing=[], mismatched=[]),
         ),
     ):
@@ -215,8 +217,8 @@ def test_align_license_preserves_existing_notices(tmp_path: pathlib.Path):
 
     lic = tmp_path / "LICENSE"
     lic.write_text("MIT License\n\nCopyright (c) 2023 Ryan Kelly\n\nPermission is hereby granted\n")
-    changed, _ = align_license(tmp_path, license_type="MIT", copyright_holder="rtkelly-labs")
+    aligned = align_license(tmp_path, license_type="MIT", copyright_holder="rtkelly-labs")
     text = lic.read_text()
-    assert changed is True
+    assert aligned.changed is True
     assert "Ryan Kelly" in text and "2023" in text
     assert "rtkelly-labs" in text

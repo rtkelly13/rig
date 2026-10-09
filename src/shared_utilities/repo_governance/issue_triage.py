@@ -12,10 +12,13 @@ from __future__ import annotations
 import datetime
 import json
 import subprocess
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, cast
+from typing import Annotated
 
 from pydantic import BaseModel, Field
+
+from shared_utilities.typed_json import try_decode
 
 
 class TriageBucket(StrEnum):
@@ -94,6 +97,30 @@ def categorize_issue(
     return TriageBucket.OTHER
 
 
+@dataclass(slots=True, frozen=True)
+class _GhLogin:
+    login: str = ""
+
+
+@dataclass(slots=True, frozen=True)
+class _GhLabel:
+    name: str
+
+
+@dataclass(slots=True, frozen=True)
+class _GhIssue:
+    """One row of ``gh issue list --json number,title,url,author,createdAt,updatedAt,comments,labels``."""
+
+    number: int
+    title: str
+    url: str
+    author: _GhLogin | None
+    created_at: Annotated[str | None, Field(alias="createdAt")]
+    updated_at: Annotated[str | None, Field(alias="updatedAt")]
+    comments: list[object]
+    labels: list[_GhLabel]
+
+
 def fetch_repo_issues(repo_name: str, label: str | None = None) -> list[IssueItem]:
     """Fetches open issues for a given repository via the GitHub CLI."""
     cmd = [
@@ -119,58 +146,23 @@ def fetch_repo_issues(repo_name: str, label: str | None = None) -> list[IssueIte
             text=True,
             check=True,
         )
-        raw_json = json.loads(res.stdout)
-        if not isinstance(raw_json, list):
+        rows = try_decode(list[_GhIssue], json.loads(res.stdout))
+        if rows is None:
             return []
-        raw_list: list[dict[str, Any]] = [x for x in cast("list[Any]", raw_json) if isinstance(x, dict)]
-        items: list[IssueItem] = []
-        for raw in raw_list:
-            author_val: Any = raw.get("author")
-            author_login = ""
-            if isinstance(author_val, dict):
-                val: Any = cast("dict[str, Any]", author_val).get("login")
-                if isinstance(val, str):
-                    author_login = val
-            elif isinstance(author_val, str):
-                author_login = author_val
-
-            labels_raw: Any = raw.get("labels")
-            label_names: list[str] = []
-            if isinstance(labels_raw, list):
-                for lbl in cast("list[Any]", labels_raw):
-                    if isinstance(lbl, dict):
-                        name_val: Any = cast("dict[str, Any]", lbl).get("name")
-                        if isinstance(name_val, str):
-                            label_names.append(name_val)
-
-            comments_val: Any = raw.get("comments")
-            comments_count = len(cast("list[Any]", comments_val)) if isinstance(comments_val, list) else 0
-
-            num_val: Any = raw.get("number")
-            number = int(num_val) if isinstance(num_val, (int, float, str)) and str(num_val).isdigit() else 0
-            title_val: Any = raw.get("title")
-            title = str(title_val) if title_val is not None else ""
-            url_val: Any = raw.get("url")
-            url = str(url_val) if url_val is not None else ""
-            created_at_val: Any = raw.get("createdAt")
-            created_at_str = str(created_at_val) if isinstance(created_at_val, str) else None
-            updated_at_val: Any = raw.get("updatedAt")
-            updated_at_str = str(updated_at_val) if isinstance(updated_at_val, str) else None
-
-            items.append(
-                IssueItem(
-                    repo=repo_name,
-                    number=number,
-                    title=title,
-                    url=url,
-                    author=author_login,
-                    created_at=parse_datetime(created_at_str),
-                    updated_at=parse_datetime(updated_at_str),
-                    comments_count=comments_count,
-                    labels=label_names,
-                )
+        return [
+            IssueItem(
+                repo=repo_name,
+                number=row.number,
+                title=row.title,
+                url=row.url,
+                author=row.author.login if row.author else "",
+                created_at=parse_datetime(row.created_at),
+                updated_at=parse_datetime(row.updated_at),
+                comments_count=len(row.comments),
+                labels=[lbl.name for lbl in row.labels],
             )
-        return items
+            for row in rows
+        ]
     except Exception:
         return []
 

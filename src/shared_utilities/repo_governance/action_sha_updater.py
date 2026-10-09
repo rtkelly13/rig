@@ -5,6 +5,8 @@ from typing import Any
 import typer
 from rich.console import Console
 
+from shared_utilities.repo_governance.repo_hygiene import ActionPin
+
 console = Console()
 app = typer.Typer(help="Automate GitHub Action SHA map checking, updating, and cross-repo pinning.")
 
@@ -24,7 +26,7 @@ def _open_https(req: urllib.request.Request) -> Any:
     return urllib.request.urlopen(req)  # nosec B310 - scheme checked immediately above
 
 
-def fetch_latest_release(action_repo: str) -> tuple[str | None, str | None]:
+def fetch_latest_release(action_repo: str) -> ActionPin | None:
     """Fetches the latest release tag and commit SHA for a given GitHub Action repository via GitHub REST API."""
     url = f"https://api.github.com/repos/{action_repo}/releases/latest"
     req = urllib.request.Request(url, headers={"User-Agent": "Antigravity-Agent"})
@@ -45,10 +47,10 @@ def fetch_latest_release(action_repo: str) -> tuple[str | None, str | None]:
                 if tags:
                     tag_name = tags[0].get("name")
         except Exception:
-            return None, None
+            return None
 
     if not tag_name:
-        return None, None
+        return None
 
     # Fetch commit SHA for tag_name ref
     url_ref = f"https://api.github.com/repos/{action_repo}/commits/{tag_name}"
@@ -57,9 +59,9 @@ def fetch_latest_release(action_repo: str) -> tuple[str | None, str | None]:
         with _open_https(req_ref) as resp:
             commit_data = json.loads(resp.read().decode("utf-8"))
             sha = commit_data.get("sha")
-            return sha, tag_name
+            return ActionPin(sha=sha, tag=tag_name) if sha else None
     except Exception:
-        return None, None
+        return None
 
 
 @app.command()
@@ -80,12 +82,12 @@ def update_map(
 
     for key, value in list(data.items()):
         action_repo = key.split("@")[0]
-        sha, tag = fetch_latest_release(action_repo)
-        if sha and tag:
+        pin = fetch_latest_release(action_repo)
+        if pin:
             current_sha, current_tag = value[0], value[1]
-            if current_sha != sha or current_tag != tag:
-                console.print(f"[yellow]Update found for {key}: {current_tag} -> {tag} ({sha[:8]})[/yellow]")
-                data[key] = [sha, tag]
+            if current_sha != pin.sha or current_tag != pin.tag:
+                console.print(f"[yellow]Update found for {key}: {current_tag} -> {pin.tag} ({pin.sha[:8]})[/yellow]")
+                data[key] = [pin.sha, pin.tag]
                 updated_count += 1
 
     if updated_count > 0 and not dry_run:
