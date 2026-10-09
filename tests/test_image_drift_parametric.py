@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from shared_utilities.image_drift import cli, hex_geometry, labs_builder, labs_parametric
+from shared_utilities.image_drift.hex_geometry import Point
 from shared_utilities.image_drift.variants import UnknownVariantError
 
 pytestmark = pytest.mark.ci
@@ -55,7 +56,7 @@ def test_each_facet_gets_its_own_gradient() -> None:
 def test_with_overrides_coerces_and_validates() -> None:
     params = labs_parametric.IsoLoopParams()
     assert params.with_overrides({"r_outer": "166"}).r_outer == pytest.approx(166.0)
-    assert params.with_overrides({"loop_center": "400,410"}).loop_center == (400.0, 410.0)
+    assert params.with_overrides({"loop_center": "400,410"}).loop_center == Point(400.0, 410.0)
     with pytest.raises(KeyError):
         params.with_overrides({"not_a_field": "1"})
     with pytest.raises(ValueError):
@@ -99,7 +100,7 @@ def test_loops_are_half_turn_symmetric() -> None:
 
 
 def test_isometric_basis_is_on_the_30_90_150_axes() -> None:
-    u, v, w = labs_parametric.iso_basis()
-    assert u[0] == pytest.approx(3**0.5 / 2) and u[1] == pytest.approx(0.5)
-    assert v[0] == pytest.approx(-(3**0.5) / 2) and v[1] == pytest.approx(0.5)
-    assert w == (0.0, 1.0)
+    basis = labs_parametric.iso_basis()
+    assert basis.u.x == pytest.approx(3**0.5 / 2) and basis.u.y == pytest.approx(0.5)
+    assert basis.v.x == pytest.approx(-(3**0.5) / 2) and basis.v.y == pytest.approx(0.5)
+    assert basis.w == Point(0.0, 1.0)

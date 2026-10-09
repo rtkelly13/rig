@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+
+from pydantic import StrictBool, StrictStr
 
 from shared_utilities.obsidian.config import get_vault_path
+from shared_utilities.typed_json import try_decode
 
 
 def get_all_md_files(vault_path: Path) -> dict[str, str]:
@@ -99,6 +102,19 @@ def link_orphan_to_parent(vault_path: Path, orphan_rel_path: str) -> str | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _VaultRegistry:
+    """obsidian.json: the vaults the desktop app knows, keyed by an opaque id."""
+
+    vaults: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _VaultEntry:
+    path: StrictStr = ""
+    open: StrictBool = False
+
+
 def _obsidian_open_vault() -> Path | None:
     """The vault the Obsidian desktop app currently has open, if any."""
     registry = Path.home() / "Library" / "Application Support" / "obsidian" / "obsidian.json"
@@ -108,16 +124,13 @@ def _obsidian_open_vault() -> Path | None:
         data: object = json.loads(registry.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(data, dict):
+    registry_file = try_decode(_VaultRegistry, data)
+    if registry_file is None:
         return None
-    vaults = cast(dict[str, Any], data).get("vaults")
-    if not isinstance(vaults, dict):
-        return None
-    for entry in cast(dict[str, Any], vaults).values():
-        if isinstance(entry, dict):
-            e = cast(dict[str, Any], entry)
-            if e.get("open") and e.get("path"):
-                return Path(str(e["path"]))
+    for value in registry_file.vaults.values():
+        vault = try_decode(_VaultEntry, value)
+        if vault is not None and vault.open and vault.path:
+            return Path(vault.path)
     return None
 
 

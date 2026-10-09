@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Literal
 
@@ -29,8 +29,8 @@ from shared_utilities.image_drift.hex_geometry import Point, hexagon_vertices
 from shared_utilities.image_drift.labs_builder import FEATURE_REGIONS as _MASTER_FEATURE_REGIONS
 from shared_utilities.image_drift.svg_builder import FeatureRegion
 from shared_utilities.image_drift.variants import resolve_variant
+from shared_utilities.typed_json import decode
 
-Vec2 = tuple[float, float]
 Orientation = Literal["top", "left", "right", "inner"]
 
 # Feature regions are shared with the governed master so candidate scores are
@@ -62,7 +62,15 @@ class FaceLighting:
     light_direction_deg: float = -60.0
 
     def ramp_for(self, orientation: Orientation) -> GradientRamp:
-        return getattr(self, orientation)
+        match orientation:
+            case "top":
+                return self.top
+            case "left":
+                return self.left
+            case "right":
+                return self.right
+            case "inner":
+                return self.inner
 
 
 DEFAULT_LIGHTING = FaceLighting(
@@ -85,8 +93,8 @@ class IsoLoopParams:
     """
 
     canvas: int = 1024
-    center: Vec2 = (512.0, 512.0)
-    loop_center: Vec2 = (440.0, 440.0)
+    center: Point = Point(512.0, 512.0)
+    loop_center: Point = Point(440.0, 440.0)
     r_outer: float = 158.0
     r_mid: float = 114.0
     r_inner: float = 72.0
@@ -115,10 +123,10 @@ class IsoLoopParams:
                 coerced[key] = str(raw)
             elif key in {"center", "loop_center"}:
                 x, y = (part.strip() for part in str(raw).split(","))
-                coerced[key] = (float(x), float(y))
+                coerced[key] = Point(float(x), float(y))
             else:
                 coerced[key] = float(raw)
-        return replace(self, **coerced)  # pyright: ignore[reportArgumentType]
+        return decode(IsoLoopParams, asdict(self) | coerced)
 
 
 PRESETS: dict[str, IsoLoopParams] = {
@@ -142,36 +150,45 @@ VARIANTS: dict[str, dict[str, object]] = {
 }
 
 
-def iso_basis() -> tuple[Vec2, Vec2, Vec2]:
+@dataclass(frozen=True, slots=True)
+class IsoBasis:
+    """Isometric basis vectors: `u` down-right (30 deg), `v` down-left (150 deg), `w` down."""
+
+    u: Point
+    v: Point
+    w: Point
+
+
+def iso_basis() -> IsoBasis:
     """Isometric basis vectors: down-right (30 deg), down-left (150 deg), down."""
     cos30 = math.sqrt(3) / 2.0
-    return (cos30, 0.5), (-cos30, 0.5), (0.0, 1.0)
+    return IsoBasis(u=Point(cos30, 0.5), v=Point(-cos30, 0.5), w=Point(0.0, 1.0))
 
 
-def rot180(point: Vec2, center: Vec2) -> Vec2:
+def rot180(point: Point, center: Point) -> Point:
     """Rotate `point` a half turn about `center`; the second loop is the first's image."""
-    return (2 * center[0] - point[0], 2 * center[1] - point[1])
+    return Point(2 * center.x - point.x, 2 * center.y - point.y)
 
 
-def translate(point: Vec2, direction: Vec2, distance: float) -> Vec2:
+def translate(point: Point, direction: Point, distance: float) -> Point:
     """Move `point` along `direction` by `distance`."""
-    return (point[0] + direction[0] * distance, point[1] + direction[1] * distance)
+    return point.offset(direction, distance)
 
 
-def extrude(points: Sequence[Vec2], direction: Vec2, depth: float) -> list[Vec2]:
+def extrude(points: Sequence[Point], direction: Point, depth: float) -> list[Point]:
     """Offset every point along `direction` to form a prism's far face."""
     return [translate(p, direction, depth) for p in points]
 
 
-def facet_orientation(points: Sequence[Vec2], center: Vec2) -> Orientation:
+def facet_orientation(points: Sequence[Point], center: Point) -> Orientation:
     """Classify a facet by where its centroid sits and how it is wound.
 
     Orientation drives which colour ramp a facet takes, which is what makes the
     result read as a lit solid rather than a flat diagram.
     """
-    cx = sum(p[0] for p in points) / len(points)
-    cy = sum(p[1] for p in points) / len(points)
-    dx, dy = cx - center[0], cy - center[1]
+    cx = sum(p.x for p in points) / len(points)
+    cy = sum(p.y for p in points) / len(points)
+    dx, dy = cx - center.x, cy - center.y
     if dy < -abs(dx) * 0.5:
         return "top"
     if abs(dx) < 0.25 * max(abs(dy), 1.0):
@@ -179,32 +196,48 @@ def facet_orientation(points: Sequence[Vec2], center: Vec2) -> Orientation:
     return "left" if dx < 0 else "right"
 
 
-def facet_gradient_vector(points: Sequence[Vec2], light_deg: float) -> tuple[float, float, float, float]:
+@dataclass(frozen=True, slots=True)
+class GradientVector:
+    """A `linearGradient`'s start (`x1`, `y1`) and end (`x2`, `y2`) in user space."""
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+@dataclass(frozen=True, slots=True)
+class _Facet:
+    points: list[Point]
+    orientation: Orientation
+
+
+def facet_gradient_vector(points: Sequence[Point], light_deg: float) -> GradientVector:
     """Project a facet's own extent onto the light direction to get x1,y1,x2,y2.
 
     Using the facet's extent rather than a shared canvas-wide vector is what
     keeps each face independently shaded.
     """
     ux, uy = math.cos(math.radians(light_deg)), math.sin(math.radians(light_deg))
-    projections = [p[0] * ux + p[1] * uy for p in points]
+    projections = [p.x * ux + p.y * uy for p in points]
     lo, hi = min(projections), max(projections)
-    cx = sum(p[0] for p in points) / len(points)
-    cy = sum(p[1] for p in points) / len(points)
+    cx = sum(p.x for p in points) / len(points)
+    cy = sum(p.y for p in points) / len(points)
     mid = (lo + hi) / 2.0
-    return (
-        round(cx + ux * (lo - mid), 2),
-        round(cy + uy * (lo - mid), 2),
-        round(cx + ux * (hi - mid), 2),
-        round(cy + uy * (hi - mid), 2),
+    return GradientVector(
+        x1=round(cx + ux * (lo - mid), 2),
+        y1=round(cy + uy * (lo - mid), 2),
+        x2=round(cx + ux * (hi - mid), 2),
+        y2=round(cy + uy * (hi - mid), 2),
     )
 
 
-def _hexagon(radius: float, centre: Vec2) -> list[Vec2]:
-    return [(p.x, p.y) for p in hexagon_vertices(radius, Point(*centre))]
+def _hexagon(radius: float, centre: Point) -> list[Point]:
+    return hexagon_vertices(radius, centre)
 
 
-def _fmt(points: Sequence[Vec2]) -> str:
-    return " ".join(f"{x:.2f},{y:.2f}" for x, y in points)
+def _fmt(points: Sequence[Point]) -> str:
+    return " ".join(f"{p.x:.2f},{p.y:.2f}" for p in points)
 
 
 def generate_svg(variant: str | None = DEFAULT_PRESET, params: IsoLoopParams | None = None) -> str:
@@ -214,10 +247,11 @@ def generate_svg(variant: str | None = DEFAULT_PRESET, params: IsoLoopParams | N
     textually diffable against the traced master.
     """
     cfg = params if params is not None else PRESETS[resolve_variant(variant, VARIANTS, DEFAULT_PRESET)]
-    u, v, w = iso_basis()
+    basis = iso_basis()
+    u, v, w = basis.u, basis.v, basis.w
     light = cfg.lighting.light_direction_deg
 
-    facets: list[tuple[list[Vec2], Orientation]] = []
+    facets: list[_Facet] = []
 
     # --- the two hexagonal loops -------------------------------------------
     for loop_center in (cfg.loop_center, rot180(cfg.loop_center, cfg.center)):
@@ -228,52 +262,54 @@ def generate_svg(variant: str | None = DEFAULT_PRESET, params: IsoLoopParams | N
         # Top annulus band between the outer and mid rings.
         for i in range(6):
             j = (i + 1) % 6
-            facets.append(([outer[i], outer[j], mid[j], mid[i]], facet_orientation([outer[i], mid[j]], cfg.center)))
+            facets.append(
+                _Facet([outer[i], outer[j], mid[j], mid[i]], facet_orientation([outer[i], mid[j]], cfg.center))
+            )
         # Inner annulus band, reading as the loop's lit interior lip.
         for i in range(6):
             j = (i + 1) % 6
-            facets.append(([mid[i], mid[j], inner[j], inner[i]], "inner"))
+            facets.append(_Facet([mid[i], mid[j], inner[j], inner[i]], "inner"))
         # Outer side walls give the loop its prism depth.
         outer_down = extrude(outer, w, cfg.depth)
         for i in (2, 3, 4):
             j = (i + 1) % 6
-            facets.append(([outer[i], outer[j], outer_down[j], outer_down[i]], "right" if i == 2 else "left"))
+            facets.append(_Facet([outer[i], outer[j], outer_down[j], outer_down[i]], "right" if i == 2 else "left"))
 
     # --- the crossing beams ------------------------------------------------
     half_len = cfg.beam_length / 2.0
     hw = cfg.beam_half_width
     stop = hw + cfg.gap
 
-    def beam_face(axis: Vec2, cross: Vec2, start: float, end: float) -> list[Vec2]:
+    def beam_face(axis: Point, cross: Point, start: float, end: float) -> list[Point]:
         a = translate(cfg.center, axis, start)
         b = translate(cfg.center, axis, end)
         return [translate(a, cross, -hw), translate(b, cross, -hw), translate(b, cross, hw), translate(a, cross, hw)]
 
     # Under-beam first, split either side of the over-beam so it reads as passing beneath.
-    for seg in ((-half_len, -stop), (stop, half_len)):
-        face = beam_face(v, u, *seg)
-        facets.append((face, "right"))
-        facets.append(([face[3], face[2], *extrude([face[2], face[3]], w, cfg.depth)], "left"))
+    for start, end in ((-half_len, -stop), (stop, half_len)):
+        face = beam_face(v, u, start, end)
+        facets.append(_Facet(face, "right"))
+        facets.append(_Facet([face[3], face[2], *extrude([face[2], face[3]], w, cfg.depth)], "left"))
 
     # Over-beam last: one unbroken top face, no longitudinal seam.
     over = beam_face(u, v, -half_len, half_len)
-    facets.append((over, "top"))
-    facets.append(([over[3], over[2], *extrude([over[2], over[3]], w, cfg.depth)], "left"))
+    facets.append(_Facet(over, "top"))
+    facets.append(_Facet([over[3], over[2], *extrude([over[2], over[3]], w, cfg.depth)], "left"))
 
     # --- emit ---------------------------------------------------------------
     defs: list[str] = []
     body: list[str] = []
-    for idx, (points, orientation) in enumerate(facets):
-        ramp = cfg.lighting.ramp_for(orientation)
-        x1, y1, x2, y2 = facet_gradient_vector(points, light)
+    for idx, facet in enumerate(facets):
+        ramp = cfg.lighting.ramp_for(facet.orientation)
+        g = facet_gradient_vector(facet.points, light)
         stops = "".join(
             f'<stop offset="{off}" stop-color="{col}" />' for off, col in zip(ramp.offsets(), ramp.stops, strict=True)
         )
         defs.append(
-            f'<linearGradient id="f{idx}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
+            f'<linearGradient id="f{idx}" x1="{g.x1}" y1="{g.y1}" x2="{g.x2}" y2="{g.y2}" '
             f'gradientUnits="userSpaceOnUse">{stops}</linearGradient>'
         )
-        body.append(f'<polygon points="{_fmt(points)}" fill="url(#f{idx})" />')
+        body.append(f'<polygon points="{_fmt(facet.points)}" fill="url(#f{idx})" />')
 
     c = cfg.canvas
     return (

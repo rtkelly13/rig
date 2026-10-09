@@ -30,6 +30,7 @@ from pathlib import Path
 import svgwrite
 from svgwrite.container import Group
 
+from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.hex_geometry import Block, Box, Circuit, Node, Point, Rect
 
 # ---------------------------------------------------------------------------
@@ -142,15 +143,15 @@ class FeatureRegion:
     ref_y1: int = 0
 
     @property
-    def bbox(self) -> tuple[int, int, int, int]:
-        """PIL-compatible target SVG crop box."""
-        return (self.x0, self.y0, self.x1, self.y1)
+    def bbox(self) -> CropBox:
+        """Target SVG crop box."""
+        return CropBox(self.x0, self.y0, self.x1, self.y1)
 
     @property
-    def ref_bbox(self) -> tuple[int, int, int, int]:
-        """PIL-compatible reference image crop box."""
+    def ref_bbox(self) -> CropBox:
+        """Reference image crop box."""
         if self.ref_x1 > self.ref_x0:
-            return (self.ref_x0, self.ref_y0, self.ref_x1, self.ref_y1)
+            return CropBox(self.ref_x0, self.ref_y0, self.ref_x1, self.ref_y1)
         return self.bbox
 
     @property

@@ -11,13 +11,14 @@ pulling in numpy, and score without pulling in Playwright.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from PIL import Image
 
+from shared_utilities.image_drift.geometry import CropBox, FloatArray
 from shared_utilities.image_drift.imaging import NORMALISED_SIZE, load_normalised
 
 # How much of the composite comes from the full frame versus the mean of the
@@ -33,6 +34,16 @@ TIE_THRESHOLD_PCT = 0.5
 GRID_SIZE = 5
 
 
+@dataclass(frozen=True, slots=True)
+class GridBounds:
+    """Pixel slice of one grid cell: rows `row_start:row_end`, columns `col_start:col_end`."""
+
+    row_start: int
+    row_end: int
+    col_start: int
+    col_end: int
+
+
 @dataclass(frozen=True)
 class GridCell:
     """Mean absolute error over one cell of the spatial grid."""
@@ -40,7 +51,7 @@ class GridCell:
     row: int
     column: int
     error: float
-    bounds: tuple[int, int, int, int]
+    bounds: GridBounds
 
 
 @dataclass(frozen=True)
@@ -66,11 +77,11 @@ class CandidateScore:
     per_feature_pct: dict[str, float]
 
 
-def _as_array(image: Image.Image) -> np.ndarray[Any, Any]:
+def _as_array(image: Image.Image) -> FloatArray:
     return np.array(image, dtype=np.float32)
 
 
-def compute_ssim(arr1: np.ndarray[Any, Any], arr2: np.ndarray[Any, Any]) -> float:
+def compute_ssim(arr1: FloatArray, arr2: FloatArray) -> float:
     """Compute mean Structural Similarity Index (SSIM) between two normalized images [0..255]."""
     if arr1.ndim == 3 and arr1.shape[2] == 3:
         g1 = 0.299 * arr1[:, :, 0] + 0.587 * arr1[:, :, 1] + 0.114 * arr1[:, :, 2]
@@ -100,7 +111,7 @@ def compute_ssim(arr1: np.ndarray[Any, Any], arr2: np.ndarray[Any, Any]) -> floa
     return float(np.mean(scores)) if scores else 1.0
 
 
-def compute_psnr(arr1: np.ndarray[Any, Any], arr2: np.ndarray[Any, Any]) -> float:
+def compute_psnr(arr1: FloatArray, arr2: FloatArray) -> float:
     """Compute Peak Signal-to-Noise Ratio (PSNR) in decibels."""
     mse = float(np.mean((arr1 - arr2) ** 2))
     if mse <= 1e-10:
@@ -112,7 +123,7 @@ def compute_drift(
     reference_path: Path,
     render_path: Path,
     diff_output_path: Path | None = None,
-    crop_bbox: tuple[int, int, int, int] | None = None,
+    crop_bbox: CropBox | None = None,
 ) -> DriftResult:
     """Pixel-by-pixel RMSE, SSIM, PSNR plus a spatial error grid.
 
@@ -122,8 +133,8 @@ def compute_drift(
     reference = load_normalised(reference_path, NORMALISED_SIZE)
     render = load_normalised(render_path, NORMALISED_SIZE)
     if crop_bbox:
-        reference = reference.crop(crop_bbox)
-        render = render.crop(crop_bbox)
+        reference = crop_bbox.crop(reference)
+        render = crop_bbox.crop(render)
 
     arr_ref, arr_render = _as_array(reference), _as_array(render)
     abs_diff = np.abs(arr_ref - arr_render)
@@ -145,7 +156,7 @@ def compute_drift(
                         row=row,
                         column=column,
                         error=float(np.mean(mean_diff[r0:r1, c0:c1])),
-                        bounds=(r0, r1, c0, c1),
+                        bounds=GridBounds(r0, r1, c0, c1),
                     )
                 )
 
@@ -163,7 +174,7 @@ def compute_drift(
 def score_candidate(
     reference_path: Path,
     render_path: Path,
-    feature_boxes: dict[str, tuple[int, int, int, int]],
+    feature_boxes: Mapping[str, CropBox],
 ) -> CandidateScore:
     """Weighted composite of full-frame drift and per-feature drift."""
     full = compute_drift(reference_path, render_path).rmse_pct
@@ -178,13 +189,17 @@ def score_candidate(
     return CandidateScore(composite_pct=composite, full_frame_pct=full, per_feature_pct=per_feature)
 
 
-def is_tie(scores: list[float], threshold: float = TIE_THRESHOLD_PCT) -> tuple[bool, float]:
-    """Whether a set of composites is too close to rank.
+@dataclass(frozen=True, slots=True)
+class Tie:
+    """Whether a set of composites is too close to rank, and how far apart they are."""
 
-    Returns:
-        (tied, spread).
-    """
+    tied: bool
+    spread: float
+
+
+def is_tie(scores: list[float], threshold: float = TIE_THRESHOLD_PCT) -> Tie:
+    """Whether a set of composites is too close to rank."""
     if not scores:
-        return True, 0.0
+        return Tie(tied=True, spread=0.0)
     spread = max(scores) - min(scores)
-    return spread < threshold, spread
+    return Tie(tied=spread < threshold, spread=spread)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from shared_utilities.obsidian.models.types import BrokenLink, LinkReport, UnlinkedMention
@@ -23,7 +24,7 @@ def resolve_link_target(target: str, valid_paths: set[str], stem_to_paths: dict[
 def find_broken_links(vault_path: Path) -> list[BrokenLink]:
     """Scans all MD files for broken wikilinks. Uses obsidiantools when available."""
     try:
-        from obsidiantools.api import Vault as ObsidianVault  # pyright: ignore[reportMissingTypeStubs]
+        from obsidiantools.api import Vault as ObsidianVault
 
         vault = ObsidianVault(vault_path).connect()
         found: list[BrokenLink] = []
@@ -129,6 +130,14 @@ def run_list_links(root: Path, log: Callable[[str], None] | None = None) -> Link
     return LinkReport(broken=broken, unlinked=unlinked)
 
 
+@dataclass(frozen=True, slots=True)
+class _LinkFix:
+    """One wikilink rewrite: the link text as written and its replacement."""
+
+    old: str
+    new: str
+
+
 def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> dict[str, int]:
     vault_path = root / "Vault" if (root / "Vault").exists() else root
     md_files = get_all_md_files(vault_path)
@@ -138,7 +147,7 @@ def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> dict[
 
     broken = find_broken_links(vault_path)
     fixed_count = 0
-    to_rewrite: dict[str, list[tuple[str, str]]] = {}
+    to_rewrite: dict[str, list[_LinkFix]] = {}
 
     for b in broken:
         target = b["target"]
@@ -148,14 +157,14 @@ def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> dict[
             new_target = matches[0]
             if log:
                 log(f"Fixing {b['source']}: [[{target}]] -> [[{new_target}]]")
-            to_rewrite.setdefault(b["source"], []).append((f"[[{target}]]", f"[[{new_target}]]"))
+            to_rewrite.setdefault(b["source"], []).append(_LinkFix(old=f"[[{target}]]", new=f"[[{new_target}]]"))
             fixed_count += 1
 
     for rel_path, fixes in to_rewrite.items():
         abs_path = vault_path / rel_path
         content = abs_path.read_text(encoding="utf-8")
-        for old, new in fixes:
-            content = content.replace(old, new)
+        for fix in fixes:
+            content = content.replace(fix.old, fix.new)
         abs_path.write_text(content, encoding="utf-8")
 
     return {"broken_found": len(broken), "fixed": fixed_count}

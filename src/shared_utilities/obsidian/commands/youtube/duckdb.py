@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import astuple, dataclass
 from pathlib import Path
-from typing import Any
 
 import duckdb
 from rich.console import Console
@@ -16,6 +16,48 @@ from shared_utilities.obsidian.commands.youtube.paths import (
 )
 
 console = Console()
+
+
+@dataclass(frozen=True, slots=True)
+class _CuratedVideo:
+    """One `curated_playlists` row, in column order."""
+
+    playlist: str
+    video_id: str
+    title: str
+    channel_title: str
+
+
+@dataclass(frozen=True, slots=True)
+class _EvaluatedChannel:
+    """One `evaluated_subscriptions` row, in column order."""
+
+    channel_id: str
+    channel_title: str
+    subscribers: int | None
+    watched: int
+    in_watch_later: int
+    in_curated: int
+    triaged_videos: int
+    avg_quality: float
+    vault_tier_videos: int
+    domains: str
+    tier: str
+    recommendation: str
+    channel_url: str
+    description: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionUsage:
+    """How much a subscribed channel is actually watched, queued or curated."""
+
+    channel_title: str
+    subscribers: int | None
+    watched: int
+    in_watch_later: int
+    in_curated: int
+    status: str
 
 
 def get_duckdb_path() -> Path:
@@ -128,7 +170,7 @@ def init_duckdb_tables() -> None:
         channel_title VARCHAR
     )
     """)
-    curated_rows: list[tuple[str, str, str, str]] = []
+    curated_rows: list[_CuratedVideo] = []
     for p_name, fname in [("to_watch", "to_watch.json"), ("development", "development.json")]:
         fpath = data_dir / fname
         if fpath.exists():
@@ -138,17 +180,17 @@ def init_duckdb_tables() -> None:
                     if not e:
                         continue
                     curated_rows.append(
-                        (
-                            p_name,
-                            e.get("id") or "",
-                            e.get("title") or "",
-                            (e.get("uploader") or e.get("channel") or "").strip(),
+                        _CuratedVideo(
+                            playlist=p_name,
+                            video_id=e.get("id") or "",
+                            title=e.get("title") or "",
+                            channel_title=(e.get("uploader") or e.get("channel") or "").strip(),
                         )
                     )
             except Exception:
                 pass
     if curated_rows:
-        con.executemany("INSERT INTO curated_playlists VALUES (?, ?, ?, ?)", curated_rows)
+        con.executemany("INSERT INTO curated_playlists VALUES (?, ?, ?, ?)", [astuple(row) for row in curated_rows])
 
     # 5. Triage Cache
     con.execute("""
@@ -229,7 +271,7 @@ def get_protected_channels_from_db() -> set[str]:
         con.close()
 
 
-def evaluate_subscription_usage() -> list[dict[str, Any]]:
+def evaluate_subscription_usage() -> list[SubscriptionUsage]:
     """Evaluate subscription watch usage across history, queues, and curated playlists."""
     db_path = get_duckdb_path()
     if not db_path.exists():
@@ -277,14 +319,14 @@ def evaluate_subscription_usage() -> list[dict[str, Any]]:
         """
         rows = con.execute(query).fetchall()
         return [
-            {
-                "channel_title": r[0],
-                "subscribers": r[1],
-                "watched": r[2],
-                "in_watch_later": r[3],
-                "in_curated": r[4],
-                "status": r[5],
-            }
+            SubscriptionUsage(
+                channel_title=r[0],
+                subscribers=r[1],
+                watched=r[2],
+                in_watch_later=r[3],
+                in_curated=r[4],
+                status=r[5],
+            )
             for r in rows
         ]
     finally:
@@ -316,12 +358,12 @@ def print_subscription_usage_report(limit: int = 40) -> None:
 
     for r in rows[:limit]:
         table.add_row(
-            r["channel_title"][:30],
-            status_styles.get(r["status"], r["status"]),
-            str(r["watched"]),
-            str(r["in_watch_later"]),
-            str(r["in_curated"]),
-            f"{r['subscribers']:,}" if r["subscribers"] else "-",
+            r.channel_title[:30],
+            status_styles.get(r.status, r.status),
+            str(r.watched),
+            str(r.in_watch_later),
+            str(r.in_curated),
+            f"{r.subscribers:,}" if r.subscribers else "-",
         )
 
     console.print(table)
@@ -402,7 +444,7 @@ def build_evaluated_subscriptions_table() -> None:
         )
         """)
 
-        rows_to_insert: list[tuple[Any, ...]] = []
+        rows_to_insert: list[_EvaluatedChannel] = []
         for r in res:
             cid, ch, subs, watched, in_wl, in_curated, cached_v, avg_q, vault_v, domains, url, desc = r
             if vault_v >= 2 or in_curated >= 2 or (cached_v >= 2 and avg_q >= 1.70):
@@ -432,11 +474,27 @@ def build_evaluated_subscriptions_table() -> None:
                 rec = "CLEANUP CANDIDATE"
 
             rows_to_insert.append(
-                (cid, ch, subs, watched, in_wl, in_curated, cached_v, avg_q, vault_v, domains, tier, rec, url, desc)
+                _EvaluatedChannel(
+                    channel_id=cid,
+                    channel_title=ch,
+                    subscribers=subs,
+                    watched=watched,
+                    in_watch_later=in_wl,
+                    in_curated=in_curated,
+                    triaged_videos=cached_v,
+                    avg_quality=avg_q,
+                    vault_tier_videos=vault_v,
+                    domains=domains,
+                    tier=tier,
+                    recommendation=rec,
+                    channel_url=url,
+                    description=desc,
+                )
             )
 
         con.executemany(
-            "INSERT INTO evaluated_subscriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_to_insert
+            "INSERT INTO evaluated_subscriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [astuple(row) for row in rows_to_insert],
         )
 
         # Export TSV dataset
@@ -463,23 +521,23 @@ def build_evaluated_subscriptions_table() -> None:
                     "description",
                 ]
             )
-            for r in sorted(rows_to_insert, key=lambda x: (x[11], -x[2])):
+            for r in sorted(rows_to_insert, key=lambda x: (x.recommendation, -(x.subscribers or 0))):
                 writer.writerow(
                     [
-                        r[0],
-                        r[1],
-                        r[2],
-                        r[11],
-                        r[10],
-                        r[3],
-                        r[4],
-                        r[5],
-                        r[6],
-                        r[7],
-                        r[8],
-                        r[9],
-                        r[12],
-                        (r[13] or "").replace("\n", " ")[:100],
+                        r.channel_id,
+                        r.channel_title,
+                        r.subscribers,
+                        r.recommendation,
+                        r.tier,
+                        r.watched,
+                        r.in_watch_later,
+                        r.in_curated,
+                        r.triaged_videos,
+                        r.avg_quality,
+                        r.vault_tier_videos,
+                        r.domains,
+                        r.channel_url,
+                        (r.description or "").replace("\n", " ")[:100],
                     ]
                 )
         console.print(f"[green]✓ Subscriptions evaluated in DuckDB and saved to {tsv_out.name}[/green]")

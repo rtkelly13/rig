@@ -118,10 +118,10 @@ def test_every_declared_variant_is_distinct() -> None:
 
 def test_every_declared_variant_has_a_backing_file() -> None:
     """Each declared variant resolves to a real, non-empty committed SVG."""
-    entries = labs_builder.manifest()["variants"]
+    entries = labs_builder.manifest().variants
     for key in labs_builder.VARIANTS:
         assert key in entries, f"variant {key!r} is declared but absent from manifest.json"
-        path = labs_builder.BUILDER_ASSETS / entries[key]["file"]
+        path = labs_builder.BUILDER_ASSETS / entries[key].file
         assert path.is_file() and path.stat().st_size > 0
 
 
@@ -137,9 +137,9 @@ def test_master_sha256_matches_manifest() -> None:
     The master is a trace with no generator behind it, so an unprovenanced
     hand-edit is unrecoverable. The digest makes one fail loudly.
     """
-    entry = labs_builder.manifest()["variants"]["master"]
-    digest = hashlib.sha256((labs_builder.BUILDER_ASSETS / entry["file"]).read_bytes()).hexdigest()
-    assert digest == entry["sha256"], (
+    entry = labs_builder.manifest().variants["master"]
+    digest = hashlib.sha256((labs_builder.BUILDER_ASSETS / entry.file).read_bytes()).hexdigest()
+    assert digest == entry.sha256, (
         "builder_assets/rtkelly-labs/master.svg changed without its manifest digest being updated. "
         "The master may only change via `image-reconcile promote`."
     )

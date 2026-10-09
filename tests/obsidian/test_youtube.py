@@ -168,32 +168,35 @@ def test_determine_action():
     )
 
     # Test explicit reasons
-    act, reason = determine_action_with_reason(
+    decision = determine_action_with_reason(
         is_watched=True,
         quality=1.2,
         time_sensitivity="versioned",
         raw_action="keep_to_watch",
         domain="engineering",
     )
+    act, reason = decision.action, decision.reason
     assert act == "clear_down"
     assert reason == "watched_versioned_material"
 
-    act, reason = determine_action_with_reason(
+    decision = determine_action_with_reason(
         is_watched=False,
         quality=0.2,
         time_sensitivity="evergreen",
         raw_action="keep_to_watch",
     )
+    act, reason = decision.action, decision.reason
     assert act == "clear_down"
     assert reason == "low_quality_score"
 
-    act, reason = determine_action_with_reason(
+    decision = determine_action_with_reason(
         is_watched=True,
         quality=2.5,
         time_sensitivity="evergreen",
         raw_action="keep_to_watch",
         domain="science_math",
     )
+    act, reason = decision.action, decision.reason
     assert act == "index_to_vault"
     assert reason == "evergreen_technical_lecture"
 

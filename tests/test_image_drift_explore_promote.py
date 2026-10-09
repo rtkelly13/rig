@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
 from shared_utilities.image_drift import cli, labs_builder
 from shared_utilities.image_drift.metrics import CandidateScore, DriftResult
+from shared_utilities.image_drift.svg_builder import FeatureRegion
 
 pytestmark = pytest.mark.ci
 
@@ -35,22 +35,21 @@ def _stub_scoring(monkeypatch: pytest.MonkeyPatch, *, candidate_composite: float
     """Score the incumbent as 4.0/0.97 and every candidate as given."""
 
     def fake_score_svg(
-        svg_text: str, reference: Path, regions: Any, scratch: Path, label: str
-    ) -> tuple[CandidateScore, DriftResult, Path]:
+        svg_text: str, reference: Path, regions: list[FeatureRegion], scratch: Path, label: str
+    ) -> cli.SvgScore:
         is_incumbent = label == "incumbent"
         composite = 4.0 if is_incumbent else candidate_composite
         ssim = 0.97 if is_incumbent else candidate_ssim
         scratch.mkdir(parents=True, exist_ok=True)
         path = scratch / f"{label}.svg"
         path.write_text(svg_text, encoding="utf-8")
-        return (
-            CandidateScore(
+        return cli.SvgScore(
+            score=CandidateScore(
                 composite_pct=composite,
                 full_frame_pct=composite,
                 per_feature_pct=dict.fromkeys(REGION_KEYS, composite),
             ),
-            DriftResult(rmse_pct=composite, ssim=ssim, psnr_db=30.0),
-            path,
+            drift=DriftResult(rmse_pct=composite, ssim=ssim, psnr_db=30.0),
         )
 
     monkeypatch.setattr(cli, "_score_svg", fake_score_svg)

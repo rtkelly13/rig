@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+from dataclasses import dataclass
 
 DOMAIN_CHOICES = {
     "science_math": "Mathematics, theoretical physics, chemistry, foundational science, computer science theory",
@@ -132,6 +133,14 @@ def get_all_protected_channel_keywords() -> set[str]:
     return PROTECTED_CREATORS | _db_protected_channels()
 
 
+@dataclass(frozen=True, slots=True)
+class TriageDecision:
+    """What to do with a video, and the reason code that explains it."""
+
+    action: str
+    reason: str
+
+
 def determine_action_with_reason(
     is_watched: bool,
     quality: float,
@@ -140,7 +149,7 @@ def determine_action_with_reason(
     domain: str = "",
     title: str = "",
     channel: str = "",
-) -> tuple[str, str]:
+) -> TriageDecision:
     """Calibrate triage action and explicit explanatory reason from Jev primitives.
 
     Guarantees:
@@ -153,7 +162,7 @@ def determine_action_with_reason(
     """
     # 1. Dead or private videos are always cleared
     if title in ("[Deleted video]", "[Private video]"):
-        return "clear_down", "video_deleted_or_private"
+        return TriageDecision("clear_down", "video_deleted_or_private")
 
     title_lower = title.lower()
     channel_lower = channel.lower()
@@ -162,36 +171,36 @@ def determine_action_with_reason(
     protected_all = get_all_protected_channel_keywords()
     for pc in protected_all:
         if pc in channel_lower or pc in title_lower:
-            return "keep_to_watch", "protected_creator_subscription"
+            return TriageDecision("keep_to_watch", "protected_creator_subscription")
 
     # 3. Non-vault domains (entertainment, sports) never get indexed to the vault
     non_vault_domains = {"entertainment", "sports"}
     if domain in non_vault_domains:
         if is_watched:
-            return "clear_down", "watched_casual_content"
-        return "keep_to_watch", "unwatched_casual_watchlist"
+            return TriageDecision("clear_down", "watched_casual_content")
+        return TriageDecision("keep_to_watch", "unwatched_casual_watchlist")
 
     # 4. High-signal evergreen content belongs in the Vault even if already watched!
     if quality >= 1.80 and time_sensitivity in ("evergreen", "slow_moving"):
-        return "index_to_vault", "evergreen_technical_lecture"
+        return TriageDecision("index_to_vault", "evergreen_technical_lecture")
     if raw_action == "index_to_vault" and quality >= 1.50 and time_sensitivity in ("evergreen", "slow_moving"):
-        return "index_to_vault", "evergreen_reference_talk"
+        return TriageDecision("index_to_vault", "evergreen_reference_talk")
 
     # 5. If watched and not evergreen vault material, clear it
     if is_watched:
         if time_sensitivity == "versioned":
-            return "clear_down", "watched_versioned_material"
+            return TriageDecision("clear_down", "watched_versioned_material")
         if time_sensitivity == "current_events":
-            return "clear_down", "watched_current_events"
-        return "clear_down", "watched_non_evergreen_content"
+            return TriageDecision("clear_down", "watched_current_events")
+        return TriageDecision("clear_down", "watched_non_evergreen_content")
 
     # 6. Ephemeral content or low quality (< 0.35) is cleared down (unless protected above)
     if time_sensitivity == "ephemeral":
-        return "clear_down", "ephemeral_content"
+        return TriageDecision("clear_down", "ephemeral_content")
     if quality < 0.35:
-        return "clear_down", "low_quality_score"
+        return TriageDecision("clear_down", "low_quality_score")
 
-    return "keep_to_watch", "unwatched_watchlist_candidate"
+    return TriageDecision("keep_to_watch", "unwatched_watchlist_candidate")
 
 
 def determine_action(
@@ -204,7 +213,7 @@ def determine_action(
     channel: str = "",
 ) -> str:
     """Calibrate triage action deterministically from Jev primitives."""
-    action, _ = determine_action_with_reason(
+    return determine_action_with_reason(
         is_watched=is_watched,
         quality=quality,
         time_sensitivity=time_sensitivity,
@@ -212,5 +221,4 @@ def determine_action(
         domain=domain,
         title=title,
         channel=channel,
-    )
-    return action
+    ).action

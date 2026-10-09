@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Iterable, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
+
+from shared_utilities.image_drift.geometry import CropBox
 
 # The canvas every image is normalised to before cropping or scoring.
 NORMALISED_SIZE = 500
@@ -134,9 +136,9 @@ def load_svg_normalised(svg_path: Path, scratch_dir: Path, size: int = NORMALISE
             png.unlink()
 
 
-def crop(image: Image.Image, bbox: tuple[int, int, int, int]) -> Image.Image:
+def crop(image: Image.Image, bbox: CropBox) -> Image.Image:
     """Crop a normalised image to a feature box."""
-    return image.crop(bbox)
+    return bbox.crop(image)
 
 
 def zoom(image: Image.Image, factor: int = 4, smooth: bool = False) -> Image.Image:
@@ -227,13 +229,13 @@ def contact_sheet(
 
 def feature_sheet(
     reference: Image.Image,
-    candidates: Iterable[tuple[str, Image.Image]],
-    bbox: tuple[int, int, int, int],
+    candidates: Mapping[str, Image.Image],
+    bbox: CropBox,
     cell: int = 200,
 ) -> Image.Image:
     """One feature box, reference first, then each candidate — all same crop."""
     panels = [Panel(crop(reference, bbox), "reference", highlight=True)]
-    panels.extend(Panel(crop(image, bbox), name) for name, image in candidates)
+    panels.extend(Panel(crop(image, bbox), name) for name, image in candidates.items())
     return contact_sheet(panels, cell=cell, columns=len(panels))
 
 

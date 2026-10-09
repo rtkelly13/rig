@@ -22,18 +22,21 @@ import inspect
 import json
 import shutil
 import sys
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, Protocol, runtime_checkable
 
 import typer
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL.Image import Image as ImageType
+from pydantic import ValidationError
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.imaging import (
     Panel as SheetPanel,
 )
@@ -76,6 +79,10 @@ from shared_utilities.image_drift.svg_builder import (
     FeatureRegion,
     variant_style,
 )
+from shared_utilities.typed_json import decode
+
+if TYPE_CHECKING:
+    from shared_utilities.image_drift.diagnostics import DecomposedDriftReport
 
 app = typer.Typer(help="Deterministic SVG Image Drift Reconciler & Visual Feature Extraction Engine")
 console = Console()
@@ -221,7 +228,7 @@ class BuilderModule(Protocol):
     def build_svg_logo(self, output_path: Path, variant: str = ...) -> None: ...
 
 
-def _accepts_variant(build: Any) -> bool:
+def _accepts_variant(build: Callable[..., object]) -> bool:
     """Whether a builder's `build_svg_logo` takes a `variant` keyword."""
     try:
         return "variant" in inspect.signature(build).parameters
@@ -234,7 +241,7 @@ class Builder:
     """A loaded builder module's public surface."""
 
     feature_regions: list[FeatureRegion]
-    build: Any
+    build: Callable[..., object]
     variants: dict[str, dict[str, object]]
     default_variant: str | None
     accepts_variant: bool = True
@@ -250,6 +257,16 @@ class Builder:
             self.build(output_path)
             return
         self.build(output_path, variant=variant)
+
+
+@dataclass(frozen=True, slots=True)
+class _BuilderExports:
+    """The names a builder module exports, validated as they are read off the module."""
+
+    FEATURE_REGIONS: list[FeatureRegion] | None = None
+    build_svg_logo: Callable[..., object] | None = None
+    VARIANTS: dict[str, dict[str, object]] = field(default_factory=dict[str, dict[str, object]])
+    DEFAULT_VARIANT: str | None = None
 
 
 def _default_builder() -> Builder:
@@ -285,8 +302,12 @@ def _load_builder_module(module_path: Path) -> Builder:
     sys.modules[module_path.stem] = mod
     spec.loader.exec_module(mod)
 
-    feature_regions = getattr(mod, "FEATURE_REGIONS", None)
-    build_fn = getattr(mod, "build_svg_logo", None)
+    try:
+        exports = decode(_BuilderExports, vars(mod))
+    except ValidationError as exc:
+        console.print(f"[bold red]Error:[/] Builder module '{module_path.name}' has a mistyped export: {exc}")
+        raise typer.Exit(code=1) from exc
+    feature_regions, build_fn = exports.FEATURE_REGIONS, exports.build_svg_logo
 
     if feature_regions is None:
         console.print(
@@ -302,8 +323,8 @@ def _load_builder_module(module_path: Path) -> Builder:
     builder = Builder(
         feature_regions=feature_regions,
         build=build_fn,
-        variants=getattr(mod, "VARIANTS", {}),
-        default_variant=getattr(mod, "DEFAULT_VARIANT", None),
+        variants=exports.VARIANTS,
+        default_variant=exports.DEFAULT_VARIANT,
         accepts_variant=_accepts_variant(build_fn),
     )
     console.print(
@@ -317,7 +338,7 @@ def _feature_map(regions: list[FeatureRegion]) -> dict[str, FeatureRegion]:
     return {fr.key: fr for fr in regions}
 
 
-def _feature_boxes(regions: list[FeatureRegion]) -> dict[str, tuple[int, int, int, int]]:
+def _feature_boxes(regions: list[FeatureRegion]) -> dict[str, CropBox]:
     return {region.key: region.bbox for region in regions}
 
 
@@ -426,7 +447,7 @@ def extract_feature(
     console.print(f"[green]✨ Extracted feature region '[bold cyan]{feature}[/]' to:[/] {output.resolve()}")
 
 
-def _render_diagnostics_report(report: Any) -> None:
+def _render_diagnostics_report(report: DecomposedDriftReport) -> None:
     """Render a Rich formatted report for decomposed drift diagnostics."""
     diag_table = Table(title="[ DECOMPOSED_DRIFT_DIAGNOSTICS ]", border_style="cyan")
     diag_table.add_column("Channel / Axis", style="bold cyan")
@@ -582,10 +603,11 @@ def compare(
         table.add_column("Region Mean Error", justify="right")
 
         for rank, cell in enumerate(result.worst_cells[:5], start=1):
-            r0, r1, c0, c1 = cell.bounds
+            bounds = cell.bounds
             table.add_row(
                 f"#{rank}",
-                f"Row {cell.row + 1}, Col {cell.column + 1} (Y:[{r0}:{r1}], X:[{c0}:{c1}])",
+                f"Row {cell.row + 1}, Col {cell.column + 1} "
+                f"(Y:[{bounds.row_start}:{bounds.row_end}], X:[{bounds.col_start}:{bounds.col_end}])",
                 f"{cell.error:.2f}",
             )
 
@@ -871,7 +893,7 @@ def vectorize(
         console.print(f"[bold red]Error:[/] Image file '{image}' does not exist.")
         raise typer.Exit(code=1)
 
-    import vtracer  # pyright: ignore[reportMissingTypeStubs]
+    import vtracer
 
     output.parent.mkdir(parents=True, exist_ok=True)
     msg = (
@@ -1247,24 +1269,32 @@ def _size_chips(image: ImageType, tmp: Path, prefix: str) -> list[dict[str, obje
     ]
 
 
-def _variant_spec(builder: Builder, key: str) -> list[tuple[str, str]]:
+@dataclass(frozen=True, slots=True)
+class _SpecRow:
+    """One labelled setting in a variant's summary."""
+
+    label: str
+    value: str
+
+
+def _variant_spec(builder: Builder, key: str) -> list[_SpecRow]:
     """Human-readable summary of what makes this variant different."""
     info = builder.variants.get(key, {})
     style = variant_style(info)
-    spec: list[tuple[str, str]] = []
-    for label, field in (("tiling", "tiling"), ("cell", "cell"), ("tone", "tone")):
-        if field in info:
-            value = info[field]
-            spec.append((label, f"{value:g}" if isinstance(value, (int, float)) else str(value)))
-    for label, field in (
+    spec: list[_SpecRow] = []
+    for label, setting in (("tiling", "tiling"), ("cell", "cell"), ("tone", "tone")):
+        if setting in info:
+            value = info[setting]
+            spec.append(_SpecRow(label, f"{value:g}" if isinstance(value, (int, float)) else str(value)))
+    for label, setting in (
         ("frame", "frame_width"),
         ("trace", "trace_width"),
         ("ring", "ring_ratio"),
         ("dots", "node_scale"),
         ("bloom", "glow_wide"),
     ):
-        if field in style:
-            spec.append((label, f"{style[field]:g}"))
+        if setting in style:
+            spec.append(_SpecRow(label, f"{style[setting]:g}"))
     return spec
 
 
@@ -1361,7 +1391,7 @@ def _build_wave_gallery(
         feature_crops: dict[str, str] = {}
         for fr in builder.feature_regions:
             crop_p = tmp / f"crop_{v_key}_{fr.key}.png"
-            cand_img.crop(fr.bbox).save(crop_p)
+            fr.bbox.crop(cand_img).save(crop_p)
             feature_crops[fr.key] = data_uri(crop_p)
 
         candidates.append(
@@ -1419,7 +1449,7 @@ def _build_wave_gallery(
     ref_crops: dict[str, str] = {}
     for fr in builder.feature_regions:
         ref_crop_p = tmp / f"ref_crop_{fr.key}.png"
-        ref_img.crop(fr.ref_bbox).save(ref_crop_p)
+        fr.ref_bbox.crop(ref_img).save(ref_crop_p)
         ref_crops[fr.key] = data_uri(ref_crop_p)
 
     return _render_gallery(
@@ -1477,8 +1507,8 @@ def _build_single_gallery(builder: Builder, reference: Path, ref_hero_b64: str, 
     for fr in builder.feature_regions:
         ref_crop_path = tmp / f"ref_{fr.key}.png"
         svg_crop_path = tmp / f"svg_{fr.key}.png"
-        ref_img.crop(fr.ref_bbox).save(ref_crop_path)
-        svg_img.crop(fr.bbox).save(svg_crop_path)
+        fr.ref_bbox.crop(ref_img).save(ref_crop_path)
+        fr.bbox.crop(svg_img).save(svg_crop_path)
         ref_crops[fr.key] = data_uri(ref_crop_path)
         feature_crops[fr.key] = data_uri(svg_crop_path)
 
@@ -1956,13 +1986,21 @@ if __name__ == "__main__":
     main()
 
 
+@dataclass(frozen=True, slots=True)
+class SvgScore:
+    """A rendered SVG's composite score and its full-frame drift."""
+
+    score: CandidateScore
+    drift: DriftResult
+
+
 def _score_svg(
     svg_text: str,
     reference: Path,
     regions: list[FeatureRegion],
     scratch: Path,
     label: str,
-) -> tuple[CandidateScore, DriftResult, Path]:
+) -> SvgScore:
     """Render `svg_text` and score it against `reference` in one pass.
 
     Every candidate and the incumbent go through this same function so their
@@ -1976,7 +2014,7 @@ def _score_svg(
     render_svg(svg_path, png_path)
     score = score_candidate(reference, png_path, _feature_boxes(regions))
     drift = compute_drift(reference, png_path)
-    return score, drift, svg_path
+    return SvgScore(score=score, drift=drift)
 
 
 @app.command()
@@ -2046,7 +2084,8 @@ def explore(
     regions = labs_parametric.FEATURE_REGIONS
 
     incumbent_svg = cfg.svg_path.read_text(encoding="utf-8")
-    inc_score, inc_drift, _ = _score_svg(incumbent_svg, cfg.reference_path, regions, scratch, "incumbent")
+    inc_scored = _score_svg(incumbent_svg, cfg.reference_path, regions, scratch, "incumbent")
+    inc_score, inc_drift = inc_scored.score, inc_scored.drift
     manager.capture_step(
         project=cfg.name,
         run_id=rid,
@@ -2076,7 +2115,8 @@ def explore(
             raise typer.Exit(code=1) from exc
 
         svg_text = labs_parametric.generate_svg(params=params)
-        score, drift, _ = _score_svg(svg_text, cfg.reference_path, regions, scratch, f"candidate-{idx}")
+        scored = _score_svg(svg_text, cfg.reference_path, regions, scratch, f"candidate-{idx}")
+        score, drift = scored.score, scored.drift
         verdict = evaluate_promotion(inc_score, inc_drift, score, drift)
         manager.capture_step(
             project=cfg.name,
@@ -2133,6 +2173,7 @@ def promote(
     """
     from shared_utilities.image_drift.labs_builder import (
         BUILDER_ASSETS,
+        Promotion,
         build_svg_logo,
         manifest,
         reload_builder_assets,
@@ -2163,8 +2204,10 @@ def promote(
     scratch = SCRATCH_DIR / "promote" / run_id
     regions = _DEFAULT_FEATURE_REGIONS
 
-    inc_score, inc_drift, _ = _score_svg(incumbent_svg, cfg.reference_path, regions, scratch, "incumbent")
-    cand_score, cand_drift, _ = _score_svg(candidate_svg, cfg.reference_path, regions, scratch, "candidate")
+    inc_scored = _score_svg(incumbent_svg, cfg.reference_path, regions, scratch, "incumbent")
+    inc_score, inc_drift = inc_scored.score, inc_scored.drift
+    cand_scored = _score_svg(candidate_svg, cfg.reference_path, regions, scratch, "candidate")
+    cand_score, cand_drift = cand_scored.score, cand_scored.drift
     verdict = evaluate_promotion(inc_score, inc_drift, cand_score, cand_drift)
 
     console.print(
@@ -2177,7 +2220,7 @@ def promote(
             console.print(f"  · {reason}")
         raise typer.Exit(code=2)
 
-    master_file = BUILDER_ASSETS / str(manifest()["variants"]["master"]["file"])
+    master_file = BUILDER_ASSETS / manifest().variants["master"].file
     if not confirm:
         console.print(
             "[yellow]Dry run.[/] Would replace:\n"
@@ -2192,9 +2235,13 @@ def promote(
 
     master_file.write_text(candidate_svg, encoding="utf-8")
     data = manifest()
-    data["variants"]["master"]["sha256"] = hashlib.sha256(master_file.read_bytes()).hexdigest()
-    data["variants"]["master"]["promoted_from"] = {"run_id": run_id, "candidate": candidate, "notes": step.notes}
-    (BUILDER_ASSETS / "manifest.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    promoted = replace(
+        data.variants["master"],
+        sha256=hashlib.sha256(master_file.read_bytes()).hexdigest(),
+        promoted_from=Promotion(run_id=run_id, candidate=candidate, notes=step.notes),
+    )
+    updated = replace(data, variants=data.variants | {"master": promoted})
+    (BUILDER_ASSETS / "manifest.json").write_text(updated.to_json(), encoding="utf-8")
 
     # Keep the committed asset in lockstep with the packaged master.
     reload_builder_assets()
@@ -2319,8 +2366,10 @@ def edges(
     if chromium_available():
         scratch = SCRATCH_DIR / "edges"
         regions = _load_builder_module(cfg.builder_module).feature_regions
-        before_score, before_drift, _ = _score_svg(source, cfg.reference_path, regions, scratch, "before")
-        after_score, after_drift, _ = _score_svg(fixed_text, cfg.reference_path, regions, scratch, "after")
+        before_scored = _score_svg(source, cfg.reference_path, regions, scratch, "before")
+        before_score, before_drift = before_scored.score, before_scored.drift
+        after_scored = _score_svg(fixed_text, cfg.reference_path, regions, scratch, "after")
+        after_score, after_drift = after_scored.score, after_scored.drift
         console.print(
             f"  Drift vs reference: SSIM {before_drift.ssim:.4f} → {after_drift.ssim:.4f}, "
             f"composite {before_score.composite_pct:.3f}% → {after_score.composite_pct:.3f}%"
@@ -2376,8 +2425,7 @@ def pathways(
     master_svg = cfg.svg_path.read_text(encoding="utf-8")
 
     def objective(svg_text: str) -> float:
-        score, _, _ = _score_svg(svg_text, cfg.reference_path, regions, scratch, "fit")
-        return score.composite_pct
+        return _score_svg(svg_text, cfg.reference_path, regions, scratch, "fit").score.composite_pct
 
     ctx = PathwayContext(
         master_svg=master_svg,
@@ -2411,7 +2459,8 @@ def pathways(
             str(defects),
         ]
         if scoring:
-            score, drift, _ = _score_svg(svg_text, cfg.reference_path, regions, scratch, f"pathway-{key}")
+            scored = _score_svg(svg_text, cfg.reference_path, regions, scratch, f"pathway-{key}")
+            score, drift = scored.score, scored.drift
             row += [f"{drift.ssim:.4f}", f"{score.composite_pct:.3f}%"]
         table.add_row(*row)
 

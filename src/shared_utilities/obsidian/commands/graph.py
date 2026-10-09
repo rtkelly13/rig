@@ -2,7 +2,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from shared_utilities.obsidian.commands import (
+from shared_utilities.obsidian.commands.apps import (
     graph_app,
     graph_links_app,
     graph_metrics_app,

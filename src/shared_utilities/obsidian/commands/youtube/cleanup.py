@@ -10,11 +10,12 @@ import os
 import random
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 import httpx
 import typer
+from pydantic import StrictStr
 from rich.console import Console
 
 from shared_utilities.obsidian.commands.youtube.paths import (
@@ -24,8 +25,21 @@ from shared_utilities.obsidian.commands.youtube.paths import (
 )
 from shared_utilities.tracing import init_tracing, span
 from shared_utilities.tracing import run as traced_run
+from shared_utilities.typed_json import try_decode
 
 console = Console()
+
+
+@dataclass(frozen=True, slots=True)
+class _WatchLater:
+    """watch_later.json as yt-dlp dumps the playlist."""
+
+    entries: list[object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _WatchLaterEntry:
+    id: StrictStr = ""
 
 
 def extract_youtube_cookies(profile: str) -> dict[str, str]:
@@ -134,14 +148,11 @@ def cleanup_watch_later(
     if wl_path.exists():
         try:
             wl_raw = wl_path.read_text(encoding="utf-8")
-            wl_data = cast("dict[str, object]", json.loads(wl_raw))
-            entries = cast("list[object]", wl_data.get("entries") or [])
-            for item in entries:
-                if isinstance(item, dict):
-                    entry = cast("dict[str, object]", item)
-                    val = entry.get("id")
-                    if isinstance(val, str) and val:
-                        wl_ids.add(val)
+            playlist = try_decode(_WatchLater, json.loads(wl_raw))
+            for item in (playlist.entries or []) if playlist else []:
+                entry = try_decode(_WatchLaterEntry, item)
+                if entry is not None and entry.id:
+                    wl_ids.add(entry.id)
         except Exception:
             pass
 

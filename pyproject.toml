@@ -155,6 +155,7 @@ ignore = [
 "src/shared_utilities/obsidian/commands/youtube/taxonomy.py" = ["BLE001"]
 "src/shared_utilities/obsidian/commands/youtube/triage.py" = ["BLE001"]
 "src/shared_utilities/obsidian/link_manager.py" = ["BLE001"]
+"src/shared_utilities/obsidian/lint_duplicates.py" = ["BLE001"]
 "src/shared_utilities/obsidian/lint_manager.py" = ["BLE001"]
 "src/shared_utilities/obsidian/orphan_manager.py" = ["BLE001"]
 "src/shared_utilities/obsidian/utils.py" = ["BLE001"]

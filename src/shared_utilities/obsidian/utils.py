@@ -5,11 +5,14 @@ import logging
 import re
 import unicodedata
 import urllib.parse
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    import frontmatter
+
     from shared_utilities.obsidian.models.types import QueueItemDict
 
 
@@ -165,9 +168,9 @@ def sanitize_filename(stem: str, *, max_len: int = 120) -> str:
     return s
 
 
-def dump_frontmatter(post: Any) -> str:
+def dump_frontmatter(post: frontmatter.Post) -> str:
     """Serialize frontmatter while forcing URL-like source values to be quoted."""
-    import frontmatter  # pyright: ignore[reportMissingTypeStubs]
+    import frontmatter
 
     text = frontmatter.dumps(post)
     return re.sub(r"(?m)^source:\s+(https?://\S+)$", lambda m: f'source: "{m.group(1)}"', text)
@@ -482,6 +485,18 @@ def _derive_stem_from_urlish_stem(stem: str) -> str:
     return ""
 
 
+@dataclass(frozen=True, slots=True)
+class _StemCandidate:
+    stem: str
+    from_url: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _ScoredStem:
+    stem: str
+    quality: int
+
+
 def suggest_clean_filename_stem(
     current_stem: str,
     *,
@@ -504,10 +519,10 @@ def suggest_clean_filename_stem(
         collision_suffix = f"-{match.group(1)}"
         stem = stem[: -len(collision_suffix)]
 
-    candidates: list[tuple[str, bool]] = []
+    candidates: list[_StemCandidate] = []
     related_stem = _extract_related_article_stem(related_article)
     if social_suffix and related_stem:
-        candidates.append((related_stem, False))
+        candidates.append(_StemCandidate(related_stem, from_url=False))
 
     clean_title = clean_ws(title)
     if clean_title:
@@ -516,35 +531,37 @@ def suggest_clean_filename_stem(
         clean_title = _strip_host_brand_suffix(clean_title, source_url)
         clean_title = _expand_common_stem_terms(clean_title)
         clean_title = _remove_domain_like_lead(clean_title)
-        candidates.append((clean_title, False))
+        candidates.append(_StemCandidate(clean_title, from_url=False))
 
     if looks_like_urlish_stem(stem):
-        candidates.append((_derive_stem_from_urlish_stem(stem), True))
+        candidates.append(_StemCandidate(_derive_stem_from_urlish_stem(stem), from_url=True))
 
     if source_url:
-        candidates.append((_derive_stem_from_url(source_url), True))
+        candidates.append(_StemCandidate(_derive_stem_from_url(source_url), from_url=True))
 
     normalized_stem = _normalize_current_stem(stem)
     if normalized_stem:
         normalized_stem = _strip_host_brand_suffix(normalized_stem, source_url)
         normalized_stem = _remove_domain_like_lead(normalized_stem)
-        candidates.append((normalized_stem, False))
+        candidates.append(_StemCandidate(normalized_stem, from_url=False))
 
-    viable_candidates: list[tuple[str, int]] = []
-    fallback_candidates: list[tuple[str, int]] = []
-    for candidate, from_url in candidates:
-        if not candidate:
+    viable_candidates: list[_ScoredStem] = []
+    fallback_candidates: list[_ScoredStem] = []
+    for candidate in candidates:
+        if not candidate.stem:
             continue
-        quality = _candidate_quality(candidate, source_url=source_url, from_url=from_url)
-        if looks_like_url(candidate) or looks_like_urlish_stem(candidate):
-            fallback_candidates.append((candidate, quality))
+        scored = _ScoredStem(
+            candidate.stem, _candidate_quality(candidate.stem, source_url=source_url, from_url=candidate.from_url)
+        )
+        if looks_like_url(candidate.stem) or looks_like_urlish_stem(candidate.stem):
+            fallback_candidates.append(scored)
             continue
-        viable_candidates.append((candidate, quality))
+        viable_candidates.append(scored)
 
     if viable_candidates:
-        base = max(viable_candidates, key=lambda item: item[1])[0]
+        base = max(viable_candidates, key=lambda item: item.quality).stem
     elif fallback_candidates:
-        base = max(fallback_candidates, key=lambda item: item[1])[0]
+        base = max(fallback_candidates, key=lambda item: item.quality).stem
     else:
         base = "untitled"
 

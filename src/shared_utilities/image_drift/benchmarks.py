@@ -44,22 +44,22 @@ def build_monochrome_star_svg() -> str:
     r_hole_inner = 55.0
 
     # Outer 8-pointed star
-    outer_pts: list[tuple[float, float]] = []
+    outer_pts: list[str] = []
     for i in range(16):
         angle = -math.pi / 2 + i * (math.pi / 8)
         r = r_outer if i % 2 == 0 else r_inner
-        outer_pts.append((cx + r * math.cos(angle), cy + r * math.sin(angle)))
+        outer_pts.append(f"{cx + r * math.cos(angle):.1f},{cy + r * math.sin(angle):.1f}")
 
-    outer_d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in outer_pts) + " Z"
+    outer_d = "M " + " L ".join(outer_pts) + " Z"
 
     # Inner 8-pointed hole (reversed winding for clean evenodd or subpath punch)
-    inner_pts: list[tuple[float, float]] = []
+    inner_pts: list[str] = []
     for i in range(16):
         angle = -math.pi / 2 + i * (math.pi / 8)
         r = r_hole_outer if i % 2 == 0 else r_hole_inner
-        inner_pts.append((cx + r * math.cos(angle), cy + r * math.sin(angle)))
+        inner_pts.append(f"{cx + r * math.cos(angle):.1f},{cy + r * math.sin(angle):.1f}")
 
-    inner_d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in reversed(inner_pts)) + " Z"
+    inner_d = "M " + " L ".join(reversed(inner_pts)) + " Z"
 
     # Secondary decorative diamond accents at outer cardinals
     cardinals = [

@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.console import Console
@@ -16,13 +17,26 @@ console = Console()
 
 DEFAULT_CHROME_PROFILE = "chrome:Profile 3"
 
-SPECIAL_PLAYLISTS = {
-    "watch-later": ("https://www.youtube.com/playlist?list=WL", "watch_later.json"),
-    "to-watch": ("https://www.youtube.com/playlist?list=PLo9sP7bLtjB4lFCRAmbBa_WFO99TE29T5", "to_watch.json"),
-    "development": ("https://www.youtube.com/playlist?list=PLo9sP7bLtjB4IXmj9PNSkUyx04-8gDRf0", "development.json"),
-    "playlists": ("https://www.youtube.com/feed/playlists", "playlists.json"),
-    "history": ("https://www.youtube.com/feed/history", "watch_history.json"),
-    "subscriptions": ("https://www.youtube.com/feed/channels", "subscriptions.json"),
+
+@dataclass(frozen=True, slots=True)
+class PlaylistSource:
+    """A YouTube feed yt-dlp can dump, and the data file it lands in."""
+
+    url: str
+    filename: str
+
+
+SPECIAL_PLAYLISTS: dict[str, PlaylistSource] = {
+    "watch-later": PlaylistSource("https://www.youtube.com/playlist?list=WL", "watch_later.json"),
+    "to-watch": PlaylistSource(
+        "https://www.youtube.com/playlist?list=PLo9sP7bLtjB4lFCRAmbBa_WFO99TE29T5", "to_watch.json"
+    ),
+    "development": PlaylistSource(
+        "https://www.youtube.com/playlist?list=PLo9sP7bLtjB4IXmj9PNSkUyx04-8gDRf0", "development.json"
+    ),
+    "playlists": PlaylistSource("https://www.youtube.com/feed/playlists", "playlists.json"),
+    "history": PlaylistSource("https://www.youtube.com/feed/history", "watch_history.json"),
+    "subscriptions": PlaylistSource("https://www.youtube.com/feed/channels", "subscriptions.json"),
 }
 
 

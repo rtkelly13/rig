@@ -6,7 +6,8 @@ import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+
+from pydantic import JsonValue
 
 from shared_utilities.image_drift.indexer import (
     AssetIndexer,
@@ -29,7 +30,7 @@ class SnapshotManager:
         step_name: str,
         svg_content: str | None = None,
         png_bytes: bytes | None = None,
-        metrics: dict[str, Any] | None = None,
+        metrics: dict[str, JsonValue] | None = None,
         notes: str = "",
         timestamp: str | None = None,
     ) -> SnapshotStep:

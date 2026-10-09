@@ -2,7 +2,8 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from shared_utilities.obsidian.lint_manager import VaultLinter, _windows_portability_issue_reason, run_vault_lint
+from shared_utilities.obsidian.lint_manager import VaultLinter, run_vault_lint
+from shared_utilities.obsidian.lint_rules import filename_issue_specs, windows_portability_issue_reason
 from shared_utilities.obsidian.utils import suggest_clean_filename_stem
 
 
@@ -211,19 +212,19 @@ title: Social Draft for https://twitter.com/JetBrains_Aqua
 
 def test_windows_portability_reason_flags_invalid_characters():
     assert (
-        _windows_portability_issue_reason(PurePosixPath("Resources/Engineering/Guide to 1:1 Meetings.md"))
+        windows_portability_issue_reason(PurePosixPath("Resources/Engineering/Guide to 1:1 Meetings.md"))
         == "path is not portable to Windows"
     )
 
 
 def test_windows_portability_reason_flags_reserved_device_names():
-    assert _windows_portability_issue_reason(PurePosixPath("Resources/Engineering/CON.md")) == (
+    assert windows_portability_issue_reason(PurePosixPath("Resources/Engineering/CON.md")) == (
         "path is not portable to Windows"
     )
 
 
 def test_windows_portability_reason_allows_normal_path():
-    assert _windows_portability_issue_reason(PurePosixPath("Resources/Engineering/Guide to 1-1 Meetings.md")) is None
+    assert windows_portability_issue_reason(PurePosixPath("Resources/Engineering/Guide to 1-1 Meetings.md")) is None
 
 
 def test_lint_ignore_suppresses_windows_portability_warning(tmp_path):
@@ -523,19 +524,15 @@ def test_find_filename_issues_logs_invalid_frontmatter_and_continues(tmp_path, c
     assert VaultLinter(vault).find_filename_issues() == []
 
 
-def test_filename_issue_specs_simplify_fallback(tmp_path):
+def test_filename_issue_specs_simplify_fallback():
     """TVS107 fires only when no other spec matched but the stem still differs."""
-    linter = VaultLinter(tmp_path)
+    specs = filename_issue_specs("Clean Name", "clean-name")
 
-    specs = linter._filename_issue_specs("Clean Name", "clean-name")
-
-    assert [code for code, _, _ in specs] == ["TVS107"]
+    assert [spec.code for spec in specs] == ["TVS107"]
 
 
-def test_filename_issue_specs_no_issue_for_matching_stem(tmp_path):
-    linter = VaultLinter(tmp_path)
-
-    assert linter._filename_issue_specs("clean-name", "clean-name") == []
+def test_filename_issue_specs_no_issue_for_matching_stem():
+    assert filename_issue_specs("clean-name", "clean-name") == []
 
 
 # ── wikilink rewriting ───────────────────────────────────────────────────────
@@ -1213,7 +1210,7 @@ def test_run_vault_lint_plain_output(tmp_path, capsys):
 
 
 def test_windows_portability_reason_flags_trailing_dot_part():
-    assert _windows_portability_issue_reason(PurePosixPath("Resources/Folder./Note.md")) == (
+    assert windows_portability_issue_reason(PurePosixPath("Resources/Folder./Note.md")) == (
         "path is not portable to Windows"
     )
 
@@ -1268,7 +1265,7 @@ def test_find_duplicates_keeps_social_when_link_check_fails(tmp_path, monkeypatc
     def boom(_path):
         raise OSError("cannot re-read")
 
-    monkeypatch.setattr("shared_utilities.obsidian.lint_manager._load_frontmatter", boom)
+    monkeypatch.setattr("shared_utilities.obsidian.lint_duplicates._load_frontmatter", boom)
 
     dupes = VaultLinter(vault).find_duplicates()
 

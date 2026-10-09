@@ -22,13 +22,13 @@ pytestmark = pytest.mark.ci
 def test_rgb_to_ycbcr_conversion() -> None:
     """Verify RGB to YCbCr conversion produces correct channel shapes and bounds."""
     arr = np.full((100, 100, 3), 128.0, dtype=np.float32)
-    y, cbcr = rgb_to_ycbcr(arr)
+    ycc = rgb_to_ycbcr(arr)
 
-    assert y.shape == (100, 100)
-    assert cbcr.shape == (100, 100, 2)
+    assert ycc.y.shape == (100, 100)
+    assert ycc.cbcr.shape == (100, 100, 2)
     # Neutral gray has Cb ~ 128 and Cr ~ 128
-    assert np.allclose(cbcr[:, :, 0], 128.0, atol=1.0)
-    assert np.allclose(cbcr[:, :, 1], 128.0, atol=1.0)
+    assert np.allclose(ycc.cbcr[:, :, 0], 128.0, atol=1.0)
+    assert np.allclose(ycc.cbcr[:, :, 1], 128.0, atol=1.0)
 
 
 def test_boundary_bias_neutral_and_dilation() -> None:

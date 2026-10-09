@@ -8,8 +8,10 @@ import pytest
 from PIL import Image
 
 from shared_utilities.image_drift import metrics
+from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.metrics import (
     FRAME_WEIGHT,
+    Tie,
     compute_drift,
     is_tie,
     score_candidate,
@@ -17,7 +19,7 @@ from shared_utilities.image_drift.metrics import (
 
 pytestmark = pytest.mark.ci
 
-BOXES = {"alpha": (0, 0, 100, 100), "beta": (200, 200, 300, 300)}
+BOXES = {"alpha": CropBox(0, 0, 100, 100), "beta": CropBox(200, 200, 300, 300)}
 
 
 def _solid(path: Path, colour: tuple[int, int, int]) -> Path:
@@ -68,8 +70,8 @@ def test_crop_box_limits_the_comparison(tmp_path: Path) -> None:
     left.save(a)
     right.save(b)
 
-    assert compute_drift(a, b, crop_bbox=(0, 0, 200, 500)).rmse_pct == pytest.approx(0.0)
-    assert compute_drift(a, b, crop_bbox=(300, 0, 500, 500)).rmse_pct == pytest.approx(100.0)
+    assert compute_drift(a, b, crop_bbox=CropBox(0, 0, 200, 500)).rmse_pct == pytest.approx(0.0)
+    assert compute_drift(a, b, crop_bbox=CropBox(300, 0, 500, 500)).rmse_pct == pytest.approx(100.0)
 
 
 def test_worst_cells_are_sorted_by_error(tmp_path: Path) -> None:
@@ -92,13 +94,13 @@ def test_worst_cells_are_sorted_by_error(tmp_path: Path) -> None:
 
 def test_composite_weights_frame_and_features(monkeypatch: pytest.MonkeyPatch) -> None:
     """Full-frame RMSE alone cannot see small features; the composite must."""
-    seen: list[tuple[int, int, int, int] | None] = []
+    seen: list[CropBox | None] = []
 
     def fake(
         _ref: Path,
         _render: Path,
         diff_output_path: Path | None = None,
-        crop_bbox: tuple[int, int, int, int] | None = None,
+        crop_bbox: CropBox | None = None,
     ) -> metrics.DriftResult:
         seen.append(crop_bbox)
         return metrics.DriftResult(rmse_pct=10.0 if crop_bbox is None else 30.0)
@@ -134,19 +136,19 @@ def test_composite_falls_back_to_full_frame_without_features(
 
 def test_close_scores_are_a_tie() -> None:
     """Sub-half-point gaps are noise, not a ranking."""
-    tied, spread = is_tie([28.01, 27.96, 28.09])
-    assert tied
-    assert spread == pytest.approx(0.13, abs=0.01)
+    tie = is_tie([28.01, 27.96, 28.09])
+    assert tie.tied
+    assert tie.spread == pytest.approx(0.13, abs=0.01)
 
 
 def test_separated_scores_are_rankable() -> None:
-    tied, spread = is_tie([26.4, 29.3])
-    assert not tied
-    assert spread == pytest.approx(2.9, abs=0.01)
+    tie = is_tie([26.4, 29.3])
+    assert not tie.tied
+    assert tie.spread == pytest.approx(2.9, abs=0.01)
 
 
 def test_empty_scores_are_treated_as_tied() -> None:
-    assert is_tie([]) == (True, 0.0)
+    assert is_tie([]) == Tie(tied=True, spread=0.0)
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ trade between them is visible rather than assumed.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -97,12 +98,11 @@ def test_fit_is_deterministic_and_never_worsens_the_objective() -> None:
         # params we can see by re-deriving from the generated geometry size.
         return float(len(svg))
 
-    first, first_loss = fit_parameters(_ctx(objective))
-    second, second_loss = fit_parameters(_ctx(objective))
+    first = fit_parameters(_ctx(objective))
+    second = fit_parameters(_ctx(objective))
     assert first == second
-    assert first_loss == second_loss
     baseline = float(len(labs_parametric.generate_svg(params=labs_parametric.IsoLoopParams())))
-    assert first_loss <= baseline
+    assert first.loss <= baseline
 
 
 def test_fit_rejects_a_missing_objective() -> None:
@@ -114,8 +114,9 @@ def test_fit_rejects_a_missing_objective() -> None:
 def test_fit_fields_are_real_parameters() -> None:
     """Every fitted field must exist, or the walk silently does nothing."""
     params = labs_parametric.IsoLoopParams()
-    for name in FIT_FIELDS:
-        assert hasattr(params, name), name
+    for fit_field in FIT_FIELDS:
+        assert hasattr(params, fit_field.name), fit_field.name
+        assert fit_field.read(replace(params, **{fit_field.name: 7.0})) == 7.0
 
 
 def test_pathway_keys_match_their_registry_entries() -> None:

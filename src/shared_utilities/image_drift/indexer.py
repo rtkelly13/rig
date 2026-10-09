@@ -7,7 +7,8 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+
+from pydantic import JsonValue
 
 # Regex pattern matching standardized snapshot file naming:
 # {project}__{run_id}__{step_idx:02d}_{step_name}__{timestamp}.{ext}
@@ -82,8 +83,14 @@ class SnapshotStep:
     svg_path: Path | None = None
     png_path: Path | None = None
     metadata_path: Path | None = None
-    metrics: dict[str, Any] = field(default_factory=dict[str, Any])
+    metrics: dict[str, JsonValue] = field(default_factory=dict[str, JsonValue])
     notes: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _StepKey:
+    step_idx: int
+    step_name: str
 
 
 @dataclass
@@ -355,13 +362,13 @@ class AssetIndexer:
                 if not run_dir.is_dir() or run_dir.name.startswith("."):
                     continue
 
-                steps_dict: dict[tuple[int, str], SnapshotStep] = {}
+                steps_dict: dict[_StepKey, SnapshotStep] = {}
                 for f in sorted(run_dir.iterdir()):
                     parsed = parse_snapshot_filename(f.name)
                     if not parsed:
                         continue
 
-                    key = (parsed.step_idx, parsed.step_name)
+                    key = _StepKey(parsed.step_idx, parsed.step_name)
                     if key not in steps_dict:
                         steps_dict[key] = SnapshotStep(
                             project=parsed.project,

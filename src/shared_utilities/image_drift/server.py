@@ -10,7 +10,8 @@ import urllib.parse
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+
+from pydantic import JsonValue
 
 from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
 from shared_utilities.image_drift.indexer import (
@@ -30,11 +31,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
     templates_dir: Path
     feedback_file: Path
 
-    def log_message(self, format: str, *args: Any) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         """Suppress standard HTTP server access logging to keep terminal output clean."""
         # Can be overridden or enabled with verbose flags if desired
 
-    def _send_json(self, data: Any, status: int = 200) -> None:
+    def _send_json(self, data: JsonValue, status: int = 200) -> None:
         payload = json.dumps(data, indent=2).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -82,7 +83,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         return None
 
-    def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> dict[str, Any]:
+    def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> dict[str, JsonValue]:
         """Convert a ProjectAssetCatalog into a JSON-serializable dictionary with URLs."""
         return {
             "name": catalog.name,
@@ -263,7 +264,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 cand_size = cand_path.stat().st_size
                 ref_size = ref_path.stat().st_size
 
-                decomp_data: dict[str, Any] | None = None
+                decomp_data: dict[str, JsonValue] | None = None
                 try:
                     decomp_report = analyze_decomposed_drift(
                         reference_path=ref_raster,
@@ -288,7 +289,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                             }
                             for h in decomp_report.hotspots
                         ],
-                        "recommendations": decomp_report.recommendations,
+                        "recommendations": list[JsonValue](decomp_report.recommendations),
                     }
                 except Exception:
                     decomp_data = None

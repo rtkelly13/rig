@@ -10,6 +10,7 @@ from rich.console import Console
 from shared_utilities.obsidian.commands.youtube.paths import (
     DEFAULT_CHROME_PROFILE,
     SPECIAL_PLAYLISTS,
+    PlaylistSource,
     get_youtube_data_dir,
 )
 from shared_utilities.tracing import init_tracing, span
@@ -33,7 +34,7 @@ def fetch_youtube_data(
     console.print(f"[cyan]Output directory:[/cyan] {data_dir}")
     console.print(f"[cyan]Using Chrome profile:[/cyan] {profile}")
 
-    selected: dict[str, tuple[str, str]]
+    selected: dict[str, PlaylistSource]
     if target == "all":
         selected = SPECIAL_PLAYLISTS
     elif target in SPECIAL_PLAYLISTS:
@@ -44,8 +45,9 @@ def fetch_youtube_data(
 
     init_tracing("vault-youtube")
     with span("fetch_youtube_data", target=target):
-        for name, (url, filename) in selected.items():
-            out_file = data_dir / filename
+        for name, source in selected.items():
+            url = source.url
+            out_file = data_dir / source.filename
             console.print(f"\n[bold green]Fetching {name}...[/bold green] ({url})")
             cmd = [
                 "uvx",

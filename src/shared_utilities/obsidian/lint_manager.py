@@ -4,104 +4,67 @@ import json
 import logging
 import re
 import time
-from pathlib import Path, PurePath
-from typing import Any, TypedDict, cast
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
-import frontmatter  # pyright: ignore[reportMissingTypeStubs]
+import frontmatter
 from rich.console import Console
 
 from shared_utilities.obsidian.config import get_vault_path
-from shared_utilities.obsidian.utils import (
-    dump_frontmatter,
-    looks_like_urlish_stem,
-    sanitize_filename,
-    suggest_clean_filename_stem,
+from shared_utilities.obsidian.lint_duplicates import find_duplicates
+from shared_utilities.obsidian.lint_rules import (
+    LINT_DUPLICATE_NOTE,
+    LINT_EMPTY_REQUIRED_FIELD,
+    LINT_EMPTY_REQUIRED_LIST,
+    LINT_INVALID_FRONTMATTER,
+    LINT_MISSING_REQUIRED_FIELD,
+    LINT_MISSING_TYPE,
+    LINT_UNKNOWN_TYPE,
+    FilenameIssue,
+    FolderLintStats,
+    MetadataFailure,
+    ScoredDuplicate,
+    filename_issue_specs,
+    needs_filename_cleanup,
+    portable_windows_stem,
+    suggested_type,
+    windows_portability_issue_reason,
 )
-
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
+from shared_utilities.obsidian.utils import dump_frontmatter, suggest_clean_filename_stem
+from shared_utilities.typed_json import try_decode
 
 logger = logging.getLogger(__name__)
 console = Console()
 
 
-class MetadataFailure(TypedDict):
-    path: Path
-    code: str
-    reason: str
-    severity: str
-
-
-class FilenameIssue(TypedDict):
-    path: Path
-    code: str
-    reason: str
-    severity: str
-    suggested_stem: str
-    suggested_path: Path
-
-
-class ScoredDuplicate(TypedDict):
-    path: Path
-    score: int
-    len: int
-
-
-class FolderLintStats(TypedDict):
-    metadata_errors: int
-    metadata_warnings: int
-    filename_issues: int
-    duplicates: int
-    total_notes: int
-    score: float
-
-
-LINT_INVALID_FRONTMATTER = "TVS000"
-LINT_MISSING_TYPE = "TVS001"
-LINT_MISSING_REQUIRED_FIELD = "TVS002"
-LINT_EMPTY_REQUIRED_FIELD = "TVS003"
-LINT_EMPTY_REQUIRED_LIST = "TVS004"
-LINT_UNKNOWN_TYPE = "TVS005"
-
-LINT_FILENAME_URLISH = "TVS101"
-LINT_FILENAME_NON_ASCII = "TVS102"
-LINT_FILENAME_SEPARATORS = "TVS103"
-LINT_FILENAME_REPEATED_SEPARATORS = "TVS104"
-LINT_FILENAME_STRAY_DOTS = "TVS105"
-LINT_FILENAME_HANDLE_PREFIX = "TVS106"
-LINT_FILENAME_SIMPLIFY = "TVS107"
-LINT_FILENAME_WINDOWS_PORTABILITY = "TVS108"
-
-LINT_DUPLICATE_NOTE = "TVS201"
-
-
-_WINDOWS_RESERVED_NAMES = {
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-}
-
-
-def _windows_portability_issue_reason(relative_path: PurePath) -> str | None:
-    for part in relative_path.parts:
-        if re.search(r'[<>:"/\\|?*]', part):
-            return "path is not portable to Windows"
-        if part.endswith((" ", ".")):
-            return "path is not portable to Windows"
-        stem = part.split(".", 1)[0].upper()
-        if stem in _WINDOWS_RESERVED_NAMES:
-            return "path is not portable to Windows"
-    return None
-
-
-def _portable_windows_stem(stem: str) -> str:
-    return sanitize_filename(stem.lower())
-
-
-def _load_frontmatter(path: Path):
+def _load_frontmatter(path: Path) -> frontmatter.Post:
     return frontmatter.load(str(path))
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadedNote:
+    """A note's frontmatter and the lint codes it opts out of, or why it could not be read."""
+
+    metadata: Mapping[str, object] = field(default_factory=dict[str, object])
+    ignored_codes: frozenset[str] = frozenset()
+    error: Exception | None = None
+
+
+def _ignored_codes(value: object) -> frozenset[str]:
+    items: list[object] = [value] if isinstance(value, str) else try_decode(list[object], value) or []
+    return frozenset(text.upper() for text in (str(item).strip() for item in items) if text)
+
+
+@dataclass(slots=True)
+class _FilenameReport:
+    """One file's filename findings in the JSON report; `codes` fills in as findings arrive."""
+
+    path: str
+    severity: str
+    reason: str
+    suggested_path: str
+    codes: list[str] = field(default_factory=list)
 
 
 class VaultLinter:
@@ -137,43 +100,6 @@ class VaultLinter:
     def __init__(self, vault_path: Path | None = None):
         self.vault_path = vault_path or get_vault_path()
 
-    def _get_suggested_type(self, md_file: Path) -> str | None:
-        """Suggest a type based on the file's location and name."""
-        rel_path = md_file.relative_to(self.vault_path)
-        rel_str = str(rel_path)
-        stem = md_file.stem
-        parent = md_file.parent.name
-
-        # Hub/Index notes
-        is_hub = (
-            stem in ["Resources", "Areas", "Projects", "Archive"]
-            or "Index" in stem
-            or "Hub" in stem
-            or "Inbox-" in stem
-            or parent == stem
-            or parent + " Index" == stem
-            or (len(rel_path.parts) == 2 and rel_path.parts[0] in ["Resources", "Areas", "Projects"])
-        )
-
-        if is_hub:
-            if "Resources" in rel_str or "Social Media" in rel_str:
-                return "resource-hub"
-            if "Projects" in rel_str:
-                return "project"
-            return "area"
-
-        if "Social Media Posts" in rel_str:
-            return "social"
-        if "Resources" in rel_str:
-            return "resource"
-        if "Projects" in rel_str:
-            if "Design" in rel_str:
-                return "design-note"
-            return "project-note"
-        if "Areas" in rel_str:
-            return "area"
-        return None
-
     def _should_lint_path(self, md_file: Path) -> bool:
         rel_str = str(md_file.relative_to(self.vault_path))
         if ".git" in str(md_file) or ".obsidian" in str(md_file) or "Archive" in str(md_file):
@@ -194,26 +120,15 @@ class VaultLinter:
             or (len(rel_path.parts) == 2 and rel_path.parts[0] in ["Resources", "Areas", "Projects"])
         )
 
-    def _load_post_with_ignores(self, md_file: Path) -> tuple[Any, set[str], Exception | None]:
+    def _load_note(self, md_file: Path) -> _LoadedNote:
         try:
-            post: Any = _load_frontmatter(md_file)
+            metadata: dict[str, object] = _load_frontmatter(md_file).metadata
         except Exception as exc:
-            return {}, set(), exc
+            return _LoadedNote(error=exc)
+        ignores = metadata.get("lint_ignore") or metadata.get("lint-ignore")
+        return _LoadedNote(metadata, _ignored_codes(ignores))
 
-        ignore_values: Any = post.get("lint_ignore") or post.get("lint-ignore") or []
-        ignored_codes: set[str] = set()
-        if isinstance(ignore_values, str):
-            ignored_codes = {ignore_values.strip().upper()} if ignore_values.strip() else set()
-        elif isinstance(ignore_values, list):
-            parsed_codes: set[str] = set()
-            for item in ignore_values:  # pyright: ignore[reportUnknownVariableType]
-                item_text = str(item).strip()
-                if item_text:
-                    parsed_codes.add(item_text.upper())
-            ignored_codes = parsed_codes
-        return post, ignored_codes, None
-
-    def _is_ignored(self, ignored_codes: set[str], code: str) -> bool:
+    def _is_ignored(self, ignored_codes: frozenset[str], code: str) -> bool:
         return code.upper() in ignored_codes or "ALL" in ignored_codes or "TVS" in ignored_codes
 
     def _build_metadata_failure(self, path: Path, code: str, reason: str, severity: str) -> MetadataFailure:
@@ -239,7 +154,7 @@ class VaultLinter:
     def _append_filename_issue(
         self,
         issues: list[FilenameIssue],
-        ignored_codes: set[str],
+        ignored_codes: frozenset[str],
         *,
         path: Path,
         code: str,
@@ -260,63 +175,10 @@ class VaultLinter:
         }
         issues.append(issue)
 
-    def _filename_issue_specs(
-        self,
-        stem: str,
-        suggested_stem: str,
-        *,
-        relative_path: PurePath | None = None,
-    ) -> list[tuple[str, str, str]]:
-        lower = stem.lower()
-        specs: list[tuple[str, str, str]] = []
-        if looks_like_urlish_stem(stem) or re.search(r"(?:^|[-_ ])status[-_ ]\d+", lower):
-            specs.append((LINT_FILENAME_URLISH, "filename is URL-shaped", "warning"))
-        if re.search(r"[^\x00-\x7F]", stem):
-            specs.append((LINT_FILENAME_NON_ASCII, "filename includes non-ASCII characters", "warning"))
-        if "  " in stem or "_" in stem:
-            specs.append((LINT_FILENAME_SEPARATORS, "filename uses inconsistent separators", "warning"))
-        if re.search(r"-{2,}", stem):
-            specs.append((LINT_FILENAME_REPEATED_SEPARATORS, "filename has repeated separators", "warning"))
-        if "." in stem:
-            specs.append((LINT_FILENAME_STRAY_DOTS, "filename includes stray dots", "warning"))
-        if stem.startswith("@"):
-            specs.append((LINT_FILENAME_HANDLE_PREFIX, "filename includes handle-style prefix", "warning"))
-        portability_reason = _windows_portability_issue_reason(relative_path) if relative_path is not None else None
-        if portability_reason is not None:
-            specs.append((LINT_FILENAME_WINDOWS_PORTABILITY, portability_reason, "warning"))
-        if not specs and stem != suggested_stem:
-            specs.append((LINT_FILENAME_SIMPLIFY, "filename can be simplified", "warning"))
-        return specs
-
     def _filename_reason(self, path: Path, suggested_stem: str) -> str:
         relative_path = path.relative_to(self.vault_path)
         return ", ".join(
-            reason
-            for _, reason, _ in self._filename_issue_specs(path.stem, suggested_stem, relative_path=relative_path)
-        )
-
-    def _needs_filename_cleanup(self, stem: str, *, relative_path: PurePath | None = None) -> bool:
-        lower = stem.lower()
-        return any(
-            [
-                looks_like_urlish_stem(lower),
-                bool(re.search(r"[^\x00-\x7F]", stem)),
-                "_" in stem,
-                "  " in stem,
-                bool(re.search(r"-{2,}", stem)),
-                "." in stem,
-                bool(
-                    re.search(
-                        (
-                            r"(?:^|[-_ ])(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\."
-                            r"(?:com|org|net|io|dev|ai|app|co|uk|eu|fm|me|tv|ly|sh|rs))(?:$|[ .:_-])"
-                        ),
-                        lower,
-                    )
-                ),
-                stem.startswith("@"),
-                _windows_portability_issue_reason(relative_path) is not None if relative_path is not None else False,
-            ]
+            spec.reason for spec in filename_issue_specs(path.stem, suggested_stem, relative_path=relative_path)
         )
 
     def find_filename_issues(self) -> list[FilenameIssue]:
@@ -328,12 +190,13 @@ class VaultLinter:
             if self._is_hub_like_filename(md_file):
                 continue
 
-            post, ignored_codes, exc = self._load_post_with_ignores(md_file)
-            if exc is not None:
-                logger.error(f"Error inspecting filename for {md_file}: {exc}")
+            note = self._load_note(md_file)
+            post, ignored_codes = note.metadata, note.ignored_codes
+            if note.error is not None:
+                logger.error(f"Error inspecting filename for {md_file}: {note.error}")
                 continue
             relative_path = md_file.relative_to(self.vault_path)
-            portability_reason = _windows_portability_issue_reason(relative_path)
+            portability_reason = windows_portability_issue_reason(relative_path)
             suggested_stem = suggest_clean_filename_stem(
                 md_file.stem,
                 title=str(post.get("title") or ""),
@@ -341,16 +204,16 @@ class VaultLinter:
                 related_article=str(post.get("related_article") or ""),
             )
             if portability_reason is not None:
-                suggested_stem = _portable_windows_stem(suggested_stem or md_file.stem)
+                suggested_stem = portable_windows_stem(suggested_stem or md_file.stem)
             if not suggested_stem:
                 continue
-            if not self._needs_filename_cleanup(md_file.stem, relative_path=relative_path):
+            if not needs_filename_cleanup(md_file.stem, relative_path=relative_path):
                 continue
             if suggested_stem == md_file.stem and portability_reason is None:
                 continue
 
             suggested_path = md_file.with_name(f"{suggested_stem}{md_file.suffix}")
-            for code, reason, severity in self._filename_issue_specs(
+            for spec in filename_issue_specs(
                 md_file.stem,
                 suggested_stem,
                 relative_path=relative_path,
@@ -359,16 +222,17 @@ class VaultLinter:
                     issues,
                     ignored_codes,
                     path=md_file,
-                    code=code,
-                    reason=reason,
-                    severity=severity,
+                    code=spec.code,
+                    reason=spec.reason,
+                    severity=spec.severity,
                     suggested_stem=suggested_stem,
                     suggested_path=suggested_path,
                 )
-        deduped: dict[tuple[Path, str], FilenameIssue] = {}
+        deduped: dict[Path, dict[str, FilenameIssue]] = {}
         for issue in issues:
-            deduped[(issue["path"], issue["code"])] = issue
-        return sorted(deduped.values(), key=lambda item: (str(item["path"]), item["code"]))
+            deduped.setdefault(issue["path"], {})[issue["code"]] = issue
+        unique = [issue for by_code in deduped.values() for issue in by_code.values()]
+        return sorted(unique, key=lambda item: (str(item["path"]), item["code"]))
 
     def _rewrite_wikilinks_in_text(self, content: str, old_path: Path, new_path: Path) -> str:
         old_rel = old_path.relative_to(self.vault_path).as_posix()
@@ -457,7 +321,8 @@ class VaultLinter:
             if not self._should_lint_path(md_file):
                 continue
 
-            post, ignored_codes, exc = self._load_post_with_ignores(md_file)
+            note = self._load_note(md_file)
+            post, ignored_codes, exc = note.metadata, note.ignored_codes, note.error
             if exc is not None:
                 failures.append(
                     self._build_metadata_failure(
@@ -472,7 +337,7 @@ class VaultLinter:
             note_type = note_type_value if isinstance(note_type_value, str) else None
 
             if not note_type:
-                suggested = self._get_suggested_type(md_file)
+                suggested = suggested_type(md_file.relative_to(self.vault_path))
                 if not self._is_ignored(ignored_codes, LINT_MISSING_TYPE):
                     failures.append(
                         self._build_metadata_failure(
@@ -524,7 +389,7 @@ class VaultLinter:
             if ".git" in str(md_file) or ".obsidian" in str(md_file) or "Archive" in str(md_file):
                 continue
 
-            suggested = self._get_suggested_type(md_file)
+            suggested = suggested_type(md_file.relative_to(self.vault_path))
             if not suggested:
                 continue
 
@@ -582,7 +447,7 @@ class VaultLinter:
 
                 # 1. Backfill or Refine 'type'
                 current_type = post.get("type")
-                suggested = self._get_suggested_type(md_file)
+                suggested = suggested_type(md_file.relative_to(self.vault_path))
 
                 if not current_type or current_type == "note":
                     post.metadata["type"] = suggested
@@ -647,103 +512,8 @@ class VaultLinter:
         console.print(f"\n[bold]{mode} {count} notes with metadata issues.[/bold]")
 
     def find_duplicates(self) -> dict[str, list[Path]]:
-        """Find notes that share the same URL or Title (within PARA roots).
-
-        Implements 'Genuine Linking' logic:
-        A Social Media Post sharing a source with a Resource is NOT a duplicate
-        IF it contains a wikilink to that Resource.
-        """
-        url_map: dict[str, list[Path]] = {}
-        title_map: dict[str, list[Path]] = {}
-        from shared_utilities.obsidian.utils import normalize_url
-
-        for md_file in self.vault_path.rglob("*.md"):
-            if ".git" in str(md_file) or ".obsidian" in str(md_file) or "Archive" in str(md_file):
-                continue
-
-            try:
-                content = md_file.read_text(encoding="utf-8")
-                post = frontmatter.loads(content)
-                url = post.get("source")
-                is_social = post.get("type") == "social" or "Social Media Posts" in str(md_file)
-
-                # 1. URL Duplication Detection
-                if url and isinstance(url, str):
-                    norm_url = normalize_url(url)
-                    if norm_url:
-                        if norm_url not in url_map:
-                            url_map[norm_url] = []
-                        url_map[norm_url].append(md_file)
-
-                # 2. Title Duplication Detection (Focus on PARA Resources/Areas/Projects)
-                if not is_social:
-                    title_value = post.get("title")
-                    title = title_value if isinstance(title_value, str) and title_value else md_file.stem
-                    if md_file.parent.name == md_file.stem:
-                        continue
-
-                    if title:
-                        norm_title = re.sub(r"\s+\(1\)$", "", title)
-                        norm_title = re.sub(r"-[a-f0-9]{4}$", "", norm_title).strip().lower()
-                        category = md_file.parent.name
-                        title_key = f"title:{category}/{norm_title}"
-
-                        if title_key not in title_map:
-                            title_map[title_key] = []
-                        title_map[title_key].append(md_file)
-
-            except Exception as e:
-                logger.error(f"Error reading {md_file}: {e}")
-
-        raw_dupes: dict[str, list[Path]] = {}
-        for key, files in url_map.items():
-            if len(files) > 1:
-                raw_dupes[key] = sorted(list(set(files)))
-
-        for key, files in title_map.items():
-            if len(files) > 1:
-                if key not in raw_dupes:
-                    raw_dupes[key] = sorted(list(set(files)))
-                else:
-                    raw_dupes[key] = sorted(list(set(raw_dupes[key] + files)))
-
-        filtered_dupes: dict[str, list[Path]] = {}
-        for key, files in raw_dupes.items():
-            resources = [f for f in files if "Resources" in str(f)]
-            social_posts = [f for f in files if "Social Media Posts" in str(f)]
-
-            if resources and social_posts:
-                remaining_social: list[Path] = []
-                for sp in social_posts:
-                    try:
-                        sp_post = _load_frontmatter(sp)
-                        related = str(sp_post.get("related_article") or "").replace("\n", " ").strip()
-                        sp_content = sp.read_text(encoding="utf-8")
-
-                        linked = False
-                        for res in resources:
-                            res_name = res.name
-                            res_stem = res.stem
-                            if (
-                                f"[[{res_name}]]" in related
-                                or f"[[{res_stem}]]" in related
-                                or f"[[{res_name}]]" in sp_content
-                                or f"[[{res_stem}]]" in sp_content
-                            ):
-                                linked = True
-                                break
-                        if not linked:
-                            remaining_social.append(sp)
-                    except Exception:
-                        remaining_social.append(sp)
-
-                true_dupes = resources + remaining_social
-                if len(true_dupes) > 1:
-                    filtered_dupes[key] = true_dupes
-            elif len(files) > 1:
-                filtered_dupes[key] = files
-
-        return filtered_dupes
+        """Notes sharing a source URL or title; see `lint_duplicates.find_duplicates`."""
+        return find_duplicates(self.vault_path)
 
     def get_duplicate_failures(self) -> list[MetadataFailure]:
         failures: list[MetadataFailure] = []
@@ -963,23 +733,18 @@ class VaultLinter:
         filename_issues = self.find_filename_issues()
         duplicates = self.find_duplicates()
 
-        grouped_filename_issues: dict[str, dict[str, object]] = {}
+        grouped_filename_issues: dict[str, _FilenameReport] = {}
         for issue in filename_issues:
             rel_path = str(issue["path"].relative_to(self.vault_path))
-            grouped = grouped_filename_issues.setdefault(
-                rel_path,
-                {
-                    "path": rel_path,
-                    "codes": [],
-                    "severity": issue["severity"],
-                    "reason": self._filename_reason(issue["path"], issue["suggested_stem"]),
-                    "suggested_path": str(issue["suggested_path"].relative_to(self.vault_path)),
-                },
-            )
-            codes: object = grouped.setdefault("codes", [])
-            if isinstance(codes, list):
-                typed_codes: list[str] = cast(list[str], codes)
-                typed_codes.append(issue["code"])
+            grouped = grouped_filename_issues.get(rel_path)
+            if grouped is None:
+                grouped = grouped_filename_issues[rel_path] = _FilenameReport(
+                    path=rel_path,
+                    severity=issue["severity"],
+                    reason=self._filename_reason(issue["path"], issue["suggested_stem"]),
+                    suggested_path=str(issue["suggested_path"].relative_to(self.vault_path)),
+                )
+            grouped.codes.append(issue["code"])
 
         return {
             "ok": len(metadata_errors) == 0 and len(duplicates) == 0,
@@ -1004,7 +769,9 @@ class VaultLinter:
                     for item in metadata_warnings
                 ],
             },
-            "filenames": sorted(grouped_filename_issues.values(), key=lambda item: str(item["path"])),
+            "filenames": [
+                asdict(item) for item in sorted(grouped_filename_issues.values(), key=lambda item: item.path)
+            ],
             "duplicates": {
                 key: [str(path.relative_to(self.vault_path)) for path in files] for key, files in duplicates.items()
             },

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.imaging import (
     NORMALISED_SIZE,
     Panel,
@@ -55,7 +56,7 @@ def test_load_normalised_converts_greyscale(tmp_path: Path) -> None:
 
 
 def test_crop_uses_pil_box_semantics() -> None:
-    assert crop(_solid(), (10, 20, 60, 90)).size == (50, 70)
+    assert crop(_solid(), CropBox(10, 20, 60, 90)).size == (50, 70)
 
 
 # ---------------------------------------------------------------------------
@@ -134,8 +135,8 @@ def test_contact_sheet_handles_no_panels() -> None:
 def test_feature_sheet_puts_the_reference_first() -> None:
     """Reference first, then candidates, all cropped identically."""
     reference = _solid(colour=(255, 0, 0))
-    candidates = [("A", _solid(colour=(0, 255, 0))), ("B", _solid(colour=(0, 0, 255)))]
-    sheet = feature_sheet(reference, candidates, (0, 0, 100, 100), cell=80)
+    candidates = {"A": _solid(colour=(0, 255, 0)), "B": _solid(colour=(0, 0, 255))}
+    sheet = feature_sheet(reference, candidates, CropBox(0, 0, 100, 100), cell=80)
     assert sheet.width == 3 * 80 + 4 * 12
     # The highlighted reference cell sits leftmost.
     assert sheet.getpixel((12 + 40, 12 + 40)) == (255, 0, 0)

@@ -15,10 +15,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
+from shared_utilities.image_drift.geometry import FloatArray
 from shared_utilities.image_drift.imaging import NORMALISED_SIZE, load_normalised
 from shared_utilities.image_drift.metrics import compute_psnr, compute_ssim
 
@@ -62,7 +62,26 @@ class DecomposedDriftReport:
     recommendations: list[str] = field(default_factory=list)
 
 
-def rgb_to_ycbcr(arr: np.ndarray[Any, Any]) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+@dataclass(frozen=True, slots=True)
+class YCbCr:
+    """An image split into luminance (`y`, HxW) and chrominance (`cbcr`, HxWx2)."""
+
+    y: FloatArray
+    cbcr: FloatArray
+
+
+@dataclass(frozen=True, slots=True)
+class _CellDrift:
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    error_pct: float
+    lum_err: float
+    chrom_err: float
+
+
+def rgb_to_ycbcr(arr: FloatArray) -> YCbCr:
     """Convert RGB float image [0..255] into Y (luminance) and CbCr (chrominance) arrays."""
     r = arr[:, :, 0]
     g = arr[:, :, 1]
@@ -74,14 +93,14 @@ def rgb_to_ycbcr(arr: np.ndarray[Any, Any]) -> tuple[np.ndarray[Any, Any], np.nd
     cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 128.0
 
     cbcr = np.stack([cb, cr], axis=-1)
-    return y, cbcr
+    return YCbCr(y=y, cbcr=cbcr)
 
 
 def compute_boundary_bias(
-    y_ref: np.ndarray[Any, Any],
-    y_ren: np.ndarray[Any, Any],
-    grad_ref: np.ndarray[Any, Any],
-    grad_ren: np.ndarray[Any, Any],
+    y_ref: FloatArray,
+    y_ren: FloatArray,
+    grad_ref: FloatArray,
+    grad_ren: FloatArray,
 ) -> float:
     """Estimate whether vector edges are dilated (oversized) or eroded (contracted).
 
@@ -103,8 +122,8 @@ def compute_boundary_bias(
 
 
 def locate_spatial_hotspots(
-    arr_ref: np.ndarray[Any, Any],
-    arr_ren: np.ndarray[Any, Any],
+    arr_ref: FloatArray,
+    arr_ren: FloatArray,
     grid_divisions: int = 8,
     top_k: int = 4,
 ) -> list[HotspotRegion]:
@@ -113,14 +132,13 @@ def locate_spatial_hotspots(
     cell_h = max(1, height // grid_divisions)
     cell_w = max(1, width // grid_divisions)
 
-    y_ref, cbcr_ref = rgb_to_ycbcr(arr_ref)
-    y_ren, cbcr_ren = rgb_to_ycbcr(arr_ren)
+    ref, ren = rgb_to_ycbcr(arr_ref), rgb_to_ycbcr(arr_ren)
 
     pixel_diff = np.sqrt(np.mean((arr_ref - arr_ren) ** 2, axis=2))
-    lum_diff = np.abs(y_ref - y_ren)
-    chrom_diff = np.sqrt(np.mean((cbcr_ref - cbcr_ren) ** 2, axis=2))
+    lum_diff = np.abs(ref.y - ren.y)
+    chrom_diff = np.sqrt(np.mean((ref.cbcr - ren.cbcr) ** 2, axis=2))
 
-    cells: list[dict[str, Any]] = []
+    cells: list[_CellDrift] = []
     for r in range(grid_divisions):
         for c in range(grid_divisions):
             y0, y1 = r * cell_h, min(height, (r + 1) * cell_h)
@@ -132,28 +150,18 @@ def locate_spatial_hotspots(
             cell_lum = float(np.mean(lum_diff[y0:y1, x0:x1]) / 255.0 * 100.0)
             cell_chrom = float(np.mean(chrom_diff[y0:y1, x0:x1]) / 255.0 * 100.0)
 
-            cells.append(
-                {
-                    "x0": x0,
-                    "y0": y0,
-                    "x1": x1,
-                    "y1": y1,
-                    "error_pct": cell_err,
-                    "lum_err": cell_lum,
-                    "chrom_err": cell_chrom,
-                }
-            )
+            cells.append(_CellDrift(x0, y0, x1, y1, error_pct=cell_err, lum_err=cell_lum, chrom_err=cell_chrom))
 
     # Sort descending by total error
-    cells.sort(key=lambda item: item["error_pct"], reverse=True)
+    cells.sort(key=lambda item: item.error_pct, reverse=True)
 
     hotspots: list[HotspotRegion] = []
     for rank, cell in enumerate(cells[:top_k], start=1):
-        if cell["error_pct"] < 0.2:
+        if cell.error_pct < 0.2:
             break
 
-        lum = cell["lum_err"]
-        chrom = cell["chrom_err"]
+        lum = cell.lum_err
+        chrom = cell.chrom_err
         if lum > 1.4 * chrom:
             mode = "GEOMETRY_EDGE"
             desc = "Edge / contour misalignment dominates error in this block"
@@ -167,11 +175,11 @@ def locate_spatial_hotspots(
         hotspots.append(
             HotspotRegion(
                 rank=rank,
-                x0=cell["x0"],
-                y0=cell["y0"],
-                x1=cell["x1"],
-                y1=cell["y1"],
-                error_pct=round(cell["error_pct"], 2),
+                x0=cell.x0,
+                y0=cell.y0,
+                x1=cell.x1,
+                y1=cell.y1,
+                error_pct=round(cell.error_pct, 2),
                 dominant_mode=mode,
                 summary=desc,
             )
@@ -262,11 +270,11 @@ def analyze_decomposed_drift(
     psnr_db = compute_psnr(arr_ref, arr_ren)
 
     # Orthogonal YCbCr decomposition
-    y_ref, cbcr_ref = rgb_to_ycbcr(arr_ref)
-    y_ren, cbcr_ren = rgb_to_ycbcr(arr_ren)
+    ycc_ref, ycc_ren = rgb_to_ycbcr(arr_ref), rgb_to_ycbcr(arr_ren)
+    y_ref, y_ren = ycc_ref.y, ycc_ren.y
 
     lum_diff = np.abs(y_ref - y_ren)
-    chrom_diff = np.sqrt(np.sum((cbcr_ref - cbcr_ren) ** 2, axis=2))
+    chrom_diff = np.sqrt(np.sum((ycc_ref.cbcr - ycc_ren.cbcr) ** 2, axis=2))
 
     lum_rmse = float(np.sqrt(np.mean(lum_diff**2)) / 255.0 * 100.0)
     # Divide chrominance by sqrt(2) to normalize against dual CbCr channels

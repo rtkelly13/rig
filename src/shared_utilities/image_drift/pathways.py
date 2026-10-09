@@ -71,13 +71,21 @@ def _regularized(ctx: PathwayContext) -> str:
     return regularize_svg(ctx.master_svg, axes=ctx.axes)
 
 
-FIT_FIELDS: tuple[str, ...] = (
-    "r_outer",
-    "r_mid",
-    "r_inner",
-    "depth",
-    "beam_half_width",
-    "beam_length",
+@dataclass(frozen=True, slots=True)
+class FitField:
+    """One scalar `IsoLoopParams` field the fitter may adjust, and how to read it."""
+
+    name: str
+    read: Callable[[IsoLoopParams], float]
+
+
+FIT_FIELDS: tuple[FitField, ...] = (
+    FitField("r_outer", lambda p: p.r_outer),
+    FitField("r_mid", lambda p: p.r_mid),
+    FitField("r_inner", lambda p: p.r_inner),
+    FitField("depth", lambda p: p.depth),
+    FitField("beam_half_width", lambda p: p.beam_half_width),
+    FitField("beam_length", lambda p: p.beam_length),
 )
 """Parameters the fitter searches, in a fixed order so runs are reproducible."""
 
@@ -85,12 +93,20 @@ FIT_STEPS: tuple[float, ...] = (16.0, 8.0, 4.0, 2.0)
 """Step schedule. Fixed rather than adaptive, again for reproducibility."""
 
 
+@dataclass(frozen=True, slots=True)
+class FitResult:
+    """The best parameters the fitter found, and their loss against the reference."""
+
+    params: IsoLoopParams
+    loss: float
+
+
 def fit_parameters(
     ctx: PathwayContext,
     *,
-    fields: Sequence[str] = FIT_FIELDS,
+    fields: Sequence[FitField] = FIT_FIELDS,
     steps: Sequence[float] = FIT_STEPS,
-) -> tuple[IsoLoopParams, float]:
+) -> FitResult:
     """Fit constructive parameters to the reference by coordinate descent.
 
     This is the bridge between the two pathways: it keeps the perfect geometry
@@ -108,25 +124,24 @@ def fit_parameters(
     best_loss = ctx.score(labs_parametric.generate_svg(params=best))
 
     for step in steps:
-        for field_name in fields:
-            current = float(getattr(best, field_name))
+        for fit_field in fields:
+            current = fit_field.read(best)
             for delta in (step, -step):
                 candidate_value = current + delta
                 if candidate_value <= 1.0:
                     continue
-                candidate = replace(best, **{field_name: candidate_value})
+                candidate = replace(best, **{fit_field.name: candidate_value})
                 loss = ctx.score(labs_parametric.generate_svg(params=candidate))
                 # Strict improvement only: a tie keeps the incumbent, so the
                 # walk cannot oscillate between equal-scoring neighbours.
                 if loss < best_loss:
                     best, best_loss = candidate, loss
-    return best, best_loss
+    return FitResult(params=best, loss=best_loss)
 
 
 def _fitted(ctx: PathwayContext) -> str:
     """Construct the mark, with its dimensions fitted to the reference."""
-    params, _ = fit_parameters(ctx)
-    return labs_parametric.generate_svg(params=params)
+    return labs_parametric.generate_svg(params=fit_parameters(ctx).params)
 
 
 PATHWAYS: dict[str, Pathway] = {

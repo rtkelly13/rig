@@ -54,10 +54,10 @@
         </div>
 
         <dl class="m-0 mb-4 flex flex-wrap gap-x-2.5 gap-y-2">
-          {% for label, value in candidate.spec %}
+          {% for row in candidate.spec %}
           <div class="flex gap-1.5 rounded-md border border-edge bg-sunken px-2.5 py-0.5">
-            <dt class="m-0 text-[0.7rem] uppercase tracking-wide text-faint">{{ label }}</dt>
-            <dd class="m-0 text-[0.72rem] font-semibold text-slate-300">{{ value }}</dd>
+            <dt class="m-0 text-[0.7rem] uppercase tracking-wide text-faint">{{ row.label }}</dt>
+            <dd class="m-0 text-[0.72rem] font-semibold text-slate-300">{{ row.value }}</dd>
           </div>
           {% endfor %}
         </dl>

@@ -16,10 +16,11 @@ Conforms to the BuilderModule protocol expected by the image-reconcile CLI.
 
 from __future__ import annotations
 
-import json
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+
+from pydantic import TypeAdapter
 
 from shared_utilities.image_drift.svg_builder import FeatureRegion
 from shared_utilities.image_drift.variants import resolve_variant
@@ -54,15 +55,48 @@ VARIANTS: dict[str, dict[str, object]] = {
 DEFAULT_VARIANT = "master"
 
 
+@dataclass(frozen=True, slots=True)
+class Promotion:
+    """The exploration candidate a variant was promoted from."""
+
+    run_id: str
+    candidate: int
+    notes: str
+
+
+@dataclass(frozen=True, slots=True)
+class VariantEntry:
+    """One variant's committed file, its digest, and where it came from."""
+
+    file: str
+    sha256: str
+    gated: bool
+    provenance: str
+    promoted_from: Promotion | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VariantManifest:
+    """`builder_assets/rtkelly-labs/manifest.json`."""
+
+    project: str
+    variants: dict[str, VariantEntry]
+
+    def to_json(self) -> str:
+        """The manifest as committed: two-space indented, unset fields omitted, trailing newline."""
+        return _MANIFEST.dump_json(self, indent=2, exclude_none=True).decode("utf-8") + "\n"
+
+
+_MANIFEST = TypeAdapter(VariantManifest)
+
+
 @cache
-def _variant_manifest() -> dict[str, Any]:
+def _variant_manifest() -> VariantManifest:
     """Parse and cache `builder_assets/rtkelly-labs/manifest.json`."""
-    with (BUILDER_ASSETS / "manifest.json").open("r", encoding="utf-8") as handle:
-        data: dict[str, Any] = json.load(handle)
-    return data
+    return _MANIFEST.validate_json((BUILDER_ASSETS / "manifest.json").read_bytes())
 
 
-def manifest() -> dict[str, Any]:
+def manifest() -> VariantManifest:
     """Return the variant manifest: per-variant sha256, gating, and provenance."""
     return _variant_manifest()
 
@@ -70,8 +104,8 @@ def manifest() -> dict[str, Any]:
 @cache
 def _load_variant_svg(variant: str) -> str:
     """Read a variant's committed SVG from the packaged builder assets."""
-    entry = _variant_manifest()["variants"][variant]
-    return (BUILDER_ASSETS / str(entry["file"])).read_text(encoding="utf-8")
+    entry = _variant_manifest().variants[variant]
+    return (BUILDER_ASSETS / entry.file).read_text(encoding="utf-8")
 
 
 def reload_builder_assets() -> None:

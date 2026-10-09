@@ -6,9 +6,6 @@
     "src/desktop_manager/processes.py": 1,
     "src/desktop_manager/projects.py": 3,
     "src/shared_utilities/estate/discovery.py": 3,
-    "src/shared_utilities/obsidian/commands/youtube/cleanup.py": 3,
-    "src/shared_utilities/obsidian/lint_manager.py": 1,
-    "src/shared_utilities/obsidian/orphan_manager.py": 3,
     "src/shared_utilities/tracing.py": 1
   },
   "fixed-tuple": {
@@ -26,48 +23,23 @@
     "src/shared_utilities/estate/cleanup.py": 1,
     "src/shared_utilities/estate/cli.py": 1,
     "src/shared_utilities/estate/discovery.py": 1,
-    "src/shared_utilities/image_drift/benchmarks.py": 2,
-    "src/shared_utilities/image_drift/cli.py": 4,
-    "src/shared_utilities/image_drift/diagnostics.py": 1,
     "src/shared_utilities/image_drift/edge_regularity.py": 3,
-    "src/shared_utilities/image_drift/imaging.py": 3,
-    "src/shared_utilities/image_drift/indexer.py": 1,
-    "src/shared_utilities/image_drift/labs_parametric.py": 3,
-    "src/shared_utilities/image_drift/metrics.py": 4,
-    "src/shared_utilities/image_drift/pathways.py": 1,
     "src/shared_utilities/image_drift/refine_engine.py": 6,
     "src/shared_utilities/image_drift/simplifier/geometric.py": 5,
     "src/shared_utilities/image_drift/simplifier/pipeline.py": 1,
     "src/shared_utilities/image_drift/simplifier/syntactic.py": 1,
-    "src/shared_utilities/image_drift/svg_builder.py": 2,
-    "src/shared_utilities/obsidian/commands/youtube/duckdb.py": 1,
-    "src/shared_utilities/obsidian/commands/youtube/fetch.py": 1,
-    "src/shared_utilities/obsidian/commands/youtube/taxonomy.py": 1,
-    "src/shared_utilities/obsidian/link_manager.py": 1,
-    "src/shared_utilities/obsidian/lint_manager.py": 4,
-    "src/shared_utilities/obsidian/utils.py": 3,
     "src/shared_utilities/skills/engine.py": 2,
     "src/shared_utilities/tracing.py": 1
   },
   "getattr-family": {
     "src/desktop_manager/projects.py": 1,
     "src/desktop_manager/restore.py": 4,
-    "src/shared_utilities/github_prs.py": 1,
-    "src/shared_utilities/image_drift/cli.py": 4,
-    "src/shared_utilities/image_drift/labs_parametric.py": 1,
-    "src/shared_utilities/image_drift/pathways.py": 1
+    "src/shared_utilities/github_prs.py": 1
   },
   "ignore-comment": {
     "src/desktop_manager/cli.py": 1,
     "src/desktop_manager/projects.py": 1,
-    "src/shared_utilities/image_drift/bidirectional.py": 4,
-    "src/shared_utilities/image_drift/cli.py": 1,
-    "src/shared_utilities/image_drift/labs_parametric.py": 1,
     "src/shared_utilities/image_drift/rhombille_builder.py": 1,
-    "src/shared_utilities/obsidian/commands/youtube/triage.py": 1,
-    "src/shared_utilities/obsidian/link_manager.py": 1,
-    "src/shared_utilities/obsidian/lint_manager.py": 2,
-    "src/shared_utilities/obsidian/utils.py": 1,
     "src/shared_utilities/tracing.py": 1
   },
   "long-module": {
@@ -75,8 +47,7 @@
     "src/desktop_manager/handlers/restore_handler.py": 1,
     "src/desktop_manager/restore.py": 1,
     "src/shared_utilities/image_drift/cli.py": 1,
-    "src/shared_utilities/image_drift/diamond_parquet_builder.py": 1,
-    "src/shared_utilities/obsidian/lint_manager.py": 1
+    "src/shared_utilities/image_drift/diamond_parquet_builder.py": 1
   },
   "noqa": {
     "src/desktop_manager/projects.py": 2,
@@ -85,7 +56,6 @@
     "src/shared_utilities/image_drift/imaging.py": 1,
     "src/shared_utilities/image_drift/simplifier/pipeline.py": 1,
     "src/shared_utilities/image_drift/simplifier/syntactic.py": 1,
-    "src/shared_utilities/obsidian/commands/__init__.py": 2,
     "src/shared_utilities/tracing.py": 1
   }
 }

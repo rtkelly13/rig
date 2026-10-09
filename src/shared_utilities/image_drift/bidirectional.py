@@ -13,16 +13,17 @@ Quantifies information loss going in both directions:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from PIL import Image
 from rich.console import Console
 from rich.table import Table
 
+from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.imaging import NORMALISED_SIZE, Panel, contact_sheet, load_normalised, render_svg
 from shared_utilities.image_drift.metrics import compute_drift
 
@@ -181,9 +182,10 @@ def compute_edge_correlation(img1: Image.Image, img2: Image.Image) -> float:
     grad1 = np.sqrt(gx1**2 + gy1**2)
     grad2 = np.sqrt(gx2**2 + gy2**2)
 
-    cov = np.cov(grad1.flatten(), grad2.flatten())  # pyright: ignore[reportUnknownVariableType]
-    denom = float(np.sqrt(cov[0, 0] * cov[1, 1]))  # pyright: ignore[reportUnknownArgumentType]
-    return float(cov[0, 1] / denom * 100.0) if denom > 0 else 100.0  # pyright: ignore[reportUnknownArgumentType]
+    centred1 = grad1.ravel().astype(np.float64) - float(grad1.mean())
+    centred2 = grad2.ravel().astype(np.float64) - float(grad2.mean())
+    denom = math.sqrt(float(np.dot(centred1, centred1)) * float(np.dot(centred2, centred2)))
+    return float(np.dot(centred1, centred2)) / denom * 100.0 if denom > 0 else 100.0
 
 
 def compose_bidirectional_sheet(
@@ -227,34 +229,37 @@ def _default_scratch_dir() -> Path:
     return Path.cwd() / "temp" / "bidirectional"
 
 
+@dataclass(frozen=True, slots=True)
+class VtracerConfig:
+    """VTracer settings for the cycle direction's re-vectorisation."""
+
+    colormode: str = "color"
+    hierarchical: str = "stacked"
+    mode: str = "polygon"
+    filter_speckle: int = 8
+    color_precision: int = 8
+    layer_difference: int = 10
+    corner_threshold: int = 60
+    length_threshold: float = 3.5
+    max_iterations: int = 10
+    path_precision: int = 1
+
+
 def run_bidirectional_verification(
     reference_path: Path,
     svg_path: Path,
     output_sheet_path: Path | None = None,
     scales: tuple[int, ...] = (1000, 500, 180),
     scratch_dir: Path | None = None,
-    vtracer_config: dict[str, Any] | None = None,
+    vtracer_config: VtracerConfig | None = None,
 ) -> BidirectionalVerificationReport:
     """Run full bidirectional verification across Forward, Cycle, and Multi-Scale axes."""
-    import vtracer  # pyright: ignore[reportMissingTypeStubs]
+    import vtracer
 
     scratch = scratch_dir or _default_scratch_dir()
     scratch.mkdir(parents=True, exist_ok=True)
 
-    vt_cfg: dict[str, Any] = {
-        "colormode": "color",
-        "hierarchical": "stacked",
-        "mode": "polygon",
-        "filter_speckle": 8,
-        "color_precision": 8,
-        "layer_difference": 10,
-        "corner_threshold": 60,
-        "length_threshold": 3.5,
-        "max_iterations": 10,
-        "path_precision": 1,
-    }
-    if vtracer_config:
-        vt_cfg.update(vtracer_config)
+    vt_cfg = vtracer_config or VtracerConfig()
 
     # -------------------------------------------------------------------------
     # 1. Forward Direction: Raster -> Vector -> Rendered Raster
@@ -270,11 +275,11 @@ def run_bidirectional_verification(
 
     # Isolated regional feature drifts
     regions = {
-        "crossover_core": (190, 190, 310, 310),
-        "top_left_loop": (95, 100, 255, 260),
-        "top_right_loop": (245, 100, 405, 260),
-        "bottom_left_loop": (95, 240, 255, 400),
-        "bottom_right_loop": (245, 240, 405, 400),
+        "crossover_core": CropBox(190, 190, 310, 310),
+        "top_left_loop": CropBox(95, 100, 255, 260),
+        "top_right_loop": CropBox(245, 100, 405, 260),
+        "bottom_left_loop": CropBox(95, 240, 255, 400),
+        "bottom_right_loop": CropBox(245, 240, 405, 400),
     }
     feat_drifts: dict[str, float] = {}
     for r_name, bbox in regions.items():
@@ -300,7 +305,16 @@ def run_bidirectional_verification(
     vtracer.convert_image_to_svg_py(
         str(fwd_png_path.resolve()),
         str(cycle_svg_path.resolve()),
-        **vt_cfg,
+        colormode=vt_cfg.colormode,
+        hierarchical=vt_cfg.hierarchical,
+        mode=vt_cfg.mode,
+        filter_speckle=vt_cfg.filter_speckle,
+        color_precision=vt_cfg.color_precision,
+        layer_difference=vt_cfg.layer_difference,
+        corner_threshold=vt_cfg.corner_threshold,
+        length_threshold=vt_cfg.length_threshold,
+        max_iterations=vt_cfg.max_iterations,
+        path_precision=vt_cfg.path_precision,
     )
     render_svg(cycle_svg_path, cycle_png_path, NORMALISED_SIZE, NORMALISED_SIZE)
 

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.hex_geometry import (
     FRAME_NODE,
     FRAME_RADIUS,
@@ -483,13 +484,13 @@ def test_emblem_set_is_braces_and_angle_tag() -> None:
 def test_feature_regions_default_to_a_shared_crop_box() -> None:
     """Reference and target must crop the same place unless deliberately offset."""
     region = FeatureRegion(key="k", label="l", x0=10, y0=20, x1=30, y1=40)
-    assert region.bbox == region.ref_bbox == (10, 20, 30, 40)
+    assert region.bbox == region.ref_bbox == CropBox(10, 20, 30, 40)
     assert not region.has_ref_override
 
 
 def test_feature_region_reports_an_explicit_reference_override() -> None:
     region = FeatureRegion(key="k", label="l", x0=10, y0=20, x1=30, y1=40, ref_x0=1, ref_y0=2, ref_x1=3, ref_y1=4)
-    assert region.ref_bbox == (1, 2, 3, 4)
+    assert region.ref_bbox == CropBox(1, 2, 3, 4)
     assert region.has_ref_override
 
 
