@@ -1,7 +1,7 @@
 """Type-soup gate: code smells that must not appear under src/.
 
-Gated rules fail on any occurrence. Tracked rules are reported but never fail.
-See docs/python-types.md.
+Gated rules fail on any occurrence outside the exemptions in `[tool.repo-health.ratchet]`. Tracked rules are
+reported but never fail. See docs/python-types.md.
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ class Rule(StrEnum):
     STR_KEY_SUBSCRIPT = "str-key-subscript"
     ISINSTANCE_DICT = "isinstance-dict"
     JSON_LOADS = "json-loads"
+    YAML_LOAD = "yaml-load"
     PYRIGHT_PRAGMA = "pyright-pragma"
 
 
@@ -63,8 +64,29 @@ GATED: frozenset[Rule] = frozenset(
         Rule.GETATTR_FAMILY,
         Rule.LONG_MODULE,
         Rule.PYRIGHT_PRAGMA,
+        Rule.JSON_LOADS,
+        Rule.YAML_LOAD,
     }
 )
+
+BOUNDARY_RULES: frozenset[Rule] = frozenset({Rule.JSON_LOADS, Rule.YAML_LOAD, Rule.ISINSTANCE_DICT})
+"""Rules a designated boundary module may break: it is where raw parsed data is turned into typed shapes."""
+
+_JSON_LOADERS = frozenset({"json.loads", "json.load"})
+_YAML_LOADERS = frozenset(
+    f"yaml.{name}"
+    for name in (
+        "load",
+        "safe_load",
+        "full_load",
+        "unsafe_load",
+        "load_all",
+        "safe_load_all",
+        "full_load_all",
+        "unsafe_load_all",
+    )
+)
+_ENVIRON = frozenset({"os.environ"})
 
 type FileCounts = dict[str, int]
 type RuleCounts = dict[Rule, FileCounts]
@@ -80,6 +102,12 @@ class Violation:
 @dataclass(frozen=True, slots=True)
 class _RatchetConfig:
     pyright_pragma_allow: Annotated[list[StrictStr], Field(alias="pyright-pragma-allow")] = field(
+        default_factory=list[StrictStr]
+    )
+    boundary_modules: Annotated[list[StrictStr], Field(alias="boundary-modules")] = field(
+        default_factory=list[StrictStr]
+    )
+    str_key_receivers: Annotated[list[StrictStr], Field(alias="str-key-receivers")] = field(
         default_factory=list[StrictStr]
     )
 
@@ -99,10 +127,64 @@ class _Pyproject:
     tool: _ToolConfig = field(default_factory=_ToolConfig)
 
 
+@dataclass(frozen=True, slots=True)
+class RatchetConfig:
+    """The exemptions under `[tool.repo-health.ratchet]` in pyproject.toml."""
+
+    pyright_pragma_allow: frozenset[str] = frozenset()
+    """Repo-relative paths that may keep a file-level pyright pragma."""
+    boundary_modules: frozenset[str] = frozenset()
+    """Repo-relative paths allowed to parse raw JSON/YAML and narrow it with `isinstance(x, dict)`."""
+    str_key_receivers: frozenset[str] = frozenset()
+    """Dotted receivers that are homogeneous string-keyed maps, not records; `*.attr` matches any `x.attr`."""
+
+
+def load_config(pyproject: Path) -> RatchetConfig:
+    """Read `[tool.repo-health.ratchet]`; a missing table means no exemptions."""
+    raw = decode(_Pyproject, tomllib.loads(pyproject.read_text(encoding="utf-8"))).tool.repo_health.ratchet
+    return RatchetConfig(
+        frozenset(raw.pyright_pragma_allow), frozenset(raw.boundary_modules), frozenset(raw.str_key_receivers)
+    )
+
+
 @dataclass(slots=True)
 class _Visitor(ast.NodeVisitor):
     aliases: dict[str, str]
+    bindings: dict[str, frozenset[str]] = field(default_factory=dict[str, frozenset[str]])
+    str_key_receivers: frozenset[str] = frozenset()
     counts: Counter[Rule] = field(default_factory=Counter[Rule])
+
+    def _is_map_receiver(self, node: ast.expr) -> bool:
+        """A receiver read by string key because it is a homogeneous map (the environment, or configured)."""
+        name = self._name(node)
+        if not name:
+            return False
+        if name in _ENVIRON or name in self.str_key_receivers:
+            return True
+        _, dot, attr = name.rpartition(".")
+        return bool(dot) and f"*.{attr}" in self.str_key_receivers
+
+    def _loader(self, node: ast.expr) -> bool:
+        """Any reference counts, not just a call, so aliasing `json.loads` to a variable does not hide it.
+
+        A local name imported more than once (say in two functions) is checked against every import that binds it.
+        """
+        head, _, rest = _dotted_name(node).partition(".")
+        names = {f"{target}.{rest}" if rest else target for target in self.bindings.get(head, {head})}
+        if names & _JSON_LOADERS:
+            self.counts[Rule.JSON_LOADS] += 1
+            return True
+        if names & _YAML_LOADERS:
+            self.counts[Rule.YAML_LOAD] += 1
+            return True
+        return False
+
+    def visit_Name(self, node: ast.Name) -> None:
+        self._loader(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if not self._loader(node):
+            self.generic_visit(node)
 
     def _name(self, node: ast.expr) -> str:
         """Dotted name with its first segment resolved through the module's imports."""
@@ -145,17 +227,23 @@ class _Visitor(ast.NodeVisitor):
             self.counts[Rule.GETATTR_FAMILY] += 1
         elif name in {"namedtuple", "collections.namedtuple", "NamedTuple", "typing.NamedTuple"}:
             self.counts[Rule.FIXED_TUPLE] += 1
-        elif name == "json.loads":
-            self.counts[Rule.JSON_LOADS] += 1
         elif name == "isinstance" and len(node.args) == 2 and _mentions_dict(node.args[1]):
             self.counts[Rule.ISINSTANCE_DICT] += 1
-        elif isinstance(node.func, ast.Attribute) and node.func.attr == "get" and _is_str_constant(node.args[:1]):
+        elif (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and _is_str_constant(node.args[:1])
+            and not self._is_map_receiver(node.func.value)
+        ):
             self.counts[Rule.STR_KEY_GET] += 1
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
+        """Only reads count: a write such as `out["k"] = v` builds a payload rather than consuming a record."""
+        is_read = isinstance(node.ctx, ast.Load)
         is_literal = self._name(node.value) in {"Literal", "typing.Literal"}
-        if not is_literal and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+        is_str_key = isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)
+        if is_read and is_str_key and not is_literal and not self._is_map_receiver(node.value):
             self.counts[Rule.STR_KEY_SUBSCRIPT] += 1
         self.generic_visit(node)
 
@@ -184,6 +272,21 @@ def _parse_quoted(annotation: str) -> ast.expr | None:
         return ast.parse(annotation, mode="eval").body
     except SyntaxError:
         return None
+
+
+def _import_bindings(tree: ast.Module) -> dict[str, frozenset[str]]:
+    """Every fully qualified name each locally bound import name refers to, across all scopes."""
+    bindings: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bindings.setdefault(alias.asname or alias.name.partition(".")[0], set[str]()).add(
+                    alias.name if alias.asname else alias.name.partition(".")[0]
+                )
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                bindings.setdefault(alias.asname or alias.name, set[str]()).add(f"{node.module}.{alias.name}")
+    return {name: frozenset(targets) for name, targets in bindings.items()}
 
 
 def _import_aliases(tree: ast.Module) -> dict[str, str]:
@@ -240,10 +343,10 @@ def _relaxes_checking(comment: tokenize.TokenInfo) -> bool:
     return False
 
 
-def count_source(source: str) -> Counter[Rule]:
+def count_source(source: str, str_key_receivers: frozenset[str] = frozenset()) -> Counter[Rule]:
     """Count every rule's occurrences in one module's source."""
     tree = ast.parse(source)
-    visitor = _Visitor(_import_aliases(tree))
+    visitor = _Visitor(_import_aliases(tree), _import_bindings(tree), str_key_receivers)
     visitor.visit(tree)
     counts = visitor.counts
     for comment in _comments(source):
@@ -265,30 +368,32 @@ def _tracked_files(root: Path) -> list[Path]:
     return [root / line for line in r.stdout.splitlines() if line]
 
 
-def measure(root: Path) -> RuleCounts:
+def measure(root: Path, config: RatchetConfig | None = None) -> RuleCounts:
     """Per-rule, per-file counts for every tracked Python file under src/."""
+    receivers = config.str_key_receivers if config else frozenset[str]()
     result: RuleCounts = {rule: {} for rule in Rule}
     for path in _tracked_files(root):
         rel = path.relative_to(root).as_posix()
-        for rule, n in count_source(path.read_text(encoding="utf-8")).items():
+        for rule, n in count_source(path.read_text(encoding="utf-8"), receivers).items():
             if n:
                 result[rule][rel] = n
     return result
 
 
-def pragma_allowlist(pyproject: Path) -> frozenset[str]:
-    """Paths under `[tool.repo-health.ratchet] pyright-pragma-allow` that may keep a file-level pyright pragma."""
-    config = decode(_Pyproject, tomllib.loads(pyproject.read_text(encoding="utf-8")))
-    return frozenset(config.tool.repo_health.ratchet.pyright_pragma_allow)
+def _exempt(rule: Rule, path: str, config: RatchetConfig) -> bool:
+    if rule is Rule.PYRIGHT_PRAGMA:
+        return path in config.pyright_pragma_allow
+    return rule in BOUNDARY_RULES and path in config.boundary_modules
 
 
-def violations(actual: RuleCounts, pragma_allow: frozenset[str] = frozenset()) -> tuple[Violation, ...]:
-    """Every file with a gated occurrence, in rule then path order."""
+def violations(actual: RuleCounts, config: RatchetConfig | None = None) -> tuple[Violation, ...]:
+    """Every file with a gated, unexempted occurrence, in rule then path order."""
+    exemptions = config or RatchetConfig()
     return tuple(
         Violation(rule, path, count)
         for rule in sorted(GATED)
         for path, count in sorted(actual.get(rule, {}).items())
-        if count and not (rule is Rule.PYRIGHT_PRAGMA and path in pragma_allow)
+        if count and not _exempt(rule, path, exemptions)
     )
 
 
@@ -313,12 +418,13 @@ def ratchet(
 ) -> None:
     """Fail if any gated code smell appears under src/."""
     root = _repo_root()
-    actual = measure(root)
+    config = load_config(root / "pyproject.toml")
+    actual = measure(root, config)
 
     if report:
         _console.print(_totals_table(actual))
 
-    found = violations(actual, pragma_allowlist(root / "pyproject.toml"))
+    found = violations(actual, config)
     for v in found:
         _console.print(f"[red]{v.path}[/]: {v.count} {v.rule.value}")
     if found:

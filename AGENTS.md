@@ -73,7 +73,7 @@ Windows portability: create directory links with `tests/links.py` (junctions nee
 - **Quality tools**:
   - **Ruff**: Strict styling, complexity, and logic rules.
   - **basedpyright**: Strict-mode type checking; `reportExplicitAny` is an error and there is no baseline, so every error fails CI.
-  - **Type-soup ratchet**: `uv run ratchet` fails on any fixed tuple, `cast()`, ignore comment, `noqa`, `getattr`, long module or file-level `# pyright:` pragma under `src/` (stub untyped libraries in `typings/` instead). Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements.
+  - **Type-soup ratchet**: `uv run ratchet` fails on any fixed tuple, `cast()`, ignore comment, `noqa`, `getattr`, long module, file-level `# pyright:` pragma, or `json`/`yaml` parse outside the `typed_json`/`typed_yaml` boundary modules under `src/` (stub untyped libraries in `typings/` instead). Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements.
   - **Bandit**: Automated security scanning.
   - **Pytest**: Coverage-enforced testing.
 

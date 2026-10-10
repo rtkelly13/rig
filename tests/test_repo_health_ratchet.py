@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_health.ratchet import Rule, count_source, pragma_allowlist, violations
+from repo_health.ratchet import RatchetConfig, Rule, count_source, load_config, violations
 
 pytestmark = pytest.mark.ci
 
@@ -150,17 +150,97 @@ def test_strict_pragmas_and_inline_ignores_are_not_pyright_pragmas() -> None:
 
 def test_allowlisted_pragma_paths_do_not_gate_other_rules_still_do() -> None:
     actual = {Rule.PYRIGHT_PRAGMA: {"a.py": 1, "b.py": 1}, Rule.CAST: {"a.py": 1}}
-    found = violations(actual, frozenset({"a.py"}))
+    found = violations(actual, RatchetConfig(pyright_pragma_allow=frozenset({"a.py"})))
     assert [(v.rule, v.path) for v in found] == [(Rule.CAST, "a.py"), (Rule.PYRIGHT_PRAGMA, "b.py")]
 
 
-def test_pragma_allowlist_reads_pyproject(tmp_path: Path) -> None:
-    pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text('[tool.repo-health.ratchet]\npyright-pragma-allow = ["src/a.py"]\n', encoding="utf-8")
-    assert pragma_allowlist(pyproject) == frozenset({"src/a.py"})
+def test_json_and_yaml_loaders_count_every_reference() -> None:
+    counts = _count(
+        """
+        import json
+        import yaml as y
+        from json import load as read_json
+
+        parse = json.loads
+        doc = read_json(open("a"))
+        cfg = y.safe_load("")
+        docs = list(y.load_all(""))
+        """
+    )
+    assert counts[Rule.JSON_LOADS] == 2
+    assert counts[Rule.YAML_LOAD] == 2
 
 
-def test_pragma_allowlist_defaults_to_empty(tmp_path: Path) -> None:
+def test_boundary_modules_may_parse_and_narrow_raw_data() -> None:
+    config = RatchetConfig(boundary_modules=frozenset({"src/typed_json.py"}))
+    actual = {
+        Rule.JSON_LOADS: {"src/typed_json.py": 1, "src/app.py": 1},
+        Rule.CAST: {"src/typed_json.py": 1},
+    }
+    found = violations(actual, config)
+    assert [(v.rule, v.path) for v in found] == [(Rule.CAST, "src/typed_json.py"), (Rule.JSON_LOADS, "src/app.py")]
+
+
+def test_string_key_writes_and_the_environment_are_not_reads() -> None:
+    counts = _count(
+        """
+        import os
+        from os import environ
+
+        out = {}
+        out["title"] = "x"
+        out["n"] += 1
+        del out["n"]
+        home = os.environ["HOME"]
+        user = environ.get("USER")
+        """
+    )
+    assert counts.get(Rule.STR_KEY_SUBSCRIPT, 0) == 0
+    assert counts.get(Rule.STR_KEY_GET, 0) == 0
+
+
+def test_configured_receivers_are_maps_not_records() -> None:
+    source = textwrap.dedent(
+        """
+        d = elem.attrib["d"]
+        length = self.headers.get("Content-Length")
+        title = row["title"]
+        """
+    )
+    counts = count_source(source, frozenset({"*.attrib", "self.headers"}))
+    assert counts[Rule.STR_KEY_SUBSCRIPT] == 1
+    assert counts.get(Rule.STR_KEY_GET, 0) == 0
+
+
+def test_config_is_read_from_pyproject(tmp_path: Path) -> None:
     pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    assert pragma_allowlist(pyproject) == frozenset()
+    pyproject.write_text(
+        '[tool.repo-health.ratchet]\npyright-pragma-allow = ["src/p.py"]\n'
+        'boundary-modules = ["src/a.py"]\nstr-key-receivers = ["*.attrib"]\n',
+        encoding="utf-8",
+    )
+    assert load_config(pyproject) == RatchetConfig(
+        frozenset({"src/p.py"}), frozenset({"src/a.py"}), frozenset({"*.attrib"})
+    )
+
+
+def test_missing_config_table_means_no_exemptions(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[project]\nname = "x"\n', encoding="utf-8")
+    assert load_config(pyproject) == RatchetConfig()
+
+
+def test_loader_aliases_reused_across_functions_are_all_counted() -> None:
+    counts = _count(
+        """
+        def a(text):
+            from json import loads as parse
+            return parse(text)
+
+        def b(text):
+            import yaml as parse
+            return parse.safe_load(text)
+        """
+    )
+    assert counts[Rule.JSON_LOADS] == 1
+    assert counts[Rule.YAML_LOAD] == 1

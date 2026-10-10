@@ -18,11 +18,12 @@ dict records read by string key are only tracked in the report for now, so revie
 - `@dataclass(slots=True, frozen=True)` for every record and every multi-value return. This is the default.
 
 - A typed decode at each I/O boundary (`gh` JSON, YAML config, SQL rows, Win32 calls) that turns raw data into those
-  classes. Use pydantic's `TypeAdapter`, which validates straight into plain dataclasses:
+  classes. Use the `shared_utilities.typed_json` and `shared_utilities.typed_yaml` helpers, which validate straight
+  into plain dataclasses with pydantic:
 
   ```python
-  _POLICY = TypeAdapter(PolicyConfig)
-  policy = _POLICY.validate_python(yaml.safe_load(text))
+  policy = decode_yaml(PolicyConfig, text)
+  pr = try_decode_json(PullRequest, stdout)
   ```
 
 - `tuple[T, ...]` as an immutable sequence of one type. Frozen dataclass fields need it.
@@ -39,14 +40,21 @@ dict records read by string key are only tracked in the report for now, so revie
 | basedpyright `reportExplicitAny` | every explicit `Any`, including `dict[str, Any]` | none |
 | `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
 | `uv run ratchet` `pyright-pragma` | file-level `# pyright:` comments that switch a rule off or the mode down (`reportX=false`, `basic`) | `[tool.repo-health.ratchet] pyright-pragma-allow` in `pyproject.toml`, empty today |
+| `uv run ratchet` `json-loads`, `yaml-load` | any reference to `json.load`/`json.loads` or a `yaml.*load*` function | `[tool.repo-health.ratchet] boundary-modules`: `typed_json.py` and `typed_yaml.py` |
 | ruff `BLE001` | `except Exception` | none |
 | ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |
 
-The ratchet also reports string-key reads, `isinstance(x, dict)` and `json.loads` with `uv run ratchet --report`.
-Those are tracked, not gated. They fall as boundaries get typed.
+Parse JSON and YAML through `shared_utilities.typed_json` (`decode_json`, `try_decode_json`, `load_json`) and
+`shared_utilities.typed_yaml` (`decode_yaml`, `try_decode_yaml`, `load_yaml`). Those two modules are the only boundary
+modules allowed to touch `json.load`, `json.loads` or any `yaml.*load*` function; a reference anywhere else, even one
+assigned to a variable, fails the ratchet.
 
-There are no baselines. A new occurrence fails CI in the PR that adds it, so fix it there rather than suppressing
-it.
+The ratchet also reports string-key reads and `isinstance(x, dict)` with `uv run ratchet --report`. Those are tracked,
+not gated, until the burndown reaches zero. A string-key read is a Load-context `x["literal"]` or `x.get("literal")`;
+writes such as `out["k"] = v` build a payload and do not count, and neither does `os.environ`.
+
+There are no baselines. A new occurrence of a gated rule fails CI in the PR that adds it, so fix it there rather than
+suppressing it.
 
 Where a third-party COM, ctypes or C-extension surface is untyped, type it instead of silencing it: install the
 `types-*` package, or add a minimal stub under `typings/` (basedpyright's `stubPath`) that declares only the members
