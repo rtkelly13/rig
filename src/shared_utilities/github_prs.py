@@ -349,6 +349,13 @@ class _OpenList:
 
 
 @dataclass(slots=True, frozen=True)
+class _OpenField:
+    """The ``open`` alias of the repository object; null or absent reads as no list."""
+
+    open: _OpenList | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class _Reviewer:
     """A team reviewer arrives as ``{}``: team requests are not attributed to the viewer."""
 
@@ -493,14 +500,11 @@ def _lookup_state(answer: _Answer, number: int) -> PrState:
 
 
 def _open_list(answer: _Answer) -> _OpenList:
-    raw = answer.repository.get("open")
-    if raw is None:
-        return _OpenList()
-    listing = try_decode(_OpenList, raw)
-    if listing is None:
+    decoded = try_decode(_OpenField, answer.repository)
+    if decoded is None:
         # Chains built from a partial list would be wrong, so this fails the repository.
         raise _GhError("unreadable open-PR list")
-    return listing
+    return decoded.open or _OpenList()
 
 
 def parse_details(node: object) -> PrDetails:

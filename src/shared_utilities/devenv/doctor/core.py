@@ -124,8 +124,8 @@ def run_doctor() -> int:
     f_table.add_column("Status", justify="center")
 
     for f in NERD_FONTS:
-        present = is_nerd_font_installed(ctx, f["name"])
-        f_table.add_row(f["name"], "[green]✓ Installed[/green]" if present else "[dim]- Missing[/dim]")
+        present = is_nerd_font_installed(ctx, f.name)
+        f_table.add_row(f.name, "[green]✓ Installed[/green]" if present else "[dim]- Missing[/dim]")
 
     console.print(f_table)
     console.print()

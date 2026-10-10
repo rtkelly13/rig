@@ -88,6 +88,38 @@ class Worktree:
         return self.path.name
 
 
+@dataclass(slots=True)
+class _PorcelainRecord:
+    """One `git worktree list --porcelain` stanza as it accumulates line by line."""
+
+    worktree: str | None = None
+    head: str = ""
+    branch: str = ""
+    detached: bool = False
+    bare: bool = False
+    locked: str | None = None
+    prunable: str | None = None
+
+    def take(self, key: str, value: str) -> None:
+        match key:
+            case "worktree":
+                self.worktree = value
+            case "HEAD":
+                self.head = value
+            case "branch":
+                self.branch = value
+            case "detached":
+                self.detached = True
+            case "bare":
+                self.bare = True
+            case "locked":
+                self.locked = value
+            case "prunable":
+                self.prunable = value
+            case _:
+                pass
+
+
 def parse_worktrees(porcelain: str) -> list[Worktree]:
     """Parse `git worktree list --porcelain`. Pure, so it is testable offline.
 
@@ -95,32 +127,32 @@ def parse_worktrees(porcelain: str) -> list[Worktree]:
     matters because several checks apply only to the others.
     """
     out: list[Worktree] = []
-    current: dict[str, object] = {}
+    current = _PorcelainRecord()
 
     def flush() -> None:
-        if "worktree" in current:
+        if current.worktree is not None:
             out.append(
                 Worktree(
-                    path=pathlib.Path(str(current["worktree"])),
-                    head=str(current.get("HEAD", "")),
-                    branch=str(current.get("branch", "")).removeprefix("refs/heads/"),
-                    detached="detached" in current,
-                    bare="bare" in current,
-                    locked="locked" in current,
-                    lock_reason=str(current.get("locked", "")),
-                    prunable="prunable" in current,
-                    prune_reason=str(current.get("prunable", "")),
+                    path=pathlib.Path(current.worktree),
+                    head=current.head,
+                    branch=current.branch.removeprefix("refs/heads/"),
+                    detached=current.detached,
+                    bare=current.bare,
+                    locked=current.locked is not None,
+                    lock_reason=current.locked or "",
+                    prunable=current.prunable is not None,
+                    prune_reason=current.prunable or "",
                     is_main=not out,
                 )
             )
-        current.clear()
 
     for line in porcelain.splitlines():
         if not line.strip():
             flush()
+            current = _PorcelainRecord()
             continue
         key, _, value = line.partition(" ")
-        current[key] = value
+        current.take(key, value)
     flush()
     return out
 

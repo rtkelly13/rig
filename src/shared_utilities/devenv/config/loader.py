@@ -76,10 +76,7 @@ def load_user_config() -> DevenvConfig:
         return DevenvConfig()
     try:
         with CONFIG_PATH.open(encoding="utf-8") as f:
-            data = load_json(f.read())
-            if isinstance(data, dict):
-                return DevenvConfig.model_validate(data)
-            return DevenvConfig()
+            return DevenvConfig.model_validate(load_json(f.read()))
     except (OSError, ValueError):
         return DevenvConfig()
 

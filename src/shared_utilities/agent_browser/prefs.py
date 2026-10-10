@@ -24,9 +24,12 @@ the session persists.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
-from shared_utilities.typed_json import JsonObject, JsonValue, load_json, try_decode
+from pydantic import StrictBool, StrictStr
+
+from shared_utilities.typed_json import JsonObject, JsonValue, Lenient, decode, load_json, try_decode
 
 _PREFS_FILE: Path = Path.home() / ".agent-browser-prefs.json"
 
@@ -63,6 +66,18 @@ def _load() -> JsonObject:
         return {}
 
 
+@dataclass(slots=True, frozen=True)
+class _Prefs:
+    """The preferences this module reads; a wrong-typed value reads as unset."""
+
+    profile: Lenient[StrictStr] = None
+    headed: Lenient[StrictBool] = None
+
+
+def _load_prefs() -> _Prefs:
+    return decode(_Prefs, _load())
+
+
 def _save(data: JsonObject) -> None:
     _PREFS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
@@ -74,8 +89,8 @@ def _save(data: JsonObject) -> None:
 
 def get_profile_dir() -> Path | None:
     """Return the stored profile directory override, or ``None`` if unset."""
-    raw = _load().get("profile")
-    return Path(raw) if isinstance(raw, str) else None
+    raw = _load_prefs().profile
+    return Path(raw) if raw is not None else None
 
 
 def set_profile_dir(path: Path) -> None:
@@ -110,8 +125,7 @@ def effective_profile_dir() -> Path:
 
 def get_headed() -> bool | None:
     """Return the stored ``headed`` preference, or ``None`` if unset."""
-    value = _load().get("headed")
-    return bool(value) if isinstance(value, bool) else None
+    return _load_prefs().headed
 
 
 def set_headed(headed: bool) -> None:

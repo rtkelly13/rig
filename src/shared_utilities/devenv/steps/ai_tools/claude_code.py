@@ -10,10 +10,12 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
+from pydantic import Field
 from rich.console import Console
 
-from shared_utilities.typed_json import load_json, try_decode, try_decode_json
+from shared_utilities.typed_json import Lenient, decode, load_json, try_decode, try_decode_json
 
 from .session_ledger import (
     hook_script_current,
@@ -114,6 +116,19 @@ def settings_unreadable(path: Path) -> bool:
         return True
 
 
+@dataclass(slots=True, frozen=True)
+class _SettingsView:
+    """The parts of a Claude settings file the merge reads; a wrong-typed value reads as absent."""
+
+    permissions: Lenient[dict[str, object]] = None
+    mcp_servers: Annotated[Lenient[dict[str, object]], Field(alias="mcpServers")] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _PermissionsView:
+    allow: Lenient[list[object]] = None
+
+
 def merge_claude_settings(existing: dict[str, object], session_end_command: str | None = None) -> SettingsMerge:
     """Union-merge baseline into existing settings without clobbering.
 
@@ -124,12 +139,12 @@ def merge_claude_settings(existing: dict[str, object], session_end_command: str 
     merged = copy.deepcopy(existing)
 
     # permissions.allow
-    raw_perms = merged.get("permissions")
-    permissions = try_decode(dict[str, object], raw_perms) or {}
+    view = decode(_SettingsView, merged)
+    permissions = view.permissions or {}
     merged["permissions"] = permissions
 
-    raw_allow = permissions.get("allow")
-    allow = [str(x) for x in try_decode(list[object], raw_allow) or []]
+    permissions_view = decode(_PermissionsView, permissions)
+    allow = [str(x) for x in permissions_view.allow or []]
     permissions["allow"] = allow
 
     existing_allow: set[str] = set(allow)
@@ -152,8 +167,7 @@ def merge_claude_settings(existing: dict[str, object], session_end_command: str 
     # mcpServers — union by server name. An existing server is never modified, even
     # if its definition differs from the baseline: ADR 0015 exists because clobbering
     # a hand-configured server destroys credentials that cannot be regenerated here.
-    raw_servers = merged.get("mcpServers")
-    servers = try_decode(dict[str, object], raw_servers) or {}
+    servers = view.mcp_servers or {}
     if BASELINE_MCP_SERVERS or servers:
         merged["mcpServers"] = servers
     for name, config in BASELINE_MCP_SERVERS.items():

@@ -31,10 +31,12 @@ def merge_dicts_non_destructive(target: JsonObject, defaults: JsonObject) -> Non
     for key, val in defaults.items():
         if key not in target:
             target[key] = deepcopy(val)
-        else:
-            current = target[key]
-            if isinstance(current, dict) and isinstance(val, dict):
-                merge_dicts_non_destructive(current, val)
+            continue
+        current = try_decode(dict[str, JsonValue], target[key])
+        nested_defaults = try_decode(dict[str, JsonValue], val)
+        if current is not None and nested_defaults is not None:
+            merge_dicts_non_destructive(current, nested_defaults)
+            target[key] = current
 
 
 def setup_opencode(dry_run: bool = False) -> None:

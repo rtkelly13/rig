@@ -14,11 +14,12 @@ entry. The bundled script is kept byte-identical to the workspace copy.
 from __future__ import annotations
 
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import StrictStr
+from pydantic import Field, StrictStr
 
 from shared_utilities.typed_json import try_decode
 
@@ -41,6 +42,20 @@ class LedgerHookState(Enum):
 @dataclass(frozen=True, slots=True)
 class _HookCommand:
     command: StrictStr
+
+
+@dataclass(frozen=True, slots=True)
+class _SettingsHooks:
+    """The ``hooks`` object of a Claude settings file; absent reads as empty."""
+
+    hooks: dict[str, object] = field(default_factory=dict[str, object])
+
+
+@dataclass(frozen=True, slots=True)
+class _SessionEndHooks:
+    """The ``SessionEnd`` list inside ``hooks``; absent reads as empty."""
+
+    session_end: Annotated[list[object], Field(alias="SessionEnd")] = field(default_factory=list[object])
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,12 +126,17 @@ def has_session_ledger_hook(groups: list[object]) -> bool:
     return False
 
 
+def _hooks(settings: dict[str, object]) -> dict[str, object] | None:
+    """The ``hooks`` object, or None when the user's settings have another shape there."""
+    decoded = try_decode(_SettingsHooks, settings)
+    return None if decoded is None else decoded.hooks
+
+
 def _session_end_groups(settings: dict[str, object]) -> list[object] | None:
     """The ``hooks.SessionEnd`` list, or None when the user's settings have another shape there."""
-    hooks = try_decode(dict[str, object], settings.get("hooks", {}))
-    if hooks is None:
-        return None
-    return try_decode(list[object], hooks.get("SessionEnd", []))
+    hooks = _hooks(settings)
+    decoded = None if hooks is None else try_decode(_SessionEndHooks, hooks)
+    return None if decoded is None else decoded.session_end
 
 
 def merge_session_ledger_hook(settings: dict[str, object], command: str) -> list[str]:
@@ -126,7 +146,7 @@ def merge_session_ledger_hook(settings: dict[str, object], command: str) -> list
     list, is the user's own shape: it is left alone rather than overwritten. Returns
     the change lines (empty when nothing changed).
     """
-    hooks = try_decode(dict[str, object], settings.get("hooks", {}))
+    hooks = _hooks(settings)
     groups = _session_end_groups(settings)
     if hooks is None or groups is None or has_session_ledger_hook(groups):
         return []
