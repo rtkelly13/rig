@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from functools import cache
-from typing import Annotated, Protocol
+from typing import Annotated, Protocol, TypeIs
 
 from pydantic import TypeAdapter, ValidationError, WrapValidator
 
@@ -70,3 +70,13 @@ def try_decode_json[T](kind: type[T], text: str | bytes) -> T | None:
         return decode_json(kind, text)
     except ValidationError:
         return None
+
+
+def is_list(value: object) -> TypeIs[list[object]]:
+    """Narrow parsed JSON to a list whose items are still unchecked."""
+    return isinstance(value, list)
+
+
+def is_object(value: object) -> TypeIs[dict[object, object]]:
+    """Narrow parsed JSON to a mapping whose keys and values are still unchecked."""
+    return isinstance(value, dict)

@@ -1,4 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
 """Win32 ports for the display guard: monitors, display events, and window placements."""
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ from desktop_manager.display_guard import (
     is_lock_held,
 )
 from desktop_manager.models import IGNORED_PROCESS_NAMES, IGNORED_WINDOW_TITLES, Rect
-from desktop_manager.win32 import ensure_windows
+from desktop_manager.win32 import dlls, ensure_windows
 from desktop_manager.win32.desktops import ensure_current_desktop_number, get_current_desktop_number
 from desktop_manager.win32.inventory import get_process_details
 
@@ -47,7 +46,9 @@ def make_process_per_monitor_dpi_aware() -> None:
     coordinates keeps snapshots and re-applies in the same space.
     """
     with contextlib.suppress(AttributeError, OSError):
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        dlls.system_dll("user32").SetProcessDpiAwarenessContext(
+            ctypes.c_void_p(_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+        )
 
 
 def monitor_signature() -> MonitorSignature:

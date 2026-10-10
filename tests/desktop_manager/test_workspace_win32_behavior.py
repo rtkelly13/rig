@@ -323,14 +323,15 @@ def test_apply_window_placement_prefers_fresh_process_window(monkeypatch):
 
 
 def test_current_window_handles_to_preserve_uses_top_level_windows(monkeypatch):
-    fake_ctypes = SimpleNamespace(windll=SimpleNamespace(kernel32=SimpleNamespace(GetConsoleWindow=lambda: 300)))
     fake_win32gui = SimpleNamespace(
         GetForegroundWindow=lambda: 100,
         GetAncestor=lambda hwnd, _flag: {100: 200, 300: 400}.get(hwnd, hwnd),
     )
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
-    monkeypatch.setattr("desktop_manager.win32.geometry.ctypes", fake_ctypes)
+    monkeypatch.setattr(
+        "desktop_manager.win32.dlls.system_dll", lambda _name: SimpleNamespace(GetConsoleWindow=lambda: 300)
+    )
     monkeypatch.setitem(sys.modules, "win32gui", fake_win32gui)
 
     assert current_window_handles_to_preserve() == {200, 400}

@@ -1,5 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnnecessaryCast=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
-
 from __future__ import annotations
 
 import re
@@ -11,7 +9,7 @@ from typing import Annotated
 
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
 
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import is_list, is_object, try_decode
 
 WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
@@ -67,7 +65,7 @@ def _decode[T](kind: type[T], data: object) -> T:
 
 def _rect_or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
     """Bounds may be an object or a ``[left, top, width, height]`` list; anything unreadable is absent."""
-    if isinstance(value, list) and len(value) == 4:
+    if is_list(value) and len(value) == 4:
         value = dict(zip(("left", "top", "width", "height"), value, strict=True))
     try:
         return handler(value)
@@ -86,14 +84,14 @@ def _feature_flag(value: object) -> bool:
 
 def _default_terminal_shell(value: object) -> object:
     """A terminal entry with no shell opens in Windows Terminal running pwsh."""
-    if isinstance(value, dict) and value.get("type") == "terminal" and not value.get("shell"):
+    if is_object(value) and value.get("type") == "terminal" and not value.get("shell"):
         return {**value, "shell": "wt-pwsh"}
     return value
 
 
 def _list_or_empty(value: object) -> object:
     """A list field holding anything but a list reads as empty, as hand-edited plans expect."""
-    return value if isinstance(value, list) else []
+    return value if is_list(value) else list[object]()
 
 
 def _text(value: object) -> object:
@@ -111,11 +109,11 @@ def _int_or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object
 
 def _object_or_none(value: object) -> object:
     """An optional nested object that is not a JSON object is absent."""
-    return value if isinstance(value, dict) else None
+    return value if is_object(value) else None
 
 
 def _dict_or_empty(value: object) -> object:
-    return value if isinstance(value, dict) else {}
+    return value if is_object(value) else dict[object, object]()
 
 
 def _ignore_input(_value: object) -> object:

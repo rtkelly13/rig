@@ -1,4 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportMissingModuleSource=false
 """Keyboard, foreground and polling helpers for driving Chrome on Windows.
 
 Imports Windows modules lazily, so it imports anywhere; calling it needs Windows.
@@ -10,6 +9,8 @@ import ctypes
 import time
 from collections.abc import Callable
 from contextlib import suppress
+
+from desktop_manager.win32 import dlls
 
 _POLL_SECONDS = 0.05
 
@@ -102,7 +103,7 @@ def type_text(text: str) -> None:
         for flags in (_KEYEVENTF_UNICODE, _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP)
     ]
     array = (_Input * len(events))(*events)
-    ctypes.windll.user32.SendInput(len(events), array, ctypes.sizeof(_Input))
+    dlls.system_dll("user32").SendInput(len(events), array, ctypes.sizeof(_Input))
 
 
 def poll[T](probe: Callable[[], T | None], timeout_seconds: float) -> T | None:

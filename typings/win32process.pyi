@@ -1,0 +1,3 @@
+from win32.win32process import *
+
+def GetModuleFileNameEx(hProcess: int, hModule: int, /) -> str: ...

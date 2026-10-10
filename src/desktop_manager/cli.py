@@ -1,4 +1,3 @@
-# pyright: reportMissingImports=false, reportAttributeAccessIssue=false
 """CLI entry point for the desktop-manager workspace tool.
 
 Provides subcommands for workspace restore, validation, status, and startup installation.

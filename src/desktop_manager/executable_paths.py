@@ -1,5 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnnecessaryCast=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
-
 """Resolving a plan entry's executable: version wildcards, PATH lookups and AppX installs."""
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ import sys
 from pathlib import Path
 
 from shared_utilities import tracing
+from shared_utilities.typed_json import JsonValue, try_decode_json
 
 _APPX_MIN_PATH_PARTS = 2
 
@@ -116,10 +115,11 @@ def _appx_cache_path() -> Path:
 def _read_appx_cache(package_prefix: str) -> str | None:
     """Return a previously resolved, still-existing install path for ``package_prefix``."""
     try:
-        cache = json.loads(_appx_cache_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = _appx_cache_path().read_text(encoding="utf-8")
+    except OSError:
         return None
-    cached = cache.get(package_prefix) if isinstance(cache, dict) else None
+    cache = try_decode_json(dict[str, JsonValue], text)
+    cached = cache.get(package_prefix) if cache is not None else None
     if isinstance(cached, str) and Path(cached).exists():
         return cached
     return None
@@ -129,10 +129,8 @@ def _write_appx_cache(package_prefix: str, resolved: str) -> None:
     """Persist a resolved install path so cold-logon restores skip the slow query."""
     cache_path = _appx_cache_path()
     try:
-        existing = json.loads(cache_path.read_text(encoding="utf-8"))
-        if not isinstance(existing, dict):
-            existing = {}
-    except (OSError, ValueError):
+        existing = try_decode_json(dict[str, JsonValue], cache_path.read_text(encoding="utf-8")) or {}
+    except OSError:
         existing = {}
     if existing.get(package_prefix) == resolved:
         return

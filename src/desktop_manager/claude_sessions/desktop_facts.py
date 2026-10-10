@@ -1,4 +1,3 @@
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportMissingModuleSource=false
 """Best-effort facts about where terminal windows sit: virtual desktops and workspace-plan slots.
 
 Read-only listings report these and never act on them. pyvda raises bare ``Exception`` (a

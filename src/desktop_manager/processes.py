@@ -1,4 +1,3 @@
-# pyright: reportAttributeAccessIssue=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 """Process-tree inspection used to tell a disposable terminal from a working one.
 
 Cleanup after a restore cannot work on image names alone. Warp and Windows Terminal
@@ -22,6 +21,8 @@ import ctypes
 import os
 from ctypes import wintypes
 from dataclasses import dataclass
+
+from desktop_manager.win32 import dlls
 
 # Shell images that a terminal host runs as its per-window child process.
 SHELL_IMAGE_NAMES = frozenset({"pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe", "zsh.exe", "nu.exe"})
@@ -67,7 +68,7 @@ def _process_created_at(pid: int) -> float | None:
     """
     if not IS_WINDOWS:
         return None
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = dlls.system_dll("kernel32")
     handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return None
@@ -100,7 +101,7 @@ def snapshot_processes(*, with_times: bool = False) -> list[ProcessInfo]:
     """
     if not IS_WINDOWS:
         return []
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = dlls.system_dll("kernel32")
     snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snapshot == _INVALID_HANDLE_VALUE:
         return []

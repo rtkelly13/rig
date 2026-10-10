@@ -1,13 +1,11 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false
-
 from __future__ import annotations
 
-import ctypes
 from collections.abc import Iterable
 
 from desktop_manager import win32
 from desktop_manager.display_guard import ShowState
 from desktop_manager.models import DisplayArea, Rect
+from desktop_manager.win32 import dlls
 
 
 def _rect_from_edges(edges: Iterable[int]) -> Rect:
@@ -44,7 +42,7 @@ def extended_frame_bounds(hwnd: int) -> Rect | None:
 
         dwmwa_extended_frame_bounds = 9
         rect = ctypes.wintypes.RECT()
-        result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        result = dlls.system_dll("dwmapi").DwmGetWindowAttribute(
             hwnd,
             dwmwa_extended_frame_bounds,
             ctypes.byref(rect),
@@ -138,7 +136,7 @@ def current_window_handles_to_preserve() -> set[int]:
     if foreground:
         handles.add(foreground)
 
-    console = _top_level_window_handle(int(ctypes.windll.kernel32.GetConsoleWindow()))
+    console = _top_level_window_handle(int(dlls.system_dll("kernel32").GetConsoleWindow()))
     if console:
         handles.add(console)
     return handles
@@ -242,16 +240,18 @@ def foreground_window_handle() -> int | None:
 def console_window_handle() -> int | None:
     """The top-level console window of this process, or ``None`` when it has none (e.g. pythonw)."""
     win32.ensure_windows()
-    return _top_level_window_handle(int(ctypes.windll.kernel32.GetConsoleWindow())) or None
+    return _top_level_window_handle(int(dlls.system_dll("kernel32").GetConsoleWindow())) or None
 
 
 def window_show_state(hwnd: int) -> ShowState:
     win32.ensure_windows()
+    import win32con
     import win32gui
 
     if win32gui.IsIconic(hwnd):
         return ShowState.MINIMIZED
-    if win32gui.IsZoomed(hwnd):
+    _flags, show_cmd, _min_pos, _max_pos, _normal = win32gui.GetWindowPlacement(hwnd)
+    if show_cmd == win32con.SW_SHOWMAXIMIZED:
         return ShowState.MAXIMIZED
     return ShowState.NORMAL
 

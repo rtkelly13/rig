@@ -1,7 +1,6 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownLambdaType=false
-
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -94,6 +93,8 @@ def ensure_desktop_count(target_count: int, switch_delay_seconds: float) -> None
 
 def get_virtual_desktop_count() -> int:
     win32.ensure_windows()
+    if sys.platform != "win32":
+        return 1
     import winreg
 
     registry_paths = [

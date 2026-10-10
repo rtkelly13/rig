@@ -1,5 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportAttributeAccessIssue=false
-
 """Whether the user is at the keyboard or on a call, for runs that must not move the mouse under them.
 
 Windows records the time of the last keyboard or mouse input, from any source.
@@ -16,6 +14,8 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
 
+from desktop_manager.win32 import dlls
+
 _TICK_WRAP = 2**32
 _DESKTOP_SWITCHDESKTOP = 0x0100
 _CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
@@ -31,7 +31,7 @@ def last_input_tick() -> int:
     """`GetTickCount` value at the last input event."""
     info = _LastInputInfo()
     info.cbSize = ctypes.sizeof(_LastInputInfo)
-    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+    if not dlls.system_dll("user32").GetLastInputInfo(ctypes.byref(info)):
         return _now_tick()
     return int(info.dwTime)
 
@@ -46,13 +46,13 @@ def session_locked() -> bool:
     While it does, nothing on the user's desktop can take the foreground or read the
     cursor, so a run that needs the mouse has to wait for an unlock.
     """
-    desktop = int(ctypes.windll.user32.OpenInputDesktop(0, False, _DESKTOP_SWITCHDESKTOP) or 0)
+    desktop = int(dlls.system_dll("user32").OpenInputDesktop(0, False, _DESKTOP_SWITCHDESKTOP) or 0)
     if not desktop:
         return True
     try:
-        return not ctypes.windll.user32.SwitchDesktop(desktop)
+        return not dlls.system_dll("user32").SwitchDesktop(desktop)
     finally:
-        ctypes.windll.user32.CloseDesktop(desktop)
+        dlls.system_dll("user32").CloseDesktop(desktop)
 
 
 def devices_in_use(executable: str = "chrome.exe") -> list[str]:
@@ -141,7 +141,7 @@ def wait_until_clear(
 
 
 def _now_tick() -> int:
-    return int(ctypes.windll.kernel32.GetTickCount()) % _TICK_WRAP
+    return int(dlls.system_dll("kernel32").GetTickCount()) % _TICK_WRAP
 
 
 class InputWatch:

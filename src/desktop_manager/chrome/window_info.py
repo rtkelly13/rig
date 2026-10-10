@@ -1,4 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportMissingModuleSource=false
 """Chrome's top-level windows as Win32 sees them: which they are, where, and whose profile.
 
 Imports Windows modules lazily, so the pure helpers work anywhere.
