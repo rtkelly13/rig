@@ -164,6 +164,7 @@ max-complexity = 10
 include = ["src"]
 typeCheckingMode = "strict"
 reportExplicitAny = "error"
+reportAny = "error"
 reportIgnoreCommentWithoutRule = "error"
 reportImplicitOverride = "error"
 reportUnannotatedClassAttribute = "error"

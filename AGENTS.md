@@ -66,14 +66,14 @@ Windows portability: create directory links with `tests/links.py` (junctions nee
 
 - **Package Manager**: `uv` for Python, `pnpm` for the Tailwind build
 - **Local Relational & Analytics Database**: DuckDB (`duckdb`). Always prefer DuckDB for local analytics, structured ledger querying, and cross-referencing high-volume JSON/metadata feeds to prevent repetitive API calls.
-- **Lint/Format**: Ruff (strict rules), basedpyright (strict type checking, explicit `Any` banned), ty, Bandit (security)
+- **Lint/Format**: Ruff (strict rules), basedpyright (strict type checking, explicit and inferred `Any` banned), ty, Bandit (security)
 - **Workflow**:
   - All changes **MUST** be made via Pull Request (no direct pushes to `main`).
   - All CI checks (Lint, Typecheck, Tests) **MUST** pass before merge.
   - Merges **MUST** use Squash only (strictly enforced in repo settings).
 - **Quality tools**:
   - **Ruff**: Strict styling, complexity, and logic rules.
-  - **basedpyright**: `typeCheckingMode = "strict"` applies to every file; there is no per-path `strict` list. On top of strict, these rules are errors: `reportExplicitAny`, `reportIgnoreCommentWithoutRule`, `reportImplicitOverride` (mark overrides with `@override`), `reportUnannotatedClassAttribute`, `reportImportCycles` (lazy imports count too; break cycles by moving shared code into a leaf module), `reportUninitializedInstanceVariable`, `reportUnusedParameter` and `reportPrivateLocalImportUsage`. There is no baseline, so every error fails CI.
+  - **basedpyright**: `typeCheckingMode = "strict"` applies to every file; there is no per-path `strict` list. On top of strict, these rules are errors: `reportExplicitAny`, `reportAny`, `reportIgnoreCommentWithoutRule`, `reportImplicitOverride` (mark overrides with `@override`), `reportUnannotatedClassAttribute`, `reportImportCycles` (lazy imports count too; break cycles by moving shared code into a leaf module), `reportUninitializedInstanceVariable`, `reportUnusedParameter` and `reportPrivateLocalImportUsage`. There is no baseline, so every error fails CI.
   - **ty**: `uv run ty check src` also gates CI and `uv run status`. It checks with `python-platform = "all"`, so Windows-only code is checked the same way on a Linux runner as on a Windows machine. Untyped Windows modules are listed in `[tool.ty.analysis] replace-imports-with-any`.
   - **Type-soup ratchet**: `uv run ratchet` fails on any fixed tuple, `cast()`, ignore comment, `noqa`, `getattr`, long module, file-level `# pyright:` pragma, or `json`/`yaml` parse outside the `typed_json`/`typed_yaml` boundary modules under `src/` (stub untyped libraries in `typings/` instead). Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements.
   - **Bandit**: Automated security scanning.

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import ModuleType
 from typing import TYPE_CHECKING, Protocol
 
 from desktop_manager.chrome.input_windows import poll
@@ -30,6 +29,21 @@ if TYPE_CHECKING:
         IUIAutomationSelectionItemPattern,
         IUIAutomationTreeWalker,
     )
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomationElement3 as _Element3,
+    )
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomationExpandCollapsePattern as _ExpandCollapsePattern,
+    )
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomationInvokePattern as _InvokePattern,
+    )
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomationScrollItemPattern as _ScrollItemPattern,
+    )
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomationSelectionItemPattern as _SelectionItemPattern,
+    )
 
 _TAB_STRIP_CLASS = "TabStripView"
 _TAB_CLASS = "TabView"
@@ -48,6 +62,31 @@ class UiaElement(Protocol):
 
     CurrentName: str | None
     CurrentClassName: str | None
+
+
+class UiaClient(Protocol):
+    """The parts of the generated `comtypes.gen.UIAutomationClient` module that the Chrome UIA code reads."""
+
+    IUIAutomationElement3: type[_Element3]
+    IUIAutomationExpandCollapsePattern: type[_ExpandCollapsePattern]
+    IUIAutomationInvokePattern: type[_InvokePattern]
+    IUIAutomationScrollItemPattern: type[_ScrollItemPattern]
+    IUIAutomationSelectionItemPattern: type[_SelectionItemPattern]
+    TreeScope_Children: int
+    TreeScope_Descendants: int
+    TreeScope_Subtree: int
+    UIA_ButtonControlTypeId: int
+    UIA_ClassNamePropertyId: int
+    UIA_ControlTypePropertyId: int
+    UIA_DocumentControlTypeId: int
+    UIA_EditControlTypeId: int
+    UIA_ExpandCollapsePatternId: int
+    UIA_InvokePatternId: int
+    UIA_MenuItemControlTypeId: int
+    UIA_NamePropertyId: int
+    UIA_ScrollItemPatternId: int
+    UIA_SelectionItemPatternId: int
+    UIA_WindowControlTypeId: int
 
 
 def element_name(element: UiaElement) -> str:
@@ -78,7 +117,7 @@ class UiaCore:
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient
 
-        self._u: ModuleType = UIAutomationClient
+        self._u: UiaClient = UIAutomationClient
         self._uia: IUIAutomation = comtypes.client.CreateObject(
             UIAutomationClient.CUIAutomation, interface=UIAutomationClient.IUIAutomation
         )

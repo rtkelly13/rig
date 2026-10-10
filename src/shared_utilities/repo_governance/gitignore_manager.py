@@ -17,7 +17,7 @@ from shared_utilities.repo_governance.policy_config import (
     PolicyConfig,
     load_policy_config,
 )
-from shared_utilities.typed_json import JsonObject
+from shared_utilities.typed_json import JsonObject, JsonValue, decode_json
 
 __all__ = [
     "GitignoreAlignment",
@@ -80,7 +80,7 @@ class RepoGitignoreAlignment:
 
 
 def _json_fields(result: GitignoreInspection | GitignoreAlignment) -> JsonObject:
-    return _ROW.dump_python(result, mode="json")
+    return decode_json(dict[str, JsonValue], _ROW.dump_json(result))
 
 
 _ROW: TypeAdapter[GitignoreInspection | GitignoreAlignment] = TypeAdapter(GitignoreInspection | GitignoreAlignment)

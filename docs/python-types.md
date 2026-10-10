@@ -1,7 +1,7 @@
 # Python types: named shapes only
 
 Every data shape in `src/` gets a named class. Anonymous dicts and positional tuples are being burned down. CI blocks
-new fixed tuples, `NamedTuple`, explicit `Any` (including `dict[str, Any]`) and the other gated rules below. Untyped
+new fixed tuples, `NamedTuple`, explicit and inferred `Any` (including `dict[str, Any]`) and the other gated rules below. Untyped
 dict records read by string key are only tracked in the report for now, so review has to catch those. The full plan, with the starting counts and hotspots, is the
 [Shared-Utilities Type Soup](https://claude.ai/artifact/V1Cr9kS5J1PwFDkfFCcNde) page.
 
@@ -10,7 +10,7 @@ dict records read by string key are only tracked in the report for now, so revie
 - `dict[str, Any]`, `Mapping[str, Any]`, and bare `dict` or `list` used as a record.
 - Fixed-length tuples in any annotation: `tuple[A, B]`, `-> tuple[X, Y]`, `list[tuple[str, int]]`, tuple dict keys.
 - `NamedTuple` and `namedtuple`. They still allow positional unpacking and index access.
-- Explicit `Any` outside a boundary module.
+- Explicit `Any` outside a boundary module, and any value whose inferred type is `Any`.
 - Reading records by string key (`row["title"]`, `.get("gid")`) past the boundary that decodes the data.
 
 ## Allowed
@@ -37,7 +37,7 @@ dict records read by string key are only tracked in the report for now, so revie
 
 | Gate | Covers | Allowance |
 | --- | --- | --- |
-| basedpyright, strict on every file | `reportExplicitAny` (every explicit `Any`, including `dict[str, Any]`), plus `reportImplicitOverride`, `reportUnannotatedClassAttribute`, `reportImportCycles`, `reportUninitializedInstanceVariable`, `reportUnusedParameter`, `reportPrivateLocalImportUsage` | none |
+| basedpyright, strict on every file | `reportExplicitAny` (every explicit `Any`, including `dict[str, Any]`), `reportAny` (every value, argument or return whose inferred type is `Any`), plus `reportImplicitOverride`, `reportUnannotatedClassAttribute`, `reportImportCycles`, `reportUninitializedInstanceVariable`, `reportUnusedParameter`, `reportPrivateLocalImportUsage` | none |
 | `uv run ty check src` | ty's own checks, warnings as errors, on every platform at once | none |
 | `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
 | `uv run ratchet` `pyright-pragma` | file-level `# pyright:` comments that switch a rule off or the mode down (`reportX=false`, `basic`) | `[tool.repo-health.ratchet] pyright-pragma-allow` in `pyproject.toml`, empty today |
@@ -62,6 +62,12 @@ Where a third-party COM, ctypes or C-extension surface is untyped, type it inste
 the code calls, or route the call through a small typed adapter such as `desktop_manager.win32.dlls.system_dll`.
 File-level `# pyright: reportX=false` pragmas are gated by the ratchet's `pyright-pragma` rule. If one truly cannot
 be avoided, keep it in one tiny adapter module, add that path to `pyright-pragma-allow` and justify it in the PR. For ty, which is not configured to read `typings/`, the modules listed in `[tool.ty.analysis] replace-imports-with-any` are `Any`; add a Windows-only module there when ty cannot resolve it on the Linux runner.
+
+`reportAny` catches `Any` that a library hands back. Decode JSON and other payloads with `typed_json` instead of
+indexing them. For a foreign function that returns `Any` (ctypes, `winreg`, `np.gradient`), pass it through a typed
+`Callable` parameter so the result comes back typed: `desktop_manager.win32.dlls.call_int` and `registry_value`, and
+`shared_utilities.image_drift.numeric`. Annotating the variable (`x: object = untyped()`) does not help, because the
+narrowed type is still `Any`.
 
 Catch what the guarded code can raise, not `Exception`. Windows calls have shared tuples: `WIN32_ERRORS`
 and `PYVDA_ERRORS` in `desktop_manager.win32.errors` (wrap pyvda calls in `pyvda_errors()`, which turns
