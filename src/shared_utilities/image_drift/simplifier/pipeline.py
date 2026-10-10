@@ -18,6 +18,7 @@ from shared_utilities.image_drift.simplifier.geometric import simplify_path_geom
 from shared_utilities.image_drift.simplifier.report import (
     OptimizationReport,
 )
+from shared_utilities.image_drift.simplifier.svg_attrs import path_data
 from shared_utilities.image_drift.simplifier.syntactic import (
     quantize_svg_coordinates,
     run_scour_pass,
@@ -38,9 +39,9 @@ def count_svg_path_nodes(svg_text: str) -> int:
 
     total_nodes = 0
     for elem in root.iter():
-        if elem.tag.endswith("path") and "d" in elem.attrib:
-            cmds = parse_path_d(elem.attrib["d"])
-            total_nodes += len(cmds)
+        d = path_data(elem)
+        if d is not None:
+            total_nodes += len(parse_path_d(d))
 
     return total_nodes
 
@@ -62,8 +63,8 @@ def simplify_svg_document(
             ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
             root = _safe_fromstring(current)
             for elem in root.iter():
-                if elem.tag.endswith("path") and "d" in elem.attrib:
-                    original_d = elem.attrib["d"]
+                original_d = path_data(elem)
+                if original_d is not None:
                     simplified_d = simplify_path_geometry(original_d, tolerance=tolerance)
                     elem.attrib["d"] = simplified_d
 

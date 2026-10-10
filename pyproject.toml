@@ -224,3 +224,4 @@ exclude_lines = [
 [tool.repo-health.ratchet]
 pyright-pragma-allow = []
 boundary-modules = ["src/shared_utilities/typed_json.py", "src/shared_utilities/typed_yaml.py"]
+str-key-receivers = ["self.headers"]

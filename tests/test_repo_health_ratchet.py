@@ -71,7 +71,7 @@ def test_casts_comments_and_reflection_are_counted() -> None:
     assert counts[Rule.GETATTR_FAMILY] == 2
 
 
-def test_string_key_access_is_tracked_but_literal_is_not() -> None:
+def test_string_key_access_counts_but_literal_does_not() -> None:
     counts = _count(
         """
         import json
@@ -114,13 +114,21 @@ def test_long_module_counts_once() -> None:
     assert _count("x = 1\n" * 800).get(Rule.LONG_MODULE, 0) == 0
 
 
-def test_any_gated_occurrence_is_a_violation() -> None:
+def test_any_occurrence_is_a_violation() -> None:
     found = violations({Rule.CAST: {"b.py": 1, "a.py": 2, "c.py": 0}})
     assert [(v.rule, v.path, v.count) for v in found] == [(Rule.CAST, "a.py", 2), (Rule.CAST, "b.py", 1)]
 
 
-def test_tracked_rules_never_gate() -> None:
-    assert violations({Rule.STR_KEY_GET: {"a.py": 50}}) == ()
+def test_string_key_reads_and_dict_narrowing_gate() -> None:
+    actual = {Rule.STR_KEY_GET: {"a.py": 1}, Rule.STR_KEY_SUBSCRIPT: {"a.py": 2}, Rule.ISINSTANCE_DICT: {"a.py": 1}}
+    found = violations(actual)
+    assert {v.rule for v in found} == {Rule.STR_KEY_GET, Rule.STR_KEY_SUBSCRIPT, Rule.ISINSTANCE_DICT}
+
+
+def test_boundary_modules_do_not_exempt_string_key_reads() -> None:
+    config = RatchetConfig(boundary_modules=frozenset({"src/typed_json.py"}))
+    actual = {Rule.ISINSTANCE_DICT: {"src/typed_json.py": 1}, Rule.STR_KEY_GET: {"src/typed_json.py": 1}}
+    assert [v.rule for v in violations(actual, config)] == [Rule.STR_KEY_GET]
 
 
 def test_file_level_pyright_pragmas_that_relax_checking_are_counted() -> None:

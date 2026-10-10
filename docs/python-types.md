@@ -1,8 +1,8 @@
 # Python types: named shapes only
 
 Every data shape in `src/` gets a named class. Anonymous dicts and positional tuples are being burned down. CI blocks
-new fixed tuples, `NamedTuple`, explicit and inferred `Any` (including `dict[str, Any]`) and the other gated rules below. Untyped
-dict records read by string key are only tracked in the report for now, so review has to catch those. The full plan, with the starting counts and hotspots, is the
+new fixed tuples, `NamedTuple`, explicit and inferred `Any` (including `dict[str, Any]`), untyped dict records read
+by string key and the other gated rules below. The full plan, with the starting counts and hotspots, is the
 [Shared-Utilities Type Soup](https://claude.ai/artifact/V1Cr9kS5J1PwFDkfFCcNde) page.
 
 ## Banned
@@ -42,6 +42,8 @@ dict records read by string key are only tracked in the report for now, so revie
 | `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
 | `uv run ratchet` `pyright-pragma` | file-level `# pyright:` comments that switch a rule off or the mode down (`reportX=false`, `basic`) | `[tool.repo-health.ratchet] pyright-pragma-allow` in `pyproject.toml`, empty today |
 | `uv run ratchet` `json-loads`, `yaml-load` | any reference to `json.load`/`json.loads` or a `yaml.*load*` function | `[tool.repo-health.ratchet] boundary-modules`: `typed_json.py` and `typed_yaml.py` |
+| `uv run ratchet` `isinstance-dict` | `isinstance(x, dict)`, alone or in a tuple | the same `boundary-modules` |
+| `uv run ratchet` `str-key-get`, `str-key-subscript` | reads by string literal: `x.get("k")` and a Load-context `x["k"]` | `os.environ`, and `[tool.repo-health.ratchet] str-key-receivers`: `self.headers` |
 | ruff `BLE001` | `except Exception` | none |
 | ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |
 
@@ -50,9 +52,12 @@ Parse JSON and YAML through `shared_utilities.typed_json` (`decode_json`, `try_d
 modules allowed to touch `json.load`, `json.loads` or any `yaml.*load*` function; a reference anywhere else, even one
 assigned to a variable, fails the ratchet.
 
-The ratchet also reports string-key reads and `isinstance(x, dict)` with `uv run ratchet --report`. Those are tracked,
-not gated, until the burndown reaches zero. A string-key read is a Load-context `x["literal"]` or `x.get("literal")`;
-writes such as `out["k"] = v` build a payload and do not count, and neither does `os.environ`.
+Decode a record into a frozen dataclass and read it by attribute instead of by string key. Writes such as
+`out["k"] = v` build a payload and do not count, and `Literal["k"]` is a type. `str-key-receivers` is for receivers
+that really are homogeneous string-keyed maps rather than records: an exact dotted name, or `*.attr` for any `x.attr`.
+Keep it short and say why in the PR that adds an entry. `self.headers` is there because `BaseHTTPRequestHandler`
+headers are a case-insensitive `email.message.Message`, which a dataclass decode cannot match by name. `uv run ratchet
+--report` prints every rule's total.
 
 There are no baselines. A new occurrence of a gated rule fails CI in the PR that adds it, so fix it there rather than
 suppressing it.

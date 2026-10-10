@@ -23,7 +23,7 @@ from shared_utilities.image_drift.indexer import (
 )
 from shared_utilities.image_drift.metrics import compute_drift
 from shared_utilities.image_drift.snapshots import SnapshotManager
-from shared_utilities.typed_json import decode_json
+from shared_utilities.typed_json import decode, decode_json
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +47,12 @@ class _FeedbackRequest:
     verdict: StrictStr = "NEEDS_ITERATION"
     notes: StrictStr = ""
     prompt: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _DiffQuery:
+    ref: tuple[StrictStr, ...] = ()
+    cand: tuple[StrictStr, ...] = ()
 
 
 logger = logging.getLogger(__name__)
@@ -326,9 +332,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         # 7. REST API: /api/diff
         if path == "/api/diff":
-            query_params = urllib.parse.parse_qs(parsed_url.query)
-            ref_raw = query_params.get("ref", [None])[0]
-            cand_raw = query_params.get("cand", [None])[0]
+            query = decode(_DiffQuery, urllib.parse.parse_qs(parsed_url.query))
+            ref_raw = query.ref[0] if query.ref else None
+            cand_raw = query.cand[0] if query.cand else None
 
             if not ref_raw or not cand_raw:
                 self._send_json({"error": "Missing 'ref' or 'cand' query parameter"}, status=400)

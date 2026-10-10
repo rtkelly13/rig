@@ -18,6 +18,7 @@ from shared_utilities.image_drift.simplifier.ast_parser import (
     parse_path_d,
     serialize_path_d,
 )
+from shared_utilities.image_drift.simplifier.svg_attrs import path_data, root_attrs
 
 
 def calculate_viewbox_precision(width: float, height: float) -> int:
@@ -42,14 +43,15 @@ class ViewboxSize:
 
 def extract_viewbox_dimensions(root: ElementTree.Element) -> ViewboxSize:
     """Extract width and height from SVG element attributes or viewBox."""
-    viewbox = root.attrib.get("viewBox", "")
+    attrs = root_attrs(root)
+    viewbox = attrs.view_box
     if viewbox:
         parts = [float(p) for p in viewbox.replace(",", " ").split() if p]
         if len(parts) >= 4:
             return ViewboxSize(parts[2], parts[3])
 
-    w_str = root.attrib.get("width", "1000")
-    h_str = root.attrib.get("height", "1000")
+    w_str = attrs.width
+    h_str = attrs.height
     try:
         w = float("".join(c for c in w_str if c.isdigit() or c == "."))
         h = float("".join(c for c in h_str if c.isdigit() or c == "."))
@@ -112,8 +114,8 @@ def quantize_svg_coordinates(svg_text: str, precision: int | None = None) -> str
 
     # Walk all path elements and quantize their d attribute
     for elem in root.iter():
-        if elem.tag.endswith("path") and "d" in elem.attrib:
-            original_d = elem.attrib["d"]
+        original_d = path_data(elem)
+        if original_d is not None:
             cmds = parse_path_d(original_d)
             if cmds:
                 elem.attrib["d"] = serialize_path_d(cmds, precision=precision)

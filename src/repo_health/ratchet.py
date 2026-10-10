@@ -1,7 +1,7 @@
 """Type-soup gate: code smells that must not appear under src/.
 
-Gated rules fail on any occurrence outside the exemptions in `[tool.repo-health.ratchet]`. Tracked rules are
-reported but never fail. See docs/python-types.md.
+Every rule fails on any occurrence outside the exemptions in `[tool.repo-health.ratchet]`.
+See docs/python-types.md.
 """
 
 from __future__ import annotations
@@ -54,20 +54,6 @@ class Rule(StrEnum):
     YAML_LOAD = "yaml-load"
     PYRIGHT_PRAGMA = "pyright-pragma"
 
-
-GATED: frozenset[Rule] = frozenset(
-    {
-        Rule.FIXED_TUPLE,
-        Rule.CAST,
-        Rule.IGNORE_COMMENT,
-        Rule.NOQA,
-        Rule.GETATTR_FAMILY,
-        Rule.LONG_MODULE,
-        Rule.PYRIGHT_PRAGMA,
-        Rule.JSON_LOADS,
-        Rule.YAML_LOAD,
-    }
-)
 
 BOUNDARY_RULES: frozenset[Rule] = frozenset({Rule.JSON_LOADS, Rule.YAML_LOAD, Rule.ISINSTANCE_DICT})
 """Rules a designated boundary module may break: it is where raw parsed data is turned into typed shapes."""
@@ -396,11 +382,11 @@ def _exempt(rule: Rule, path: str, config: RatchetConfig) -> bool:
 
 
 def violations(actual: RuleCounts, config: RatchetConfig | None = None) -> tuple[Violation, ...]:
-    """Every file with a gated, unexempted occurrence, in rule then path order."""
+    """Every file with an unexempted occurrence, in rule then path order."""
     exemptions = config or RatchetConfig()
     return tuple(
         Violation(rule, path, count)
-        for rule in sorted(GATED)
+        for rule in sorted(Rule)
         for path, count in sorted(actual.get(rule, {}).items())
         if count and not _exempt(rule, path, exemptions)
     )
@@ -414,10 +400,9 @@ def _repo_root() -> Path:
 def _totals_table(actual: RuleCounts) -> Table:
     table = Table(title="Type-soup gate")
     table.add_column("Rule")
-    table.add_column("Gate")
     table.add_column("Now", justify="right")
     for rule in Rule:
-        table.add_row(rule.value, "gated" if rule in GATED else "tracked", str(sum(actual[rule].values())))
+        table.add_row(rule.value, str(sum(actual[rule].values())))
     return table
 
 
