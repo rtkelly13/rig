@@ -504,3 +504,35 @@ def substitute_placeholders(value: str | None, substitutions: dict[str, str]) ->
         placeholders = ", ".join(sorted({f"{{{item}}}" for item in unresolved}))
         raise ValueError(f"Unresolved placeholders: {placeholders}")
     return value
+
+
+def deferred_logon_terminals(plan: WorkspacePlan) -> list[LaunchEntry]:
+    """Enabled terminal entries whose command waits for `claude-sessions startup` at logon, in plan order."""
+    return [
+        entry
+        for desktop in plan.desktops
+        if not desktop.disabled
+        for entry in desktop.launch
+        if not entry.disabled and entry.defers_command_at_logon
+    ]
+
+
+def defer_logon_commands(plan: WorkspacePlan) -> WorkspacePlan:
+    """The plan a logon restore runs: entries with `command_at_logon: "deferred"` open a bare shell.
+
+    Only `workspace restore --defer-logon-commands` applies this. A restore without it
+    runs every entry's command, so a terminal is never left as a bare shell by a
+    restore nothing follows up on.
+    """
+    return replace(
+        plan,
+        desktops=[
+            replace(
+                desktop,
+                launch=[
+                    replace(entry, command=None) if entry.defers_command_at_logon else entry for entry in desktop.launch
+                ],
+            )
+            for desktop in plan.desktops
+        ],
+    )

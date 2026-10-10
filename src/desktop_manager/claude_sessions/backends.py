@@ -25,6 +25,7 @@ import typer
 
 from desktop_manager.claude_sessions.discovery import LivenessCheck, claude_home, process_is_alive
 from desktop_manager.claude_sessions.plan import ShellKind, Slot, resume_command
+from desktop_manager.claude_sessions.startup import FreshTarget
 from desktop_manager.claude_sessions.terminal import TerminalWindow
 from shared_utilities.platforms import Platform, get_current_platform
 
@@ -38,6 +39,13 @@ class Outcome:
     ok: bool
     detail: str
     pid: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FreshOutcome:
+    target: FreshTarget
+    ok: bool
+    detail: str
 
 
 @dataclass(frozen=True)
@@ -58,6 +66,10 @@ class TerminalBackend(Protocol):
     def resume(
         self, slots: Sequence[Slot], *, options: ResumeOptions, on_event: Callable[[str], None]
     ) -> list[Outcome]: ...
+
+    def start_fresh(
+        self, targets: Sequence[FreshTarget], *, verify_timeout: float, on_event: Callable[[str], None]
+    ) -> list[FreshOutcome]: ...
 
 
 class WindowsTerminalBackend:
@@ -100,6 +112,13 @@ class WindowsTerminalBackend:
             on_event=on_event,
         )
 
+    def start_fresh(
+        self, targets: Sequence[FreshTarget], *, verify_timeout: float, on_event: Callable[[str], None]
+    ) -> list[FreshOutcome]:
+        from desktop_manager.claude_sessions.recover import start_fresh
+
+        return start_fresh(targets, uia=self._uia, verify_timeout=verify_timeout, on_event=on_event)
+
 
 def _default_shell() -> ShellKind:
     return "powershell" if sys.platform == "win32" else "posix"
@@ -138,6 +157,16 @@ class PrintBackend:
                 )
             )
         return [Outcome(slot, ok=True, detail="printed") for slot in slots]
+
+    def start_fresh(
+        self, targets: Sequence[FreshTarget], *, verify_timeout: float, on_event: Callable[[str], None]
+    ) -> list[FreshOutcome]:
+        del verify_timeout, on_event  # the protocol's; printing starts nothing
+        for target in targets:
+            self._write("")
+            self._write(f"# fresh session for {target.terminal.name}")
+            self._write(target.terminal.command_line())
+        return [FreshOutcome(target, ok=True, detail="printed") for target in targets]
 
 
 def select_backend(*, print_only: bool = False) -> TerminalBackend:

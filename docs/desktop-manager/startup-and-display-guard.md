@@ -32,6 +32,68 @@ desktop-manager workspace install-startup --close --strict
 - To change the logon delay, use `desktop-manager/register-workspace-restore-task.ps1`
   (`-LogonDelay`).
 
+## Claude sessions at sign-in
+
+A reboot kills the Claude sessions running in the workspace terminals. A sign-in
+run brings them back in two steps, in this order:
+
+```bash
+desktop-manager workspace restore --defer-logon-commands [--config ...] [--enable ...]
+desktop-manager claude-sessions startup [--config ...] [--enable ...]
+```
+
+- The restore opens each terminal entry marked `"command_at_logon": "deferred"`
+  (see [plan files](plan-files.md#launch-entries)) as a bare `pwsh` in its folder,
+  without its command. Startup must run after it, with the same plan flags, once the
+  restore has exited and released its lock. A restore without
+  `--defer-logon-commands`, such as a manual one or the plain "Workspace Restore"
+  task above, runs the command as usual.
+- Startup first resumes sessions that stopped within `--since` (default `24h`)
+  into idle tabs. It then types each deferred terminal's command (`Set-Location` to
+  its folder, then `claude`) into any planned terminal still at a bare prompt.
+- It never prompts. `--dry-run` prints the plan and types nothing.
+
+**Which sessions it resumes.** By default (`--crashed-only`) it resumes sessions
+that crashed, plus any that stopped mid-task: a tool call running, or a prompt
+Claude had not answered. A session that exited cleanly after an answered turn was
+closed on purpose and is left alone; `--include-exited` resumes those too.
+Sessions running now and sessions that were `/clear`'d are never resumed. A session
+closed gracefully by the reboot itself can look "exited", so the mid-task rule is
+what catches work that was in flight.
+
+**Where they go.**
+
+- Sessions are grouped by the git repo or worktree they were last working in
+  (their folder outside git). Each group shares one Windows Terminal window: an
+  idle tab there, else a new tab while the window has fewer than `--max-tabs`
+  (default 4).
+- A group's first session takes an idle tab in a window no other group has, then
+  any idle tab, then a new tab in the window with the fewest tabs.
+- Startup opens no new windows. Sessions with nowhere to go, and those beyond the
+  newest `--max-sessions` (default 12), are left over for `claude-sessions recover`.
+- A tab counts as idle when it shows a bare shell's title or a deferred terminal's
+  `window_title`. Idle tabs are paired with planned terminals by that title, then
+  by a title ending in the terminal's folder name (`pwsh in workspace`), then in
+  order. Resumes use unpaired idle tabs first, so planned terminals keep theirs.
+  The pairing is best effort because the shell prompt retitles tabs.
+- Before typing into a planned terminal, startup checks its tab is still idle and
+  leaves it alone if not.
+
+**Log and exit code.** Each step is appended to `claude-sessions-startup.log` in
+the restore logs directory (above) and printed. It ends with
+`resumed N, started M fresh, skipped K` (plus `, failed F` when something failed).
+A dry run writes no log.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Everything planned came up, or there was nothing to do. Always 0 for `--dry-run`. |
+| 1 | A resume or fresh start did not come up. |
+| 2 | Bad arguments. |
+| 3 | Everything attempted came up, but sessions were left over; run `claude-sessions recover`. |
+
+If startup does not run after a deferred restore, the deferred terminals stay at a
+bare prompt: type `claude`, or run `claude-sessions startup` by hand.
+
 ## Monitor drop-outs and sleep (display guard)
 
 Windows moves every window off a monitor that disappears. When the monitor comes

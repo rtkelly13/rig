@@ -500,3 +500,119 @@ def recover_cmd(
         claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
     )
     _run(slots, backend, options, dry_run=dry_run)
+
+
+@claude_sessions_app.command(name="startup")
+def startup_cmd(
+    config: Path | None = typer.Option(
+        None, "--config", help="Workspace plan whose deferred terminals to fill. Defaults to the platform default."
+    ),
+    enable_feature: list[str] = typer.Option(
+        [], "--enable", metavar="FEATURE", help="Plan feature on, as given to `workspace restore`. Repeatable."
+    ),
+    disable_feature: list[str] = typer.Option(
+        [], "--disable", metavar="FEATURE", help="Plan feature off, as given to `workspace restore`. Repeatable."
+    ),
+    since: str = _since_option(),
+    crashed_only: bool = typer.Option(
+        True,
+        "--crashed-only/--include-exited",
+        help="Resume sessions that crashed or stopped mid-task (default), or also ones that exited cleanly.",
+    ),
+    max_tabs: int = typer.Option(4, "--max-tabs", min=1, help="Open no new tab in a window that has this many."),
+    max_sessions: int = typer.Option(12, "--max-sessions", min=0, help="Resume at most this many, newest first."),
+    max_starting: int = _max_starting_option(),
+    stagger: float = _stagger_option(),
+    verify_timeout: float = _verify_timeout_option(),
+    claude_arg: list[str] = _claude_arg_option(),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan; type nothing, write no log."),
+    print_only: bool = _print_option(),
+) -> None:
+    """Fill the planned terminals at logon: resume sessions that died, then start `claude` in the rest.
+
+    Run right after `workspace restore --defer-logon-commands`, which opens the plan's
+    `command_at_logon: "deferred"` terminals as bare shells. Unattended, never prompts:
+
+    1. Sessions that died within --since (crashed, or stopped mid-task) and are not
+       running are resumed into idle tabs, sessions from the same repo or worktree in
+       the same window, new tabs up to --max-tabs. No new windows are opened.
+    2. Each planned terminal whose tab no resume took gets its own command typed in.
+
+    Logs to claude-sessions-startup.log in the restore logs directory and ends with
+    "resumed N, started M fresh, skipped K". Exit 0 when everything planned came up
+    (or there was nothing to do); 1 when a resume or fresh start failed; 3 when
+    sessions were left unresumed for lack of room or over --max-sessions (resume them
+    with `recover`). A dry run exits 0.
+    """
+    from desktop_manager import runtime
+    from desktop_manager.claude_sessions.backends import ResumeOptions, select_backend
+    from desktop_manager.claude_sessions.folders import folder_facts
+    from desktop_manager.claude_sessions.startup import DeferredTerminal, group_key
+    from desktop_manager.claude_sessions.startup_run import (
+        STARTUP_LOG_FILE_NAME,
+        StartupLog,
+        StartupSettings,
+        deferred_terminals,
+        run_startup,
+    )
+    from desktop_manager.cli_common import config_option
+    from desktop_manager.models import LaunchEntry
+    from desktop_manager.plan import deferred_logon_terminals, load_plan, workspace_logs_dir
+
+    config_path = config or config_option()
+    log_dir = runtime.workspace_logs_dir() if runtime.running_copy(__file__) else workspace_logs_dir(config_path)
+    log = StartupLog(None if dry_run else log_dir / STARTUP_LOG_FILE_NAME, lambda line: console.print(escape(line)))
+    log(f"claude-sessions startup: plan {config_path}, since {since}")
+
+    terminals: list[DeferredTerminal] = []
+    entries: list[LaunchEntry] = []
+    try:
+        workspace_plan = load_plan(config_path, enable_features=enable_feature, disable_features=disable_feature)
+        terminals = deferred_terminals(workspace_plan)
+        entries = deferred_logon_terminals(workspace_plan)
+    except (OSError, ValueError) as error:
+        log(f"warning: no planned terminals to start fresh; the plan did not load: {error}")
+
+    def prepare() -> None:
+        from desktop_manager.terminal_init import ensure_terminal_command_initialized
+
+        for entry in entries:
+            ensure_terminal_command_initialized(entry)
+
+    roots: dict[str, str | None] = {}
+
+    def git_root(path: str) -> str | None:
+        if path not in roots:
+            roots[path] = folder_facts(path).git_root
+        return roots[path]
+
+    settings = StartupSettings(
+        include_exited=not crashed_only,
+        max_tabs=max_tabs,
+        max_sessions=max_sessions,
+        verify_timeout=verify_timeout,
+        options=ResumeOptions(
+            claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
+        ),
+    )
+    summary = run_startup(
+        _discover(since, crashed_only=False),
+        select_backend(print_only=print_only),
+        terminals,
+        settings,
+        group_of=lambda session: group_key(session, git_root),
+        log=log,
+        dry_run=dry_run,
+        prepare=prepare,
+    )
+    log(("dry run: would have " if dry_run else "") + summary.line)
+    if dry_run:
+        return
+    if summary.left_over:
+        typer.echo(
+            f"{summary.left_over} session(s) were left unresumed; see `claude-sessions list` and resume them with"
+            " `claude-sessions recover`.",
+            err=True,
+        )
+    if summary.exit_code:
+        raise typer.Exit(summary.exit_code)

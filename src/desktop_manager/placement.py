@@ -9,6 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from desktop_manager.models import (
+    COMMAND_AT_LOGON_VALUES,
     LaunchEntry,
     PlacementLayout,
     PlacementSpec,
@@ -133,9 +134,23 @@ def validate_plan(plan: WorkspacePlan, *, require_existing_paths: bool = False) 
                 errors.append(f"{desktop.name}/{entry.name}: command entry missing command")
             elif entry.type == "command" and entry.cwd and require_existing_paths:
                 errors.extend(_validate_existing_paths([entry.cwd], substitutions, desktop.name, entry.name, "cwd"))
+            errors.extend(_command_at_logon_errors(entry, desktop.name))
             if entry.placement is not None:
                 errors.extend(validate_placement_spec(entry.placement, desktop.name, entry.name, monitor_count))
     return errors
+
+
+def _command_at_logon_errors(entry: LaunchEntry, desktop_name: str) -> list[str]:
+    """`command_at_logon` is one of the known modes, and "deferred" only on a Windows Terminal entry."""
+    if entry.command_at_logon is None:
+        return []
+    where = f"{desktop_name}/{entry.name}"
+    if entry.command_at_logon not in COMMAND_AT_LOGON_VALUES:
+        allowed = ", ".join(sorted(COMMAND_AT_LOGON_VALUES))
+        return [f"{where}: command_at_logon must be one of {allowed}, not {entry.command_at_logon!r}"]
+    if entry.defers_command_at_logon and (entry.type != "terminal" or entry.shell != "wt-pwsh"):
+        return [f'{where}: command_at_logon "deferred" is only for terminal entries with shell wt-pwsh']
+    return []
 
 
 def _validate_app_paths(

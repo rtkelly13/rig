@@ -237,6 +237,12 @@ def restore(
     strict: bool = typer.Option(False, "--strict", help="Fail if the plan does not fully cover targeted screens."),
     relaunch: bool = typer.Option(False, "--relaunch", help="Disable diff-based reuse; relaunch everything."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without launching anything."),
+    defer_logon_commands: bool = typer.Option(
+        False,
+        "--defer-logon-commands",
+        help='Open terminals marked `command_at_logon: "deferred"` as bare shells, for '
+        "`claude-sessions startup` to fill. Only for the logon run, which must call startup next.",
+    ),
     wait_for_success: bool = typer.Option(
         False,
         "--wait-for-success",
@@ -292,6 +298,10 @@ def restore(
             raise typer.Exit(code=0)
 
     plan = _load_plan_with_features(config_path, enable=enable_feature, disable=disable_feature)
+    if defer_logon_commands:
+        from desktop_manager.plan import defer_logon_commands as defer_commands
+
+        plan = defer_commands(plan)
     _print_active_features(plan)
     # The restore handler resolves `--desktop` to an absolute virtual-desktop index
     # itself, so it must see every desktop. Dropping the others here renumbered the

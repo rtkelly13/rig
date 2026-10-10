@@ -23,9 +23,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from desktop_manager.claude_sessions.backends import Outcome
+from desktop_manager.claude_sessions.backends import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.discovery import LivenessCheck, read_live_sessions
 from desktop_manager.claude_sessions.plan import Placement, Slot, resume_command, shell_kind_for_title
+from desktop_manager.claude_sessions.startup import FreshTarget, is_idle_tab
 from desktop_manager.claude_sessions.wt_uia import (
     UIA_ERRORS,
     TerminalAutomationError,
@@ -200,3 +201,80 @@ def _type_resume(
     )
     on_event(f"{_label(target.slot)}: typing into '{title}' (window {hwnd})")
     uia.type_line(hwnd, tab, command)
+
+
+def _tab_title(uia: WindowsTerminalUia, hwnd: int, tab: tuple[int, ...]) -> str | None:
+    return next((t.title for t in uia.tabs(hwnd) if t.runtime_id == tab), None)
+
+
+@dataclass(frozen=True, slots=True)
+class _Typed:
+    target: FreshTarget
+    typed_at: float
+
+
+def start_fresh(
+    targets: Sequence[FreshTarget],
+    *,
+    uia: WindowsTerminalUia,
+    verify_timeout: float = 60.0,
+    poll_seconds: float = 0.5,
+    on_event: Callable[[str], None] = lambda _: None,
+) -> list[FreshOutcome]:
+    """Type each planned terminal's command into its idle tab, then give focus back.
+
+    A tab that is no longer idle when its turn comes (someone started something in it)
+    is left alone. A started session is one whose tab has stopped looking like a bare
+    shell: Claude retitles its tab once it is up. An automation failure stops further
+    typing, as in `execute`.
+    """
+    original_foreground = foreground_window()
+    outcomes: dict[tuple[int, ...], FreshOutcome] = {}
+    typed: list[_Typed] = []
+    terminals = [target.terminal for target in targets]
+    try:
+        for target in targets:
+            label = target.describe
+            try:
+                title = _tab_title(uia, target.window, target.tab)
+                if title is None:
+                    outcomes[target.tab] = FreshOutcome(target, ok=False, detail="tab has closed; left alone")
+                    on_event(f"{label}: tab has closed; left alone")
+                    continue
+                if not is_idle_tab(title, terminals):
+                    outcomes[target.tab] = FreshOutcome(target, ok=False, detail=f"busy now ('{title}'); left alone")
+                    on_event(f"{label}: busy now ('{title}'); left alone")
+                    continue
+                uia.select_tab(target.window, target.tab)
+                uia.wait_for_prompt(target.window)
+                on_event(f"{label}: typing {target.terminal.command!r}")
+                uia.type_line(target.window, target.tab, target.terminal.command_line())
+            except UIA_ERRORS as error:
+                outcomes[target.tab] = FreshOutcome(target, ok=False, detail=str(error))
+                on_event(f"{label}: stopped, {error}")
+                break
+            typed.append(_Typed(target, time.monotonic()))
+
+        while typed:
+            for entry in list(typed):
+                target = entry.target
+                waited = time.monotonic() - entry.typed_at
+                try:
+                    title = _tab_title(uia, target.window, target.tab)
+                except UIA_ERRORS:
+                    title = None
+                if title is not None and not is_idle_tab(title, terminals):
+                    outcomes[target.tab] = FreshOutcome(target, ok=True, detail=f"started ('{title}')")
+                    on_event(f"{target.describe}: started")
+                elif waited >= verify_timeout:
+                    detail = _why_not_running(uia, target.window, target.tab, waited)
+                    outcomes[target.tab] = FreshOutcome(target, ok=False, detail=detail)
+                    on_event(f"{target.describe}: {detail}")
+                else:
+                    continue
+                typed.remove(entry)
+            if typed:
+                time.sleep(poll_seconds)
+    finally:
+        restore_foreground(original_foreground)
+    return [outcomes[target.tab] for target in targets if target.tab in outcomes]

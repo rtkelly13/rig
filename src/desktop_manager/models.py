@@ -17,6 +17,8 @@ WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 PLAN_VERSION = 1
+COMMAND_AT_LOGON_DEFERRED = "deferred"
+COMMAND_AT_LOGON_VALUES = frozenset({"run", COMMAND_AT_LOGON_DEFERRED})
 MACHINE_PLAN_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "workspace-plan.bundle.json"
 SAMPLE_PLAN_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "sample-workspace.json"
 SAMPLE_PLAN_SCREEN_COUNT = 2
@@ -295,6 +297,10 @@ class LaunchEntry:
     path: OptionalText = None
     args: ListOrEmpty[Text] = field(default_factory=_empty_string_list)
     command: OptionalText = None
+    #: "deferred": a logon restore (`workspace restore --defer-logon-commands`) opens a
+    #: bare shell and leaves `command` to `claude-sessions startup`. Any other restore
+    #: runs `command` as usual. Unset (or "run") always runs it.
+    command_at_logon: OptionalText = None
     cwd: OptionalText = None
     shell: OptionalText = None
     delay_ms: int = 900
@@ -307,6 +313,10 @@ class LaunchEntry:
     notes: OptionalText = None
     disabled: bool = False
     feature: OptionalText = None
+
+    @property
+    def defers_command_at_logon(self) -> bool:
+        return self.command_at_logon == COMMAND_AT_LOGON_DEFERRED
 
     def to_dict(self) -> JsonObject:
         data: JsonObject = {
@@ -326,6 +336,8 @@ class LaunchEntry:
             data["args"] = list[JsonValue](self.args)
         if self.command:
             data["command"] = self.command
+        if self.command_at_logon:
+            data["command_at_logon"] = self.command_at_logon
         if self.cwd:
             data["cwd"] = self.cwd
         if self.summary:

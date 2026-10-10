@@ -42,6 +42,11 @@ An app entry, here Chrome with explicit profile flags:
   halves), and an optional `subdivide` with the same shape to split that region again.
 - `disabled: true` keeps an entry in the plan but skips it.
 - `feature` ties an entry to a [feature flag](feature-flags.md).
+- `"command_at_logon": "deferred"` (terminal entries with shell `wt-pwsh` only)
+  makes a sign-in restore open the terminal as a bare shell and leave `command` to
+  `claude-sessions startup`, which resumes a session that died into it or runs the
+  command fresh (see [Claude sessions at sign-in](startup-and-display-guard.md#claude-sessions-at-sign-in)).
+  Every other restore runs `command` as usual, so `command` is still required.
 
 ## Placeholders
 

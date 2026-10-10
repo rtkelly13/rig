@@ -304,24 +304,28 @@ def build_terminal_command(
     restore_token: str | None = None,
 ) -> list[str]:
     cwd = substitute_placeholders(entry.cwd, substitutions)
-    command = substitute_placeholders(entry.command, substitutions)
-    if not cwd or not command:
+    command = substitute_placeholders(entry.command, substitutions) or ""
+    # A deferred entry restored at logon has its command withheld: it opens a bare shell
+    # that `claude-sessions startup` fills (see `plan.defer_logon_commands`).
+    bare_shell = not command and entry.defers_command_at_logon and entry.shell == "wt-pwsh"
+    if not cwd or not (command or bare_shell):
         raise ValueError(f"Terminal entry `{entry.name}` must define both cwd and command.")
     _validate_launch_path_exists(cwd, entry_name=entry.name, field_name="cwd")
 
-    if entry.shell == "wt-pwsh" and terminal_command_initializer_for_entry(entry) is not None:
+    if command and entry.shell == "wt-pwsh" and terminal_command_initializer_for_entry(entry) is not None:
         command = _powershell_self_updating_launch(command, terminal_command_name(command) or command)
 
     if restore_token is not None:
         command = (
             f"$env:OPENCODE_RESTORE_TOKEN = {_powershell_single_quote(restore_token)}; "
-            f"$env:OPENCODE_RESTORE_ENTRY = {_powershell_single_quote(entry.name)}; "
-            f"{command}"
+            f"$env:OPENCODE_RESTORE_ENTRY = {_powershell_single_quote(entry.name)}"
+            + (f"; {command}" if command else "")
         )
 
     if entry.shell == "wt-pwsh":
         wt_executable = find_windows_terminal_executable()
         title_arg = ["--title", entry.window_title] if entry.window_title else []
+        command_args = ["-NoExit", "-EncodedCommand", _powershell_encoded_command(command)] if command else []
         return [
             wt_executable,
             "-w",
@@ -332,9 +336,7 @@ def build_terminal_command(
             cwd,
             "pwsh.exe",
             "-NoLogo",
-            "-NoExit",
-            "-EncodedCommand",
-            _powershell_encoded_command(command),
+            *command_args,
         ]
 
     if entry.shell in {"powershell", "pwsh"}:

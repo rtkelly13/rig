@@ -693,7 +693,8 @@ def _wait_for_launched_entry_ready(
             raise RuntimeError(f"Could not detect launched window for {entry.name}")
         if logger is not None:
             logger.log(f"Detected launched window {hwnd} for {entry.name} after {time.monotonic() - started_at:.2f}s")
-        if entry.window_title:
+        # A bare shell (command deferred at logon) runs nothing that would retitle the window.
+        if entry.window_title and entry.command:
             changed_title = queries.wait_for_window_title_change(
                 hwnd,
                 entry.window_title,

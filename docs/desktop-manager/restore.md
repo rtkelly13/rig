@@ -18,6 +18,10 @@ uv run desktop-manager workspace restore --desktop Work   # restore one desktop 
 - Restore creates missing desktops and launches each desktop's entries in order.
 - Terminal entries launch through `wt.exe` with an explicit starting directory and
   an encoded PowerShell command, which avoids extra tabs and quoting problems at sign-in.
+- `--defer-logon-commands` is for the sign-in run only. It opens terminals marked
+  `"command_at_logon": "deferred"` as bare shells, and `claude-sessions startup` must
+  run next to fill them (see [Claude sessions at sign-in](startup-and-display-guard.md#claude-sessions-at-sign-in)).
+  Without the flag, those terminals run their command as usual.
 - While a restore runs it holds `workspace-restore.lock` in
   `%LOCALAPPDATA%\shared-utilities\workspace-restore\`. A second restore exits
   instead of fighting it, and the [display guard](startup-and-display-guard.md)
