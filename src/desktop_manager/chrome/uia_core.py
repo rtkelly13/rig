@@ -1,4 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportMissingModuleSource=false, reportExplicitAny=false
 """The UIA session underneath `ChromeUia`: reading windows and tabs, finding elements, menus and dialogs.
 
 `desktop_manager.chrome.uia` builds the actions (close, group, move, delete) on top of it;
@@ -9,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from desktop_manager.chrome.input_windows import poll
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup, parse_group_header, parse_tab_name
@@ -20,6 +19,9 @@ from desktop_manager.chrome.window_info import (
     window_profile,
     window_rect,
 )
+
+if TYPE_CHECKING:
+    from comtypes.gen.UIAutomationClient import IUIAutomationElement, IUIAutomationSelectionItemPattern
 
 _TAB_STRIP_CLASS = "TabStripView"
 _TAB_CLASS = "TabView"
@@ -52,7 +54,7 @@ def element_class(element: UiaElement) -> str:
 class MenuItem:
     """An open menu item, with its lower-cased name."""
 
-    element: Any
+    element: IUIAutomationElement
     name: str
 
 
@@ -68,24 +70,24 @@ class UiaCore:
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient
 
-        self._u: Any = UIAutomationClient
-        self._uia: Any = comtypes.client.CreateObject(
+        self._u = UIAutomationClient
+        self._uia = comtypes.client.CreateObject(
             UIAutomationClient.CUIAutomation, interface=UIAutomationClient.IUIAutomation
         )
-        self._walker: Any = self._uia.ControlViewWalker
-        self._tab_condition: Any = self._uia.CreateAndCondition(
+        self._walker = self._uia.ControlViewWalker
+        self._tab_condition = self._uia.CreateAndCondition(
             self._uia.CreatePropertyCondition(
                 UIAutomationClient.UIA_ControlTypePropertyId, UIAutomationClient.UIA_TabItemControlTypeId
             ),
             self._uia.CreatePropertyCondition(UIAutomationClient.UIA_ClassNamePropertyId, _TAB_CLASS),
         )
-        self._close_condition: Any = self._uia.CreateAndCondition(
+        self._close_condition = self._uia.CreateAndCondition(
             self._uia.CreatePropertyCondition(
                 UIAutomationClient.UIA_ControlTypePropertyId, UIAutomationClient.UIA_ButtonControlTypeId
             ),
             self._uia.CreatePropertyCondition(UIAutomationClient.UIA_ClassNamePropertyId, _CLOSE_BUTTON_CLASS),
         )
-        self._strips: dict[int, Any] = {}
+        self._strips: dict[int, IUIAutomationElement] = {}
 
     # --- reading ---------------------------------------------------------------------------------
 
@@ -129,7 +131,7 @@ class UiaCore:
         """One window afresh, as `list_windows` would read it (its age rank aside)."""
         return self._read_window(hwnd, 0)
 
-    def _read_tabs(self, hwnd: int, strip: Any) -> list[ChromeTab]:
+    def _read_tabs(self, hwnd: int, strip: IUIAutomationElement) -> list[ChromeTab]:
         tabs: list[ChromeTab] = []
         for index, element in enumerate(self._tab_elements(strip)):
             name = element_name(element)
@@ -152,7 +154,7 @@ class UiaCore:
             )
         return tabs
 
-    def _group_of(self, element: Any) -> TabGroup | None:
+    def _group_of(self, element: IUIAutomationElement) -> TabGroup | None:
         """The group whose `TabGroupView` holds the tab, titled from the group's header.
 
         The tab's own "Part of group ..." suffix is not used: Chrome leaves it stale
@@ -172,11 +174,11 @@ class UiaCore:
             child = raw.GetNextSiblingElement(child)
         return None
 
-    def _tab_elements(self, strip: Any) -> list[Any]:
+    def _tab_elements(self, strip: IUIAutomationElement) -> list[IUIAutomationElement]:
         found = strip.FindAll(self._u.TreeScope_Descendants, self._tab_condition)
         return [found.GetElement(i) for i in range(found.Length)]
 
-    def _find_tab_strip(self, hwnd: int, root: Any) -> Any | None:
+    def _find_tab_strip(self, hwnd: int, root: IUIAutomationElement) -> IUIAutomationElement | None:
         """The window's tab strip, cached per window while its element stays live."""
         cached = self._strips.get(hwnd)
         if cached is not None:
@@ -191,11 +193,11 @@ class UiaCore:
             self._strips[hwnd] = strip
         return strip
 
-    def _find_view(self, root: Any, class_name: str) -> Any | None:
+    def _find_view(self, root: IUIAutomationElement, class_name: str) -> IUIAutomationElement | None:
         """Breadth-first search for a browser view by class that never descends into web content."""
-        level: list[Any] = [root]
+        level: list[IUIAutomationElement] = [root]
         for _ in range(_STRIP_SEARCH_MAX_DEPTH):
-            below: list[Any] = []
+            below: list[IUIAutomationElement] = []
             for element in level:
                 child = self._walker.GetFirstChildElement(element)
                 while child:
@@ -207,7 +209,7 @@ class UiaCore:
             level = below
         return None
 
-    def _age_rank(self, root: Any, enum_index: int) -> int:
+    def _age_rank(self, root: IUIAutomationElement, enum_index: int) -> int:
         """Chrome's accessibility ids are assigned process-wide in creation order, so the
         root view's id orders windows by age. Falls back to z-order behind every real id."""
         child = self._walker.GetFirstChildElement(root)
@@ -219,14 +221,14 @@ class UiaCore:
             child = self._walker.GetNextSiblingElement(child)
         return 1_000_000_000 + enum_index
 
-    def _is_selected(self, element: Any) -> bool:
+    def _is_selected(self, element: IUIAutomationElement) -> bool:
         return bool(self._selection_pattern(element).CurrentIsSelected)
 
-    def _selection_pattern(self, element: Any) -> Any:
+    def _selection_pattern(self, element: IUIAutomationElement) -> IUIAutomationSelectionItemPattern:
         pattern = element.GetCurrentPattern(self._u.UIA_SelectionItemPatternId)
         return pattern.QueryInterface(self._u.IUIAutomationSelectionItemPattern)
 
-    def _is_pinned(self, element: Any, strip: Any) -> bool:
+    def _is_pinned(self, element: IUIAutomationElement, strip: IUIAutomationElement) -> bool:
         """Pinned tabs sit in a `PinnedTabContainerView` (vertical strip) between the tab and the strip."""
         parent = self._walker.GetParentElement(element)
         for _ in range(4):
@@ -240,7 +242,7 @@ class UiaCore:
 
     # --- finding ---------------------------------------------------------------------------------
 
-    def find_tab_element(self, tab: ChromeTab) -> Any | None:
+    def find_tab_element(self, tab: ChromeTab) -> IUIAutomationElement | None:
         """Re-find a tab's live element by RuntimeId. None if it has gone."""
         try:
             root = self._uia.ElementFromHandle(tab.window_hwnd)
@@ -261,7 +263,7 @@ class UiaCore:
         self._selection_pattern(element).Select()
         return True
 
-    def _group_header(self, element: Any) -> Any | None:
+    def _group_header(self, element: IUIAutomationElement) -> IUIAutomationElement | None:
         raw = self._uia.RawViewWalker
         parent = raw.GetParentElement(element)
         if not parent or parent.CurrentClassName != _GROUP_VIEW_CLASS:
@@ -293,7 +295,7 @@ class UiaCore:
         group = self._group_of(element) if element is not None else None
         return True if group is not None and group.title == title else None
 
-    def _is_at_point(self, tab: ChromeTab, element: Any, x: int, y: int) -> bool:
+    def _is_at_point(self, tab: ChromeTab, element: IUIAutomationElement, x: int, y: int) -> bool:
         """Whether a click at (x, y) reaches this tab: the point is in the tab's own window, not
         another window over it, and the tab sits inside the strip's visible area.
 
@@ -322,7 +324,7 @@ class UiaCore:
 
     # --- menus, bubbles and dialogs ----------------------------------------------------------------
 
-    def _popup_elements(self, pid: int, control_type: int) -> list[Any]:
+    def _popup_elements(self, pid: int, control_type: int) -> list[IUIAutomationElement]:
         """Elements of one control type in the process's popups (menus, bubbles), not its browser windows."""
         import win32gui
         import win32process
@@ -339,7 +341,7 @@ class UiaCore:
 
         win32gui.EnumWindows(callback, 0)
         condition = self._uia.CreatePropertyCondition(self._u.UIA_ControlTypePropertyId, control_type)
-        found: list[Any] = []
+        found: list[IUIAutomationElement] = []
         for hwnd in handles:
             try:
                 matches = self._uia.ElementFromHandle(hwnd).FindAll(self._u.TreeScope_Subtree, condition)
@@ -356,7 +358,7 @@ class UiaCore:
                 return MenuItem(item, name)
         return None
 
-    def _menu_items(self, pid: int, matches: Callable[[str], bool]) -> list[Any]:
+    def _menu_items(self, pid: int, matches: Callable[[str], bool]) -> list[IUIAutomationElement]:
         """Every open menu item whose lower-cased name matches."""
         return [
             item
@@ -364,7 +366,7 @@ class UiaCore:
             if matches(element_name(item).strip().lower())
         ]
 
-    def _bubble_button(self, pid: int, name: str) -> Any | None:
+    def _bubble_button(self, pid: int, name: str) -> IUIAutomationElement | None:
         """The open bubble's menu button named exactly `name` (lower-cased), as in the group editor.
 
         An exact name, because the same bubble offers Delete group and Close group."""
@@ -373,7 +375,7 @@ class UiaCore:
                 return button
         return None
 
-    def _dialog_button(self, hwnd: int, dialog_title: str, name: str) -> Any | None:
+    def _dialog_button(self, hwnd: int, dialog_title: str, name: str) -> IUIAutomationElement | None:
         """The button named exactly `name` (lower-cased) in the window's dialog titled `dialog_title`."""
         condition = self._uia.CreatePropertyCondition(self._u.UIA_NamePropertyId, dialog_title)
         try:
@@ -392,7 +394,7 @@ class UiaCore:
                 return button
         return None
 
-    def _confirm_button(self, hwnd: int, names: set[str]) -> Any | None:
+    def _confirm_button(self, hwnd: int, names: set[str]) -> IUIAutomationElement | None:
         """A button named one of `names` (lower-cased) in a dialog over the window, which Chrome
         hosts in the window's own tree or in a child HWND of it."""
         import win32gui
@@ -424,13 +426,13 @@ class UiaCore:
             )
         )
 
-    def _title_field(self, pid: int) -> Any | None:
+    def _title_field(self, pid: int) -> IUIAutomationElement | None:
         for field in self._popup_elements(pid, self._u.UIA_EditControlTypeId):
             if _TITLE_FIELD_CLASS_HINT in element_class(field):
                 return field
         return None
 
-    def _invoke(self, element: Any) -> None:
+    def _invoke(self, element: IUIAutomationElement) -> None:
         element.GetCurrentPattern(self._u.UIA_InvokePatternId).QueryInterface(
             self._u.IUIAutomationInvokePattern
         ).Invoke()

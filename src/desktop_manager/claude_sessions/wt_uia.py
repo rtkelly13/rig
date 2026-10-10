@@ -1,4 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportMissingModuleSource=false
 """Drive the running Windows Terminal through UI Automation and real keystrokes.
 
 This is the "computer use" layer: it works on the windows and tabs the user already
@@ -34,8 +33,17 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
+from desktop_manager.win32 import dlls
+
+if TYPE_CHECKING:
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomationCondition,
+        IUIAutomationElement,
+        IUIAutomationSelectionItemPattern,
+    )
 
 WT_WINDOW_CLASS = "CASCADIA_HOSTING_WINDOW_CLASS"
 _INPUT_SITE_CLASS = "Windows.UI.Input.InputSite.WindowClass"
@@ -49,10 +57,8 @@ class TerminalAutomationError(RuntimeError):
 
 # --- win32 plumbing -----------------------------------------------------------------------------
 
-_user32: object = None
 _EnumProc = None
 if sys.platform == "win32":
-    _user32 = ctypes.windll.user32
     _EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
 
 
@@ -64,21 +70,25 @@ def _uia_errors() -> tuple[type[Exception], ...]:
     return (TerminalAutomationError, OSError)
 
 
+def _user32() -> ctypes.CDLL:
+    return dlls.system_dll("user32")
+
+
 #: What a UI Automation read can raise: our own refusals, Win32 errors and, on Windows, COM failures.
 UIA_ERRORS = _uia_errors()
 
 
 def _class_name(hwnd: int) -> str:
     buffer = ctypes.create_unicode_buffer(256)
-    _user32.GetClassNameW(hwnd, buffer, 256)
-    return buffer.value
+    _user32().GetClassNameW(hwnd, buffer, 256)
+    return ctypes.wstring_at(buffer)
 
 
 def _process_image(hwnd: int) -> str:
 
     pid = wintypes.DWORD()
-    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    kernel32: object = ctypes.windll.kernel32
+    _user32().GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    kernel32 = dlls.system_dll("kernel32")
     handle = kernel32.OpenProcess(0x1000, False, pid.value)
     if not handle:
         return ""
@@ -87,7 +97,7 @@ def _process_image(hwnd: int) -> str:
         buffer = ctypes.create_unicode_buffer(1024)
         if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
             return ""
-        return Path(buffer.value).name.lower()
+        return Path(ctypes.wstring_at(buffer)).name.lower()
     finally:
         kernel32.CloseHandle(handle)
 
@@ -103,9 +113,9 @@ def _enum(parent: int | None) -> list[int]:
         return found
     callback = _EnumProc(_collect)
     if parent is None:
-        _user32.EnumWindows(callback, 0)
+        _user32().EnumWindows(callback, 0)
     else:
-        _user32.EnumChildWindows(parent, callback, 0)
+        _user32().EnumChildWindows(parent, callback, 0)
     return found
 
 
@@ -115,7 +125,7 @@ def terminal_window_handles() -> list[int]:
         hwnd
         for hwnd in _enum(None)
         if _class_name(hwnd) == WT_WINDOW_CLASS
-        and _user32.IsWindowVisible(hwnd)
+        and _user32().IsWindowVisible(hwnd)
         and _process_image(hwnd) == _WT_PROCESS_NAME
     ]
 
@@ -190,21 +200,21 @@ def _utf16_units(char: str) -> list[int]:
 
 def _send(events: list[KeyEvent]) -> None:
     batch = (_Input * len(events))(*(_key(event) for event in events))
-    sent = _user32.SendInput(len(events), batch, ctypes.sizeof(_Input))
+    sent = _user32().SendInput(len(events), batch, ctypes.sizeof(_Input))
     if sent != len(events):
         raise TerminalAutomationError(f"SendInput delivered {sent} of {len(events)} key events")
 
 
 def _bring_to_front(hwnd: int) -> bool:
     """Foreground `hwnd`. A synthetic Alt tap satisfies the foreground-lock rule for background callers."""
-    if _user32.IsIconic(hwnd):
-        _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    _user32.keybd_event(_VK_MENU, 0, 0, 0)
-    _user32.keybd_event(_VK_MENU, 0, _KEYEVENTF_KEYUP, 0)
-    _user32.SetForegroundWindow(hwnd)
+    if _user32().IsIconic(hwnd):
+        _user32().ShowWindow(hwnd, 9)  # SW_RESTORE
+    _user32().keybd_event(_VK_MENU, 0, 0, 0)
+    _user32().keybd_event(_VK_MENU, 0, _KEYEVENTF_KEYUP, 0)
+    _user32().SetForegroundWindow(hwnd)
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-        if _user32.GetForegroundWindow() == hwnd:
+        if _user32().GetForegroundWindow() == hwnd:
             return True
         time.sleep(_POLL_SECONDS)
     return False
@@ -236,25 +246,25 @@ class WindowsTerminalUia:
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient
 
-        self._u: object = UIAutomationClient
-        self._uia: object = comtypes.client.CreateObject(
+        self._u = UIAutomationClient
+        self._uia = comtypes.client.CreateObject(
             UIAutomationClient.CUIAutomation, interface=UIAutomationClient.IUIAutomation
         )
 
-    def _condition(self, prop: int, value: object) -> object:
+    def _condition(self, prop: int, value: int | str) -> IUIAutomationCondition:
         return self._uia.CreatePropertyCondition(prop, value)
 
-    def _island(self, hwnd: int) -> object:
+    def _island(self, hwnd: int) -> IUIAutomationElement:
         sites = [child for child in _enum(hwnd) if _class_name(child) == _INPUT_SITE_CLASS]
         if not sites:
             raise TerminalAutomationError(f"window {hwnd} has no XAML input site")
         return self._uia.ElementFromHandle(sites[0])
 
-    def _tab_elements(self, hwnd: int) -> list[object]:
+    def _tab_elements(self, hwnd: int) -> list[IUIAutomationElement]:
         strip = self._island(hwnd).FindFirst(
             self._u.TreeScope_Descendants, self._condition(self._u.UIA_AutomationIdPropertyId, "TabListView")
         )
-        if strip is None:
+        if not strip:
             return []
         items = strip.FindAll(
             self._u.TreeScope_Children,
@@ -262,12 +272,12 @@ class WindowsTerminalUia:
         )
         return [items.GetElement(i) for i in range(items.Length)]
 
-    def _selection(self, element: object) -> object:
+    def _selection(self, element: IUIAutomationElement) -> IUIAutomationSelectionItemPattern:
         return element.GetCurrentPattern(self._u.UIA_SelectionItemPatternId).QueryInterface(
             self._u.IUIAutomationSelectionItemPattern
         )
 
-    def _to_tab(self, index: int, element: object) -> TerminalTab:
+    def _to_tab(self, index: int, element: IUIAutomationElement) -> TerminalTab:
         return TerminalTab(
             index=index,
             title=element.CurrentName or "",
@@ -282,8 +292,8 @@ class WindowsTerminalUia:
         windows: list[TerminalWindow] = []
         for hwnd in terminal_window_handles():
             buffer = ctypes.create_unicode_buffer(512)
-            _user32.GetWindowTextW(hwnd, buffer, 512)
-            windows.append(TerminalWindow(hwnd=hwnd, title=buffer.value, tabs=self.tabs(hwnd)))
+            _user32().GetWindowTextW(hwnd, buffer, 512)
+            windows.append(TerminalWindow(hwnd=hwnd, title=ctypes.wstring_at(buffer), tabs=self.tabs(hwnd)))
         return windows
 
     def selected_tab(self, hwnd: int) -> TerminalTab | None:
@@ -306,7 +316,7 @@ class WindowsTerminalUia:
         button = self._island(hwnd).FindFirst(
             self._u.TreeScope_Descendants, self._condition(self._u.UIA_AutomationIdPropertyId, "NewTabButton")
         )
-        if button is None:
+        if not button:
             raise TerminalAutomationError(f"window {hwnd} has no New Tab button")
         button.GetCurrentPattern(self._u.UIA_InvokePatternId).QueryInterface(
             self._u.IUIAutomationInvokePattern
@@ -322,10 +332,10 @@ class WindowsTerminalUia:
         control = self._island(hwnd).FindFirst(
             self._u.TreeScope_Descendants, self._condition(self._u.UIA_ClassNamePropertyId, "TermControl")
         )
-        if control is None:
+        if not control:
             return ""
         pattern = control.GetCurrentPattern(self._u.UIA_TextPatternId)
-        if pattern is None:
+        if not pattern:
             return ""
         return pattern.QueryInterface(self._u.IUIAutomationTextPattern).DocumentRange.GetText(-1) or ""
 
@@ -351,7 +361,7 @@ class WindowsTerminalUia:
         selected = self.selected_tab(hwnd)
         if selected is None or selected.runtime_id != runtime_id:
             raise TerminalAutomationError("the target tab is no longer selected; typed nothing")
-        if _user32.GetForegroundWindow() != hwnd:
+        if _user32().GetForegroundWindow() != hwnd:
             raise TerminalAutomationError("focus moved away before typing; typed nothing")
         _send(keystrokes_for(text))
 
@@ -367,9 +377,9 @@ class WindowsTerminalUia:
 
 
 def foreground_window() -> int:
-    return int(_user32.GetForegroundWindow() or 0)
+    return int(_user32().GetForegroundWindow() or 0)
 
 
 def restore_foreground(hwnd: int) -> None:
-    if hwnd and _user32.IsWindow(hwnd):
+    if hwnd and _user32().IsWindow(hwnd):
         _bring_to_front(hwnd)

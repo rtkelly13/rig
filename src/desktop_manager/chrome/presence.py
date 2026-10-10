@@ -24,16 +24,18 @@ _DEVICES = (("microphone", "microphone"), ("webcam", "camera"))
 
 
 class _LastInputInfo(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+    _fields_ = [("cb_size", wintypes.UINT), ("dw_time", wintypes.DWORD)]
+    cb_size: int
+    dw_time: int
 
 
 def last_input_tick() -> int:
     """`GetTickCount` value at the last input event."""
     info = _LastInputInfo()
-    info.cbSize = ctypes.sizeof(_LastInputInfo)
+    info.cb_size = ctypes.sizeof(_LastInputInfo)
     if not dlls.system_dll("user32").GetLastInputInfo(ctypes.byref(info)):
         return _now_tick()
-    return int(info.dwTime)
+    return int(info.dw_time)
 
 
 def idle_seconds() -> float:

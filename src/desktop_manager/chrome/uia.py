@@ -1,4 +1,3 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportMissingTypeStubs=false, reportMissingImports=false, reportAttributeAccessIssue=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportMissingModuleSource=false, reportExplicitAny=false
 """Drive Chrome's tab strip through UI Automation, with no extension.
 
 The reusable "PC control" layer for Chrome: list every browser window's tabs
@@ -55,12 +54,15 @@ import time
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from desktop_manager.chrome.input_windows import bring_forward, foreground_is, poll, press, take_foreground, type_text
 from desktop_manager.chrome.saved_groups import SavedGroup, parse_chip_name
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, parse_tab_name
 from desktop_manager.chrome.uia_core import UiaCore, element_name
+
+if TYPE_CHECKING:
+    from comtypes.gen.UIAutomationClient import IUIAutomationElement
 
 #: Accessible names Chrome gives a tab's close button. English only; extend for other UI languages.
 CLOSE_BUTTON_NAMES = frozenset({"Close"})
@@ -110,7 +112,7 @@ class MoveOutcome:
 @dataclass(frozen=True, slots=True)
 class _SavedChip:
     group: SavedGroup
-    element: Any
+    element: IUIAutomationElement
 
 
 class ChromeUia(UiaCore):
@@ -194,7 +196,7 @@ class ChromeUia(UiaCore):
                     self._invoke(button)
                     return
 
-    def _close_button(self, element: Any) -> Any | None:
+    def _close_button(self, element: IUIAutomationElement) -> IUIAutomationElement | None:
         try:
             button = element.FindFirst(self._u.TreeScope_Children, self._close_condition)
         except Exception:

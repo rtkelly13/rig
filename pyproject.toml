@@ -117,7 +117,7 @@ ignore = [
 # Test doubles use interface-compliant mock signatures and lambda stubs whose
 # arguments are intentionally unused; mirrors the global ARG001 rationale.
 "tests/**" = ["ARG002", "ARG005", "PLW0108", "BLE001", "DTZ"]
-"typings/**" = ["N801", "N802", "N803", "N815", "N816", "F403"]
+"typings/**" = ["N801", "N802", "N803", "N815", "N816", "F403", "TID251"]
 "**/*_windows.py" = ["TID251"]
 "**/windows/**" = ["TID251"]
 "src/desktop_manager/win32/*.py" = ["TID251", "BLE001"]
