@@ -17,6 +17,7 @@ import typer
 from desktop_manager.chrome.cli import chrome_tabs_app
 from desktop_manager.chrome.traces_cli import traces_app
 from desktop_manager.claude_sessions.cli import claude_sessions_app
+from desktop_manager.cli_align import align
 from desktop_manager.cli_apps import detect_app, launch_file, restart_app, test_item
 from desktop_manager.cli_common import (
     config_option,
@@ -674,6 +675,7 @@ def status(
             console.print(console_safe_text(line))
 
 
+workspace_app.command(name="align")(align)
 workspace_app.command(name="wire-machine")(wire_machine)
 workspace_app.command(name="export-plan")(export_plan)
 workspace_app.command(name="install-startup")(install_startup)

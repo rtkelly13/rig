@@ -280,6 +280,20 @@ def get_window_desktop_number(hwnd: int) -> int | None:
         return None
 
 
+def virtual_desktop_names() -> list[str]:
+    """The Windows name of each virtual desktop, in order; ``""`` where a desktop has none.
+
+    Empty when the names cannot be read, so callers treat that as "unknown", not "unnamed".
+    """
+    win32.ensure_windows()
+    try:
+        import pyvda
+
+        return [str(desktop.name or "") for desktop in sorted(pyvda.get_virtual_desktops(), key=lambda d: d.number)]
+    except Exception:
+        return []
+
+
 def move_window_to_desktop_number(hwnd: int, desktop_index: int) -> None:
     win32.ensure_windows()
     import pyvda

@@ -6,6 +6,7 @@ import ctypes
 from collections.abc import Iterable
 
 from desktop_manager import win32
+from desktop_manager.display_guard import ShowState
 from desktop_manager.models import DisplayArea, Rect
 
 
@@ -228,3 +229,58 @@ def screen_number_for_window(hwnd: int) -> int | None:
         ):
             return screen.screen_number
     return None
+
+
+def foreground_window_handle() -> int | None:
+    """The top-level window the user is working in, or ``None`` when nothing has focus."""
+    win32.ensure_windows()
+    import win32gui
+
+    return _top_level_window_handle(int(win32gui.GetForegroundWindow())) or None
+
+
+def console_window_handle() -> int | None:
+    """The top-level console window of this process, or ``None`` when it has none (e.g. pythonw)."""
+    win32.ensure_windows()
+    return _top_level_window_handle(int(ctypes.windll.kernel32.GetConsoleWindow())) or None
+
+
+def window_show_state(hwnd: int) -> ShowState:
+    win32.ensure_windows()
+    import win32gui
+
+    if win32gui.IsIconic(hwnd):
+        return ShowState.MINIMIZED
+    if win32gui.IsZoomed(hwnd):
+        return ShowState.MAXIMIZED
+    return ShowState.NORMAL
+
+
+def is_window(hwnd: int) -> bool:
+    win32.ensure_windows()
+    import win32gui
+
+    return bool(win32gui.IsWindow(hwnd))
+
+
+def place_window_without_activating(hwnd: int, rect: Rect) -> None:
+    """Move and size a normal (not minimized or maximized) window without touching focus or z-order.
+
+    Unlike :func:`move_window` this never calls ``ShowWindow(SW_RESTORE)``, which
+    activates the window, and never re-stacks it, so the user's foreground window
+    and stacking order are left exactly as they were.
+    """
+    win32.ensure_windows()
+    import win32con
+    import win32gui
+
+    adjusted_rect = adjust_rect_for_window_frame(hwnd, rect)
+    win32gui.SetWindowPos(
+        hwnd,
+        0,
+        adjusted_rect.left,
+        adjusted_rect.top,
+        adjusted_rect.width,
+        adjusted_rect.height,
+        win32con.SWP_NOACTIVATE | win32con.SWP_NOZORDER | win32con.SWP_NOOWNERZORDER,
+    )

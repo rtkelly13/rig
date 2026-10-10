@@ -40,6 +40,39 @@ uv run desktop-manager workspace test-item --name "Chrome - Default Profile"
   desktop, and `--dry-run` previews it.
 - `test-item` launches and places a single entry, for tuning one placement.
 
+## Aligning open windows
+
+```bash
+uv run desktop-manager workspace align                    # move strays back
+uv run desktop-manager workspace align --dry-run -v       # list every entry's outcome, move nothing
+uv run desktop-manager workspace align --desktop Work     # only that desktop's entries
+```
+
+`align` moves windows that are already open back to their planned virtual desktop
+and screen slot. It never launches, closes or relaunches anything, so it is safe to
+run on a schedule while you work.
+
+- Matching reuses restore's rules. A window on another desktop is only pulled back
+  when its title (or Chrome URL hint) identifies it; a process-name match alone
+  never moves a window across desktops. A terminal also needs its own window title.
+- Windows move without switching the visible desktop and without taking focus.
+  Minimized and maximized windows, the foreground window, and windows whose planned
+  desktop does not exist yet are skipped and reported. A window with no match is
+  reported as missing.
+- Disabled entries and [feature flags](feature-flags.md) apply as in restore
+  (`--enable` / `--disable` too). If too few screens are connected, or a live
+  desktop's name differs from the plan's, align skips the run; run `restore` to fix
+  the desktops.
+- It takes `workspace-restore.lock` without waiting. When a restore holds it, align
+  prints `align: skipped (restore in progress)` and exits 0.
+- Output is one line, e.g. `align: 2 moved, 9 in place, 1 missing, 1 skipped (minimized)`;
+  `--verbose` adds a line per entry. Every run's summary, and each moved, missing,
+  skipped or failed entry, is appended to `align.log` (rotating) in the restore logs
+  directory.
+- Exit codes: `0` when it ran or skipped (missing windows are not errors), `1` for a
+  missing config, unknown feature or unknown `--desktop`, `3` when some moves failed
+  (for example an elevated window).
+
 ## Inspecting live state
 
 ```bash
