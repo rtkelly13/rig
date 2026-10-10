@@ -158,6 +158,7 @@ pulumi preview
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
 - **Windows Workspace (desktop-manager)**: [`docs/desktop-manager/README.md`](docs/desktop-manager/README.md) — plans, restore, feature flags, startup task, display guard
+- **Work Items**: [`docs/work-items.md`](docs/work-items.md) — `desktop-manager work list`; branches, worktrees, PRs and Claude sessions joined per (repo, branch), lifecycle states, JSON schema
 - **Chrome Tabs via UI Automation**: [`docs/chrome-tabs-uia.md`](docs/chrome-tabs-uia.md) — `desktop-manager chrome-tabs list/prune`; reading and closing Chrome tabs without an extension
 - **Brand Assets & Image Drift**: [`docs/brand-assets.md`](docs/brand-assets.md) — **authoritative** for asset layout, thresholds, and the promotion gate
 - **Image Vectorization Harness**: [`docs/image-vectorization-harness.md`](docs/image-vectorization-harness.md)

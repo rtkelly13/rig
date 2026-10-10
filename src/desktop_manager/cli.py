@@ -35,6 +35,7 @@ from desktop_manager.cli_projects import (
 )
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from desktop_manager.runtime_cli import runtime_app
+from desktop_manager.work.cli import work_app
 from shared_utilities import tracing
 from shared_utilities.platforms import Platform, requires
 
@@ -46,6 +47,7 @@ app.add_typer(projects_app)
 app.add_typer(claude_sessions_app)
 app.add_typer(chrome_tabs_app)
 app.add_typer(runtime_app)
+app.add_typer(work_app)
 
 
 @app.command(name="help")
@@ -106,6 +108,11 @@ def help_cmd() -> None:
     console.print()
     _render_group(chrome_tabs_app, "chrome-tabs")
     _render_group(traces_app, "chrome-tabs traces")
+
+    # --- work item commands ---
+    console.rule("[bold]Work item commands[/bold]", style="dim")
+    console.print()
+    _render_group(work_app, "work")
 
     # --- linked project repos ---
     from desktop_manager.projects import collect_linked_projects
