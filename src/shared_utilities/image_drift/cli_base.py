@@ -32,6 +32,7 @@ from shared_utilities.image_drift.labs_builder import (
 from shared_utilities.image_drift.svg_builder import (
     FeatureRegion,
 )
+from shared_utilities.image_drift.variants import Variant, VariantRegistry
 from shared_utilities.typed_json import decode, decode_json
 
 if TYPE_CHECKING:
@@ -200,7 +201,7 @@ class Builder:
 
     feature_regions: list[FeatureRegion]
     build: Callable[..., object]
-    variants: dict[str, dict[str, object]]
+    variants: VariantRegistry
     default_variant: str | None
     accepts_variant: bool = True
 
@@ -223,7 +224,7 @@ class _BuilderExports:
 
     FEATURE_REGIONS: list[FeatureRegion] | None = None
     build_svg_logo: Callable[..., object] | None = None
-    VARIANTS: dict[str, dict[str, object]] = field(default_factory=dict[str, dict[str, object]])
+    VARIANTS: VariantRegistry = field(default_factory=dict[str, Variant])
     DEFAULT_VARIANT: str | None = None
 
 

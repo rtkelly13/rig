@@ -65,7 +65,7 @@ from shared_utilities.image_drift.svg_builder import (
     strip_unused_root_attributes,
     variant_style,
 )
-from shared_utilities.image_drift.variants import resolve_variant
+from shared_utilities.image_drift.variants import Variant, VariantRegistry, resolve_variant
 
 DEFAULT_VARIANT = "rhombille_reference"
 
@@ -122,74 +122,72 @@ FEATURE_REGIONS: list[FeatureRegion] = [
 ]
 
 
-VARIANTS: dict[str, dict[str, object]] = {
-    "rhombille_reference": {
-        "name": "A: Reference Weights",
-        "description": "House look at the measured reference weights: 3.0 frame, 5.0 traces, warm oak.",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "warm",
-        "style": {},
-    },
-    "rhombille_hairline": {
-        "name": "B: Hairline",
-        "description": "Lighter throughout - 2.5 frame, 4.0 traces, smaller dots. Reads finer and more intricate.",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "warm",
-        "style": {"frame_width": 2.5, "trace_width": 4.0, "node_scale": 0.72, "ring_ratio": 2.2},
-    },
-    "rhombille_bold_trace": {
-        "name": "C: Bold Trace, Thin Frame",
-        "description": "Thin 3.0 frame against heavier 6.5 traces, maximising the contrast between them.",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "warm",
-        "style": {"frame_width": 3.0, "trace_width": 6.5, "node_scale": 0.95},
-    },
-    "rhombille_soft_glow": {
-        "name": "D: Wide Bloom",
-        "description": "Reference weights with a broader, softer neon bloom around every stroke.",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "warm",
-        "style": {"glow_wide": 9.0, "glow_tight": 2.5},
-    },
-    "rhombille_amber": {
-        "name": "E: Deep Amber",
-        "description": "Reference weights on a deeper, higher-contrast amber wood palette.",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "amber",
-        "style": {},
-    },
-    "rhombille_fine": {
-        "name": "F: Fine Cells",
-        "description": "Denser 41px rhombille cells; more seams, finer read at small sizes.",
-        "tiling": "rhombille",
-        "cell": 41.0,
-        "tone": "warm",
-        "style": {"trace_width": 4.5},
-    },
-    "direction_b_weave": {
-        "name": "Direction B: Minimal Herringbone",
-        "description": (
-            "The actual parquet weave as a few large flat planks. No grain, no "
-            "circuit, no emblems: the weave is the mark."
+VARIANTS: VariantRegistry = {
+    "rhombille_reference": Variant(
+        name="A: Reference Weights",
+        description="House look at the measured reference weights: 3.0 frame, 5.0 traces, warm oak.",
+        tiling="rhombille",
+        cell=52.3,
+        tone="warm",
+    ),
+    "rhombille_hairline": Variant(
+        name="B: Hairline",
+        description=("Lighter throughout - 2.5 frame, 4.0 traces, smaller dots. Reads finer and more intricate."),
+        tiling="rhombille",
+        cell=52.3,
+        tone="warm",
+        style={"frame_width": 2.5, "trace_width": 4.0, "node_scale": 0.72, "ring_ratio": 2.2},
+    ),
+    "rhombille_bold_trace": Variant(
+        name="C: Bold Trace, Thin Frame",
+        description="Thin 3.0 frame against heavier 6.5 traces, maximising the contrast between them.",
+        tiling="rhombille",
+        cell=52.3,
+        tone="warm",
+        style={"frame_width": 3.0, "trace_width": 6.5, "node_scale": 0.95},
+    ),
+    "rhombille_soft_glow": Variant(
+        name="D: Wide Bloom",
+        description="Reference weights with a broader, softer neon bloom around every stroke.",
+        tiling="rhombille",
+        cell=52.3,
+        tone="warm",
+        style={"glow_wide": 9.0, "glow_tight": 2.5},
+    ),
+    "rhombille_amber": Variant(
+        name="E: Deep Amber",
+        description="Reference weights on a deeper, higher-contrast amber wood palette.",
+        tiling="rhombille",
+        cell=52.3,
+        tone="amber",
+    ),
+    "rhombille_fine": Variant(
+        name="F: Fine Cells",
+        description="Denser 41px rhombille cells; more seams, finer read at small sizes.",
+        tiling="rhombille",
+        cell=41.0,
+        tone="warm",
+        style={"trace_width": 4.5},
+    ),
+    "direction_b_weave": Variant(
+        name="Direction B: Minimal Herringbone",
+        description=(
+            "The actual parquet weave as a few large flat planks. No grain, no circuit, no "
+            "emblems: the weave is the mark."
         ),
-        "mark": "herringbone",
-        "tiling": "herringbone",
-        "cell": 62.0,
-        "tone": "warm",
-        "style": {"frame_width": 4.0, "flat_faces": 1.0, "show_circuit": 0.0, "show_emblems": 0.0},
-    },
-    "favicon": {
-        "name": "Favicon",
-        "description": "Small-size cut: coarse cells, trunk-only circuit, no emblems, heavier lines.",
-        "tiling": "rhombille",
-        "cell": 105.0,
-        "tone": "warm",
-        "style": {
+        mark="herringbone",
+        tiling="herringbone",
+        cell=62.0,
+        tone="warm",
+        style={"frame_width": 4.0, "flat_faces": 1.0, "show_circuit": 0.0, "show_emblems": 0.0},
+    ),
+    "favicon": Variant(
+        name="Favicon",
+        description="Small-size cut: coarse cells, trunk-only circuit, no emblems, heavier lines.",
+        tiling="rhombille",
+        cell=105.0,
+        tone="warm",
+        style={
             "frame_width": 7.0,
             "trace_width": 9.0,
             "ring_ratio": 2.1,
@@ -199,15 +197,14 @@ VARIANTS: dict[str, dict[str, object]] = {
             "show_emblems": 0.0,
             "trunk_only": 1.0,
         },
-    },
-    "herringbone_warm": {
-        "name": "G: 45 deg Herringbone",
-        "description": "Literal parquet weave: 23px herringbone planks, the pattern icon.jpg uses.",
-        "tiling": "herringbone",
-        "cell": 23.0,
-        "tone": "warm",
-        "style": {},
-    },
+    ),
+    "herringbone_warm": Variant(
+        name="G: 45 deg Herringbone",
+        description="Literal parquet weave: 23px herringbone planks, the pattern icon.jpg uses.",
+        tiling="herringbone",
+        cell=23.0,
+        tone="warm",
+    ),
 }
 
 
@@ -514,12 +511,10 @@ def build_svg_logo(
 ) -> None:
     """Build the hexagon-and-circuit logo for `variant` at `output_path`."""
     config = VARIANTS[resolve_variant(variant, VARIANTS, DEFAULT_VARIANT)]
-    tiling = str(config["tiling"])
-    cell_size = config["cell"]
-    if not isinstance(cell_size, int | float):
-        msg = f"variant {variant!r} needs a numeric cell size, got {cell_size!r}"
+    tiling, cell = config.tiling, config.cell
+    if tiling is None or cell is None:
+        msg = f"variant {variant!r} needs a tiling and a cell size, got {tiling!r} and {cell!r}"
         raise TypeError(msg)
-    cell = float(cell_size)
     style = variant_style(config)
     circuit_width = style["trace_width"]
     frame_width = style["frame_width"]
@@ -528,7 +523,7 @@ def build_svg_logo(
     show_frame = bool(style["show_frame"])
     show_circuit = bool(style["show_circuit"])
     flat_faces = bool(style["flat_faces"])
-    tone = TONES[str(config["tone"])]
+    tone = TONES[config.tone or "warm"]
 
     dwg = prepare_document(output_path, width, height, style, tone, desc=LOGO_DESC)
     defs = dwg.defs

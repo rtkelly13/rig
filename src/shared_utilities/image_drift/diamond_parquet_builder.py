@@ -15,7 +15,7 @@ from PIL import Image
 
 from shared_utilities.image_drift.imaging import render_svg
 from shared_utilities.image_drift.svg_builder import FeatureRegion
-from shared_utilities.image_drift.variants import resolve_variant
+from shared_utilities.image_drift.variants import Variant, VariantRegistry, resolve_variant
 
 FEATURE_REGIONS: list[FeatureRegion] = [
     FeatureRegion(key="diamond_tile", label="Diamond Tile", x0=65, y0=65, x1=445, y1=445),
@@ -25,19 +25,19 @@ FEATURE_REGIONS: list[FeatureRegion] = [
     FeatureRegion(key="right_branch", label="Right Branch", x0=285, y0=175, x1=370, y1=275),
 ]
 
-VARIANTS: dict[str, dict[str, object]] = {
-    "master": {
-        "name": "Minimalist Diamond Parquet Master",
-        "description": (
+VARIANTS: VariantRegistry = {
+    "master": Variant(
+        name="Minimalist Diamond Parquet Master",
+        description=(
             "Resolution-independent vector mark for Parquet.SourceGenerator featuring an "
             "interlocking 45-degree diamond parquet tile card on dark navy-charcoal with a "
             "centered 3-way git fork graph carved into wood seams with glowing nodes."
         ),
-    },
-    "favicon": {
-        "name": "Favicon Cut",
-        "description": "High-contrast diamond parquet cut optimized for 16-32px display.",
-    },
+    ),
+    "favicon": Variant(
+        name="Favicon Cut",
+        description="High-contrast diamond parquet cut optimized for 16-32px display.",
+    ),
 }
 
 DEFAULT_VARIANT = "master"

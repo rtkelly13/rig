@@ -28,7 +28,7 @@ from typing import Literal
 from shared_utilities.image_drift.hex_geometry import Point, hexagon_vertices
 from shared_utilities.image_drift.labs_builder import FEATURE_REGIONS as _MASTER_FEATURE_REGIONS
 from shared_utilities.image_drift.svg_builder import FeatureRegion
-from shared_utilities.image_drift.variants import resolve_variant
+from shared_utilities.image_drift.variants import Variant, VariantRegistry, resolve_variant
 from shared_utilities.typed_json import decode
 
 Orientation = Literal["top", "left", "right", "inner"]
@@ -138,14 +138,14 @@ PRESETS: dict[str, IsoLoopParams] = {
 DEFAULT_PRESET = "baseline"
 DEFAULT_VARIANT = DEFAULT_PRESET
 
-VARIANTS: dict[str, dict[str, object]] = {
-    key: {
-        "name": key.replace("_", " ").title(),
-        "description": (
+VARIANTS: VariantRegistry = {
+    key: Variant(
+        name=key.replace("_", " ").title(),
+        description=(
             f"Parametric candidate: r_outer={p.r_outer}, r_inner={p.r_inner}, "
             f"depth={p.depth}, beam_half_width={p.beam_half_width}."
         ),
-    }
+    )
     for key, p in PRESETS.items()
 }
 

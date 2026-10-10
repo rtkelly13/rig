@@ -19,7 +19,7 @@ from shared_utilities.image_drift import (
     labs_builder,
     rhombille_builder,
 )
-from shared_utilities.image_drift.variants import UnknownVariantError, resolve_variant
+from shared_utilities.image_drift.variants import UnknownVariantError, Variant, resolve_variant
 
 pytestmark = pytest.mark.ci
 
@@ -71,7 +71,7 @@ def test_builder_render_does_not_swallow_builder_errors(tmp_path: Path) -> None:
     builder = cli_base.Builder(
         feature_regions=[],
         build=exploding_build,
-        variants={"master": {}},
+        variants={"master": Variant(name="Master")},
         default_variant="master",
         accepts_variant=True,
     )

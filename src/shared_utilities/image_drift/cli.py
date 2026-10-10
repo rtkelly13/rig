@@ -5,7 +5,7 @@ Any Python module that exports:
 
     FEATURE_REGIONS: list[FeatureRegion]
     build_svg_logo(output_path: Path, variant: str = ...) -> None
-    VARIANTS: dict[str, dict] (optional candidate variants for wave generation)
+    VARIANTS: dict[str, Variant] (optional candidate variants for wave generation)
     DEFAULT_VARIANT: str (optional tie-break variant)
 
 can be passed via ``--builder-module`` and this engine will drive

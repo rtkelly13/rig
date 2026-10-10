@@ -23,7 +23,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from shared_utilities.image_drift.svg_builder import FeatureRegion
-from shared_utilities.image_drift.variants import resolve_variant
+from shared_utilities.image_drift.variants import Variant, VariantRegistry, resolve_variant
 
 BUILDER_ASSETS = Path(__file__).parent / "builder_assets" / "rtkelly-labs"
 
@@ -35,21 +35,21 @@ FEATURE_REGIONS: list[FeatureRegion] = [
     FeatureRegion(key="bottom_right_loop", label="Bottom-Right Loop", x0=245, y0=240, x1=405, y1=400),
 ]
 
-VARIANTS: dict[str, dict[str, object]] = {
-    "master": {
-        "name": "Candidate 1 Master",
-        "description": (
-            "Resolution-independent vector logo for rtkelly-labs: isometric facets, "
-            "native multi-stop linear gradients, and zero staircase aliasing."
+VARIANTS: VariantRegistry = {
+    "master": Variant(
+        name="Candidate 1 Master",
+        description=(
+            "Resolution-independent vector logo for rtkelly-labs: isometric facets, native "
+            "multi-stop linear gradients, and zero staircase aliasing."
         ),
-    },
-    "favicon": {
-        "name": "Favicon Cut",
-        "description": (
+    ),
+    "favicon": Variant(
+        name="Favicon Cut",
+        description=(
             "High-contrast cut for 16-32px display. Same loop and beam geometry as the "
             "master, flattened to two tones with the drop shadow removed."
         ),
-    },
+    ),
 }
 
 DEFAULT_VARIANT = "master"

@@ -56,6 +56,7 @@ from shared_utilities.image_drift.metrics import (
 from shared_utilities.image_drift.svg_builder import (
     variant_style,
 )
+from shared_utilities.image_drift.variants import Variant
 
 if TYPE_CHECKING:
     pass
@@ -509,13 +510,15 @@ class _SpecRow:
 
 def _variant_spec(builder: Builder, key: str) -> list[_SpecRow]:
     """Human-readable summary of what makes this variant different."""
-    info = builder.variants.get(key, {})
+    info = builder.variants.get(key, Variant())
     style = variant_style(info)
     spec: list[_SpecRow] = []
-    for label, setting in (("tiling", "tiling"), ("cell", "cell"), ("tone", "tone")):
-        if setting in info:
-            value = info[setting]
-            spec.append(_SpecRow(label, f"{value:g}" if isinstance(value, (int, float)) else str(value)))
+    if info.tiling is not None:
+        spec.append(_SpecRow("tiling", info.tiling))
+    if info.cell is not None:
+        spec.append(_SpecRow("cell", f"{info.cell:g}"))
+    if info.tone is not None:
+        spec.append(_SpecRow("tone", info.tone))
     for label, setting in (
         ("frame", "frame_width"),
         ("trace", "trace_width"),
@@ -563,8 +566,8 @@ def _build_choose_gallery(
         candidates.append(
             {
                 "key": key,
-                "name": str(info.get("name", key)),
-                "description": str(info.get("description", "")),
+                "name": info.name or key,
+                "description": info.description,
                 "hero": data_uri(cand_png),
                 "sizes": _size_chips(image, tmp, f"chip_{key}"),
                 "spec": _variant_spec(builder, key),
@@ -572,9 +575,9 @@ def _build_choose_gallery(
             }
         )
         if socket_region is not None:
-            label = str(info.get("name", key)).split(":", maxsplit=1)[0]
+            label = (info.name or key).split(":", maxsplit=1)[0]
             detail_panels.append(SheetPanel(crop(image, socket_region.bbox), label))
-        console.print(f"  [cyan]▸ {info.get('name', key)}[/]")
+        console.print(f"  [cyan]▸ {info.name or key}[/]")
 
     socket_sheet = ""
     if detail_panels:
@@ -627,8 +630,8 @@ def _build_wave_gallery(
         candidates.append(
             _Candidate(
                 key=v_key,
-                name=str(v_info.get("name", f"Candidate {idx}")),
-                description=str(v_info.get("description", "")),
+                name=v_info.name or f"Candidate {idx}",
+                description=v_info.description,
                 composite_pct=composite,
                 full_pct=full_pct,
                 per_feature=per_feature,
@@ -637,9 +640,7 @@ def _build_wave_gallery(
                 svg_path=cand_svg,
             )
         )
-        console.print(
-            f"  [cyan]▸ {v_info.get('name')}:[/] composite [yellow]{composite:.2f}%[/] (frame {full_pct:.2f}%)"
-        )
+        console.print(f"  [cyan]▸ {v_info.name}:[/] composite [yellow]{composite:.2f}%[/] (frame {full_pct:.2f}%)")
 
     candidates.sort(key=lambda c: (c.composite_pct, c.key))
     spread = candidates[-1].composite_pct - candidates[0].composite_pct
@@ -742,11 +743,11 @@ def _build_single_gallery(builder: Builder, reference: Path, ref_hero_b64: str, 
         ref_crops[fr.key] = data_uri(ref_crop_path)
         feature_crops[fr.key] = data_uri(svg_crop_path)
 
-    info = builder.variants.get(variant or "", {})
+    info = builder.variants.get(variant or "", Variant())
     candidate = _Candidate(
         key=variant or "target",
-        name=str(info.get("name", svg.name)),
-        description=str(info.get("description", "")),
+        name=info.name or svg.name,
+        description=info.description,
         composite_pct=composite,
         full_pct=full_pct,
         per_feature=per_feature,

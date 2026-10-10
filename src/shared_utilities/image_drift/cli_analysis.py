@@ -73,7 +73,7 @@ def build(
         table.add_column("Description")
         for key, info in builder.variants.items():
             marker = " [green](default)[/]" if key == builder.default_variant else ""
-            table.add_row(key + marker, str(info.get("name", "")), str(info.get("description", "")))
+            table.add_row(key + marker, info.name, info.description)
         console.print(table)
         return
 

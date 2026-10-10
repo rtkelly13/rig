@@ -32,6 +32,7 @@ from svgwrite.container import Group
 
 from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.hex_geometry import Block, Box, Circuit, Node, Point, Rect
+from shared_utilities.image_drift.variants import Variant, VariantRegistry
 
 # ---------------------------------------------------------------------------
 # Measured canvas constants
@@ -244,46 +245,36 @@ STYLE_DEFAULTS: dict[str, float] = {
 }
 
 
-def variant_style(config: dict[str, object]) -> dict[str, float]:
+def variant_style(variant: Variant) -> dict[str, float]:
     """Merge a variant's style overrides over the defaults."""
-    style = dict(STYLE_DEFAULTS)
-    overrides = config.get("style")
-    if isinstance(overrides, dict):
-        style.update({key: float(value) for key, value in overrides.items()})
-    return style
+    return STYLE_DEFAULTS | variant.style
 
 
-VARIANTS: dict[str, dict[str, object]] = {
-    "favicon": {
-        "name": "Favicon",
-        "description": (
-            "Small-size cut: three fat columns and a heavier emitter, so the mark "
-            "still separates at 16-32px where five columns merge."
+VARIANTS: VariantRegistry = {
+    "favicon": Variant(
+        name="Favicon",
+        description=(
+            "Small-size cut: three fat columns and a heavier emitter, so the mark still "
+            "separates at 16-32px where five columns merge."
         ),
-        "mark": "columns",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "warm",
-        "style": {
-            "column_gap": 30.0,
-            "column_segment": 86.0,
-            "trace_width": 9.0,
-            "glow_wide": 4.0,
-            "glow_tight": 1.5,
-        },
-    },
-    "columns": {
-        "name": "Direction A: Interlocking Columns",
-        "description": (
-            "Columnar - the Parquet property - with a progressive parquet bond "
-            "and an emitter dot above the centre column."
+        mark="columns",
+        tiling="rhombille",
+        cell=52.3,
+        tone="warm",
+        style={"column_gap": 30.0, "column_segment": 86.0, "trace_width": 9.0, "glow_wide": 4.0, "glow_tight": 1.5},
+    ),
+    "columns": Variant(
+        name="Direction A: Interlocking Columns",
+        description=(
+            "Columnar - the Parquet property - with a progressive parquet bond and an emitter"
+            " dot above the centre column."
         ),
-        "mark": "columns",
-        "tiling": "rhombille",
-        "cell": 52.3,
-        "tone": "warm",
-        "style": {"glow_wide": 7.0, "glow_tight": 2.0},
-    },
+        mark="columns",
+        tiling="rhombille",
+        cell=52.3,
+        tone="warm",
+        style={"glow_wide": 7.0, "glow_tight": 2.0},
+    ),
 }
 
 
@@ -536,7 +527,7 @@ def build_svg_logo(
     """
     config = VARIANTS.get(variant, VARIANTS[DEFAULT_VARIANT])
     style = variant_style(config)
-    tone = TONES[str(config.get("tone", "warm"))]
+    tone = TONES[config.tone or "warm"]
 
     dwg = prepare_document(output_path, width, height, style, tone)
     _add_column_mark(dwg, style)
