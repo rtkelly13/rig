@@ -118,7 +118,7 @@ def quantize_svg_coordinates(svg_text: str, precision: int | None = None) -> str
             if cmds:
                 elem.attrib["d"] = serialize_path_d(cmds, precision=precision)
 
-    return ElementTree.tostring(root, encoding="utf-8").decode("utf-8")
+    return ElementTree.tostring(root, encoding="unicode")
 
 
 def syntactic_minify_svg(

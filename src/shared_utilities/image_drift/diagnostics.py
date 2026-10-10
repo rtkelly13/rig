@@ -19,6 +19,7 @@ import numpy as np
 from shared_utilities.image_drift.geometry import FloatArray
 from shared_utilities.image_drift.imaging import NORMALISED_SIZE, load_normalised
 from shared_utilities.image_drift.metrics import compute_psnr, compute_ssim
+from shared_utilities.image_drift.numeric import axis_length, correlation_pct, gradient_magnitude, rms
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ def compute_boundary_bias(
     bias = float(np.mean(diff_lum))
 
     # Scale to typical [-1.0 .. +1.0] range
-    return float(np.clip(bias * 10.0, -1.0, 1.0))
+    return min(1.0, max(-1.0, bias * 10.0))
 
 
 def locate_spatial_hotspots(
@@ -126,7 +127,7 @@ def locate_spatial_hotspots(
     top_k: int = 4,
 ) -> list[HotspotRegion]:
     """Find concentrated spatial drift clusters across the image grid."""
-    height, width, _ = arr_ref.shape
+    height, width = axis_length(arr_ref, 0), axis_length(arr_ref, 1)
     cell_h = max(1, height // grid_divisions)
     cell_w = max(1, width // grid_divisions)
 
@@ -263,7 +264,7 @@ def analyze_decomposed_drift(
 
     # Full composite metrics
     abs_diff = np.abs(arr_ref - arr_ren)
-    total_rmse = float(np.sqrt(np.mean(abs_diff**2)) / 255.0 * 100.0)
+    total_rmse = rms(abs_diff) / 255.0 * 100.0
     ssim = compute_ssim(arr_ref, arr_ren)
     psnr_db = compute_psnr(arr_ref, arr_ren)
 
@@ -274,20 +275,15 @@ def analyze_decomposed_drift(
     lum_diff = np.abs(y_ref - y_ren)
     chrom_diff = np.sqrt(np.sum((ycc_ref.cbcr - ycc_ren.cbcr) ** 2, axis=2))
 
-    lum_rmse = float(np.sqrt(np.mean(lum_diff**2)) / 255.0 * 100.0)
+    lum_rmse = rms(lum_diff) / 255.0 * 100.0
     # Divide chrominance by sqrt(2) to normalize against dual CbCr channels
-    chrom_rmse = float(np.sqrt(np.mean(chrom_diff**2)) / (255.0 * math.sqrt(2.0)) * 100.0)
+    chrom_rmse = rms(chrom_diff) / (255.0 * math.sqrt(2.0)) * 100.0
     color_ratio = float(chrom_rmse / max(0.01, lum_rmse))
 
     # High-frequency gradient field correlation
-    gy_ref, gx_ref = np.gradient(y_ref)
-    gy_ren, gx_ren = np.gradient(y_ren)
-    grad_ref: FloatArray = np.sqrt(gx_ref**2 + gy_ref**2)
-    grad_ren: FloatArray = np.sqrt(gx_ren**2 + gy_ren**2)
-
-    cov = np.cov(grad_ref.flatten(), grad_ren.flatten())
-    denom = float(np.sqrt(cov[0, 0] * cov[1, 1]))
-    edge_corr = float(cov[0, 1] / denom * 100.0) if denom > 0 else 100.0
+    grad_ref = gradient_magnitude(y_ref)
+    grad_ren = gradient_magnitude(y_ren)
+    edge_corr = correlation_pct(grad_ref, grad_ren)
 
     # Boundary dilation / erosion
     boundary_bias = compute_boundary_bias(y_ref, y_ren, grad_ref, grad_ren)

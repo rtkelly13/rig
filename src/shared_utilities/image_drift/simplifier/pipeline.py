@@ -67,7 +67,7 @@ def simplify_svg_document(
                     simplified_d = simplify_path_geometry(original_d, tolerance=tolerance)
                     elem.attrib["d"] = simplified_d
 
-            current = ElementTree.tostring(root, encoding="utf-8").decode("utf-8")
+            current = ElementTree.tostring(root, encoding="unicode")
         except ElementTree.ParseError:
             pass
 

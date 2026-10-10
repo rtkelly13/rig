@@ -6,6 +6,7 @@ pulling in numpy, and score without pulling in Playwright.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,7 @@ from PIL import Image
 
 from shared_utilities.image_drift.geometry import CropBox, FloatArray
 from shared_utilities.image_drift.imaging import NORMALISED_SIZE, load_normalised
+from shared_utilities.image_drift.numeric import axis_length, rms
 
 # How much of the composite comes from the full frame versus the mean of the
 # feature regions. Full-frame RMSE alone is dominated by the large flat areas,
@@ -87,7 +89,7 @@ def compute_ssim(arr1: FloatArray, arr2: FloatArray) -> float:
     c1 = (0.01 * 255.0) ** 2
     c2 = (0.03 * 255.0) ** 2
 
-    h, w = g1.shape[:2]
+    h, w = axis_length(g1, 0), axis_length(g1, 1)
     bh, bw = max(1, h // 16), max(1, w // 16)
 
     scores: list[float] = []
@@ -111,7 +113,7 @@ def compute_psnr(arr1: FloatArray, arr2: FloatArray) -> float:
     mse = float(np.mean((arr1 - arr2) ** 2))
     if mse <= 1e-10:
         return float("inf")
-    return float(20.0 * np.log10(255.0 / np.sqrt(mse)))
+    return 20.0 * math.log10(255.0 / math.sqrt(mse))
 
 
 def compute_drift(
@@ -134,11 +136,11 @@ def compute_drift(
     arr_ref, arr_render = _as_array(reference), _as_array(render)
     abs_diff = np.abs(arr_ref - arr_render)
     mean_diff = np.mean(abs_diff, axis=2)
-    rmse_pct = float(np.sqrt(np.mean(abs_diff**2)) / 255.0 * 100.0)
+    rmse_pct = rms(abs_diff) / 255.0 * 100.0
     ssim = compute_ssim(arr_ref, arr_render)
     psnr_db = compute_psnr(arr_ref, arr_render)
 
-    height, width, _ = arr_ref.shape
+    height, width = axis_length(arr_ref, 0), axis_length(arr_ref, 1)
     cell_h, cell_w = max(1, height // GRID_SIZE), max(1, width // GRID_SIZE)
     grid: list[GridCell] = []
     for row in range(GRID_SIZE):

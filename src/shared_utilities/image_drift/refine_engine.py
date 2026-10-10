@@ -20,6 +20,7 @@ Optimization pipeline:
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 from dataclasses import dataclass
@@ -30,12 +31,15 @@ from PIL import Image
 from rich.console import Console
 from rich.table import Table
 
-from shared_utilities.image_drift.geometry import FloatArray
 from shared_utilities.image_drift.imaging import chromium_available, render_svg
 from shared_utilities.image_drift.labs_builder import build_svg_logo
 from shared_utilities.image_drift.metrics import compute_ssim
+from shared_utilities.image_drift.numeric import correlation_pct, gradient_magnitude, rms
 
 console = Console()
+
+_PATH_TOKEN = re.compile(r"([MLZ])|(-?\d+),(-?\d+)")
+_PATH_ELEMENT = re.compile(r"<path d=\"([^\"]+)\"([^>]+)/>")
 
 
 @dataclass(frozen=True)
@@ -110,16 +114,16 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
     ren_arr = np.array(ren_img.convert("RGBA"), dtype=np.float32)[:, :, :3]
 
     # Full frame RMSE & PSNR
-    full_rmse_val = float(np.sqrt(np.mean((ref_arr - ren_arr) ** 2)))
+    full_rmse_val = rms(ref_arr - ren_arr)
     full_rmse_pct = (full_rmse_val / 255.0) * 100.0
-    full_psnr = float(20.0 * np.log10(255.0 / full_rmse_val)) if full_rmse_val > 0 else 99.0
+    full_psnr = 20.0 * math.log10(255.0 / full_rmse_val) if full_rmse_val > 0 else 99.0
     full_ssim = float(compute_ssim(ref_arr, ren_arr) * 100.0)
 
     # 5 Isolated Feature Regions on 1024x1024 canvas
     def score(region: _Region) -> _RegionScore:
         r_crop = ref_arr[region.top : region.bottom, region.left : region.right]
         s_crop = ren_arr[region.top : region.bottom, region.left : region.right]
-        r_rmse_val = float(np.sqrt(np.mean((r_crop - s_crop) ** 2)))
+        r_rmse_val = rms(r_crop - s_crop)
         r_rmse_pct = (r_rmse_val / 255.0) * 100.0
         r_ssim = float(compute_ssim(r_crop, s_crop) * 100.0)
         return _RegionScore(r_rmse_pct, r_ssim)
@@ -133,15 +137,11 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
     # High-frequency edge gradient correlation via Sobel filter
     gray_ref = np.mean(ref_arr, axis=2)
     gray_ren = np.mean(ren_arr, axis=2)
-    gx_ref, gy_ref = np.gradient(gray_ref)
-    gx_ren, gy_ren = np.gradient(gray_ren)
-    grad_ref: FloatArray = np.sqrt(gx_ref**2 + gy_ref**2)
-    grad_ren: FloatArray = np.sqrt(gx_ren**2 + gy_ren**2)
+    grad_ref = gradient_magnitude(gray_ref)
+    grad_ren = gradient_magnitude(gray_ren)
 
     edge_diff = float(np.mean(np.abs(grad_ref - grad_ren)))
-    cov = np.cov(grad_ref.flatten(), grad_ren.flatten())
-    denom = np.sqrt(cov[0, 0] * cov[1, 1])
-    edge_corr = float(cov[0, 1] / denom * 100.0) if denom > 0 else 100.0
+    edge_corr = correlation_pct(grad_ref, grad_ren)
 
     # Composite loss function (Lower is better)
     composite_loss = (
@@ -199,12 +199,14 @@ def rdp_simplify(points: list[GridPoint], epsilon: float = 2.5) -> list[GridPoin
 
 def simplify_path_d(d_str: str, epsilon: float = 2.5) -> str:
     """Simplify path data d string, keeping subpaths and command structure clean."""
-    tokens = re.findall(r"([MLZ])|(-?\d+),(-?\d+)", d_str)
     subpaths: list[list[GridPoint]] = []
     current: list[GridPoint] = []
     is_closed: list[bool] = []
 
-    for cmd, x_str, y_str in tokens:
+    for match in _PATH_TOKEN.finditer(d_str):
+        cmd = match.group(1) or ""
+        x_str = match.group(2) or ""
+        y_str = match.group(3) or ""
         if cmd == "M":
             if current:
                 subpaths.append(current)
@@ -337,9 +339,10 @@ class LogoRefinementEngine:
         )
 
         # Stage 2: Regularize CAD Edges (Simplify micro-staircase points)
-        paths = re.findall(r"<path d=\"([^\"]+)\"([^>]+)/>", best_svg)
         reg_paths: list[str] = []
-        for d, rest in paths:
+        for match in _PATH_ELEMENT.finditer(best_svg):
+            d = match.group(1) or ""
+            rest = match.group(2) or ""
             if d == "M0,0 L1024,0 L1024,1024 L0,1024 Z":
                 reg_paths.append(f'<path d="{d}"{rest}/>')
             else:
