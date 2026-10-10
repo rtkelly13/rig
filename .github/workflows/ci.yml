@@ -137,16 +137,32 @@ jobs:
           retention-days: 400
           overwrite: true
 
+  test-windows:
+    name: test-windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --dev
+      - name: Install Playwright Chromium
+        run: uv run playwright install chromium
+      - name: Run tests
+        run: uv run pytest -m "not integration" -p no:cacheprovider --basetemp="${{ runner.temp }}/pytest" -ra
+
   ci:
     name: ci
     if: always()
-    needs: [lint, test]
+    needs: [lint, test, test-windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Verify all required jobs succeeded
-        run: |
-          if [ "${{ needs.lint.result }}" != "success" ] || [ "${{ needs.test.result }}" != "success" ]; then
-            echo "::error::One or more required jobs failed."
-            exit 1
-          fi
-          echo "All checks passed."
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/require_jobs_succeeded.py

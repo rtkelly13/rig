@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import subprocess
 
 from shared_utilities.repo_governance.agents_md_audit import (
     WAIVER_FILENAME,
@@ -18,6 +19,7 @@ from shared_utilities.repo_governance.agents_md_audit import (
     strip_code,
 )
 from shared_utilities.repo_governance.policy_config import AgentsMdRules
+from tests.links import file_symlink_or_skip
 
 GOOD_ROOT = """# thing
 
@@ -109,8 +111,40 @@ def test_claude_md_copy_is_flagged_but_symlink_is_not(tmp_path: pathlib.Path) ->
     assert [f.check for f in audit_repo(repo, AgentsMdRules(claude_md="symlink")).findings] == ["claude-md-shape"]
 
     copy.unlink()
-    copy.symlink_to("AGENTS.md")
+    file_symlink_or_skip(copy, "AGENTS.md")
     assert audit_repo(repo, AgentsMdRules(claude_md="symlink")).findings == []
+
+
+def _git(repo: pathlib.Path, *args: str, stdin: str | None = None) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], input=stdin, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_claude_md_symlink_checked_out_as_a_placeholder_file_is_not_flagged(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "init", "-q")
+    (repo / "CLAUDE.md").write_text("AGENTS.md", encoding="utf-8")
+    blob = _git(repo, "hash-object", "-w", "--stdin", stdin="AGENTS.md")
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},CLAUDE.md")
+    assert audit_repo(repo, AgentsMdRules(claude_md="symlink")).findings == []
+
+
+def test_placeholder_edited_into_a_real_file_is_flagged(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "init", "-q")
+    blob = _git(repo, "hash-object", "-w", "--stdin", stdin="AGENTS.md")
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},CLAUDE.md")
+    (repo / "CLAUDE.md").write_text("# Claude\n\nInstructions that drift from AGENTS.md\n", encoding="utf-8")
+    assert [f.check for f in audit_repo(repo, AgentsMdRules(claude_md="symlink")).findings] == ["claude-md-shape"]
+
+
+def test_committed_regular_file_naming_agents_md_is_flagged(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "init", "-q")
+    (repo / "CLAUDE.md").write_text("AGENTS.md", encoding="utf-8")
+    _git(repo, "add", "CLAUDE.md")
+    assert [f.check for f in audit_repo(repo, AgentsMdRules(claude_md="symlink")).findings] == ["claude-md-shape"]
 
 
 def test_generation_marker_fails(tmp_path: pathlib.Path) -> None:

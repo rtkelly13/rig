@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from shared_utilities.fs_links import is_link
 from shared_utilities.skills.engine import (
     audit_skill_symlinks,
     discover_all_skills,
@@ -14,6 +15,7 @@ from shared_utilities.skills.engine import (
 )
 from shared_utilities.skills.models import CliSystem
 from shared_utilities.workspace.cli import app
+from tests.links import dangling_dir_link, dir_link
 
 runner = CliRunner()
 
@@ -127,7 +129,7 @@ def test_sync_and_audit_symlinks(mock_skills_env):
         # Verify actual symlink target
         sys_dir = get_system_directory(sys, home=fake_home)
         link = sys_dir / "tdd"
-        assert link.is_symlink()
+        assert is_link(link)
         assert (link / "SKILL.md").is_file()
 
 
@@ -142,14 +144,14 @@ def test_prune_broken_and_stale_symlinks(mock_skills_env):
 
     # Inject a broken symlink (points to nonexistent path)
     broken_link = claude_dir / "broken-skill"
-    broken_link.symlink_to(sources_dir / "nonexistent-target")
+    dangling_dir_link(broken_link, sources_dir / "nonexistent-target")
 
     # Inject a stale valid symlink (points to valid dir, but not in current catalog)
     stale_target = fake_home / "some-external-folder"
     stale_target.mkdir()
     (stale_target / "SKILL.md").write_text("# Other", encoding="utf-8")
     stale_link = claude_dir / "stale-skill"
-    stale_link.symlink_to(stale_target)
+    dir_link(stale_link, stale_target)
 
     # Audit detects both broken and stale
     report = audit_skill_symlinks(systems=systems, home=fake_home, search_paths=[sources_dir])
@@ -453,8 +455,8 @@ def test_disabled_skills_loading_saving_and_filtering(tmp_path: Path):
         use_disabled_skills=False,
     )
     opencode_dir = fake_home / ".config" / "opencode" / "skills"
-    assert (opencode_dir / "beta").is_symlink()
-    assert (opencode_dir / "gamma").is_symlink()
+    assert is_link(opencode_dir / "beta")
+    assert is_link(opencode_dir / "gamma")
     assert not (opencode_dir / "alpha").exists()
 
     # 6. Re-enable alpha
@@ -470,7 +472,7 @@ def test_disabled_skills_loading_saving_and_filtering(tmp_path: Path):
         disabled_skills=[],
         use_disabled_skills=False,
     )
-    assert (opencode_dir / "alpha").is_symlink()
+    assert is_link(opencode_dir / "alpha")
 
 
 @pytest.mark.ci
@@ -488,7 +490,7 @@ def test_skill_activation_overlay_is_reversible_and_idempotent(tmp_path: Path):
     activate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
 
     link = home / ".config" / "opencode" / "skills" / "hidden"
-    assert link.is_symlink()
+    assert is_link(link)
     assert load_skill_activation_state(home) == ["hidden"]
 
     deactivate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
@@ -512,7 +514,7 @@ def test_deactivating_one_system_keeps_other_system_overlay_state(tmp_path: Path
     deactivate_skills(["hidden"], systems=[CliSystem.OPENCODE], home=home, search_paths=[sources_dir])
 
     assert not (home / ".config" / "opencode" / "skills" / "hidden").exists()
-    assert (home / ".claude" / "skills" / "hidden").is_symlink()
+    assert is_link(home / ".claude" / "skills" / "hidden")
     assert load_skill_activation_state(home) == ["hidden"]
 
     deactivate_skills(["hidden"], systems=[CliSystem.CLAUDE], home=home, search_paths=[sources_dir])
@@ -583,7 +585,7 @@ def test_prune_never_removes_agent_owned_directories(mock_skills_env):
 
     sync_skill_symlinks(systems=systems, prune=True, home=fake_home, search_paths=[sources_dir])
 
-    assert synced.is_dir() and not synced.is_symlink()
+    assert synced.is_dir() and not is_link(synced)
     assert (synced / "bucket-abc123").read_text(encoding="utf-8") == "agent state"
     assert loose_file.is_file()
     assert (claude_dir / "tdd").exists()
@@ -599,17 +601,17 @@ def test_prune_still_removes_stale_and_dangling_links(mock_skills_env):
     claude_dir = get_system_directory(CliSystem.CLAUDE, home=fake_home)
 
     dangling = claude_dir / "dangling-skill"
-    dangling.symlink_to(sources_dir / "gone")
+    dangling_dir_link(dangling, sources_dir / "gone")
 
     external = fake_home / "external-skill"
     external.mkdir()
     stale = claude_dir / "stale-skill"
-    stale.symlink_to(external)
+    dir_link(stale, external)
 
     sync_skill_symlinks(systems=systems, prune=True, home=fake_home, search_paths=[sources_dir])
 
-    assert not dangling.is_symlink()
-    assert not stale.is_symlink()
+    assert not is_link(dangling)
+    assert not is_link(stale)
     assert external.is_dir()  # only the link goes, never the target
     assert (claude_dir / "tdd").exists()
 

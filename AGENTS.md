@@ -52,6 +52,15 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 - `@pytest.mark.windows` — requires Windows OS with pyvda/win32 APIs
 - `@pytest.mark.integration` — requires live state (open windows, virtual desktops running)
 
+CI runs the suite twice: `test` on Ubuntu (with coverage, `windows` tests auto-skipped) and `test-windows` on `windows-latest`, which runs `pytest -m "not integration"`. Anything that drives a real desktop, window or UI Automation tree must carry `integration`, or it will run on the Windows runner.
+
+Test isolation guards (autouse, so new tests get them for free):
+
+- `tests/conftest.py` points `LOCALAPPDATA` and `APPDATA` at per-test temp dirs and clears `DESKTOP_MANAGER_LOG_DIR`, so no test writes into the live runtime, restore logs or plans.
+- `tests/desktop_manager/integration/conftest.py` fakes desktop navigation, reports every process as not running, and fails a test that reaches the real `move_existing_window_to_entry`. A test exercising window reuse patches that move itself.
+
+Windows portability: create directory links with `tests/links.py` (junctions need no privilege; file symlinks skip without Developer Mode), and read and write text with `encoding="utf-8"`.
+
 ## Standards
 
 - **Package Manager**: `uv` for Python, `pnpm` for the Tailwind build

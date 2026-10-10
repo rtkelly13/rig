@@ -133,6 +133,7 @@ ignore = [
 "src/desktop_manager/chrome/window_info.py" = ["TID251"]
 "src/desktop_manager/processes.py" = ["TID251"]
 "src/desktop_manager/projects.py" = ["TID251"]
+"src/shared_utilities/fs_links.py" = ["TID251"]
 "src/desktop_manager/terminal_init.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]

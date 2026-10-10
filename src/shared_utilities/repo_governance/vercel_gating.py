@@ -325,7 +325,7 @@ def _read_json[T](kind: type[T], path: pathlib.Path) -> T | None:
     """A JSON file decoded as ``kind``, or ``None`` when it is unreadable, malformed or misshapen."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     return try_decode_json(kind, text)
 

@@ -8,6 +8,7 @@ import pathlib
 import pytest
 
 from shared_utilities.estate import apps, downloads
+from tests.links import dangling_dir_link
 
 
 @pytest.mark.ci
@@ -145,7 +146,7 @@ def test_cloud_duplicate_requires_matching_content(tmp_path: pathlib.Path) -> No
 def test_scan_downloads_skips_broken_symlink(tmp_path: pathlib.Path) -> None:
     dl_dir = tmp_path / "Downloads"
     dl_dir.mkdir()
-    (dl_dir / "dangling").symlink_to(tmp_path / "missing")
+    dangling_dir_link(dl_dir / "dangling", tmp_path / "missing")
     (dl_dir / "real.bin").write_bytes(b"x" * 100)
     items = downloads.scan_downloads(dl_dir, min_size=10, cloud_roots=[])
     assert [i.name for i in items] == ["real.bin"]

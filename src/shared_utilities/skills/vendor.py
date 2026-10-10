@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from rich.console import Console
 
+from shared_utilities.fs_links import is_link
 from shared_utilities.skills.engine import get_canonical_repo_skills_dir
 
 console = Console()
@@ -198,7 +199,7 @@ def extract_vendor_skills(
         skill_dest_folder = vendor_dest / skill_name
 
         if skill_dest_folder.exists():
-            if skill_dest_folder.is_symlink():
+            if is_link(skill_dest_folder):
                 skill_dest_folder.unlink()
             elif skill_dest_folder.is_dir():
                 shutil.rmtree(skill_dest_folder)

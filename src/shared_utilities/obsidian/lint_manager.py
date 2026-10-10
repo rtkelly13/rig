@@ -686,7 +686,7 @@ class VaultLinter:
 
     def _report_item(self, failure: MetadataFailure) -> MetadataReportItem:
         return MetadataReportItem(
-            path=str(failure.path.relative_to(self.vault_path)),
+            path=failure.path.relative_to(self.vault_path).as_posix(),
             code=failure.code,
             reason=failure.reason,
             severity=failure.severity,
@@ -701,14 +701,14 @@ class VaultLinter:
 
         grouped_filename_issues: dict[str, FilenameReport] = {}
         for issue in filename_issues:
-            rel_path = str(issue.path.relative_to(self.vault_path))
+            rel_path = issue.path.relative_to(self.vault_path).as_posix()
             grouped = grouped_filename_issues.get(rel_path)
             if grouped is None:
                 grouped = grouped_filename_issues[rel_path] = FilenameReport(
                     path=rel_path,
                     severity=issue.severity,
                     reason=self._filename_reason(issue.path, issue.suggested_stem),
-                    suggested_path=str(issue.suggested_path.relative_to(self.vault_path)),
+                    suggested_path=issue.suggested_path.relative_to(self.vault_path).as_posix(),
                 )
             grouped.codes.append(issue.code)
 
@@ -721,7 +721,8 @@ class VaultLinter:
             ),
             filenames=tuple(sorted(grouped_filename_issues.values(), key=lambda item: item.path)),
             duplicates={
-                key: [str(path.relative_to(self.vault_path)) for path in files] for key, files in duplicates.items()
+                key: [path.relative_to(self.vault_path).as_posix() for path in files]
+                for key, files in duplicates.items()
             },
         )
 

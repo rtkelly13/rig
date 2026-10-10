@@ -29,10 +29,10 @@ def mock_vault(tmp_path):
     (vault / "Templates").mkdir()
 
     # Notes
-    (vault / "Areas" / "Career.md").write_text("Reference to [[Resources/Books]]")
-    (vault / "Resources" / "Books.md").write_text("No references here.")
-    (vault / "Resources" / "Orphan.md").write_text("I am alone.")
-    (vault / "Templates" / "T1.md").write_text("Template")
+    (vault / "Areas" / "Career.md").write_text("Reference to [[Resources/Books]]", encoding="utf-8")
+    (vault / "Resources" / "Books.md").write_text("No references here.", encoding="utf-8")
+    (vault / "Resources" / "Orphan.md").write_text("I am alone.", encoding="utf-8")
+    (vault / "Templates" / "T1.md").write_text("Template", encoding="utf-8")
 
     return vault
 
@@ -79,7 +79,7 @@ def test_link_orphan_to_parent(mock_vault):
     linked_hub = link_orphan_to_parent(mock_vault, orphan)
 
     assert linked_hub == "Resources.md"
-    content = hub.read_text()
+    content = hub.read_text(encoding="utf-8")
     assert "[[" + orphan + "]]" in content
 
 
@@ -100,11 +100,11 @@ def test_run_root_hub(mock_native, mock_vault_path, mock_vault):
     assert (mock_vault / "Areas.md").exists()
     assert (mock_vault / "Resources.md").exists()
 
-    home_content = (mock_vault / "Home.md").read_text()
+    home_content = (mock_vault / "Home.md").read_text(encoding="utf-8")
     assert "[[Projects]]" in home_content
 
     # P1.md should be linked in Projects.md
-    p_hub_content = (mock_vault / "Projects.md").read_text()
+    p_hub_content = (mock_vault / "Projects.md").read_text(encoding="utf-8")
     assert "[[Projects/P1.md]]" in p_hub_content
 
 
@@ -292,7 +292,7 @@ def test_run_link_orphans_links_and_counts(mock_native, mock_vault_path, mock_va
     assert result.orphans_found >= 2
     assert result.linked == 1
     assert any("Resources/Orphan.md -> Resources.md" in msg for msg in logs)
-    assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text()
+    assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text(encoding="utf-8")
 
 
 @patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
@@ -306,7 +306,7 @@ def test_run_link_orphans_without_log_still_counts(mock_native, mock_vault_path,
 
     # the linked counter is independent of the optional log callback
     assert result.linked == 1
-    assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text()
+    assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text(encoding="utf-8")
 
 
 # ── run_root_hub ──────────────────────────────────────────────────────────────
@@ -340,7 +340,7 @@ def test_run_root_hub_with_existing_home(mock_native, mock_vault_path, mock_vaul
 
     result = run_root_hub()
 
-    home_content = (mock_vault / "Home.md").read_text()
+    home_content = (mock_vault / "Home.md").read_text(encoding="utf-8")
     assert "# Existing Home" in home_content
     assert "[[Resources]]" in home_content
     assert result.hubs_created >= 2  # Areas.md + Resources.md at minimum

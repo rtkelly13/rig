@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -50,6 +51,28 @@ def isolate_trace_output(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyte
     monkeypatch.setenv("SHARED_UTILITIES_TRACE_DIR", str(trace_dir))
     yield trace_dir
     tracing.shutdown_tracing()
+
+
+@pytest.fixture(autouse=True)
+def isolate_app_state_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Point per-user app state at temp directories, never the developer's own.
+
+    Runtime copies, restore logs, Chrome tab state and the default workspace plan all
+    live under ``%LOCALAPPDATA%`` or ``%APPDATA%``. A test that forgets to redirect
+    them writes into the live install — restore logs from test runs turned up in the
+    real ``workspace-restore/logs``. ``DESKTOP_MANAGER_LOG_DIR`` is cleared too:
+    ``current_environment()`` sets it process-wide with ``setdefault``, so one test's
+    value would otherwise leak into every later one.
+
+    Playwright finds its browsers under ``%LOCALAPPDATA%``, so its path is pinned to
+    the real install first.
+    """
+    real_local = os.environ.get("LOCALAPPDATA")
+    if real_local and "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
+        monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(Path(real_local) / "ms-playwright"))
+    monkeypatch.delenv("DESKTOP_MANAGER_LOG_DIR", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("localappdata")))
+    monkeypatch.setenv("APPDATA", str(tmp_path_factory.mktemp("appdata")))
 
 
 def pytest_collection_modifyitems(config, items) -> None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import pathlib
 import re
+import subprocess
 from collections.abc import Iterable, Sequence
 from enum import StrEnum
 
@@ -333,6 +334,46 @@ def check_docs_orphans(repo_path: pathlib.Path, docs: Sequence[pathlib.Path]) ->
     return out
 
 
+_GIT_SYMLINK_MODE = "120000"
+
+
+def _is_symlink_or_placeholder(path: pathlib.Path) -> bool:
+    """A symlink, or the plain file git writes in place of a committed symlink.
+
+    Without symlink support (Windows with ``core.symlinks=false``) git checks a
+    symlink out as a regular file holding just the target path. The index still
+    records it with the symlink mode, so it is the same committed link, not a copy
+    that can drift. A regular file that merely contains ``AGENTS.md`` is not.
+    """
+    if path.is_symlink():
+        return True
+    return _git_index_mode(path) == _GIT_SYMLINK_MODE and _names_agents_md(path)
+
+
+def _names_agents_md(path: pathlib.Path) -> bool:
+    """Whether the checked-out placeholder still holds just the link target."""
+    try:
+        return path.read_text(encoding="utf-8").strip() == "AGENTS.md"
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _git_index_mode(path: pathlib.Path) -> str | None:
+    """The file mode git's index records for *path*, or None if untracked or not a repo."""
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(path.parent), "ls-files", "--stage", "--", path.name],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fields = listed.stdout.split(maxsplit=1)
+    return fields[0] if listed.returncode == 0 and fields else None
+
+
 def check_claude_md(repo_path: pathlib.Path, rules: AgentsMdRules) -> list[Finding]:
     """Enforce the shape of `CLAUDE.md` — a symlink, or absent."""
     if rules.claude_md == "any":
@@ -348,7 +389,7 @@ def check_claude_md(repo_path: pathlib.Path, rules: AgentsMdRules) -> list[Findi
                 message="Policy is `absent`, but this file exists. Agents read AGENTS.md directly.",
             )
         ]
-    if rules.claude_md == "symlink" and exists and not path.is_symlink():
+    if rules.claude_md == "symlink" and exists and not _is_symlink_or_placeholder(path):
         return [
             Finding(
                 check="claude-md-shape",

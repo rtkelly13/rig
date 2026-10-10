@@ -201,7 +201,11 @@ def test_restore_workspace_retries_desktop_when_completion_check_fails(monkeypat
             ]
         return []
 
+    def fake_move_vanished_window(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("window 101 vanished before it could be moved")
+
     monkeypatch.setattr("desktop_manager.win32.inventory.inventory_reusable_windows", fake_inventory_reusable_windows)
+    monkeypatch.setattr("desktop_manager.window_reuse.move_existing_window_to_entry", fake_move_vanished_window)
     monkeypatch.setattr(
         "desktop_manager.win32.inventory.collect_windows_matching_process", lambda *_args, **_kwargs: []
     )
@@ -241,6 +245,7 @@ def test_restore_workspace_retries_desktop_when_completion_check_fails(monkeypat
     assert "Desktop 1 completion check failed on attempt 1" in log_text
     assert "Retrying desktop 1: attempt 2 of 3" in log_text
     assert "Desktop 1 completion check passed on attempt 2" in log_text
+    assert "window 101 vanished before it could be moved" in log_text
 
 
 @pytest.mark.windows
@@ -572,6 +577,12 @@ def test_restore_workspace_falls_back_to_launch_when_reuse_move_fails(monkeypatc
     )
     launched: list[str] = []
     monkeypatch.setattr("desktop_manager.launching.launch_entry", lambda entry, _subs: launched.append(entry.name))
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_for_entry", lambda *_args, **_kwargs: WindowMatch(hwnd=123)
+    )
+    monkeypatch.setattr(
+        "desktop_manager.win32.entry_windows.wait_for_window_title_change", lambda *_args, **_kwargs: first_entry.name
+    )
     monkeypatch.setattr(
         "desktop_manager.win32.entry_windows.apply_window_placement",
         lambda *_args, **_kwargs: PlacementOutcome(placed=True),

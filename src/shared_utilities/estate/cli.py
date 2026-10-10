@@ -96,7 +96,7 @@ def _short(path: pathlib.Path | str, clone: pathlib.Path) -> str:
     """
     candidate = pathlib.Path(path)
     try:
-        return str(candidate.relative_to(clone)) or "."
+        return candidate.relative_to(clone).as_posix()
     except ValueError:
         return str(candidate)
 

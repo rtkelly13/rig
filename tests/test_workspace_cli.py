@@ -20,6 +20,7 @@ from shared_utilities.workspace.models import (
     EstateItem,
     EstateItemKind,
 )
+from tests.links import file_symlink_or_skip
 
 runner = CliRunner()
 
@@ -162,6 +163,17 @@ def test_cli_audit_strict(mock_estate: tuple[pathlib.Path, pathlib.Path]):
     assert res.exit_code == 1
 
 
+def test_sync_estate_router_removes_a_claude_md_symlink(mock_estate: tuple[pathlib.Path, pathlib.Path]):
+    """A pre-existing symlink is cleaned up, so repeated syncs converge on absent."""
+    estate_dir, config_file = mock_estate
+    specs = load_managed_specs(config_file)
+    sync_estate_router(estate_dir, specs)
+
+    file_symlink_or_skip(estate_dir / "CLAUDE.md", "AGENTS.md")
+    sync_estate_router(estate_dir, specs)
+    assert not (estate_dir / "CLAUDE.md").is_symlink()
+
+
 def test_sync_engine_router_and_workspace(mock_estate: tuple[pathlib.Path, pathlib.Path]):
     estate_dir, config_file = mock_estate
     specs = load_managed_specs(config_file)
@@ -170,11 +182,6 @@ def test_sync_engine_router_and_workspace(mock_estate: tuple[pathlib.Path, pathl
     assert agents_path.is_file()
     # Claude Code reads AGENTS.md natively; no CLAUDE.md shim is generated.
     assert not (estate_dir / "CLAUDE.md").exists()
-
-    # A pre-existing symlink is cleaned up, so repeated syncs converge on absent.
-    (estate_dir / "CLAUDE.md").symlink_to("AGENTS.md")
-    sync_estate_router(estate_dir, specs)
-    assert not (estate_dir / "CLAUDE.md").is_symlink()
 
     # A real CLAUDE.md is somebody's content - never delete it.
     (estate_dir / "CLAUDE.md").write_text("# hand written\n", encoding="utf-8")

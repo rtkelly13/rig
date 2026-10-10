@@ -123,3 +123,27 @@ def fake_desktop_navigation(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[s
     monkeypatch.setattr("time.sleep", tracker["sleeps"].append)
 
     yield tracker
+
+
+@pytest.fixture(autouse=True)
+def no_live_window_seams(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a restore under test away from the developer's real windows.
+
+    A retry attempt asks ``is_process_running`` whether an entry's app is already up,
+    and on a machine with Windows Terminal open the real answer is yes — so the restore
+    adopted a live window instead of the faked launch the test was asserting on.
+    Reusing a window calls ``move_existing_window_to_entry``, which drives pyvda and UI
+    Automation against whatever real HWND the fake inventory happened to name.
+
+    Treat every process as not running, and fail any test that reaches the real move
+    rather than letting the COM error it raises steer the restore into a relaunch.
+    ``pytest.fail`` raises a ``BaseException``, so the restore's own ``except Exception``
+    cannot swallow it. Tests that exercise reuse patch the move themselves.
+    """
+
+    def _refuse_real_move(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("test reached the real move_existing_window_to_entry; patch it in the test")
+
+    monkeypatch.setattr("desktop_manager.win32.inventory.is_process_running", lambda _name: False)
+    monkeypatch.setattr("desktop_manager.window_reuse.move_existing_window_to_entry", _refuse_real_move)
+    monkeypatch.setattr("desktop_manager.restore.move_existing_window_to_entry", _refuse_real_move)

@@ -11,6 +11,7 @@ from pathlib import Path
 from pydantic import StrictStr, TypeAdapter, ValidationError
 from yaml import YAMLError
 
+from shared_utilities.fs_links import is_link, link_directory, link_or_exists
 from shared_utilities.skills.models import (
     CLI_SYSTEM_DISPLAY_NAMES,
     DEFAULT_PRIMARY_SYSTEMS,
@@ -190,7 +191,7 @@ def deactivate_skills(
             for name in selected:
                 link = target_dir / name
                 expected = targets.get(name)
-                if expected is None or not link.is_symlink():
+                if expected is None or not is_link(link):
                     continue
                 try:
                     if link.resolve(strict=True) != expected:
@@ -213,7 +214,7 @@ def deactivate_skills(
             still_active = False
             for system in CliSystem:
                 link = get_system_directory(system, home=home) / name
-                if not link.is_symlink():
+                if not is_link(link):
                     continue
                 try:
                     still_active = link.resolve(strict=True) == expected
@@ -491,7 +492,7 @@ def audit_skill_symlinks(
             if name.startswith("."):
                 continue
 
-            if not item.is_symlink():
+            if not is_link(item):
                 # A real file or directory is agent-owned state (Claude Code's
                 # ``synced`` bucket, for one). It is only a collision when it
                 # shadows a name the catalog wants to link.
@@ -539,7 +540,7 @@ def is_prunable_entry(item: Path) -> bool:
     bucket there - and pruning it would destroy state this system never created.
     A dangling symlink is prunable: only a removed source could have produced it.
     """
-    return item.is_symlink()
+    return is_link(item)
 
 
 def sync_skill_symlinks(
@@ -591,25 +592,25 @@ def sync_skill_symlinks(
                 continue
 
             # Check existing entry
-            if dest_link.is_symlink() or dest_link.exists():
+            if link_or_exists(dest_link):
                 try:
-                    if dest_link.is_symlink() and dest_link.resolve() == skill.folder_path:
+                    if is_link(dest_link) and dest_link.resolve() == skill.folder_path:
                         installed_count += 1
                         continue
                 except (OSError, ValueError):
                     pass
 
                 # Remove stale or invalid symlink / collision
-                if dest_link.is_dir() and not dest_link.is_symlink():
+                if dest_link.is_dir() and not is_link(dest_link):
                     shutil.rmtree(dest_link)
                 else:
                     dest_link.unlink()
 
             try:
-                dest_link.symlink_to(skill.folder_path, target_is_directory=True)
+                link_directory(dest_link, skill.folder_path)
                 installed_count += 1
             except OSError:
-                # Windows fallback without Developer Mode symlink permission
+                # Neither a symlink nor a junction could be made
                 shutil.copytree(skill.folder_path, dest_link)
                 installed_count += 1
 
@@ -634,19 +635,19 @@ def install_skill_link(name: str, folder_path: Path, target_dir: Path, dry_run: 
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
         dest_link = target_dir / name
-        if dest_link.is_symlink() or dest_link.exists():
+        if link_or_exists(dest_link):
             try:
-                if dest_link.is_symlink() and dest_link.resolve() == folder_path.resolve():
+                if is_link(dest_link) and dest_link.resolve() == folder_path.resolve():
                     return True
             except (OSError, ValueError):
                 pass
-            if dest_link.is_dir() and not dest_link.is_symlink():
+            if dest_link.is_dir() and not is_link(dest_link):
                 shutil.rmtree(dest_link)
             else:
                 dest_link.unlink()
 
         try:
-            dest_link.symlink_to(folder_path, target_is_directory=True)
+            link_directory(dest_link, folder_path)
         except OSError:
             shutil.copytree(folder_path, dest_link)
         return True
@@ -674,7 +675,7 @@ def prune_broken_skill_symlinks(
             continue
 
         for item in target_dir.iterdir():
-            if item.is_symlink():
+            if is_link(item):
                 try:
                     item.resolve(strict=True)
                 except (OSError, ValueError):

@@ -873,8 +873,9 @@ class TestEnforceRefusesStaleCheckNames:
             result = CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_not_called()
-        assert "refusing to set required checks" in result.output
-        assert "no pull_request workflow" in result.output
+        output = " ".join(result.output.split())
+        assert "refusing to set required checks" in output
+        assert "no pull_request workflow" in output
 
     @pytest.mark.ci
     def test_ruleset_is_written_when_the_required_check_is_declared(self, tmp_path):

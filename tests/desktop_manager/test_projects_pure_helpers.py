@@ -24,6 +24,7 @@ from desktop_manager.projects import (
     load_managed_projects,
     unlink_project,
 )
+from tests.links import dir_link
 
 # ---------------------------------------------------------------------------
 # _strip_markdown_inline
@@ -209,7 +210,7 @@ class TestUnlinkProject:
         target = tmp_path / "target"
         target.mkdir()
         link = projects_dir / "mylink"
-        link.symlink_to(target)
+        dir_link(link, target)
 
         monkeypatch.setattr("desktop_manager.projects.get_projects_dir", lambda: projects_dir)
 

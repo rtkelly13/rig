@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -10,6 +11,11 @@ from shared_utilities.obsidian.lint_rules import (
     windows_portability_issue_reason,
 )
 from shared_utilities.obsidian.utils import suggest_clean_filename_stem
+
+needs_colon_filenames = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="NTFS reads ':' in a filename as an alternate data stream, so the fixture file cannot exist",
+)
 
 
 def test_find_filename_issues_suggests_clean_social_name(tmp_path):
@@ -232,6 +238,7 @@ def test_windows_portability_reason_allows_normal_path():
     assert windows_portability_issue_reason(PurePosixPath("Resources/Engineering/Guide to 1-1 Meetings.md")) is None
 
 
+@needs_colon_filenames
 def test_lint_ignore_suppresses_windows_portability_warning(tmp_path):
     vault = tmp_path / "Vault"
     resources = vault / "Resources" / "Engineering"
@@ -257,6 +264,7 @@ title: Guide to 1:1 Meetings
     assert VaultLinter(vault).find_filename_issues() == []
 
 
+@needs_colon_filenames
 def test_find_filename_issues_flags_windows_invalid_character_and_suggests_portable_name(tmp_path):
     vault = tmp_path / "Vault"
     resources = vault / "Resources" / "Engineering"
