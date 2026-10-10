@@ -22,8 +22,8 @@ Two sources, both under the Claude config directory:
 A third source is the user's own, not Claude's:
 
 - **The session-end ledger** (`session-ends/<session-id>.json`, or `$CLAUDE_SESSION_LEDGER_DIR`).
-  A `SessionEnd` hook installed by the workspace repo's devenv setup records why each
-  session ended. `reason: "clear"` means the user ran `/clear`: they were done with it,
+  A `SessionEnd` hook installed by `devenv claude` (or the workspace repo's devenv) records
+  why each session ended. `reason: "clear"` means the user ran `/clear`: they were done with it,
   so it is not offered again. A crash fires no hook, so a missing record means nothing.
   A record older than the transcript's last activity is stale (the session was resumed
   and used after it ended) and is ignored.

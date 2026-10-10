@@ -9,6 +9,7 @@ AI coding assistants (Claude Code, OpenCode, Codex) require safe baseline permis
 ## Decision
 Apply non-destructive union merges when configuring AI coding tools:
 - `~/.claude/settings.json`: Merges missing safe commands into `permissions.allow` without modifying personal preferences or keys.
+- `~/.claude/settings.json` `hooks.SessionEnd`: Adds the session-ledger hook (below) unless a `SessionEnd` hook already runs a script named `session-ledger.mjs`; other hooks are kept.
 - `~/.config/opencode/opencode.json`: Merges granular `permission.bash` rules while preserving existing keys.
 - `~/.gemini/antigravity-cli/settings.json`: Merges missing safe commands into `permissions.allow` (including `unsandboxed` for network actions like `git push`) and denied commands into `permissions.deny`.
 - `~/.agent-browser-profiles/`: Provisions isolated `dev` and `personal` browser data directories with shell environment helpers.
@@ -20,6 +21,33 @@ For agent execution, use `uv run workspace policy exec -- uv run pytest` (with c
 before the `--` separator). The wrapper executes direct argv only. Local and external commands
 need `--approve`; denied commands cannot be overridden by this wrapper.
 
+### Session-end ledger
+
+`uv run devenv claude` (also part of `devenv ai` and `devenv setup`) copies
+`steps/ai_tools/claude_hooks/session-ledger.mjs` to `~/.claude/hooks/session-ledger.mjs` and wires it as a
+`SessionEnd` hook (`node "<path>"`, 5s timeout). The workspace repo's devenv installs the same script to the same
+path and detects an existing install by the same rule, so either repo can install it and neither adds a second
+entry. A script that differs from the bundled copy (ignoring line endings) is replaced. `devenv doctor` reports
+the hook as installed, not wired, script missing, or script out of date. Settings are only written when
+`settings.json` parses as a JSON object, and are replaced atomically.
+
+The hook writes one file per session to `~/.claude/session-ends/<session_id>.json` (or
+`$CLAUDE_SESSION_LEDGER_DIR/<session_id>.json`). This is the contract
+`desktop_manager.claude_sessions.discovery` reads:
+
+```json
+{
+  "session_id": "<id matching [A-Za-z0-9_-]{1,128}>",
+  "reason": "clear | prompt_input_exit | logout | other | ... (null when absent)",
+  "cwd": "<string or null>",
+  "transcript_path": "<string or null>",
+  "ended_at": "<ISO 8601 UTC timestamp>"
+}
+```
+
+`reason: "clear"` means the user ran `/clear` and the session is finished. A crash fires no hook, so a missing
+record means nothing. A record whose `ended_at` is older than the transcript's last activity is stale and ignored.
+
 ## Consequences
 - Reduces confirmation friction during AI pair programming sessions.
 - Guaranteed safety against configuration data loss.
@@ -27,3 +55,4 @@ need `--approve`; denied commands cannot be overridden by this wrapper.
 
 ## References
 - [`src/shared_utilities/devenv/steps/ai_tools/claude_code.py`](../../src/shared_utilities/devenv/steps/ai_tools/claude_code.py)
+- [`src/shared_utilities/devenv/steps/ai_tools/session_ledger.py`](../../src/shared_utilities/devenv/steps/ai_tools/session_ledger.py)

@@ -11,6 +11,7 @@ from .engine.context import StepContext, get_current_platform
 from .engine.registry import registry
 from .engine.runner import run_steps
 from .steps import ai_tools, fonts, git, github_cli, runtimes, tools
+from .steps.ai_tools.claude_code import setup_claude_code
 from .steps.ai_tools.skills import (
     discover_skills,
     get_global_agent_skill_dirs,
@@ -157,6 +158,14 @@ def gh_cmd(
     platform = get_current_platform()
     ctx = StepContext(platform=platform, mode="full", dry_run=dry_run)
     github_cli.run_github_cli_setup(ctx)
+
+
+@app.command("claude")
+def claude_cmd(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change without writing it"),
+) -> None:
+    """Merge the Claude Code settings baseline and install the session-ledger SessionEnd hook."""
+    setup_claude_code(dry_run=dry_run)
 
 
 @app.command("ai")
