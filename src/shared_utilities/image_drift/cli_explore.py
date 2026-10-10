@@ -241,6 +241,7 @@ def promote(
     """
     from shared_utilities.image_drift.labs_builder import (
         BUILDER_ASSETS,
+        DEFAULT_VARIANT,
         Promotion,
         build_svg_logo,
         manifest,
@@ -288,7 +289,7 @@ def promote(
             console.print(f"  · {reason}")
         raise typer.Exit(code=2)
 
-    master_file = BUILDER_ASSETS / manifest().variants["master"].file
+    master_file = BUILDER_ASSETS / manifest().variants[DEFAULT_VARIANT].file
     if not confirm:
         console.print(
             "[yellow]Dry run.[/] Would replace:\n"
@@ -304,16 +305,16 @@ def promote(
     master_file.write_text(candidate_svg, encoding="utf-8")
     data = manifest()
     promoted = replace(
-        data.variants["master"],
+        data.variants[DEFAULT_VARIANT],
         sha256=hashlib.sha256(master_file.read_bytes()).hexdigest(),
         promoted_from=Promotion(run_id=run_id, candidate=candidate, notes=step.notes),
     )
-    updated = replace(data, variants=data.variants | {"master": promoted})
+    updated = replace(data, variants=data.variants | {DEFAULT_VARIANT: promoted})
     (BUILDER_ASSETS / "manifest.json").write_text(updated.to_json(), encoding="utf-8")
 
     # Keep the committed asset in lockstep with the packaged master.
     reload_builder_assets()
-    build_svg_logo(cfg.svg_path, variant="master")
+    build_svg_logo(cfg.svg_path, variant=DEFAULT_VARIANT)
 
     console.print(
         f"[bold green]✓ Promoted.[/] Incumbent backed up to {backup}\n"

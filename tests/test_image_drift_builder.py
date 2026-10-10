@@ -445,7 +445,7 @@ def test_glyph_advance_offsets_successive_characters() -> None:
 def test_emblems_are_clear_of_circuit_geometry() -> None:
     """Every emblem must resolve to a position no trace or node intrudes on."""
     circuit = circuit_geometry("rhombille")
-    circuit_width = variant_style(VARIANTS[DEFAULT_VARIANT])["trace_width"]
+    circuit_width = variant_style(VARIANTS[DEFAULT_VARIANT]).trace_width
     for emblem in EMBLEMS:
         box = emblem_box(resolve_emblem_center(emblem, circuit, circuit_width), emblem.text, emblem.em_size)
         pad = circuit_width / 2.0 + 2.0
@@ -619,9 +619,9 @@ def test_card_is_square_and_concentric_with_the_hexagon() -> None:
 def test_favicon_variant_exists_and_drops_the_emblems() -> None:
     """Below ~48px the emblems are smudges, so the small cut omits them."""
     style = variant_style(VARIANTS["favicon"])
-    assert style["show_emblems"] == 0.0
-    assert style["trunk_only"] == 1.0
-    assert style["trace_width"] > variant_style(VARIANTS[DEFAULT_VARIANT])["trace_width"]
+    assert not style.show_emblems
+    assert style.trunk_only
+    assert style.trace_width > variant_style(VARIANTS[DEFAULT_VARIANT]).trace_width
 
 
 def test_favicon_output_contains_no_emblem_geometry(tmp_path: Path) -> None:

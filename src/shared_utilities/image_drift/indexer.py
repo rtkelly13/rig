@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import JsonValue, StrictInt, StrictStr
 
-from shared_utilities.typed_json import decode_json
+from shared_utilities.typed_json import Lenient, decode, decode_json
 
 # Regex pattern matching standardized snapshot file naming:
 # {project}__{run_id}__{step_idx:02d}_{step_name}__{timestamp}.{ext}
@@ -114,8 +114,21 @@ class _Manifest:
 class _StepMetadata:
     """A snapshot's `.json` sidecar; older sidecars hold the metrics at the top level."""
 
-    metrics: JsonValue = None
-    notes: JsonValue = ""
+    metrics: Lenient[dict[str, JsonValue]] = None
+    notes: Lenient[str] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _CutRow:
+    """One row of a project's `production-cuts.csv`; absent or blank cells read as None."""
+
+    filename: Lenient[str] = None
+    cut_type: Lenient[str] = None
+    width: Lenient[str] = None
+    height: Lenient[str] = None
+    format: Lenient[str] = None
+    purpose: Lenient[str] = None
+    description: Lenient[str] = None
 
 
 @dataclass
@@ -183,20 +196,21 @@ class AssetIndexer:
                 # Derive production cuts strictly from CSV specification
                 with cuts_csv.open("r", encoding="utf-8") as f:
                     reader = csv.DictReader(f)
-                    for row in reader:
-                        fname = row.get("filename", "").strip()
+                    for raw_row in reader:
+                        row = decode(_CutRow, raw_row)
+                        fname = (row.filename or "").strip()
                         if not fname:
                             continue
                         cut_file = cuts_dir / fname
                         size = cut_file.stat().st_size if cut_file.exists() else 0
-                        ctype = row.get("cut_type", "raster").strip()
-                        w_str = row.get("width", "").strip()
-                        h_str = row.get("height", "").strip()
+                        ctype = ("raster" if row.cut_type is None else row.cut_type).strip()
+                        w_str = (row.width or "").strip()
+                        h_str = (row.height or "").strip()
                         width_val = int(w_str) if w_str.isdigit() else None
                         height_val = int(h_str) if h_str.isdigit() else None
-                        fmt_val = row.get("format", cut_file.suffix.lstrip(".")).strip()
-                        purpose_val = row.get("purpose", "").strip()
-                        desc_val = row.get("description", "").strip()
+                        fmt_val = (cut_file.suffix.lstrip(".") if row.format is None else row.format).strip()
+                        purpose_val = (row.purpose or "").strip()
+                        desc_val = (row.description or "").strip()
 
                         if ctype in ("master_svg", "svg") and (master_svg is None or "master" in ctype):
                             master_svg = cut_file
@@ -413,11 +427,9 @@ class AssetIndexer:
                             text = f.read_text(encoding="utf-8")
                             meta = decode_json(_StepMetadata, text)
                             step_obj.metrics = (
-                                meta.metrics
-                                if isinstance(meta.metrics, dict)
-                                else decode_json(dict[str, JsonValue], text)
+                                meta.metrics if meta.metrics is not None else decode_json(dict[str, JsonValue], text)
                             )
-                            step_obj.notes = meta.notes if isinstance(meta.notes, str) else ""
+                            step_obj.notes = meta.notes or ""
                         except (OSError, ValueError):
                             pass
 

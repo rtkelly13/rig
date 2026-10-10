@@ -116,22 +116,19 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
     full_ssim = float(compute_ssim(ref_arr, ren_arr) * 100.0)
 
     # 5 Isolated Feature Regions on 1024x1024 canvas
-    regions = {
-        "top_left": _Region(180, 180, 520, 520),
-        "top_right": _Region(500, 180, 840, 520),
-        "bottom_left": _Region(180, 500, 520, 840),
-        "bottom_right": _Region(500, 500, 840, 840),
-        "crossover_core": _Region(340, 340, 680, 680),
-    }
-
-    reg_scores: dict[str, _RegionScore] = {}
-    for name, region in regions.items():
+    def score(region: _Region) -> _RegionScore:
         r_crop = ref_arr[region.top : region.bottom, region.left : region.right]
         s_crop = ren_arr[region.top : region.bottom, region.left : region.right]
         r_rmse_val = float(np.sqrt(np.mean((r_crop - s_crop) ** 2)))
         r_rmse_pct = (r_rmse_val / 255.0) * 100.0
         r_ssim = float(compute_ssim(r_crop, s_crop) * 100.0)
-        reg_scores[name] = _RegionScore(r_rmse_pct, r_ssim)
+        return _RegionScore(r_rmse_pct, r_ssim)
+
+    top_left = score(_Region(180, 180, 520, 520))
+    top_right = score(_Region(500, 180, 840, 520))
+    bottom_left = score(_Region(180, 500, 520, 840))
+    bottom_right = score(_Region(500, 500, 840, 840))
+    core = score(_Region(340, 340, 680, 680))
 
     # High-frequency edge gradient correlation via Sobel filter
     gray_ref = np.mean(ref_arr, axis=2)
@@ -149,9 +146,9 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
     # Composite loss function (Lower is better)
     composite_loss = (
         full_rmse_pct * 1.0
-        + reg_scores["top_left"].rmse * 1.5
-        + reg_scores["top_right"].rmse * 1.2
-        + reg_scores["crossover_core"].rmse * 1.0
+        + top_left.rmse * 1.5
+        + top_right.rmse * 1.2
+        + core.rmse * 1.0
         + (100.0 - full_ssim) * 1.5
         + (100.0 - edge_corr) * 0.4
     )
@@ -160,16 +157,16 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
         full_rmse=full_rmse_pct,
         full_ssim=full_ssim,
         full_psnr=full_psnr,
-        top_left_rmse=reg_scores["top_left"].rmse,
-        top_left_ssim=reg_scores["top_left"].ssim,
-        top_right_rmse=reg_scores["top_right"].rmse,
-        top_right_ssim=reg_scores["top_right"].ssim,
-        bottom_left_rmse=reg_scores["bottom_left"].rmse,
-        bottom_left_ssim=reg_scores["bottom_left"].ssim,
-        bottom_right_rmse=reg_scores["bottom_right"].rmse,
-        bottom_right_ssim=reg_scores["bottom_right"].ssim,
-        core_rmse=reg_scores["crossover_core"].rmse,
-        core_ssim=reg_scores["crossover_core"].ssim,
+        top_left_rmse=top_left.rmse,
+        top_left_ssim=top_left.ssim,
+        top_right_rmse=top_right.rmse,
+        top_right_ssim=top_right.ssim,
+        bottom_left_rmse=bottom_left.rmse,
+        bottom_left_ssim=bottom_left.ssim,
+        bottom_right_rmse=bottom_right.rmse,
+        bottom_right_ssim=bottom_right.ssim,
+        core_rmse=core.rmse,
+        core_ssim=core.ssim,
         edge_diff=edge_diff,
         edge_correlation=edge_corr,
         composite_loss=composite_loss,

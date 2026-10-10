@@ -28,7 +28,7 @@ from svgwrite.container import Group
 
 from shared_utilities.image_drift.geometry import CropBox
 from shared_utilities.image_drift.hex_geometry import Block, Box, Circuit, Node, Point, Rect
-from shared_utilities.image_drift.variants import Variant, VariantRegistry
+from shared_utilities.image_drift.variants import StyleOverrides, Variant, VariantRegistry
 
 # ---------------------------------------------------------------------------
 # Measured canvas constants
@@ -211,39 +211,66 @@ TONES: dict[str, Tone] = {
 # The earlier set differed only in node radius and feeder routing, a few
 # hundred pixels out of 250,000, so ranking them was reading noise.
 
+
 # Style knobs every variant may override. Kept as data rather than as separate
 # copies of the builder: a fix like the gradientUnits bug or the arc-sweep sign
 # then lands once, for every experiment, instead of N times with drift between
 # them. Structurally different experiments belong in their own module via the
 # CLI's --builder-module instead.
-STYLE_DEFAULTS: dict[str, float] = {
-    "frame_width": FRAME_LINE_WIDTH,
-    "trace_width": TRACE_WIDTH,
-    "ring_ratio": NOTCH_RING_RATIO,
-    "node_scale": NODE_RADIUS_SCALE,
-    "glow_wide": 6.0,
-    "glow_tight": 2.0,
-    # 0 drops the emblems and thins the network to its trunk. Below about 48px
+@dataclass(slots=True, frozen=True)
+class Style:
+    """Resolved style knobs for one variant."""
+
+    frame_width: float = FRAME_LINE_WIDTH
+    trace_width: float = TRACE_WIDTH
+    ring_ratio: float = NOTCH_RING_RATIO
+    node_scale: float = NODE_RADIUS_SCALE
+    glow_wide: float = 6.0
+    glow_tight: float = 2.0
+    # False drops the emblems and thins the network to its trunk. Below about 48px
     # the emblems are smudges and the full circuit is mud, so a favicon needs
     # fewer, heavier marks rather than the same drawing shrunk.
-    "show_emblems": 1.0,
-    "trunk_only": 0.0,
+    show_emblems: bool = True
+    trunk_only: bool = False
     # Structural toggles, so a proposal is a parameter set rather than a fork.
-    "show_circuit": 1.0,
-    "show_frame": 1.0,
-    "flat_faces": 0.0,
+    show_circuit: bool = True
+    show_frame: bool = True
+    flat_faces: bool = False
     # Column mark: fewer, fatter columns survive small sizes; five merge into a
     # single block below about 24px.
-    "column_count": 3.0,
-    "column_segment": 56.0,
-    "column_gap": 26.0,
-    "show_footer": 1.0,
-}
+    column_count: int = 3
+    column_segment: float = 56.0
+    column_gap: float = 26.0
+    show_footer: bool = True
 
 
-def variant_style(variant: Variant) -> dict[str, float]:
+STYLE_DEFAULTS = Style()
+
+
+def _pick[T](override: T | None, default: T) -> T:
+    return default if override is None else override
+
+
+def variant_style(variant: Variant) -> Style:
     """Merge a variant's style overrides over the defaults."""
-    return STYLE_DEFAULTS | variant.style
+    o, d = variant.style, STYLE_DEFAULTS
+    return Style(
+        frame_width=_pick(o.frame_width, d.frame_width),
+        trace_width=_pick(o.trace_width, d.trace_width),
+        ring_ratio=_pick(o.ring_ratio, d.ring_ratio),
+        node_scale=_pick(o.node_scale, d.node_scale),
+        glow_wide=_pick(o.glow_wide, d.glow_wide),
+        glow_tight=_pick(o.glow_tight, d.glow_tight),
+        show_emblems=_pick(o.show_emblems, d.show_emblems),
+        trunk_only=_pick(o.trunk_only, d.trunk_only),
+        show_circuit=_pick(o.show_circuit, d.show_circuit),
+        show_frame=_pick(o.show_frame, d.show_frame),
+        flat_faces=_pick(o.flat_faces, d.flat_faces),
+        column_count=_pick(o.column_count, d.column_count),
+        column_segment=_pick(o.column_segment, d.column_segment),
+        column_gap=_pick(o.column_gap, d.column_gap),
+        show_footer=_pick(o.show_footer, d.show_footer),
+    )
 
 
 VARIANTS: VariantRegistry = {
@@ -257,7 +284,7 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=52.3,
         tone="warm",
-        style={"column_gap": 30.0, "column_segment": 86.0, "trace_width": 9.0, "glow_wide": 4.0, "glow_tight": 1.5},
+        style=StyleOverrides(column_gap=30.0, column_segment=86.0, trace_width=9.0, glow_wide=4.0, glow_tight=1.5),
     ),
     "columns": Variant(
         name="Direction A: Interlocking Columns",
@@ -269,7 +296,7 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=52.3,
         tone="warm",
-        style={"glow_wide": 7.0, "glow_tight": 2.0},
+        style=StyleOverrides(glow_wide=7.0, glow_tight=2.0),
     ),
 }
 
@@ -416,7 +443,7 @@ def prepare_document(
     output_path: Path,
     width: int,
     height: int,
-    style: dict[str, float],
+    style: Style,
     tone: Tone,
     desc: str = LOGO_DESC,
 ) -> svgwrite.Drawing:
@@ -489,8 +516,8 @@ def prepare_document(
     glow = dwg.filter(id="glow-circuit", x="-30%", y="-30%", width="160%", height="160%")
     # Two passes: a wide soft bloom plus a tight one, then the crisp source on
     # top. A single mid blur washes a 3px line out instead of making it glow.
-    glow.feGaussianBlur(stdDeviation=f"{style['glow_wide']:g}", result="wide")
-    glow.feGaussianBlur("SourceGraphic", stdDeviation=f"{style['glow_tight']:g}", result="tight")
+    glow.feGaussianBlur(stdDeviation=f"{style.glow_wide:g}", result="wide")
+    glow.feGaussianBlur("SourceGraphic", stdDeviation=f"{style.glow_tight:g}", result="tight")
     glow.feMerge(layernames=["wide", "tight", "SourceGraphic"])
     defs.add(glow)
 
@@ -531,7 +558,7 @@ def build_svg_logo(
     strip_unused_root_attributes(output_path)
 
 
-def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
+def _add_column_mark(dwg: svgwrite.Drawing, style: Style) -> None:
     """Parquet sections with inverted voids, forked by a commit graph.
 
     Two ideas from earlier rounds, combined: the field is columns whose negative
@@ -543,15 +570,15 @@ def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
     reads as carved through the field. That is the same backing trick the hexagon
     mark used for its circuit.
     """
-    count = int(style["column_count"])
+    count = style.column_count
     box = COLUMN_BOX
-    gap = style["column_gap"]
-    trace = style["trace_width"]
+    gap = style.column_gap
+    trace = style.trace_width
 
     group = Group(filter="url(#glow-circuit)")
 
     field = Group()
-    for block in parquet_blocks(box, count, gap, style["column_segment"], COLUMN_SEGMENT_GAP):
+    for block in parquet_blocks(box, count, gap, style.column_segment, COLUMN_SEGMENT_GAP):
         field.add(
             dwg.rect(
                 insert=(round(block.x, 2), round(block.y, 2)),
@@ -562,7 +589,7 @@ def _add_column_mark(dwg: svgwrite.Drawing, style: dict[str, float]) -> None:
                 fill_opacity=0.9,
             )
         )
-    if style["show_footer"]:
+    if style.show_footer:
         footer = column_footer(box)
         field.add(
             dwg.rect(

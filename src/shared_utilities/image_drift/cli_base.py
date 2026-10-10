@@ -96,17 +96,19 @@ def _resolve_canonical_reference(asset_dir: Path, candidates: list[str]) -> Path
     return ref_dir / candidates[0]
 
 
-PROJECTS: dict[str, ProjectConfig] = {
-    "rtkelly-labs": ProjectConfig(
-        name="rtkelly-labs",
-        asset_dir=ASSETS_DIR / "rtkelly-labs",
-        reference_path=_resolve_canonical_reference(
-            ASSETS_DIR / "rtkelly-labs",
-            ["02-smooth-crossover-baseline.jpg", "rtkelly-labs.png"],
-        ),
-        svg_path=ASSETS_DIR / "rtkelly-labs" / "rtkelly-labs.svg",
-        builder_module=_THIS_MODULE.parent / "labs_builder.py",
+_LABS_PROJECT = ProjectConfig(
+    name="rtkelly-labs",
+    asset_dir=ASSETS_DIR / "rtkelly-labs",
+    reference_path=_resolve_canonical_reference(
+        ASSETS_DIR / "rtkelly-labs",
+        ["02-smooth-crossover-baseline.jpg", "rtkelly-labs.png"],
     ),
+    svg_path=ASSETS_DIR / "rtkelly-labs" / "rtkelly-labs.svg",
+    builder_module=_THIS_MODULE.parent / "labs_builder.py",
+)
+
+PROJECTS: dict[str, ProjectConfig] = {
+    "rtkelly-labs": _LABS_PROJECT,
     "parquet-source-generator": ProjectConfig(
         name="parquet-source-generator",
         asset_dir=ASSETS_DIR / "parquet-source-generator",
@@ -141,9 +143,9 @@ def resolve_project(name: str | None = None) -> ProjectConfig:
     return PROJECTS[canonical]
 
 
-DEFAULT_BUILDER_MODULE = PROJECTS["rtkelly-labs"].builder_module
-DEFAULT_REFERENCE = PROJECTS["rtkelly-labs"].reference_path
-DEFAULT_LOGO = PROJECTS["rtkelly-labs"].svg_path
+DEFAULT_BUILDER_MODULE = _LABS_PROJECT.builder_module
+DEFAULT_REFERENCE = _LABS_PROJECT.reference_path
+DEFAULT_LOGO = _LABS_PROJECT.svg_path
 
 
 def _scratch_root() -> Path:

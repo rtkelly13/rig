@@ -519,15 +519,16 @@ def _variant_spec(builder: Builder, key: str) -> list[_SpecRow]:
         spec.append(_SpecRow("cell", f"{info.cell:g}"))
     if info.tone is not None:
         spec.append(_SpecRow("tone", info.tone))
-    for label, setting in (
-        ("frame", "frame_width"),
-        ("trace", "trace_width"),
-        ("ring", "ring_ratio"),
-        ("dots", "node_scale"),
-        ("bloom", "glow_wide"),
-    ):
-        if setting in style:
-            spec.append(_SpecRow(label, f"{style[setting]:g}"))
+    spec.extend(
+        _SpecRow(label, f"{value:g}")
+        for label, value in (
+            ("frame", style.frame_width),
+            ("trace", style.trace_width),
+            ("ring", style.ring_ratio),
+            ("dots", style.node_scale),
+            ("bloom", style.glow_wide),
+        )
+    )
     return spec
 
 

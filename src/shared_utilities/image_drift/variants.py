@@ -25,6 +25,27 @@ type MarkName = Literal["columns", "herringbone"]
 
 
 @dataclass(frozen=True, slots=True)
+class StyleOverrides:
+    """A variant's overrides of the builder's style defaults; None keeps the default."""
+
+    frame_width: float | None = None
+    trace_width: float | None = None
+    ring_ratio: float | None = None
+    node_scale: float | None = None
+    glow_wide: float | None = None
+    glow_tight: float | None = None
+    show_emblems: bool | None = None
+    trunk_only: bool | None = None
+    show_circuit: bool | None = None
+    show_frame: bool | None = None
+    flat_faces: bool | None = None
+    column_count: int | None = None
+    column_segment: float | None = None
+    column_gap: float | None = None
+    show_footer: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Variant:
     """One declared brand mark variant.
 
@@ -40,7 +61,7 @@ class Variant:
     cell: float | None = None
     tone: ToneName | None = None
     mark: MarkName | None = None
-    style: dict[str, float] = field(default_factory=dict[str, float])
+    style: StyleOverrides = field(default_factory=StyleOverrides)
 
 
 type VariantRegistry = dict[str, Variant]

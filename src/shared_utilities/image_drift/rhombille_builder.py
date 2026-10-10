@@ -61,7 +61,7 @@ from shared_utilities.image_drift.svg_builder import (
     strip_unused_root_attributes,
     variant_style,
 )
-from shared_utilities.image_drift.variants import Variant, VariantRegistry, resolve_variant
+from shared_utilities.image_drift.variants import StyleOverrides, Variant, VariantRegistry, resolve_variant
 
 DEFAULT_VARIANT = "rhombille_reference"
 
@@ -132,7 +132,7 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=52.3,
         tone="warm",
-        style={"frame_width": 2.5, "trace_width": 4.0, "node_scale": 0.72, "ring_ratio": 2.2},
+        style=StyleOverrides(frame_width=2.5, trace_width=4.0, node_scale=0.72, ring_ratio=2.2),
     ),
     "rhombille_bold_trace": Variant(
         name="C: Bold Trace, Thin Frame",
@@ -140,7 +140,7 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=52.3,
         tone="warm",
-        style={"frame_width": 3.0, "trace_width": 6.5, "node_scale": 0.95},
+        style=StyleOverrides(frame_width=3.0, trace_width=6.5, node_scale=0.95),
     ),
     "rhombille_soft_glow": Variant(
         name="D: Wide Bloom",
@@ -148,7 +148,7 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=52.3,
         tone="warm",
-        style={"glow_wide": 9.0, "glow_tight": 2.5},
+        style=StyleOverrides(glow_wide=9.0, glow_tight=2.5),
     ),
     "rhombille_amber": Variant(
         name="E: Deep Amber",
@@ -163,7 +163,7 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=41.0,
         tone="warm",
-        style={"trace_width": 4.5},
+        style=StyleOverrides(trace_width=4.5),
     ),
     "direction_b_weave": Variant(
         name="Direction B: Minimal Herringbone",
@@ -175,7 +175,7 @@ VARIANTS: VariantRegistry = {
         tiling="herringbone",
         cell=62.0,
         tone="warm",
-        style={"frame_width": 4.0, "flat_faces": 1.0, "show_circuit": 0.0, "show_emblems": 0.0},
+        style=StyleOverrides(frame_width=4.0, flat_faces=True, show_circuit=False, show_emblems=False),
     ),
     "favicon": Variant(
         name="Favicon",
@@ -183,16 +183,16 @@ VARIANTS: VariantRegistry = {
         tiling="rhombille",
         cell=105.0,
         tone="warm",
-        style={
-            "frame_width": 7.0,
-            "trace_width": 9.0,
-            "ring_ratio": 2.1,
-            "node_scale": 1.15,
-            "glow_wide": 5.0,
-            "glow_tight": 1.5,
-            "show_emblems": 0.0,
-            "trunk_only": 1.0,
-        },
+        style=StyleOverrides(
+            frame_width=7.0,
+            trace_width=9.0,
+            ring_ratio=2.1,
+            node_scale=1.15,
+            glow_wide=5.0,
+            glow_tight=1.5,
+            show_emblems=False,
+            trunk_only=True,
+        ),
     ),
     "herringbone_warm": Variant(
         name="G: 45 deg Herringbone",
@@ -512,13 +512,13 @@ def build_svg_logo(
         msg = f"variant {variant!r} needs a tiling and a cell size, got {tiling!r} and {cell!r}"
         raise TypeError(msg)
     style = variant_style(config)
-    circuit_width = style["trace_width"]
-    frame_width = style["frame_width"]
-    ring_radius = FRAME_NODE_RADIUS * style["ring_ratio"]
-    node_scale = style["node_scale"]
-    show_frame = bool(style["show_frame"])
-    show_circuit = bool(style["show_circuit"])
-    flat_faces = bool(style["flat_faces"])
+    circuit_width = style.trace_width
+    frame_width = style.frame_width
+    ring_radius = FRAME_NODE_RADIUS * style.ring_ratio
+    node_scale = style.node_scale
+    show_frame = style.show_frame
+    show_circuit = style.show_circuit
+    flat_faces = style.flat_faces
     tone = TONES[config.tone or "warm"]
 
     dwg = prepare_document(output_path, width, height, style, tone, desc=LOGO_DESC)
@@ -531,7 +531,7 @@ def build_svg_logo(
 
     # Circuit geometry is resolved first: the socket ring's neck has to open the
     # way the feeder trace actually leaves the dot.
-    circuit = circuit_geometry(tiling, node_scale=node_scale, trunk_only=bool(style["trunk_only"]))
+    circuit = circuit_geometry(tiling, node_scale=node_scale, trunk_only=style.trunk_only)
     frame_outline_d = frame_outline_path(FRAME_RADIUS, FRAME_NODE, ring_radius)
     socket_dome_d = socket_dome_path(FRAME_RADIUS, FRAME_NODE, ring_radius)
     if not show_circuit:
@@ -663,7 +663,7 @@ def build_svg_logo(
     dwg.add(traces)
 
     # --- Layer 4: developer emblems ---------------------------------------
-    for emblem in EMBLEMS if style["show_emblems"] else []:
+    for emblem in EMBLEMS if style.show_emblems else []:
         _add_emblem(dwg, resolve_emblem_center(emblem, circuit, circuit_width), emblem)
 
     dwg.save(pretty=True)
