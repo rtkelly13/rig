@@ -15,7 +15,6 @@ Automated Batch Actions:
 from __future__ import annotations
 
 import datetime
-import json
 import subprocess
 from dataclasses import dataclass
 from enum import StrEnum
@@ -24,7 +23,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from shared_utilities.repo_governance.github_rulesets import get_required_checks_for_repo
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import try_decode_json
 
 
 class PRBucket(StrEnum):
@@ -175,7 +174,7 @@ def fetch_repo_prs(repo_name: str) -> list[PRItem]:
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        rows = try_decode(list[_GhPr], json.loads(res.stdout))
+        rows = try_decode_json(list[_GhPr], res.stdout)
         if rows is None:
             return []
 

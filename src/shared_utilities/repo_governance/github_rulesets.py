@@ -13,6 +13,7 @@ from shared_utilities.repo_governance.check_names import (
     lint_check_name,
 )
 from shared_utilities.repo_governance.policy_config import load_policy_config
+from shared_utilities.subprocess_errors import stderr_text
 from shared_utilities.typed_json import JsonObject, JsonValue, decode_json
 
 # Required status check names, per repository.
@@ -254,7 +255,7 @@ def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> AlignRe
         subprocess.run(cmd, capture_output=True, text=True, check=True)
         return {"status": "success", "repo": repo_name}
     except subprocess.CalledProcessError as e:
-        return {"status": "error", "error": e.stderr.strip()}
+        return {"status": "error", "error": stderr_text(e).strip()}
 
 
 def inspect_branch_protection(
@@ -288,7 +289,7 @@ def inspect_branch_protection(
             "raw": data,
         }
     except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
             return {
                 "linear_history": False,
                 "reviews_enforced": False,
@@ -336,13 +337,13 @@ def align_branch_protection(
         )
         return {"status": "success", "branch": branch}
     except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
             return {
                 "status": "manual_setup_required (Web UI)",
                 "branch": branch,
                 "url": f"https://github.com/{repo_name}/settings/branches",
             }
-        return {"status": "error", "error": e.stderr.strip()}
+        return {"status": "error", "error": stderr_text(e).strip()}
 
 
 def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesResult:
@@ -395,7 +396,7 @@ def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
                 return {"status": "ACTIVE", "is_aligned": True, "id": r.id}
         return {"status": "MISSING", "is_aligned": False}
     except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
             return {"status": "N/A (Private Repo)", "is_aligned": True}
         return {"status": "error", "is_aligned": False}
 
@@ -428,6 +429,6 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
         )
         return {"status": "success", "ruleset": "Main Branch Governance Ruleset"}
     except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in e.stderr:
+        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
             return {"status": "skipped (private repo restriction)"}
-        return {"status": "error", "error": e.stderr.strip()}
+        return {"status": "error", "error": stderr_text(e).strip()}

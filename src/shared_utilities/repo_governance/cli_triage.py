@@ -35,7 +35,7 @@ from shared_utilities.repo_governance.repo_discovery import (
     get_gh_repo_name,
     resolve_target_directories,
 )
-from shared_utilities.typed_json import try_decode_json
+from shared_utilities.typed_json import load_json, try_decode_json
 
 app = typer.Typer()
 
@@ -365,8 +365,7 @@ def sync_policies(
         sys.exit(1)
 
     try:
-        with cfg_path.open(encoding="utf-8") as f:
-            config = PolicyConfig.parse(json.load(f))
+        config = PolicyConfig.parse(load_json(cfg_path.read_text(encoding="utf-8")))
     except (json.JSONDecodeError, ValidationError) as exc:
         console.print(f"[bold red]❌ Invalid policy config {cfg_path}: {exc}[/bold red]")
         sys.exit(1)

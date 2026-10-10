@@ -85,8 +85,11 @@ __all__ = [
 ]
 
 app = typer.Typer(help="CLI tool to audit, inspect status, and enforce repository conventions across GitHub repos.")
-for _module in (cli_repo_checks, cli_sync, cli_triage, cli_audits):
-    app.registered_commands.extend(_module.app.registered_commands)
+app.registered_commands.extend(
+    command
+    for sub_app in (cli_repo_checks.app, cli_sync.app, cli_triage.app, cli_audits.app)
+    for command in sub_app.registered_commands
+)
 
 
 def main():

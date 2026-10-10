@@ -18,7 +18,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import load_json, try_decode
 
 from .policy_config import EnvironmentPolicy
 
@@ -154,7 +154,7 @@ def _gh_api(method: str, endpoint: str, payload: Mapping[str, object] | None = N
     body: object = None
     if res.stdout.strip():
         try:
-            body = json.loads(res.stdout)
+            body = load_json(res.stdout)
         except json.JSONDecodeError:
             body = None
     return _GhCall(code=res.returncode, body=body, stderr=res.stderr.strip())

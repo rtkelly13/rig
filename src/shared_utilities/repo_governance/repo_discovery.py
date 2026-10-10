@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import subprocess
@@ -16,7 +15,8 @@ from shared_utilities.repo_governance.policy_config import (
     load_policy_config,
     should_manage_repo,
 )
-from shared_utilities.typed_json import try_decode
+from shared_utilities.subprocess_errors import stderr_text
+from shared_utilities.typed_json import try_decode_json
 
 #: Where sibling personal repos live. Derived from this checkout rather than
 #: hardcoded: this repo is cloned at ``<code root>/personal/shared-utilities``,
@@ -123,7 +123,7 @@ def inspect_repo_exists(repo_path: pathlib.Path) -> RepoExistence:
             "exists": False,
             "is_aligned": False,
             "repo_name": repo_name,
-            "message": f"GitHub repository {repo_name} does not exist or is inaccessible: {e.stderr.strip()}",
+            "message": f"GitHub repository {repo_name} does not exist or is inaccessible: {stderr_text(e).strip()}",
         }
 
 
@@ -247,7 +247,7 @@ def discover_org_repos(org: str) -> list[str]:
             text=True,
             check=True,
         )
-        listed = try_decode(list[_GhRepoName], json.loads(res.stdout))
+        listed = try_decode_json(list[_GhRepoName], res.stdout)
         repos.extend(row.name_with_owner for row in listed or [])
     except (OSError, subprocess.CalledProcessError, ValueError):
         pass

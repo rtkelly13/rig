@@ -7,11 +7,9 @@ import pathlib
 from dataclasses import dataclass
 from typing import Literal
 
-import yaml
-
 from shared_utilities.repo_governance.github_apps_manager import is_repo_disallowed
 from shared_utilities.repo_governance.policy_config import PolicyConfig, load_policy_config
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_yaml import try_decode_yaml
 
 
 @dataclass(slots=True, frozen=True)
@@ -413,10 +411,10 @@ def inspect_review_configs(repo_path: pathlib.Path) -> ReviewConfigs:
 def _coderabbit_auto_review_disabled(config_file: pathlib.Path) -> bool:
     """True only if the YAML sets reviews.auto_review.enabled to exactly false."""
     try:
-        data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        text = config_file.read_text(encoding="utf-8")
+    except OSError:
         return False
-    parsed = try_decode(_CodeRabbitYaml, data)
+    parsed = try_decode_yaml(_CodeRabbitYaml, text)
     auto = parsed.reviews.auto_review if parsed and parsed.reviews else None
     return auto is not None and auto.enabled is False
 

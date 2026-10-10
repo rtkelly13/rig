@@ -13,6 +13,7 @@ from typing import Required, TypedDict
 from pydantic import ValidationError
 
 from shared_utilities.repo_governance.policy_config import PagesPolicy
+from shared_utilities.subprocess_errors import stderr_text
 from shared_utilities.typed_json import JsonObject, JsonValue, decode_json
 
 __all__ = [
@@ -111,7 +112,7 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
 
     except subprocess.CalledProcessError as e:
         # 404 indicates Pages is disabled on this repo
-        is_disabled = "404" in e.stderr or "Not Found" in e.stderr
+        is_disabled = "404" in stderr_text(e) or "Not Found" in stderr_text(e)
         is_aligned = expected is not None and not expected.enabled if is_disabled else False
         drift = ["Pages is disabled"] if expected and expected.enabled else []
 
@@ -124,7 +125,7 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
             "html_url": None,
             "is_aligned": is_aligned,
             "drift_reasons": drift,
-            "error": None if is_disabled else e.stderr.strip(),
+            "error": None if is_disabled else stderr_text(e).strip(),
         }
     except (OSError, ValidationError) as e:
         return {
@@ -176,7 +177,7 @@ def align_pages(repo_name: str, policy: PagesPolicy, dry_run: bool = False) -> P
                     "status": "error",
                     "action": "enable_pages",
                     "repo": repo_name,
-                    "error": e.stderr.strip(),
+                    "error": stderr_text(e).strip(),
                 }
 
     # 2. Update CNAME / HTTPS if needed
@@ -205,7 +206,7 @@ def align_pages(repo_name: str, policy: PagesPolicy, dry_run: bool = False) -> P
                     "status": "error",
                     "action": "configure_pages_cname",
                     "repo": repo_name,
-                    "error": e.stderr.strip(),
+                    "error": stderr_text(e).strip(),
                 }
 
     if dry_run:

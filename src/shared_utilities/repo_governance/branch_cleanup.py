@@ -26,7 +26,6 @@ Deleting is opt-in (`apply=True`). Everything here is a dry run otherwise.
 
 from __future__ import annotations
 
-import json
 import pathlib
 import subprocess
 from dataclasses import dataclass
@@ -36,7 +35,8 @@ from typing import Annotated, Literal, Required, TypedDict
 from pydantic import Field
 
 from shared_utilities.repo_governance.policy_config import BranchCleanupRules, load_policy_config
-from shared_utilities.typed_json import try_decode
+from shared_utilities.subprocess_errors import stderr_text
+from shared_utilities.typed_json import try_decode_json
 
 __all__ = [
     "BranchVerdict",
@@ -176,11 +176,7 @@ def _fetch_repo_identity(repo_path: pathlib.Path) -> RepoIdentity:
     )
     if not out.strip():
         return RepoIdentity()
-    try:
-        parsed: object = json.loads(out)
-    except json.JSONDecodeError:
-        return RepoIdentity()
-    view = try_decode(_RepoView, parsed)
+    view = try_decode_json(_RepoView, out)
     if view is None:
         return RepoIdentity()
     return RepoIdentity(slug=view.name_with_owner, permission=view.viewer_permission, is_fork=view.is_fork)
@@ -228,11 +224,7 @@ def _pr_heads(repo_path: pathlib.Path, state: str) -> dict[str, int] | None:
     )
     if not out.strip():
         return None
-    try:
-        data: object = json.loads(out)
-    except json.JSONDecodeError:
-        return None
-    rows = try_decode(list[_PrHead], data)
+    rows = try_decode_json(list[_PrHead], out)
     if rows is None:
         return None
     heads: dict[str, int] = {}
@@ -342,7 +334,7 @@ def delete_remote_branch(repo_path: pathlib.Path, branch: str) -> BranchDeletion
             timeout=120,
         )
     except subprocess.CalledProcessError as exc:
-        return {"branch": branch, "status": "error", "error": (exc.stderr or "").strip()}
+        return {"branch": branch, "status": "error", "error": stderr_text(exc).strip()}
     except (subprocess.TimeoutExpired, OSError) as exc:
         return {"branch": branch, "status": "error", "error": str(exc)}
     return {"branch": branch, "status": "deleted"}

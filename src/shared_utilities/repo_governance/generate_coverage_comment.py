@@ -1,6 +1,38 @@
-import json
 import pathlib
 import sys
+from dataclasses import dataclass, field
+
+from pydantic import StrictFloat, StrictInt
+
+from shared_utilities.typed_json import decode_json
+
+
+@dataclass(frozen=True, slots=True)
+class _Summary:
+    covered_lines: StrictInt = 0
+    num_statements: StrictInt = 0
+    percent_covered: StrictFloat | StrictInt = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class _FileCoverage:
+    summary: _Summary = field(default_factory=_Summary)
+    missing_lines: tuple[StrictInt, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _CoverageReport:
+    """The parts of coverage.py's ``coverage json`` output the comment reads."""
+
+    totals: _Summary = field(default_factory=_Summary)
+    files: dict[str, _FileCoverage] = field(default_factory=dict[str, _FileCoverage])
+
+
+def _missing_text(missing: tuple[int, ...]) -> str:
+    missing_str = ", ".join(str(m) for m in missing[:5])
+    if len(missing) > 5:
+        missing_str += f" (+{len(missing) - 5} more)"
+    return missing_str or "None 🎉"
 
 
 def generate_comment(json_path: str = "coverage.json", output_path: str = "coverage_summary.md"):
@@ -9,40 +41,29 @@ def generate_comment(json_path: str = "coverage.json", output_path: str = "cover
         sys.stderr.write(f"Coverage JSON {json_path} not found.\n")
         sys.exit(0)
 
-    data = json.loads(p.read_text(encoding="utf-8"))
-    totals = data.get("totals", {})
-    total_pct = totals.get("percent_covered", 0.0)
+    report = decode_json(_CoverageReport, p.read_text(encoding="utf-8"))
 
     lines = [
         "## 📊 Code Coverage Analysis Report",
         "",
-        f"**Overall Code Coverage:** `{total_pct:.1f}%`",
+        f"**Overall Code Coverage:** `{report.totals.percent_covered:.1f}%`",
         "",
         "| Module / File | Executed Lines | Missing Lines | Coverage % |",
         "| :--- | :--- | :--- | :--- |",
     ]
 
-    files = data.get("files", {})
-    sorted_files = sorted(files.items(), key=lambda item: item[1].get("summary", {}).get("percent_covered", 0))
-
-    for filepath, fdata in sorted_files:
-        summary = fdata.get("summary", {})
-        covered = summary.get("covered_lines", 0)
-        num_statements = summary.get("num_statements", 0)
-        pct = summary.get("percent_covered", 0.0)
-        missing = fdata.get("missing_lines", [])
-
-        missing_str = ", ".join(str(m) for m in missing[:5])
-        if len(missing) > 5:
-            missing_str += f" (+{len(missing) - 5} more)"
-        if not missing_str:
-            missing_str = "None 🎉"
+    for filepath, fdata in sorted(report.files.items(), key=lambda item: item[1].summary.percent_covered):
+        summary = fdata.summary
+        missing_str = _missing_text(fdata.missing_lines)
 
         rel_path = filepath
         if "src/" in filepath:
             rel_path = filepath[filepath.find("src/") :]
 
-        lines.append(f"| `{rel_path}` | `{covered}/{num_statements}` | `{missing_str}` | `{pct:.1f}%` |")
+        lines.append(
+            f"| `{rel_path}` | `{summary.covered_lines}/{summary.num_statements}` "
+            f"| `{missing_str}` | `{summary.percent_covered:.1f}%` |"
+        )
 
     lines.append("")
     lines.append("> *Generated automatically by GitHub Actions CI via `shared-utilities` governance toolkit.*")

@@ -1,68 +1,68 @@
-import http.client
 import json
-import urllib.request
-from http.client import HTTPResponse
+from dataclasses import dataclass
+from urllib.parse import quote
 
+import httpx
 import typer
+from pydantic import StrictStr
 from rich.console import Console
 
 from shared_utilities.repo_governance.repo_hygiene import ActionPin
+from shared_utilities.typed_json import decode_json, try_decode_json
 
 console = Console()
 app = typer.Typer(help="Automate GitHub Action SHA map checking, updating, and cross-repo pinning.")
 
 ACTION_MAP_FILE = "src/shared_utilities/repo_governance/action_shas.json"
+GITHUB_API = "https://api.github.com"
 
 
-def _open_https(req: urllib.request.Request) -> HTTPResponse:
-    """Opens a request, refusing any scheme other than https.
+@dataclass(frozen=True, slots=True)
+class _Release:
+    tag_name: StrictStr | None = None
 
-    bandit flags urlopen (B310) because it will happily open file:// and custom schemes. Every URL
-    in this module is built from a fixed https://api.github.com prefix, so the finding is not a live
-    bug — but asserting the scheme keeps that true if the construction ever changes, and gives the
-    suppression below something real to stand on rather than silencing the rule on trust.
-    """
-    if not req.full_url.startswith("https://"):
-        raise ValueError(f"refusing to open non-https URL: {req.full_url}")
-    return urllib.request.urlopen(req)  # nosec B310 - scheme checked immediately above
+
+@dataclass(frozen=True, slots=True)
+class _Tag:
+    name: StrictStr | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Commit:
+    sha: StrictStr | None = None
+
+
+def _fetch(path: str) -> bytes:
+    """GET one GitHub REST path; raises ``httpx.HTTPError`` on transport failure or a non-2xx status."""
+    response = httpx.get(
+        f"{GITHUB_API}{path}", headers={"User-Agent": "Antigravity-Agent"}, follow_redirects=True, timeout=30
+    )
+    _ = response.raise_for_status()
+    return response.content
+
+
+def _latest_tag(action_repo: str) -> str | None:
+    try:
+        release = try_decode_json(_Release, _fetch(f"/repos/{action_repo}/releases/latest"))
+    except httpx.HTTPError:
+        release = None
+    if release is not None and release.tag_name:
+        return release.tag_name
+    # Fallback to tags endpoint if no releases are published
+    tags = try_decode_json(list[_Tag], _fetch(f"/repos/{action_repo}/tags"))
+    return tags[0].name if tags else None
 
 
 def fetch_latest_release(action_repo: str) -> ActionPin | None:
     """Fetches the latest release tag and commit SHA for a given GitHub Action repository via GitHub REST API."""
-    url = f"https://api.github.com/repos/{action_repo}/releases/latest"
-    req = urllib.request.Request(url, headers={"User-Agent": "Antigravity-Agent"})
     try:
-        with _open_https(req) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            tag_name = data.get("tag_name")
-    except (OSError, ValueError, http.client.HTTPException):
-        tag_name = None
-
-    if not tag_name:
-        # Fallback to tags endpoint if no releases are published
-        url_tags = f"https://api.github.com/repos/{action_repo}/tags"
-        req_tags = urllib.request.Request(url_tags, headers={"User-Agent": "Antigravity-Agent"})
-        try:
-            with _open_https(req_tags) as resp:
-                tags = json.loads(resp.read().decode("utf-8"))
-                if tags:
-                    tag_name = tags[0].get("name")
-        except (OSError, ValueError, LookupError, http.client.HTTPException):
+        tag_name = _latest_tag(action_repo)
+        if not tag_name:
             return None
-
-    if not tag_name:
+        commit = try_decode_json(_Commit, _fetch(f"/repos/{action_repo}/commits/{quote(tag_name, safe='')}"))
+    except httpx.HTTPError:
         return None
-
-    # Fetch commit SHA for tag_name ref
-    url_ref = f"https://api.github.com/repos/{action_repo}/commits/{tag_name}"
-    req_ref = urllib.request.Request(url_ref, headers={"User-Agent": "Antigravity-Agent"})
-    try:
-        with _open_https(req_ref) as resp:
-            commit_data = json.loads(resp.read().decode("utf-8"))
-            sha = commit_data.get("sha")
-            return ActionPin(sha=sha, tag=tag_name) if sha else None
-    except (OSError, ValueError, http.client.HTTPException):
-        return None
+    return ActionPin(sha=commit.sha, tag=tag_name) if commit is not None and commit.sha else None
 
 
 @app.command()
@@ -78,7 +78,7 @@ def update_map(
         console.print(f"[bold red]Map file {map_file} does not exist.[/bold red]")
         raise typer.Exit(1)
 
-    data: dict[str, list[str]] = json.loads(map_path.read_text(encoding="utf-8"))
+    data = decode_json(dict[str, list[str]], map_path.read_text(encoding="utf-8"))
     updated_count = 0
 
     for key, value in list(data.items()):

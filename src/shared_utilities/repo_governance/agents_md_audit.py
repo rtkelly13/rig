@@ -265,8 +265,8 @@ def strip_code(text: str) -> str:
 
 def _relative_targets(text: str) -> Iterable[str]:
     """Yield link targets that point at a path in this repo."""
-    for raw in _MD_LINK.findall(strip_code(text)):
-        target = str(raw).split("#", 1)[0].strip()
+    for match in _MD_LINK.finditer(strip_code(text)):
+        target = match.group(1).split("#", 1)[0].strip()
         if not target or target.startswith(("http://", "https://", "mailto:", "#")):
             continue
         yield target
@@ -382,8 +382,8 @@ def check_path_liveness(repo_path: pathlib.Path, text: str) -> list[Finding]:
     """
     out: list[Finding] = []
     for number, line in enumerate(text.splitlines(), start=1):
-        for raw in _BACKTICKED.findall(line):
-            candidate = str(raw).strip()
+        for match in _BACKTICKED.finditer(line):
+            candidate = match.group(1).strip()
             if _looks_like_path(candidate) and not (repo_path / candidate).exists():
                 out.append(
                     Finding(

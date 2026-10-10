@@ -1,5 +1,6 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+import httpx
 from typer.testing import CliRunner
 
 from shared_utilities.repo_governance.action_sha_updater import app, fetch_latest_release
@@ -9,21 +10,44 @@ runner = CliRunner()
 
 
 def test_fetch_latest_release_success():
-    with patch("urllib.request.urlopen") as mock_urlopen:
-        mock_resp_latest = MagicMock()
-        mock_resp_latest.read.return_value = b'{"tag_name": "v4.2.2"}'
-
-        mock_resp_commit = MagicMock()
-        mock_resp_commit.read.return_value = b'{"sha": "11bd71901bbe5b1630ceea73d27597364c9af683"}'
-
-        mock_urlopen.side_effect = [
-            MagicMock(__enter__=MagicMock(return_value=mock_resp_latest)),
-            MagicMock(__enter__=MagicMock(return_value=mock_resp_commit)),
-        ]
-
+    responses = {
+        "/repos/actions/checkout/releases/latest": b'{"tag_name": "v4.2.2"}',
+        "/repos/actions/checkout/commits/v4.2.2": b'{"sha": "11bd71901bbe5b1630ceea73d27597364c9af683"}',
+    }
+    with patch("shared_utilities.repo_governance.action_sha_updater._fetch", side_effect=responses.__getitem__):
         assert fetch_latest_release("actions/checkout") == ActionPin(
             sha="11bd71901bbe5b1630ceea73d27597364c9af683", tag="v4.2.2"
         )
+
+
+def test_fetch_latest_release_falls_back_to_tags_when_no_release():
+    def fetch(path: str) -> bytes:
+        if path.endswith("/releases/latest"):
+            raise httpx.HTTPStatusError("404", request=httpx.Request("GET", path), response=httpx.Response(404))
+        return {
+            "/repos/o/r/tags": b'[{"name": "v1.0.0"}]',
+            "/repos/o/r/commits/v1.0.0": b'{"sha": "abc"}',
+        }[path]
+
+    with patch("shared_utilities.repo_governance.action_sha_updater._fetch", side_effect=fetch):
+        assert fetch_latest_release("o/r") == ActionPin(sha="abc", tag="v1.0.0")
+
+
+def test_fetch_latest_release_encodes_tag_in_commit_path():
+    responses = {
+        "/repos/o/r/releases/latest": b'{"tag_name": "v1#beta"}',
+        "/repos/o/r/commits/v1%23beta": b'{"sha": "abc"}',
+    }
+    with patch("shared_utilities.repo_governance.action_sha_updater._fetch", side_effect=responses.__getitem__):
+        assert fetch_latest_release("o/r") == ActionPin(sha="abc", tag="v1#beta")
+
+
+def test_fetch_latest_release_returns_none_when_unreachable():
+    with patch(
+        "shared_utilities.repo_governance.action_sha_updater._fetch",
+        side_effect=httpx.ConnectError("down"),
+    ):
+        assert fetch_latest_release("o/r") is None
 
 
 def test_update_map_dry_run(tmp_path):

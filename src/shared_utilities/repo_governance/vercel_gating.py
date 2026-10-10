@@ -26,22 +26,18 @@ this is testable without an account.
 from __future__ import annotations
 
 import fnmatch
-import json
 import os
 import pathlib
 import shutil
 import subprocess
 import time
-import urllib.parse
-import urllib.request
-from collections.abc import Mapping
 from dataclasses import dataclass
-from http.client import HTTPResponse
 from typing import Annotated
 
-from pydantic import Field
+import httpx
+from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import Lenient, load_json, try_decode, try_decode_json
 
 __all__ = [
     "CreatedDeployment",
@@ -50,6 +46,7 @@ __all__ = [
     "audit_projects",
     "plan_project_findings",
     "ref_is_allowed",
+    "CliAuth",
     "token_is_live",
     "vercel_token",
 ]
@@ -231,15 +228,37 @@ def _freshness_findings(facts: ProjectFacts, recent: list[CreatedDeployment]) ->
 # -- I/O ------------------------------------------------------------
 
 
-def token_is_live(entry: Mapping[str, object], now_s: float) -> bool:
+@dataclass(frozen=True, slots=True)
+class CliAuth:
+    """The Vercel CLI's auth file: its token and, for a rotating OAuth token, when that expires."""
+
+    token: Lenient[StrictStr] = None
+    expires_at: Annotated[Lenient[StrictInt | StrictFloat], Field(alias="expiresAt")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelGitConfig:
+    deployment_enabled: Annotated[
+        Lenient[StrictBool | dict[str, Lenient[StrictBool]]], Field(alias="deploymentEnabled")
+    ] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VercelJson:
+    """The part of a repo's ``vercel.json`` the deployment rules read."""
+
+    git: Lenient[_VercelGitConfig] = None
+
+
+def token_is_live(entry: CliAuth, now_s: float) -> bool:
     """True if a CLI auth entry's token is usable right now.
 
     The CLI stores a rotating OAuth token with an ``expiresAt``; a direct API
     caller that reads the file without checking gets a 403 minutes after the
     CLI last refreshed it. Absent expiry is treated as a long-lived token.
     """
-    expires_at = entry.get("expiresAt")
-    if not isinstance(expires_at, (int, float)) or expires_at <= 0:
+    expires_at = entry.expires_at
+    if expires_at is None or expires_at <= 0:
         return True
     # The CLI has written this both ways across versions: epoch seconds, and
     # epoch milliseconds. Anything past 1e12 can only be the latter.
@@ -263,12 +282,8 @@ def vercel_token() -> str:
         return env
     now_s = time.time()
     for candidate in _cli_auth_candidates():
-        try:
-            raw = json.loads(candidate.read_text())
-        except (OSError, json.JSONDecodeError):
-            continue
-        entry = _dict(raw)
-        if not isinstance(entry.get("token"), str):
+        entry = _read_json(CliAuth, candidate) or CliAuth()
+        if entry.token is None:
             continue
         if not token_is_live(entry, now_s):
             refreshed = _refresh_through_cli(candidate)
@@ -276,7 +291,7 @@ def vercel_token() -> str:
                 return refreshed
             if not token_is_live(entry, now_s):
                 continue
-        return str(entry["token"])
+        return entry.token
     raise RuntimeError("no usable Vercel token: `vercel login` or set VERCEL_TOKEN")
 
 
@@ -290,40 +305,29 @@ def _refresh_through_cli(auth_file: pathlib.Path) -> str | None:
     if shutil.which("vercel") is None:
         return None
     subprocess.run(["vercel", "whoami"], capture_output=True, text=True)
-    try:
-        entry = _dict(json.loads(auth_file.read_text()))
-    except (OSError, json.JSONDecodeError):
-        return None
-    token = entry.get("token")
-    return token if isinstance(token, str) and token else None
-
-
-def _open_https(req: urllib.request.Request) -> HTTPResponse:
-    """Open a request, refusing any scheme other than https.
-
-    bandit flags urlopen (B310) because it will happily open file:// and custom
-    schemes. Every URL here is built from the fixed https://api.vercel.com
-    prefix; checking the scheme keeps that true if the construction changes.
-    """
-    if not req.full_url.startswith("https://"):
-        raise ValueError(f"refusing to open non-https URL: {req.full_url}")
-    return urllib.request.urlopen(req)  # nosec B310 - scheme checked immediately above
+    entry = _read_json(CliAuth, auth_file)
+    return entry.token if entry is not None and entry.token else None
 
 
 def _get(path: str, params: dict[str, str], token: str) -> object:
-    """One authenticated Vercel API GET, stdlib only — no new dependency to lock."""
-    query = urllib.parse.urlencode(params)
-    request = urllib.request.Request(
-        f"{API}{path}?{query}",
+    """One authenticated Vercel API GET; raises ``httpx.HTTPError`` on transport failure or a non-2xx status."""
+    response = httpx.get(
+        f"{API}{path}",
+        params=params,
         headers={"Authorization": f"Bearer {token}", "User-Agent": "shared-utilities-repo-governance"},
+        timeout=30,
     )
-    with _open_https(request) as response:
-        return json.loads(response.read().decode("utf-8"))
+    _ = response.raise_for_status()
+    return load_json(response.content)
 
 
-def _dict(raw: object) -> dict[str, object]:
-    """A JSON object's members, or none when *raw* is not an object."""
-    return try_decode(dict[str, object], raw) or {}
+def _read_json[T](kind: type[T], path: pathlib.Path) -> T | None:
+    """A JSON file decoded as ``kind``, or ``None`` when it is unreadable, malformed or misshapen."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return try_decode_json(kind, text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,17 +467,16 @@ def _repo_facts(
     if not checkout.is_dir():
         return _CheckoutFacts()
     vercel_json = checkout / (root_directory or "") / "vercel.json"
-    try:
-        loaded: object = json.loads(vercel_json.read_text())
-    except (OSError, json.JSONDecodeError):
-        loaded = None
-    deployment_enabled = _dict(_dict(loaded).get("git")).get("deploymentEnabled")
-    entries = try_decode(dict[str, object], deployment_enabled)
-    if entries is not None:
-        allow = tuple(k for k, v in entries.items() if v is True)
-        deny = tuple(k for k, v in entries.items() if v is False)
-    elif deployment_enabled is False:
-        allow, deny = (), ("**",)
+    config = _read_json(_VercelJson, vercel_json)
+    git = config.git if config is not None else None
+    match git.deployment_enabled if git is not None else None:
+        case dict() as entries:
+            allow = tuple(k for k, v in entries.items() if v is True)
+            deny = tuple(k for k, v in entries.items() if v is False)
+        case False:
+            allow, deny = (), ("**",)
+        case _:
+            pass
     head = subprocess.run(
         ["git", "-C", str(checkout), "rev-parse", "origin/main"],
         capture_output=True,

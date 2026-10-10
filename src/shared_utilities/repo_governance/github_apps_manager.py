@@ -10,6 +10,7 @@ from shared_utilities.repo_governance.policy_config import (
     PolicyConfig,
     load_policy_config,
 )
+from shared_utilities.subprocess_errors import stderr_text
 from shared_utilities.typed_json import decode_json
 
 
@@ -84,7 +85,7 @@ def _gh_api[T](kind: type[T], args: list[str]) -> T:
     try:
         res = subprocess.run(["gh", "api", *args], capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as e:
-        raise GitHubLookupError(f"gh api {' '.join(args)} failed: {(e.stderr or '').strip()}") from e
+        raise GitHubLookupError(f"gh api {' '.join(args)} failed: {stderr_text(e).strip()}") from e
     except OSError as e:
         raise GitHubLookupError(f"gh api {' '.join(args)} could not run: {e}") from e
     try:
@@ -125,7 +126,7 @@ def fetch_installation_repos(installation_id: int) -> list[str]:
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as e:
         raise GitHubLookupError(
-            f"listing repositories for installation {installation_id} failed: {(e.stderr or '').strip()}"
+            f"listing repositories for installation {installation_id} failed: {stderr_text(e).strip()}"
         ) from e
     except OSError as e:
         raise GitHubLookupError(f"listing repositories for installation {installation_id} could not run: {e}") from e
@@ -160,7 +161,7 @@ def add_repo_to_installation(installation_id: int, repo_id: int, dry_run: bool =
         )
         return Outcome(True, f"Successfully connected repo {repo_id} to installation {installation_id}")
     except subprocess.CalledProcessError as e:
-        return Outcome(False, f"Failed to connect repo {repo_id}: {e.stderr.strip()}")
+        return Outcome(False, f"Failed to connect repo {repo_id}: {stderr_text(e).strip()}")
 
 
 def remove_repo_from_installation(installation_id: int, repo_id: int, dry_run: bool = False) -> Outcome:
@@ -176,7 +177,7 @@ def remove_repo_from_installation(installation_id: int, repo_id: int, dry_run: b
         )
         return Outcome(True, f"Successfully removed repo {repo_id} from installation {installation_id}")
     except subprocess.CalledProcessError as e:
-        return Outcome(False, f"Failed to remove repo {repo_id}: {e.stderr.strip()}")
+        return Outcome(False, f"Failed to remove repo {repo_id}: {stderr_text(e).strip()}")
 
 
 def _available_repos(account: str, cfg: PolicyConfig, acc_policy: GitHubAppAccountPolicy) -> tuple[str, ...]:

@@ -18,6 +18,7 @@ import re
 import yaml
 
 from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_yaml import load_yaml
 
 # Lowercase, snake_case or kebab-case, at most two words. One optional separator,
 # so `pr_title` and `pr-checks` pass, and `build_and_test_everything` does not.
@@ -146,7 +147,7 @@ def _load_workflow(path: pathlib.Path) -> dict[object, object] | None:
     whole sweep because one unrelated file does not parse would make it the thing people turn off.
     """
     try:
-        loaded: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+        loaded = load_yaml(path.read_text(encoding="utf-8"))
     except (yaml.YAMLError, OSError):
         return None
     return try_decode(dict[object, object], loaded)

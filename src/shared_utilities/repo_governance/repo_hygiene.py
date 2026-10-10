@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 import pathlib
 import re
 from dataclasses import dataclass
 from typing import Required, TypedDict
 
-from shared_utilities.typed_json import decode
+from shared_utilities.typed_json import decode_json
 
 EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
 
@@ -147,7 +146,7 @@ def load_action_sha_map() -> dict[str, ActionPin]:
     """Loads ACTION_SHA_MAP from action_shas.json file."""
     json_path = pathlib.Path(__file__).parent / "action_shas.json"
     if json_path.exists():
-        data = decode(dict[str, list[str]], json.loads(json_path.read_text(encoding="utf-8")))
+        data = decode_json(dict[str, list[str]], json_path.read_text(encoding="utf-8"))
         return {k: ActionPin(sha=v[0], tag=v[1]) for k, v in data.items()}
     return {}
 

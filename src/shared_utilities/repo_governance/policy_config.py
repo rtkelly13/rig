@@ -31,6 +31,8 @@ from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, TypeAdapter
 
+from shared_utilities.typed_json import load_json
+
 __all__ = [
     "AgentsMdRules",
     "BranchCleanupRules",
@@ -777,7 +779,7 @@ def _load_cached(path_str: str) -> PolicyConfig:
     if not path.is_file():
         return PolicyConfig()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = load_json(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         # A malformed policy file must not take the CLI down; callers fall back
         # to built-in behaviour and the audit surfaces the drift.

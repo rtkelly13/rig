@@ -6,13 +6,14 @@ consistent naming, descriptions, and hex colors.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from dataclasses import dataclass
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictStr
 
 from shared_utilities.repo_governance.sync_outcome import SyncOutcome
+from shared_utilities.subprocess_errors import stderr_text
+from shared_utilities.typed_json import decode_json
 
 
 class StandardLabel(BaseModel):
@@ -76,7 +77,22 @@ class LabelAuditResult(BaseModel):
         return len(self.missing) == 0 and len(self.mismatched) == 0
 
 
-def fetch_repo_labels(repo_name: str) -> dict[str, dict[str, str]]:
+@dataclass(frozen=True, slots=True)
+class RepoLabel:
+    """A label as it exists on a repository, normalised for comparison against the taxonomy."""
+
+    color: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class _GhLabel:
+    name: StrictStr
+    color: StrictStr | None = None
+    description: StrictStr | None = None
+
+
+def fetch_repo_labels(repo_name: str) -> dict[str, RepoLabel]:
     """Fetches all existing labels for a repository via gh CLI."""
     try:
         res = subprocess.run(
@@ -85,10 +101,10 @@ def fetch_repo_labels(repo_name: str) -> dict[str, dict[str, str]]:
             text=True,
             check=True,
         )
-        data = json.loads(res.stdout)
+        labels = decode_json(list[_GhLabel], res.stdout)
         return {
-            item["name"]: {"color": item.get("color", "").lower(), "description": item.get("description", "")}
-            for item in data
+            label.name: RepoLabel(color=(label.color or "").lower(), description=label.description or "")
+            for label in labels
         }
     except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
         return {}
@@ -96,7 +112,7 @@ def fetch_repo_labels(repo_name: str) -> dict[str, dict[str, str]]:
 
 def inspect_repo_labels(
     repo_name: str,
-    existing_labels: dict[str, dict[str, str]] | None = None,
+    existing_labels: dict[str, RepoLabel] | None = None,
 ) -> LabelAuditResult:
     """Audits repository labels against the standard taxonomy."""
     labels = existing_labels if existing_labels is not None else fetch_repo_labels(repo_name)
@@ -119,9 +135,9 @@ def inspect_repo_labels(
             )
         else:
             curr = labels[std.name]
-            curr_color = curr["color"].lower()
+            curr_color = curr.color.lower()
             std_color = std.color.lower()
-            curr_desc = curr["description"] or ""
+            curr_desc = curr.description
 
             if curr_color != std_color or curr_desc != std.description:
                 mismatched.append(std.name)
@@ -155,7 +171,7 @@ def inspect_repo_labels(
 def sync_repo_labels(
     repo_name: str,
     dry_run: bool = False,
-    existing_labels: dict[str, dict[str, str]] | None = None,
+    existing_labels: dict[str, RepoLabel] | None = None,
 ) -> SyncOutcome:
     """Synchronizes labels in the target repository to match the standard taxonomy."""
     audit = inspect_repo_labels(repo_name, existing_labels)
@@ -211,6 +227,6 @@ def sync_repo_labels(
                 )
                 messages.append(f"Updated label '{diff.label_name}'")
         except subprocess.CalledProcessError as e:
-            messages.append(f"Failed to {diff.action} '{diff.label_name}': {e.stderr.strip()}")
+            messages.append(f"Failed to {diff.action} '{diff.label_name}': {stderr_text(e).strip()}")
 
     return SyncOutcome(changed=True, messages=messages)
