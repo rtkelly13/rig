@@ -24,6 +24,7 @@ MACHINE_CHROME_USER_DATA_DIR = r"C:\Users\ryan.kelly\AppData\Local\Google\Chrome
 MACHINE_CHROME_PATH = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 MACHINE_OBSIDIAN_PATH = r"C:\Users\ryan.kelly\AppData\Local\Programs\Obsidian\Obsidian.exe"
 MACHINE_OBSIDIAN_VAULT_PATH = r"C:\code\personal\obsidian-vault\Vault"
+MACHINE_WORKSPACE_PATH = r"C:\code\workspace"
 MACHINE_VSCODE_PATH = r"C:\Users\ryan.kelly\AppData\Local\Programs\Microsoft VS Code\Code.exe"
 MACHINE_VSCODE_WORKSPACE_FILE = r"{workspace}\shared-utilities.code-workspace"
 WINDOWS_TERMINAL_PROCESSES = {

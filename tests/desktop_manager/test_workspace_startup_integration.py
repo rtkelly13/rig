@@ -164,6 +164,33 @@ def test_render_startup_runner_script_prefers_the_venv_entry_point(tmp_path: Pat
     assert "uv run --no-sync desktop-manager workspace restore" in script
 
 
+def test_render_startup_runner_script_runs_workspace_maintenance_after_restore(tmp_path: Path):
+    """Once-per-boot maintenance rides the logon task, after the windows are back.
+
+    It runs last so its fetch across every clone never delays the restore, and the
+    restore's own errorlevel is logged before maintenance can overwrite it.
+    """
+    workspace = tmp_path / "code" / "workspace"
+
+    script = render_startup_runner_script(tmp_path / "repo", tmp_path / "workspace.json", workspace_root=workspace)
+
+    ws_python = workspace / ".venv" / "Scripts" / "python.exe"
+    ws_maintain = workspace / "src" / "workspace_cli" / "maintain" / "__main__.py"
+    assert f'if exist "{ws_python}" if exist "{ws_maintain}" (' in script
+    assert f'"{ws_python}" -m workspace_cli.maintain run --due' in script
+    # A plain %errorlevel% in the block would log the restore's exit code.
+    assert "call echo [%date% %time%] Workspace maintenance end errorlevel=%%errorlevel%%" in script
+    restore_end = script.index("Startup restore end errorlevel")
+    assert script.index("workspace restore --config") < restore_end < script.index("maintain run --due")
+    assert script.rstrip().endswith("endlocal")
+
+
+def test_render_startup_runner_script_skips_maintenance_without_a_workspace_root(tmp_path: Path):
+    script = render_startup_runner_script(tmp_path / "repo", tmp_path / "workspace.json")
+
+    assert "maintain" not in script
+
+
 def test_create_restore_run_logger_creates_timestamped_paths(tmp_path: Path):
     config_path = tmp_path / "workspace.json"
 

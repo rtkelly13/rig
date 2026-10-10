@@ -130,6 +130,7 @@ def render_startup_runner_script(
     strict: bool = False,
     relaunch: bool = False,
     log_dir: Path | None = None,
+    workspace_root: Path | None = None,
 ) -> str:
     """Render the cmd shim the logon task runs.
 
@@ -145,6 +146,11 @@ def render_startup_runner_script(
 
     The restore inherits ``LOG_DIR`` as its log directory, so a runner can keep logs
     away from the plan (an installed copy is replaced wholesale on update).
+
+    With a ``workspace_root``, the shim then runs ``workspace maintain run --due``
+    from that checkout, so its once-per-boot tasks run at logon. It goes last so a
+    ``git fetch`` across every clone never delays the windows, and it is skipped
+    while that checkout has no ``maintain`` module or venv.
     """
     log_dir = log_dir or workspace_logs_dir(config_path)
     bootstrap_log = log_dir / "startup-bootstrap.log"
@@ -155,6 +161,18 @@ def render_startup_runner_script(
     dm_exe = repo_root / ".venv" / "Scripts" / "desktop-manager.exe"
     uv_command = f"uv run --no-sync desktop-manager {restore_args}"
     probe = _SHELL_READY_PROBE.replace("TIMEOUT", str(_SHELL_READY_PROBE_TIMEOUT_SECONDS))
+    maintenance = ""
+    if workspace_root is not None:
+        ws_python = workspace_root / ".venv" / "Scripts" / "python.exe"
+        ws_maintain = workspace_root / "src" / "workspace_cli" / "maintain" / "__main__.py"
+        maintenance = (
+            f'if exist "{ws_python}" if exist "{ws_maintain}" (\n'
+            f'  echo [%date% %time%] Workspace maintenance invoking: maintain run --due >> "{bootstrap_log}"\n'
+            f'  "{ws_python}" -m workspace_cli.maintain run --due >> "{bootstrap_log}" 2>&1\n'
+            # Inside a block, %errorlevel% expands at parse time; `call` defers it.
+            f'  call echo [%date% %time%] Workspace maintenance end errorlevel=%%errorlevel%% >> "{bootstrap_log}"\n'
+            ")\n"
+        )
     return (
         f'@echo off\nsetlocal\nset "LOG_DIR={log_dir}"\n'
         f'set "{LOG_DIR_ENV}=%LOG_DIR%"\n'
@@ -178,5 +196,6 @@ def render_startup_runner_script(
         f'  {uv_command} >> "{bootstrap_log}" 2>&1\n'
         ")\n"
         f'echo [%date% %time%] Startup restore end errorlevel=%errorlevel% >> "{bootstrap_log}"\n'
+        f"{maintenance}"
         "endlocal\n"
     )

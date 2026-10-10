@@ -115,6 +115,11 @@ def install_startup(
     close: bool = typer.Option(False, "--close", help="Pass --close to the restore command at startup."),
     strict: bool = typer.Option(False, "--strict", help="Pass --strict to the restore command at startup."),
     relaunch: bool = typer.Option(False, "--relaunch", help="Pass --relaunch to the restore command at startup."),
+    workspace_root: Path = typer.Option(
+        None,
+        "--workspace-root",
+        help="Workspace checkout whose `maintain run --due` runs after the restore.",
+    ),
 ) -> None:
     """Register a logon-triggered scheduled task that restores the workspace at login.
 
@@ -123,6 +128,7 @@ def install_startup(
     RDP reconnects.
     """
     from desktop_manager import runtime
+    from desktop_manager.models import MACHINE_WORKSPACE_PATH
     from desktop_manager.windows_workspace import (
         STARTUP_TASK_NAME,
         legacy_startup_script_paths,
@@ -161,6 +167,7 @@ def install_startup(
         strict=strict,
         relaunch=relaunch,
         log_dir=log_dir,
+        workspace_root=workspace_root or Path(MACHINE_WORKSPACE_PATH),
     )
     runner_script_path = task_dir / "workspace-startup-runner.cmd"
     runner_script_path.write_text(runner_script_content, encoding="utf-8")

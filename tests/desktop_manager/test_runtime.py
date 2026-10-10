@@ -12,6 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from desktop_manager import runtime
+from desktop_manager.models import MACHINE_WORKSPACE_PATH
 
 pytestmark = pytest.mark.ci
 
@@ -220,6 +221,7 @@ def test_install_startup_from_a_copy_follows_current_and_logs_outside_it(monkeyp
     assert rendered["repo_root"] == current
     assert rendered["config"] == current / runtime.PLAN_RELATIVE
     assert rendered["log_dir"] == tmp_path / "local" / "shared-utilities" / "workspace-restore" / "logs"
+    assert rendered["workspace_root"] == Path(MACHINE_WORKSPACE_PATH)
     assert (root / "workspace-startup-runner.cmd").is_file()
     assert calls[0][:4] == ["schtasks", "/Create", "/TN", "Workspace Restore"]
 
