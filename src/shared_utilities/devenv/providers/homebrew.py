@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from typing import override
 
 from rich.console import Console
 
@@ -17,9 +18,11 @@ class HomebrewManager(PackageManager):
     def __init__(self) -> None:
         self._installed_cache: set[str] | None = None
 
+    @override
     def name(self) -> str:
         return "brew"
 
+    @override
     def is_available(self) -> bool:
         return shutil.which("brew") is not None
 
@@ -36,12 +39,14 @@ class HomebrewManager(PackageManager):
                     self._installed_cache = set()
         return self._installed_cache
 
+    @override
     def is_installed(self, package_id: str) -> bool:
         if not self.is_available():
             return False
         base_name = package_id.rsplit("/", maxsplit=1)[-1].lower()
         return base_name in self.get_installed_packages()
 
+    @override
     def install(self, package_id: str, silent: bool = True) -> bool:
         if not self.is_available():
             return False
@@ -51,6 +56,7 @@ class HomebrewManager(PackageManager):
         res = run_command(cmd, capture_output=silent)
         return res.returncode == 0
 
+    @override
     def update(self, package_id: str, silent: bool = True) -> bool:
         if not self.is_available():
             return False
@@ -60,6 +66,7 @@ class HomebrewManager(PackageManager):
         res = run_command(cmd, capture_output=silent)
         return res.returncode == 0
 
+    @override
     def update_all(self, silent: bool = True) -> bool:
         if not self.is_available():
             return False

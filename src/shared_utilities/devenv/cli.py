@@ -118,12 +118,20 @@ def check_cmd(
 
 @app.command("tools")
 def tools_cmd(
-    update: bool = typer.Option(False, "--update", "-u", help="Check and apply updates for installed tools"),
+    update: bool = typer.Option(
+        False,
+        "--update",
+        "-u",
+        help="Also upgrade every package the platform package manager owns (brew upgrade / winget upgrade --all)",
+    ),
 ) -> None:
     """Inspect and manage development tools."""
     platform = get_current_platform()
     ctx = StepContext(platform=platform, mode="full")
     tools.run_tools_setup(ctx)
+    if update and not ToolManager(platform).update_all_tools():
+        console.print("[bold red]Package upgrade did not run: no package manager found, or it failed.[/bold red]")
+        raise typer.Exit(code=1)
 
 
 @app.command("runtimes")

@@ -23,7 +23,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Annotated, Literal
+from typing import Annotated, Literal, override
 
 from pydantic import Field
 
@@ -91,6 +91,7 @@ class PrRef:
     def slug(self) -> str:
         return f"{self.owner}/{self.repo}"
 
+    @override
     def __str__(self) -> str:
         return f"{self.slug}#{self.number}"
 

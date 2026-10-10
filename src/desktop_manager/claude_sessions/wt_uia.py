@@ -33,7 +33,7 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, final
 
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
 from desktop_manager.win32 import dlls
@@ -130,6 +130,7 @@ def terminal_window_handles() -> list[int]:
     ]
 
 
+@final
 class _KeyboardInput(ctypes.Structure):
     _fields_ = [
         ("wVk", wintypes.WORD),
@@ -140,6 +141,7 @@ class _KeyboardInput(ctypes.Structure):
     ]
 
 
+@final
 class _MouseInput(ctypes.Structure):
     _fields_ = [
         ("dx", wintypes.LONG),
@@ -151,10 +153,12 @@ class _MouseInput(ctypes.Structure):
     ]
 
 
+@final
 class _InputUnion(ctypes.Union):
     _fields_ = [("ki", _KeyboardInput), ("mi", _MouseInput)]
 
 
+@final
 class _Input(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _InputUnion)]
 
@@ -234,6 +238,7 @@ def _wait_for[T](probe: Callable[[], T | None], *, timeout: float, what: str) ->
 # --- UI Automation ------------------------------------------------------------------------------
 
 
+@final
 class WindowsTerminalUia:
     """A UIA session against the running Windows Terminal. Windows only; construct once per command."""
 

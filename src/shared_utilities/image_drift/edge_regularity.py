@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 from shared_utilities.image_drift.hex_geometry import Point
 
@@ -110,7 +110,7 @@ class EdgeReport:
     conforming_length: float = 0.0
     defects: list[EdgeDefect] = field(default_factory=list[EdgeDefect])
 
-    CONFORMANCE_PRECISION = 6
+    CONFORMANCE_PRECISION: ClassVar[int] = 6
     """Decimal places the published score is rounded to.
 
     Floating-point summation is order-dependent, so accumulating the same edge

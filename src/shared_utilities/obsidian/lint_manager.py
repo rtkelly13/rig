@@ -93,7 +93,7 @@ class VaultLinter:
     }
 
     def __init__(self, vault_path: Path | None = None):
-        self.vault_path = vault_path or get_vault_path()
+        self.vault_path: Path = vault_path or get_vault_path()
 
     def _should_lint_path(self, md_file: Path) -> bool:
         rel_str = str(md_file.relative_to(self.vault_path))

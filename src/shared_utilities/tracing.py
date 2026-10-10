@@ -306,7 +306,11 @@ def run(
 def submit[**P, R](pool: Executor, fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Future[R]:
     """`pool.submit`, carrying the caller's span context into the worker thread."""
     ctx = contextvars.copy_context()
-    return pool.submit(ctx.run, fn, *args, **kwargs)
+
+    def _in_context() -> R:
+        return ctx.run(fn, *args, **kwargs)
+
+    return pool.submit(_in_context)
 
 
 def _emit(finished: Span) -> None:

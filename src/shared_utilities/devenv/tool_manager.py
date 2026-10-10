@@ -15,9 +15,9 @@ class ToolManager:
     """Orchestrates checking, installing, and updating tools."""
 
     def __init__(self, platform: Platform | None = None) -> None:
-        self.platform = platform or get_current_platform()
-        self.brew = HomebrewManager()
-        self.winget = WingetManager()
+        self.platform: Platform = platform or get_current_platform()
+        self.brew: HomebrewManager = HomebrewManager()
+        self.winget: WingetManager = WingetManager()
 
     def get_package_manager(self) -> PackageManager | None:
         """Return the primary package manager for the current OS."""

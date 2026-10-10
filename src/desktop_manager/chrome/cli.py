@@ -26,6 +26,7 @@ from desktop_manager.chrome.cli_common import (
 from desktop_manager.chrome.dedupe import DedupePlan
 from desktop_manager.chrome.group_run import plan_grouping, run_group_plan
 from desktop_manager.chrome.grouping import GroupPlan
+from desktop_manager.chrome.install_location import DEFAULT_WAIT_MINUTES
 from desktop_manager.chrome.pr_prune import (
     AppliedClose,
     ClosePlan,
@@ -47,7 +48,6 @@ from desktop_manager.chrome.saved_consolidation import (
     plan_saved_groups,
     set_pending_profiles,
 )
-from desktop_manager.chrome.scheduled import DEFAULT_WAIT_MINUTES
 from desktop_manager.chrome.site_rules import identify
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, screen_order
 from desktop_manager.chrome.traces import RUN_SPAN, SCOPE
@@ -720,7 +720,7 @@ def install(
 
     from desktop_manager import runtime
     from desktop_manager.chrome import install as installer
-    from desktop_manager.chrome.scheduled import LOG_NAME
+    from desktop_manager.chrome.install_location import LOG_NAME
     from desktop_manager.cli_machine import current_user_id
 
     if source is None and runtime.running_copy(__file__):
@@ -739,7 +739,7 @@ def install(
     if schedule:
         start = installer.first_run_at(datetime.now().astimezone(), every)
         xml = installer.render_task_xml(paths.pythonw, user_id=current_user_id(), every_minutes=every, start=start)
-        installer.register_task(xml, paths)
+        installer.register_task(xml)
         console.print(
             f"Scheduled task '{installer.TASK_NAME}': every {every} min from {start:%H:%M}, "
             f"log {escape(str(paths.root / LOG_NAME))}"

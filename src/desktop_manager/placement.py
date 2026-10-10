@@ -160,7 +160,7 @@ def _validate_app_paths(
     entry_name: str,
 ) -> list[str]:
     from desktop_manager.executable_paths import resolve_versioned_path
-    from desktop_manager.plan import substitute_placeholders
+    from desktop_manager.placeholders import substitute_placeholders
 
     if not raw_path:
         return []
@@ -199,7 +199,7 @@ def _validate_existing_paths(
     entry_name: str,
     field_name: str,
 ) -> list[str]:
-    from desktop_manager.plan import substitute_placeholders
+    from desktop_manager.placeholders import substitute_placeholders
 
     errors: list[str] = []
     for raw_value in raw_values:

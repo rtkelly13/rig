@@ -160,8 +160,8 @@ class AssetIndexer:
     """Indexes assets directories and ephemeral variations into structured project catalogs."""
 
     def __init__(self, assets_root: Path, variations_root: Path) -> None:
-        self.assets_root = assets_root
-        self.variations_root = variations_root
+        self.assets_root: Path = assets_root
+        self.variations_root: Path = variations_root
 
     def list_projects(self) -> list[str]:
         """List all managed project subdirectories under assets root."""

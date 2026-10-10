@@ -21,6 +21,7 @@ import inspect
 import sys
 from collections.abc import Callable
 from enum import StrEnum
+from types import BuiltinFunctionType, FunctionType, MethodType
 from typing import Protocol
 
 import click
@@ -108,7 +109,14 @@ def _command_name(func: Callable[..., object]) -> str:
     ctx = click.get_current_context(silent=True)
     if ctx is not None and ctx.info_name:
         return ctx.info_name
-    return func.__name__.removesuffix("_cmd").replace("_", "-")
+    return callable_name(func).removesuffix("_cmd").replace("_", "-")
+
+
+def callable_name(fn: Callable[..., object]) -> str:
+    """``fn.__name__`` for functions and methods; the type's name for any other callable."""
+    if isinstance(fn, FunctionType | MethodType | BuiltinFunctionType):
+        return fn.__name__
+    return type(fn).__name__
 
 
 def _tag_doc(doc: str | None, label: str) -> str:

@@ -62,7 +62,7 @@ def plan_saved_groups(uia: ChromeUia, windows: Sequence[ChromeWindow]) -> SavedG
 
 def consolidation_marker() -> Path:
     """Lists the profiles an `organise --consolidate-saved` run left saved groups to look at again in."""
-    from desktop_manager.chrome.scheduled import install_root
+    from desktop_manager.chrome.install_location import install_root
 
     return install_root() / "saved-groups.pending"
 

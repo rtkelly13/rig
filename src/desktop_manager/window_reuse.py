@@ -12,13 +12,11 @@ from desktop_manager.models import (
     RestoreRunLogger,
     WorkspacePlan,
 )
+from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.placement import (
     normalized_placement_rect,
     placement_rect_for,
     rect_similarity,
-)
-from desktop_manager.plan import (
-    substitute_placeholders,
 )
 
 

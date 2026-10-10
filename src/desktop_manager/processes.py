@@ -21,6 +21,7 @@ import ctypes
 import os
 from ctypes import wintypes
 from dataclasses import dataclass
+from typing import final
 
 from desktop_manager.win32 import dlls
 
@@ -45,6 +46,7 @@ class ProcessInfo:
     created_at: float | None = None
 
 
+@final
 class _ProcessEntry32(ctypes.Structure):
     _fields_ = (
         ("size", wintypes.DWORD),
@@ -62,6 +64,13 @@ class _ProcessEntry32(ctypes.Structure):
     process_id: int
     parent_process_id: int
     exe_file: bytes
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.size = ctypes.sizeof(_ProcessEntry32)
+        self.process_id = 0
+        self.parent_process_id = 0
+        self.exe_file = b""
 
 
 def _process_created_at(pid: int) -> float | None:
@@ -113,7 +122,6 @@ def snapshot_processes(*, with_times: bool = False) -> list[ProcessInfo]:
     processes: list[ProcessInfo] = []
     try:
         entry = _ProcessEntry32()
-        entry.size = ctypes.sizeof(_ProcessEntry32)
         if not kernel32.Process32First(snapshot, ctypes.byref(entry)):
             return []
         while True:

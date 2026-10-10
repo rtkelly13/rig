@@ -121,7 +121,7 @@ class CheckoutIndex:
             for checkout in repo.checkouts
         ]
         # Longest first, so a worktree at <repo>/temp/<name> wins over the clone that contains it.
-        self._located = sorted(located, key=lambda entry: len(entry.normalised), reverse=True)
+        self._located: list[_Located] = sorted(located, key=lambda entry: len(entry.normalised), reverse=True)
 
     def find(self, cwd: str) -> _Located | None:
         target = normalise(cwd)

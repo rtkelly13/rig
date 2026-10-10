@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
+from typing import ClassVar, final
 
 from desktop_manager.win32 import dlls
 
@@ -23,16 +24,21 @@ _CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessMan
 _DEVICES = (("microphone", "microphone"), ("webcam", "camera"))
 
 
+@final
 class _LastInputInfo(ctypes.Structure):
     _fields_ = [("cb_size", wintypes.UINT), ("dw_time", wintypes.DWORD)]
     cb_size: int
     dw_time: int
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.cb_size = ctypes.sizeof(_LastInputInfo)
+        self.dw_time = 0
+
 
 def last_input_tick() -> int:
     """`GetTickCount` value at the last input event."""
     info = _LastInputInfo()
-    info.cb_size = ctypes.sizeof(_LastInputInfo)
     if not dlls.system_dll("user32").GetLastInputInfo(ctypes.byref(info)):
         return _now_tick()
     return int(info.dw_time)
@@ -150,10 +156,10 @@ class InputWatch:
     """Notices input that arrives after the caller's own last step."""
 
     #: Our own events land a moment after the call that sends them returns.
-    _GRACE_MS = 300
+    _GRACE_MS: ClassVar[int] = 300
 
     def __init__(self) -> None:
-        self._mark = _now_tick()
+        self._mark: int = _now_tick()
 
     def mark(self) -> None:
         """Call after each step that sends input of its own."""

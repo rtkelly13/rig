@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from desktop_manager.models import LaunchEntry, LiveWindow, PlacementOutcome, RestoreRunLogger, WorkspacePlan
 
@@ -133,6 +133,7 @@ class WorkspaceCommands:
 class RestoreCompatibilityCommands(WorkspaceCommands):
     """Command adapter that preserves existing monkeypatch points in tests."""
 
+    @override
     def launch_entry(
         self, entry: LaunchEntry, substitutions: dict[str, str], *, restore_token: str | None = None
     ) -> int | None:
@@ -147,11 +148,13 @@ class RestoreCompatibilityCommands(WorkspaceCommands):
                 raise
             return launch_entry(entry, substitutions)
 
+    @override
     def move_existing_window_to_entry(self, window: LiveWindow, desktop_index: int, entry: LaunchEntry) -> WindowMove:
         from desktop_manager.window_reuse import move_existing_window_to_entry
 
         return move_existing_window_to_entry(window, desktop_index, entry)
 
+    @override
     def apply_window_placement(
         self,
         entry: LaunchEntry,

@@ -93,9 +93,11 @@ def collect(options: CollectOptions, *, now: dt.datetime | None = None) -> Colle
     moment = now or dt.datetime.now(dt.UTC)
     timings = Timings()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        scan_future = pool.submit(
-            timings.measure, "sessions", lambda: sessions.read_sessions(since=moment - options.session_window)
-        )
+
+        def _scan_sessions() -> sessions.SessionScan:
+            return timings.measure("sessions", lambda: sessions.read_sessions(since=moment - options.session_window))
+
+        scan_future = pool.submit(_scan_sessions)
         repos = timings.measure("git refs", lambda: git_facts.read_estate(options.root, refresh=options.refresh))
         scan = scan_future.result()
 
@@ -116,7 +118,11 @@ def collect(options: CollectOptions, *, now: dt.datetime | None = None) -> Colle
 
         status_future: Future[list[RepoFacts]] | None = None
         if options.probe:
-            status_future = pool.submit(timings.measure, "git status", lambda: git_facts.probe_checkouts(repos))
+
+            def _probe_status() -> list[RepoFacts]:
+                return timings.measure("git status", lambda: git_facts.probe_checkouts(repos))
+
+            status_future = pool.submit(_probe_status)
         if options.offline:
             pr_results = prs.PrResults(prs={}, lookups={}, warnings=())
         else:

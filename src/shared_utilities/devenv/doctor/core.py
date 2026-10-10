@@ -11,11 +11,11 @@ from pathlib import Path
 from rich.table import Table
 
 from ..config.loader import load_all_builtin_tools
-from ..engine.context import get_current_platform
+from ..engine.context import StepContext, get_current_platform
 from ..steps.ai_tools.claude_code import get_claude_settings_path, load_settings
 from ..steps.ai_tools.discovery import detect_installed_agents
 from ..steps.ai_tools.session_ledger import LedgerHookState, session_ledger_hook_path, session_ledger_state
-from ..steps.fonts import NERD_FONTS, StepContext, is_nerd_font_installed
+from ..steps.fonts import NERD_FONTS, is_nerd_font_installed
 from ..steps.git import get_git_config_val
 from ..steps.github_cli import OverlayState, overlay_state, overlay_target
 from ..tool_manager import ToolManager

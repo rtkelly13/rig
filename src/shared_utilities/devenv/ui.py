@@ -7,7 +7,7 @@ import io
 import json
 import os
 import sys
-from typing import TextIO
+from typing import TextIO, override
 
 from rich import box
 from rich.console import Console
@@ -154,7 +154,7 @@ class _SanitizingWriter(io.StringIO):
 
     def __init__(self, file: TextIO | None = None) -> None:
         super().__init__()
-        self._explicit = file
+        self._explicit: TextIO | None = file
 
     @property
     def _file(self) -> TextIO:
@@ -165,15 +165,19 @@ class _SanitizingWriter(io.StringIO):
         """The encoding of the stream written through to, which Rich should render for."""
         return self._file.encoding
 
+    @override
     def write(self, s: str, /) -> int:
         return self._file.write(sanitize_text(s))
 
+    @override
     def flush(self) -> None:
         self._file.flush()
 
+    @override
     def isatty(self) -> bool:
         return self._file.isatty()
 
+    @override
     def fileno(self) -> int:
         return self._file.fileno()
 
@@ -183,9 +187,10 @@ class _SanitizingConsole(Console):
 
     def __init__(self, writer: _SanitizingWriter, *, width: int | None = None) -> None:
         super().__init__(file=writer, width=width, force_terminal=True, legacy_windows=False)
-        self._writer = writer
+        self._writer: _SanitizingWriter = writer
 
     @property
+    @override
     def encoding(self) -> str:
         return (self._writer.target_encoding or "utf-8").lower()
 

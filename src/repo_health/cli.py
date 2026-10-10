@@ -71,6 +71,7 @@ def _quality_results(root: Path) -> list[_Result]:
         "Lint": ["uv", "run", "ruff", "check", "src/", "--quiet"],
         "Format": ["uv", "run", "ruff", "format", "src/", "--check", "--quiet"],
         "Types": ["uv", "run", "basedpyright"],
+        "ty": ["uv", "run", "ty", "check", "src"],
         "Ratchet": ["uv", "run", "ratchet"],
         "Security": ["uv", "run", "bandit", "-r", "src/", "-q", "-ll"],
     }

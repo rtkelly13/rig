@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -48,7 +49,7 @@ class SymlinkStatus(StrEnum):
 class SkillManifest(BaseModel):
     """Metadata for a discovered skill package."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     name: str
     description: str
@@ -61,7 +62,7 @@ class SkillManifest(BaseModel):
 class SystemSkillStatus(BaseModel):
     """Symlink status report for a single CLI system."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(arbitrary_types_allowed=True)
 
     system: CliSystem
     display_name: str
@@ -99,7 +100,7 @@ def _default_systems() -> dict[CliSystem, SystemSkillStatus]:
 class SkillsAuditReport(BaseModel):
     """Aggregate audit report across all managed AI agent CLI systems."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(arbitrary_types_allowed=True)
 
     discovered_skills: list[SkillManifest] = Field(default_factory=_default_discovered_skills)
     systems: dict[CliSystem, SystemSkillStatus] = Field(default_factory=_default_systems)

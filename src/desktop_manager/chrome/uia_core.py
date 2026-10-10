@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import ModuleType
 from typing import TYPE_CHECKING, Protocol
 
 from desktop_manager.chrome.input_windows import poll
@@ -22,7 +23,13 @@ from desktop_manager.chrome.window_info import (
 from desktop_manager.win32.errors import WIN32_ERRORS
 
 if TYPE_CHECKING:
-    from comtypes.gen.UIAutomationClient import IUIAutomationElement, IUIAutomationSelectionItemPattern
+    from comtypes.gen.UIAutomationClient import (
+        IUIAutomation,
+        IUIAutomationCondition,
+        IUIAutomationElement,
+        IUIAutomationSelectionItemPattern,
+        IUIAutomationTreeWalker,
+    )
 
 _TAB_STRIP_CLASS = "TabStripView"
 _TAB_CLASS = "TabView"
@@ -71,18 +78,18 @@ class UiaCore:
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient
 
-        self._u = UIAutomationClient
-        self._uia = comtypes.client.CreateObject(
+        self._u: ModuleType = UIAutomationClient
+        self._uia: IUIAutomation = comtypes.client.CreateObject(
             UIAutomationClient.CUIAutomation, interface=UIAutomationClient.IUIAutomation
         )
-        self._walker = self._uia.ControlViewWalker
-        self._tab_condition = self._uia.CreateAndCondition(
+        self._walker: IUIAutomationTreeWalker = self._uia.ControlViewWalker
+        self._tab_condition: IUIAutomationCondition = self._uia.CreateAndCondition(
             self._uia.CreatePropertyCondition(
                 UIAutomationClient.UIA_ControlTypePropertyId, UIAutomationClient.UIA_TabItemControlTypeId
             ),
             self._uia.CreatePropertyCondition(UIAutomationClient.UIA_ClassNamePropertyId, _TAB_CLASS),
         )
-        self._close_condition = self._uia.CreateAndCondition(
+        self._close_condition: IUIAutomationCondition = self._uia.CreateAndCondition(
             self._uia.CreatePropertyCondition(
                 UIAutomationClient.UIA_ControlTypePropertyId, UIAutomationClient.UIA_ButtonControlTypeId
             ),

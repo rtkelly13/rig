@@ -4,7 +4,7 @@ Task Scheduler starts this under `pythonw.exe`, so no console window flashes up
 every hour; pythonw has no stdout, so everything goes to `organise.log` beside the
 installed environment instead. The log keeps one previous generation.
 
-A run waits up to `DEFAULT_WAIT_MINUTES` for the machine to go idle, inside the
+A run waits up to `install_location.DEFAULT_WAIT_MINUTES` for the machine to go idle, inside the
 task's `TIME_LIMIT_MINUTES`; arguments given to this module are passed on, so the
 jobs coordinator can ask for a shorter wait. Shortly before that limit, faulthandler writes every
 thread's stack to the log, so a run that hangs and gets killed says where it was.
@@ -19,33 +19,24 @@ from __future__ import annotations
 
 import faulthandler
 import logging
-import os
 import sys
 import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from pathlib import Path
 from typing import TextIO
+
+from desktop_manager.chrome.install_location import LOG_NAME, TIME_LIMIT_MINUTES, install_root
 
 logger = logging.getLogger(__name__)
 
 _LOG_LIMIT_BYTES = 1024 * 1024
-LOG_NAME = "organise.log"
 COMMAND = ("organise", "--unattended", "--consolidate-saved", "--trigger", "scheduled")
-DEFAULT_WAIT_MINUTES = 45
-TIME_LIMIT_MINUTES = 55
 _HANG_DUMP_SECONDS = (TIME_LIMIT_MINUTES - 2) * 60
 
 
 def _invoke(app: Callable[..., object], command: list[str]) -> object:
     return app(command, standalone_mode=False)
-
-
-def install_root() -> Path:
-    """Where the installer puts the snapshot environment and where this logs."""
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "shared-utilities" / "chrome-tabs"
 
 
 def main(extra: list[str] | None = None) -> int:

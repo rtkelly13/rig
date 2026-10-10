@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from desktop_manager.models import PlacementOutcome, WindowMatch
-from desktop_manager.restore_timing import _launch_settle_delay_seconds, _should_poll_for_launch_readiness
+from desktop_manager.restore_timing import _should_poll_for_launch_readiness, launch_settle_delay_seconds
 from desktop_manager.windows_workspace import (
     LaunchEntry,
     LiveWindow,
@@ -348,8 +348,8 @@ def test_launch_settle_delay_seconds_uses_minimum_for_wt_pwsh_terminals():
     )
     app_entry = LaunchEntry(name="Fork", type="app", path=r"C:\Fork.exe", delay_ms=500)
 
-    assert _launch_settle_delay_seconds(terminal_entry) == 0.5
-    assert _launch_settle_delay_seconds(app_entry) == 0.5
+    assert launch_settle_delay_seconds(terminal_entry) == 0.5
+    assert launch_settle_delay_seconds(app_entry) == 0.5
 
 
 def test_should_poll_for_launch_readiness_only_for_wt_pwsh_terminals():

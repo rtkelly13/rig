@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 import typer
 
 from desktop_manager.claude_sessions.discovery import LivenessCheck, claude_home, process_is_alive
+from desktop_manager.claude_sessions.outcomes import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.plan import ShellKind, Slot, resume_command
 from desktop_manager.claude_sessions.startup import FreshTarget
 from desktop_manager.claude_sessions.terminal import TerminalWindow
@@ -31,21 +32,6 @@ from shared_utilities.platforms import Platform, get_current_platform
 
 if TYPE_CHECKING:
     from desktop_manager.claude_sessions.wt_uia import WindowsTerminalUia
-
-
-@dataclass(frozen=True)
-class Outcome:
-    slot: Slot
-    ok: bool
-    detail: str
-    pid: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class FreshOutcome:
-    target: FreshTarget
-    ok: bool
-    detail: str
 
 
 @dataclass(frozen=True)
@@ -75,7 +61,7 @@ class TerminalBackend(Protocol):
 class WindowsTerminalBackend:
     """Resumes sessions in tabs of the open Windows Terminal. Windows only."""
 
-    drives_terminal = True
+    drives_terminal: bool = True
 
     def __init__(
         self,
@@ -88,9 +74,9 @@ class WindowsTerminalBackend:
             from desktop_manager.claude_sessions.wt_uia import WindowsTerminalUia
 
             uia = WindowsTerminalUia()
-        self._uia = uia
-        self._sessions_dir = sessions_dir or claude_home() / "sessions"
-        self._is_alive = is_alive
+        self._uia: WindowsTerminalUia = uia
+        self._sessions_dir: Path = sessions_dir or claude_home() / "sessions"
+        self._is_alive: LivenessCheck = is_alive
 
     def list_windows(self) -> list[TerminalWindow]:
         return self._uia.list_windows()
@@ -127,11 +113,11 @@ def _default_shell() -> ShellKind:
 class PrintBackend:
     """Prints each session's resume command, one terminal per session. Never launches anything."""
 
-    drives_terminal = False
+    drives_terminal: bool = False
 
     def __init__(self, *, shell: ShellKind | None = None, write: Callable[[str], None] = typer.echo) -> None:
         self._shell: ShellKind = shell or _default_shell()
-        self._write = write
+        self._write: Callable[[str], None] = write
 
     def list_windows(self) -> list[TerminalWindow]:
         return []

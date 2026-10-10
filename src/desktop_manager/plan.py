@@ -31,8 +31,6 @@ from desktop_manager.placement import (
 )
 from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
 
-PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
-
 
 def default_plan_path() -> Path:
     if sys.platform == "win32":
@@ -245,7 +243,7 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
     if plan.aliases:
         bundle_root["aliases"] = {**plan.aliases}
     if plan.features:
-        bundle_root["features"] = dict(plan.features)
+        bundle_root["features"] = dict[str, JsonValue](plan.features)
 
     path.write_text(json.dumps(bundle_root, indent=2) + "\n", encoding="utf-8")
 
@@ -514,19 +512,6 @@ def substitute_workspace(value: str | None, workspace: str | None) -> str | None
         return None
     if workspace:
         value = value.replace("{workspace}", workspace)
-    return value
-
-
-def substitute_placeholders(value: str | None, substitutions: dict[str, str]) -> str | None:
-    """Replace all ``{name}`` placeholders using the provided mapping."""
-    if value is None:
-        return None
-    for name, replacement in substitutions.items():
-        value = value.replace(f"{{{name}}}", replacement)
-    unresolved = {match.group(0) for match in PLACEHOLDER_PATTERN.finditer(value)}
-    if unresolved:
-        placeholders = ", ".join(sorted(unresolved))
-        raise ValueError(f"Unresolved placeholders: {placeholders}")
     return value
 
 

@@ -31,7 +31,7 @@ from typing import Annotated
 
 from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
-from desktop_manager.chrome.scheduled import install_root
+from desktop_manager.chrome.install_location import install_root
 from desktop_manager.models import JsonObject, JsonValue
 from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
 

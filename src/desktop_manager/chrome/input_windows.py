@@ -9,6 +9,7 @@ import ctypes
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from typing import final
 
 from desktop_manager.win32 import dlls
 
@@ -64,6 +65,7 @@ def press(virtual_key: int) -> None:
     win32api.keybd_event(virtual_key, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
+@final
 class _KeyboardInput(ctypes.Structure):
     _fields_ = (
         ("wVk", ctypes.c_ushort),
@@ -74,11 +76,13 @@ class _KeyboardInput(ctypes.Structure):
     )
 
 
+@final
 class _InputUnion(ctypes.Union):
     # As large as the biggest real member (MOUSEINPUT), or SendInput rejects the struct size.
     _fields_ = (("ki", _KeyboardInput), ("padding", ctypes.c_byte * 32))
 
 
+@final
 class _Input(ctypes.Structure):
     _fields_ = (("type", ctypes.c_ulong), ("union", _InputUnion))
 

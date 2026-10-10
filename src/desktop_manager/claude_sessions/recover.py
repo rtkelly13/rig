@@ -23,8 +23,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from desktop_manager.claude_sessions.backends import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.discovery import LivenessCheck, read_live_sessions
+from desktop_manager.claude_sessions.outcomes import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.plan import Placement, Slot, resume_command, shell_kind_for_title
 from desktop_manager.claude_sessions.startup import FreshTarget, is_idle_tab
 from desktop_manager.claude_sessions.wt_uia import (

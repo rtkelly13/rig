@@ -239,19 +239,19 @@ class LogoRefinementEngine:
     """Automated engine that refines the rtkelly-labs SVG logo against ground-truth raster."""
 
     def __init__(self, repo_root: Path | None = None) -> None:
-        self.repo_root = repo_root or Path(__file__).resolve().parents[3]
+        self.repo_root: Path = repo_root or Path(__file__).resolve().parents[3]
         ref_cand = self.repo_root / "assets" / "rtkelly-labs" / "reference" / "02-smooth-crossover-baseline.jpg"
         if not ref_cand.exists():
             ref_cand = self.repo_root / "assets" / "rtkelly-labs" / "reference" / "rtkelly-labs.png"
         if not ref_cand.exists():
             ref_cand = self.repo_root / "assets" / "rtkelly-labs" / "rtkelly-labs.png"
-        self.reference_path = ref_cand
-        self.svg_path = self.repo_root / "assets" / "rtkelly-labs" / "rtkelly-labs.svg"
+        self.reference_path: Path = ref_cand
+        self.svg_path: Path = self.repo_root / "assets" / "rtkelly-labs" / "rtkelly-labs.svg"
         # The repo's temp/ is gitignored; a bare scratch/ at the repo root is not,
         # so regenerable candidate renders used to land as untracked repo noise.
-        self.scratch_dir = self.repo_root / "temp" / "refine"
+        self.scratch_dir: Path = self.repo_root / "temp" / "refine"
         self.scratch_dir.mkdir(parents=True, exist_ok=True)
-        self.ref_img = Image.open(self.reference_path).convert("RGBA")
+        self.ref_img: Image.Image = Image.open(self.reference_path).convert("RGBA")
 
     def evaluate_svg(self, svg_content: str, label: str = "eval") -> RefineMetrics:
         """Render candidate SVG content and compute deterministic metrics."""

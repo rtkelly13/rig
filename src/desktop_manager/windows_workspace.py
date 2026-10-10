@@ -4,14 +4,17 @@ All implementation has been split into submodules:
   - models.py       : dataclasses, constants, coercion helpers
   - placement.py    : geometry, validation, inference
   - win32/          : Win32 API wrappers
-  - plan.py         : IO, templates, substitution
+  - plan.py         : IO, templates
+  - placeholders.py : placeholder substitution
   - visualization.py: rendering, diff, scoring
   - restore.py          : orchestration, capture, status
+  - workspace_restore.py: restore_workspace entry points
   - launching.py        : launching entries and tracking their processes
   - terminal_init.py    : one-off CLI self-updates before terminals launch
   - executable_paths.py : resolving executables (version wildcards, PATH, AppX)
   - window_reuse.py     : matching, claiming and moving existing windows
-  - restore_timing.py   : launch settle delays and readiness waits
+  - restore_timing.py   : launch settle delays
+  - restore_readiness.py: waiting for a launched entry to be ready
   - restore_fallbacks.py: missing-path and monitor-shortfall notes
   - startup_task.py     : the logon scheduled task and its runner script
 
@@ -60,6 +63,7 @@ from desktop_manager.models import (
     WorkspacePlan,
     coerce_dict,
 )
+from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.placement import (
     coverage_summary,
     format_placement,
@@ -93,7 +97,6 @@ from desktop_manager.plan import (
     save_plan,
     save_plan_bundle,
     startup_folder_path,
-    substitute_placeholders,
     substitute_workspace,
     verify_plan,
     workspace_logs_dir,
@@ -110,8 +113,6 @@ from desktop_manager.restore import (
     launch_single_entry,
     restart_app_entries,
     restore_desktop_with_options,
-    restore_workspace,
-    restore_workspace_with_options,
 )
 from desktop_manager.startup_task import STARTUP_TASK_NAME, render_startup_runner_script, render_startup_task_xml
 from desktop_manager.visualization import (
@@ -183,6 +184,7 @@ from desktop_manager.window_reuse import (
     reusable_window_match_score,
     window_matches_placement,
 )
+from desktop_manager.workspace_restore import restore_workspace, restore_workspace_with_options
 
 __all__ = [
     # models

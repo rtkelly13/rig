@@ -8,11 +8,11 @@ from __future__ import annotations
 import pytest
 
 from desktop_manager.models import Rect, WindowSnapshot
+from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.plan import (
     _dedupe_file_name,
     _inferred_terminal_command,
     _slugify_filename,
-    substitute_placeholders,
     substitute_workspace,
 )
 

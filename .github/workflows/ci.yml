@@ -25,6 +25,8 @@ jobs:
         run: uv run ruff format --check .
       - name: Basedpyright
         run: uv run basedpyright
+      - name: ty
+        run: uv run ty check src
       - name: Type-soup ratchet
         run: uv run ratchet --report
       - name: Bandit Security Scan

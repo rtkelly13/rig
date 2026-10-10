@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from desktop_manager.chrome.scheduled import TIME_LIMIT_MINUTES, install_root
+from desktop_manager.chrome.install_location import TIME_LIMIT_MINUTES, install_root
 
 TASK_NAME = "Chrome Tabs Organise"
 #: Earlier names of the task, removed by install and uninstall.
@@ -180,7 +180,7 @@ def write_shim(paths: InstallPaths) -> None:
     paths.shim.write_text(render_shim(paths.desktop_manager), encoding="utf-8", newline="")
 
 
-def register_task(xml: str, paths: InstallPaths) -> None:
+def register_task(xml: str) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         xml_path = Path(scratch) / "task.xml"
         xml_path.write_text(xml, encoding="utf-16")

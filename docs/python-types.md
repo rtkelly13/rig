@@ -37,7 +37,8 @@ dict records read by string key are only tracked in the report for now, so revie
 
 | Gate | Covers | Allowance |
 | --- | --- | --- |
-| basedpyright `reportExplicitAny` | every explicit `Any`, including `dict[str, Any]` | none |
+| basedpyright, strict on every file | `reportExplicitAny` (every explicit `Any`, including `dict[str, Any]`), plus `reportImplicitOverride`, `reportUnannotatedClassAttribute`, `reportImportCycles`, `reportUninitializedInstanceVariable`, `reportUnusedParameter`, `reportPrivateLocalImportUsage` | none |
+| `uv run ty check src` | ty's own checks, warnings as errors, on every platform at once | none |
 | `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
 | `uv run ratchet` `pyright-pragma` | file-level `# pyright:` comments that switch a rule off or the mode down (`reportX=false`, `basic`) | `[tool.repo-health.ratchet] pyright-pragma-allow` in `pyproject.toml`, empty today |
 | `uv run ratchet` `json-loads`, `yaml-load` | any reference to `json.load`/`json.loads` or a `yaml.*load*` function | `[tool.repo-health.ratchet] boundary-modules`: `typed_json.py` and `typed_yaml.py` |
@@ -60,7 +61,7 @@ Where a third-party COM, ctypes or C-extension surface is untyped, type it inste
 `types-*` package, or add a minimal stub under `typings/` (basedpyright's `stubPath`) that declares only the members
 the code calls, or route the call through a small typed adapter such as `desktop_manager.win32.dlls.system_dll`.
 File-level `# pyright: reportX=false` pragmas are gated by the ratchet's `pyright-pragma` rule. If one truly cannot
-be avoided, keep it in one tiny adapter module, add that path to `pyright-pragma-allow` and justify it in the PR.
+be avoided, keep it in one tiny adapter module, add that path to `pyright-pragma-allow` and justify it in the PR. For ty, which is not configured to read `typings/`, the modules listed in `[tool.ty.analysis] replace-imports-with-any` are `Any`; add a Windows-only module there when ty cannot resolve it on the Linux runner.
 
 Catch what the guarded code can raise, not `Exception`. Windows calls have shared tuples: `WIN32_ERRORS`
 and `PYVDA_ERRORS` in `desktop_manager.win32.errors` (wrap pyvda calls in `pyvda_errors()`, which turns

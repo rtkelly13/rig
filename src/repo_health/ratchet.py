@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, override
 
 import typer
 from pydantic import Field, StrictStr
@@ -179,9 +179,11 @@ class _Visitor(ast.NodeVisitor):
             return True
         return False
 
+    @override
     def visit_Name(self, node: ast.Name) -> None:
         self._loader(node)
 
+    @override
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if not self._loader(node):
             self.generic_visit(node)
@@ -192,9 +194,11 @@ class _Visitor(ast.NodeVisitor):
         resolved = self.aliases.get(head, head)
         return f"{resolved}.{rest}" if rest else resolved
 
+    @override
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._function(node)
 
+    @override
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._function(node)
 
@@ -206,19 +210,23 @@ class _Visitor(ast.NodeVisitor):
         self._annotation(node.returns)
         self.generic_visit(node)
 
+    @override
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self._annotation(node.annotation)
         self.generic_visit(node)
 
+    @override
     def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
         self._annotation(node.value)
         self.generic_visit(node)
 
+    @override
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         if any(self._name(base) in {"NamedTuple", "typing.NamedTuple"} for base in node.bases):
             self.counts[Rule.FIXED_TUPLE] += 1
         self.generic_visit(node)
 
+    @override
     def visit_Call(self, node: ast.Call) -> None:
         name = self._name(node.func)
         if name in {"cast", "typing.cast"}:
@@ -238,6 +246,7 @@ class _Visitor(ast.NodeVisitor):
             self.counts[Rule.STR_KEY_GET] += 1
         self.generic_visit(node)
 
+    @override
     def visit_Subscript(self, node: ast.Subscript) -> None:
         """Only reads count: a write such as `out["k"] = v` builds a payload rather than consuming a record."""
         is_read = isinstance(node.ctx, ast.Load)

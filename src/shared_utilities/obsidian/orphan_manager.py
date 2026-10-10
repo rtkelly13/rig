@@ -231,7 +231,7 @@ class RootHubResult:
 
 
 def run_link_orphans(root: Path, log: Callable[[str], None] | None = None) -> OrphanLinkResult:
-    vault_path = get_vault_path()
+    vault_path = root
     orphans = find_orphans(vault_path)
     linked_count = 0
     for o in orphans:

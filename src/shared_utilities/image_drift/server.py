@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar, override
 
 from pydantic import BaseModel, ConfigDict, JsonValue, StrictInt, StrictStr, ValidationError
 
@@ -52,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 class _Response(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
 
 class ReferenceResponse(_Response):
@@ -144,11 +145,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
     """HTTP request handler routing REST API calls and static file delivery."""
 
     # These class-level attributes are set by StudioServer
-    assets_root: Path
-    variations_root: Path
-    templates_dir: Path
-    feedback_file: Path
+    assets_root: ClassVar[Path]
+    variations_root: ClassVar[Path]
+    templates_dir: ClassVar[Path]
+    feedback_file: ClassVar[Path]
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Suppress standard HTTP server access logging to keep terminal output clean."""
         # Can be overridden or enabled with verbose flags if desired
@@ -549,10 +551,10 @@ class StudioServer(ThreadingHTTPServer):
         module_dir = Path(__file__).parent
         pkg_root = module_dir.parent.parent.parent  # shared-utilities repo root
 
-        self.assets_root = assets_root or (pkg_root / "assets")
-        self.variations_root = variations_root or (pkg_root / "temp" / "variations")
-        self.templates_dir = templates_dir or (module_dir / "templates")
-        self.feedback_file = feedback_file or (pkg_root / "temp" / "agent_feedback.md")
+        self.assets_root: Path = assets_root or (pkg_root / "assets")
+        self.variations_root: Path = variations_root or (pkg_root / "temp" / "variations")
+        self.templates_dir: Path = templates_dir or (module_dir / "templates")
+        self.feedback_file: Path = feedback_file or (pkg_root / "temp" / "agent_feedback.md")
 
         # Configure RequestHandler class variables
         StudioRequestHandler.assets_root = self.assets_root

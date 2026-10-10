@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from desktop_manager.models import ProcessDetails
-from desktop_manager.plan import save_plan_bundle, substitute_placeholders
+from desktop_manager.placeholders import substitute_placeholders
+from desktop_manager.plan import save_plan_bundle
 from desktop_manager.visualization import window_identity_match_score
 from desktop_manager.windows_workspace import (
     SAMPLE_PLAN_TEMPLATE_PATH,

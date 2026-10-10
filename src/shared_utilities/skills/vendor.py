@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from rich.console import Console
@@ -25,7 +26,7 @@ console = Console()
 class UpstreamVendor(BaseModel):
     """Specification of an upstream repository providing AI agent skills."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     name: str = Field(..., min_length=1, description="Vendor identifier")
     url: str = Field(..., min_length=1, description="Git clone URL (HTTPS or SSH)")

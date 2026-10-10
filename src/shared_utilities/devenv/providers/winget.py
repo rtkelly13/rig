@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from typing import override
 
 from rich.console import Console
 
@@ -14,18 +15,22 @@ console = Console()
 class WingetManager(PackageManager):
     """Manages packages via Windows Package Manager (winget)."""
 
+    @override
     def name(self) -> str:
         return "winget"
 
+    @override
     def is_available(self) -> bool:
         return shutil.which("winget") is not None
 
+    @override
     def is_installed(self, package_id: str) -> bool:
         if not self.is_available():
             return False
         res = run_command(["winget", "list", "--id", package_id, "--exact"])
         return res.returncode == 0 and package_id.lower() in res.stdout.lower()
 
+    @override
     def install(self, package_id: str, silent: bool = True) -> bool:
         if not self.is_available():
             return False
@@ -46,6 +51,7 @@ class WingetManager(PackageManager):
         res = run_command(cmd, capture_output=silent)
         return res.returncode == 0
 
+    @override
     def update(self, package_id: str, silent: bool = True) -> bool:
         if not self.is_available():
             return False
@@ -66,6 +72,7 @@ class WingetManager(PackageManager):
         res = run_command(cmd, capture_output=silent)
         return res.returncode == 0
 
+    @override
     def update_all(self, silent: bool = True) -> bool:
         if not self.is_available():
             return False

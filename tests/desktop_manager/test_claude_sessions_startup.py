@@ -17,8 +17,8 @@ from typer.testing import CliRunner
 
 from desktop_manager import terminal_init
 from desktop_manager.claude_sessions import backends, cli, recover
-from desktop_manager.claude_sessions.backends import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.discovery import Discovery, ExitKind, SessionRecord, TurnState
+from desktop_manager.claude_sessions.outcomes import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.plan import Slot
 from desktop_manager.claude_sessions.startup import (
     DeferredTerminal,

@@ -14,12 +14,12 @@ from desktop_manager.models import (
     WindowSnapshot,
     WorkspacePlan,
 )
+from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.placement import (
     format_placement,
     normalized_placement_rect,
     placement_rect_for,
 )
-from desktop_manager.plan import substitute_placeholders
 
 
 def render_workspace_visualizer(plan: WorkspacePlan, *, width: int = 84) -> str:

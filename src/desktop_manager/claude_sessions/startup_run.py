@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from desktop_manager.claude_sessions.backends import FreshOutcome, Outcome, ResumeOptions, TerminalBackend
+from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
 from desktop_manager.claude_sessions.discovery import Discovery, SessionRecord
+from desktop_manager.claude_sessions.outcomes import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.startup import (
     DeferredTerminal,
     LeftOver,
@@ -36,8 +37,8 @@ class StartupLog:
     """Appends timestamped lines to the startup log and echoes each one."""
 
     def __init__(self, path: Path | None, echo: Callable[[str], None]) -> None:
-        self._path = path
-        self._echo = echo
+        self._path: Path | None = path
+        self._echo: Callable[[str], None] = echo
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -56,7 +57,8 @@ class StartupLog:
 
 def deferred_terminals(plan: WorkspacePlan) -> list[DeferredTerminal]:
     """The plan's deferred terminals with placeholders resolved; raises ValueError if one cannot resolve."""
-    from desktop_manager.plan import deferred_logon_terminals, substitute_placeholders
+    from desktop_manager.placeholders import substitute_placeholders
+    from desktop_manager.plan import deferred_logon_terminals
 
     substitutions = plan.substitutions()
     terminals: list[DeferredTerminal] = []

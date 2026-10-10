@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import ClassVar
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class QueueItem(BaseModel):
@@ -27,5 +29,4 @@ class QueueItem(BaseModel):
     created_at: int = 0
     updated_at: int = 0
 
-    class Config:
-        from_attributes = True
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)

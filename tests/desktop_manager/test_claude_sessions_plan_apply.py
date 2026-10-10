@@ -16,8 +16,8 @@ import pytest
 from typer.testing import CliRunner
 
 from desktop_manager.claude_sessions import backends, cli, recover
-from desktop_manager.claude_sessions.backends import Outcome
 from desktop_manager.claude_sessions.discovery import Discovery, LiveSession, SessionRecord, discover
+from desktop_manager.claude_sessions.outcomes import Outcome
 from desktop_manager.claude_sessions.plan import (
     Group,
     Placement,

@@ -83,10 +83,10 @@ class DisplayEventListener:
     """
 
     def __init__(self, log: Callable[[str], None]) -> None:
-        self._count = 0
-        self._lock = threading.Lock()
-        self._log = log
-        self._thread = threading.Thread(target=self._run, name="display-guard-events", daemon=True)
+        self._count: int = 0
+        self._lock: threading.Lock = threading.Lock()
+        self._log: Callable[[str], None] = log
+        self._thread: threading.Thread = threading.Thread(target=self._run, name="display-guard-events", daemon=True)
 
     @property
     def count(self) -> int:
@@ -279,10 +279,10 @@ class Win32DisplayGuardPorts:
         clock: Callable[[], float],
         events: DisplayEventListener | None,
     ) -> None:
-        self._restore_lock_path = restore_lock_path
-        self._log = log
-        self._clock = clock
-        self._events = events
+        self._restore_lock_path: Path = restore_lock_path
+        self._log: Callable[[str], None] = log
+        self._clock: Callable[[], float] = clock
+        self._events: DisplayEventListener | None = events
 
     def now(self) -> float:
         return self._clock()

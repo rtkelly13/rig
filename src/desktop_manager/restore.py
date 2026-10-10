@@ -18,12 +18,12 @@ from desktop_manager.plan import (
     build_launch_entries_for_desktop,
 )
 from desktop_manager.restore_fallbacks import RestoreFailureFallbacks, is_missing_path_error
+from desktop_manager.restore_readiness import wait_for_launched_entry_ready
 from desktop_manager.restore_timing import (
     entry_window_wait_timeout_seconds,
     logger_callback,
     new_terminal_restore_token,
     should_force_terminal_relaunch,
-    wait_for_launched_entry_ready,
 )
 from desktop_manager.window_reuse import (
     claim_reusable_window,
@@ -211,35 +211,6 @@ def current_desktop_status(*, desktop_name: str | None = None) -> DesktopPlan:
     from desktop_manager.win32.inventory import list_current_desktop_windows
 
     return DesktopPlan(name=desktop_name or "Current Desktop", captured_windows=list_current_desktop_windows())
-
-
-def restore_workspace(plan: WorkspacePlan, dry_run: bool = False, logger: RestoreRunLogger | None = None) -> list[str]:
-    return restore_workspace_with_options(
-        plan, dry_run=dry_run, close_existing=False, diff_existing=True, logger=logger
-    )
-
-
-def restore_workspace_with_options(
-    plan: WorkspacePlan,
-    *,
-    dry_run: bool = False,
-    close_existing: bool = False,
-    diff_existing: bool = False,
-    logger: RestoreRunLogger | None = None,
-    target_desktop: str | None = None,
-) -> list[str]:
-    from desktop_manager.commands.workspace_commands import RestoreCompatibilityCommands
-    from desktop_manager.handlers.restore_handler import restore_workspace_with_options as run_restore_handler
-
-    return run_restore_handler(
-        plan,
-        dry_run=dry_run,
-        close_existing=close_existing,
-        diff_existing=diff_existing,
-        logger=logger,
-        target_desktop=target_desktop,
-        commands=RestoreCompatibilityCommands(),
-    )
 
 
 def restore_desktop_with_options(

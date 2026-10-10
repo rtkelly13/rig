@@ -17,13 +17,13 @@ from typer.testing import CliRunner
 
 from desktop_manager.claude_sessions import backends, cli
 from desktop_manager.claude_sessions.backends import (
-    Outcome,
     PrintBackend,
     ResumeOptions,
     WindowsTerminalBackend,
     select_backend,
 )
 from desktop_manager.claude_sessions.discovery import Discovery, SessionRecord
+from desktop_manager.claude_sessions.outcomes import Outcome
 from desktop_manager.claude_sessions.plan import Slot, assign_slots
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
 

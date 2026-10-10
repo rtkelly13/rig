@@ -84,7 +84,7 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
         drift_reasons: list[str] = []
 
         if expected and expected.enabled:
-            if expected.build_type and build_type != expected.build_type:
+            if build_type != expected.build_type:
                 is_aligned = False
                 drift_reasons.append(f"build_type is '{build_type}', expected '{expected.build_type}'")
             if expected.cname and cname != expected.cname:

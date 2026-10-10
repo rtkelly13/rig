@@ -17,9 +17,7 @@ from desktop_manager.executable_paths import resolve_versioned_path
 from desktop_manager.models import (
     LaunchEntry,
 )
-from desktop_manager.plan import (
-    substitute_placeholders,
-)
+from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.terminal_init import (
     ensure_terminal_command_initialized,
     terminal_command_initializer_for_entry,

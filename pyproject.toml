@@ -74,7 +74,7 @@ markers = [
 dev = [
     "deepdiff>=8.6.1",
     "types-pyyaml>=6.0.12",
-    "ty>=0.0.24",
+    "ty>=0.0.84",
     "pytest>=9.0.2",
     "pytest-bdd>=8.1.0",
     "pytest-mock>=3.15.1",
@@ -162,9 +162,15 @@ max-complexity = 10
 
 [tool.basedpyright]
 include = ["src"]
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 reportExplicitAny = "error"
 reportIgnoreCommentWithoutRule = "error"
+reportImplicitOverride = "error"
+reportUnannotatedClassAttribute = "error"
+reportImportCycles = "error"
+reportUninitializedInstanceVariable = "error"
+reportUnusedParameter = "error"
+reportPrivateLocalImportUsage = "error"
 pythonVersion = "3.13"
 reportMissingImports = true
 reportMissingTypeStubs = false
@@ -172,21 +178,22 @@ reportMissingModuleSource = false
 executionEnvironments = [
     { root = "src", extraPaths = ["src"] },
 ]
-strict = [
-    "src/desktop_manager",
-    "src/shared_utilities",
-]
 
 [tool.ty.environment]
 python-version = "3.13"
+python-platform = "all"
 
 [tool.ty.analysis]
 replace-imports-with-any = [
+    "comtypes.**",
+    "pywintypes",
     "win32api",
     "win32com.**",
     "win32con",
     "win32gui",
+    "win32event",
     "win32process",
+    "win32ts",
     "pyvda",
 ]
 

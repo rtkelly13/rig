@@ -41,6 +41,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import override
 
 from desktop_manager.chrome.site_rules import identify, is_call
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup
@@ -84,6 +85,7 @@ class Repo:
     owner: str
     name: str
 
+    @override
     def __str__(self) -> str:
         return f"{self.owner}/{self.name}"
 

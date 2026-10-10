@@ -20,7 +20,7 @@ class SnapshotManager:
     """Manages ephemeral step snapshots and variation runs in the git-ignored variations root."""
 
     def __init__(self, variations_root: Path) -> None:
-        self.variations_root = variations_root
+        self.variations_root: Path = variations_root
 
     def capture_step(
         self,
