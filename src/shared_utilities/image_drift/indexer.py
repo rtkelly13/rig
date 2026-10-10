@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import csv
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import JsonValue
+from pydantic import JsonValue, StrictInt, StrictStr
+
+from shared_utilities.typed_json import decode_json
 
 # Regex pattern matching standardized snapshot file naming:
 # {project}__{run_id}__{step_idx:02d}_{step_name}__{timestamp}.{ext}
@@ -91,6 +92,30 @@ class SnapshotStep:
 class _StepKey:
     step_idx: int
     step_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ManifestReference:
+    filename: StrictStr = ""
+    sequence_number: StrictInt = 99
+    role: StrictStr = "historical"
+    description: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _Manifest:
+    """`references/manifest.json`: the primary reference's filename and every reference's metadata."""
+
+    primary: StrictStr = ""
+    references: tuple[_ManifestReference, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _StepMetadata:
+    """A snapshot's `.json` sidecar; older sidecars hold the metrics at the top level."""
+
+    metrics: JsonValue = None
+    notes: JsonValue = ""
 
 
 @dataclass
@@ -295,17 +320,16 @@ class AssetIndexer:
                 manifest_file = ref_dir / "manifest.json"
                 if manifest_file.exists():
                     try:
-                        with manifest_file.open("r", encoding="utf-8") as f:
-                            mdata = json.load(f)
-                        primary_name = mdata.get("primary", "").strip()
-                        for item in mdata.get("references", []):
-                            fname = item.get("filename", "").strip()
+                        manifest = decode_json(_Manifest, manifest_file.read_text(encoding="utf-8"))
+                        primary_name = manifest.primary.strip()
+                        for item in manifest.references:
+                            fname = item.filename.strip()
                             if not fname:
                                 continue
                             ref_path = ref_dir / fname
-                            seq_num = int(item.get("sequence_number", 99))
-                            role = item.get("role", "historical")
-                            desc = item.get("description", "")
+                            seq_num = item.sequence_number
+                            role = item.role
+                            desc = item.description
                             is_prim = (fname == primary_name) or (role == "primary")
                             references.append(
                                 ReferenceAsset(
@@ -386,9 +410,14 @@ class AssetIndexer:
                     elif parsed.extension == "json":
                         step_obj.metadata_path = f
                         try:
-                            meta = json.loads(f.read_text(encoding="utf-8"))
-                            step_obj.metrics = meta.get("metrics", meta)
-                            step_obj.notes = meta.get("notes", "")
+                            text = f.read_text(encoding="utf-8")
+                            meta = decode_json(_StepMetadata, text)
+                            step_obj.metrics = (
+                                meta.metrics
+                                if isinstance(meta.metrics, dict)
+                                else decode_json(dict[str, JsonValue], text)
+                            )
+                            step_obj.notes = meta.notes if isinstance(meta.notes, str) else ""
                         except Exception:
                             pass
 

@@ -173,7 +173,7 @@ def parse_subpaths(d: str) -> list[list[Point]]:
     """
     rings: list[list[Point]] = []
     for chunk in re.split(r"(?=[Mm])", d):
-        pts = [Point(float(x), float(y)) for x, y in _POINT_RE.findall(chunk)]
+        pts = parse_points(chunk)
         if len(pts) >= 3:
             rings.append(pts)
     return rings
@@ -181,7 +181,7 @@ def parse_subpaths(d: str) -> list[list[Point]]:
 
 def parse_points(points: str) -> list[Point]:
     """Parse a `<polygon points="...">` attribute into one closed ring."""
-    return [Point(float(x), float(y)) for x, y in _POINT_RE.findall(points)]
+    return [Point(float(m.group(1)), float(m.group(2))) for m in _POINT_RE.finditer(points)]
 
 
 def has_curves(d: str) -> bool:

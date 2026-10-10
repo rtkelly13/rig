@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 from PIL import Image
 from rich.console import Console
 from rich.table import Table
@@ -172,20 +173,33 @@ class BidirectionalVerificationReport:
         return table
 
 
+def _row_gradient(arr: NDArray[np.float32]) -> NDArray[np.float32]:
+    """`np.gradient` along axis 0: central differences inside, one-sided at the edges."""
+    grad = np.empty_like(arr)
+    grad[1:-1] = (arr[2:] - arr[:-2]) / 2.0
+    grad[0] = arr[1] - arr[0]
+    grad[-1] = arr[-1] - arr[-2]
+    return grad
+
+
+def _gradient_magnitude(arr: NDArray[np.float32]) -> NDArray[np.float32]:
+    gy = _row_gradient(arr)
+    gx = _row_gradient(arr.T).T
+    return np.sqrt(gx**2 + gy**2)
+
+
 def compute_edge_correlation(img1: Image.Image, img2: Image.Image) -> float:
     """Compute high-frequency Sobel gradient field correlation between two images."""
     arr1 = np.array(img1.convert("L"), dtype=np.float32)
     arr2 = np.array(img2.convert("L"), dtype=np.float32)
 
-    gx1, gy1 = np.gradient(arr1)
-    gx2, gy2 = np.gradient(arr2)
-    grad1 = np.sqrt(gx1**2 + gy1**2)
-    grad2 = np.sqrt(gx2**2 + gy2**2)
+    grad1 = _gradient_magnitude(arr1)
+    grad2 = _gradient_magnitude(arr2)
 
     centred1 = grad1.ravel().astype(np.float64) - float(grad1.mean())
     centred2 = grad2.ravel().astype(np.float64) - float(grad2.mean())
-    denom = math.sqrt(float(np.dot(centred1, centred1)) * float(np.dot(centred2, centred2)))
-    return float(np.dot(centred1, centred2)) / denom * 100.0 if denom > 0 else 100.0
+    denom = math.sqrt(float((centred1 * centred1).sum()) * float((centred2 * centred2).sum()))
+    return float((centred1 * centred2).sum()) / denom * 100.0 if denom > 0 else 100.0
 
 
 def compose_bidirectional_sheet(

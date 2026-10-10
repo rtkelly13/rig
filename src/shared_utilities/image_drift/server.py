@@ -7,11 +7,12 @@ import json
 import mimetypes
 import tempfile
 import urllib.parse
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, JsonValue, StrictInt, StrictStr, ValidationError
 
 from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
 from shared_utilities.image_drift.indexer import (
@@ -20,6 +21,30 @@ from shared_utilities.image_drift.indexer import (
 )
 from shared_utilities.image_drift.metrics import compute_drift
 from shared_utilities.image_drift.snapshots import SnapshotManager
+from shared_utilities.typed_json import decode_json
+
+
+@dataclass(frozen=True, slots=True)
+class _SnapshotRequest:
+    project: StrictStr | None = None
+    run_id: StrictStr | None = None
+    step_idx: StrictInt = 1
+    step_name: StrictStr = "checkpoint"
+    svg_content: StrictStr | None = None
+    metrics: dict[str, JsonValue] = field(default_factory=dict[str, JsonValue])
+    notes: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _FeedbackRequest:
+    project: StrictStr = "unknown-project"
+    reference: StrictStr = ""
+    candidate: StrictStr = ""
+    region: StrictStr = "Overall"
+    issue: StrictStr = "General"
+    verdict: StrictStr = "NEEDS_ITERATION"
+    notes: StrictStr = ""
+    prompt: StrictStr = ""
 
 
 class _Response(BaseModel):
@@ -413,15 +438,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8")
-                payload = json.loads(body)
-
-                project = payload.get("project")
-                run_id = payload.get("run_id")
-                step_idx = int(payload.get("step_idx", 1))
-                step_name = payload.get("step_name", "checkpoint")
-                svg_content = payload.get("svg_content")
-                metrics = payload.get("metrics", {})
-                notes = payload.get("notes", "")
+                snapshot = decode_json(_SnapshotRequest, body)
+                project = snapshot.project
+                run_id = snapshot.run_id
 
                 if not project or not run_id:
                     self._send_json({"error": "Missing project or run_id"}, status=400)
@@ -431,11 +450,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 step = manager.capture_step(
                     project=project,
                     run_id=run_id,
-                    step_idx=step_idx,
-                    step_name=step_name,
-                    svg_content=svg_content,
-                    metrics=metrics,
-                    notes=notes,
+                    step_idx=snapshot.step_idx,
+                    step_name=snapshot.step_name,
+                    svg_content=snapshot.svg_content,
+                    metrics=snapshot.metrics,
+                    notes=snapshot.notes,
                 )
 
                 self._send_json(
@@ -450,6 +469,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         },
                     }
                 )
+            except ValidationError as exc:
+                self._send_json({"error": f"Invalid snapshot request: {exc}"}, status=400)
             except Exception as exc:
                 self._send_json({"error": f"Failed to capture snapshot: {exc}"}, status=500)
             return
@@ -459,16 +480,15 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8")
-                payload = json.loads(body)
-
-                project = payload.get("project", "unknown-project")
-                reference = payload.get("reference", "")
-                candidate = payload.get("candidate", "")
-                region = payload.get("region", "Overall")
-                issue = payload.get("issue", "General")
-                verdict = payload.get("verdict", "NEEDS_ITERATION")
-                notes = payload.get("notes", "")
-                prompt = payload.get("prompt", "")
+                feedback = decode_json(_FeedbackRequest, body)
+                project = feedback.project
+                reference = feedback.reference
+                candidate = feedback.candidate
+                region = feedback.region
+                issue = feedback.issue
+                verdict = feedback.verdict
+                notes = feedback.notes
+                prompt = feedback.prompt
 
                 now_utc = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -497,6 +517,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         f.write(feedback_block)
 
                 self._send_json({"status": "ok", "path": str(self.feedback_file)})
+            except ValidationError as exc:
+                self._send_json({"error": f"Invalid feedback request: {exc}"}, status=400)
             except Exception as exc:
                 self._send_json({"error": f"Failed to record feedback: {exc}"}, status=500)
             return
