@@ -38,6 +38,7 @@ dict records read by string key are only tracked in the report for now, so revie
 | --- | --- | --- |
 | basedpyright `reportExplicitAny` | every explicit `Any`, including `dict[str, Any]` | none |
 | `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
+| `uv run ratchet` `pyright-pragma` | file-level `# pyright:` comments that switch a rule off or the mode down (`reportX=false`, `basic`) | `[tool.repo-health.ratchet] pyright-pragma-allow` in `pyproject.toml`, empty today |
 | ruff `BLE001` | `except Exception` | none |
 | ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |
 
@@ -45,8 +46,13 @@ The ratchet also reports string-key reads, `isinstance(x, dict)` and `json.loads
 Those are tracked, not gated. They fall as boundaries get typed.
 
 There are no baselines. A new occurrence fails CI in the PR that adds it, so fix it there rather than suppressing
-it. Where a third-party COM or ctypes surface really is untyped, a file-level `# pyright: reportX=false` pragma at
-the top of the one module that wraps it is the accepted escape hatch; keep that module small.
+it.
+
+Where a third-party COM, ctypes or C-extension surface is untyped, type it instead of silencing it: install the
+`types-*` package, or add a minimal stub under `typings/` (basedpyright's `stubPath`) that declares only the members
+the code calls, or route the call through a small typed adapter such as `desktop_manager.win32.dlls.system_dll`.
+File-level `# pyright: reportX=false` pragmas are gated by the ratchet's `pyright-pragma` rule. If one truly cannot
+be avoided, keep it in one tiny adapter module, add that path to `pyright-pragma-allow` and justify it in the PR.
 
 Catch what the guarded code can raise, not `Exception`. Windows calls have shared tuples: `WIN32_ERRORS`
 and `PYVDA_ERRORS` in `desktop_manager.win32.errors` (wrap pyvda calls in `pyvda_errors()`, which turns

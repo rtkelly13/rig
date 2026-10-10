@@ -64,7 +64,7 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 - **Quality tools**:
   - **Ruff**: Strict styling, complexity, and logic rules.
   - **basedpyright**: Strict-mode type checking; `reportExplicitAny` is an error and there is no baseline, so every error fails CI.
-  - **Type-soup ratchet**: `uv run ratchet` fails on any fixed tuple, `cast()`, ignore comment, `noqa`, `getattr` or long module under `src/`. Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements.
+  - **Type-soup ratchet**: `uv run ratchet` fails on any fixed tuple, `cast()`, ignore comment, `noqa`, `getattr`, long module or file-level `# pyright:` pragma under `src/` (stub untyped libraries in `typings/` instead). Follow [docs/python-types.md](docs/python-types.md) for the banned shapes and their replacements.
   - **Bandit**: Automated security scanning.
   - **Pytest**: Coverage-enforced testing.
 
@@ -179,7 +179,7 @@ pulumi preview
 2. **Delete Branch on Merge**: Feature branches must be automatically deleted immediately upon merge into `main`.
 3. **Linear History**: Maintain a strictly linear history. Rebase feature branches onto `main` before merging; no merge commits allowed.
 4. **Direct Push Protection**: Non-force direct pushes to `main` are blocked; PR mechanism required (force pushes permitted when needed).
-5. **Local Temp & Worktree Directory**: All temporary files, local databases, scratch files, and git worktrees MUST go inside the root `/temp/` directory (gitignored).
+5. **Local Temp & Worktree Directory**: All temporary files, local databases, and scratch files MUST go inside the root `/temp/` directory; git worktrees go in `/temp/` or `/.worktrees/` (both gitignored).
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
 
 - **Estate & disk hygiene** — `estate audit`, `estate apps`, `estate downloads` ([docs/estate.md](./docs/estate.md)).

@@ -71,3 +71,4 @@ coverage_summary.md
 # Node modules for the Tailwind build (the compiled CSS is committed).
 node_modules/
 desktop-manager/logs/
+.worktrees/

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import textwrap
+from pathlib import Path
 
 import pytest
 
-from repo_health.ratchet import Rule, count_source, violations
+from repo_health.ratchet import Rule, count_source, pragma_allowlist, violations
 
 pytestmark = pytest.mark.ci
 
@@ -120,3 +121,46 @@ def test_any_gated_occurrence_is_a_violation() -> None:
 
 def test_tracked_rules_never_gate() -> None:
     assert violations({Rule.STR_KEY_GET: {"a.py": 50}}) == ()
+
+
+def test_file_level_pyright_pragmas_that_relax_checking_are_counted() -> None:
+    counts = _count(
+        """
+        # pyright: reportAny=false, reportUnknownMemberType=false
+        # pyright: basic
+        # pyright: reportPrivateUsage=warning
+        x = 1
+        """
+    )
+    assert counts[Rule.PYRIGHT_PRAGMA] == 3
+
+
+def test_strict_pragmas_and_inline_ignores_are_not_pyright_pragmas() -> None:
+    counts = _count(
+        """
+        # pyright: strict
+        # pyright: reportAny=error, reportUnusedImport=true
+        x = 1  # pyright: ignore[reportAny]
+        y = 2  # pyright: reportAny=false
+        """
+    )
+    assert counts.get(Rule.PYRIGHT_PRAGMA, 0) == 0
+    assert counts[Rule.IGNORE_COMMENT] == 1
+
+
+def test_allowlisted_pragma_paths_do_not_gate_other_rules_still_do() -> None:
+    actual = {Rule.PYRIGHT_PRAGMA: {"a.py": 1, "b.py": 1}, Rule.CAST: {"a.py": 1}}
+    found = violations(actual, frozenset({"a.py"}))
+    assert [(v.rule, v.path) for v in found] == [(Rule.CAST, "a.py"), (Rule.PYRIGHT_PRAGMA, "b.py")]
+
+
+def test_pragma_allowlist_reads_pyproject(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[tool.repo-health.ratchet]\npyright-pragma-allow = ["src/a.py"]\n', encoding="utf-8")
+    assert pragma_allowlist(pyproject) == frozenset({"src/a.py"})
+
+
+def test_pragma_allowlist_defaults_to_empty(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    assert pragma_allowlist(pyproject) == frozenset()

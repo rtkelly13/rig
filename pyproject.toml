@@ -211,3 +211,6 @@ exclude_lines = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
 ]
+
+[tool.repo-health.ratchet]
+pyright-pragma-allow = []

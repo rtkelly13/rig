@@ -12,21 +12,29 @@ import re
 import subprocess
 import sys
 import tokenize
+import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import Annotated
 
 import typer
+from pydantic import Field, StrictStr
 from rich.console import Console
 from rich.table import Table
+
+from shared_utilities.typed_json import decode
 
 SOURCE_ROOT = "src"
 LONG_MODULE_LINES = 800
 
 _TYPE_IGNORE = re.compile(r"#\s*(type|pyright):\s*ignore")
 _NOQA = re.compile(r"#\s*noqa\b", re.IGNORECASE)
+_PYRIGHT_DIRECTIVE = re.compile(r"#\s*pyright:\s*(?P<body>.*)")
+_RELAXED_MODES = frozenset({"basic", "standard", "off"})
+_RELAXED_LEVELS = frozenset({"false", "none", "hint", "information", "warning"})
 
 _app = typer.Typer(add_completion=False)
 _console = Console()
@@ -43,10 +51,19 @@ class Rule(StrEnum):
     STR_KEY_SUBSCRIPT = "str-key-subscript"
     ISINSTANCE_DICT = "isinstance-dict"
     JSON_LOADS = "json-loads"
+    PYRIGHT_PRAGMA = "pyright-pragma"
 
 
 GATED: frozenset[Rule] = frozenset(
-    {Rule.FIXED_TUPLE, Rule.CAST, Rule.IGNORE_COMMENT, Rule.NOQA, Rule.GETATTR_FAMILY, Rule.LONG_MODULE}
+    {
+        Rule.FIXED_TUPLE,
+        Rule.CAST,
+        Rule.IGNORE_COMMENT,
+        Rule.NOQA,
+        Rule.GETATTR_FAMILY,
+        Rule.LONG_MODULE,
+        Rule.PYRIGHT_PRAGMA,
+    }
 )
 
 type FileCounts = dict[str, int]
@@ -58,6 +75,28 @@ class Violation:
     rule: Rule
     path: str
     count: int
+
+
+@dataclass(frozen=True, slots=True)
+class _RatchetConfig:
+    pyright_pragma_allow: Annotated[list[StrictStr], Field(alias="pyright-pragma-allow")] = field(
+        default_factory=list[StrictStr]
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _RepoHealthConfig:
+    ratchet: _RatchetConfig = field(default_factory=_RatchetConfig)
+
+
+@dataclass(frozen=True, slots=True)
+class _ToolConfig:
+    repo_health: Annotated[_RepoHealthConfig, Field(alias="repo-health")] = field(default_factory=_RepoHealthConfig)
+
+
+@dataclass(frozen=True, slots=True)
+class _Pyproject:
+    tool: _ToolConfig = field(default_factory=_ToolConfig)
 
 
 @dataclass(slots=True)
@@ -180,13 +219,25 @@ def _mentions_dict(node: ast.expr) -> bool:
     return _dotted_name(node) == "dict"
 
 
-def _comments(source: str) -> Iterator[str]:
+def _comments(source: str) -> Iterator[tokenize.TokenInfo]:
     try:
         for tok in tokenize.generate_tokens(io.StringIO(source).readline):
             if tok.type == tokenize.COMMENT:
-                yield tok.string
+                yield tok
     except (tokenize.TokenError, SyntaxError):
         return
+
+
+def _relaxes_checking(comment: tokenize.TokenInfo) -> bool:
+    """A file-level `# pyright:` directive that switches a mode down or a rule off; `# pyright: ignore` is not one."""
+    match = _PYRIGHT_DIRECTIVE.match(comment.string)
+    if match is None or comment.line[: comment.start[1]].strip():
+        return False
+    for item in match.group("body").split(","):
+        name, eq, level = (part.strip().lower() for part in item.partition("="))
+        if (not eq and name in _RELAXED_MODES) or (eq and level in _RELAXED_LEVELS):
+            return True
+    return False
 
 
 def count_source(source: str) -> Counter[Rule]:
@@ -196,9 +247,11 @@ def count_source(source: str) -> Counter[Rule]:
     visitor.visit(tree)
     counts = visitor.counts
     for comment in _comments(source):
-        if _TYPE_IGNORE.search(comment):
+        if _TYPE_IGNORE.search(comment.string):
             counts[Rule.IGNORE_COMMENT] += 1
-        if _NOQA.search(comment):
+        elif _relaxes_checking(comment):
+            counts[Rule.PYRIGHT_PRAGMA] += 1
+        if _NOQA.search(comment.string):
             counts[Rule.NOQA] += 1
     if len(source.splitlines()) > LONG_MODULE_LINES:
         counts[Rule.LONG_MODULE] = 1
@@ -223,13 +276,19 @@ def measure(root: Path) -> RuleCounts:
     return result
 
 
-def violations(actual: RuleCounts) -> tuple[Violation, ...]:
+def pragma_allowlist(pyproject: Path) -> frozenset[str]:
+    """Paths under `[tool.repo-health.ratchet] pyright-pragma-allow` that may keep a file-level pyright pragma."""
+    config = decode(_Pyproject, tomllib.loads(pyproject.read_text(encoding="utf-8")))
+    return frozenset(config.tool.repo_health.ratchet.pyright_pragma_allow)
+
+
+def violations(actual: RuleCounts, pragma_allow: frozenset[str] = frozenset()) -> tuple[Violation, ...]:
     """Every file with a gated occurrence, in rule then path order."""
     return tuple(
         Violation(rule, path, count)
         for rule in sorted(GATED)
         for path, count in sorted(actual.get(rule, {}).items())
-        if count
+        if count and not (rule is Rule.PYRIGHT_PRAGMA and path in pragma_allow)
     )
 
 
@@ -253,12 +312,13 @@ def ratchet(
     report: bool = typer.Option(False, "--report", help="Print totals for every rule."),
 ) -> None:
     """Fail if any gated code smell appears under src/."""
-    actual = measure(_repo_root())
+    root = _repo_root()
+    actual = measure(root)
 
     if report:
         _console.print(_totals_table(actual))
 
-    found = violations(actual)
+    found = violations(actual, pragma_allowlist(root / "pyproject.toml"))
     for v in found:
         _console.print(f"[red]{v.path}[/]: {v.count} {v.rule.value}")
     if found:
