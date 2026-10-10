@@ -30,7 +30,7 @@ import pathlib
 import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Annotated, Literal, Required, TypedDict
+from typing import Annotated, Literal
 
 from pydantic import Field
 
@@ -314,16 +314,17 @@ def plan_cleanup(repo_path: pathlib.Path, *, fetch: bool = True) -> CleanupPlan:
     return CleanupPlan(repo=repo_path.name, verdicts=verdicts, slug=identity.slug)
 
 
-class BranchDeletion(TypedDict, total=False):
+@dataclass(frozen=True, slots=True)
+class BranchDeletion:
     """Outcome of deleting one remote branch."""
 
-    branch: Required[str]
-    status: Required[str]
-    error: str
+    branch: str
+    status: str
+    error: str = ""
 
 
 def delete_remote_branch(repo_path: pathlib.Path, branch: str) -> BranchDeletion:
-    """Delete ``origin/<branch>``. Returns a status dict rather than raising."""
+    """Delete ``origin/<branch>``. Returns the outcome rather than raising."""
     try:
         subprocess.run(
             ["git", "push", "origin", "--delete", branch],
@@ -334,7 +335,7 @@ def delete_remote_branch(repo_path: pathlib.Path, branch: str) -> BranchDeletion
             timeout=120,
         )
     except subprocess.CalledProcessError as exc:
-        return {"branch": branch, "status": "error", "error": stderr_text(exc).strip()}
+        return BranchDeletion(branch=branch, status="error", error=stderr_text(exc).strip())
     except (subprocess.TimeoutExpired, OSError) as exc:
-        return {"branch": branch, "status": "error", "error": str(exc)}
-    return {"branch": branch, "status": "deleted"}
+        return BranchDeletion(branch=branch, status="error", error=str(exc))
+    return BranchDeletion(branch=branch, status="deleted")

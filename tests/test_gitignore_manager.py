@@ -105,19 +105,19 @@ def test_inspect_and_align_gitignore_lifecycle(tmp_path: pathlib.Path):
 
     # 1. Missing .gitignore file entirely
     res = inspect_gitignore(repo_dir, config=policy)
-    assert res["status"] == "MISSING"
-    assert not res["is_aligned"]
-    assert "temp" in res["missing"]
-    assert "todo" in res["missing"]
+    assert res.status == "MISSING"
+    assert not res.is_aligned
+    assert "temp" in res.missing
+    assert "todo" in res.missing
 
     # 2. Align dry-run does not write file
     align_dry = align_gitignore(repo_dir, dry_run=True, config=policy)
-    assert align_dry["status"] == "aligned"
+    assert align_dry.status == "aligned"
     assert not (repo_dir / ".gitignore").exists()
 
     # 3. Align applies changes
     align_real = align_gitignore(repo_dir, dry_run=False, config=policy)
-    assert align_real["status"] == "aligned"
+    assert align_real.status == "aligned"
     assert (repo_dir / ".gitignore").exists()
     content = (repo_dir / ".gitignore").read_text(encoding="utf-8")
     assert "temp/" in content
@@ -126,14 +126,14 @@ def test_inspect_and_align_gitignore_lifecycle(tmp_path: pathlib.Path):
 
     # 4. Re-inspect reports fully configured
     res_after = inspect_gitignore(repo_dir, config=policy)
-    assert res_after["status"] == "CONFIGURED"
-    assert res_after["is_aligned"]
-    assert res_after["missing"] == []
+    assert res_after.status == "CONFIGURED"
+    assert res_after.is_aligned
+    assert res_after.missing == ()
 
     # 5. Re-align is idempotent (no duplicate lines)
     align_idempotent = align_gitignore(repo_dir, dry_run=False, config=policy)
-    assert align_idempotent["status"] == "already_configured"
-    assert align_idempotent["added"] == []
+    assert align_idempotent.status == "already_configured"
+    assert align_idempotent.added == ()
     content_idempotent = (repo_dir / ".gitignore").read_text(encoding="utf-8")
     assert content_idempotent == content
 
@@ -163,13 +163,13 @@ def test_align_partial_missing_lines_no_duplication(tmp_path: pathlib.Path):
 
     # Inspect detects only todo.md is missing
     res = inspect_gitignore(repo_dir, config=policy)
-    assert not res["is_aligned"]
-    assert res["missing_lines"] == ["todo.md"]
+    assert not res.is_aligned
+    assert res.missing_lines == ("todo.md",)
 
     # Align adds ONLY todo.md, never duplicating TODO.md
     align_res = align_gitignore(repo_dir, dry_run=False, config=policy)
-    assert align_res["status"] == "aligned"
-    assert align_res["added"] == ["todo.md"]
+    assert align_res.status == "aligned"
+    assert align_res.added == ("todo.md",)
 
     lines = gi_file.read_text(encoding="utf-8").splitlines()
     assert lines.count("TODO.md") == 1
@@ -206,21 +206,21 @@ def test_estate_batch_audit_and_sync(tmp_path: pathlib.Path):
 
     audit_res = audit_estate_gitignores(tmp_path, config=policy)
     assert len(audit_res) == 2
-    res_a = next(r for r in audit_res if r["repo_name"] == "repo-a")
-    res_b = next(r for r in audit_res if r["repo_name"] == "repo-b")
-    assert res_a["is_aligned"] is True
-    assert res_b["is_aligned"] is False
-    assert res_b["missing_lines"] == ["todo.md"]
+    res_a = next(r for r in audit_res if r.repo_name == "repo-a")
+    res_b = next(r for r in audit_res if r.repo_name == "repo-b")
+    assert res_a.result.is_aligned is True
+    assert res_b.result.is_aligned is False
+    assert res_b.result.missing_lines == ("todo.md",)
 
     sync_res = sync_estate_gitignores(tmp_path, config=policy)
     assert len(sync_res) == 2
-    synced_b = next(r for r in sync_res if r["repo_name"] == "repo-b")
-    assert synced_b["status"] == "aligned"
-    assert synced_b["added"] == ["todo.md"]
+    synced_b = next(r for r in sync_res if r.repo_name == "repo-b")
+    assert synced_b.result.status == "aligned"
+    assert synced_b.result.added == ("todo.md",)
 
     # Re-audit verifies all aligned
     audit_after = audit_estate_gitignores(tmp_path, config=policy)
-    assert all(r["is_aligned"] for r in audit_after)
+    assert all(r.result.is_aligned for r in audit_after)
 
 
 @pytest.mark.ci
@@ -250,17 +250,17 @@ def test_language_detection_and_preset_alignment(tmp_path: pathlib.Path):
 
     # Inspect without .gitignore detects dotnet and flags missing rules
     inspection = inspect_gitignore(repo)
-    assert "dotnet" in inspection["languages"]
-    assert not inspection["is_aligned"]
-    assert "bin/" in inspection["missing_lines"]
-    assert "*.binlog" in inspection["missing_lines"]
-    assert "TODO.md" in inspection["missing_lines"]
-    assert "temp/" in inspection["missing_lines"]
+    assert "dotnet" in inspection.languages
+    assert not inspection.is_aligned
+    assert "bin/" in inspection.missing_lines
+    assert "*.binlog" in inspection.missing_lines
+    assert "TODO.md" in inspection.missing_lines
+    assert "temp/" in inspection.missing_lines
 
     # Align creates .gitignore with standard tools and temp folder
     align_res = align_gitignore(repo)
-    assert align_res["status"] == "aligned"
-    assert "dotnet" in align_res["languages"]
+    assert align_res.status == "aligned"
+    assert "dotnet" in align_res.languages
     content = (repo / ".gitignore").read_text(encoding="utf-8")
     assert "bin/" in content
     assert "*.binlog" in content
@@ -269,8 +269,8 @@ def test_language_detection_and_preset_alignment(tmp_path: pathlib.Path):
 
     # Subsequent inspection passes
     inspection_after = inspect_gitignore(repo)
-    assert inspection_after["status"] == "CONFIGURED"
-    assert inspection_after["is_aligned"]
+    assert inspection_after.status == "CONFIGURED"
+    assert inspection_after.is_aligned
 
 
 @pytest.mark.ci
@@ -285,13 +285,13 @@ def test_split_monorepo_multi_language_detection(tmp_path: pathlib.Path):
     (frontend / "package.json").write_text("{}", encoding="utf-8")
 
     inspection = inspect_gitignore(repo)
-    assert "python" in inspection["languages"]
-    assert "node" in inspection["languages"]
-    assert not inspection["is_aligned"]
+    assert "python" in inspection.languages
+    assert "node" in inspection.languages
+    assert not inspection.is_aligned
     # Python tools
-    assert "__pycache__/" in inspection["missing_lines"]
+    assert "__pycache__/" in inspection.missing_lines
     # Node tools
-    assert "node_modules/" in inspection["missing_lines"]
+    assert "node_modules/" in inspection.missing_lines
 
 
 @pytest.mark.ci
@@ -301,10 +301,10 @@ def test_explicit_language_override(tmp_path: pathlib.Path):
 
     # Pass explicit language 'python' to a blank repo
     inspection = inspect_gitignore(repo, languages=["python"])
-    assert inspection["languages"] == ["python"]
-    assert "__pycache__/" in inspection["missing_lines"]
+    assert inspection.languages == ("python",)
+    assert "__pycache__/" in inspection.missing_lines
 
     # Pass alias 'csharp'
     inspection_cs = inspect_gitignore(repo, languages=["csharp"])
-    assert inspection_cs["languages"] == ["dotnet"]
-    assert "bin/" in inspection_cs["missing_lines"]
+    assert inspection_cs.languages == ("dotnet",)
+    assert "bin/" in inspection_cs.missing_lines

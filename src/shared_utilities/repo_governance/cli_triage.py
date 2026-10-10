@@ -322,11 +322,11 @@ def apply_policy(
         sys.exit(1)
 
     meta = detect_repo_metadata(repo_dir)
-    vis = "Public" if meta["is_public"] else "Private"
+    vis = "Public" if meta.is_public else "Private"
     console.print(
         Panel(
-            f"[bold white]Applying Governance Policies to [cyan]{meta['repo_name']}[/cyan][/bold white]\n"
-            f"[dim]Visibility: {vis} | Runtimes: {meta['supported_runtimes']}[/dim]"
+            f"[bold white]Applying Governance Policies to [cyan]{meta.repo_name}[/cyan][/bold white]\n"
+            f"[dim]Visibility: {vis} | Runtimes: {meta.supported_runtimes}[/dim]"
         )
     )
 
@@ -335,7 +335,7 @@ def apply_policy(
         inject_readme_ai_disclosure(repo_dir, meta, dry_run=dry_run)
         console.print("  [green]✓ AI_POLICY.md and README.md disclosure applied[/green]")
 
-    if policy in ("security", "all") and meta["is_public"]:
+    if policy in ("security", "all") and meta.is_public:
         apply_security_policy(repo_dir, meta, dry_run=dry_run)
         console.print("  [green]✓ SECURITY.md applied[/green]")
 
@@ -384,7 +384,7 @@ def sync_policies(
                 continue
 
             meta = detect_repo_metadata(target_path)
-            console.print(f"  • [bold cyan]{r_name}[/bold cyan] ({'Public' if meta['is_public'] else 'Private'})")
+            console.print(f"  • [bold cyan]{r_name}[/bold cyan] ({'Public' if meta.is_public else 'Private'})")
 
             if "ai_policy" in prof.policies:
                 apply_ai_policy(target_path, meta, dry_run=dry_run)

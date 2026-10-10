@@ -30,6 +30,14 @@ from shared_utilities.repo_governance.check_names import (
     lint_check_name,
     suggest_preferred_name,
 )
+from shared_utilities.repo_governance.github_rulesets import (
+    AlignResult,
+    BranchProtectionResult,
+    RepoSettingsResult,
+)
+from shared_utilities.repo_governance.gitignore_manager import GitignoreInspection
+from shared_utilities.repo_governance.repo_discovery import OwnerInspection, RepoFound
+from shared_utilities.repo_governance.repo_hygiene import HygieneResult
 
 runner = CliRunner()
 
@@ -45,23 +53,23 @@ def test_inspect_repo_exists_success(tmp_path: pathlib.Path):
     ):
         mock_run.return_value = MagicMock(stdout="rtkelly13/test-repo\n", returncode=0)
         res = inspect_repo_exists(tmp_path)
-        assert res["exists"] is True
-        assert res["status"] == "EXISTS"
-        assert res["repo_name"] == "rtkelly13/test-repo"
+        assert res.exists is True
+        assert res.status == "EXISTS"
+        assert res.repo_name == "rtkelly13/test-repo"
 
 
 def test_inspect_repo_exists_missing_local(tmp_path: pathlib.Path):
     res = inspect_repo_exists(tmp_path)
-    assert res["exists"] is False
-    assert res["status"] == "MISSING_LOCAL"
+    assert res.exists is False
+    assert res.status == "MISSING_LOCAL"
 
 
 def test_inspect_repo_exists_not_linked(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with patch("shared_utilities.repo_governance.repo_discovery.get_gh_repo_name", return_value=None):
         res = inspect_repo_exists(tmp_path)
-        assert res["exists"] is False
-        assert res["status"] == "NOT_LINKED_TO_GITHUB"
+        assert res.exists is False
+        assert res.status == "NOT_LINKED_TO_GITHUB"
 
 
 def test_inspect_repo_exists_not_found_on_github(tmp_path: pathlib.Path):
@@ -75,8 +83,8 @@ def test_inspect_repo_exists_not_found_on_github(tmp_path: pathlib.Path):
         patch("subprocess.run", side_effect=err),
     ):
         res = inspect_repo_exists(tmp_path)
-        assert res["exists"] is False
-        assert res["status"] == "NOT_FOUND_ON_GITHUB"
+        assert res.exists is False
+        assert res.status == "NOT_FOUND_ON_GITHUB"
 
 
 def test_get_gh_repo_name_success(tmp_path: pathlib.Path):
@@ -104,9 +112,9 @@ def test_inspect_repo_settings_aligned():
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_json)
         res = inspect_repo_settings("rtkelly13/design-system")
-        assert res["is_aligned"] is True
-        assert res["delete_on_merge"] is True
-        assert res["squash_only"] is True
+        assert res.is_aligned is True
+        assert res.delete_on_merge is True
+        assert res.squash_only is True
 
 
 def test_inspect_repo_settings_drifted():
@@ -122,7 +130,7 @@ def test_inspect_repo_settings_drifted():
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_json)
         res = inspect_repo_settings("rtkelly13/design-system")
-        assert res["is_aligned"] is False
+        assert res.is_aligned is False
 
 
 def test_inspect_branch_protection_aligned():
@@ -146,10 +154,10 @@ def test_inspect_branch_protection_aligned():
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_json)
         res = inspect_branch_protection("rtkelly13/design-system", "main")
-        assert res["is_aligned"] is True
-        assert res["linear_history"] is True
-        assert res["reviews_enforced"] is True
-        assert res["checks_enforced"] is True
+        assert res.is_aligned is True
+        assert res.linear_history is True
+        assert res.reviews_enforced is True
+        assert res.checks_enforced is True
 
 
 def test_inspect_branch_protection_empty_contexts_not_aligned():
@@ -165,77 +173,77 @@ def test_inspect_branch_protection_empty_contexts_not_aligned():
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_json)
         res = inspect_branch_protection("rtkelly13/design-system", "main")
-        assert res["checks_enforced"] is False
-        assert res["is_aligned"] is False
+        assert res.checks_enforced is False
+        assert res.is_aligned is False
 
 
 def test_inspect_branch_protection_missing():
     err = subprocess.CalledProcessError(1, ["gh"], stderr="404 Not Found")
     with patch("subprocess.run", side_effect=err):
         res = inspect_branch_protection("rtkelly13/design-system", "main")
-        assert res["is_aligned"] is False
+        assert res.is_aligned is False
 
 
 def test_inspect_branch_protection_private_repo():
     err = subprocess.CalledProcessError(1, ["gh"], stderr="Upgrade to GitHub Pro or make this repository public")
     with patch("subprocess.run", side_effect=err):
         res = inspect_branch_protection("rtkelly13/shared-utilities", "main")
-        assert res["is_aligned"] is True
-        assert res["status"] == "N/A (Private Repo - Setup via Web UI)"
-        assert res["url"] == "https://github.com/rtkelly13/shared-utilities/settings/branches"
+        assert res.is_aligned is True
+        assert res.status == "N/A (Private Repo - Setup via Web UI)"
+        assert res.url == "https://github.com/rtkelly13/shared-utilities/settings/branches"
 
 
 def test_align_github_repo_settings_execution():
     with patch("subprocess.run") as mock_run:
         res = align_github_repo_settings("rtkelly13/design-system", dry_run=False)
-        assert res["status"] == "success"
+        assert res.status == "success"
         mock_run.assert_called_once()
 
 
 def test_align_github_repo_settings_dry_run():
     res = align_github_repo_settings("rtkelly13/design-system", dry_run=True)
-    assert res["status"] == "dry_run"
-    assert "gh repo edit" in res["command"]
+    assert res.status == "dry_run"
+    assert "gh repo edit" in res.command
 
 
 def test_align_branch_protection_execution():
     with patch("subprocess.run") as mock_run:
         res = align_branch_protection("rtkelly13/design-system", "main", dry_run=False)
-        assert res["status"] == "success"
+        assert res.status == "success"
         mock_run.assert_called_once()
 
 
 def test_align_branch_protection_dry_run():
     res = align_branch_protection("rtkelly13/design-system", "main", dry_run=True)
-    assert res["status"] == "dry_run"
-    assert res["branch"] == "main"
+    assert res.status == "dry_run"
+    assert res.branch == "main"
 
 
 def test_inspect_npmrc_no_package_json(tmp_path: pathlib.Path):
     res = inspect_npmrc(tmp_path)
-    assert res["is_aligned"] is True
-    assert "No package.json" in res["status"]
+    assert res.is_aligned is True
+    assert "No package.json" in res.status
 
 
 def test_inspect_npmrc_configured(tmp_path: pathlib.Path):
     (tmp_path / "package.json").write_text("{}", encoding="utf-8")
     (tmp_path / ".npmrc").write_text("@rtkelly13:registry=https://npm.pkg.github.com\n", encoding="utf-8")
     res = inspect_npmrc(tmp_path)
-    assert res["is_aligned"] is True
-    assert res["status"] == "CONFIGURED"
+    assert res.is_aligned is True
+    assert res.status == "CONFIGURED"
 
 
 def test_inspect_npmrc_missing(tmp_path: pathlib.Path):
     (tmp_path / "package.json").write_text("{}", encoding="utf-8")
     res = inspect_npmrc(tmp_path)
-    assert res["is_aligned"] is False
-    assert res["status"] == "MISSING / DRIFTED"
+    assert res.is_aligned is False
+    assert res.status == "MISSING / DRIFTED"
 
 
 def test_align_npmrc_creates_file(tmp_path: pathlib.Path):
     (tmp_path / "package.json").write_text("{}", encoding="utf-8")
     res = align_npmrc(tmp_path, dry_run=False)
-    assert res["status"] == "aligned"
+    assert res.status == "aligned"
     assert (tmp_path / ".npmrc").exists()
     assert "@rtkelly13:registry=https://npm.pkg.github.com" in (tmp_path / ".npmrc").read_text(encoding="utf-8")
 
@@ -245,7 +253,7 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
     with (
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
@@ -253,31 +261,33 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
-            return_value={"is_aligned": True},
+            return_value=RepoSettingsResult(is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value={"is_aligned": True},
+            return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
+            ),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
-            return_value={"status": "PRESENT", "is_aligned": True},
+            return_value=HygieneResult(status="PRESENT", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
-            return_value={"status": "PINNED", "is_aligned": True},
+            return_value=HygieneResult(status="PINNED", is_aligned=True),
         ),
     ):
         result = runner.invoke(app, ["status", str(tmp_path)])
@@ -291,7 +301,7 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
     with (
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
@@ -299,27 +309,29 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
-            return_value={"is_aligned": False},
+            return_value=RepoSettingsResult(is_aligned=False),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value={"is_aligned": True},
+            return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
+            ),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
-            return_value={"status": "PRESENT", "is_aligned": True},
+            return_value=HygieneResult(status="PRESENT", is_aligned=True),
         ),
     ):
         result = runner.invoke(app, ["status", str(tmp_path)])
@@ -332,7 +344,7 @@ def test_audit_command_success(tmp_path: pathlib.Path):
     with (
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
@@ -340,31 +352,33 @@ def test_audit_command_success(tmp_path: pathlib.Path):
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
-            return_value={"is_aligned": True},
+            return_value=RepoSettingsResult(is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value={"is_aligned": True},
+            return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
-            return_value={"status": "CONFIGURED", "is_aligned": True},
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
+            ),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
-            return_value={"status": "PRESENT", "is_aligned": True},
+            return_value=HygieneResult(status="PRESENT", is_aligned=True),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
-            return_value={"status": "PINNED", "is_aligned": True},
+            return_value=HygieneResult(status="PINNED", is_aligned=True),
         ),
     ):
         result = runner.invoke(app, ["audit", str(tmp_path)])
@@ -377,7 +391,7 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
     with (
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"},
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
@@ -385,27 +399,29 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
-            return_value={"is_aligned": False},
+            return_value=RepoSettingsResult(is_aligned=False),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value={"is_aligned": False},
+            return_value=BranchProtectionResult(is_aligned=False),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
-            return_value={"status": "MISSING", "is_aligned": False},
+            return_value=HygieneResult(status="MISSING", is_aligned=False),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
-            return_value={"status": "MISSING", "is_aligned": False},
+            return_value=HygieneResult(status="MISSING", is_aligned=False),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
-            return_value={"status": "MISSING", "is_aligned": False},
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="MISSING", is_aligned=False
+            ),
         ),
         patch(
             "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
-            return_value={"status": "MISSING", "is_aligned": False},
+            return_value=HygieneResult(status="MISSING", is_aligned=False),
         ),
     ):
         result = runner.invoke(app, ["audit", str(tmp_path)])
@@ -420,12 +436,21 @@ def _patch_enforce_remote() -> dict[str, MagicMock]:
     """Mocks for every GitHub-touching call `enforce` makes, so no test reaches the network."""
     return {
         "inspect_repo_exists": MagicMock(
-            return_value={"exists": True, "repo_name": "rtkelly13/test-repo", "status": "EXISTS"}
+            return_value=RepoFound(status="EXISTS", repo_name="rtkelly13/test-repo", message="")
         ),
-        "inspect_repo_owner": MagicMock(return_value={"is_aligned": True, "actual_owner": "rtkelly13"}),
-        "align_github_repo_settings": MagicMock(return_value={"status": "success"}),
-        "align_branch_protection": MagicMock(return_value={"status": "success"}),
-        "align_github_ruleset": MagicMock(return_value={"status": "success"}),
+        "inspect_repo_owner": MagicMock(
+            return_value=OwnerInspection(
+                status="ALIGNED",
+                actual_owner="rtkelly13",
+                expected_owner=None,
+                allowed_owners=(),
+                is_aligned=True,
+                message="",
+            )
+        ),
+        "align_github_repo_settings": MagicMock(return_value=AlignResult(status="success")),
+        "align_branch_protection": MagicMock(return_value=AlignResult(status="success")),
+        "align_github_ruleset": MagicMock(return_value=AlignResult(status="success")),
     }
 
 
@@ -445,8 +470,8 @@ def test_enforce_command_execution(tmp_path: pathlib.Path):
     mocks = _patch_enforce_remote()
     with (
         patch.multiple(_CHECKS, **mocks),
-        patch(f"{_CHECKS}.align_git_hooks", return_value={"status": "success"}) as hooks,
-        patch(f"{_CHECKS}.align_npmrc", return_value={"status": "already_configured"}),
+        patch(f"{_CHECKS}.align_git_hooks", return_value=HygieneResult(status="success")) as hooks,
+        patch(f"{_CHECKS}.align_npmrc", return_value=HygieneResult(status="already_configured")),
     ):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
     assert result.exit_code == 0, result.output
@@ -522,8 +547,8 @@ def test_inspect_pinned_shas_no_workflows(tmp_path: pathlib.Path):
     from shared_utilities.repo_governance.align_repo_conventions import inspect_pinned_shas
 
     res = inspect_pinned_shas(tmp_path)
-    assert res["is_aligned"] is True
-    assert res["status"] == "N/A (No Workflows)"
+    assert res.is_aligned is True
+    assert res.status == "N/A (No Workflows)"
 
 
 def _sha_map() -> dict[str, list[str]]:
@@ -544,15 +569,15 @@ def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
     wf_file.write_text("    uses: actions/checkout@v4\n", encoding="utf-8")
 
     res_before = inspect_pinned_shas(tmp_path)
-    assert res_before["is_aligned"] is False
-    assert "UNPINNED" in res_before["status"]
+    assert res_before.is_aligned is False
+    assert "UNPINNED" in res_before.status
 
     align_res = align_pinned_shas(tmp_path, dry_run=False)
-    assert align_res["status"] == "aligned"
+    assert align_res.status == "aligned"
 
     res_after = inspect_pinned_shas(tmp_path)
-    assert res_after["is_aligned"] is True
-    assert res_after["status"] == "PINNED"
+    assert res_after.is_aligned is True
+    assert res_after.status == "PINNED"
 
     # Read the expected SHA from the map rather than hardcoding it. A weekly job
     # regenerates action_shas.json, so a literal here breaks on every rotation —
@@ -685,6 +710,22 @@ class TestDiscoverPrCheckNames:
         assert "ci" in discover_pr_check_names(repo)
 
     @pytest.mark.ci
+    def test_numeric_job_ids_do_not_hide_the_other_jobs(self, tmp_path):
+        repo = self._write(
+            tmp_path,
+            "ci.yml",
+            """
+            on: [pull_request]
+            jobs:
+              1:
+                runs-on: ubuntu-latest
+              verify:
+                name: ci
+            """,
+        )
+        assert discover_pr_check_names(repo) == {"1": "ci.yml :: 1", "ci": "ci.yml :: verify"}
+
+    @pytest.mark.ci
     def test_workflows_without_a_pull_request_trigger_are_ignored(self, tmp_path):
         """A job that never runs on a PR can never satisfy a required check on one."""
         repo = self._write(
@@ -737,10 +778,10 @@ class TestInspectCheckNames:
         repo = self._repo(tmp_path, "ci")
         with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False):
             res = inspect_check_names(repo, "o/r")
-        assert res["is_aligned"] is True
-        assert res["status"] == "aligned"
-        assert res["missing"] == []
-        assert res["warnings"] == {}
+        assert res.is_aligned is True
+        assert res.status == "aligned"
+        assert res.missing == ()
+        assert res.warnings == {}
 
     @pytest.mark.ci
     def test_a_required_check_no_job_declares_is_drift(self, tmp_path):
@@ -752,9 +793,9 @@ class TestInspectCheckNames:
             clear=False,
         ):
             res = inspect_check_names(repo, "o/r")
-        assert res["is_aligned"] is False
-        assert res["status"] == "drift"
-        assert res["missing"] == ["Build, Typecheck, Storybook & Visual Regression"]
+        assert res.is_aligned is False
+        assert res.status == "drift"
+        assert res.missing == ("Build, Typecheck, Storybook & Visual Regression",)
 
     @pytest.mark.ci
     def test_a_badly_shaped_name_warns_but_stays_aligned(self, tmp_path):
@@ -762,25 +803,25 @@ class TestInspectCheckNames:
         repo = self._repo(tmp_path, "Lint & Typecheck")
         with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["Lint & Typecheck"]}, clear=False):
             res = inspect_check_names(repo, "o/r")
-        assert res["is_aligned"] is True
-        assert res["status"] == "warn"
-        assert "Lint & Typecheck" in res["warnings"]
+        assert res.is_aligned is True
+        assert res.status == "warn"
+        assert "Lint & Typecheck" in res.warnings
 
     @pytest.mark.ci
     def test_no_pr_workflows_is_not_called_drift(self, tmp_path):
         with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False):
             res = inspect_check_names(tmp_path, "o/r")
-        assert res["status"] == "no_pr_workflows"
-        assert res["is_aligned"] is True
+        assert res.status == "no_pr_workflows"
+        assert res.is_aligned is True
 
     @pytest.mark.ci
     def test_an_unregistered_repo_is_reported_as_inheriting_the_fallback(self, tmp_path):
         """How Resultful and Parquet.TypeProvider went unnoticed: they matched no key at all."""
         repo = self._repo(tmp_path, "build", "pr-title")
         res = inspect_check_names(repo, "owner/never-registered")
-        assert res["registered"] is False
-        assert res["is_aligned"] is False
-        assert res["missing"] == ["Lint & Typecheck", "Tests & Coverage"]
+        assert res.registered is False
+        assert res.is_aligned is False
+        assert res.missing == ("Lint & Typecheck", "Tests & Coverage")
 
 
 class TestRequiredChecksMapMatchesReality:
@@ -829,12 +870,15 @@ class TestEnforceRefusesStaleCheckNames:
             ),
             patch(
                 "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-                return_value={"exists": True, "repo_name": "rtkelly13/r"},
+                return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
             patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings"),
-            patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection", return_value={}),
+            patch(
+                "shared_utilities.repo_governance.cli_repo_checks.align_branch_protection",
+                return_value=AlignResult(status="success"),
+            ),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_npmrc"),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_agents_md"),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_gitignore"),
@@ -857,12 +901,15 @@ class TestEnforceRefusesStaleCheckNames:
             ),
             patch(
                 "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-                return_value={"exists": True, "repo_name": "rtkelly13/r"},
+                return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
             patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings"),
-            patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection", return_value={}),
+            patch(
+                "shared_utilities.repo_governance.cli_repo_checks.align_branch_protection",
+                return_value=AlignResult(status="success"),
+            ),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_npmrc"),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_agents_md"),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_gitignore"),
@@ -890,15 +937,18 @@ class TestEnforceRefusesStaleCheckNames:
             ),
             patch(
                 "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
-                return_value={"exists": True, "repo_name": "rtkelly13/r"},
+                return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch(
                 "shared_utilities.repo_governance.cli_repo_checks.align_github_ruleset",
-                return_value={"status": "created"},
+                return_value=AlignResult(status="created"),
             ) as mock_ruleset,
             patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings"),
-            patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection", return_value={}),
+            patch(
+                "shared_utilities.repo_governance.cli_repo_checks.align_branch_protection",
+                return_value=AlignResult(status="success"),
+            ),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_npmrc"),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_agents_md"),
             patch("shared_utilities.repo_governance.cli_repo_checks.align_gitignore"),
@@ -961,14 +1011,14 @@ class TestRulesetPayloadDeclaresEveryPullRequestParameter:
 
 def test_align_agents_md_creates_a_missing_file(tmp_path: pathlib.Path):
     res = align_agents_md(tmp_path)
-    assert res["status"] == "created"
+    assert res.status == "created"
     assert AGENTS_CONVENTIONS_HEADING in (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_align_agents_md_appends_when_the_section_is_absent(tmp_path: pathlib.Path):
     (tmp_path / "AGENTS.md").write_text("# thing\n\nJust a description.\n", encoding="utf-8")
     res = align_agents_md(tmp_path)
-    assert res["status"] == "appended"
+    assert res.status == "appended"
     assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8").count("Repository Conventions") == 1
 
 
@@ -996,7 +1046,7 @@ def test_align_agents_md_leaves_a_divergent_section_alone(tmp_path: pathlib.Path
 
     res = align_agents_md(tmp_path)
 
-    assert res["status"] == "divergent"
+    assert res.status == "divergent"
     after = agents.read_text(encoding="utf-8")
     assert after == own, "a divergent section must be left byte-identical"
     assert after.count("Repository Conventions & Workflow Policy") == 1
@@ -1004,14 +1054,14 @@ def test_align_agents_md_leaves_a_divergent_section_alone(tmp_path: pathlib.Path
 
 def test_align_agents_md_is_idempotent_on_the_expected_block(tmp_path: pathlib.Path):
     (tmp_path / "AGENTS.md").write_text(f"# thing\n\nA description.\n\n{EXPECTED_AGENTS_CONVENTIONS}", encoding="utf-8")
-    assert align_agents_md(tmp_path)["status"] == "already_configured"
+    assert align_agents_md(tmp_path).status == "already_configured"
 
 
 def test_align_agents_md_dry_run_writes_nothing(tmp_path: pathlib.Path):
     agents = tmp_path / "AGENTS.md"
     agents.write_text("# thing\n\nA description.\n", encoding="utf-8")
     res = align_agents_md(tmp_path, dry_run=True)
-    assert res["status"] == "appended"
+    assert res.status == "appended"
     assert "Repository Conventions" not in agents.read_text(encoding="utf-8")
 
 

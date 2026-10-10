@@ -4,7 +4,6 @@ import json
 import pathlib
 import subprocess
 from dataclasses import dataclass, field
-from typing import Required, TypedDict
 
 from pydantic import ValidationError
 
@@ -69,63 +68,66 @@ def get_required_checks_for_repo(repo_name: str) -> list[str]:
     return REPO_REQUIRED_CHECKS_MAP.get(repo_name, ["Lint & Typecheck", "Tests & Coverage"])
 
 
-class RepoSettingsResult(TypedDict, total=False):
+@dataclass(frozen=True, slots=True)
+class RepoSettingsResult:
     """Whether a repo's merge settings match the conventions, from `gh api repos/<repo>`."""
 
-    is_aligned: Required[bool]
-    delete_on_merge: bool
-    squash_only: bool
-    auto_merge: bool
-    raw: JsonObject
-    error: str
+    is_aligned: bool
+    delete_on_merge: bool = False
+    squash_only: bool = False
+    auto_merge: bool = False
+    error: str | None = None
 
 
-class BranchProtectionResult(TypedDict, total=False):
+@dataclass(frozen=True, slots=True)
+class BranchProtectionResult:
     """Whether a branch's protection matches the conventions, from `gh api .../protection`."""
 
-    is_aligned: Required[bool]
-    linear_history: bool
-    reviews_enforced: bool
-    checks_enforced: bool
-    required_checks: list[str]
-    force_pushes_allowed: bool
-    raw: JsonObject
-    status: str
-    url: str
+    is_aligned: bool
+    linear_history: bool = False
+    reviews_enforced: bool = False
+    checks_enforced: bool = False
+    required_checks: tuple[str, ...] = ()
+    force_pushes_allowed: bool = False
+    status: str | None = None
+    url: str | None = None
 
 
-class CheckNamesResult(TypedDict):
+@dataclass(frozen=True, slots=True)
+class CheckNamesResult:
     """A repo's required check names against the `pull_request` jobs its workflows declare."""
 
     status: str
-    required: list[str]
+    required: tuple[str, ...]
     declared: dict[str, str]
-    missing: list[str]
+    missing: tuple[str, ...]
     warnings: dict[str, list[str]]
     registered: bool
     is_aligned: bool
 
 
-class RulesetInspection(TypedDict, total=False):
+@dataclass(frozen=True, slots=True)
+class RulesetInspection:
     """Whether the Main Branch Governance Ruleset is active on a repo."""
 
-    status: Required[str]
-    is_aligned: Required[bool]
-    id: int | None
+    status: str
+    is_aligned: bool
+    id: int | None = None
 
 
-class AlignResult(TypedDict, total=False):
+@dataclass(frozen=True, slots=True)
+class AlignResult:
     """Outcome of one GitHub-side alignment step."""
 
-    status: Required[str]
-    command: str
-    repo: str
-    error: str
-    branch: str
-    payload: JsonObject
-    url: str
-    action: str
-    ruleset: str
+    status: str
+    command: str | None = None
+    repo: str | None = None
+    error: str | None = None
+    branch: str | None = None
+    payload: JsonObject | None = None
+    url: str | None = None
+    action: str | None = None
+    ruleset: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +210,6 @@ def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
             text=True,
             check=True,
         )
-        data = decode_json(dict[str, JsonValue], res.stdout)
         settings = decode_json(_RepoSettings, res.stdout)
 
         delete_on_merge = settings.delete_branch_on_merge
@@ -224,15 +225,11 @@ def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
         auto_merge_ok = auto_merge or settings.private
 
         is_aligned = delete_on_merge and squash_only and auto_merge_ok
-        return {
-            "delete_on_merge": delete_on_merge,
-            "squash_only": squash_only,
-            "auto_merge": auto_merge,
-            "is_aligned": is_aligned,
-            "raw": data,
-        }
+        return RepoSettingsResult(
+            delete_on_merge=delete_on_merge, squash_only=squash_only, auto_merge=auto_merge, is_aligned=is_aligned
+        )
     except (OSError, subprocess.CalledProcessError, ValidationError) as e:
-        return {"error": str(e), "is_aligned": False}
+        return RepoSettingsResult(error=str(e), is_aligned=False)
 
 
 def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> AlignResult:
@@ -249,13 +246,13 @@ def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> AlignRe
         "--enable-rebase-merge=false",
     ]
     if dry_run:
-        return {"status": "dry_run", "command": " ".join(cmd)}
+        return AlignResult(status="dry_run", command=" ".join(cmd))
 
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True)
-        return {"status": "success", "repo": repo_name}
+        return AlignResult(status="success", repo=repo_name)
     except subprocess.CalledProcessError as e:
-        return {"status": "error", "error": stderr_text(e).strip()}
+        return AlignResult(status="error", error=stderr_text(e).strip())
 
 
 def inspect_branch_protection(
@@ -279,26 +276,27 @@ def inspect_branch_protection(
         is_aligned = (
             linear_history and reviews_enforced and checks_enforced and (force_pushes_allowed == allow_force_pushes)
         )
-        return {
-            "linear_history": linear_history,
-            "reviews_enforced": reviews_enforced,
-            "checks_enforced": checks_enforced,
-            "required_checks": actual_checks,
-            "force_pushes_allowed": force_pushes_allowed,
-            "is_aligned": is_aligned,
-            "raw": data,
-        }
+        return BranchProtectionResult(
+            linear_history=linear_history,
+            reviews_enforced=reviews_enforced,
+            checks_enforced=checks_enforced,
+            required_checks=tuple(actual_checks),
+            force_pushes_allowed=force_pushes_allowed,
+            is_aligned=is_aligned,
+        )
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
-            return {
-                "linear_history": False,
-                "reviews_enforced": False,
-                "force_pushes_allowed": False,
-                "is_aligned": True,
-                "status": "N/A (Private Repo - Setup via Web UI)",
-                "url": f"https://github.com/{repo_name}/settings/branches",
-            }
-        return {"linear_history": False, "reviews_enforced": False, "force_pushes_allowed": False, "is_aligned": False}
+            return BranchProtectionResult(
+                linear_history=False,
+                reviews_enforced=False,
+                force_pushes_allowed=False,
+                is_aligned=True,
+                status="N/A (Private Repo - Setup via Web UI)",
+                url=f"https://github.com/{repo_name}/settings/branches",
+            )
+        return BranchProtectionResult(
+            linear_history=False, reviews_enforced=False, force_pushes_allowed=False, is_aligned=False
+        )
 
 
 def align_branch_protection(
@@ -325,7 +323,7 @@ def align_branch_protection(
     }
 
     if dry_run:
-        return {"status": "dry_run", "branch": branch, "payload": payload}
+        return AlignResult(status="dry_run", branch=branch, payload=payload)
 
     try:
         subprocess.run(
@@ -335,15 +333,15 @@ def align_branch_protection(
             text=True,
             check=True,
         )
-        return {"status": "success", "branch": branch}
+        return AlignResult(status="success", branch=branch)
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
-            return {
-                "status": "manual_setup_required (Web UI)",
-                "branch": branch,
-                "url": f"https://github.com/{repo_name}/settings/branches",
-            }
-        return {"status": "error", "error": stderr_text(e).strip()}
+            return AlignResult(
+                status="manual_setup_required (Web UI)",
+                branch=branch,
+                url=f"https://github.com/{repo_name}/settings/branches",
+            )
+        return AlignResult(status="error", error=stderr_text(e).strip())
 
 
 def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesResult:
@@ -360,31 +358,29 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesRe
     registered = repo_name in REPO_REQUIRED_CHECKS_MAP
 
     if not declared:
-        return {
-            "status": "no_pr_workflows",
-            "required": required,
-            "declared": {},
-            "missing": [],
-            "warnings": {},
-            "registered": registered,
-            # Nothing to compare against, so this cannot be called drift. A repo with no
-            # PR-triggered workflow at all is a separate problem from a misnamed check.
-            "is_aligned": True,
-        }
+        return CheckNamesResult(
+            status="no_pr_workflows",
+            required=tuple(required),
+            declared={},
+            missing=(),
+            warnings={},
+            registered=registered,
+            is_aligned=True,
+        )
 
     missing = [name for name in required if name not in declared]
     warnings = {name: lint_check_name(name) for name in required}
     warnings = {name: warns for name, warns in warnings.items() if warns}
 
-    return {
-        "status": "drift" if missing else ("warn" if warnings else "aligned"),
-        "required": required,
-        "declared": declared,
-        "missing": missing,
-        "warnings": warnings,
-        "registered": registered,
-        "is_aligned": not missing,
-    }
+    return CheckNamesResult(
+        status="drift" if missing else ("warn" if warnings else "aligned"),
+        required=tuple(required),
+        declared=declared,
+        missing=tuple(missing),
+        warnings=warnings,
+        registered=registered,
+        is_aligned=not missing,
+    )
 
 
 def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
@@ -393,31 +389,31 @@ def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
         res = subprocess.run(["gh", "api", f"repos/{repo_name}/rulesets"], capture_output=True, text=True, check=True)
         for r in decode_json(list[_Ruleset], res.stdout):
             if r.name == "Main Branch Governance Ruleset" and r.enforcement == "active":
-                return {"status": "ACTIVE", "is_aligned": True, "id": r.id}
-        return {"status": "MISSING", "is_aligned": False}
+                return RulesetInspection(status="ACTIVE", is_aligned=True, id=r.id)
+        return RulesetInspection(status="MISSING", is_aligned=False)
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
-            return {"status": "N/A (Private Repo)", "is_aligned": True}
-        return {"status": "error", "is_aligned": False}
+            return RulesetInspection(status="N/A (Private Repo)", is_aligned=True)
+        return RulesetInspection(status="error", is_aligned=False)
 
 
 def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
     """Applies or updates Main Branch Governance Ruleset via gh api."""
     existing = inspect_github_ruleset(repo_name)
-    if existing.get("status") == "ACTIVE":
-        return {"status": "already_active"}
-    if existing.get("status") == "N/A (Private Repo)":
-        return {"status": "skipped (private repo restriction)"}
+    if existing.status == "ACTIVE":
+        return AlignResult(status="already_active")
+    if existing.status == "N/A (Private Repo)":
+        return AlignResult(status="skipped (private repo restriction)")
 
     cmd_type = "POST"
     api_endpoint = f"repos/{repo_name}/rulesets"
-    ruleset_id = existing.get("id")
+    ruleset_id = existing.id
     if ruleset_id:
         cmd_type = "PUT"
         api_endpoint = f"repos/{repo_name}/rulesets/{ruleset_id}"
 
     if dry_run:
-        return {"status": "dry_run", "action": cmd_type}
+        return AlignResult(status="dry_run", action=cmd_type)
 
     try:
         subprocess.run(
@@ -427,8 +423,8 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
             text=True,
             check=True,
         )
-        return {"status": "success", "ruleset": "Main Branch Governance Ruleset"}
+        return AlignResult(status="success", ruleset="Main Branch Governance Ruleset")
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
-            return {"status": "skipped (private repo restriction)"}
-        return {"status": "error", "error": stderr_text(e).strip()}
+            return AlignResult(status="skipped (private repo restriction)")
+        return AlignResult(status="error", error=stderr_text(e).strip())

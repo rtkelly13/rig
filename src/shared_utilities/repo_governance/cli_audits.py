@@ -25,7 +25,8 @@ from shared_utilities.repo_governance.agents_md_audit import (
 )
 from shared_utilities.repo_governance.cli_common import SEVERITY_STYLES, console
 from shared_utilities.repo_governance.gitignore_manager import (
-    EstateGitignoreResult,
+    RepoGitignoreAlignment,
+    RepoGitignoreInspection,
     align_gitignore,
     inspect_gitignore,
 )
@@ -256,21 +257,21 @@ def gitignore_command(
         raise typer.Exit(2)
 
     languages = [part.strip() for part in language.split(",") if part.strip()] if language else None
-    results: list[EstateGitignoreResult] = []
-    has_drift = False
+    alignments: list[RepoGitignoreAlignment] = []
+    inspections: list[RepoGitignoreInspection] = []
 
     for target in targets:
         if apply:
-            res = align_gitignore(target, dry_run=dry_run, languages=languages)
-            results.append({**res, "repo_name": target.name, "repo_path": str(target)})
+            alignment = align_gitignore(target, dry_run=dry_run, languages=languages)
+            alignments.append(RepoGitignoreAlignment(repo_name=target.name, repo_path=str(target), result=alignment))
         else:
-            res = inspect_gitignore(target, languages=languages)
-            if not res.get("is_aligned"):
-                has_drift = True
-            results.append({**res, "repo_name": target.name, "repo_path": str(target)})
+            inspection = inspect_gitignore(target, languages=languages)
+            inspections.append(RepoGitignoreInspection(repo_name=target.name, repo_path=str(target), result=inspection))
+    has_drift = any(not r.result.is_aligned for r in inspections)
 
     if json_output:
-        typer.echo(json.dumps(results, indent=2))
+        rows = [r.to_json() for r in alignments] if apply else [r.to_json() for r in inspections]
+        typer.echo(json.dumps(rows, indent=2))
         if not apply and has_drift:
             raise typer.Exit(1)
         return
@@ -286,18 +287,20 @@ def gitignore_command(
     table.add_column("Status", style="bold")
     table.add_column("Details")
 
-    for r in results:
-        status = str(r.get("status", "unknown"))
-        langs = ", ".join(r.get("languages", [])) or "[dim]common[/dim]"
-        if apply:
-            added = r.get("added", [])
-            details = f"Added: {', '.join(added)}" if added else "Already configured"
-            style = "green" if status in ("aligned", "already_configured") else "red"
-        else:
-            missing = r.get("missing_lines", [])
-            details = f"Missing: {', '.join(missing)}" if missing else "Fully compliant"
-            style = "green" if r.get("is_aligned") else "yellow"
-        table.add_row(r["repo_name"], langs, f"[{style}]{escape(status)}[/{style}]", escape(details))
+    for aligned in alignments:
+        status = aligned.result.status
+        langs = ", ".join(aligned.result.languages) or "[dim]common[/dim]"
+        added = aligned.result.added
+        details = f"Added: {', '.join(added)}" if added else "Already configured"
+        style = "green" if status in ("aligned", "already_configured") else "red"
+        table.add_row(aligned.repo_name, langs, f"[{style}]{escape(status)}[/{style}]", escape(details))
+    for inspected in inspections:
+        status = inspected.result.status
+        langs = ", ".join(inspected.result.languages) or "[dim]common[/dim]"
+        missing = inspected.result.missing_lines
+        details = f"Missing: {', '.join(missing)}" if missing else "Fully compliant"
+        style = "green" if inspected.result.is_aligned else "yellow"
+        table.add_row(inspected.repo_name, langs, f"[{style}]{escape(status)}[/{style}]", escape(details))
 
     console.print(table)
     if not apply and has_drift:

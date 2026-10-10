@@ -316,30 +316,30 @@ def pages_command(
 
         if apply:
             res = align_pages(repo_name, policy, dry_run=dry_run)
-            status = res.get("status")
+            status = res.status
             cname_str = policy.cname or "default domain"
             if status == "aligned":
                 console.print(f"[dim]· {target.name} ({repo_name}): Pages up to date ({cname_str})[/dim]")
             elif status == "dry_run":
                 console.print(
-                    f"[yellow]~ {target.name} ({repo_name}): would configure Pages: {res.get('actions')}[/yellow]"
+                    f"[yellow]~ {target.name} ({repo_name}): would configure Pages: {list(res.actions)}[/yellow]"
                 )
             elif status == "success":
                 console.print(
-                    f"[green]✓ {target.name} ({repo_name}): Pages configured: {res.get('actions_taken')}[/green]"
+                    f"[green]✓ {target.name} ({repo_name}): Pages configured: {list(res.actions_taken)}[/green]"
                 )
             else:
                 failures += 1
-                err = res.get("error")
+                err = res.error
                 console.print(f"[bold red]✗ {target.name} ({repo_name}): failed to align Pages ({err})[/bold red]")
         else:
             current = inspect_pages(repo_name, expected=policy)
-            if current.get("is_aligned"):
-                cname_str = current.get("cname") or "default domain"
+            if current.is_aligned:
+                cname_str = current.cname or "default domain"
                 console.print(f"[green]✓ {target.name} ({repo_name}): Pages aligned ({cname_str})[/green]")
             else:
                 failures += 1
-                reasons = ", ".join(current.get("drift_reasons", [])) or "not aligned"
+                reasons = ", ".join(current.drift_reasons) or "not aligned"
                 console.print(f"[yellow]! {target.name} ({repo_name}): Pages drift detected: {reasons}[/yellow]")
 
     if audit and failures > 0:

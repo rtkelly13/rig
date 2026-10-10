@@ -14,6 +14,7 @@ from shared_utilities.repo_governance.check_names import (
 )
 from shared_utilities.repo_governance.cli_common import console
 from shared_utilities.repo_governance.github_rulesets import (
+    AlignResult,
     align_branch_protection,
     align_github_repo_settings,
     align_github_ruleset,
@@ -29,6 +30,7 @@ from shared_utilities.repo_governance.policy_config import (
     load_policy_config,
 )
 from shared_utilities.repo_governance.repo_discovery import (
+    RepoNotFound,
     get_gh_repo_name,
     inspect_repo_exists,
     inspect_repo_owner,
@@ -78,21 +80,21 @@ def status(
 
     for target in targets:
         exist_res = inspect_repo_exists(target)
-        if exist_res["exists"] is False:
+        if isinstance(exist_res, RepoNotFound):
             table.add_row(
                 target.name,
-                exist_res.get("repo_name") or "N/A",
+                exist_res.repo_name or "N/A",
                 "-",
                 "-",
                 "-",
                 "-",
                 "-",
                 "-",
-                f"[dim]{exist_res['status']}[/dim]",
+                f"[dim]{exist_res.status}[/dim]",
             )
             continue
 
-        repo_name = exist_res["repo_name"]
+        repo_name = exist_res.repo_name
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
         repo_res = inspect_repo_settings(repo_name)
         prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
@@ -103,45 +105,37 @@ def status(
         pinned_res = inspect_pinned_shas(target)
 
         owner_str = (
-            f"[green]✓ {owner_res['actual_owner']}[/green]"
-            if owner_res.get("is_aligned")
-            else f"[red]✗ {owner_res.get('actual_owner') or 'N/A'}[/red]"
+            f"[green]✓ {owner_res.actual_owner}[/green]"
+            if owner_res.is_aligned
+            else f"[red]✗ {owner_res.actual_owner or 'N/A'}[/red]"
         )
 
-        settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.get("is_aligned") else "[red]DRIFTED[/red]"
+        settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.is_aligned else "[red]DRIFTED[/red]"
 
-        if "N/A (Private Repo" in prot_res.get("status", ""):
+        if "N/A (Private Repo" in (prot_res.status or ""):
             prot_str = "[yellow]N/A (Private Repo)[/yellow]"
-        elif prot_res.get("is_aligned"):
+        elif prot_res.is_aligned:
             prot_str = "[green]PROTECTED (+FORCE_PUSH)[/green]" if allow_force_push else "[green]PROTECTED[/green]"
         else:
             prot_str = "[red]DRIFTED[/red]"
 
-        npmrc_str = (
-            f"[green]{npmrc_res['status']}[/green]"
-            if npmrc_res.get("is_aligned")
-            else f"[red]{npmrc_res['status']}[/red]"
-        )
+        npmrc_str = f"[green]{npmrc_res.status}[/green]" if npmrc_res.is_aligned else f"[red]{npmrc_res.status}[/red]"
         agents_str = (
-            f"[green]{agents_res['status']}[/green]"
-            if agents_res.get("is_aligned")
-            else f"[red]{agents_res['status']}[/red]"
+            f"[green]{agents_res.status}[/green]" if agents_res.is_aligned else f"[red]{agents_res.status}[/red]"
         )
         pinned_str = (
-            f"[green]{pinned_res['status']}[/green]"
-            if pinned_res.get("is_aligned")
-            else f"[red]{pinned_res['status']}[/red]"
+            f"[green]{pinned_res.status}[/green]" if pinned_res.is_aligned else f"[red]{pinned_res.status}[/red]"
         )
 
         is_fully_aligned = (
-            owner_res.get("is_aligned")
-            and repo_res.get("is_aligned")
-            and prot_res.get("is_aligned")
-            and npmrc_res.get("is_aligned")
-            and agents_res.get("is_aligned")
-            and gitignore_res.get("is_aligned")
-            and todo_res.get("is_aligned")
-            and pinned_res.get("is_aligned")
+            owner_res.is_aligned
+            and repo_res.is_aligned
+            and prot_res.is_aligned
+            and npmrc_res.is_aligned
+            and agents_res.is_aligned
+            and gitignore_res.is_aligned
+            and todo_res.is_aligned
+            and pinned_res.is_aligned
         )
         overall_str = (
             "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
@@ -184,12 +178,12 @@ def audit(
     for target in targets:
         total_scanned += 1
         exist_res = inspect_repo_exists(target)
-        if exist_res["exists"] is False:
-            console.print(f"[bold red]✗ {target.name}: Repo check failed ({exist_res['status']})[/bold red]")
+        if isinstance(exist_res, RepoNotFound):
+            console.print(f"[bold red]✗ {target.name}: Repo check failed ({exist_res.status})[/bold red]")
             drift_count += 1
             continue
 
-        repo_name = exist_res["repo_name"]
+        repo_name = exist_res.repo_name
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
         repo_res = inspect_repo_settings(repo_name)
         prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
@@ -202,15 +196,15 @@ def audit(
         names_res = inspect_check_names(target, repo_name)
 
         is_fully_aligned = (
-            owner_res.get("is_aligned")
-            and repo_res.get("is_aligned")
-            and prot_res.get("is_aligned")
-            and npmrc_res.get("is_aligned")
-            and agents_res.get("is_aligned")
-            and gitignore_res.get("is_aligned")
-            and todo_res.get("is_aligned")
-            and pinned_res.get("is_aligned")
-            and names_res.get("is_aligned")
+            owner_res.is_aligned
+            and repo_res.is_aligned
+            and prot_res.is_aligned
+            and npmrc_res.is_aligned
+            and agents_res.is_aligned
+            and gitignore_res.is_aligned
+            and todo_res.is_aligned
+            and pinned_res.is_aligned
+            and names_res.is_aligned
         )
 
         if is_fully_aligned:
@@ -218,33 +212,33 @@ def audit(
         else:
             drift_count += 1
             console.print(f"[bold yellow]⚠ {target.name} ({repo_name}): DRIFT DETECTED[/bold yellow]")
-            if not owner_res.get("is_aligned"):
-                console.print(f"   - Repository owner/org governance failure: {owner_res.get('message')}")
-            if not repo_res.get("is_aligned"):
+            if not owner_res.is_aligned:
+                console.print(f"   - Repository owner/org governance failure: {owner_res.message}")
+            if not repo_res.is_aligned:
                 console.print("   - Repo settings (squash merge / delete branch) not enforced")
-            if not prot_res.get("is_aligned"):
+            if not prot_res.is_aligned:
                 console.print(f"   - Branch protection on 'main' not enforced (allow_force_pushes={allow_force_push})")
-            if not npmrc_res.get("is_aligned"):
-                console.print(f"   - .npmrc status: {npmrc_res['status']}")
-            if not agents_res.get("is_aligned"):
-                console.print(f"   - AGENTS.md status: {agents_res['status']}")
-            if not gitignore_res.get("is_aligned"):
-                console.print(f"   - .gitignore status: {gitignore_res['status']}")
-            if not todo_res.get("is_aligned"):
-                console.print(f"   - TODO.md status: {todo_res['status']}")
-            if not pinned_res.get("is_aligned"):
-                console.print(f"   - Workflow Pinned SHAs status: {pinned_res['status']}")
-            if not names_res.get("is_aligned"):
-                console.print(f"   - Required check(s) no pull_request job declares: {names_res['missing']}")
+            if not npmrc_res.is_aligned:
+                console.print(f"   - .npmrc status: {npmrc_res.status}")
+            if not agents_res.is_aligned:
+                console.print(f"   - AGENTS.md status: {agents_res.status}")
+            if not gitignore_res.is_aligned:
+                console.print(f"   - .gitignore status: {gitignore_res.status}")
+            if not todo_res.is_aligned:
+                console.print(f"   - TODO.md status: {todo_res.status}")
+            if not pinned_res.is_aligned:
+                console.print(f"   - Workflow Pinned SHAs status: {pinned_res.status}")
+            if not names_res.is_aligned:
+                console.print(f"   - Required check(s) no pull_request job declares: {list(names_res.missing)}")
                 console.print(
-                    f"     [dim]declared: {sorted(names_res['declared'])} — "
+                    f"     [dim]declared: {sorted(names_res.declared)} — "
                     "run 'repo-governance check-names' for detail[/dim]"
                 )
 
         # Shape is advisory, so it is reported outside the drift block: a repo can be fully
         # compliant and still carry a check name that will break the next time CI is touched.
-        if names_res.get("warnings"):
-            for name, warns in names_res["warnings"].items():
+        if names_res.warnings:
+            for name, warns in names_res.warnings.items():
                 console.print(f"   [dim]· check name {name!r}: {'; '.join(warns)}[/dim]")
 
     console.print("\n" + "=" * 50)
@@ -298,10 +292,10 @@ def enforce(
 
     for target in targets:
         exist_res = inspect_repo_exists(target)
-        if exist_res["exists"] is False:
+        if isinstance(exist_res, RepoNotFound):
             table.add_row(
                 target.name,
-                exist_res.get("repo_name") or "N/A",
+                exist_res.repo_name or "N/A",
                 "skipped",
                 "skipped",
                 "skipped",
@@ -314,12 +308,12 @@ def enforce(
             )
             continue
 
-        repo_name = exist_res["repo_name"]
+        repo_name = exist_res.repo_name
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
-        if not owner_res.get("is_aligned"):
+        if not owner_res.is_aligned:
             console.print(
                 f"[bold red]✗ {repo_name}: refusing to enforce conventions — "
-                f"owner governance failure: {owner_res['message']}[/bold red]"
+                f"owner governance failure: {owner_res.message}[/bold red]"
             )
             table.add_row(
                 target.name,
@@ -343,22 +337,22 @@ def enforce(
         # with no local undo, since recovery means editing the ruleset in the GitHub UI. Everything
         # else on this row still runs. See docs/repo-governance.md.
         names_res = inspect_check_names(target, repo_name)
-        if names_res["status"] == "no_pr_workflows" and names_res["required"]:
+        if names_res.status == "no_pr_workflows" and names_res.required:
             console.print(
-                f"[bold red]✗ {repo_name}: refusing to set required checks {names_res['required']} — "
+                f"[bold red]✗ {repo_name}: refusing to set required checks {list(names_res.required)} — "
                 "no pull_request workflow exists to report them[/bold red]"
             )
-            ruleset_res = {"status": "blocked_no_pr_workflows"}
-        elif names_res["missing"]:
+            ruleset_res = AlignResult(status="blocked_no_pr_workflows")
+        elif names_res.missing:
             console.print(
-                f"[bold red]✗ {repo_name}: refusing to set required checks {names_res['missing']} — "
+                f"[bold red]✗ {repo_name}: refusing to set required checks {list(names_res.missing)} — "
                 "no pull_request job declares them[/bold red]"
             )
             console.print(
-                f"   [dim]declared: {sorted(names_res['declared'])} — "
+                f"   [dim]declared: {sorted(names_res.declared)} — "
                 "run 'repo-governance check-names' and fix the map or the job name[/dim]"
             )
-            ruleset_res = {"status": "blocked_stale_check_names"}
+            ruleset_res = AlignResult(status="blocked_stale_check_names")
         else:
             ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
         npmrc_res = align_npmrc(target, dry_run=dry_run)
@@ -368,21 +362,21 @@ def enforce(
         hook_res = align_git_hooks(target, dry_run=dry_run)
         pinned_res = align_pinned_shas(target, dry_run=dry_run)
 
-        if "url" in prot_res:
-            private_manual_links[repo_name] = prot_res["url"]
+        if prot_res.url is not None:
+            private_manual_links[repo_name] = prot_res.url
 
         table.add_row(
             target.name,
             repo_name,
-            repo_res.get("status", "error"),
-            prot_res.get("status", "error"),
-            ruleset_res.get("status", "error"),
-            npmrc_res.get("status", "error"),
-            agents_res.get("status", "error"),
-            gitignore_res.get("status", "error"),
-            todo_res.get("status", "error"),
-            hook_res.get("status", "error"),
-            pinned_res.get("status", "error"),
+            repo_res.status,
+            prot_res.status,
+            ruleset_res.status,
+            npmrc_res.status,
+            agents_res.status,
+            gitignore_res.status,
+            todo_res.status,
+            hook_res.status,
+            pinned_res.status,
         )
 
     console.print(table)
@@ -460,11 +454,11 @@ def prune_branches(
         for verdict in deletable:
             if apply:
                 result = delete_remote_branch(repo_path, verdict.branch)
-                if result["status"] == "deleted":
+                if result.status == "deleted":
                     total_deleted += 1
                     console.print(f"  [red]✗ deleted[/red] {verdict.branch} [dim](PR #{verdict.pr})[/dim]")
                 else:
-                    console.print(f"  [yellow]! failed[/yellow] {verdict.branch}: {result.get('error', '')}")
+                    console.print(f"  [yellow]! failed[/yellow] {verdict.branch}: {result.error}")
             else:
                 console.print(f"  [yellow]would delete[/yellow] {verdict.branch} [dim](PR #{verdict.pr} merged)[/dim]")
 
@@ -524,30 +518,30 @@ def check_names(
 
         res = inspect_check_names(target, repo_name)
 
-        if res["status"] == "no_pr_workflows":
+        if res.status == "no_pr_workflows":
             console.print(f"[dim]· {target.name} ({repo_name}): no pull_request workflows, skipped[/dim]")
             continue
 
-        if res["missing"]:
+        if res.missing:
             drifted.append(repo_name)
             console.print(f"[bold red]✗ {target.name} ({repo_name})[/bold red]")
-            if not res["registered"]:
+            if not res.registered:
                 console.print(
                     "   [red]not in REPO_REQUIRED_CHECKS_MAP — the names below are an inherited "
                     "default, not this repo's[/red]"
                 )
-            for name in res["missing"]:
+            for name in res.missing:
                 console.print(f"   [red]required check {name!r} is declared by no pull_request job[/red]")
-            console.print(f"   [dim]declared: {sorted(res['declared'])}[/dim]")
-            console.print(f"   [dim]suggested map entry: {repo_name!r}: {sorted(res['declared'])}[/dim]")
-        elif res["warnings"]:
+            console.print(f"   [dim]declared: {sorted(res.declared)}[/dim]")
+            console.print(f"   [dim]suggested map entry: {repo_name!r}: {sorted(res.declared)}[/dim]")
+        elif res.warnings:
             console.print(f"[bold yellow]⚠ {target.name} ({repo_name})[/bold yellow]")
         else:
-            console.print(f"[bold green]✓ {target.name} ({repo_name}): {res['required']}[/bold green]")
+            console.print(f"[bold green]✓ {target.name} ({repo_name}): {list(res.required)}[/bold green]")
 
-        for name, warns in res["warnings"].items():
+        for name, warns in res.warnings.items():
             warned.append(repo_name)
-            declared_at = res["declared"].get(name)
+            declared_at = res.declared.get(name)
             where = f" [{declared_at}]" if declared_at else ""
             console.print(f"   [yellow]{name!r}{where}[/yellow]")
             for warn in warns:

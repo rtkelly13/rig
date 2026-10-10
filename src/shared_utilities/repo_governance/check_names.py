@@ -14,10 +14,11 @@ See `docs/repo-governance.md` for why, and for the incidents that prompted both.
 import difflib
 import pathlib
 import re
+from dataclasses import dataclass
 
 import yaml
 
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import Lenient, try_decode
 from shared_utilities.typed_yaml import load_yaml
 
 # Lowercase, snake_case or kebab-case, at most two words. One optional separator,
@@ -140,26 +141,50 @@ def suggest_preferred_name(name: str) -> str | None:
     return None
 
 
-def _load_workflow(path: pathlib.Path) -> dict[object, object] | None:
+@dataclass(frozen=True, slots=True)
+class _Job:
+    name: Lenient[str] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Workflow:
+    """The parts of a workflow file the check-name lint reads."""
+
+    on: object = None
+    jobs: Lenient[dict[str, Lenient[_Job]]] = None
+
+
+def _load_workflow(path: pathlib.Path) -> _Workflow | None:
     """Parses one workflow file, or returns None if it is unreadable or not a mapping.
 
     A malformed workflow is skipped rather than fatal: this is a naming guard, and failing the
     whole sweep because one unrelated file does not parse would make it the thing people turn off.
+
+    `on` is a YAML 1.1 boolean, so `yaml.safe_load` parses the key `on:` as `True` rather than
+    the string `"on"`. Reading only the string key finds nothing in any real workflow file, so a
+    `True` key is folded into `on` (a literal `"on"` key wins if both are present).
     """
     try:
         loaded = load_yaml(path.read_text(encoding="utf-8"))
     except (yaml.YAMLError, OSError):
         return None
-    return try_decode(dict[object, object], loaded)
+    mapping = try_decode(dict[object, object], loaded)
+    if mapping is None:
+        return None
+    fields: dict[str, object] = {}
+    for key, value in mapping.items():
+        if isinstance(key, str):
+            jobs = try_decode(dict[object, object], value) if key == "jobs" else None
+            fields[key] = value if jobs is None else {str(job_id): job for job_id, job in jobs.items()}
+    for key, value in mapping.items():
+        if key is True:
+            _ = fields.setdefault("on", value)
+    return try_decode(_Workflow, fields)
 
 
-def _workflow_triggers(doc: dict[object, object]) -> list[str]:
-    """Extracts a workflow's trigger names.
-
-    `on` is a YAML 1.1 boolean, so `yaml.safe_load` parses the key `on:` as `True` rather than
-    the string `"on"`. Reading only `doc["on"]` finds nothing in any real workflow file.
-    """
-    raw = doc.get("on", doc.get(True))
+def _workflow_triggers(workflow: _Workflow) -> list[str]:
+    """Extracts a workflow's trigger names."""
+    raw = workflow.on
     if raw is None:
         return []
     by_name = try_decode(dict[object, object], raw)
@@ -184,16 +209,12 @@ def discover_pr_check_names(repo_path: pathlib.Path) -> dict[str, str]:
         return found
 
     for path in sorted(workflows_dir.glob("*.y*ml")):
-        doc = _load_workflow(path)
-        if doc is None or "pull_request" not in _workflow_triggers(doc):
+        workflow = _load_workflow(path)
+        if workflow is None or workflow.jobs is None or "pull_request" not in _workflow_triggers(workflow):
             continue
 
-        jobs = try_decode(dict[object, object], doc.get("jobs"))
-        if jobs is None:
-            continue
-        for job_id, job in jobs.items():
-            job_map = try_decode(dict[object, object], job) or {}
-            name = str(job_map.get("name", job_id))
+        for job_id, job in workflow.jobs.items():
+            name = job.name if job is not None and job.name is not None else job_id
             found.setdefault(name, f"{path.name} :: {job_id}")
 
     return found

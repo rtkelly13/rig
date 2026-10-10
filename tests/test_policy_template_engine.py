@@ -7,6 +7,7 @@ import pathlib
 import pytest
 
 from shared_utilities.repo_governance.policy_template_engine import (
+    RepoMetadata,
     apply_ai_policy,
     apply_security_policy,
     detect_repo_metadata,
@@ -18,8 +19,8 @@ from shared_utilities.repo_governance.policy_template_engine import (
 @pytest.mark.ci
 def test_detect_repo_metadata_fallback(tmp_path: pathlib.Path):
     meta = detect_repo_metadata(tmp_path)
-    assert meta["repo_name"] == tmp_path.name
-    assert "supported_runtimes" in meta
+    assert meta.repo_name == tmp_path.name
+    assert meta.supported_runtimes
 
 
 @pytest.mark.ci
@@ -38,12 +39,13 @@ def test_render_policy_template():
 
 @pytest.mark.ci
 def test_apply_ai_and_security_policy(tmp_path: pathlib.Path):
-    context = {
-        "repo_name": "test-repo",
-        "license": "MIT",
-        "supported_runtimes": "Python 3.13",
-        "author_email": "test@example.com",
-    }
+    context = RepoMetadata(
+        repo_name="test-repo",
+        is_public=True,
+        license="MIT",
+        supported_runtimes="Python 3.13",
+        author_email="test@example.com",
+    )
     apply_ai_policy(tmp_path, context)
     apply_security_policy(tmp_path, context)
 
@@ -65,12 +67,13 @@ def test_inject_readme_ai_disclosure_idempotency(tmp_path: pathlib.Path):
     )
     readme.write_text(readme_content, encoding="utf-8")
 
-    context = {
-        "repo_name": "test-repo",
-        "license": "MIT",
-        "supported_runtimes": "Python 3.13",
-        "author_email": "test@example.com",
-    }
+    context = RepoMetadata(
+        repo_name="test-repo",
+        is_public=True,
+        license="MIT",
+        supported_runtimes="Python 3.13",
+        author_email="test@example.com",
+    )
 
     # First injection
     inject_readme_ai_disclosure(tmp_path, context)

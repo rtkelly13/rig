@@ -4,7 +4,7 @@ import os
 import pathlib
 import subprocess
 from dataclasses import dataclass
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field
 
@@ -48,30 +48,33 @@ def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
         return None
 
 
-class RepoFound(TypedDict):
+@dataclass(frozen=True, slots=True)
+class RepoFound:
     """A local checkout linked to a GitHub repo that exists."""
 
     status: str
-    exists: Literal[True]
-    is_aligned: bool
     repo_name: str
     message: str
+    exists: ClassVar[Literal[True]] = True
+    is_aligned: ClassVar[bool] = True
 
 
-class RepoNotFound(TypedDict):
+@dataclass(frozen=True, slots=True)
+class RepoNotFound:
     """A local checkout that is missing, unlinked, or whose GitHub repo is gone."""
 
     status: str
-    exists: Literal[False]
-    is_aligned: bool
     repo_name: str | None
     message: str
+    exists: ClassVar[Literal[False]] = False
+    is_aligned: ClassVar[bool] = False
 
 
 type RepoExistence = RepoFound | RepoNotFound
 
 
-class OwnerInspection(TypedDict):
+@dataclass(frozen=True, slots=True)
+class OwnerInspection:
     """Whether a repo's GitHub owner is the one its policy expects."""
 
     status: str
@@ -85,23 +88,19 @@ class OwnerInspection(TypedDict):
 def inspect_repo_exists(repo_path: pathlib.Path) -> RepoExistence:
     """Inspects if target directory exists locally and links to an existing GitHub remote."""
     if not repo_path.exists() or not (repo_path / ".git").exists():
-        return {
-            "status": "MISSING_LOCAL",
-            "exists": False,
-            "is_aligned": False,
-            "repo_name": None,
-            "message": "Local directory or .git folder missing",
-        }
+        return RepoNotFound(
+            status="MISSING_LOCAL",
+            repo_name=None,
+            message="Local directory or .git folder missing",
+        )
 
     repo_name = get_gh_repo_name(repo_path)
     if not repo_name:
-        return {
-            "status": "NOT_LINKED_TO_GITHUB",
-            "exists": False,
-            "is_aligned": False,
-            "repo_name": None,
-            "message": "Not linked to a remote GitHub repository",
-        }
+        return RepoNotFound(
+            status="NOT_LINKED_TO_GITHUB",
+            repo_name=None,
+            message="Not linked to a remote GitHub repository",
+        )
 
     try:
         res = subprocess.run(
@@ -110,21 +109,17 @@ def inspect_repo_exists(repo_path: pathlib.Path) -> RepoExistence:
             text=True,
             check=True,
         )
-        return {
-            "status": "EXISTS",
-            "exists": True,
-            "is_aligned": True,
-            "repo_name": res.stdout.strip(),
-            "message": "Repository exists on GitHub",
-        }
+        return RepoFound(
+            status="EXISTS",
+            repo_name=res.stdout.strip(),
+            message="Repository exists on GitHub",
+        )
     except subprocess.CalledProcessError as e:
-        return {
-            "status": "NOT_FOUND_ON_GITHUB",
-            "exists": False,
-            "is_aligned": False,
-            "repo_name": repo_name,
-            "message": f"GitHub repository {repo_name} does not exist or is inaccessible: {stderr_text(e).strip()}",
-        }
+        return RepoNotFound(
+            status="NOT_FOUND_ON_GITHUB",
+            repo_name=repo_name,
+            message=f"GitHub repository {repo_name} does not exist or is inaccessible: {stderr_text(e).strip()}",
+        )
 
 
 def inspect_repo_owner(
@@ -140,14 +135,14 @@ def inspect_repo_owner(
         full_name = get_gh_repo_name(repo_path)
 
     if not full_name:
-        return {
-            "status": "UNKNOWN_OWNER",
-            "actual_owner": None,
-            "expected_owner": None,
-            "allowed_owners": (),
-            "is_aligned": False,
-            "message": "Could not determine repository owner",
-        }
+        return OwnerInspection(
+            status="UNKNOWN_OWNER",
+            actual_owner=None,
+            expected_owner=None,
+            allowed_owners=(),
+            is_aligned=False,
+            message="Could not determine repository owner",
+        )
 
     parts = full_name.split("/", 1)
     if len(parts) == 2:
@@ -157,14 +152,14 @@ def inspect_repo_owner(
         bare_name = full_name
 
     if not actual_owner:
-        return {
-            "status": "UNKNOWN_OWNER",
-            "actual_owner": None,
-            "expected_owner": None,
-            "allowed_owners": (),
-            "is_aligned": False,
-            "message": f"Could not determine owner from repository slug '{full_name}'",
-        }
+        return OwnerInspection(
+            status="UNKNOWN_OWNER",
+            actual_owner=None,
+            expected_owner=None,
+            allowed_owners=(),
+            is_aligned=False,
+            message=f"Could not determine owner from repository slug '{full_name}'",
+        )
 
     lookup_key = repo_path.name if repo_path else bare_name
     expected = cfg.expected_owner(lookup_key)
@@ -180,33 +175,33 @@ def inspect_repo_owner(
     allowed_lower = {o.lower() for o in allowed}
 
     if expected_lower and actual_lower != expected_lower:
-        return {
-            "status": "WRONG_OWNER",
-            "actual_owner": actual_owner,
-            "expected_owner": expected,
-            "allowed_owners": allowed,
-            "is_aligned": False,
-            "message": f"Expected owner '{expected}', but repo is owned by '{actual_owner}'",
-        }
+        return OwnerInspection(
+            status="WRONG_OWNER",
+            actual_owner=actual_owner,
+            expected_owner=expected,
+            allowed_owners=allowed,
+            is_aligned=False,
+            message=f"Expected owner '{expected}', but repo is owned by '{actual_owner}'",
+        )
 
     if allowed_lower and actual_lower not in allowed_lower:
-        return {
-            "status": "UNAUTHORIZED_OWNER",
-            "actual_owner": actual_owner,
-            "expected_owner": expected,
-            "allowed_owners": allowed,
-            "is_aligned": False,
-            "message": f"Owner '{actual_owner}' is not in allowed owners ({', '.join(allowed)})",
-        }
+        return OwnerInspection(
+            status="UNAUTHORIZED_OWNER",
+            actual_owner=actual_owner,
+            expected_owner=expected,
+            allowed_owners=allowed,
+            is_aligned=False,
+            message=f"Owner '{actual_owner}' is not in allowed owners ({', '.join(allowed)})",
+        )
 
-    return {
-        "status": "ALIGNED",
-        "actual_owner": actual_owner,
-        "expected_owner": expected,
-        "allowed_owners": allowed,
-        "is_aligned": True,
-        "message": f"Owner '{actual_owner}' is authorized",
-    }
+    return OwnerInspection(
+        status="ALIGNED",
+        actual_owner=actual_owner,
+        expected_owner=expected,
+        allowed_owners=allowed,
+        is_aligned=True,
+        message=f"Owner '{actual_owner}' is authorized",
+    )
 
 
 def is_managed_repo(repo_path: pathlib.Path) -> ManageDecision:

@@ -203,10 +203,10 @@ def gitignore_audit_command(
     languages = [part.strip() for part in language.split(",") if part.strip()] if language else None
 
     results = audit_estate_gitignores(estate_dir, repos=target_names, languages=languages)
-    has_drift = any(not r.get("is_aligned") for r in results)
+    has_drift = any(not r.result.is_aligned for r in results)
 
     if json_output:
-        typer.echo(json.dumps(results, indent=2))
+        typer.echo(json.dumps([r.to_json() for r in results], indent=2))
         if strict and has_drift:
             raise typer.Exit(1)
         return
@@ -220,12 +220,12 @@ def gitignore_audit_command(
     table.add_column("Missing Patterns")
 
     for r in results:
-        status = str(r.get("status", "unknown"))
-        missing = r.get("missing_lines", [])
-        langs = ", ".join(r.get("languages", [])) or "[dim]common[/dim]"
+        status = r.result.status
+        missing = r.result.missing_lines
+        langs = ", ".join(r.result.languages) or "[dim]common[/dim]"
         details = escape(", ".join(missing)) if missing else "[dim]None (Compliant)[/dim]"
-        style = "green" if r.get("is_aligned") else "yellow"
-        table.add_row(r["repo_name"], langs, f"[{style}]{escape(status)}[/{style}]", details)
+        style = "green" if r.result.is_aligned else "yellow"
+        table.add_row(r.repo_name, langs, f"[{style}]{escape(status)}[/{style}]", details)
 
     console.print(table)
 
@@ -258,7 +258,7 @@ def gitignore_sync_command(
     results = sync_estate_gitignores(estate_dir, repos=target_names, dry_run=dry_run, languages=languages)
 
     if json_output:
-        typer.echo(json.dumps(results, indent=2))
+        typer.echo(json.dumps([r.to_json() for r in results], indent=2))
         return
 
     mode_title = "DRY-RUN" if dry_run else "APPLY"
@@ -273,15 +273,15 @@ def gitignore_sync_command(
     table.add_column("Patterns Added")
 
     for r in results:
-        status = str(r.get("status", "unknown"))
-        added = r.get("added", [])
-        langs = ", ".join(r.get("languages", [])) or "[dim]common[/dim]"
+        status = r.result.status
+        added = r.result.added
+        langs = ", ".join(r.result.languages) or "[dim]common[/dim]"
         details = escape(", ".join(added)) if added else "[dim]None (already compliant)[/dim]"
         style = "green" if status == "aligned" else "dim"
-        table.add_row(r["repo_name"], langs, f"[{style}]{escape(status)}[/{style}]", details)
+        table.add_row(r.repo_name, langs, f"[{style}]{escape(status)}[/{style}]", details)
 
     console.print(table)
-    updated_count = sum(1 for r in results if r.get("status") == "aligned")
+    updated_count = sum(1 for r in results if r.result.status == "aligned")
     if updated_count > 0:
         action_verb = "Would update" if dry_run else "Updated"
         console.print(
@@ -318,7 +318,7 @@ def sync_command(
     if gitignore:
         managed_names = [s.name for s in specs]
         results = sync_estate_gitignores(estate_dir, repos=managed_names, dry_run=False)
-        updated = [r["repo_name"] for r in results if r.get("status") == "aligned"]
+        updated = [r.repo_name for r in results if r.result.status == "aligned"]
         if updated:
             console.print(
                 f"  ✓ Synchronized [green].gitignore[/green] across {len(results)} repos "

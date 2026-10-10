@@ -8,17 +8,22 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Sequence
-from typing import Required, TypedDict
+from dataclasses import dataclass
+
+from pydantic import TypeAdapter
 
 from shared_utilities.repo_governance.policy_config import (
     GitignoreEntry,
     PolicyConfig,
     load_policy_config,
 )
+from shared_utilities.typed_json import JsonObject
 
 __all__ = [
-    "EstateGitignoreResult",
-    "GitignoreResult",
+    "GitignoreAlignment",
+    "GitignoreInspection",
+    "RepoGitignoreAlignment",
+    "RepoGitignoreInspection",
     "align_gitignore",
     "audit_estate_gitignores",
     "inspect_gitignore",
@@ -26,30 +31,66 @@ __all__ = [
 ]
 
 
-class GitignoreResult(TypedDict, total=False):
-    """Outcome of a .gitignore inspection or alignment, optionally tagged with its repo."""
+@dataclass(frozen=True, slots=True)
+class GitignoreInspection:
+    """Whether a repo's root .gitignore holds every configured entry."""
 
-    status: Required[str]
+    status: str
     is_aligned: bool
+    languages: tuple[str, ...]
+    missing: tuple[str, ...]
+    missing_lines: tuple[str, ...]
     file: str
-    languages: list[str]
-    missing: list[str]
-    missing_lines: list[str]
-    added: list[str]
 
 
-class EstateGitignoreResult(GitignoreResult):
-    """A :class:`GitignoreResult` tagged with the repository it describes."""
+@dataclass(frozen=True, slots=True)
+class GitignoreAlignment:
+    """Outcome of appending the configured entries a repo's .gitignore was missing."""
+
+    status: str
+    file: str
+    languages: tuple[str, ...]
+    added: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RepoGitignoreInspection:
+    """A :class:`GitignoreInspection` tagged with the repository it describes."""
 
     repo_name: str
     repo_path: str
+    result: GitignoreInspection
+
+    def to_json(self) -> JsonObject:
+        """The flat JSON row the ``--json`` reports print."""
+        return {"repo_name": self.repo_name, "repo_path": self.repo_path, **_json_fields(self.result)}
+
+
+@dataclass(frozen=True, slots=True)
+class RepoGitignoreAlignment:
+    """A :class:`GitignoreAlignment` tagged with the repository it describes."""
+
+    repo_name: str
+    repo_path: str
+    result: GitignoreAlignment
+
+    def to_json(self) -> JsonObject:
+        """The flat JSON row the ``--json`` reports print."""
+        return {"repo_name": self.repo_name, "repo_path": self.repo_path, **_json_fields(self.result)}
+
+
+def _json_fields(result: GitignoreInspection | GitignoreAlignment) -> JsonObject:
+    return _ROW.dump_python(result, mode="json")
+
+
+_ROW: TypeAdapter[GitignoreInspection | GitignoreAlignment] = TypeAdapter(GitignoreInspection | GitignoreAlignment)
 
 
 def inspect_gitignore(
     repo_path: pathlib.Path,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> GitignoreResult:
+) -> GitignoreInspection:
     """Inspects whether the root .gitignore holds every configured entry.
 
     The required entries come from `config/repo_policies.json`, resolved for
@@ -61,25 +102,25 @@ def inspect_gitignore(
     gitignore_file = repo_path / ".gitignore"
 
     if not entries:
-        return {
-            "status": "NO POLICY",
-            "is_aligned": True,
-            "languages": list(resolved_languages),
-            "missing": [],
-            "missing_lines": [],
-            "file": str(gitignore_file),
-        }
+        return GitignoreInspection(
+            status="NO POLICY",
+            is_aligned=True,
+            languages=tuple(resolved_languages),
+            missing=(),
+            missing_lines=(),
+            file=str(gitignore_file),
+        )
 
     if not gitignore_file.exists():
         missing_lines = [line for e in entries for line in e.write]
-        return {
-            "status": "MISSING",
-            "is_aligned": False,
-            "languages": list(resolved_languages),
-            "missing": [e.name for e in entries],
-            "missing_lines": missing_lines,
-            "file": str(gitignore_file),
-        }
+        return GitignoreInspection(
+            status="MISSING",
+            is_aligned=False,
+            languages=tuple(resolved_languages),
+            missing=tuple(e.name for e in entries),
+            missing_lines=tuple(missing_lines),
+            file=str(gitignore_file),
+        )
 
     content = gitignore_file.read_text(encoding="utf-8")
     missing_entries: list[GitignoreEntry] = []
@@ -92,24 +133,24 @@ def inspect_gitignore(
             missing_lines.extend(unmet)
 
     if not missing_entries:
-        return {
-            "status": "CONFIGURED",
-            "is_aligned": True,
-            "languages": list(resolved_languages),
-            "missing": [],
-            "missing_lines": [],
-            "file": str(gitignore_file),
-        }
+        return GitignoreInspection(
+            status="CONFIGURED",
+            is_aligned=True,
+            languages=tuple(resolved_languages),
+            missing=(),
+            missing_lines=(),
+            file=str(gitignore_file),
+        )
 
     listed = ", ".join(sorted(missing_lines))
-    return {
-        "status": f"MISSING {listed}",
-        "is_aligned": False,
-        "languages": list(resolved_languages),
-        "missing": [e.name for e in missing_entries],
-        "missing_lines": missing_lines,
-        "file": str(gitignore_file),
-    }
+    return GitignoreInspection(
+        status=f"MISSING {listed}",
+        is_aligned=False,
+        languages=tuple(resolved_languages),
+        missing=tuple(e.name for e in missing_entries),
+        missing_lines=tuple(missing_lines),
+        file=str(gitignore_file),
+    )
 
 
 def align_gitignore(
@@ -117,7 +158,7 @@ def align_gitignore(
     dry_run: bool = False,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> GitignoreResult:
+) -> GitignoreAlignment:
     """Appends any configured .gitignore entries the file is missing.
 
     Only missing lines are appended, so re-running is a no-op rather than a
@@ -129,12 +170,9 @@ def align_gitignore(
     gitignore_file = repo_path / ".gitignore"
 
     if not entries:
-        return {
-            "status": "no_policy",
-            "file": str(gitignore_file),
-            "languages": list(resolved_languages),
-            "added": [],
-        }
+        return GitignoreAlignment(
+            status="no_policy", file=str(gitignore_file), languages=tuple(resolved_languages), added=()
+        )
 
     content = gitignore_file.read_text(encoding="utf-8") if gitignore_file.exists() else ""
 
@@ -145,12 +183,9 @@ def align_gitignore(
             missing_by_entry[e] = unmet
 
     if not missing_by_entry:
-        return {
-            "status": "already_configured",
-            "file": str(gitignore_file),
-            "languages": list(resolved_languages),
-            "added": [],
-        }
+        return GitignoreAlignment(
+            status="already_configured", file=str(gitignore_file), languages=tuple(resolved_languages), added=()
+        )
 
     appended = "".join(e.render_missing(unmet) for e, unmet in missing_by_entry.items())
     new_content = (content + appended) if content else appended.lstrip("\n")
@@ -159,12 +194,9 @@ def align_gitignore(
         gitignore_file.write_text(new_content, encoding="utf-8")
 
     added_lines = [line for lines in missing_by_entry.values() for line in lines]
-    return {
-        "status": "aligned",
-        "file": str(gitignore_file),
-        "languages": list(resolved_languages),
-        "added": added_lines,
-    }
+    return GitignoreAlignment(
+        status="aligned", file=str(gitignore_file), languages=tuple(resolved_languages), added=tuple(added_lines)
+    )
 
 
 def _discover_repos(estate_root: pathlib.Path, repos: Sequence[str] | None = None) -> list[pathlib.Path]:
@@ -192,15 +224,14 @@ def audit_estate_gitignores(
     repos: Sequence[str] | None = None,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> list[EstateGitignoreResult]:
+) -> list[RepoGitignoreInspection]:
     """Audits common .gitignore alignment across repositories in the estate."""
     targets = _discover_repos(estate_root, repos)
-    results: list[EstateGitignoreResult] = []
+    results: list[RepoGitignoreInspection] = []
 
     for target in targets:
         inspection = inspect_gitignore(target, config=config, languages=languages)
-        entry: EstateGitignoreResult = {"repo_name": target.name, "repo_path": str(target), **inspection}
-        results.append(entry)
+        results.append(RepoGitignoreInspection(repo_name=target.name, repo_path=str(target), result=inspection))
 
     return results
 
@@ -211,14 +242,13 @@ def sync_estate_gitignores(
     dry_run: bool = False,
     config: PolicyConfig | None = None,
     languages: Sequence[str] | None = None,
-) -> list[EstateGitignoreResult]:
+) -> list[RepoGitignoreAlignment]:
     """Synchronizes common .gitignore rules across repositories in the estate."""
     targets = _discover_repos(estate_root, repos)
-    results: list[EstateGitignoreResult] = []
+    results: list[RepoGitignoreAlignment] = []
 
     for target in targets:
         alignment = align_gitignore(target, dry_run=dry_run, config=config, languages=languages)
-        entry: EstateGitignoreResult = {"repo_name": target.name, "repo_path": str(target), **alignment}
-        results.append(entry)
+        results.append(RepoGitignoreAlignment(repo_name=target.name, repo_path=str(target), result=alignment))
 
     return results
