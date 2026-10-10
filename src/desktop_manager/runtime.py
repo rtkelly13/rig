@@ -118,11 +118,21 @@ def write_state(root: Path, state: State) -> None:
     temporary.replace(root / STATE_NAME)
 
 
-def read_installed(copy: Path) -> dict[str, str]:
+@dataclass(frozen=True, slots=True)
+class Installed:
+    """A copy's `installed.json`: what it was built from and when. Every field is None when unknown."""
+
+    sha: StrictStr | None = None
+    ref: StrictStr | None = None
+    repo: StrictStr | None = None
+    installed_at: StrictStr | None = None
+
+
+def read_installed(copy: Path) -> Installed:
     path = copy / INSTALLED_NAME
     if not path.is_file():
-        return {}
-    return decode_json(dict[str, StrictStr], path.read_text(encoding="utf-8"))
+        return Installed()
+    return decode_json(Installed, path.read_text(encoding="utf-8"))
 
 
 def run(command: Sequence[str], cwd: Path | None = None) -> Ran:

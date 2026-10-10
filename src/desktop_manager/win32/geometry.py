@@ -7,6 +7,7 @@ from desktop_manager.display_guard import ShowState
 from desktop_manager.models import DisplayArea, Rect
 from desktop_manager.win32 import dlls
 from desktop_manager.win32.errors import WIN32_ERRORS
+from desktop_manager.win32.monitor_info import get_monitor_info
 
 
 def _rect_from_edges(edges: Iterable[int]) -> Rect:
@@ -174,8 +175,8 @@ def monitor_display_areas() -> list[DisplayArea]:
     monitors = win32api.EnumDisplayMonitors()
     areas: list[DisplayArea] = []
     for monitor in monitors:
-        info = win32api.GetMonitorInfo(int(monitor[0]))
-        areas.append(DisplayArea(screen_number=0, bounds=_rect_from_edges(info["Work"])))
+        info = get_monitor_info(int(monitor[0]))
+        areas.append(DisplayArea(screen_number=0, bounds=info.work.as_rect()))
     areas.sort(key=lambda area: (area.bounds.left, area.bounds.top))
     for index, area in enumerate(areas, start=1):
         area.screen_number = index
@@ -213,7 +214,7 @@ def primary_monitor_work_area() -> Rect:
     import win32con
 
     monitor = win32api.MonitorFromPoint((0, 0), win32con.MONITOR_DEFAULTTOPRIMARY)
-    return _rect_from_edges(win32api.GetMonitorInfo(monitor)["Work"])
+    return get_monitor_info(monitor).work.as_rect()
 
 
 def screen_number_for_window(hwnd: int) -> int | None:

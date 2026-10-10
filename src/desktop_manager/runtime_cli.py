@@ -88,16 +88,12 @@ def status(
         )
         raise typer.Exit(code=1)
     installed = runtime.read_installed(root / state.current)
-    console.print(
-        f"Current:  {state.current}  {escape(installed.get('ref', '?'))}  {installed.get('installed_at', '?')}"
-    )
+    console.print(f"Current:  {state.current}  {escape(installed.ref or '?')}  {installed.installed_at or '?'}")
     if state.previous:
         previous = runtime.read_installed(root / state.previous)
-        console.print(
-            f"Previous: {state.previous}  {escape(previous.get('ref', '?'))}  {previous.get('installed_at', '?')}"
-        )
+        console.print(f"Previous: {state.previous}  {escape(previous.ref or '?')}  {previous.installed_at or '?'}")
     console.print(f"Path:     {escape(str(runtime.current_link(root)))}")
-    if state.repo and installed.get("sha"):
-        behind = runtime.commits_behind(Path(state.repo), installed["sha"], ref)
+    if state.repo and installed.sha:
+        behind = runtime.commits_behind(Path(state.repo), installed.sha, ref)
         if behind is not None:
             console.print(f"Behind {escape(ref)}: {behind} commit(s)")

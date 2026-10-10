@@ -83,9 +83,20 @@ def _feature_flag(value: object) -> bool:
     return bool(value)
 
 
+@dataclass(frozen=True, slots=True)
+class _EntryKind:
+    """Just enough of a raw launch entry to tell a shell-less terminal."""
+
+    type: object = None
+    shell: object = None
+
+
 def _default_terminal_shell(value: object) -> object:
     """A terminal entry with no shell opens in Windows Terminal running pwsh."""
-    if is_object(value) and value.get("type") == "terminal" and not value.get("shell"):
+    if not is_object(value):
+        return value
+    kind = try_decode(_EntryKind, value)
+    if kind is not None and kind.type == "terminal" and not kind.shell:
         return {**value, "shell": "wt-pwsh"}
     return value
 

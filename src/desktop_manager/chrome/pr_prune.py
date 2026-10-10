@@ -48,7 +48,7 @@ def pr_ref_from_title(title: str) -> PrRef | None:
     if not matches:
         return None
     match = matches[-1]
-    return PrRef(match["owner"], match["repo"], int(match["number"]))
+    return PrRef(match.group("owner"), match.group("repo"), int(match.group("number")))
 
 
 @dataclass(frozen=True)

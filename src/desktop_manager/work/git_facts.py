@@ -99,8 +99,13 @@ def parse_track(upstream: str, track: str) -> Track:
         return Track(ahead=None, behind=None, gone=False)
     if track.strip() == "[gone]":
         return Track(ahead=None, behind=None, gone=True)
-    counts = {match.group(1): int(match.group(2)) for match in _TRACK_PART.finditer(track)}
-    return Track(ahead=counts.get("ahead", 0), behind=counts.get("behind", 0), gone=False)
+    ahead = behind = 0
+    for match in _TRACK_PART.finditer(track):
+        if match.group(1) == "ahead":
+            ahead = int(match.group(2))
+        else:
+            behind = int(match.group(2))
+    return Track(ahead=ahead, behind=behind, gone=False)
 
 
 def _parse_date(text: str) -> dt.datetime | None:
@@ -179,7 +184,7 @@ def parse_refs(output: str, unpushed: Mapping[str, int] | None = None) -> RefSca
 def parse_github_slug(url: str) -> str:
     """`owner/name` from a GitHub remote URL (https or ssh); empty for anything else."""
     match = _GITHUB_URL.search(url.strip())
-    return f"{match['owner']}/{match['name']}" if match else ""
+    return f"{match.group('owner')}/{match.group('name')}" if match else ""
 
 
 def repo_display_name(repo: Path, root: Path) -> str:

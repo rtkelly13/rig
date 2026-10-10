@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from desktop_manager.chrome.tabs import ScreenPoint, WindowRect
 from desktop_manager.win32.errors import WIN32_ERRORS
+from desktop_manager.win32.monitor_info import get_monitor_info
 
 CHROME_WINDOW_CLASS = "Chrome_WidgetWin_1"
 CHROME_PROCESS_NAME = "chrome.exe"
@@ -64,10 +65,9 @@ def monitor_origin(hwnd: int) -> ScreenPoint | None:
     import win32con
 
     try:
-        info = win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST))
-        left, top = info["Monitor"][:2]
-        return ScreenPoint(left, top)
-    except WIN32_ERRORS:
+        info = get_monitor_info(win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST))
+        return ScreenPoint(info.monitor.left, info.monitor.top)
+    except (*WIN32_ERRORS, ValueError):
         return None
 
 

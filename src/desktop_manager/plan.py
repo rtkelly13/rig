@@ -5,9 +5,11 @@ import os
 import re
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+
+from pydantic import StrictStr
 
 from desktop_manager.models import (
     MACHINE_PLAN_TEMPLATE_PATH,
@@ -27,7 +29,7 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
-from shared_utilities.typed_json import load_json, try_decode
+from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
 
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
@@ -282,46 +284,70 @@ def parse_plan_json(raw_text: str, *, source: str = "<memory>", base_dir: Path |
     return WorkspacePlan.from_dict(merged)
 
 
+@dataclass(frozen=True, slots=True)
+class _BundleBody:
+    aliases: dict[str, object] = field(default_factory=dict[str, object])
+    desktops: Lenient[list[object]] = field(default_factory=list[object])
+
+
+@dataclass(frozen=True, slots=True)
+class _PlanBundle:
+    """A plan whose desktops live in separate files: ``{"bundle": {...}, "aliases": {...}, ...}``."""
+
+    bundle: _BundleBody
+    aliases: Lenient[dict[str, object]] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _BundleDesktopRef:
+    """One ``bundle.desktops`` entry: the desktop file to load, and what the bundle overrides in it."""
+
+    path: Lenient[StrictStr] = None
+    name: object = None
+    feature: object = None
+    disabled: object = None
+
+
 def _resolve_plan_bundle(data: dict[str, object], *, source: str, base_dir: Path | None) -> dict[str, object]:
     if "bundle" not in data:
         return data
 
-    bundle = coerce_dict(data["bundle"])
+    envelope = try_decode(_PlanBundle, data)
+    if envelope is None:
+        raise ValueError("Workspace plan entries must be JSON objects.")
+    body = envelope.bundle
     root: dict[str, object] = {key: value for key, value in data.items() if key != "bundle"}
 
-    alias_map = {alias: str(value) for alias, value in coerce_dict(bundle.get("aliases", {})).items()}
+    alias_map = {alias: str(value) for alias, value in body.aliases.items()}
 
-    desktop_specs = try_decode(list[object], bundle.get("desktops", []))
-    if desktop_specs is None:
+    if body.desktops is None:
         raise ValueError(f"Bundle desktops must be a list in {source}")
 
     desktops: list[dict[str, object]] = []
-    for item in desktop_specs:
-        spec = coerce_dict(item)
-        relative_path = spec.get("path")
-        if not isinstance(relative_path, str) or not relative_path.strip():
+    for item in body.desktops:
+        spec = decode(_BundleDesktopRef, coerce_dict(item))
+        relative_path = spec.path
+        if relative_path is None or not relative_path.strip():
             raise ValueError(f"Bundle desktop entries must define a relative path in {source}")
         if base_dir is None:
             raise ValueError(f"Bundle desktop entries in {source} require a filesystem base directory")
         desktop_path = (base_dir / relative_path).resolve()
         desktop_data = load_json(desktop_path.read_text(encoding="utf-8"))
         desktop_dict = coerce_dict(desktop_data)
-        name = spec.get("name")
-        if name is not None:
-            desktop_dict["name"] = str(name)
+        if spec.name is not None:
+            desktop_dict["name"] = str(spec.name)
         # The ref is where a desktop is switched on or off, so the bundle file alone
         # shows the shape of the workspace without opening every desktop file.
-        feature = spec.get("feature")
-        if feature is not None:
-            desktop_dict["feature"] = str(feature)
-        if spec.get("disabled") is not None:
-            desktop_dict["disabled"] = bool(spec["disabled"])
+        if spec.feature is not None:
+            desktop_dict["feature"] = str(spec.feature)
+        if spec.disabled is not None:
+            desktop_dict["disabled"] = bool(spec.disabled)
         desktops.append(desktop_dict)
 
     if desktops:
         root["desktops"] = desktops
 
-    existing_aliases = try_decode(dict[str, object], root.get("aliases")) or {}
+    existing_aliases = envelope.aliases or {}
     merged_aliases = {key: str(value) for key, value in existing_aliases.items()}
     merged_aliases.update(alias_map)
     if merged_aliases:

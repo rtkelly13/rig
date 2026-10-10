@@ -93,7 +93,7 @@ def repo_of(title: str) -> Repo | None:
     match = _TRAILING_REPO.search(title) or _HOME_REPO.match(title)
     if match is None:
         return None
-    return Repo(match["owner"], match["repo"])
+    return Repo(match.group("owner"), match.group("repo"))
 
 
 def site_of(title: str, host: str | None = None) -> str | None:

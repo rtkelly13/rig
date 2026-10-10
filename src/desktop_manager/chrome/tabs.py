@@ -91,7 +91,7 @@ def parse_tab_name(name: str) -> TabName:
     memory = _MEMORY_SUFFIX.search(text)
     if memory is not None:
         loaded = True
-        memory_mb = float(memory["amount"].replace(",", "")) * _UNIT_MB[memory["unit"]]
+        memory_mb = float(memory.group("amount").replace(",", "")) * _UNIT_MB[memory.group("unit")]
         text = text[: memory.start()]
 
     alerts: list[str] = []
@@ -127,7 +127,7 @@ def parse_group_header(name: str) -> str | None:
     match = _GROUP_HEADER.match(name)
     if match is None:
         return None
-    return match["title"] or ""
+    return match.group("title") or ""
 
 
 @dataclass(frozen=True)

@@ -41,6 +41,7 @@ from shared_utilities.typed_json import load_json
 
 if TYPE_CHECKING:
     from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
+    from desktop_manager.claude_sessions.folders import FolderFacts
 
 claude_sessions_app = typer.Typer(
     name="claude-sessions",
@@ -124,11 +125,28 @@ def _session_table(records: list[SessionRecord]) -> Table:
     return table
 
 
-def _session_facts(record: SessionRecord, *, reply_chars: int) -> dict[str, object]:
-    """Everything the recover skill judges a session on, in one record."""
+@dataclass(frozen=True, slots=True)
+class _ReplyTail:
+    """The end of a session's last reply, and whether anything before it was cut."""
+
+    text: str
+    truncated: bool
+
+
+def _reply_tail(record: SessionRecord, reply_chars: int) -> _ReplyTail:
+    reply = record.last_reply or ""
+    return _ReplyTail(text=reply[-reply_chars:], truncated=len(reply) > reply_chars)
+
+
+def _last_dir(record: SessionRecord) -> FolderFacts | None:
     from desktop_manager.claude_sessions.folders import folder_facts
 
-    reply = record.last_reply or ""
+    return folder_facts(record.last_cwd) if record.last_cwd else None
+
+
+def _session_facts(record: SessionRecord, *, reply_chars: int) -> dict[str, object]:
+    """Everything the recover skill judges a session on, in one record."""
+    reply = _reply_tail(record, reply_chars)
     return {
         "session_id": record.session_id,
         "title": record.label,
@@ -138,11 +156,11 @@ def _session_facts(record: SessionRecord, *, reply_chars: int) -> dict[str, obje
         "prompts": record.prompt_count,
         "size_bytes": record.size_bytes,
         "start_dir": record.start_cwd,
-        "last_dir": folder_facts(record.last_cwd).as_dict() if record.last_cwd else None,
+        "last_dir": last_dir.as_dict() if (last_dir := _last_dir(record)) else None,
         "moved": _moved(record),
         "last_prompt": record.last_prompt,
-        "last_reply_tail": reply[-reply_chars:],
-        "last_reply_truncated": len(reply) > reply_chars,
+        "last_reply_tail": reply.text,
+        "last_reply_truncated": reply.truncated,
     }
 
 
@@ -198,15 +216,16 @@ def show_cmd(
 ) -> None:
     """Print sessions' triage facts for a human: how each stopped, where, and its last exchange. Read-only."""
     for record in _resolve(session_ids, _discover(since, crashed_only=False)):
-        facts = _session_facts(record, reply_chars=reply_chars)
+        reply = _reply_tail(record, reply_chars)
         console.rule(f"{record.session_id[:8]}  {escape(record.label)}", style="dim")
         console.print(f"stopped: {_TURN_LABELS[record.turn_state]}  last active {_when(record)}")
         console.print(f"started in: {escape(record.start_cwd or '?')}")
         if _moved(record):
-            console.print(f"last in:    {escape(json.dumps(facts['last_dir']))}")
+            last_dir = _last_dir(record)
+            console.print(f"last in:    {escape(json.dumps(last_dir.as_dict() if last_dir else None))}")
         console.print(f"[bold]last prompt:[/bold] {escape((record.last_prompt or '-')[:500])}")
         console.print("[bold]last reply:[/bold]")
-        console.print(escape(("..." if facts["last_reply_truncated"] else "") + (str(facts["last_reply_tail"]) or "-")))
+        console.print(escape(("..." if reply.truncated else "") + (reply.text or "-")))
 
 
 @dataclass(frozen=True, slots=True)

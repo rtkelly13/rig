@@ -22,6 +22,7 @@ from desktop_manager.win32 import dlls, ensure_windows
 from desktop_manager.win32.desktops import ensure_current_desktop_number, get_current_desktop_number
 from desktop_manager.win32.errors import WIN32_ERRORS
 from desktop_manager.win32.inventory import get_process_details
+from desktop_manager.win32.monitor_info import get_monitor_info
 
 _WM_DISPLAYCHANGE = 0x007E
 _WM_POWERBROADCAST = 0x0218
@@ -58,13 +59,13 @@ def monitor_signature() -> MonitorSignature:
 
     monitors: list[MonitorInfo] = []
     for monitor in win32api.EnumDisplayMonitors():
-        info = win32api.GetMonitorInfo(int(monitor[0]))
-        left, top, right, bottom = info["Monitor"]
+        info = get_monitor_info(int(monitor[0]))
+        edges = info.monitor
         monitors.append(
             MonitorInfo(
-                device=str(info.get("Device", "?")).removeprefix("\\\\.\\"),
-                bounds=MonitorBounds(int(left), int(top), int(right), int(bottom)),
-                primary=bool(int(info.get("Flags", 0)) & _MONITORINFOF_PRIMARY),
+                device=info.device.removeprefix("\\\\.\\"),
+                bounds=MonitorBounds(edges.left, edges.top, edges.right, edges.bottom),
+                primary=bool(info.flags & _MONITORINFOF_PRIMARY),
             )
         )
     monitors.sort(key=lambda monitor: (monitor.bounds.left, monitor.bounds.top))

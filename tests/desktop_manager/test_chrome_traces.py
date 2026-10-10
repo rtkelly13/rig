@@ -557,25 +557,25 @@ class TestOrganiseFlow:
         reads = sorted(
             (span for span in run.spans if span.name == "chrome_tabs.read_windows"), key=lambda s: s.start_ns
         )
-        phases = [span.get("read.phase") for span in reads]
+        phases = [span.attributes.get("read.phase") for span in reads]
         assert phases[:2] == ["initial", "regroup"]
         assert "wait_check" in phases
         assert phases[-1] == "replan"
 
         root = run.root
-        assert root.get("chrome.trigger") == "scheduled"
-        assert root.get("chrome.unattended") is True
-        assert root.get("run.outcome") == "ok"
-        assert root.get("group.outcome") == "grouped"
-        assert (root.get("group.planned"), root.get("group.moved")) == (3, 3)
-        assert root.get("wait.outcome") == "clear"
-        assert root.get("wait.checks") == 3
+        assert root.attributes.get("chrome.trigger") == "scheduled"
+        assert root.attributes.get("chrome.unattended") is True
+        assert root.attributes.get("run.outcome") == "ok"
+        assert root.attributes.get("group.outcome") == "grouped"
+        assert (root.attributes.get("group.planned"), root.attributes.get("group.moved")) == (3, 3)
+        assert root.attributes.get("wait.outcome") == "clear"
+        assert root.attributes.get("wait.checks") == 3
         assert len(run.blocks) == 2
 
         [wait] = [span for span in run.spans if span.name == "chrome_tabs.wait_for_idle"]
         assert [event.attributes["blocked"] for event in wait.events] == [True, True, False]
         [window] = [span for span in run.spans if span.name == "chrome_tabs.group_window"]
-        assert window.get("group.moved") == 3
+        assert window.attributes.get("group.moved") == 3
 
     def test_a_live_call_leaves_chrome_alone(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
@@ -588,8 +588,8 @@ class TestOrganiseFlow:
         _organise()
 
         run = _run(isolate_trace_output)
-        assert run.root.get("run.outcome") == "skipped_live"
-        assert "microphone" in str(run.root.get("run.skipped"))
+        assert run.root.attributes.get("run.outcome") == "skipped_live"
+        assert "microphone" in str(run.root.attributes.get("run.skipped"))
         assert [span.name for span in run.spans if span.name != "chrome_tabs.read_windows"] == []
 
     def test_grouping_that_switched_desktops_switches_back(
@@ -610,7 +610,7 @@ class TestOrganiseFlow:
         assert (chrome.desktop.current, chrome.desktop.went) == (1, [1])
         run = _run(isolate_trace_output)
         [restored] = [span for span in run.spans if span.name == "chrome_tabs.restore_desktop"]
-        assert (restored.get("desktop.from"), restored.get("desktop.to")) == (3, 1)
+        assert (restored.attributes.get("desktop.from"), restored.attributes.get("desktop.to")) == (3, 1)
 
     def test_a_run_that_stays_on_its_desktop_does_not_switch(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
@@ -633,9 +633,9 @@ class TestOrganiseFlow:
         _organise(consolidate=True)
 
         run = _run(isolate_trace_output)
-        assert run.root.get("saved.consolidate") == "ran"
+        assert run.root.attributes.get("saved.consolidate") == "ran"
         [consolidating] = [span for span in run.spans if span.name == "chrome_tabs.consolidate_saved"]
-        assert (consolidating.get("saved.planned"), consolidating.get("saved.deleted")) == (0, 0)
+        assert (consolidating.attributes.get("saved.planned"), consolidating.attributes.get("saved.deleted")) == (0, 0)
 
     def test_a_run_that_created_no_group_leaves_saved_groups_alone(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
@@ -647,7 +647,7 @@ class TestOrganiseFlow:
         _organise(consolidate=True, wait_minutes=0.0)
 
         run = _run(isolate_trace_output)
-        assert run.root.get("saved.consolidate") == "no_new_groups"
+        assert run.root.attributes.get("saved.consolidate") == "no_new_groups"
         assert "chrome_tabs.consolidate_saved" not in {span.name for span in run.spans}
 
     def test_an_incomplete_consolidation_is_retried_without_a_new_group(
@@ -673,8 +673,13 @@ class TestOrganiseFlow:
 
         tracing.shutdown_tracing()
         runs = sorted(traces.runs(_spans(isolate_trace_output)), key=lambda run: run.root.start_ns)
-        assert [run.root.get("saved.consolidate") for run in runs] == ["ran", "pending", "pending", "no_new_groups"]
-        assert [run.root.get("saved.deleted") for run in runs] == [0, 1, 0, None]
+        assert [run.root.attributes.get("saved.consolidate") for run in runs] == [
+            "ran",
+            "pending",
+            "pending",
+            "no_new_groups",
+        ]
+        assert [run.root.attributes.get("saved.deleted") for run in runs] == [0, 1, 0, None]
 
     def test_a_pending_profile_that_was_not_scanned_stays_pending(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
@@ -688,7 +693,7 @@ class TestOrganiseFlow:
 
         _organise(consolidate=True, wait_minutes=0.0)
 
-        assert _run(isolate_trace_output).root.get("saved.consolidate") == "pending"
+        assert _run(isolate_trace_output).root.attributes.get("saved.consolidate") == "pending"
         assert consolidation_marker().read_text(encoding="utf-8") == "Closed Profile\n"
 
     def test_a_consolidation_that_raises_is_retried(
@@ -718,7 +723,7 @@ class TestOrganiseFlow:
 
         run = _run(isolate_trace_output)
         assert run.grouping == "deferred"
-        assert run.root.get("wait.outcome") == "no_wait"
+        assert run.root.attributes.get("wait.outcome") == "no_wait"
         assert run.blocks == ["the session is locked"]
         assert "chrome_tabs.group" not in {span.name for span in run.spans}
 
@@ -727,7 +732,7 @@ class TestOrganiseFlow:
 
         run = _run(isolate_trace_output)
         assert run.outcome == "dry_run"
-        assert run.root.get("group.planned") == 3
+        assert run.root.attributes.get("group.planned") == 3
         assert {span.name for span in run.spans} == {
             "chrome_tabs.read_windows",
             "chrome_tabs.plan_closes",
@@ -745,12 +750,12 @@ class TestOrganiseFlow:
 
         run = _run(isolate_trace_output)
         [resolve] = [span for span in run.spans if span.name == "chrome_tabs.resolve_prs"]
-        assert (resolve.get("github.prs"), resolve.get("github.repos")) == (3, 1)
-        assert resolve.get("github.failed_repos") == ["sentricmusic/data-platform"]
+        assert (resolve.attributes.get("github.prs"), resolve.attributes.get("github.repos")) == (3, 1)
+        assert resolve.attributes.get("github.failed_repos") == ["sentricmusic/data-platform"]
         queries = [span for span in run.spans if span.name == "github.graphql"]
         assert queries
         assert {span.parent_id for span in queries} == {resolve.span_id}
-        assert all(span.get("github.repo") == "sentricmusic/data-platform" for span in queries)
+        assert all(span.attributes.get("github.repo") == "sentricmusic/data-platform" for span in queries)
         assert all(span.error == "HTTP 502" for span in queries)
 
     def test_a_failing_run_records_the_exception(

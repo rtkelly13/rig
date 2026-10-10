@@ -266,14 +266,22 @@ class _SlotInput:
     place: Placement | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _ErrorDetail:
+    """The part of one pydantic error this module reports: where it is and what is wrong."""
+
+    loc: tuple[int | str, ...]
+    msg: str
+
+
 def _decode[T](kind: type[T], value: object, where: str, problems: Mapping[str, str]) -> T:
     """``value`` as ``kind``, or a PlanError naming where it is and what is wrong with it."""
     try:
         return decode(kind, value)
     except ValidationError as error:
-        first = error.errors()[0]
-        field = str(first["loc"][0]) if first["loc"] else ""
-        problem = problems.get(field, f"`{field}`: {first['msg']}" if field else "expected an object")
+        first = decode(list[_ErrorDetail], error.errors())[0]
+        field = str(first.loc[0]) if first.loc else ""
+        problem = problems.get(field, f"`{field}`: {first.msg}" if field else "expected an object")
         raise PlanError(f"{where}: {problem}") from error
 
 

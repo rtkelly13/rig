@@ -192,7 +192,9 @@ def read_transcript(path: Path) -> SessionRecord:
     """Summarise one transcript. Unparseable lines are skipped, never fatal."""
     start_cwd: str | None = None
     last_cwd: str | None = None
-    titles: dict[str, str] = {}
+    custom_title: str | None = None
+    ai_title: str | None = None
+    summary: str | None = None
     first_prompt: str | None = None
     prompt_count = 0
     last_activity: datetime | None = None
@@ -216,10 +218,12 @@ def read_transcript(path: Path) -> SessionRecord:
                 entrypoint = entry.entrypoint
             if entry_type == "cost-state":
                 last_cost_state_line = line_number
-            elif entry_type in ("custom-title", "ai-title", "summary"):
-                named = {"custom-title": entry.custom_title, "ai-title": entry.ai_title, "summary": entry.summary}
-                if (value := named[entry_type]) is not None:
-                    titles[entry_type] = value
+            elif entry_type == "custom-title":
+                custom_title = entry.custom_title or custom_title
+            elif entry_type == "ai-title":
+                ai_title = entry.ai_title or ai_title
+            elif entry_type == "summary":
+                summary = entry.summary or summary
             elif entry_type in _ACTIVITY_TYPES:
                 last_activity_line = line_number
                 last_activity = _parse_timestamp(entry.timestamp) or last_activity
@@ -232,7 +236,7 @@ def read_transcript(path: Path) -> SessionRecord:
                 if entry_type in ("user", "assistant") and not entry.is_meta:
                     last_turn = entry
 
-    title = titles.get("custom-title") or titles.get("ai-title") or titles.get("summary")
+    title = custom_title or ai_title or summary
     return SessionRecord(
         session_id=path.stem,
         transcript=path,

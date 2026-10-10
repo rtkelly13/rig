@@ -774,7 +774,9 @@ def test_primary_monitor_work_area_uses_monitor_work_rect(monkeypatch):
         (),
         {
             "MonitorFromPoint": staticmethod(lambda *_args: "monitor-1"),
-            "GetMonitorInfo": staticmethod(lambda *_args: {"Work": (100, 50, 2020, 1130)}),
+            "GetMonitorInfo": staticmethod(
+                lambda *_args: {"Monitor": (0, 0, 2020, 1180), "Work": (100, 50, 2020, 1130)}
+            ),
         },
     )
     fake_win32con = type("FakeWin32Con", (), {"MONITOR_DEFAULTTOPRIMARY": 1})

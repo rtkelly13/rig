@@ -25,14 +25,15 @@ from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, StrictStr
+from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from desktop_manager.chrome.scheduled import install_root
 from desktop_manager.models import JsonObject, JsonValue
-from shared_utilities.typed_json import decode, load_json, try_decode
+from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
 
 SCOPE = "desktop_manager.chrome"
 RUN_SPAN = "chrome_tabs.organise"
@@ -111,11 +112,44 @@ def prune_daily(directory: Path, *, today: date | None = None) -> list[Path] | N
 # -- reading -------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class _CheckAttrs:
+    """The attributes of a wait span's `check` event."""
+
+    reason: Lenient[StrictStr] = None
+    blocked: Lenient[StrictBool] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _SpanFlags:
+    incomplete: Annotated[Lenient[StrictBool], Field(alias="span.incomplete")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunAttrs:
+    """The attributes an organise run's root span carries, decoded once."""
+
+    trigger: Annotated[Lenient[StrictStr], Field(alias="chrome.trigger")] = None
+    unattended: Annotated[Lenient[StrictBool], Field(alias="chrome.unattended")] = None
+    outcome: Annotated[Lenient[StrictStr], Field(alias="run.outcome")] = None
+    grouping: Annotated[Lenient[StrictStr], Field(alias="group.outcome")] = None
+    tabs_closed: Annotated[Lenient[StrictInt], Field(alias="tabs.closed")] = None
+    group_planned: Annotated[Lenient[StrictInt], Field(alias="group.planned")] = None
+    group_moved: Annotated[Lenient[StrictInt], Field(alias="group.moved")] = None
+    wait_seconds: Annotated[Lenient[StrictFloat], Field(alias="wait.seconds")] = None
+    wait_checks: Annotated[Lenient[StrictInt], Field(alias="wait.checks")] = None
+    last_block: Annotated[Lenient[StrictStr], Field(alias="wait.last_block")] = None
+
+
 @dataclass(frozen=True)
 class SpanEvent:
     name: str
     at_ns: int
     attributes: dict[str, JsonValue]
+
+    @property
+    def check(self) -> _CheckAttrs:
+        return decode(_CheckAttrs, self.attributes)
 
 
 @dataclass(frozen=True)
@@ -136,21 +170,29 @@ class SpanRecord:
 
     @property
     def incomplete(self) -> bool:
-        return bool(self.attributes.get("span.incomplete"))
+        return bool(decode(_SpanFlags, self.attributes).incomplete)
 
-    def get(self, key: str, default: JsonValue = None) -> JsonValue:
-        return self.attributes.get(key, default)
 
-    def count(self, key: str) -> int:
-        """An integer attribute, or 0 when it is absent or not a number."""
-        value = self.attributes.get(key)
-        return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0
+@dataclass(frozen=True, slots=True)
+class _OtlpAnyValue:
+    """An OTLP ``AnyValue``: exactly one of these is set. ``intValue`` arrives as a decimal string."""
+
+    string_value: Annotated[Lenient[StrictStr], Field(alias="stringValue")] = None
+    bool_value: Annotated[Lenient[StrictBool], Field(alias="boolValue")] = None
+    int_value: Annotated[Lenient[int], Field(alias="intValue")] = None
+    double_value: Annotated[Lenient[StrictFloat], Field(alias="doubleValue")] = None
+    array_value: Annotated[Lenient[_OtlpArray], Field(alias="arrayValue")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _OtlpArray:
+    values: list[_OtlpAnyValue] = field(default_factory=list[_OtlpAnyValue])
 
 
 @dataclass(frozen=True, slots=True)
 class _OtlpAttribute:
     key: StrictStr
-    value: JsonObject = field(default_factory=dict[str, JsonValue])
+    value: _OtlpAnyValue = field(default_factory=_OtlpAnyValue)
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,17 +238,12 @@ class _OtlpEnvelope:
     )
 
 
-def _value(raw: JsonValue) -> JsonValue:
+def _value(raw: _OtlpAnyValue) -> JsonValue:
     """An OTLP ``AnyValue`` as plain JSON: arrays become lists, ``intValue`` strings become ints."""
-    if not isinstance(raw, dict):
-        return None
-    array = raw.get("arrayValue")
-    if isinstance(array, dict):
-        values = array.get("values", [])
-        return [_value(item) for item in values] if isinstance(values, list) else []
-    if "intValue" in raw:
-        return int(str(raw["intValue"]))
-    return next(iter(raw.values()), None)
+    if raw.array_value is not None:
+        return [_value(item) for item in raw.array_value.values]
+    scalars = (raw.string_value, raw.bool_value, raw.int_value, raw.double_value)
+    return next((scalar for scalar in scalars if scalar is not None), None)
 
 
 def _attributes(items: Iterable[_OtlpAttribute]) -> dict[str, JsonValue]:
@@ -280,6 +317,10 @@ class Run:
     root: SpanRecord
     spans: tuple[SpanRecord, ...] = field(default=())
 
+    @cached_property
+    def attrs(self) -> RunAttrs:
+        return decode(RunAttrs, self.root.attributes)
+
     @property
     def id(self) -> str:
         return self.root.span_id[:8]
@@ -294,33 +335,32 @@ class Run:
             return "incomplete"
         if self.root.error:
             return "error"
-        return str(self.root.get("run.outcome", "ok"))
+        return self.attrs.outcome or "ok"
 
     @property
     def grouping(self) -> str:
-        return str(self.root.get("group.outcome", "-"))
+        return self.attrs.grouping or "-"
 
     @property
     def waited_seconds(self) -> float | None:
-        waited = self.root.get("wait.seconds")
-        if waited is None:
+        if "wait.seconds" not in self.root.attributes:
             wait = next((span for span in self.spans if span.name == "chrome_tabs.wait_for_idle"), None)
             return wait.seconds if wait is not None else None
-        return float(waited) if isinstance(waited, int | float) and not isinstance(waited, bool) else None
+        return self.attrs.wait_seconds
 
     @property
     def checks(self) -> int:
-        return self.root.count("wait.checks")
+        return self.attrs.wait_checks or 0
 
     @property
     def blocks(self) -> list[str]:
         """Every block reason the wait saw, in order."""
         return [
-            str(event.attributes.get("reason", ""))
+            event.check.reason or ""
             for span in self.spans
             if span.name == "chrome_tabs.wait_for_idle"
             for event in span.events
-            if event.name == "check" and event.attributes.get("blocked")
+            if event.name == "check" and event.check.blocked
         ]
 
     def children(self, parent: SpanRecord) -> list[SpanRecord]:
@@ -352,16 +392,16 @@ def run_dict(run: Run) -> JsonObject:
         "span_id": run.root.span_id,
         "started": run.started.isoformat(timespec="seconds"),
         "seconds": round(run.root.seconds, 2),
-        "trigger": run.root.get("chrome.trigger"),
-        "unattended": run.root.get("chrome.unattended"),
+        "trigger": run.attrs.trigger,
+        "unattended": run.attrs.unattended,
         "outcome": run.outcome,
         "grouping": run.grouping,
-        "tabs_closed": run.root.get("tabs.closed"),
-        "group_planned": run.root.get("group.planned"),
-        "group_moved": run.root.get("group.moved"),
+        "tabs_closed": run.attrs.tabs_closed,
+        "group_planned": run.attrs.group_planned,
+        "group_moved": run.attrs.group_moved,
         "waited_seconds": run.waited_seconds,
         "checks": run.checks,
-        "last_block": run.root.get("wait.last_block"),
+        "last_block": run.attrs.last_block,
         "blocks": [*run.blocks],
         "error": run.root.error or None,
     }
@@ -392,9 +432,8 @@ def _short(text: str, width: int) -> str:
 
 
 def _grouped(run: Run) -> str:
-    planned, moved = run.root.get("group.planned"), run.root.get("group.moved")
-    if run.grouping in {"grouped", "stopped"} and planned is not None:
-        return f"{run.grouping} {moved}/{planned}"
+    if run.grouping in {"grouped", "stopped"} and run.attrs.group_planned is not None:
+        return f"{run.grouping} {run.attrs.group_moved}/{run.attrs.group_planned}"
     return run.grouping
 
 
@@ -408,11 +447,11 @@ def render_runs(found: Sequence[Run]) -> list[str]:
     """One line per run, newest first."""
     lines: list[str] = []
     for run in reversed(found):
-        closed = run.root.get("tabs.closed")
-        last = str(run.root.get("wait.last_block") or "")
+        closed = run.attrs.tabs_closed
+        last = run.attrs.last_block or ""
         lines.append(
             f"{run.id:<8}  {run.started:%Y-%m-%d %H:%M}  {_duration(run.root.seconds):>6}  "
-            f"{run.root.get('chrome.trigger', '?'):<9}  {run.outcome:<10}  {'-' if closed is None else closed:>6}  "
+            f"{run.attrs.trigger or '?':<9}  {run.outcome:<10}  {'-' if closed is None else closed:>6}  "
             f"{_short(_grouped(run), 15):<15}  {_duration(run.waited_seconds):>6}  {run.checks or '-':>6}  "
             f"{_short(last, 60)}"
         )
@@ -485,7 +524,7 @@ def summarise(found: Sequence[Run]) -> Summary:
         grouping=dict(Counter(run.grouping for run in found)),
         waits=waits,
         durations=[run.root.seconds for run in completed],
-        closed=sum(run.root.count("tabs.closed") for run in found),
+        closed=sum(run.attrs.tabs_closed or 0 for run in found),
         blocks=[BlockCount(reason, count) for reason, count in reasons.most_common(5)],
     )
 
