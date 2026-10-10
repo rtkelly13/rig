@@ -20,7 +20,9 @@ BOOTED = NOW - timedelta(hours=1)
 _NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
 
-def _job(name: str, cadence: Cadence = Cadence.EVERY_RUN, *, triggers=(Trigger.TICK,), requires=()) -> Job:
+def _job(
+    name: str, cadence: Cadence = Cadence.EVERY_RUN, *, triggers=(Trigger.TICK,), requires=(), idle_minutes: int = 0
+) -> Job:
     return Job(
         name=name,
         description=name,
@@ -29,6 +31,7 @@ def _job(name: str, cadence: Cadence = Cadence.EVERY_RUN, *, triggers=(Trigger.T
         cadence=cadence,
         timeout_minutes=1,
         requires=tuple(requires),
+        idle_minutes=idle_minutes,
     )
 
 
@@ -93,6 +96,48 @@ def test_a_run_records_every_outcome_and_fails_when_any_job_fails(tmp_path: Path
         "boom": (None, "OSError: no such tool", False),
         "later": (0, None, True),
     }
+
+
+def test_an_idle_gated_job_waits_for_an_idle_machine_unless_asked_for_by_name(tmp_path: Path):
+    ran: list[str] = []
+
+    def execute(job: Job, _logs: Path) -> int:
+        ran.append(job.name)
+        return 0
+
+    def tick(idle: float, only: frozenset[str] = frozenset()) -> None:
+        run(
+            [_job("always"), _job("quiet", idle_minutes=3)],
+            Trigger.TICK,
+            tmp_path,
+            booted=BOOTED,
+            only=only,
+            execute=execute,
+            idle_seconds=lambda: idle,
+            clock=lambda: NOW,
+            report=lambda _: None,
+        )
+
+    tick(idle=60)
+    assert ran == ["always"]
+    assert "quiet" not in read_state(tmp_path / STATE_NAME)
+
+    tick(idle=180)
+    tick(idle=0, only=frozenset({"quiet"}))
+    assert ran == ["always", "always", "quiet", "quiet"]
+
+
+def test_logon_restores_with_deferred_commands_then_resumes_sessions(tmp_path: Path):
+    env = Environment(scripts=tmp_path / "Scripts", plan=tmp_path / "plan.json", workspace_root=tmp_path / "ws")
+    env.plan.write_text("{}", encoding="utf-8")
+    jobs = {job.name: job for job in default_jobs(env)}
+
+    assert [name for name, decision in _decisions(jobs.values(), Trigger.LOGON).items() if decision == "run"][:2] == [
+        "restore",
+        "claude-sessions",
+    ]
+    assert "--defer-logon-commands" in jobs["restore"].argv
+    assert (jobs["align"].triggers, jobs["align"].idle_minutes > 0) == (frozenset({Trigger.TICK}), True)
 
 
 def test_state_survives_a_round_trip_and_reads_garbage_as_empty(tmp_path: Path):

@@ -22,6 +22,7 @@ from pathlib import Path
 
 TICK_MINUTES = 15
 DAILY_HOURS = 20
+ALIGN_IDLE_MINUTES = 3
 
 
 class Trigger(enum.StrEnum):
@@ -44,6 +45,8 @@ class Job:
     cadence: Cadence
     timeout_minutes: int
     requires: tuple[Path, ...] = ()
+    #: Run only once nobody has touched the keyboard or mouse for this long; 0 runs regardless.
+    idle_minutes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,10 +79,19 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
         Job(
             name="restore",
             description="Open and place every window in the workspace plan.",
-            argv=(desktop_manager, "workspace", "restore", "--config", str(env.plan)),
+            argv=(desktop_manager, "workspace", "restore", "--config", str(env.plan), "--defer-logon-commands"),
             triggers=frozenset({Trigger.LOGON}),
             cadence=Cadence.EVERY_RUN,
             timeout_minutes=45,
+            requires=(env.plan,),
+        ),
+        Job(
+            name="claude-sessions",
+            description="Resume Claude sessions the last shutdown cut off; start `claude` in empty terminals.",
+            argv=(desktop_manager, "claude-sessions", "startup", "--config", str(env.plan)),
+            triggers=frozenset({Trigger.LOGON}),
+            cadence=Cadence.EVERY_RUN,
+            timeout_minutes=20,
             requires=(env.plan,),
         ),
         Job(
@@ -89,6 +101,16 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             triggers=frozenset({Trigger.TICK}),
             cadence=Cadence.EVERY_RUN,
             timeout_minutes=TICK_MINUTES + 5,
+        ),
+        Job(
+            name="align",
+            description="Put open plan windows back on their desktop and slot, launching nothing.",
+            argv=(desktop_manager, "workspace", "align", "--config", str(env.plan)),
+            triggers=frozenset({Trigger.TICK}),
+            cadence=Cadence.EVERY_RUN,
+            timeout_minutes=5,
+            requires=(env.plan,),
+            idle_minutes=ALIGN_IDLE_MINUTES,
         ),
         Job(
             name="estate-sync",

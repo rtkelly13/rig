@@ -42,8 +42,10 @@ A run takes its jobs in registry order, one at a time:
 
 | Job | Triggers | Cadence | What it does |
 |:----|:---------|:--------|:-------------|
-| `restore` | logon | every run | `workspace restore` against the plan |
+| `restore` | logon | every run | `workspace restore --defer-logon-commands` against the plan |
+| `claude-sessions` | logon | every run | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
 | `chrome-organise` | tick | every run | `chrome-tabs organise --unattended`, waiting up to 10 minutes for an idle machine |
+| `align` | tick | every run, idle 3 min | `workspace align`: put open plan windows back on their desktop and slot, launching nothing |
 | `estate-sync` | logon, tick | daily | `estate sync`: fetch and prune every personal repo |
 | `estate-risk` | logon, tick | daily | `estate risk`: report uncommitted or unpushed work |
 | `workspace-maintain` | logon, tick | every run | the workspace repo's `maintain run --due`, which tracks its own due tasks |
@@ -56,6 +58,14 @@ A run takes its jobs in registry order, one at a time:
   without the workspace repo still runs everything else.
 - **Isolation.** Each job is a subprocess with no console window and its own
   timeout. A failing or hung job does not stop the jobs after it.
+- **Idle-gated jobs.** A job with `idle_minutes` is skipped, with no outcome
+  recorded, unless the keyboard and mouse have been untouched that long when its
+  turn comes. `align` follows `chrome-organise`, which waits for an idle machine, so
+  it usually runs on the same tick. `jobs run --only align` runs it regardless.
+- **Exit codes.** Any non-zero exit is recorded as a failure. `claude-sessions`
+  exits 3 when sessions were left over (run `claude-sessions recover`). `align`
+  exits 3 when it could not move a window, such as one running as administrator,
+  and does so on every tick until that window moves or closes.
 - **One run at a time.** A run holds `run.lock`. A logon run waits up to 30 minutes
   for a tick that started first. A tick that finds another run in progress skips.
 

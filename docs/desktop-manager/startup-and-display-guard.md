@@ -38,8 +38,9 @@ desktop-manager workspace install-startup --close --strict
 
 ## Claude sessions at sign-in
 
-A reboot kills the Claude sessions running in the workspace terminals. A sign-in
-run brings them back in two steps, in this order:
+A reboot kills the Claude sessions running in the workspace terminals. The
+`Logon` task from `jobs install` brings them back by running these two steps, in this
+order (the `restore` and `claude-sessions` jobs in [jobs.md](jobs.md)):
 
 ```bash
 desktop-manager workspace restore --defer-logon-commands [--config ...] [--enable ...]

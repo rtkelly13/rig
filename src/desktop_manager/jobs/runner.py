@@ -40,6 +40,7 @@ class Planned:
 
 
 Execute = Callable[[Job, Path], int]
+IdleSeconds = Callable[[], float]
 
 
 def plan(
@@ -80,13 +81,20 @@ def run(
     only: frozenset[str] = frozenset(),
     force: bool = False,
     execute: Execute | None = None,
+    idle_seconds: IdleSeconds | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run the due jobs; 0 when every job that ran succeeded, else 1."""
+    """Run the due jobs; 0 when every job that ran succeeded, else 1.
+
+    A job with `idle_minutes` is checked against the machine's idle time just
+    before it would start, after the jobs ahead of it, and skipped without a
+    recorded outcome while someone is at the keyboard.
+    """
     from desktop_manager.display_guard import hold_lock
 
     execute = execute or execute_subprocess
+    idle_seconds = idle_seconds or machine_idle_seconds
     directory.mkdir(parents=True, exist_ok=True)
     wait = LOGON_LOCK_WAIT_SECONDS if trigger is Trigger.LOGON else 0
     with hold_lock(directory / LOCK_NAME, timeout_seconds=wait, sleep=time.sleep) as acquired:
@@ -100,6 +108,10 @@ def run(
             if not item.run:
                 report(f"skip {item.job.name}: {item.reason}")
                 continue
+            busy = None if item.reason == "requested" else _busy(item.job, idle_seconds)
+            if busy:
+                report(f"skip {item.job.name}: {busy}")
+                continue
             report(f"run  {item.job.name} ({item.reason})")
             outcome = _run_one(item.job, trigger, directory / "logs", execute, clock)
             state[item.job.name] = outcome
@@ -107,6 +119,24 @@ def run(
             report(f"     {item.job.name}: {_describe(outcome)}")
             failed = failed or not outcome.ok
     return 1 if failed else 0
+
+
+def _busy(job: Job, idle_seconds: IdleSeconds) -> str | None:
+    if not job.idle_minutes:
+        return None
+    idle = idle_seconds()
+    if idle >= job.idle_minutes * 60:
+        return None
+    return f"in use (idle {idle:.0f}s, needs {job.idle_minutes} min)"
+
+
+def machine_idle_seconds() -> float:
+    """Seconds since the last keyboard or mouse input; unbounded off Windows."""
+    if sys.platform != "win32":
+        return float("inf")
+    from desktop_manager.chrome.presence import idle_seconds
+
+    return idle_seconds()
 
 
 def _run_one(job: Job, trigger: Trigger, logs: Path, execute: Execute, clock: Callable[[], datetime]) -> Outcome:
