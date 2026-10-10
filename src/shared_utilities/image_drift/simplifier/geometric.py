@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Sequence
 
+from shapely.errors import ShapelyError
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
 from shared_utilities.image_drift.hex_geometry import Point
@@ -88,7 +89,7 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
                 if not poly.is_valid:
                     poly = poly.buffer(0)
                 simplified = poly.simplify(tolerance, preserve_topology=True)
-            except Exception:
+            except (ValueError, ShapelyError):
                 return subpath.commands
 
             if simplified.is_empty:
@@ -110,7 +111,7 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
             try:
                 line = LineString(coords)
                 simplified_line = line.simplify(tolerance, preserve_topology=True)
-            except Exception:
+            except (ValueError, ShapelyError):
                 return subpath.commands
 
             if simplified_line.is_empty:

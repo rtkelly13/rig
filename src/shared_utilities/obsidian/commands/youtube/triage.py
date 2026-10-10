@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, fields, replace
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from typesafe_sdk import Question, SystemOneResponse
 
 console = Console()
+logger = logging.getLogger(__name__)
 
 
 class _JevClient(Protocol):
@@ -180,7 +182,7 @@ def triage_videos(
                 for entry in _playlist_entries(history_path.read_text(encoding="utf-8")):
                     if entry.id:
                         watched_ids.add(entry.id)
-            except Exception:
+            except (OSError, ValueError):
                 pass
 
         # Scan existing vault notes for already-indexed video IDs
@@ -195,7 +197,7 @@ def triage_videos(
             try:
                 cache = _load_cache(cache_path.read_text(encoding="utf-8"))
                 console.print(f"[cyan]Loaded {len(cache)} cached Jev evaluations.[/cyan]")
-            except Exception:
+            except (OSError, ValueError):
                 cache = {}
 
         # Load target video entries
@@ -340,6 +342,7 @@ def triage_videos(
                         if processed % 50 == 0:
                             _write_cache(cache_path, cache)
                     except Exception as err:
+                        logger.error("Jev triage failed for %s", futures[fut].id, exc_info=True)
                         console.print(f"[red]Error triaging item:[/red] {err}")
 
             # Final update cache file
@@ -370,7 +373,7 @@ def triage_videos(
                         for row in csv.DictReader(f, delimiter="\t"):
                             if row.get("id"):
                                 existing_ledger[row["id"]] = _LedgerRow.read(row)
-                except Exception:
+                except (OSError, ValueError, TypeError, csv.Error):
                     pass
 
             for r in final_results:

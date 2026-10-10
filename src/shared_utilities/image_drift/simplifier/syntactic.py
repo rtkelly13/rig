@@ -5,7 +5,9 @@ from __future__ import annotations
 import shutil
 import subprocess
 from dataclasses import dataclass
+from xml.dom import DOMException
 from xml.etree import ElementTree
+from xml.parsers.expat import ExpatError
 
 # `simplify` can be pointed at any SVG on disk, so parsing goes through
 # defusedxml: entity expansion on an SVG is a cheap denial of service.
@@ -69,7 +71,7 @@ def run_scour_pass(svg_text: str) -> str:
 
     try:
         return scour.scourString(svg_text, options=options)
-    except Exception:
+    except (ExpatError, SyntaxError, ValueError, ArithmeticError, DOMException):
         return svg_text
 
 

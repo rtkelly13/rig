@@ -144,7 +144,7 @@ def test_discover_org_repos_gh_cli(org_policy: PolicyConfig):
 @pytest.mark.ci
 def test_discover_org_repos_fallback(org_policy: PolicyConfig):
     with (
-        patch("subprocess.run", side_effect=Exception("gh not found")),
+        patch("subprocess.run", side_effect=FileNotFoundError("gh not found")),
         patch("shared_utilities.repo_governance.repo_discovery.load_policy_config", return_value=org_policy),
     ):
         repos = discover_org_repos("rtkelly-labs")

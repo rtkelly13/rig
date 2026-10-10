@@ -5,6 +5,8 @@ from __future__ import annotations
 import functools
 from dataclasses import dataclass
 
+import duckdb
+
 DOMAIN_CHOICES = {
     "science_math": "Mathematics, theoretical physics, chemistry, foundational science, computer science theory",
     "architecture": (
@@ -124,7 +126,7 @@ def _db_protected_channels() -> frozenset[str]:
         from shared_utilities.obsidian.commands.youtube.duckdb import get_protected_channels_from_db
 
         return frozenset(get_protected_channels_from_db())
-    except Exception:
+    except (duckdb.Error, OSError):
         return frozenset()
 
 

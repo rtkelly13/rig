@@ -44,7 +44,7 @@ def load_estate_allowlist(allowlist_path: Path | None = None) -> list[str] | Non
     try:
         adapter = TypeAdapter(list[str])
         return adapter.validate_json(target.read_bytes())
-    except Exception:
+    except (OSError, ValidationError):
         return None
 
 
@@ -69,7 +69,7 @@ def load_disabled_skills(disabled_path: Path | None = None) -> list[str]:
     try:
         adapter = TypeAdapter(list[str])
         return adapter.validate_json(target.read_bytes())
-    except Exception:
+    except (OSError, ValidationError):
         return []
 
 
@@ -97,7 +97,7 @@ def load_skill_activation_state(home: Path | None = None) -> list[str]:
         return []
     try:
         raw = TypeAdapter(list[str]).validate_json(target.read_bytes())
-    except Exception:
+    except (OSError, ValidationError):
         return []
     return sorted(set(raw))
 

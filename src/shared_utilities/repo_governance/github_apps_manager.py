@@ -143,7 +143,7 @@ def get_repo_id(owner: str, repo: str) -> int | None:
         )
         val = res.stdout.strip()
         return int(val) if val.isdigit() else None
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return None
 
 

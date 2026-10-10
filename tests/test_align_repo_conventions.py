@@ -87,7 +87,7 @@ def test_get_gh_repo_name_success(tmp_path: pathlib.Path):
 
 
 def test_get_gh_repo_name_failure(tmp_path: pathlib.Path):
-    with patch("subprocess.run", side_effect=Exception("gh command failed")):
+    with patch("subprocess.run", side_effect=FileNotFoundError("gh command failed")):
         assert get_gh_repo_name(tmp_path) is None
 
 

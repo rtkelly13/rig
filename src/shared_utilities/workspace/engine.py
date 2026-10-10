@@ -120,7 +120,7 @@ def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec
                 )
             )
         return specs
-    except Exception:
+    except (OSError, ValueError):
         return []
 
 
@@ -136,7 +136,7 @@ def get_git_remote_url(repo_path: pathlib.Path) -> str | None:
         )
         url = res.stdout.strip()
         return url or None
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return None
 
 
@@ -312,7 +312,7 @@ def clean_estate_item(
         else:
             item.path.unlink()
         return CleanOutcome(True, f"Removed {item.name}")
-    except Exception as exc:
+    except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
         return CleanOutcome(False, f"Failed to remove {item.name}: {exc}")
 
 
@@ -402,7 +402,7 @@ def sync_estate_code_workspace(
             existing = try_decode(_WorkspaceFile, json.loads(workspace_file.read_text(encoding="utf-8")))
             if existing is not None:
                 existing_settings = existing.settings
-        except Exception:
+        except (OSError, ValueError):
             pass
 
     payload = {

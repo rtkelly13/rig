@@ -124,7 +124,7 @@ def remove_video_from_watch_later(
             result = try_decode_json(_EditResult, resp.content)
             return result is not None and (result.status == "STATUS_SUCCEEDED" or result.actions is not None)
         return False
-    except Exception:
+    except (httpx.HTTPError, ValueError, AttributeError):
         return False
 
 
@@ -160,7 +160,7 @@ def cleanup_watch_later(
                 entry = try_decode(_WatchLaterEntry, item)
                 if entry is not None and entry.id:
                     wl_ids.add(entry.id)
-        except Exception:
+        except (OSError, ValueError):
             pass
 
     # Select candidates marked clear_down that are in WL and have not yet been marked removed
@@ -309,7 +309,7 @@ def unsubscribe_from_channel(
             timeout=15.0,
         )
         return resp.status_code == 200
-    except Exception:
+    except httpx.HTTPError:
         return False
 
 

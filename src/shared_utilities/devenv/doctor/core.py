@@ -82,7 +82,7 @@ def run_doctor() -> int:
             try:
                 ver_str = f"v{importlib.metadata.version(pkg)}"
                 p_table.add_row(label, "[green]✓ Available[/green]", f"{ver_str} ({found_path})")
-            except Exception:
+            except importlib.metadata.PackageNotFoundError:
                 p_table.add_row(label, "[green]✓ Available[/green]", found_path)
         else:
             p_table.add_row(label, "[yellow]✗ Missing[/yellow]", f"Install via 'uv add --dev {cmd}'")

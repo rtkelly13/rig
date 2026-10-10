@@ -79,7 +79,7 @@ def _get_all_references(vault_path: Path, md_files: dict[str, str]) -> set[str]:
                     base = target_raw.split("#")[0].strip()
                     if base in valid_stems or base in valid_paths:
                         all_references.add(base)
-        except Exception:
+        except OSError:
             continue
     return all_references
 
@@ -97,7 +97,7 @@ def link_orphan_to_parent(vault_path: Path, orphan_rel_path: str) -> str | None:
                 with parent_hub_abs.open("a", encoding="utf-8") as f:
                     f.write(f"\n- [[{orphan_rel_path}]]")
                 return parent_hub_rel
-            except Exception:
+            except OSError:
                 return None
     return None
 

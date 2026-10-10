@@ -45,7 +45,7 @@ def setup_opencode(dry_run: bool = False) -> None:
         try:
             with path.open(encoding="utf-8") as f:
                 existing = try_decode(dict[str, JsonValue], json.load(f)) or {}
-        except Exception:
+        except (OSError, ValueError):
             existing = {}
 
     merged = deepcopy(existing)
@@ -65,5 +65,5 @@ def setup_opencode(dry_run: bool = False) -> None:
             json.dump(merged, f, indent=2)
             f.write("\n")
         console.print(f"[bold green]✓ Configured OpenCode default settings at {path}[/bold green]")
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         console.print(f"[yellow]! Failed to write OpenCode config: {e}[/yellow]")

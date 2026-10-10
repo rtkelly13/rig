@@ -10,6 +10,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Required, TypedDict
 
+from pydantic import ValidationError
+
 from shared_utilities.repo_governance.policy_config import PagesPolicy
 from shared_utilities.typed_json import JsonObject, JsonValue, decode_json
 
@@ -124,7 +126,7 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
             "drift_reasons": drift,
             "error": None if is_disabled else e.stderr.strip(),
         }
-    except Exception as e:
+    except (OSError, ValidationError) as e:
         return {
             "enabled": False,
             "cname": None,

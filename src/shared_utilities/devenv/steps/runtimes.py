@@ -28,7 +28,7 @@ def detect_required_python_version() -> str:
             ver = pv_file.read_text(encoding="utf-8").strip()
             if ver:
                 return ver
-        except Exception:
+        except (OSError, UnicodeError):
             pass
 
     # 2. Check pyproject.toml
@@ -43,7 +43,7 @@ def detect_required_python_version() -> str:
                 ver_match = re.search(r"\d+\.\d+", req)
                 if ver_match:
                     return ver_match.group(0)
-        except Exception:
+        except (OSError, UnicodeError):
             pass
 
     return "3.13"
@@ -74,7 +74,7 @@ def run_runtimes_setup(ctx: StepContext) -> None:
             console.print(f"[cyan]Ensuring Python {target_py} is available via uv...[/cyan]")
             try:
                 subprocess.run(["uv", "python", "install", target_py], check=False, capture_output=True)
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 console.print(f"[yellow]uv python install encountered: {e}[/yellow]")
     else:
         console.print("[yellow]uv is not found on PATH.[/yellow]")
@@ -92,7 +92,7 @@ def run_runtimes_setup(ctx: StepContext) -> None:
             console.print("[cyan]Ensuring Node LTS is installed via fnm...[/cyan]")
             try:
                 subprocess.run(["fnm", "install", "--lts"], check=False, capture_output=True)
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 console.print(f"[yellow]fnm install --lts encountered: {e}[/yellow]")
     else:
         console.print("[yellow]fnm is not found on PATH.[/yellow]")

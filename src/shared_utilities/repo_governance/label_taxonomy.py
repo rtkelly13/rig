@@ -90,7 +90,7 @@ def fetch_repo_labels(repo_name: str) -> dict[str, dict[str, str]]:
             item["name"]: {"color": item.get("color", "").lower(), "description": item.get("description", "")}
             for item in data
         }
-    except Exception:
+    except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
         return {}
 
 

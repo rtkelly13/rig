@@ -80,7 +80,7 @@ def load_user_config() -> DevenvConfig:
             if isinstance(data, dict):
                 return DevenvConfig.model_validate(data)
             return DevenvConfig()
-    except Exception:
+    except (OSError, ValueError):
         return DevenvConfig()
 
 

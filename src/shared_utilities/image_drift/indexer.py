@@ -341,7 +341,7 @@ class AssetIndexer:
                                     role="primary" if is_prim else role,
                                 )
                             )
-                    except Exception:
+                    except (OSError, ValueError, TypeError, AttributeError):
                         pass
 
                 manifest_filenames = {r.filename for r in references}
@@ -418,7 +418,7 @@ class AssetIndexer:
                                 else decode_json(dict[str, JsonValue], text)
                             )
                             step_obj.notes = meta.notes if isinstance(meta.notes, str) else ""
-                        except Exception:
+                        except (OSError, ValueError):
                             pass
 
                 sorted_steps = sorted(steps_dict.values(), key=lambda s: s.step_idx)

@@ -50,7 +50,7 @@ def find_broken_links(vault_path: Path) -> list[BrokenLink]:
                     rel_path = src_path.as_posix()
                 found.append(BrokenLink(source=rel_path, target=note_name, line=0, context=""))
         return found
-    except Exception:
+    except (ImportError, OSError, ValueError, LookupError):
         pass
 
     # Fallback to regex-based scan
@@ -83,7 +83,7 @@ def find_broken_links(vault_path: Path) -> list[BrokenLink]:
                                 context=line.strip(),
                             )
                         )
-        except Exception:
+        except OSError:
             continue
     return broken
 
@@ -106,7 +106,7 @@ def find_unlinked_mentions(vault_path: Path) -> list[UnlinkedMention]:
                     unlinked.append(
                         UnlinkedMention(source=rel_path, mention=stem, target=target_rel.replace(".md", ""))
                     )
-        except Exception:
+        except OSError:
             continue
     return unlinked
 

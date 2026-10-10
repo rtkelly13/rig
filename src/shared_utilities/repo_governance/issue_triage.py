@@ -61,7 +61,7 @@ def parse_datetime(val: str | None) -> datetime.datetime | None:
         if val.endswith("Z"):
             val = val[:-1] + "+00:00"
         return datetime.datetime.fromisoformat(val)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -163,7 +163,7 @@ def fetch_repo_issues(repo_name: str, label: str | None = None) -> list[IssueIte
             )
             for row in rows
         ]
-    except Exception:
+    except (OSError, subprocess.CalledProcessError, ValueError):
         return []
 
 

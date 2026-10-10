@@ -69,7 +69,7 @@ def detect_repo_metadata(repo_path: pathlib.Path) -> RepoMetadata:
             is_public = not gh_data.is_private
             if gh_data.license_info and gh_data.license_info.spdx_id:
                 license_name = gh_data.license_info.spdx_id
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         # Fallback to local inspection
         pass
 

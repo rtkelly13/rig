@@ -44,7 +44,7 @@ def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
             check=True,
         )
         return res.stdout.strip()
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return None
 
 
@@ -249,7 +249,7 @@ def discover_org_repos(org: str) -> list[str]:
         )
         listed = try_decode(list[_GhRepoName], json.loads(res.stdout))
         repos.extend(row.name_with_owner for row in listed or [])
-    except Exception:
+    except (OSError, subprocess.CalledProcessError, ValueError):
         pass
 
     if not repos:

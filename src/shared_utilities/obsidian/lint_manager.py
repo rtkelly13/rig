@@ -31,7 +31,7 @@ from shared_utilities.obsidian.lint_rules import (
     suggested_type,
     windows_portability_issue_reason,
 )
-from shared_utilities.obsidian.utils import dump_frontmatter, suggest_clean_filename_stem
+from shared_utilities.obsidian.utils import FRONTMATTER_ERRORS, dump_frontmatter, suggest_clean_filename_stem
 from shared_utilities.typed_json import try_decode
 
 logger = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ class VaultLinter:
     def _load_note(self, md_file: Path) -> _LoadedNote:
         try:
             metadata: dict[str, object] = _load_frontmatter(md_file).metadata
-        except Exception as exc:
+        except FRONTMATTER_ERRORS as exc:
             return _LoadedNote(error=exc)
         ignores = metadata.get("lint_ignore") or metadata.get("lint-ignore")
         return _LoadedNote(metadata, _ignored_codes(ignores))
@@ -266,7 +266,7 @@ class VaultLinter:
                 if new_content != content:
                     md_file.write_text(new_content, encoding="utf-8")
                     updated += 1
-            except Exception as e:
+            except (OSError, UnicodeError) as e:
                 logger.error(f"Error updating links in {md_file}: {e}")
         return updated
 
@@ -416,7 +416,7 @@ class VaultLinter:
                         md_file.write_text(dump_frontmatter(post), encoding="utf-8")
                         console.print(f"[green]✓ Updated type to '{suggested}':[/green] {md_file.name}")
                     count += 1
-            except Exception as e:
+            except FRONTMATTER_ERRORS as e:
                 logger.error(f"Error backfilling {md_file}: {e}")
 
         mode = "Found" if dry_run else "Fixed"
@@ -505,7 +505,7 @@ class VaultLinter:
                         console.print(f"[green]✓ Repaired metadata for:[/green] {md_file.name}")
                     count += 1
 
-            except Exception as e:
+            except FRONTMATTER_ERRORS as e:
                 logger.error(f"Error repairing {md_file}: {e}")
 
         mode = "Found" if dry_run else "Repaired"
@@ -615,7 +615,7 @@ class VaultLinter:
                 if len(rel.parts) > 1:
                     return str(rel.parent)
                 return rel.parts[0] if rel.parts else "Unknown"
-            except Exception:
+            except ValueError:
                 return "Unknown"
 
         # 1. Process metadata failures

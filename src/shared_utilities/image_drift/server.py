@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import mimetypes
 import tempfile
 import urllib.parse
@@ -45,6 +46,9 @@ class _FeedbackRequest:
     verdict: StrictStr = "NEEDS_ITERATION"
     notes: StrictStr = ""
     prompt: StrictStr = ""
+
+
+logger = logging.getLogger(__name__)
 
 
 class _Response(BaseModel):
@@ -409,7 +413,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         ],
                         recommendations=decomp_report.recommendations,
                     )
-                except Exception:
+                except (OSError, ValueError):
                     decomp_data = None
 
                 self._send_json(
@@ -424,6 +428,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     ).model_dump(mode="json")
                 )
             except Exception as exc:
+                logger.error("Drift request failed", exc_info=True)
                 self._send_json({"error": f"Error computing drift: {exc}"}, status=500)
             return
 
@@ -472,6 +477,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             except ValidationError as exc:
                 self._send_json({"error": f"Invalid snapshot request: {exc}"}, status=400)
             except Exception as exc:
+                logger.error("Snapshot request failed", exc_info=True)
                 self._send_json({"error": f"Failed to capture snapshot: {exc}"}, status=500)
             return
 
@@ -520,6 +526,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             except ValidationError as exc:
                 self._send_json({"error": f"Invalid feedback request: {exc}"}, status=400)
             except Exception as exc:
+                logger.error("Feedback request failed", exc_info=True)
                 self._send_json({"error": f"Failed to record feedback: {exc}"}, status=500)
             return
 

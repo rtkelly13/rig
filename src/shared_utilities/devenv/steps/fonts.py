@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import shutil
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 from rich.console import Console
@@ -82,5 +84,5 @@ def run_fonts_setup(ctx: StepContext) -> None:
                             shutil.copyfileobj(src, dst)
 
             console.print(f"[green]✓ Installed font:[/green] {font['name']}")
-        except Exception as e:
+        except (OSError, EOFError, zlib.error, http.client.HTTPException, zipfile.BadZipFile) as e:
             console.print(f"[yellow]! Could not download/install {font['name']}: {e}[/yellow]")

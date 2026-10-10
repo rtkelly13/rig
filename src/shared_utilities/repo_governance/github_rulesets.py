@@ -6,6 +6,8 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Required, TypedDict
 
+from pydantic import ValidationError
+
 from shared_utilities.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
@@ -228,7 +230,7 @@ def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
             "is_aligned": is_aligned,
             "raw": data,
         }
-    except Exception as e:
+    except (OSError, subprocess.CalledProcessError, ValidationError) as e:
         return {"error": str(e), "is_aligned": False}
 
 

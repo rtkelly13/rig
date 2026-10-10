@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+import duckdb
 import typer
 from pydantic import ValidationError
 from rich.console import Console
@@ -92,5 +93,5 @@ def fetch_youtube_data(
 
             init_duckdb_tables()
             console.print("[green]✓ Synced YouTube metadata into DuckDB database (youtube.duckdb)[/green]")
-        except Exception as e:
+        except (duckdb.Error, OSError) as e:
             console.print(f"[yellow]DuckDB sync skipped: {e}[/yellow]")

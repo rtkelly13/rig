@@ -19,6 +19,10 @@ from shared_utilities.typed_json import decode, try_decode, try_decode_json
 
 console = Console()
 
+#: What loading one exported JSON feed into DuckDB can raise: file I/O, malformed JSON, entries of the
+#: wrong shape, and DuckDB itself.
+_LOAD_ERRORS: tuple[type[Exception], ...] = (OSError, ValueError, TypeError, AttributeError, duckdb.Error)
+
 
 @dataclass(frozen=True, slots=True)
 class _Playlist:
@@ -180,7 +184,7 @@ def init_duckdb_tables() -> None:
                 for s in _read_entries(subs_path)
             ]
             con.executemany("INSERT INTO subscriptions VALUES (?, ?, ?, ?, ?)", sub_rows)
-        except Exception as e:
+        except _LOAD_ERRORS as e:
             console.print(f"[yellow]Warning loading subscriptions to DuckDB: {e}[/yellow]")
 
     # 2. Watch History
@@ -205,7 +209,7 @@ def init_duckdb_tables() -> None:
                 for h in _read_entries(hist_path)
             ]
             con.executemany("INSERT INTO watch_history VALUES (?, ?, ?)", hist_rows)
-        except Exception as e:
+        except _LOAD_ERRORS as e:
             console.print(f"[yellow]Warning loading watch history to DuckDB: {e}[/yellow]")
 
     # 3. Watch Later
@@ -232,7 +236,7 @@ def init_duckdb_tables() -> None:
                 for w in _read_entries(wl_path)
             ]
             con.executemany("INSERT INTO watch_later VALUES (?, ?, ?, ?, ?)", wl_rows)
-        except Exception as e:
+        except _LOAD_ERRORS as e:
             console.print(f"[yellow]Warning loading watch later to DuckDB: {e}[/yellow]")
 
     # 4. Curated Playlists (to_watch + development)
@@ -289,7 +293,7 @@ def init_duckdb_tables() -> None:
                 for vid, val in _read_triage_cache(t_cache_path).items()
             ]
             con.executemany("INSERT INTO triage_cache VALUES (?, ?, ?, ?, ?, ?, ?)", triage_rows)
-        except Exception:
+        except _LOAD_ERRORS:
             pass
 
     con.close()

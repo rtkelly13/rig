@@ -75,7 +75,7 @@ def get_api_key() -> str:
             timeout=15,
         )
         return res.stdout.strip()
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         console.print(f"[red]Error retrieving TYPESAFE_API_KEY from 1Password: {e}[/red]")
         sys.exit(1)
 
@@ -89,6 +89,6 @@ def find_vault_indexed_video_ids(vault_path: Path) -> set[str]:
             content = md.read_text(encoding="utf-8", errors="ignore")
             for m in yt_regex.finditer(content):
                 ids.add(m.group(1))
-        except Exception:
+        except OSError:
             continue
     return ids

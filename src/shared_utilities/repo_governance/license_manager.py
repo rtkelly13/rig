@@ -365,7 +365,7 @@ def audit_spdx_headers(
                     header = "".join([f.readline() for _ in range(15)]).lower()
                     if spdx_marker not in header:
                         missing.append(file_path.relative_to(repo_path))
-            except Exception:
+            except OSError:
                 continue
 
     return SPDXScanResult(total_files=total, missing_spdx=missing)

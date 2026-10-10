@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Confirm
@@ -10,6 +12,7 @@ from .context import StepContext
 from .registry import Step
 
 console = Console()
+logger = logging.getLogger(__name__)
 
 
 def print_step_header(step: Step, total_steps: int) -> None:
@@ -60,6 +63,7 @@ def execute_step(step: Step, ctx: StepContext, total_steps: int) -> bool:
             try:
                 step.skip_handler(ctx)
             except Exception as e:
+                logger.error("Skip handler for step %r failed", step.name, exc_info=True)
                 console.print(f"[bold yellow]Skip handler for '{step.name}' encountered: {e}[/bold yellow]")
         else:
             console.print(f"[dim]Skipped: {step.name}[/dim]")

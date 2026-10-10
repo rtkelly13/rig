@@ -1,3 +1,4 @@
+import http.client
 import json
 import urllib.request
 from http.client import HTTPResponse
@@ -34,7 +35,7 @@ def fetch_latest_release(action_repo: str) -> ActionPin | None:
         with _open_https(req) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             tag_name = data.get("tag_name")
-    except Exception:
+    except (OSError, ValueError, http.client.HTTPException):
         tag_name = None
 
     if not tag_name:
@@ -46,7 +47,7 @@ def fetch_latest_release(action_repo: str) -> ActionPin | None:
                 tags = json.loads(resp.read().decode("utf-8"))
                 if tags:
                     tag_name = tags[0].get("name")
-        except Exception:
+        except (OSError, ValueError, LookupError, http.client.HTTPException):
             return None
 
     if not tag_name:
@@ -60,7 +61,7 @@ def fetch_latest_release(action_repo: str) -> ActionPin | None:
             commit_data = json.loads(resp.read().decode("utf-8"))
             sha = commit_data.get("sha")
             return ActionPin(sha=sha, tag=tag_name) if sha else None
-    except Exception:
+    except (OSError, ValueError, http.client.HTTPException):
         return None
 
 

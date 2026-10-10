@@ -8,7 +8,7 @@ from pathlib import Path
 
 import frontmatter
 
-from shared_utilities.obsidian.utils import normalize_url
+from shared_utilities.obsidian.utils import FRONTMATTER_ERRORS, normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def find_duplicates(vault_path: Path) -> dict[str, list[Path]]:
                         title_map[title_key] = []
                     title_map[title_key].append(md_file)
 
-        except Exception as e:
+        except FRONTMATTER_ERRORS as e:
             logger.error(f"Error reading {md_file}: {e}")
 
     raw_dupes: dict[str, list[Path]] = {}
@@ -104,7 +104,7 @@ def find_duplicates(vault_path: Path) -> dict[str, list[Path]]:
                             break
                     if not linked:
                         remaining_social.append(sp)
-                except Exception:
+                except FRONTMATTER_ERRORS:
                     remaining_social.append(sp)
 
             true_dupes = resources + remaining_social

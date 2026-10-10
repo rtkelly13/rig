@@ -43,7 +43,7 @@ def inject_agent_browser_shell_helpers(dry_run: bool = False) -> None:
         if "AGENT_BROWSER_PROFILE" not in content:
             profile_file.write_text(content + snippet, encoding="utf-8")
             console.print(f"[bold green]✓ Injected Agent Browser shell helpers into {profile_file.name}[/bold green]")
-    except Exception as e:
+    except (OSError, UnicodeError) as e:
         console.print(f"[yellow]Could not update shell profile for agent browser: {e}[/yellow]")
 
 

@@ -177,7 +177,7 @@ def save_claude_settings(path: Path, data: dict[str, object]) -> bool:
             f.write("\n")
         staging.replace(path)
         return True
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         staging.unlink(missing_ok=True)
         console.print(f"[red]Failed to write Claude settings: {e}[/red]")
         return False

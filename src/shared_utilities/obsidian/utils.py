@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import yaml
+
 if TYPE_CHECKING:
     import frontmatter
 
@@ -19,6 +21,10 @@ if TYPE_CHECKING:
 _LINE_RE = re.compile(r"^\- \[(?P<check>[ xX])\] (?P<body>.*) \^(?P<id>bm\-[0-9a-f]{10})\s*$")
 
 logger = logging.getLogger(__name__)
+
+#: What reading or writing a note's frontmatter can raise: file I/O, undecodable text, malformed YAML,
+#: or YAML that does not load as a mapping.
+FRONTMATTER_ERRORS: tuple[type[Exception], ...] = (OSError, ValueError, TypeError, yaml.YAMLError)
 
 
 def clean_ws(s: str) -> str:
@@ -73,7 +79,7 @@ def is_http_url(url: str) -> bool:
     """Check if URL is HTTP or HTTPS."""
     try:
         s = urllib.parse.urlsplit(url)
-    except Exception:
+    except ValueError:
         return False
     return s.scheme in {"http", "https"}
 
@@ -130,12 +136,12 @@ def resolve_url(url: str, timeout: float = 5.0) -> str:
         # Use a HEAD request first to be efficient
         r = httpx.head(url, follow_redirects=True, timeout=timeout)
         return str(r.url)
-    except Exception:
+    except (httpx.HTTPError, httpx.InvalidURL):
         # Fallback to GET if HEAD is not supported/fails
         try:
             with httpx.stream("GET", url, follow_redirects=True, timeout=timeout) as r:
                 return str(r.url)
-        except Exception:
+        except (httpx.HTTPError, httpx.InvalidURL):
             return url
 
 
@@ -589,7 +595,7 @@ def get_vault_urls(vault_root: Path) -> dict[str, Path]:
             if match:
                 url = normalize_url(match.group(2).strip())
                 url_map[url] = md_file
-        except Exception:
+        except (OSError, ValueError):
             continue
     return url_map
 
