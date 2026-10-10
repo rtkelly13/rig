@@ -13,6 +13,7 @@ Guideline
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
@@ -101,7 +102,8 @@ class RankedNote(TypedDict):
 # ── Link integrity ────────────────────────────────────────────────────────────
 
 
-class BrokenLink(TypedDict):
+@dataclass(frozen=True, slots=True)
+class BrokenLink:
     """A wikilink pointing to a non-existent note."""
 
     source: str
@@ -110,7 +112,8 @@ class BrokenLink(TypedDict):
     context: str
 
 
-class UnlinkedMention(TypedDict):
+@dataclass(frozen=True, slots=True)
+class UnlinkedMention:
     """A note title appearing in text without a wikilink."""
 
     source: str
@@ -118,11 +121,20 @@ class UnlinkedMention(TypedDict):
     target: str
 
 
-class LinkReport(TypedDict):
+@dataclass(frozen=True, slots=True)
+class LinkReport:
     """Combined output of ``run_list_links``."""
 
-    broken: list[BrokenLink]
-    unlinked: list[UnlinkedMention]
+    broken: tuple[BrokenLink, ...]
+    unlinked: tuple[UnlinkedMention, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FixLinksResult:
+    """Output of ``run_fix_links``."""
+
+    broken_found: int
+    fixed: int
 
 
 # ── Web cache ─────────────────────────────────────────────────────────────────

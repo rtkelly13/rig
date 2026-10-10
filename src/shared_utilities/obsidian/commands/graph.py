@@ -26,7 +26,7 @@ def graph_list_broken() -> None:
 
     config = Config()
     report = run_list_links(config.tvs_vault_path, log=console.print)
-    if not report["broken"] and not report["unlinked"]:
+    if not report.broken and not report.unlinked:
         console.print("[green]✓ No broken links or unlinked mentions found.[/green]")
 
 
@@ -41,7 +41,7 @@ def graph_fix_broken(apply: bool = typer.Option(False, "--apply", help="Apply fi
 
     config = Config()
     result = run_fix_links(config.tvs_vault_path, log=console.print)
-    console.print(f"[green]✓ Fixed {result['fixed']} of {result['broken_found']} broken links.[/green]")
+    console.print(f"[green]✓ Fixed {result.fixed} of {result.broken_found} broken links.[/green]")
 
 
 @graph_orphans_app.command("list")
@@ -66,7 +66,7 @@ def graph_link_orphans(apply: bool = typer.Option(False, "--apply", help="Apply 
 
     config = Config()
     result = run_link_orphans(config.tvs_vault_path, log=console.print)
-    console.print(f"[green]✓ Linked {result['linked']} of {result['orphans_found']} orphan notes.[/green]")
+    console.print(f"[green]✓ Linked {result.linked} of {result.orphans_found} orphan notes.[/green]")
 
 
 @graph_app.command("hubs")
@@ -79,9 +79,7 @@ def graph_hubs(apply: bool = typer.Option(False, "--apply", help="Create or upda
         return
 
     result = run_root_hub(log=console.print)
-    console.print(
-        f"[green]✓ Created {result['hubs_created']} hubs and added {result['links_added']} root links.[/green]"
-    )
+    console.print(f"[green]✓ Created {result.hubs_created} hubs and added {result.links_added} root links.[/green]")
 
 
 @graph_app.command("lint")
@@ -165,18 +163,18 @@ def graph_folder_scores() -> None:
     table.add_column("Dupes", justify="right", style="yellow")
     table.add_column("Score", justify="right", style="bold green")
 
-    for folder, s in sorted(stats.items(), key=lambda item: item[1]["score"]):
+    for folder, s in sorted(stats.items(), key=lambda item: item[1].score):
         score_color = "green"
-        if s["score"] < 90:
+        if s.score < 90:
             score_color = "yellow"
-        if s["score"] < 70:
+        if s.score < 70:
             score_color = "red"
         table.add_row(
             folder,
-            str(s["total_notes"]),
-            str(s["metadata_errors"]),
-            str(s["duplicates"]),
-            f"[{score_color}]{s['score']:.1f}[/]",
+            str(s.total_notes),
+            str(s.metadata_errors),
+            str(s.duplicates),
+            f"[{score_color}]{s.score:.1f}[/]",
         )
 
     console.print(table)

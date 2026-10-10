@@ -22,8 +22,12 @@ from shared_utilities.obsidian.lint_rules import (
     LINT_MISSING_TYPE,
     LINT_UNKNOWN_TYPE,
     FilenameIssue,
+    FilenameReport,
     FolderLintStats,
+    LintReport,
     MetadataFailure,
+    MetadataReport,
+    MetadataReportItem,
     ScoredDuplicate,
     filename_issue_specs,
     needs_filename_cleanup,
@@ -31,6 +35,7 @@ from shared_utilities.obsidian.lint_rules import (
     suggested_type,
     windows_portability_issue_reason,
 )
+from shared_utilities.obsidian.note_meta import NoteMeta, read_note_meta
 from shared_utilities.obsidian.utils import FRONTMATTER_ERRORS, dump_frontmatter, suggest_clean_filename_stem
 from shared_utilities.typed_json import try_decode
 
@@ -47,6 +52,7 @@ class _LoadedNote:
     """A note's frontmatter and the lint codes it opts out of, or why it could not be read."""
 
     metadata: Mapping[str, object] = field(default_factory=dict[str, object])
+    meta: NoteMeta = field(default_factory=NoteMeta)
     ignored_codes: frozenset[str] = frozenset()
     error: Exception | None = None
 
@@ -54,17 +60,6 @@ class _LoadedNote:
 def _ignored_codes(value: object) -> frozenset[str]:
     items: list[object] = [value] if isinstance(value, str) else try_decode(list[object], value) or []
     return frozenset(text.upper() for text in (str(item).strip() for item in items) if text)
-
-
-@dataclass(slots=True)
-class _FilenameReport:
-    """One file's filename findings in the JSON report; `codes` fills in as findings arrive."""
-
-    path: str
-    severity: str
-    reason: str
-    suggested_path: str
-    codes: list[str] = field(default_factory=list)
 
 
 class VaultLinter:
@@ -125,29 +120,19 @@ class VaultLinter:
             metadata: dict[str, object] = _load_frontmatter(md_file).metadata
         except FRONTMATTER_ERRORS as exc:
             return _LoadedNote(error=exc)
-        ignores = metadata.get("lint_ignore") or metadata.get("lint-ignore")
-        return _LoadedNote(metadata, _ignored_codes(ignores))
+        meta = read_note_meta(metadata)
+        return _LoadedNote(metadata, meta, _ignored_codes(meta.lint_ignore or meta.lint_ignore_kebab))
 
     def _is_ignored(self, ignored_codes: frozenset[str], code: str) -> bool:
         return code.upper() in ignored_codes or "ALL" in ignored_codes or "TVS" in ignored_codes
 
     def _build_metadata_failure(self, path: Path, code: str, reason: str, severity: str) -> MetadataFailure:
-        return {"path": path, "code": code, "reason": reason, "severity": severity}
-
-    def _empty_folder_stats(self) -> FolderLintStats:
-        return {
-            "metadata_errors": 0,
-            "metadata_warnings": 0,
-            "filename_issues": 0,
-            "duplicates": 0,
-            "total_notes": 0,
-            "score": 100.0,
-        }
+        return MetadataFailure(path=path, code=code, reason=reason, severity=severity)
 
     def _folder_stats_for(self, folder_stats: dict[str, FolderLintStats], key: str) -> FolderLintStats:
         stats = folder_stats.get(key)
         if stats is None:
-            stats = self._empty_folder_stats()
+            stats = FolderLintStats()
             folder_stats[key] = stats
         return stats
 
@@ -165,15 +150,16 @@ class VaultLinter:
     ) -> None:
         if self._is_ignored(ignored_codes, code):
             return
-        issue: FilenameIssue = {
-            "path": path,
-            "code": code,
-            "reason": reason,
-            "severity": severity,
-            "suggested_stem": suggested_stem,
-            "suggested_path": suggested_path,
-        }
-        issues.append(issue)
+        issues.append(
+            FilenameIssue(
+                path=path,
+                code=code,
+                reason=reason,
+                severity=severity,
+                suggested_stem=suggested_stem,
+                suggested_path=suggested_path,
+            )
+        )
 
     def _filename_reason(self, path: Path, suggested_stem: str) -> str:
         relative_path = path.relative_to(self.vault_path)
@@ -191,7 +177,7 @@ class VaultLinter:
                 continue
 
             note = self._load_note(md_file)
-            post, ignored_codes = note.metadata, note.ignored_codes
+            meta, ignored_codes = note.meta, note.ignored_codes
             if note.error is not None:
                 logger.error(f"Error inspecting filename for {md_file}: {note.error}")
                 continue
@@ -199,9 +185,9 @@ class VaultLinter:
             portability_reason = windows_portability_issue_reason(relative_path)
             suggested_stem = suggest_clean_filename_stem(
                 md_file.stem,
-                title=str(post.get("title") or ""),
-                source_url=str(post.get("source") or post.get("url") or ""),
-                related_article=str(post.get("related_article") or ""),
+                title=meta.title or "",
+                source_url=meta.source or meta.url or "",
+                related_article=meta.related_article or "",
             )
             if portability_reason is not None:
                 suggested_stem = portable_windows_stem(suggested_stem or md_file.stem)
@@ -230,9 +216,9 @@ class VaultLinter:
                 )
         deduped: dict[Path, dict[str, FilenameIssue]] = {}
         for issue in issues:
-            deduped.setdefault(issue["path"], {})[issue["code"]] = issue
+            deduped.setdefault(issue.path, {})[issue.code] = issue
         unique = [issue for by_code in deduped.values() for issue in by_code.values()]
-        return sorted(unique, key=lambda item: (str(item["path"]), item["code"]))
+        return sorted(unique, key=lambda item: (str(item.path), item.code))
 
     def _rewrite_wikilinks_in_text(self, content: str, old_path: Path, new_path: Path) -> str:
         old_rel = old_path.relative_to(self.vault_path).as_posix()
@@ -274,14 +260,14 @@ class VaultLinter:
         """Rename pre-existing notes with ugly filenames and update wikilinks."""
         issue_map: dict[Path, FilenameIssue] = {}
         for issue in self.find_filename_issues():
-            issue_map.setdefault(issue["path"], issue)
+            issue_map.setdefault(issue.path, issue)
         issues = list(issue_map.values())
         renamed = 0
         skipped = 0
 
         for issue in issues:
-            path = issue["path"]
-            target = issue["suggested_path"]
+            path = issue.path
+            target = issue.suggested_path
             if not path.exists():
                 skipped += 1
                 continue
@@ -333,8 +319,7 @@ class VaultLinter:
                     )
                 )
                 continue
-            note_type_value = post.get("type")
-            note_type = note_type_value if isinstance(note_type_value, str) else None
+            note_type = note.meta.type
 
             if not note_type:
                 suggested = suggested_type(md_file.relative_to(self.vault_path))
@@ -395,8 +380,7 @@ class VaultLinter:
 
             try:
                 post = _load_frontmatter(md_file)
-                current_type_value = post.get("type")
-                current_type = current_type_value if isinstance(current_type_value, str) else None
+                current_type = read_note_meta(post.metadata).type
 
                 needs_update = (
                     not current_type
@@ -446,13 +430,13 @@ class VaultLinter:
                     return bool(isinstance(v, list) and not v)
 
                 # 1. Backfill or Refine 'type'
-                current_type = post.get("type")
+                meta = read_note_meta(post.metadata)
+                note_type = meta.type
                 suggested = suggested_type(md_file.relative_to(self.vault_path))
 
-                if not current_type or current_type == "note":
+                if not note_type or note_type == "note":
                     post.metadata["type"] = suggested
-
-                note_type = post.get("type")
+                    note_type = suggested
 
                 # 2. Backfill 'status' and 'created' (Common for all)
                 if is_field_empty(post.metadata, "status"):
@@ -485,14 +469,13 @@ class VaultLinter:
 
                 # 3c. Social Source Restoration
                 if note_type == "social" and is_field_empty(post.metadata, "source"):
-                    article = post.get("related_article")
-                    if isinstance(article, str) and article:
+                    article = meta.related_article
+                    if article:
                         article_name = re.sub(r"\[\[(.*?)\]\]", r"\1", article).replace(".md", "").strip()
                         for res_file in (self.vault_path / "Resources").rglob("*.md"):
                             if res_file.stem == article_name:
-                                res_post = _load_frontmatter(res_file)
-                                resource_source = res_post.get("source")
-                                if isinstance(resource_source, str) and resource_source:
+                                resource_source = read_note_meta(_load_frontmatter(res_file).metadata).source
+                                if resource_source:
                                     post.metadata["source"] = resource_source
                                     break
 
@@ -571,18 +554,17 @@ class VaultLinter:
                 name_penalty = 1000 if "(1)" in f.name else 0
                 folder_bonus = 50 if "Inbox-Resources" not in str(f) else 0
                 score = word_count + folder_bonus - name_penalty
-                scored_files.append({"path": f, "score": score, "len": len(content)})
+                scored_files.append(ScoredDuplicate(path=f, score=score))
 
             if not scored_files:
                 continue
 
-            scored_files.sort(key=lambda item: item["score"], reverse=True)
-            winner = scored_files[0]["path"]
-            losers = [x["path"] for x in scored_files[1:]]
+            scored_files.sort(key=lambda item: item.score, reverse=True)
+            best = scored_files[0]
+            winner = best.path
+            losers = [x.path for x in scored_files[1:]]
 
-            console.print(
-                f"  [green]Winner:[/green] {winner.relative_to(self.vault_path)} (Score: {scored_files[0]['score']})"
-            )
+            console.print(f"  [green]Winner:[/green] {winner.relative_to(self.vault_path)} (Score: {best.score})")
 
             for loser in losers:
                 if not loser.exists():
@@ -620,24 +602,24 @@ class VaultLinter:
 
         # 1. Process metadata failures
         for fail in metadata_failures:
-            key = get_key(fail["path"])
+            key = get_key(fail.path)
             stats = self._folder_stats_for(folder_stats, key)
-            if fail["severity"] == "warning":
-                stats["metadata_warnings"] += 1
+            if fail.severity == "warning":
+                stats.metadata_warnings += 1
             else:
-                stats["metadata_errors"] += 1
+                stats.metadata_errors += 1
 
         # 1b. Process filename issues
         for issue in filename_issues:
-            key = get_key(issue["path"])
+            key = get_key(issue.path)
             stats = self._folder_stats_for(folder_stats, key)
-            stats["filename_issues"] += 1
+            stats.filename_issues += 1
 
         # 2. Process duplicates
         for dup in duplicate_failures:
-            key = get_key(dup["path"])
+            key = get_key(dup.path)
             stats = self._folder_stats_for(folder_stats, key)
-            stats["duplicates"] += 1
+            stats.duplicates += 1
 
         # 3. Count total notes per folder
         for md_file in self.vault_path.rglob("*.md"):
@@ -645,43 +627,19 @@ class VaultLinter:
                 continue
             key = get_key(md_file)
             stats = self._folder_stats_for(folder_stats, key)
-            stats["total_notes"] += 1
+            stats.total_notes += 1
 
         # 4. Calculate Scores (0-100, where 100 is perfect)
-        for _key, stats in folder_stats.items():
-            total = stats["total_notes"]
-            if total == 0:
-                stats["score"] = 100.0
-                continue
-
-            # A. Linting Penalty (Errors and Dupes)
-            # Weighted penalty per note
-            lint_penalty = (
-                (stats["metadata_errors"] * 5)
-                + (stats["metadata_warnings"] * 2)
-                + (stats["filename_issues"] * 2)
-                + (stats["duplicates"] * 10)
-            )
-            lint_score = 100.0 - (lint_penalty / total)
-
-            # B. Size Penalty (Inversely scored, lower bound 12)
-            # Folders with > 12 notes start losing points for being 'overcrowded'
-            size_penalty = 0.0
-            if total > 12:
-                # Penalty increases as total increases beyond 12
-                # e.g., 20 notes = (20-12)*0.5 = 4pts penalty
-                # 50 notes = (50-12)*0.5 = 19pts penalty
-                size_penalty = (total - 12) * 0.5
-
-            stats["score"] = max(0.0, lint_score - size_penalty)
+        for stats in folder_stats.values():
+            stats.rescore()
 
         return folder_stats
 
     def run_lint(self):
         """Run all linting checks."""
         metadata_failures = self.find_metadata_failures()
-        metadata_errors = [item for item in metadata_failures if item["severity"] == "error"]
-        metadata_warnings = [item for item in metadata_failures if item["severity"] == "warning"]
+        metadata_errors = [item for item in metadata_failures if item.severity == "error"]
+        metadata_warnings = [item for item in metadata_failures if item.severity == "warning"]
         filename_issues = self.find_filename_issues()
         duplicates = self.find_duplicates()
 
@@ -689,29 +647,29 @@ class VaultLinter:
         if metadata_errors:
             console.print(f"[bold red]Found {len(metadata_errors)} metadata errors:[/bold red]")
             for fail in metadata_errors:
-                console.print(f"  - [red]{fail['code']}[/red] {fail['reason']}: {fail['path'].name}")
+                console.print(f"  - [red]{fail.code}[/red] {fail.reason}: {fail.path.name}")
             success = False
 
         if metadata_warnings:
             console.print(f"\n[bold yellow]Found {len(metadata_warnings)} metadata warnings:[/bold yellow]")
             for fail in metadata_warnings:
-                console.print(f"  - [yellow]{fail['code']}[/yellow] {fail['reason']}: {fail['path'].name}")
+                console.print(f"  - [yellow]{fail.code}[/yellow] {fail.reason}: {fail.path.name}")
 
         if filename_issues:
             grouped_filename_issues: dict[Path, list[FilenameIssue]] = {}
             for issue in filename_issues:
-                grouped_filename_issues.setdefault(issue["path"], []).append(issue)
+                grouped_filename_issues.setdefault(issue.path, []).append(issue)
 
             console.print(f"\n[bold yellow]Found {len(filename_issues)} filename issues:[/bold yellow]")
             for path, issue_group in grouped_filename_issues.items():
                 issue = issue_group[0]
-                codes = ", ".join(item["code"] for item in issue_group)
-                rel_path = issue["path"].relative_to(self.vault_path)
+                codes = ", ".join(item.code for item in issue_group)
+                rel_path = issue.path.relative_to(self.vault_path)
                 console.print(
                     "  - "
                     f"[yellow]{codes}[/yellow] {rel_path}: "
-                    f"{self._filename_reason(path, issue['suggested_stem'])} -> "
-                    f"suggest [cyan]{issue['suggested_path'].name}[/cyan]"
+                    f"{self._filename_reason(path, issue.suggested_stem)} -> "
+                    f"suggest [cyan]{issue.suggested_path.name}[/cyan]"
                 )
 
         if duplicates:
@@ -726,61 +684,52 @@ class VaultLinter:
             console.print("[green]✓ Vault is clean. (Required metadata present, no duplicates detected).[/green]")
         return success
 
-    def lint_report(self) -> dict[str, object]:
+    def _report_item(self, failure: MetadataFailure) -> MetadataReportItem:
+        return MetadataReportItem(
+            path=str(failure.path.relative_to(self.vault_path)),
+            code=failure.code,
+            reason=failure.reason,
+            severity=failure.severity,
+        )
+
+    def lint_report(self) -> LintReport:
         metadata_failures = self.find_metadata_failures()
-        metadata_errors = [item for item in metadata_failures if item["severity"] == "error"]
-        metadata_warnings = [item for item in metadata_failures if item["severity"] == "warning"]
+        metadata_errors = [item for item in metadata_failures if item.severity == "error"]
+        metadata_warnings = [item for item in metadata_failures if item.severity == "warning"]
         filename_issues = self.find_filename_issues()
         duplicates = self.find_duplicates()
 
-        grouped_filename_issues: dict[str, _FilenameReport] = {}
+        grouped_filename_issues: dict[str, FilenameReport] = {}
         for issue in filename_issues:
-            rel_path = str(issue["path"].relative_to(self.vault_path))
+            rel_path = str(issue.path.relative_to(self.vault_path))
             grouped = grouped_filename_issues.get(rel_path)
             if grouped is None:
-                grouped = grouped_filename_issues[rel_path] = _FilenameReport(
+                grouped = grouped_filename_issues[rel_path] = FilenameReport(
                     path=rel_path,
-                    severity=issue["severity"],
-                    reason=self._filename_reason(issue["path"], issue["suggested_stem"]),
-                    suggested_path=str(issue["suggested_path"].relative_to(self.vault_path)),
+                    severity=issue.severity,
+                    reason=self._filename_reason(issue.path, issue.suggested_stem),
+                    suggested_path=str(issue.suggested_path.relative_to(self.vault_path)),
                 )
-            grouped.codes.append(issue["code"])
+            grouped.codes.append(issue.code)
 
-        return {
-            "ok": len(metadata_errors) == 0 and len(duplicates) == 0,
-            "vault_path": str(self.vault_path),
-            "metadata": {
-                "errors": [
-                    {
-                        "path": str(item["path"].relative_to(self.vault_path)),
-                        "code": item["code"],
-                        "reason": item["reason"],
-                        "severity": item["severity"],
-                    }
-                    for item in metadata_errors
-                ],
-                "warnings": [
-                    {
-                        "path": str(item["path"].relative_to(self.vault_path)),
-                        "code": item["code"],
-                        "reason": item["reason"],
-                        "severity": item["severity"],
-                    }
-                    for item in metadata_warnings
-                ],
-            },
-            "filenames": [
-                asdict(item) for item in sorted(grouped_filename_issues.values(), key=lambda item: item.path)
-            ],
-            "duplicates": {
+        return LintReport(
+            ok=len(metadata_errors) == 0 and len(duplicates) == 0,
+            vault_path=str(self.vault_path),
+            metadata=MetadataReport(
+                errors=tuple(self._report_item(item) for item in metadata_errors),
+                warnings=tuple(self._report_item(item) for item in metadata_warnings),
+            ),
+            filenames=tuple(sorted(grouped_filename_issues.values(), key=lambda item: item.path)),
+            duplicates={
                 key: [str(path.relative_to(self.vault_path)) for path in files] for key, files in duplicates.items()
             },
-        }
+        )
 
 
 def run_vault_lint(vault_path: Path | None = None, *, json_output: bool = False):
     linter = VaultLinter(vault_path)
     if json_output:
-        console.print_json(json.dumps(linter.lint_report(), default=str))
-        return linter.lint_report()["ok"]
+        report = linter.lint_report()
+        console.print_json(json.dumps(asdict(report), default=str))
+        return report.ok
     return linter.run_lint()

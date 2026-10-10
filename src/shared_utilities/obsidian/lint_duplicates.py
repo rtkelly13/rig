@@ -8,6 +8,7 @@ from pathlib import Path
 
 import frontmatter
 
+from shared_utilities.obsidian.note_meta import read_note_meta
 from shared_utilities.obsidian.utils import FRONTMATTER_ERRORS, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -33,12 +34,12 @@ def find_duplicates(vault_path: Path) -> dict[str, list[Path]]:
 
         try:
             content = md_file.read_text(encoding="utf-8")
-            post = frontmatter.loads(content)
-            url = post.get("source")
-            is_social = post.get("type") == "social" or "Social Media Posts" in str(md_file)
+            meta = read_note_meta(frontmatter.loads(content).metadata)
+            url = meta.source
+            is_social = meta.type == "social" or "Social Media Posts" in str(md_file)
 
             # 1. URL Duplication Detection
-            if url and isinstance(url, str):
+            if url:
                 norm_url = normalize_url(url)
                 if norm_url:
                     if norm_url not in url_map:
@@ -47,8 +48,7 @@ def find_duplicates(vault_path: Path) -> dict[str, list[Path]]:
 
             # 2. Title Duplication Detection (Focus on PARA Resources/Areas/Projects)
             if not is_social:
-                title_value = post.get("title")
-                title = title_value if isinstance(title_value, str) and title_value else md_file.stem
+                title = meta.title or md_file.stem
                 if md_file.parent.name == md_file.stem:
                     continue
 
@@ -86,8 +86,8 @@ def find_duplicates(vault_path: Path) -> dict[str, list[Path]]:
             remaining_social: list[Path] = []
             for sp in social_posts:
                 try:
-                    sp_post = _load_frontmatter(sp)
-                    related = str(sp_post.get("related_article") or "").replace("\n", " ").strip()
+                    sp_meta = read_note_meta(_load_frontmatter(sp).metadata)
+                    related = (sp_meta.related_article or "").replace("\n", " ").strip()
                     sp_content = sp.read_text(encoding="utf-8")
 
                     linked = False

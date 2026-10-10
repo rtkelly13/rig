@@ -289,8 +289,8 @@ def test_run_link_orphans_links_and_counts(mock_native, mock_vault_path, mock_va
 
     result = run_link_orphans(mock_vault, log=logs.append)
 
-    assert result["orphans_found"] >= 2
-    assert result["linked"] == 1
+    assert result.orphans_found >= 2
+    assert result.linked == 1
     assert any("Resources/Orphan.md -> Resources.md" in msg for msg in logs)
     assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text()
 
@@ -305,7 +305,7 @@ def test_run_link_orphans_without_log_still_counts(mock_native, mock_vault_path,
     result = run_link_orphans(mock_vault)
 
     # the linked counter is independent of the optional log callback
-    assert result["linked"] == 1
+    assert result.linked == 1
     assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text()
 
 
@@ -322,13 +322,13 @@ def test_run_root_hub_logs_links_and_is_idempotent(mock_native, mock_vault_path,
     logs: list[str] = []
 
     first = run_root_hub(log=logs.append)
-    assert first["hubs_created"] >= 1
-    assert first["links_added"] >= 1
+    assert first.hubs_created >= 1
+    assert first.links_added >= 1
     assert any("Linked Projects/P1.md" in msg for msg in logs)
 
     second = run_root_hub(log=logs.append)
-    assert second["hubs_created"] == 0
-    assert second["links_added"] == 0
+    assert second.hubs_created == 0
+    assert second.links_added == 0
 
 
 @patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
@@ -343,4 +343,4 @@ def test_run_root_hub_with_existing_home(mock_native, mock_vault_path, mock_vaul
     home_content = (mock_vault / "Home.md").read_text()
     assert "# Existing Home" in home_content
     assert "[[Resources]]" in home_content
-    assert result["hubs_created"] >= 2  # Areas.md + Resources.md at minimum
+    assert result.hubs_created >= 2  # Areas.md + Resources.md at minimum

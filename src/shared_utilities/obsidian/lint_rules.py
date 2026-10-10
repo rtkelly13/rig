@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import TypedDict
 
 from shared_utilities.obsidian.utils import looks_like_urlish_stem, sanitize_filename
 
 
-class MetadataFailure(TypedDict):
+@dataclass(frozen=True, slots=True)
+class MetadataFailure:
     path: Path
     code: str
     reason: str
     severity: str
 
 
-class FilenameIssue(TypedDict):
+@dataclass(frozen=True, slots=True)
+class FilenameIssue:
     path: Path
     code: str
     reason: str
@@ -26,19 +27,35 @@ class FilenameIssue(TypedDict):
     suggested_path: Path
 
 
-class ScoredDuplicate(TypedDict):
+@dataclass(frozen=True, slots=True)
+class ScoredDuplicate:
     path: Path
     score: int
-    len: int
 
 
-class FolderLintStats(TypedDict):
-    metadata_errors: int
-    metadata_warnings: int
-    filename_issues: int
-    duplicates: int
-    total_notes: int
-    score: float
+@dataclass(slots=True)
+class FolderLintStats:
+    """One folder's finding counts, tallied as findings arrive, then scored by `rescore`."""
+
+    metadata_errors: int = 0
+    metadata_warnings: int = 0
+    filename_issues: int = 0
+    duplicates: int = 0
+    total_notes: int = 0
+    score: float = 100.0
+
+    def rescore(self) -> None:
+        """Score 0-100: weighted lint findings per note, less 0.5 per note past 12 for overcrowding."""
+        total = self.total_notes
+        if total == 0:
+            self.score = 100.0
+            return
+        lint_penalty = (
+            self.metadata_errors * 5 + self.metadata_warnings * 2 + self.filename_issues * 2 + self.duplicates * 10
+        )
+        lint_score = 100.0 - (lint_penalty / total)
+        size_penalty = (total - 12) * 0.5 if total > 12 else 0.0
+        self.score = max(0.0, lint_score - size_penalty)
 
 
 LINT_INVALID_FRONTMATTER = "TVS000"
@@ -181,3 +198,41 @@ def suggested_type(rel_path: PurePath) -> str | None:
     if "Areas" in rel_str:
         return "area"
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataReportItem:
+    """One metadata finding in the JSON report, its path relative to the vault."""
+
+    path: str
+    code: str
+    reason: str
+    severity: str
+
+
+@dataclass(slots=True)
+class FilenameReport:
+    """One file's filename findings in the JSON report; `codes` fills in as findings arrive."""
+
+    path: str
+    severity: str
+    reason: str
+    suggested_path: str
+    codes: list[str] = field(default_factory=list[str])
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataReport:
+    errors: tuple[MetadataReportItem, ...]
+    warnings: tuple[MetadataReportItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LintReport:
+    """The `graph lint --json` report; `asdict` gives its JSON shape."""
+
+    ok: bool
+    vault_path: str
+    metadata: MetadataReport
+    filenames: tuple[FilenameReport, ...]
+    duplicates: dict[str, list[str]]

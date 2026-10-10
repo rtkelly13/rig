@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from shared_utilities.obsidian.models.types import BrokenLink, LinkReport, UnlinkedMention
+from shared_utilities.obsidian.models.types import BrokenLink, FixLinksResult, LinkReport, UnlinkedMention
 from shared_utilities.obsidian.orphan_manager import get_all_md_files
 
 
@@ -120,15 +120,15 @@ def run_list_links(root: Path, log: Callable[[str], None] | None = None) -> Link
         if broken:
             log("[bold red]Broken Links:[/bold red]")
             for b in broken:
-                log(f"  {b['source']}:{b['line']} -> [[{b['target']}]]")
+                log(f"  {b.source}:{b.line} -> [[{b.target}]]")
         if unlinked:
             log("\n[bold yellow]Unlinked Mentions:[/bold yellow]")
             for u in unlinked[:20]:  # Limit output
-                log(f"  {u['source']} mentions [[{u['mention']}]]")
+                log(f"  {u.source} mentions [[{u.mention}]]")
             if len(unlinked) > 20:
                 log(f"  ... and {len(unlinked) - 20} more.")
 
-    return LinkReport(broken=broken, unlinked=unlinked)
+    return LinkReport(broken=tuple(broken), unlinked=tuple(unlinked))
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +139,7 @@ class _LinkFix:
     new: str
 
 
-def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> dict[str, int]:
+def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> FixLinksResult:
     vault_path = root / "Vault" if (root / "Vault").exists() else root
     md_files = get_all_md_files(vault_path)
     stem_to_paths: dict[str, list[str]] = {}
@@ -151,14 +151,14 @@ def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> dict[
     to_rewrite: dict[str, list[_LinkFix]] = {}
 
     for b in broken:
-        target = b["target"]
+        target = b.target
         stem = target.split("/")[-1]
         matches = stem_to_paths.get(stem, [])
         if len(matches) == 1:
             new_target = matches[0]
             if log:
-                log(f"Fixing {b['source']}: [[{target}]] -> [[{new_target}]]")
-            to_rewrite.setdefault(b["source"], []).append(_LinkFix(old=f"[[{target}]]", new=f"[[{new_target}]]"))
+                log(f"Fixing {b.source}: [[{target}]] -> [[{new_target}]]")
+            to_rewrite.setdefault(b.source, []).append(_LinkFix(old=f"[[{target}]]", new=f"[[{new_target}]]"))
             fixed_count += 1
 
     for rel_path, fixes in to_rewrite.items():
@@ -168,4 +168,4 @@ def run_fix_links(root: Path, log: Callable[[str], None] | None = None) -> dict[
             content = content.replace(fix.old, fix.new)
         abs_path.write_text(content, encoding="utf-8")
 
-    return {"broken_found": len(broken), "fixed": fixed_count}
+    return FixLinksResult(broken_found=len(broken), fixed=fixed_count)

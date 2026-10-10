@@ -3,7 +3,12 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from shared_utilities.obsidian.lint_manager import VaultLinter, run_vault_lint
-from shared_utilities.obsidian.lint_rules import filename_issue_specs, windows_portability_issue_reason
+from shared_utilities.obsidian.lint_rules import (
+    FilenameIssue,
+    MetadataReport,
+    filename_issue_specs,
+    windows_portability_issue_reason,
+)
 from shared_utilities.obsidian.utils import suggest_clean_filename_stem
 
 
@@ -30,10 +35,10 @@ title: Social Draft for https://twitter.com/JetBrains_Aqua
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert {issue["code"] for issue in issues} == {"TVS101", "TVS103", "TVS104", "TVS105"}
-    assert all(issue["path"] == ugly for issue in issues)
-    assert all(issue["suggested_stem"] == "jetbrains-aqua-social" for issue in issues)
-    assert all(issue["suggested_path"].name == "jetbrains-aqua-social.md" for issue in issues)
+    assert {issue.code for issue in issues} == {"TVS101", "TVS103", "TVS104", "TVS105"}
+    assert all(issue.path == ugly for issue in issues)
+    assert all(issue.suggested_stem == "jetbrains-aqua-social" for issue in issues)
+    assert all(issue.suggested_path.name == "jetbrains-aqua-social.md" for issue in issues)
 
 
 def test_suggest_clean_filename_stem_recovers_from_sanitized_url_stem():
@@ -152,8 +157,8 @@ title: Draw.IO
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert {issue["code"] for issue in issues} == {"TVS101", "TVS105"}
-    assert all(issue["suggested_path"].name == "draw-io.md" for issue in issues)
+    assert {issue.code for issue in issues} == {"TVS101", "TVS105"}
+    assert all(issue.suggested_path.name == "draw-io.md" for issue in issues)
 
 
 def test_find_filename_issues_flags_dot_heavy_stem(tmp_path):
@@ -178,8 +183,8 @@ title: n-gate.com. we can't both be right
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert {issue["code"] for issue in issues} == {"TVS101", "TVS105"}
-    assert all(issue["suggested_path"].name == "we-cant-both-be-right.md" for issue in issues)
+    assert {issue.code for issue in issues} == {"TVS101", "TVS105"}
+    assert all(issue.suggested_path.name == "we-cant-both-be-right.md" for issue in issues)
 
 
 def test_lint_ignore_suppresses_specific_filename_code(tmp_path):
@@ -207,7 +212,7 @@ title: Social Draft for https://twitter.com/JetBrains_Aqua
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert {issue["code"] for issue in issues} == {"TVS103", "TVS104", "TVS105"}
+    assert {issue.code for issue in issues} == {"TVS103", "TVS104", "TVS105"}
 
 
 def test_windows_portability_reason_flags_invalid_characters():
@@ -274,8 +279,8 @@ title: Guide to 1:1 Meetings
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert [issue["code"] for issue in issues] == ["TVS108"]
-    assert issues[0]["suggested_path"].name == "guide-to-1-1-meetings.md"
+    assert [issue.code for issue in issues] == ["TVS108"]
+    assert issues[0].suggested_path.name == "guide-to-1-1-meetings.md"
 
 
 def test_find_filename_issues_flags_windows_reserved_name_and_suggests_portable_name(tmp_path):
@@ -300,8 +305,8 @@ title: CON
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert [issue["code"] for issue in issues] == ["TVS108"]
-    assert issues[0]["suggested_path"].name == "con-device-name.md"
+    assert [issue.code for issue in issues] == ["TVS108"]
+    assert issues[0].suggested_path.name == "con-device-name.md"
 
 
 def test_metadata_failures_include_codes_and_ignore(tmp_path):
@@ -339,9 +344,9 @@ created: 2026-03-22 12:00
     failures = VaultLinter(vault).find_metadata_failures()
 
     assert len(failures) == 1
-    assert failures[0]["path"] == warned
-    assert failures[0]["code"] == "TVS005"
-    assert failures[0]["severity"] == "warning"
+    assert failures[0].path == warned
+    assert failures[0].code == "TVS005"
+    assert failures[0].severity == "warning"
 
 
 def test_folder_lint_stats_counts_filename_issues(tmp_path):
@@ -367,9 +372,9 @@ title: https://example.com/awesome-ai
 
     folder_key = next(iter(stats))
     assert folder_key.endswith("AI")
-    assert stats[folder_key]["filename_issues"] == 4
-    assert stats[folder_key]["metadata_errors"] == 0
-    assert stats[folder_key]["metadata_warnings"] == 0
+    assert stats[folder_key].filename_issues == 4
+    assert stats[folder_key].metadata_errors == 0
+    assert stats[folder_key].metadata_warnings == 0
 
 
 def test_cleanup_filenames_renames_note_and_updates_links(tmp_path):
@@ -477,8 +482,8 @@ def test_find_filename_issues_flags_non_ascii(tmp_path):
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert "TVS102" in {issue["code"] for issue in issues}
-    assert all(issue["suggested_stem"] == "cafe-notes" for issue in issues)
+    assert "TVS102" in {issue.code for issue in issues}
+    assert all(issue.suggested_stem == "cafe-notes" for issue in issues)
 
 
 def test_find_filename_issues_flags_handle_prefix(tmp_path):
@@ -487,7 +492,7 @@ def test_find_filename_issues_flags_handle_prefix(tmp_path):
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    assert "TVS106" in {issue["code"] for issue in issues}
+    assert "TVS106" in {issue.code for issue in issues}
 
 
 def test_find_filename_issues_flags_underscore_separators(tmp_path):
@@ -496,7 +501,7 @@ def test_find_filename_issues_flags_underscore_separators(tmp_path):
 
     issues = VaultLinter(vault).find_filename_issues()
 
-    codes = {issue["code"] for issue in issues}
+    codes = {issue.code for issue in issues}
     assert "TVS103" in codes
     assert "TVS104" in codes
 
@@ -586,14 +591,14 @@ def test_cleanup_filenames_skips_missing_source_file(tmp_path, monkeypatch, caps
     vault = tmp_path / "Vault"
     vault.mkdir()
     linter = VaultLinter(vault)
-    ghost_issue = {
-        "path": vault / "Resources" / "ghost__name.md",
-        "code": "TVS103",
-        "reason": "filename uses inconsistent separators",
-        "severity": "warning",
-        "suggested_stem": "ghost-name",
-        "suggested_path": vault / "Resources" / "ghost-name.md",
-    }
+    ghost_issue = FilenameIssue(
+        path=vault / "Resources" / "ghost__name.md",
+        code="TVS103",
+        reason="filename uses inconsistent separators",
+        severity="warning",
+        suggested_stem="ghost-name",
+        suggested_path=vault / "Resources" / "ghost-name.md",
+    )
     monkeypatch.setattr(linter, "find_filename_issues", lambda: [ghost_issue])
 
     linter.cleanup_filenames(dry_run=False)
@@ -627,9 +632,9 @@ def test_metadata_failure_invalid_frontmatter(tmp_path):
     failures = VaultLinter(vault).find_metadata_failures()
 
     assert len(failures) == 1
-    assert failures[0]["code"] == "TVS000"
-    assert failures[0]["severity"] == "error"
-    assert "Invalid frontmatter" in failures[0]["reason"]
+    assert failures[0].code == "TVS000"
+    assert failures[0].severity == "error"
+    assert "Invalid frontmatter" in failures[0].reason
 
 
 def test_metadata_failure_missing_type_includes_suggestion(tmp_path):
@@ -639,8 +644,8 @@ def test_metadata_failure_missing_type_includes_suggestion(tmp_path):
     failures = VaultLinter(vault).find_metadata_failures()
 
     assert len(failures) == 1
-    assert failures[0]["code"] == "TVS001"
-    assert "Suggested: 'area'" in failures[0]["reason"]
+    assert failures[0].code == "TVS001"
+    assert "Suggested: 'area'" in failures[0].reason
 
 
 def test_metadata_failure_missing_required_field(tmp_path):
@@ -652,8 +657,8 @@ def test_metadata_failure_missing_required_field(tmp_path):
 
     failures = VaultLinter(vault).find_metadata_failures()
 
-    assert [f["code"] for f in failures] == ["TVS002"]
-    assert "missing required field: 'created'" in failures[0]["reason"]
+    assert [f.code for f in failures] == ["TVS002"]
+    assert "missing required field: 'created'" in failures[0].reason
 
 
 def test_metadata_failure_empty_string_field(tmp_path):
@@ -665,8 +670,8 @@ def test_metadata_failure_empty_string_field(tmp_path):
 
     failures = VaultLinter(vault).find_metadata_failures()
 
-    assert [f["code"] for f in failures] == ["TVS003"]
-    assert "empty field: 'source'" in failures[0]["reason"]
+    assert [f.code for f in failures] == ["TVS003"]
+    assert "empty field: 'source'" in failures[0].reason
 
 
 def test_metadata_failure_empty_required_list(tmp_path):
@@ -684,8 +689,8 @@ def test_metadata_failure_empty_required_list(tmp_path):
 
     failures = VaultLinter(vault).find_metadata_failures()
 
-    assert [f["code"] for f in failures] == ["TVS004"]
-    assert "empty list: 'related_article'" in failures[0]["reason"]
+    assert [f.code for f in failures] == ["TVS004"]
+    assert "empty list: 'related_article'" in failures[0].reason
 
 
 def test_metadata_failure_string_lint_ignore(tmp_path):
@@ -961,8 +966,8 @@ def test_get_duplicate_failures_lists_each_file(tmp_path):
     failures = VaultLinter(vault).get_duplicate_failures()
 
     assert len(failures) == 2
-    assert all(f["code"] == "TVS201" for f in failures)
-    assert all("Duplicate note group" in f["reason"] for f in failures)
+    assert all(f.code == "TVS201" for f in failures)
+    assert all("Duplicate note group" in f.reason for f in failures)
 
 
 # ── cleanup_social_duplicates ────────────────────────────────────────────────
@@ -1061,8 +1066,8 @@ def test_folder_lint_stats_scores_clean_folder(tmp_path):
     stats = VaultLinter(vault).get_folder_lint_stats()
 
     key = next(k for k in stats if k.endswith("AI"))
-    assert stats[key]["total_notes"] == 1
-    assert stats[key]["score"] == 100.0
+    assert stats[key].total_notes == 1
+    assert stats[key].score == 100.0
 
 
 def test_folder_lint_stats_penalizes_errors_and_duplicates(tmp_path):
@@ -1074,11 +1079,11 @@ def test_folder_lint_stats_penalizes_errors_and_duplicates(tmp_path):
     stats = VaultLinter(vault).get_folder_lint_stats()
 
     key = next(k for k in stats if k.endswith("AI"))
-    assert stats[key]["metadata_errors"] == 1
-    assert stats[key]["duplicates"] == 2
-    assert stats[key]["total_notes"] == 3
+    assert stats[key].metadata_errors == 1
+    assert stats[key].duplicates == 2
+    assert stats[key].total_notes == 3
     # Weighted penalty: one error at 5 points plus two duplicates at 10 points, over 3 notes
-    assert stats[key]["score"] == pytest.approx(100.0 - 25.0 / 3, abs=0.01)
+    assert stats[key].score == pytest.approx(100.0 - 25.0 / 3, abs=0.01)
 
 
 def test_folder_lint_stats_size_penalty_for_crowded_folders(tmp_path):
@@ -1098,8 +1103,8 @@ def test_folder_lint_stats_size_penalty_for_crowded_folders(tmp_path):
     stats = VaultLinter(vault).get_folder_lint_stats()
 
     key = next(k for k in stats if k.endswith("AI"))
-    assert stats[key]["total_notes"] == 14
-    assert stats[key]["score"] == pytest.approx(99.0, abs=0.01)
+    assert stats[key].total_notes == 14
+    assert stats[key].score == pytest.approx(99.0, abs=0.01)
 
 
 def test_folder_lint_stats_root_level_file_keyed_by_name(tmp_path):
@@ -1109,7 +1114,7 @@ def test_folder_lint_stats_root_level_file_keyed_by_name(tmp_path):
     stats = VaultLinter(vault).get_folder_lint_stats()
 
     assert "Resources.md" in stats
-    assert stats["Resources.md"]["total_notes"] == 1
+    assert stats["Resources.md"].total_notes == 1
 
 
 # ── run_lint / lint_report / run_vault_lint ──────────────────────────────────
@@ -1158,19 +1163,19 @@ def test_lint_report_structure(tmp_path):
 
     report = VaultLinter(vault).lint_report()
 
-    assert report["ok"] is False
-    assert report["vault_path"] == str(vault)
-    errors = report["metadata"]["errors"]
-    warnings = report["metadata"]["warnings"]
-    assert any(e["code"] == "TVS001" for e in errors)
-    assert any(w["code"] == "TVS005" for w in warnings)
-    filenames = report["filenames"]
+    assert report.ok is False
+    assert report.vault_path == str(vault)
+    errors = report.metadata.errors
+    warnings = report.metadata.warnings
+    assert any(e.code == "TVS001" for e in errors)
+    assert any(w.code == "TVS005" for w in warnings)
+    filenames = report.filenames
     assert len(filenames) == 1
-    assert filenames[0]["path"] == "Resources/AI/ugly__name.md"
-    assert "TVS103" in filenames[0]["codes"]
-    assert filenames[0]["suggested_path"] == "Resources/AI/ugly-name.md"
-    assert len(report["duplicates"]) == 1
-    for files in report["duplicates"].values():
+    assert filenames[0].path == "Resources/AI/ugly__name.md"
+    assert "TVS103" in filenames[0].codes
+    assert filenames[0].suggested_path == "Resources/AI/ugly-name.md"
+    assert len(report.duplicates) == 1
+    for files in report.duplicates.values():
         assert all(not f.startswith(str(vault)) for f in files)
 
 
@@ -1180,10 +1185,10 @@ def test_lint_report_clean_vault_is_ok(tmp_path):
 
     report = VaultLinter(vault).lint_report()
 
-    assert report["ok"] is True
-    assert report["metadata"] == {"errors": [], "warnings": []}
-    assert report["filenames"] == []
-    assert report["duplicates"] == {}
+    assert report.ok is True
+    assert report.metadata == MetadataReport(errors=(), warnings=())
+    assert report.filenames == ()
+    assert report.duplicates == {}
 
 
 def test_run_vault_lint_json_output(tmp_path, capsys):
@@ -1298,8 +1303,8 @@ def test_folder_lint_stats_counts_warnings_and_skips_archive(tmp_path):
     stats = VaultLinter(vault).get_folder_lint_stats()
 
     key = next(k for k in stats if k.endswith("AI"))
-    assert stats[key]["metadata_warnings"] == 1
-    assert stats[key]["metadata_errors"] == 0
+    assert stats[key].metadata_warnings == 1
+    assert stats[key].metadata_errors == 0
     assert not any("Archive" in k for k in stats)
 
 

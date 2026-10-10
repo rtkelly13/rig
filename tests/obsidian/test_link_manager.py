@@ -92,7 +92,7 @@ def test_find_broken_links_detects_broken(tmp_path: Path):
     )
     with _force_regex_fallback():
         broken = find_broken_links(tmp_path)
-    targets = {b["target"] for b in broken}
+    targets = {b.target for b in broken}
     assert "Missing Note" in targets
     assert "Also Missing" in targets
     assert len(broken) == 2
@@ -136,8 +136,8 @@ def test_find_broken_links_line_numbers(tmp_path: Path):
     with _force_regex_fallback():
         broken = find_broken_links(tmp_path)
     assert len(broken) == 1
-    assert broken[0]["line"] == 2
-    assert broken[0]["source"] == "Note.md"
+    assert broken[0].line == 2
+    assert broken[0].source == "Note.md"
 
 
 # ── find_broken_links (obsidiantools path) ────────────────────────────────────
@@ -153,7 +153,7 @@ def test_find_broken_links_obsidiantools_detects_broken(tmp_path: Path):
         },
     )
     broken = find_broken_links(tmp_path)
-    assert [(b["source"], b["target"]) for b in broken] == [("Projects/Plan.md", "Missing")]
+    assert [(b.source, b.target) for b in broken] == [("Projects/Plan.md", "Missing")]
 
 
 def test_find_broken_links_obsidiantools_ignores_path_style_links_to_real_notes(tmp_path: Path):
@@ -180,7 +180,7 @@ def test_find_unlinked_mentions_basic(tmp_path: Path):
         },
     )
     unlinked = find_unlinked_mentions(tmp_path)
-    mentions = {u["mention"] for u in unlinked}
+    mentions = {u.mention for u in unlinked}
     assert "Distributed Systems" in mentions
 
 
@@ -194,7 +194,7 @@ def test_find_unlinked_mentions_ignores_wikilinks(tmp_path: Path):
         },
     )
     unlinked = find_unlinked_mentions(tmp_path)
-    mentions = {u["mention"] for u in unlinked}
+    mentions = {u.mention for u in unlinked}
     assert "Distributed Systems" not in mentions
 
 
@@ -208,7 +208,7 @@ def test_find_unlinked_mentions_short_stems_ignored(tmp_path: Path):
         },
     )
     unlinked = find_unlinked_mentions(tmp_path)
-    mentions = {u["mention"] for u in unlinked}
+    mentions = {u.mention for u in unlinked}
     assert "Go" not in mentions
 
 
@@ -237,9 +237,8 @@ def test_run_list_links_returns_report(tmp_path: Path):
     )
     with _force_regex_fallback():
         report = run_list_links(tmp_path)
-    assert "broken" in report
-    assert "unlinked" in report
-    assert len(report["broken"]) == 1
+    assert len(report.broken) == 1
+    assert report.unlinked == ()
 
 
 def test_run_list_links_with_vault_subdir(tmp_path: Path):
@@ -250,7 +249,7 @@ def test_run_list_links_with_vault_subdir(tmp_path: Path):
 
     with _force_regex_fallback():
         report = run_list_links(tmp_path)
-    assert len(report["broken"]) == 1
+    assert len(report.broken) == 1
 
 
 # ── run_fix_links ─────────────────────────────────────────────────────────────
@@ -271,8 +270,8 @@ def test_run_fix_links_resolves_stem(tmp_path: Path):
     (vault / "Source.md").write_text("See [[Wrong/Target Note]]")
     with _force_regex_fallback():
         result = run_fix_links(tmp_path)
-    assert result["broken_found"] >= 1
+    assert result.broken_found >= 1
     # If stem matches uniquely, it should be fixed
-    if result["fixed"] > 0:
+    if result.fixed > 0:
         content = (vault / "Source.md").read_text()
         assert "Sub/Target Note" in content

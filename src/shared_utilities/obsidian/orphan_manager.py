@@ -214,7 +214,23 @@ def run_list_orphans(root: Path, log: Callable[[str], None] | None = None, compa
     return custom_orphans
 
 
-def run_link_orphans(root: Path, log: Callable[[str], None] | None = None) -> dict[str, int]:
+@dataclass(frozen=True, slots=True)
+class OrphanLinkResult:
+    """Output of ``run_link_orphans``."""
+
+    orphans_found: int
+    linked: int
+
+
+@dataclass(frozen=True, slots=True)
+class RootHubResult:
+    """Output of ``run_root_hub``."""
+
+    hubs_created: int
+    links_added: int
+
+
+def run_link_orphans(root: Path, log: Callable[[str], None] | None = None) -> OrphanLinkResult:
     vault_path = get_vault_path()
     orphans = find_orphans(vault_path)
     linked_count = 0
@@ -224,10 +240,10 @@ def run_link_orphans(root: Path, log: Callable[[str], None] | None = None) -> di
             linked_count += 1
             if log:
                 log(f"Linked {o} -> {hub}")
-    return {"orphans_found": len(orphans), "linked": linked_count}
+    return OrphanLinkResult(orphans_found=len(orphans), linked=linked_count)
 
 
-def run_root_hub(log: Callable[[str], None] | None = None) -> dict[str, int]:
+def run_root_hub(log: Callable[[str], None] | None = None) -> RootHubResult:
     """Create root hubs for PARA folders and link first-level notes."""
     vault_path = get_vault_path()
     para_folders = ["Projects", "Areas", "Resources", "Archives"]
@@ -271,4 +287,4 @@ def run_root_hub(log: Callable[[str], None] | None = None) -> dict[str, int]:
                     if log:
                         log(f"Linked {o} -> {folder}.md")
 
-    return {"hubs_created": created_hubs, "links_added": links_added}
+    return RootHubResult(hubs_created=created_hubs, links_added=links_added)
