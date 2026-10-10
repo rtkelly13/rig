@@ -60,6 +60,7 @@ from desktop_manager.chrome.input_windows import bring_forward, foreground_is, p
 from desktop_manager.chrome.saved_groups import SavedGroup, parse_chip_name
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, parse_tab_name
 from desktop_manager.chrome.uia_core import UiaCore, element_name
+from desktop_manager.win32.errors import WIN32_ERRORS
 
 if TYPE_CHECKING:
     from comtypes.gen.UIAutomationClient import IUIAutomationElement
@@ -172,7 +173,7 @@ class ChromeUia(UiaCore):
         for host in hosts:
             try:
                 element = self._uia.ElementFromHandle(host)
-            except Exception:
+            except WIN32_ERRORS:
                 continue
             dialog = element.FindFirst(
                 self._u.TreeScope_Children,
@@ -199,7 +200,7 @@ class ChromeUia(UiaCore):
     def _close_button(self, element: IUIAutomationElement) -> IUIAutomationElement | None:
         try:
             button = element.FindFirst(self._u.TreeScope_Children, self._close_condition)
-        except Exception:
+        except WIN32_ERRORS:
             return None
         return button or None
 
@@ -229,7 +230,7 @@ class ChromeUia(UiaCore):
     def _saved_chips(self, hwnd: int, profile: str) -> list[_SavedChip]:
         try:
             bar = self._find_view(self._uia.ElementFromHandle(hwnd), _SAVED_BAR_CLASS)
-        except Exception:
+        except WIN32_ERRORS:
             return []
         if bar is None:
             return []

@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from desktop_manager import win32
+from desktop_manager.win32.errors import PYVDA_ERRORS, pyvda_errors
 from shared_utilities import tracing
 
 _SCOPE = "desktop_manager.win32"
@@ -116,10 +117,11 @@ def get_virtual_desktop_count() -> int:
 def get_current_desktop_number() -> int | None:
     win32.ensure_windows()
     try:
-        import pyvda
+        with pyvda_errors():
+            import pyvda
 
-        return int(pyvda.VirtualDesktop.current().number)
-    except Exception:
+            return int(pyvda.VirtualDesktop.current().number)
+    except PYVDA_ERRORS:
         return None
 
 
@@ -129,7 +131,8 @@ def go_to_desktop_number(desktop_index: int) -> None:
 
     with tracing.span("win32.go_to_desktop", scope=_SCOPE, **{"desktop.target": desktop_index}) as s:
         before = get_current_desktop_number()
-        pyvda.VirtualDesktop(number=desktop_index).go()
+        with pyvda_errors():
+            pyvda.VirtualDesktop(number=desktop_index).go()
         after = get_current_desktop_number()
         s.set(**{"desktop.before": before or 0, "desktop.after": after or 0})
     _record_virtual_desktop_change(before, after, reason=f"go_to_desktop_number target={desktop_index}")
@@ -151,17 +154,18 @@ def rename_desktop(desktop_index: int, name: str) -> bool:
             win32.ensure_windows()
             import pyvda
 
-            desktop = pyvda.VirtualDesktop(number=desktop_index)
-            previous = str(desktop.name or "")
-            s.set(**{"desktop.previous_name": previous})
-            if previous == name:
-                s.set(**{"desktop.changed": False})
-                return True
-            desktop.rename(name)
-            renamed = pyvda.VirtualDesktop(number=desktop_index).name == name
+            with pyvda_errors():
+                desktop = pyvda.VirtualDesktop(number=desktop_index)
+                previous = str(desktop.name or "")
+                s.set(**{"desktop.previous_name": previous})
+                if previous == name:
+                    s.set(**{"desktop.changed": False})
+                    return True
+                desktop.rename(name)
+                renamed = pyvda.VirtualDesktop(number=desktop_index).name == name
             s.set(**{"desktop.changed": renamed})
             return renamed
-        except Exception as err:
+        except PYVDA_ERRORS as err:
             s.set(**{"desktop.rename_error": f"{type(err).__name__}: {err}"})
             return False
 
@@ -195,17 +199,18 @@ def _retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> l
         win32.ensure_windows()
         import pyvda
 
-        desktops = list(pyvda.get_virtual_desktops())
-        fallback = pyvda.VirtualDesktop(number=min(keep_count, len(desktops)))
-        # Highest number first so removing one does not renumber the rest still to check.
-        for desktop in sorted(desktops, key=lambda item: item.number, reverse=True):
-            if desktop.number <= keep_count:
-                break
-            name = str(desktop.name or "")
-            if name.casefold() in wanted:
-                desktop.remove(fallback=fallback)
-                removed.append(name)
-    except Exception:
+        with pyvda_errors():
+            desktops = list(pyvda.get_virtual_desktops())
+            fallback = pyvda.VirtualDesktop(number=min(keep_count, len(desktops)))
+            # Highest number first so removing one does not renumber the rest still to check.
+            for desktop in sorted(desktops, key=lambda item: item.number, reverse=True):
+                if desktop.number <= keep_count:
+                    break
+                name = str(desktop.name or "")
+                if name.casefold() in wanted:
+                    desktop.remove(fallback=fallback)
+                    removed.append(name)
+    except PYVDA_ERRORS:
         return removed
     return removed
 
@@ -239,7 +244,7 @@ def _ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float,
             return True
         try:
             go_to_desktop_number(desktop_index)
-        except Exception:
+        except PYVDA_ERRORS:
             break
         if settle_seconds > 0:
             time.sleep(settle_seconds)
@@ -274,10 +279,11 @@ def _ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float,
 def get_window_desktop_number(hwnd: int) -> int | None:
     win32.ensure_windows()
     try:
-        import pyvda
+        with pyvda_errors():
+            import pyvda
 
-        return int(pyvda.AppView(hwnd=hwnd).desktop.number)
-    except Exception:
+            return int(pyvda.AppView(hwnd=hwnd).desktop.number)
+    except PYVDA_ERRORS:
         return None
 
 
@@ -288,10 +294,11 @@ def virtual_desktop_names() -> list[str]:
     """
     win32.ensure_windows()
     try:
-        import pyvda
+        with pyvda_errors():
+            import pyvda
 
-        return [str(desktop.name or "") for desktop in sorted(pyvda.get_virtual_desktops(), key=lambda d: d.number)]
-    except Exception:
+            return [str(desktop.name or "") for desktop in sorted(pyvda.get_virtual_desktops(), key=lambda d: d.number)]
+    except PYVDA_ERRORS:
         return []
 
 
@@ -299,14 +306,16 @@ def move_window_to_desktop_number(hwnd: int, desktop_index: int) -> None:
     win32.ensure_windows()
     import pyvda
 
-    pyvda.AppView(hwnd=hwnd).move(pyvda.VirtualDesktop(number=desktop_index))
+    with pyvda_errors():
+        pyvda.AppView(hwnd=hwnd).move(pyvda.VirtualDesktop(number=desktop_index))
 
 
 def is_window_on_current_desktop(hwnd: int) -> bool:
     win32.ensure_windows()
     try:
-        import pyvda
+        with pyvda_errors():
+            import pyvda
 
-        return bool(pyvda.AppView(hwnd=hwnd).is_on_current_desktop())
-    except Exception:
+            return bool(pyvda.AppView(hwnd=hwnd).is_on_current_desktop())
+    except PYVDA_ERRORS:
         return True

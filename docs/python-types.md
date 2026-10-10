@@ -38,7 +38,7 @@ dict records read by string key are only tracked in the report for now, so revie
 | --- | --- | --- |
 | basedpyright `reportExplicitAny` | every explicit `Any`, including `dict[str, Any]` | none |
 | `uv run ratchet` | fixed tuples, `NamedTuple`, `cast()`, ignore comments, `noqa`, `getattr`/`hasattr`/`setattr`, modules over 800 lines | none |
-| ruff `BLE001` | `except Exception` | burndown entries in `[tool.ruff.lint.per-file-ignores]` |
+| ruff `BLE001` | `except Exception` | none |
 | ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |
 
 The ratchet also reports string-key reads, `isinstance(x, dict)` and `json.loads` with `uv run ratchet --report`.
@@ -48,4 +48,8 @@ There are no baselines. A new occurrence fails CI in the PR that adds it, so fix
 it. Where a third-party COM or ctypes surface really is untyped, a file-level `# pyright: reportX=false` pragma at
 the top of the one module that wraps it is the accepted escape hatch; keep that module small.
 
-Remove a file's `BLE001` entry from `per-file-ignores` once it no longer catches bare `Exception`.
+Catch what the guarded code can raise, not `Exception`. Windows calls have shared tuples: `WIN32_ERRORS`
+and `PYVDA_ERRORS` in `desktop_manager.win32.errors` (wrap pyvda calls in `pyvda_errors()`, which turns
+pyvda's bare `Exception` into a catchable one) and `UIA_ERRORS` in `claude_sessions.wt_uia`. A crash barrier
+that must keep a long-running process alive (a restore entry, a scheduled job) may still catch `Exception`, but
+only if it logs the traceback (`logger.exception(...)` or `logger.error(..., exc_info=True)`) or re-raises.

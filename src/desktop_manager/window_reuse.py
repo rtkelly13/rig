@@ -283,7 +283,7 @@ def apply_second_pass_placements(
                     )
             except Exception as err:
                 if logger is not None:
-                    logger.log(f"FAILED second-pass placement {entry.name}: {err}")
+                    logger.exception(f"FAILED second-pass placement {entry.name}: {err}")
                 continue
             if outcome.placed:
                 actions.append(f"  - reposition `{entry.name}`")

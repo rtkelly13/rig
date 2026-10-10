@@ -11,6 +11,7 @@ from desktop_manager.commands.workspace_commands import WorkspaceCommands
 from desktop_manager.models import DesktopPlan, LaunchEntry, RestoreRunLogger, WorkspacePlan
 from desktop_manager.queries.workspace_queries import WorkspaceQueries
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution
+from desktop_manager.win32.errors import WIN32_OPTIONAL_ERRORS
 from shared_utilities import tracing
 
 if TYPE_CHECKING:
@@ -247,7 +248,7 @@ def _execute_reuse_step(
                     logger.log(f"Deferred second-pass placement for {entry_step.entry.name}")
     except Exception as err:
         if logger is not None:
-            logger.log(f"FAILED reuse {entry_step.entry.name}: {err}; falling back to relaunch")
+            logger.exception(f"FAILED reuse {entry_step.entry.name}: {err}; falling back to relaunch")
         # Best-effort fallback to launch through the normal launch path.
         launch_step = PlannedEntryExecution(
             desktop=entry_step.desktop,
@@ -325,7 +326,7 @@ def _execute_launch_step(
                 logger.log(f"Launched {entry.name} with restore token {launch_token}")
         except Exception as err:
             if logger is not None:
-                logger.log(f"FAILED {entry.name}: {err}")
+                logger.exception(f"FAILED {entry.name}: {err}")
             if fallback_state is not None and _is_missing_path_error(err):
                 fallback_state.record_missing_path(entry_step.desktop_index, entry, str(err))
             return pending_second_pass_entries
@@ -340,7 +341,7 @@ def _execute_launch_step(
         )
     except Exception as err:
         if logger is not None:
-            logger.log(f"FAILED readiness {entry.name}: {err}")
+            logger.exception(f"FAILED readiness {entry.name}: {err}")
         return pending_second_pass_entries
 
     if entry.placement is None:
@@ -385,7 +386,7 @@ def _execute_launch_step(
                     logger.log(f"Deferred second-pass placement for {entry.name}")
     except Exception as err:
         if logger is not None:
-            logger.log(f"FAILED placement {entry.name}: {err}")
+            logger.exception(f"FAILED placement {entry.name}: {err}")
 
     return pending_second_pass_entries
 
@@ -546,7 +547,7 @@ def _verify_desktop_completion(
         satisfied = entries_matched_on_planned_screen(desktop_step.desktop, actual_desktop, plan.substitutions())
     except Exception as err:  # a matching quirk must not abort the restore
         if logger is not None:
-            logger.log(f"Could not determine satisfied entries on desktop {desktop_step.desktop_index}: {err}")
+            logger.exception(f"Could not determine satisfied entries on desktop {desktop_step.desktop_index}: {err}")
         satisfied = set()
     # Only planned entries that are absent (`missing:`) or in the wrong place
     # (`misplaced:`) are fixable by another attempt. `extra:`/`borrowed:` denote
@@ -631,7 +632,7 @@ def _sibling_owned_hwnds(
         from desktop_manager.win32.inventory import window_titles_for_process
 
         live_titles = window_titles_for_process(process_name)
-    except Exception:
+    except WIN32_OPTIONAL_ERRORS:
         return set()
     reserved = {
         hwnd
@@ -655,7 +656,7 @@ def _entry_process_is_running(entry: LaunchEntry) -> bool:
         from desktop_manager.win32.inventory import is_process_running
 
         return is_process_running(entry.window_process_name)
-    except Exception:
+    except WIN32_OPTIONAL_ERRORS:
         return False
 
 

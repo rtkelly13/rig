@@ -162,5 +162,5 @@ def open_missing_path_fallbacks(
         except Exception as err:
             actions.append(f"Fallback FAILED `{fallback_entry.name}`: {err}")
             if logger is not None:
-                logger.log(f"Fallback FAILED {fallback_entry.name}: {err}")
+                logger.exception(f"Fallback FAILED {fallback_entry.name}: {err}")
     return actions

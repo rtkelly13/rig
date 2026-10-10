@@ -11,6 +11,7 @@ first; a tick that finds a run in progress skips, because the next tick is soon.
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -22,6 +23,8 @@ from pathlib import Path
 
 from desktop_manager.jobs.registry import Job, Trigger
 from desktop_manager.jobs.state import LOCK_NAME, STATE_NAME, Outcome, is_due, read_state, write_state
+
+logger = logging.getLogger(__name__)
 
 _LOG_LIMIT_BYTES = 512 * 1024
 _CREATE_NO_WINDOW = 0x08000000
@@ -113,6 +116,7 @@ def _run_one(job: Job, trigger: Trigger, logs: Path, execute: Execute, clock: Ca
         returncode = execute(job, logs)
         error = None
     except Exception as exc:
+        logger.error("Job %s crashed", job.name, exc_info=True)
         returncode = None
         error = f"{type(exc).__name__}: {exc}"
     return Outcome(

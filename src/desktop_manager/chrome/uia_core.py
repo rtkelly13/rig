@@ -19,6 +19,7 @@ from desktop_manager.chrome.window_info import (
     window_profile,
     window_rect,
 )
+from desktop_manager.win32.errors import WIN32_ERRORS
 
 if TYPE_CHECKING:
     from comtypes.gen.UIAutomationClient import IUIAutomationElement, IUIAutomationSelectionItemPattern
@@ -108,7 +109,7 @@ class UiaCore:
 
         try:
             root = self._uia.ElementFromHandle(hwnd)
-        except Exception:
+        except WIN32_ERRORS:
             return None
         strip = self._find_tab_strip(hwnd, root)
         if strip is None:  # an app window or popup: no tab strip, nothing to manage
@@ -184,7 +185,7 @@ class UiaCore:
         if cached is not None:
             try:
                 _ = cached.CurrentClassName  # touch it to prove the element is still live
-            except Exception:
+            except WIN32_ERRORS:
                 del self._strips[hwnd]
             else:
                 return cached
@@ -246,7 +247,7 @@ class UiaCore:
         """Re-find a tab's live element by RuntimeId. None if it has gone."""
         try:
             root = self._uia.ElementFromHandle(tab.window_hwnd)
-        except Exception:
+        except WIN32_ERRORS:
             return None
         strip = self._find_tab_strip(tab.window_hwnd, root)
         if strip is None:
@@ -307,13 +308,13 @@ class UiaCore:
 
         try:
             under = win32gui.WindowFromPoint((x, y))
-        except Exception:
+        except WIN32_ERRORS:
             return False
         if not under or win32gui.GetAncestor(under, win32con.GA_ROOT) != tab.window_hwnd:
             return False
         try:
             root = self._uia.ElementFromHandle(tab.window_hwnd)
-        except Exception:
+        except WIN32_ERRORS:
             return False
         strip = self._find_tab_strip(tab.window_hwnd, root)
         if strip is None:
@@ -345,7 +346,7 @@ class UiaCore:
         for hwnd in handles:
             try:
                 matches = self._uia.ElementFromHandle(hwnd).FindAll(self._u.TreeScope_Subtree, condition)
-            except Exception:
+            except WIN32_ERRORS:
                 continue
             found.extend(matches.GetElement(i) for i in range(matches.Length))
         return found
@@ -380,7 +381,7 @@ class UiaCore:
         condition = self._uia.CreatePropertyCondition(self._u.UIA_NamePropertyId, dialog_title)
         try:
             dialog = self._uia.ElementFromHandle(hwnd).FindFirst(self._u.TreeScope_Descendants, condition)
-        except Exception:
+        except WIN32_ERRORS:
             return None
         if not dialog:
             return None
@@ -406,7 +407,7 @@ class UiaCore:
         for host in hosts:
             try:
                 dialog = self._uia.ElementFromHandle(host).FindFirst(self._u.TreeScope_Descendants, dialogs)
-            except Exception:
+            except WIN32_ERRORS:
                 continue
             if not dialog:
                 continue

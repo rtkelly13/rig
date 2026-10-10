@@ -18,15 +18,17 @@ older than `traces.KEEP_DAYS`.
 from __future__ import annotations
 
 import faulthandler
+import logging
 import os
 import sys
 import threading
 import time
-import traceback
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
+
+logger = logging.getLogger(__name__)
 
 _LOG_LIMIT_BYTES = 1024 * 1024
 LOG_NAME = "organise.log"
@@ -67,7 +69,7 @@ def main(extra: list[str] | None = None) -> int:
         except SystemExit as exit_:
             return exit_.code if isinstance(exit_.code, int) else 1
         except Exception:
-            traceback.print_exc()
+            logger.exception("Scheduled organise run crashed")
             return 1
         finally:
             faulthandler.cancel_dump_traceback_later()

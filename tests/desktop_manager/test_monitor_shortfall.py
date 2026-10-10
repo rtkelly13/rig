@@ -64,7 +64,7 @@ class TestMonitorShortfall:
         monkeypatch.setattr("sys.platform", "win32")
 
         def _boom() -> list[tuple[int, int, int, int]]:
-            raise RuntimeError("no display")
+            raise OSError("no display")
 
         monkeypatch.setattr("desktop_manager.win32.geometry.monitor_work_areas", _boom)
         assert monitor_shortfall(_plan(1, 2)) is None

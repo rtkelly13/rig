@@ -20,6 +20,7 @@ from desktop_manager.display_guard import (
 from desktop_manager.models import IGNORED_PROCESS_NAMES, IGNORED_WINDOW_TITLES, Rect
 from desktop_manager.win32 import dlls, ensure_windows
 from desktop_manager.win32.desktops import ensure_current_desktop_number, get_current_desktop_number
+from desktop_manager.win32.errors import WIN32_ERRORS
 from desktop_manager.win32.inventory import get_process_details
 
 _WM_DISPLAYCHANGE = 0x007E
@@ -132,14 +133,14 @@ class DisplayEventListener:
                 window_class.hInstance,
                 None,
             )
-        except Exception as err:  # pragma: no cover - the poll still catches slower changes
+        except WIN32_ERRORS as err:  # pragma: no cover - the poll still catches slower changes
             self._log(f"Display event listener unavailable ({err}); relying on polling only.")
             return
         try:
             import win32ts
 
             win32ts.WTSRegisterSessionNotification(hwnd, win32ts.NOTIFY_FOR_THIS_SESSION)
-        except Exception as err:  # pragma: no cover - optional; unlocks also show as display events
+        except (ImportError, *WIN32_ERRORS) as err:  # pragma: no cover - optional; unlocks also show as display events
             self._log(f"Session unlock notifications unavailable ({err}).")
         win32gui.PumpMessages()
 
@@ -202,7 +203,7 @@ def capture_placements() -> list[WindowPlacementRecord]:
                     restore_to_maximized=bool(flags & _WPF_RESTORETOMAXIMIZED),
                 )
             )
-        except Exception:  # a window can close mid-enumeration; skip it
+        except WIN32_ERRORS:  # a window can close mid-enumeration; skip it
             return True
         return True
 
@@ -254,14 +255,14 @@ def apply_placements(records: Sequence[WindowPlacementRecord], *, log: Callable[
             else:
                 _set_placement(record.hwnd, record, _SW_SHOWNOACTIVATE)
             placed.append(record.hwnd)
-        except Exception as err:  # one unmovable window must not stop the rest
+        except WIN32_ERRORS as err:  # one unmovable window must not stop the rest
             # Typically an elevated window, which a non-elevated process cannot move.
             log(f"  Could not place [{record.hwnd}] '{record.title}': {err}")
 
     if starting_desktop is not None and get_current_desktop_number() != starting_desktop:
         ensure_current_desktop_number(starting_desktop, settle_seconds=0.2)
     if foreground and win32gui.IsWindow(foreground):
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(*WIN32_ERRORS):
             win32gui.SetForegroundWindow(foreground)
     return placed
 

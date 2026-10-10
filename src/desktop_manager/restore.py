@@ -334,7 +334,7 @@ def restore_desktop_with_options(
                     continue
                 except Exception as err:
                     if logger is not None:
-                        logger.log(f"FAILED reuse {entry.name}: {err}; falling back to relaunch")
+                        logger.exception(f"FAILED reuse {entry.name}: {err}; falling back to relaunch")
             else:
                 continue
 
@@ -362,7 +362,7 @@ def restore_desktop_with_options(
                     logger.log(f"Launched {entry.name} with restore token {launch_token}")
             except Exception as err:
                 if logger is not None:
-                    logger.log(f"FAILED {entry.name}: {err}")
+                    logger.exception(f"FAILED {entry.name}: {err}")
                 actions.append(f"  - FAILED {entry.name}: {err}")
                 if fallback_state is not None and is_missing_path_error(err):
                     fallback_state.record_missing_path(desktop_index, entry, str(err))
@@ -376,7 +376,7 @@ def restore_desktop_with_options(
                 )
             except Exception as err:
                 if logger is not None:
-                    logger.log(f"FAILED readiness {entry.name}: {err}")
+                    logger.exception(f"FAILED readiness {entry.name}: {err}")
                 actions.append(f"  - FAILED readiness {entry.name}: {err}")
                 continue
             if entry.placement:
@@ -410,7 +410,7 @@ def restore_desktop_with_options(
                                 logger.log(f"Deferred second-pass placement for {entry.name}")
                 except Exception as err:
                     if logger is not None:
-                        logger.log(f"FAILED placement {entry.name}: {err}")
+                        logger.exception(f"FAILED placement {entry.name}: {err}")
 
     if logger is not None:
         if pending_second_pass_entries:

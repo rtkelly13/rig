@@ -6,6 +6,7 @@ from desktop_manager import win32
 from desktop_manager.display_guard import ShowState
 from desktop_manager.models import DisplayArea, Rect
 from desktop_manager.win32 import dlls
+from desktop_manager.win32.errors import WIN32_ERRORS
 
 
 def _rect_from_edges(edges: Iterable[int]) -> Rect:
@@ -20,7 +21,7 @@ def window_bounds(hwnd: int) -> Rect | None:
 
     try:
         raw_rect = win32gui.GetWindowRect(hwnd)
-    except Exception:
+    except WIN32_ERRORS:
         return None
     return _rect_from_edges(raw_rect)
 
@@ -31,7 +32,7 @@ def window_title(hwnd: int) -> str | None:
 
     try:
         return str(win32gui.GetWindowText(hwnd)).strip()
-    except Exception:
+    except WIN32_ERRORS:
         return None
 
 
@@ -51,7 +52,7 @@ def extended_frame_bounds(hwnd: int) -> Rect | None:
         if result != 0:
             return None
         return Rect(left=rect.left, top=rect.top, width=rect.right - rect.left, height=rect.bottom - rect.top)
-    except Exception:
+    except WIN32_ERRORS:
         return None
 
 
@@ -123,7 +124,7 @@ def raise_window_to_front(hwnd: int) -> None:
             0,
             win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
         )
-    except Exception:
+    except WIN32_ERRORS:
         return
 
 

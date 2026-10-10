@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
@@ -438,6 +439,14 @@ class RestoreRunLogger:
             handle.write(line + "\n")
         self.latest_log_path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
         return line
+
+    def exception(self, message: str) -> str:
+        """Log ``message`` followed by the traceback of the exception being handled.
+
+        For a per-entry barrier that keeps a restore going past an unexpected failure:
+        the run log keeps the stack, so the failure is diagnosable afterwards.
+        """
+        return self.log(f"{message}\n{traceback.format_exc().rstrip()}")
 
 
 @dataclass(slots=True)

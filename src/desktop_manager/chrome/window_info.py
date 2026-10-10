@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 
 from desktop_manager.chrome.tabs import ScreenPoint, WindowRect
+from desktop_manager.win32.errors import WIN32_ERRORS
 
 CHROME_WINDOW_CLASS = "Chrome_WidgetWin_1"
 CHROME_PROCESS_NAME = "chrome.exe"
@@ -54,7 +55,7 @@ def window_rect(hwnd: int) -> WindowRect | None:
             win32gui.GetWindowPlacement(hwnd)[4] if win32gui.IsIconic(hwnd) else win32gui.GetWindowRect(hwnd)
         )
         return WindowRect(left, top, right, bottom)
-    except Exception:
+    except WIN32_ERRORS:
         return None
 
 
@@ -66,7 +67,7 @@ def monitor_origin(hwnd: int) -> ScreenPoint | None:
         info = win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST))
         left, top = info["Monitor"][:2]
         return ScreenPoint(left, top)
-    except Exception:
+    except WIN32_ERRORS:
         return None
 
 
@@ -103,7 +104,7 @@ def window_profile(hwnd: int) -> WindowProfile:
         store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
         command = store.GetValue(pscon.PKEY_AppUserModel_RelaunchCommand).GetValue()
         display = store.GetValue(pscon.PKEY_AppUserModel_RelaunchDisplayNameResource).GetValue()
-    except Exception:
+    except WIN32_ERRORS:
         return WindowProfile(None, None)
     return WindowProfile(
         profile_dir_from_relaunch_command(command if isinstance(command, str) else None),

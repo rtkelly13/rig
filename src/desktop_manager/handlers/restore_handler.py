@@ -343,7 +343,8 @@ def _settle_pending_app_updates(*, logger: RestoreRunLogger | None) -> bool:
     try:
         return settle_warp_update(log=log)
     except Exception as err:  # pragma: no cover - defensive: never block a restore
-        log(f"Warp update check failed: {err}; continuing with the restore")
+        if logger is not None:
+            logger.exception(f"Warp update check failed: {err}; continuing with the restore")
         return False
 
 

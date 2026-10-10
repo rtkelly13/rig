@@ -10,13 +10,15 @@ virtual-desktop APIs the restore uses, instead of a blind trigger delay.
 
 from __future__ import annotations
 
+import logging
 import sys
 import time
-import traceback
 
 from desktop_manager.jobs.registry import Trigger, current_environment, default_jobs
 from desktop_manager.jobs.session_windows import boot_time, wait_for_shell
 from desktop_manager.jobs.state import jobs_dir
+
+logger = logging.getLogger(__name__)
 
 LOG_NAME = "coordinator.log"
 _LOG_LIMIT_BYTES = 512 * 1024
@@ -46,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
 
             return run(default_jobs(current_environment()), trigger, directory, booted=boot_time(), report=report)
         except Exception:
-            traceback.print_exc()
+            logger.exception("Jobs coordinator run crashed (trigger %s)", trigger)
             return 1
 
 

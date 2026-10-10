@@ -14,6 +14,7 @@ from desktop_manager.models import (
     Rect,
     WorkspacePlan,
 )
+from desktop_manager.win32.errors import WIN32_ERRORS
 
 
 @dataclass(slots=True, frozen=True)
@@ -102,7 +103,7 @@ def validate_plan(plan: WorkspacePlan, *, require_existing_paths: bool = False) 
     if sys.platform == "win32":
         try:
             monitor_count = len(monitor_work_areas())
-        except Exception:
+        except WIN32_ERRORS:
             monitor_count = 0
 
     seen_desktop_names: set[str] = set()
@@ -312,7 +313,7 @@ def monitor_shortfall(plan: WorkspacePlan) -> MonitorShortfall | None:
         return None
     try:
         live = len(monitor_work_areas())
-    except Exception:
+    except WIN32_ERRORS:
         return None
     if 0 < live < required:
         return MonitorShortfall(required, live)
@@ -370,7 +371,7 @@ def resolve_screen_count(plan: WorkspacePlan, expected_screen_count: int | None 
             detected_count = len(monitor_work_areas())
             if detected_count > 0:
                 return detected_count
-        except Exception:
+        except WIN32_ERRORS:
             pass
 
     referenced_screens = [

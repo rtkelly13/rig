@@ -15,6 +15,7 @@ from desktop_manager.models import (
 )
 from desktop_manager.placement import infer_placement_for_window
 from desktop_manager.win32 import desktops, geometry
+from desktop_manager.win32.errors import WIN32_ERRORS
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,16 +175,16 @@ def get_process_details(pid: int) -> ProcessDetails:
     access = win32con.PROCESS_QUERY_INFORMATION | win32con.PROCESS_VM_READ
     try:
         handle = win32api.OpenProcess(access, False, pid)
-    except Exception:
+    except WIN32_ERRORS:
         try:
             handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        except Exception:
+        except WIN32_ERRORS:
             return ProcessDetails()
 
     try:
         exe_path = str(win32process.GetModuleFileNameEx(handle, 0))
         return ProcessDetails(name=Path(exe_path).name if exe_path else None, exe_path=exe_path or None)
-    except Exception:
+    except WIN32_ERRORS:
         return ProcessDetails()
     finally:
         win32api.CloseHandle(handle)
@@ -263,7 +264,7 @@ def running_process_names() -> set[str]:
     names: set[str] = set()
     try:
         pids = [int(pid) for pid in win32process.EnumProcesses()]
-    except Exception:
+    except WIN32_ERRORS:
         return names
     for pid in pids:
         if pid == 0:
@@ -287,12 +288,12 @@ def terminate_process_id(pid: int, *, exit_code: int = 1) -> bool:
 
     try:
         handle = win32api.OpenProcess(win32con.PROCESS_TERMINATE, False, pid)
-    except Exception:
+    except WIN32_ERRORS:
         return False
     try:
         win32api.TerminateProcess(handle, exit_code)
         return True
-    except Exception:
+    except WIN32_ERRORS:
         return False
     finally:
         win32api.CloseHandle(handle)
@@ -307,12 +308,12 @@ def wait_for_process_exit(pid: int, timeout_seconds: float = 5.0) -> bool:
 
     try:
         handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
-    except Exception:
+    except WIN32_ERRORS:
         return True
     try:
         result = win32event.WaitForSingleObject(handle, int(max(timeout_seconds, 0.0) * 1000))
         return result == win32event.WAIT_OBJECT_0
-    except Exception:
+    except WIN32_ERRORS:
         return False
     finally:
         win32api.CloseHandle(handle)
@@ -340,6 +341,6 @@ def window_titles_for_process(target_process_name: str, *, current_desktop_only:
     ):
         try:
             titles[hwnd] = win32gui.GetWindowText(hwnd)
-        except Exception:
+        except WIN32_ERRORS:
             continue
     return titles

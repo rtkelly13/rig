@@ -12,6 +12,7 @@ from desktop_manager.display_guard import ShowState
 from desktop_manager.models import LiveWindow, PlacementSpec, Rect
 from desktop_manager.placement import placement_rect_for
 from desktop_manager.win32 import desktops, geometry, inventory
+from desktop_manager.win32.errors import PYVDA_ERRORS, WIN32_ERRORS
 
 
 class Win32AlignPorts:
@@ -36,7 +37,7 @@ class Win32AlignPorts:
     def show_state(self, hwnd: int) -> ShowState:
         try:
             return geometry.window_show_state(hwnd)
-        except Exception:
+        except WIN32_ERRORS:
             return ShowState.NORMAL
 
     def target_rect(self, placement: PlacementSpec) -> Rect:
@@ -48,14 +49,14 @@ class Win32AlignPorts:
     def move_to_desktop(self, hwnd: int, desktop_index: int) -> str | None:
         try:
             desktops.move_window_to_desktop_number(hwnd, desktop_index)
-        except Exception as err:
+        except PYVDA_ERRORS as err:
             return f"{type(err).__name__}: {err}"
         return None
 
     def place(self, hwnd: int, rect: Rect) -> str | None:
         try:
             geometry.place_window_without_activating(hwnd, rect)
-        except Exception as err:  # typically an elevated window a normal process cannot move
+        except WIN32_ERRORS as err:  # typically an elevated window a normal process cannot move
             return f"{type(err).__name__}: {err}"
         return None
 
@@ -75,6 +76,6 @@ class Win32AlignPorts:
         if foreground is not None and geometry.is_window(foreground):
             try:
                 win32gui.SetForegroundWindow(foreground)
-            except Exception:
+            except WIN32_ERRORS:
                 return True
         return True
