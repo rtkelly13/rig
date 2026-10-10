@@ -5,142 +5,163 @@ from __future__ import annotations
 import csv
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 
 import typer
 from rich.console import Console
 
 from shared_utilities.obsidian.commands.youtube.paths import get_triage_tsv_path
 from shared_utilities.obsidian.commands.youtube.taxonomy import DOMAIN_TO_VAULT_FOLDER
+from shared_utilities.obsidian.commands.youtube.tsv import decode_row
 from shared_utilities.obsidian.config import Config
 
 console = Console()
 
-FOLDER_CONFIG: dict[str, dict[str, str | list[str]]] = {
-    "Resources/University": {
-        "title": "University & Foundational Science",
-        "tags": ["university", "science", "math"],
-        "description": "Curated lectures, academic courses, and foundational scientific deep dives.",
-    },
-    "Resources/Engineering/Architecture": {
-        "title": "Software Architecture & Distributed Systems",
-        "tags": ["architecture", "distributed-systems"],
-        "description": "Curated architecture talks, distributed systems designs, and scalability masterclasses.",
-    },
-    "Resources/Engineering/Engineering-Process": {
-        "title": "Software Craft & Engineering Process",
-        "tags": ["engineering", "software-craft"],
-        "description": (
+
+@dataclass(frozen=True, slots=True)
+class IndexConfig:
+    """How one vault folder's Video Index hub is titled, tagged and described."""
+
+    title: str
+    tags: tuple[str, ...]
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class IndexedVideo:
+    """The triage ledger cells promotion reads."""
+
+    title: str = ""
+    channel: str = ""
+    url: str = ""
+    duration_min: str = ""
+    action: str = ""
+    domain: str = ""
+
+
+FOLDER_CONFIG: dict[str, IndexConfig] = {
+    "Resources/University": IndexConfig(
+        title="University & Foundational Science",
+        tags=("university", "science", "math"),
+        description="Curated lectures, academic courses, and foundational scientific deep dives.",
+    ),
+    "Resources/Engineering/Architecture": IndexConfig(
+        title="Software Architecture & Distributed Systems",
+        tags=("architecture", "distributed-systems"),
+        description="Curated architecture talks, distributed systems designs, and scalability masterclasses.",
+    ),
+    "Resources/Engineering/Engineering-Process": IndexConfig(
+        title="Software Craft & Engineering Process",
+        tags=("engineering", "software-craft"),
+        description=(
             "Curated masterclasses on code quality, testing methodologies, performance "
             "engineering, and systems craftsmanship."
         ),
-    },
-    "Resources/Languages": {
-        "title": "Programming Languages & Compilers",
-        "tags": ["languages", "compilers"],
-        "description": "Curated talks on programming languages, type systems, compiler design, and runtime internals.",
-    },
-    "Resources/Data/Databases": {
-        "title": "Databases & Data Engineering",
-        "tags": ["data", "databases"],
-        "description": (
+    ),
+    "Resources/Languages": IndexConfig(
+        title="Programming Languages & Compilers",
+        tags=("languages", "compilers"),
+        description="Curated talks on programming languages, type systems, compiler design, and runtime internals.",
+    ),
+    "Resources/Data/Databases": IndexConfig(
+        title="Databases & Data Engineering",
+        tags=("data", "databases"),
+        description=(
             "Curated deep dives into database engines, analytical storage formats, SQL engines, and data architecture."
         ),
-    },
-    "Resources/Engineering/AI": {
-        "title": "Artificial Intelligence & Machine Learning",
-        "tags": ["ai", "machine-learning"],
-        "description": (
+    ),
+    "Resources/Engineering/AI": IndexConfig(
+        title="Artificial Intelligence & Machine Learning",
+        tags=("ai", "machine-learning"),
+        description=(
             "Curated lectures and technical explorations in neural networks, LLM architectures, and AI systems."
         ),
-    },
-    "Resources/Cloud": {
-        "title": "Cloud Infrastructure & DevOps",
-        "tags": ["cloud", "devops"],
-        "description": (
+    ),
+    "Resources/Cloud": IndexConfig(
+        title="Cloud Infrastructure & DevOps",
+        tags=("cloud", "devops"),
+        description=(
             "Curated presentations on cloud architecture, container platforms, "
             "infrastructure-as-code, and observability."
         ),
-    },
-    "Resources/Tools": {
-        "title": "Developer Tools & Workflows",
-        "tags": ["tools", "developer-tools"],
-        "description": (
+    ),
+    "Resources/Tools": IndexConfig(
+        title="Developer Tools & Workflows",
+        tags=("tools", "developer-tools"),
+        description=(
             "Curated guides and deep dives on terminal environments, CLI tooling, and developer productivity workflows."
         ),
-    },
-    "Resources/Leadership": {
-        "title": "Engineering Leadership & Management",
-        "tags": ["leadership", "management"],
-        "description": (
+    ),
+    "Resources/Leadership": IndexConfig(
+        title="Engineering Leadership & Management",
+        tags=("leadership", "management"),
+        description=(
             "Curated talks on technical leadership, organizational scaling, "
             "engineering strategy, and engineering culture."
         ),
-    },
-    "Resources/Design": {
-        "title": "Design, Cinematography & Media Craft",
-        "tags": ["design", "media-craft"],
-        "description": (
+    ),
+    "Resources/Design": IndexConfig(
+        title="Design, Cinematography & Media Craft",
+        tags=("design", "media-craft"),
+        description=(
             "Curated video essays, cinematography analyses, storytelling masterclasses, and visual design breakdowns."
         ),
-    },
-    "Resources/Personal/General": {
-        "title": "Civil Infrastructure & Transit Networks",
-        "tags": ["infrastructure", "transit"],
-        "description": (
+    ),
+    "Resources/Personal/General": IndexConfig(
+        title="Civil Infrastructure & Transit Networks",
+        tags=("infrastructure", "transit"),
+        description=(
             "Curated explorations into railway systems, urban planning, and civil engineering infrastructure."
         ),
-    },
-    "Resources/Personal/Tech": {
-        "title": "Hardware, Systems & Tech Commentary",
-        "tags": ["hardware", "homelab", "tech"],
-        "description": (
+    ),
+    "Resources/Personal/Tech": IndexConfig(
+        title="Hardware, Systems & Tech Commentary",
+        tags=("hardware", "homelab", "tech"),
+        description=(
             "Curated deep dives into computer architecture, silicon hardware, homelabs, and technical commentary."
         ),
-    },
+    ),
 }
 
 
 def build_video_index_content(
     subfolder: str,
-    videos: list[dict[str, str]],
+    videos: list[IndexedVideo],
 ) -> str:
     """Generate Markdown content for a Video Index.md hub file."""
-    config = FOLDER_CONFIG.get(
-        subfolder,
-        {
-            "title": subfolder.rsplit("/", maxsplit=1)[-1].replace("-", " "),
-            "tags": [subfolder.rsplit("/", maxsplit=1)[-1].lower()],
-            "description": (
-                "Curated high-value lectures, masterclasses, and technical deep dives indexed from YouTube triage."
-            ),
-        },
+    leaf = subfolder.rsplit("/", maxsplit=1)[-1]
+    config = FOLDER_CONFIG.get(subfolder) or IndexConfig(
+        title=leaf.replace("-", " "),
+        tags=(leaf.lower(),),
+        description=(
+            "Curated high-value lectures, masterclasses, and technical deep dives indexed from YouTube triage."
+        ),
     )
-    title = str(config["title"])
-    raw_tags = config["tags"]
-    tags = list(raw_tags) if isinstance(raw_tags, list) else [str(raw_tags)]
-    desc = str(config["description"])
+    title = config.title
+    tags = list(config.tags)
+    desc = config.description
 
     # Deduplicate videos by URL while preserving channel / title sorting
     seen_urls: set[str] = set()
     vids_sorted = sorted(
         videos,
         key=lambda r: (
-            r.get("channel", "").strip().lower() or "zzz",
-            r.get("title", "").strip().lower(),
+            r.channel.strip().lower() or "zzz",
+            r.title.strip().lower(),
         ),
     )
 
     video_lines: list[str] = []
     for v in vids_sorted:
-        url = v.get("url", "").strip()
+        url = v.url.strip()
         if not url or url in seen_urls:
             continue
         seen_urls.add(url)
 
-        raw_title = v.get("title", "Video")
+        raw_title = v.title or "Video"
         clean_title = re.sub(r"\s+", " ", raw_title).replace("[", "(").replace("]", ")").strip()
-        channel = v.get("channel", "").strip() or "Independent"
-        dur_val = v.get("duration_min", "").strip()
+        channel = v.channel.strip() or "Independent"
+        dur_val = v.duration_min.strip()
         dur = f" ({dur_val}m)" if dur_val else ""
         video_lines.append(f"- [{clean_title}]({url}) — **{channel}**{dur}")
 
@@ -181,14 +202,14 @@ def promote_to_vault(
     vault_root = cfg.vault_path
 
     with tsv_path.open(encoding="utf-8") as f:
-        reader = list(csv.DictReader(f, delimiter="\t"))
+        rows = [decode_row(IndexedVideo, row) for row in csv.DictReader(f, delimiter="\t")]
 
-    to_promote = [r for r in reader if r.get("action") == "index_to_vault"]
+    to_promote = [r for r in rows if r.action == "index_to_vault"]
     console.print(f"Found [bold]{len(to_promote)}[/bold] videos marked for Vault promotion.")
 
-    by_folder: dict[str, list[dict[str, str]]] = defaultdict(list)
+    by_folder: dict[str, list[IndexedVideo]] = defaultdict(list)
     for r in to_promote:
-        domain = r.get("domain", "engineering")
+        domain = r.domain or "engineering"
         subfolder = DOMAIN_TO_VAULT_FOLDER.get(domain, "Resources/Engineering")
         by_folder[subfolder].append(r)
 

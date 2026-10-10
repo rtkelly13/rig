@@ -11,10 +11,11 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 import httpx
 import typer
-from pydantic import StrictStr
+from pydantic import Field, StrictStr
 from rich.console import Console
 
 from shared_utilities.obsidian.commands.youtube.paths import (
@@ -22,9 +23,10 @@ from shared_utilities.obsidian.commands.youtube.paths import (
     get_triage_tsv_path,
     get_youtube_data_dir,
 )
+from shared_utilities.obsidian.commands.youtube.tsv import decode_row
 from shared_utilities.tracing import init_tracing, span
 from shared_utilities.tracing import run as traced_run
-from shared_utilities.typed_json import JsonValue, try_decode, try_decode_json
+from shared_utilities.typed_json import JsonValue, Lenient, decode, try_decode, try_decode_json
 
 console = Console()
 
@@ -47,6 +49,35 @@ class _WatchLater:
 @dataclass(frozen=True, slots=True)
 class _WatchLaterEntry:
     id: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _AuthCookies:
+    """The session cookies a SAPISIDHASH can be derived from."""
+
+    sapisid: Annotated[Lenient[StrictStr], Field(alias="SAPISID")] = None
+    secure_3papisid: Annotated[Lenient[StrictStr], Field(alias="__Secure-3PAPISID")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _TriageRow:
+    """The triage ledger cells Watch Later cleanup reads."""
+
+    id: str = ""
+    title: str = ""
+    action: str = ""
+    reason: str = ""
+    removed: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _ChannelRow:
+    """One row of the unsubscribe manifest."""
+
+    channel_id: str = ""
+    channel_title: str = ""
+    subscribers: str = ""
+    unsubscribed: str = ""
 
 
 def extract_youtube_cookies(profile: str) -> dict[str, str]:
@@ -80,7 +111,8 @@ def extract_youtube_cookies(profile: str) -> dict[str, str]:
 
 def generate_sapisid_auth(cookies: dict[str, str], origin: str = "https://www.youtube.com") -> str:
     """Generate YouTube InnerTube SAPISIDHASH Authorization header."""
-    sapisid = cookies.get("SAPISID") or cookies.get("__Secure-3PAPISID") or ""
+    auth = decode(_AuthCookies, cookies)
+    sapisid = auth.sapisid or auth.secure_3papisid or ""
     if not sapisid:
         return ""
     ts = int(time.time())
@@ -148,6 +180,7 @@ def cleanup_watch_later(
 
     with tsv_path.open(encoding="utf-8") as f:
         reader = list(csv.DictReader(f, delimiter="\t"))
+    rows = [decode_row(_TriageRow, row) for row in reader]
 
     # Load watch later playlist IDs to ensure we only attempt to remove items that are in WL
     wl_path = get_youtube_data_dir() / "watch_later.json"
@@ -164,17 +197,13 @@ def cleanup_watch_later(
             pass
 
     # Select candidates marked clear_down that are in WL and have not yet been marked removed
-    candidates = [
-        r
-        for r in reader
-        if r.get("action") == "clear_down" and r.get("removed") != "yes" and (not wl_ids or r.get("id") in wl_ids)
-    ]
+    candidates = [r for r in rows if r.action == "clear_down" and r.removed != "yes" and (not wl_ids or r.id in wl_ids)]
 
     if deleted_only:
         candidates = [
             r
             for r in candidates
-            if r.get("reason") == "video_deleted_or_private" or r.get("title") in ("[Deleted video]", "[Private video]")
+            if r.reason == "video_deleted_or_private" or r.title in ("[Deleted video]", "[Private video]")
         ]
 
     console.print(f"Found [bold yellow]{len(candidates)}[/bold yellow] candidates to clear from Watch Later.")
@@ -189,7 +218,7 @@ def cleanup_watch_later(
         label = "all candidates" if batch_size <= 0 else f"batch limit {batch_size}"
         console.print(f"\n[cyan]Dry run: Would remove up to {len(batch)} videos ({label}):[/cyan]")
         for r in batch[:10]:
-            console.print(f"  [dim]- {r.get('title')} ({r.get('id')})[/dim]")
+            console.print(f"  [dim]- {r.title} ({r.id})[/dim]")
         if len(batch) > 10:
             console.print(f"  [dim]... and {len(batch) - 10} more in this run.[/dim]")
         console.print("\n[dim]Run with --apply to execute cleanup on YouTube.[/dim]")
@@ -235,8 +264,8 @@ def cleanup_watch_later(
             fieldnames = list(reader[0].keys())
             if "removed" not in fieldnames:
                 fieldnames.append("removed")
-            for row in reader:
-                if row.get("id") in removed_ids:
+            for row, decoded in zip(reader, rows, strict=True):
+                if decoded.id in removed_ids:
                     row["removed"] = "yes"
             with tsv_path.open("w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(
@@ -247,8 +276,8 @@ def cleanup_watch_later(
 
         with httpx.Client() as client:
             for idx, r in enumerate(batch, start=1):
-                v_id = r.get("id") or ""
-                v_title = r.get("title") or "Unknown"
+                v_id = r.id
+                v_title = r.title or "Unknown"
 
                 success = remove_video_from_watch_later(client, headers, cookies, v_id)
                 if success:
@@ -334,7 +363,8 @@ def cleanup_subscriptions(
     with tsv_path.open(encoding="utf-8") as f:
         reader = list(csv.DictReader(f, delimiter="\t"))
 
-    candidates = [r for r in reader if r.get("unsubscribed") != "yes"]
+    channel_rows = [decode_row(_ChannelRow, row) for row in reader]
+    candidates = [r for r in channel_rows if r.unsubscribed != "yes"]
     console.print(f"Found [bold yellow]{len(candidates)}[/bold yellow] channels queued for unsubscription.")
 
     if not candidates:
@@ -347,8 +377,8 @@ def cleanup_subscriptions(
         label = "all candidates" if batch_size <= 0 else f"batch limit {batch_size}"
         console.print(f"\n[cyan]Dry run: Would unsubscribe from up to {len(batch)} channels ({label}):[/cyan]")
         for r in batch[:15]:
-            subs = int(r.get("subscribers") or 0)
-            console.print(f"  [dim]- {r.get('channel_title')} ({subs:,} subs, ID: {r.get('channel_id')})[/dim]")
+            subs = int(r.subscribers or 0)
+            console.print(f"  [dim]- {r.channel_title} ({subs:,} subs, ID: {r.channel_id})[/dim]")
         if len(batch) > 15:
             console.print(f"  [dim]... and {len(batch) - 15} more in this run.[/dim]")
         console.print("\n[dim]Run with --apply to execute unsubscriptions on YouTube.[/dim]")
@@ -394,8 +424,8 @@ def cleanup_subscriptions(
             fieldnames = list(reader[0].keys())
             if "unsubscribed" not in fieldnames:
                 fieldnames.append("unsubscribed")
-            for row in reader:
-                if row.get("channel_id") in unsub_ids:
+            for row, decoded in zip(reader, channel_rows, strict=True):
+                if decoded.channel_id in unsub_ids:
                     row["unsubscribed"] = "yes"
             with tsv_path.open("w", newline="", encoding="utf-8") as out_f:
                 writer = csv.DictWriter(
@@ -406,8 +436,8 @@ def cleanup_subscriptions(
 
         with httpx.Client() as client:
             for idx, r in enumerate(batch, start=1):
-                c_id = r.get("channel_id") or ""
-                c_title = r.get("channel_title") or "Unknown"
+                c_id = r.channel_id
+                c_title = r.channel_title or "Unknown"
 
                 success = unsubscribe_from_channel(client, headers, cookies, c_id)
                 if success:

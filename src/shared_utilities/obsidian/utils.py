@@ -6,7 +6,6 @@ import re
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,8 +13,6 @@ import yaml
 
 if TYPE_CHECKING:
     import frontmatter
-
-    from shared_utilities.obsidian.models.types import QueueItemDict
 
 
 _LINE_RE = re.compile(r"^\- \[(?P<check>[ xX])\] (?P<body>.*) \^(?P<id>bm\-[0-9a-f]{10})\s*$")
@@ -598,47 +595,6 @@ def get_vault_urls(vault_root: Path) -> dict[str, Path]:
         except (OSError, ValueError):
             continue
     return url_map
-
-
-def generate_prospective_markdown(item: QueueItemDict) -> str:
-    """Generate a PARA-style markdown draft for a queue item."""
-    title = item.get("title", "Untitled")
-    url = item.get("url", "")
-    summary = item.get("summary", "")
-    notes = item.get("notes", "")
-    cat = item.get("cat") or item.get("cat_s") or "Resources"
-    bid = item.get("bid", "")
-
-    now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-
-    # PARA Header
-    lines = [
-        "---",
-        f'title: "{title}"',
-        f"url: {url}",
-        f"category: {cat}",
-        f"bid: {bid}",
-        f"captured: {now}",
-        "status: prospective",
-        "---",
-        "",
-        f"# {title}",
-        "",
-        "> [!ABSTRACT] Summary",
-        f"> {summary or 'No summary provided.'}",
-        "",
-        "## Notes",
-        f"{notes or 'No additional notes.'}",
-        "",
-        "## Raw Meta",
-        f"- **Source**: {item.get('source', 'manual')}",
-        f"- **BID**: `{bid}`",
-        f"- **Original Folder**: {' / '.join(item.get('folder_path', []))}",
-        "",
-        "---",
-        f"[[{cat}]] | queue-db",
-    ]
-    return "\n".join(lines)
 
 
 def get_vault_stats(vault_path: Path) -> dict[str, int]:

@@ -30,6 +30,7 @@ from shared_utilities.obsidian.commands.youtube.taxonomy import (
     TIME_SENSITIVITY,
     determine_action_with_reason,
 )
+from shared_utilities.obsidian.commands.youtube.tsv import DictRow, decode_row
 from shared_utilities.obsidian.config import Config
 from shared_utilities.tracing import init_tracing, span, submit
 from shared_utilities.typed_json import decode_json, try_decode
@@ -85,7 +86,7 @@ class TriageResult:
 class _LedgerRow:
     """One row of the TSV ledger, as text; rows from earlier runs are carried over verbatim."""
 
-    id: str
+    id: str = ""
     title: str = ""
     channel: str = ""
     duration_min: str = ""
@@ -120,9 +121,8 @@ class _LedgerRow:
         )
 
     @classmethod
-    def read(cls, row: Mapping[str | None, str | list[str] | None]) -> _LedgerRow:
-        values = {name: row.get(name) for name in _LEDGER_FIELDS}
-        return cls(**{name: value for name, value in values.items() if isinstance(value, str)})
+    def read(cls, row: DictRow) -> _LedgerRow:
+        return decode_row(cls, row)
 
 
 _LEDGER_FIELDS = [f.name for f in fields(_LedgerRow)]
@@ -371,8 +371,9 @@ def triage_videos(
                 try:
                     with tsv_path.open(encoding="utf-8") as f:
                         for row in csv.DictReader(f, delimiter="\t"):
-                            if row.get("id"):
-                                existing_ledger[row["id"]] = _LedgerRow.read(row)
+                            ledger_row = _LedgerRow.read(row)
+                            if ledger_row.id:
+                                existing_ledger[ledger_row.id] = ledger_row
                 except (OSError, ValueError, TypeError, csv.Error):
                     pass
 

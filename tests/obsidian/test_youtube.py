@@ -202,27 +202,27 @@ def test_determine_action():
 
 
 def test_build_video_index_content():
-    from shared_utilities.obsidian.commands.youtube.promote import build_video_index_content
+    from shared_utilities.obsidian.commands.youtube.promote import IndexedVideo, build_video_index_content
 
     videos = [
-        {
-            "title": "Scaling Up to 10 Million Users [REPEAT]",
-            "channel": "AWS Events",
-            "url": "https://www.youtube.com/watch?v=repeat123",
-            "duration_min": "60",
-        },
-        {
-            "title": "A Well-Architected Journey",
-            "channel": "AWS Events",
-            "url": "https://www.youtube.com/watch?v=arch123",
-            "duration_min": "45",
-        },
-        {
-            "title": "A Well-Architected Journey Duplicate",
-            "channel": "AWS Events",
-            "url": "https://www.youtube.com/watch?v=arch123",
-            "duration_min": "45",
-        },
+        IndexedVideo(
+            title="Scaling Up to 10 Million Users [REPEAT]",
+            channel="AWS Events",
+            url="https://www.youtube.com/watch?v=repeat123",
+            duration_min="60",
+        ),
+        IndexedVideo(
+            title="A Well-Architected Journey",
+            channel="AWS Events",
+            url="https://www.youtube.com/watch?v=arch123",
+            duration_min="45",
+        ),
+        IndexedVideo(
+            title="A Well-Architected Journey Duplicate",
+            channel="AWS Events",
+            url="https://www.youtube.com/watch?v=arch123",
+            duration_min="45",
+        ),
     ]
 
     content = build_video_index_content("Resources/Engineering/Architecture", videos)
