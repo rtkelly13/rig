@@ -5,13 +5,13 @@ from __future__ import annotations
 import http.client
 import io
 import shutil
-import urllib.request
 import zipfile
 import zlib
 from pathlib import Path
 
 from rich.console import Console
 
+from ..downloads import fetch_bytes
 from ..engine.context import StepContext
 from ..engine.registry import step
 
@@ -72,9 +72,7 @@ def run_fonts_setup(ctx: StepContext) -> None:
         url = f"{NERD_FONT_RELEASE_BASE}/{font['zip_name']}"
         console.print(f"[cyan]Downloading {font['name']} from {url}...[/cyan]")
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "shared-utilities/devenv"})
-            with urllib.request.urlopen(req, timeout=30) as resp:  # nosec B310
-                data = resp.read()
+            data = fetch_bytes(url, user_agent="shared-utilities/devenv")
 
             with zipfile.ZipFile(io.BytesIO(data)) as zf:
                 for member in zf.namelist():

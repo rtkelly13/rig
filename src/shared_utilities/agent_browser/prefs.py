@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from shared_utilities.typed_json import JsonObject, JsonValue, try_decode
+from shared_utilities.typed_json import JsonObject, JsonValue, load_json, try_decode
 
 _PREFS_FILE: Path = Path.home() / ".agent-browser-prefs.json"
 
@@ -58,7 +58,7 @@ DEFAULT_PROFILE_DIR: Path = DEV_PROFILE_DIR
 def _load() -> JsonObject:
     """Load prefs from disk; return an empty dict if missing or corrupt."""
     try:
-        return try_decode(dict[str, JsonValue], json.loads(_PREFS_FILE.read_text(encoding="utf-8"))) or {}
+        return try_decode(dict[str, JsonValue], load_json(_PREFS_FILE.read_text(encoding="utf-8"))) or {}
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 

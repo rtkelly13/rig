@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fnmatch
-import json
 import re
 import shlex
 import tomllib
@@ -12,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shared_utilities.policy.models import CommandRisk, CommandRule, Policy, ProjectCommand
-from shared_utilities.typed_json import decode
+from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
 
 
 @dataclass(slots=True, frozen=True)
@@ -45,7 +44,7 @@ def load_policy(path: Path | None = None) -> Policy:
     a silently missing deny rule would let a broader allow rule match instead.
     """
     policy_path = path or get_policy_path()
-    policy_file = decode(_PolicyFile, json.loads(policy_path.read_text(encoding="utf-8")))
+    policy_file = decode(_PolicyFile, load_json(policy_path.read_text(encoding="utf-8")))
     rules = [
         CommandRule(pattern=entry, risk=risk)
         if isinstance(entry, str)
@@ -56,7 +55,7 @@ def load_policy(path: Path | None = None) -> Policy:
     allowlist = policy_file.skills.allow
     if policy_file.skills.allowlist_file is not None:
         allowlist_text = (policy_path.parent / policy_file.skills.allowlist_file).read_text(encoding="utf-8")
-        allowlist = decode(tuple[str, ...], json.loads(allowlist_text))
+        allowlist = decode(tuple[str, ...], load_json(allowlist_text))
     return Policy(skills_allowlist=list(allowlist), command_rules=rules)
 
 
@@ -124,6 +123,21 @@ def _command_risk(name: str, invocation: str) -> CommandRisk:
     return CommandRisk.LOCAL
 
 
+@dataclass(frozen=True, slots=True)
+class _PackageJson:
+    scripts: Lenient[dict[str, object]] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectTable:
+    scripts: Lenient[dict[str, object]] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PyProject:
+    project: Lenient[_ProjectTable] = None
+
+
 def audit_project_commands(root: Path) -> list[ProjectCommand]:
     """Discover package scripts and Python entrypoints across direct child repos."""
     projects = [root, *sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith("."))]
@@ -131,9 +145,9 @@ def audit_project_commands(root: Path) -> list[ProjectCommand]:
     for project in projects:
         package_file = project / "package.json"
         if package_file.is_file():
-            data = json.loads(package_file.read_text(encoding="utf-8"))
-            for name, invocation in data.get("scripts", {}).items():
-                if isinstance(name, str) and isinstance(invocation, str):
+            package = try_decode(_PackageJson, load_json(package_file.read_text(encoding="utf-8")))
+            for name, invocation in (package.scripts if package is not None and package.scripts else {}).items():
+                if isinstance(invocation, str):
                     results.append(
                         ProjectCommand(
                             project=project.name,
@@ -146,9 +160,11 @@ def audit_project_commands(root: Path) -> list[ProjectCommand]:
                     )
         pyproject = project / "pyproject.toml"
         if pyproject.is_file():
-            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-            for name, target in data.get("project", {}).get("scripts", {}).items():
-                if isinstance(name, str) and isinstance(target, str):
+            manifest = try_decode(_PyProject, tomllib.loads(pyproject.read_text(encoding="utf-8")))
+            project_table = manifest.project if manifest is not None else None
+            scripts = project_table.scripts if project_table is not None else None
+            for name, target in (scripts or {}).items():
+                if isinstance(target, str):
                     results.append(
                         ProjectCommand(
                             project=project.name,

@@ -31,7 +31,6 @@ A third source is the user's own, not Claude's:
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -40,9 +39,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictInt, StrictStr, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
+from pydantic import Field, StrictInt, StrictStr
 
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import Lenient, try_decode_json
 
 ExitKind = Literal["crashed", "exited"]
 #: How the conversation's last turn ended.
@@ -110,42 +109,31 @@ def _parse_timestamp(value: object) -> datetime | None:
         return None
 
 
-def _or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
-    """A field of the wrong type reads as absent; the rest of its entry still counts."""
-    try:
-        return handler(value)
-    except ValidationError:
-        return None
-
-
-type _Lenient[T] = Annotated[T | None, WrapValidator(_or_none)]
-
-
 @dataclass(frozen=True, slots=True)
 class _Block:
-    type: _Lenient[StrictStr] = None
-    text: _Lenient[StrictStr] = None
+    type: Lenient[StrictStr] = None
+    text: Lenient[StrictStr] = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Message:
-    content: _Lenient[StrictStr | list[_Lenient[_Block]]] = None
+    content: Lenient[StrictStr | list[Lenient[_Block]]] = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Entry:
     """One transcript line. The format is Claude Code's, so every field is optional and read leniently."""
 
-    type: _Lenient[StrictStr] = None
-    cwd: _Lenient[StrictStr] = None
-    entrypoint: _Lenient[StrictStr] = None
+    type: Lenient[StrictStr] = None
+    cwd: Lenient[StrictStr] = None
+    entrypoint: Lenient[StrictStr] = None
     timestamp: object = None
-    message: _Lenient[_Message] = None
+    message: Lenient[_Message] = None
     is_compact_summary: Annotated[object, Field(alias="isCompactSummary")] = None
     is_meta: Annotated[object, Field(alias="isMeta")] = None
-    custom_title: Annotated[_Lenient[StrictStr], Field(alias="customTitle")] = None
-    ai_title: Annotated[_Lenient[StrictStr], Field(alias="aiTitle")] = None
-    summary: _Lenient[StrictStr] = None
+    custom_title: Annotated[Lenient[StrictStr], Field(alias="customTitle")] = None
+    ai_title: Annotated[Lenient[StrictStr], Field(alias="aiTitle")] = None
+    summary: Lenient[StrictStr] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,9 +142,9 @@ class _Registration:
 
     pid: StrictInt
     session_id: Annotated[StrictStr, Field(alias="sessionId")]
-    proc_start: Annotated[_Lenient[StrictStr], Field(alias="procStart")] = None
-    cwd: _Lenient[StrictStr] = None
-    status: _Lenient[StrictStr] = None
+    proc_start: Annotated[Lenient[StrictStr], Field(alias="procStart")] = None
+    cwd: Lenient[StrictStr] = None
+    status: Lenient[StrictStr] = None
 
 
 def _content(entry: _Entry) -> str | list[_Block | None] | None:
@@ -174,11 +162,7 @@ def _typed_prompt(entry: _Entry) -> str | None:
 
 
 def _entry(line: str) -> _Entry | None:
-    try:
-        parsed: object = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-    return try_decode(_Entry, parsed)
+    return try_decode_json(_Entry, line)
 
 
 def _content_blocks(entry: _Entry) -> list[_Block]:
@@ -274,10 +258,10 @@ def read_live_sessions(sessions_dir: Path, is_alive: LivenessCheck) -> dict[str,
         return live
     for path in sessions_dir.glob("*.json"):
         try:
-            parsed: object = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            text = path.read_text(encoding="utf-8")
+        except OSError:
             continue
-        entry = try_decode(_Registration, parsed)
+        entry = try_decode_json(_Registration, text)
         if entry is not None and is_alive(entry.pid, entry.proc_start):
             live[entry.session_id] = LiveSession(entry.pid, entry.session_id, entry.cwd, entry.status)
     return live
@@ -294,8 +278,8 @@ class _LedgerEntry:
     """One session-end record, as the SessionEnd hook writes it."""
 
     session_id: StrictStr
-    reason: _Lenient[StrictStr] = None
-    ended_at: _Lenient[StrictStr] = None
+    reason: Lenient[StrictStr] = None
+    ended_at: Lenient[StrictStr] = None
 
 
 def ledger_dir(home: Path | None = None) -> Path:
@@ -310,10 +294,10 @@ def read_session_ends(directory: Path) -> dict[str, SessionEnd]:
         return ends
     for path in directory.glob("*.json"):
         try:
-            entry = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            text = path.read_text(encoding="utf-8")
+        except OSError:
             continue
-        record = try_decode(_LedgerEntry, entry)
+        record = try_decode_json(_LedgerEntry, text)
         if record is not None:
             ends[record.session_id] = SessionEnd(record.reason, _parse_timestamp(record.ended_at))
     return ends
@@ -432,6 +416,10 @@ def process_is_alive(pid: int, proc_start: str | None) -> bool:
     return started is not None and (proc_start is None or str(started) == proc_start)
 
 
+def _open_process(open_process: Callable[[int, bool, int], int], access: int, pid: int) -> int:
+    return open_process(access, False, pid)
+
+
 def _windows_process_start(pid: int) -> int | None:
     if sys.platform != "win32":
         return None
@@ -441,7 +429,7 @@ def _windows_process_start(pid: int) -> int | None:
     process_query_limited_information = 0x1000
     still_active = 259
     kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    handle = _open_process(kernel32.OpenProcess, process_query_limited_information, pid)
     if not handle:
         return None
     try:

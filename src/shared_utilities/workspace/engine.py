@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from pydantic import StrictBool, StrictStr
 
-from shared_utilities.typed_json import JsonValue, try_decode
+from shared_utilities.typed_json import JsonValue, load_json, try_decode
 from shared_utilities.workspace.models import (
     EstateItem,
     EstateItemKind,
@@ -100,7 +100,7 @@ def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec
     if not cfg.is_file():
         return []
     try:
-        config = try_decode(_ProjectsFile, json.loads(cfg.read_text(encoding="utf-8")))
+        config = try_decode(_ProjectsFile, load_json(cfg.read_text(encoding="utf-8")))
         if config is None:
             return []
         specs: list[ManagedRepoSpec] = []
@@ -399,7 +399,7 @@ def sync_estate_code_workspace(
     existing_settings: dict[str, JsonValue] = {}
     if workspace_file.is_file():
         try:
-            existing = try_decode(_WorkspaceFile, json.loads(workspace_file.read_text(encoding="utf-8")))
+            existing = try_decode(_WorkspaceFile, load_json(workspace_file.read_text(encoding="utf-8")))
             if existing is not None:
                 existing_settings = existing.settings
         except (OSError, ValueError):

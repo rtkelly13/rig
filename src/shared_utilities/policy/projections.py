@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shared_utilities.policy.models import CommandRisk, Policy, ProjectionResult, ProjectionStatus
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import load_json, try_decode
 
 _BEGIN_MARKER = "# BEGIN shared-utilities policy"
 _END_MARKER = "# END shared-utilities policy"
@@ -156,7 +156,7 @@ def _array_at(parent: dict[str, object], key: str, label: str) -> list[object]:
 def _load_json(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
-    data = try_decode(dict[str, object], json.loads(path.read_text(encoding="utf-8")))
+    data = try_decode(dict[str, object], load_json(path.read_text(encoding="utf-8")))
     if data is None:
         raise ValueError("native config root must be an object")
     return data

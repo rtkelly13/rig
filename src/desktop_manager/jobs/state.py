@@ -12,7 +12,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from pydantic import StrictFloat, StrictInt, StrictStr
+
 from desktop_manager.jobs.registry import DAILY_HOURS, Cadence, Job
+from shared_utilities.typed_json import Lenient, try_decode, try_decode_json
 
 STATE_NAME = "state.json"
 LOCK_NAME = "run.lock"
@@ -47,31 +50,39 @@ class Outcome:
 
 def read_state(path: Path) -> dict[str, Outcome]:
     try:
-        raw: dict[str, dict[str, object]] = json.loads(path.read_text(encoding="utf-8"))
-        parsed = {name: _outcome(entry) for name, entry in raw.items()}
-    except (OSError, ValueError, AttributeError):
+        text = path.read_text(encoding="utf-8")
+    except OSError:
         return {}
+    raw = try_decode_json(dict[str, object], text)
+    if raw is None:
+        return {}
+    parsed = {name: _outcome(entry) for name, entry in raw.items()}
     return {name: outcome for name, outcome in parsed.items() if outcome is not None}
 
 
-def _outcome(entry: dict[str, object]) -> Outcome | None:
-    started = entry.get("started")
-    seconds = entry.get("seconds")
-    returncode = entry.get("returncode")
-    trigger = entry.get("trigger")
-    error = entry.get("error")
-    if not isinstance(started, str) or not isinstance(seconds, int | float) or not isinstance(trigger, str):
+@dataclass(frozen=True, slots=True)
+class _StoredOutcome:
+    started: StrictStr
+    seconds: StrictInt | StrictFloat
+    trigger: StrictStr
+    returncode: Lenient[StrictInt] = None
+    error: Lenient[StrictStr] = None
+
+
+def _outcome(value: object) -> Outcome | None:
+    stored = try_decode(_StoredOutcome, value)
+    if stored is None:
         return None
     try:
-        datetime.fromisoformat(started)
+        datetime.fromisoformat(stored.started)
     except ValueError:
         return None
     return Outcome(
-        started=started,
-        seconds=float(seconds),
-        returncode=returncode if isinstance(returncode, int) else None,
-        trigger=trigger,
-        error=error if isinstance(error, str) else None,
+        started=stored.started,
+        seconds=float(stored.seconds),
+        returncode=stored.returncode,
+        trigger=stored.trigger,
+        error=stored.error,
     )
 
 

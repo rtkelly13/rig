@@ -9,7 +9,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
@@ -72,14 +72,14 @@ chrome_tabs_app.add_typer(traces_app)
 _GH_REPO = re.compile(r'repository\(owner: "([^"]+)", name: "([^"]+)"\)')
 
 
-def _this_desktop_option() -> bool:
-    return typer.Option(
-        False, "--this-desktop", help="Group only windows on the current desktop; never bring others over."
-    )
+_ThisDesktopOpt = Annotated[
+    bool, typer.Option("--this-desktop", help="Group only windows on the current desktop; never bring others over.")
+]
 
 
-def _profile_option() -> str | None:
-    return typer.Option(None, "--profile", help="Only this profile: directory ('Profile 4') or display name.")
+_ProfileOpt = Annotated[
+    str | None, typer.Option("--profile", help="Only this profile: directory ('Profile 4') or display name.")
+]
 
 
 def _flags(tab: ChromeTab) -> str:
@@ -111,7 +111,7 @@ def window_json(window: ChromeWindow, tabs: Sequence[ChromeTab]) -> dict[str, ob
 @chrome_tabs_app.command(name="list")
 @requires(Platform.WINDOWS)
 def list_tabs(
-    profile: str | None = _profile_option(),
+    profile: _ProfileOpt = None,
     prs_only: bool = typer.Option(False, "--prs-only", help="Only tabs showing a GitHub pull request."),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
@@ -154,13 +154,14 @@ def _is_pr(tab: ChromeTab) -> bool:
     return pr_ref_from_title(tab.title) is not None
 
 
-def _github_option() -> bool:
-    return typer.Option(
-        True,
+_GithubOpt = Annotated[
+    bool,
+    typer.Option(
         "--github/--no-github",
         help="Query GitHub for PR state, chains, size, review and checks. --no-github skips the PR rules and "
         "every GitHub call; GitHub pages are still de-duplicated by title.",
-    )
+    ),
+]
 
 
 def _resolve(windows: Sequence[ChromeWindow], github: bool) -> Resolution:
@@ -208,8 +209,8 @@ def _gh_query(query: str) -> GhResult:
 @chrome_tabs_app.command(name="rank")
 @requires(Platform.WINDOWS)
 def rank(
-    profile: str | None = _profile_option(),
-    github: bool = _github_option(),
+    profile: _ProfileOpt = None,
+    github: _GithubOpt = True,
     limit: int | None = typer.Option(None, "--limit", min=1, help="Only the N lowest-ranked tabs (the first to go)."),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
@@ -250,8 +251,8 @@ def rank(
 @requires(Platform.WINDOWS)
 def prune(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan grouped by reason; close nothing."),
-    profile: str | None = _profile_option(),
-    github: bool = _github_option(),
+    profile: _ProfileOpt = None,
+    github: _GithubOpt = True,
     sites: bool = typer.Option(
         True, "--sites/--no-sites", help="Close duplicate non-PR pages by per-site title rules."
     ),
@@ -381,11 +382,11 @@ def _report_failed_closes(applied: Sequence[AppliedClose]) -> list[AppliedClose]
 @requires(Platform.WINDOWS)
 def group(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan; move nothing."),
-    profile: str | None = _profile_option(),
+    profile: _ProfileOpt = None,
     min_size: int = typer.Option(
         2, "--min-size", min=1, help="Fewest tabs of one repo or site that start a new group."
     ),
-    this_desktop: bool = _this_desktop_option(),
+    this_desktop: _ThisDesktopOpt = False,
 ) -> None:
     """Gather GitHub tabs into one group per repo, all in the window holding the most
     GitHub tabs, and Google, Asana, YouTrack and Claude tabs into one group per site.
@@ -423,7 +424,7 @@ def saved_groups(
     consolidate: bool = typer.Option(
         False, "--consolidate", help="Delete the closed duplicates the plan lists; otherwise only look."
     ),
-    profile: str | None = _profile_option(),
+    profile: _ProfileOpt = None,
 ) -> None:
     """List Chrome's saved tab groups, and plan (or with --consolidate, make) one per title.
 
@@ -460,8 +461,8 @@ def saved_groups(
 @requires(Platform.WINDOWS)
 def organise(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print both plans; change nothing."),
-    profile: str | None = _profile_option(),
-    github: bool = _github_option(),
+    profile: _ProfileOpt = None,
+    github: _GithubOpt = True,
     sites: bool = typer.Option(
         True, "--sites/--no-sites", help="Close duplicate non-PR pages by per-site title rules."
     ),
@@ -487,7 +488,7 @@ def organise(
         help="With --unattended: how long to keep waiting for the machine to go idle before leaving "
         "grouping to the next run. 0 gives up at once.",
     ),
-    this_desktop: bool = _this_desktop_option(),
+    this_desktop: _ThisDesktopOpt = False,
     consolidate: bool = typer.Option(
         False,
         "--consolidate-saved",

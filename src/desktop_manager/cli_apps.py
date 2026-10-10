@@ -135,8 +135,6 @@ def launch_file(
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without launching."),
 ) -> None:
     """Launch one entry from a standalone JSON file using the normal launch path."""
-    import json
-
     from desktop_manager.windows_workspace import (
         LaunchEntry,
         WorkspacePlan,
@@ -144,8 +142,9 @@ def launch_file(
         launch_entry,
         load_plan_context,
     )
+    from shared_utilities.typed_json import load_json
 
-    raw = json.loads(entry_file.read_text(encoding="utf-8"))
+    raw = load_json(entry_file.read_text(encoding="utf-8"))
     entry = LaunchEntry.from_dict(raw)
     plan = load_plan_context(config) if config is not None else WorkspacePlan()
     entry.placement = None

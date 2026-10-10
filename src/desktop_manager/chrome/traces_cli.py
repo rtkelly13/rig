@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
@@ -26,14 +26,13 @@ traces_app = typer.Typer(
 )
 
 
-def _traces_dir_option() -> Path | None:
-    return typer.Option(
-        None, "--dir", help="Traces directory. Default: %LOCALAPPDATA%/shared-utilities/chrome-tabs/traces."
-    )
+_TracesDirOpt = Annotated[
+    Path | None,
+    typer.Option("--dir", help="Traces directory. Default: %LOCALAPPDATA%/shared-utilities/chrome-tabs/traces."),
+]
 
 
-def _days_option(default: int) -> int:
-    return typer.Option(default, "--days", min=1, help="How many days of trace files to read.")
+_DaysOpt = Annotated[int, typer.Option("--days", min=1, help="How many days of trace files to read.")]
 
 
 def _load_runs(directory: Path | None, days: int) -> list[Run]:
@@ -44,10 +43,10 @@ def _load_runs(directory: Path | None, days: int) -> list[Run]:
 
 @traces_app.command(name="runs")
 def traces_runs(
-    days: int = _days_option(7),
+    days: _DaysOpt = 7,
     limit: int = typer.Option(20, "--limit", min=1, help="Only the N most recent runs."),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
-    directory: Path | None = _traces_dir_option(),
+    directory: _TracesDirOpt = None,
 ) -> None:
     """Recent organise runs, newest first: duration, outcome, tabs closed, grouping, the wait and its last block."""
     from desktop_manager.chrome import traces
@@ -69,8 +68,8 @@ def traces_show(
     run_id: str | None = typer.Argument(
         None, help="Run id from `traces runs` (a prefix will do). Default: the latest."
     ),
-    days: int = _days_option(30),
-    directory: Path | None = _traces_dir_option(),
+    days: _DaysOpt = 30,
+    directory: _TracesDirOpt = None,
 ) -> None:
     """One run's span tree: every phase with its duration, attributes and events."""
     from desktop_manager.chrome import traces
@@ -85,9 +84,9 @@ def traces_show(
 
 @traces_app.command(name="summary")
 def traces_summary(
-    days: int = _days_option(7),
+    days: _DaysOpt = 7,
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
-    directory: Path | None = _traces_dir_option(),
+    directory: _TracesDirOpt = None,
 ) -> None:
     """Organise runs over N days: success rate, how often grouping happened or gave up, waits and blocks."""
     from desktop_manager.chrome import traces
@@ -109,7 +108,7 @@ def traces_summary(
 def traces_prune(
     keep_days: int = typer.Option(KEEP_DAYS, "--keep-days", min=1, help="Keep this many days of trace files."),
     dry_run: bool = typer.Option(False, "--dry-run", help="List the files that would go; delete nothing."),
-    directory: Path | None = _traces_dir_option(),
+    directory: _TracesDirOpt = None,
 ) -> None:
     """Delete trace files older than --keep-days. The first scheduled run of each day does this anyway."""
     from desktop_manager.chrome import traces

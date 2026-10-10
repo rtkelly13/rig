@@ -8,7 +8,7 @@ import sys
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
@@ -37,6 +37,7 @@ from desktop_manager.claude_sessions.plan import (
     stale_slots,
 )
 from shared_utilities.platforms import Platform, requires
+from shared_utilities.typed_json import load_json
 
 if TYPE_CHECKING:
     from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
@@ -63,20 +64,17 @@ def parse_since(value: str) -> timedelta:
     return {"m": timedelta(minutes=amount), "h": timedelta(hours=amount), "d": timedelta(days=amount)}[unit]
 
 
-def _since_option() -> str:
-    return typer.Option("24h", "--since", help="Only sessions whose transcript changed within this window.")
+_SinceOpt = Annotated[str, typer.Option("--since", help="Only sessions whose transcript changed within this window.")]
 
 
-def _crashed_only_option() -> bool:
-    return typer.Option(
-        False, "--crashed-only", help="Skip sessions that exited cleanly (closed tab, /exit). Crashes only."
-    )
+_CrashedOnlyOpt = Annotated[
+    bool, typer.Option("--crashed-only", help="Skip sessions that exited cleanly (closed tab, /exit). Crashes only.")
+]
 
 
-def _include_cleared_option() -> bool:
-    return typer.Option(
-        False, "--include-cleared", help="Also offer sessions you ended with /clear (left out by default)."
-    )
+_IncludeClearedOpt = Annotated[
+    bool, typer.Option("--include-cleared", help="Also offer sessions you ended with /clear (left out by default).")
+]
 
 
 def _discover(since: str, crashed_only: bool, include_cleared: bool = False) -> Discovery:
@@ -148,17 +146,18 @@ def _session_facts(record: SessionRecord, *, reply_chars: int) -> dict[str, obje
     }
 
 
-def _reply_chars_option() -> int:
-    return typer.Option(1500, "--reply-chars", min=100, help="Characters kept from the end of the last reply.")
+_ReplyCharsOpt = Annotated[
+    int, typer.Option("--reply-chars", min=100, help="Characters kept from the end of the last reply.")
+]
 
 
 @claude_sessions_app.command(name="list")
 def list_cmd(
-    since: str = _since_option(),
-    crashed_only: bool = _crashed_only_option(),
-    include_cleared: bool = _include_cleared_option(),
+    since: _SinceOpt = "24h",
+    crashed_only: _CrashedOnlyOpt = False,
+    include_cleared: _IncludeClearedOpt = False,
     as_json: bool = typer.Option(False, "--json", help="Full facts per session, for the recover skill to triage."),
-    reply_chars: int = _reply_chars_option(),
+    reply_chars: _ReplyCharsOpt = 1500,
 ) -> None:
     """List recent sessions that are not running, newest first. Read-only.
 
@@ -194,8 +193,8 @@ def list_cmd(
 @claude_sessions_app.command(name="show")
 def show_cmd(
     session_ids: list[str] = typer.Argument(..., help="Session ids or unique prefixes, from `list`."),
-    since: str = _since_option(),
-    reply_chars: int = _reply_chars_option(),
+    since: _SinceOpt = "24h",
+    reply_chars: _ReplyCharsOpt = 1500,
 ) -> None:
     """Print sessions' triage facts for a human: how each stopped, where, and its last exchange. Read-only."""
     for record in _resolve(session_ids, _discover(since, crashed_only=False)):
@@ -300,33 +299,38 @@ def _resolve(ids: list[str], found: Discovery) -> list[SessionRecord]:
     return chosen
 
 
-def _claude_arg_option() -> list[str]:
-    return typer.Option(
-        [], "--claude-arg", help="Extra argument for `claude --resume`, repeatable (e.g. --claude-arg=--model=opus)."
-    )
+_ClaudeArgOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--claude-arg", help="Extra argument for `claude --resume`, repeatable (e.g. --claude-arg=--model=opus)."
+    ),
+]
 
 
-def _max_starting_option() -> int:
-    return typer.Option(
-        4,
+_MaxStartingOpt = Annotated[
+    int,
+    typer.Option(
         "--max-starting",
         min=1,
         help="Most sessions starting at once (typed, not yet running); caps the memory spike of loading transcripts.",
-    )
+    ),
+]
 
 
-def _stagger_option() -> float:
-    return typer.Option(0.0, "--stagger", min=0, help="Minimum seconds between typing one resume and the next.")
+_StaggerOpt = Annotated[
+    float, typer.Option("--stagger", min=0, help="Minimum seconds between typing one resume and the next.")
+]
 
 
-def _verify_timeout_option() -> float:
-    return typer.Option(60.0, "--verify-timeout", help="Seconds to wait for each session to run once typed.")
+_VerifyTimeoutOpt = Annotated[
+    float, typer.Option("--verify-timeout", help="Seconds to wait for each session to run once typed.")
+]
 
 
-def _print_option() -> bool:
-    return typer.Option(
-        False, "--print", help="Print each session's resume command instead of typing it. The default off Windows."
-    )
+_PrintOpt = Annotated[
+    bool,
+    typer.Option("--print", help="Print each session's resume command instead of typing it. The default off Windows."),
+]
 
 
 def _show_slots(slots: list[Slot]) -> None:
@@ -362,7 +366,7 @@ def _run(slots: list[Slot], backend: TerminalBackend, options: ResumeOptions, *,
 def _read_json(path: str) -> object:
     text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
     try:
-        return json.loads(text)
+        return load_json(text)
     except json.JSONDecodeError as error:
         raise typer.BadParameter(f"{path} is not JSON: {error}") from error
 
@@ -371,9 +375,9 @@ def _read_json(path: str) -> object:
 def plan_cmd(
     groups_file: str = typer.Argument(..., help="Groups JSON file, or - for stdin."),
     out: Path | None = typer.Option(None, "--out", help="Write the plan here and print a summary; default stdout."),
-    since: str = _since_option(),
-    include_cleared: bool = _include_cleared_option(),
-    print_only: bool = _print_option(),
+    since: _SinceOpt = "24h",
+    include_cleared: _IncludeClearedOpt = False,
+    print_only: _PrintOpt = False,
 ) -> None:
     """Turn your grouping of sessions into a tab plan for `apply`. Reads the terminals; types nothing.
 
@@ -415,12 +419,12 @@ def plan_cmd(
 @claude_sessions_app.command(name="apply")
 def apply_cmd(
     plan_file: str = typer.Argument(..., help="Plan JSON from `plan`, or - for stdin."),
-    max_starting: int = _max_starting_option(),
-    stagger: float = _stagger_option(),
-    verify_timeout: float = _verify_timeout_option(),
-    claude_arg: list[str] = _claude_arg_option(),
+    max_starting: _MaxStartingOpt = 4,
+    stagger: _StaggerOpt = 0.0,
+    verify_timeout: _VerifyTimeoutOpt = 60.0,
+    claude_arg: _ClaudeArgOpt = None,
     dry_run: bool = typer.Option(False, "--dry-run", help="Re-check the plan and show it; type nothing."),
-    print_only: bool = _print_option(),
+    print_only: _PrintOpt = False,
 ) -> None:
     """Carry out a plan from `plan`, once it is checked against the terminals and the running sessions.
 
@@ -451,7 +455,7 @@ def apply_cmd(
         console.print("Nothing to resume.")
         return
     options = ResumeOptions(
-        claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
+        claude_args=claude_arg or [], max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
     )
     _run(slots, backend, options, dry_run=dry_run)
 
@@ -460,18 +464,18 @@ def apply_cmd(
 def recover_cmd(
     session_ids: list[str] = typer.Argument(None, help="Session ids or unique prefixes, from `list`."),
     all_sessions: bool = typer.Option(False, "--all", help="Resume every session `list` would show."),
-    since: str = _since_option(),
-    crashed_only: bool = _crashed_only_option(),
-    include_cleared: bool = _include_cleared_option(),
+    since: _SinceOpt = "24h",
+    crashed_only: _CrashedOnlyOpt = False,
+    include_cleared: _IncludeClearedOpt = False,
     window: int | None = typer.Option(None, "--window", help="Only use this terminal window (hwnd from `terminals`)."),
     reuse_idle: bool = typer.Option(True, "--reuse-idle/--no-reuse-idle", help="Type into idle shell tabs first."),
     max_tabs: int = typer.Option(8, "--max-tabs", min=1, help="Open a new window once a window has this many tabs."),
-    max_starting: int = _max_starting_option(),
-    stagger: float = _stagger_option(),
-    verify_timeout: float = _verify_timeout_option(),
-    claude_arg: list[str] = _claude_arg_option(),
+    max_starting: _MaxStartingOpt = 4,
+    stagger: _StaggerOpt = 0.0,
+    verify_timeout: _VerifyTimeoutOpt = 60.0,
+    claude_arg: _ClaudeArgOpt = None,
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the tab plan; type nothing."),
-    print_only: bool = _print_option(),
+    print_only: _PrintOpt = False,
 ) -> None:
     """Resume sessions inside the open Windows Terminal, choosing tabs itself: idle tabs first, then new tabs.
 
@@ -497,7 +501,7 @@ def recover_cmd(
         chosen, backend.list_windows(), reuse_idle=reuse_idle, max_tabs_per_window=max_tabs, only_window=window
     )
     options = ResumeOptions(
-        claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
+        claude_args=claude_arg or [], max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
     )
     _run(slots, backend, options, dry_run=dry_run)
 
@@ -513,7 +517,7 @@ def startup_cmd(
     disable_feature: list[str] = typer.Option(
         [], "--disable", metavar="FEATURE", help="Plan feature off, as given to `workspace restore`. Repeatable."
     ),
-    since: str = _since_option(),
+    since: _SinceOpt = "24h",
     crashed_only: bool = typer.Option(
         True,
         "--crashed-only/--include-exited",
@@ -521,12 +525,12 @@ def startup_cmd(
     ),
     max_tabs: int = typer.Option(4, "--max-tabs", min=1, help="Open no new tab in a window that has this many."),
     max_sessions: int = typer.Option(12, "--max-sessions", min=0, help="Resume at most this many, newest first."),
-    max_starting: int = _max_starting_option(),
-    stagger: float = _stagger_option(),
-    verify_timeout: float = _verify_timeout_option(),
-    claude_arg: list[str] = _claude_arg_option(),
+    max_starting: _MaxStartingOpt = 4,
+    stagger: _StaggerOpt = 0.0,
+    verify_timeout: _VerifyTimeoutOpt = 60.0,
+    claude_arg: _ClaudeArgOpt = None,
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan; type nothing, write no log."),
-    print_only: bool = _print_option(),
+    print_only: _PrintOpt = False,
 ) -> None:
     """Fill the planned terminals at logon: resume sessions that died, then start `claude` in the rest.
 
@@ -592,7 +596,10 @@ def startup_cmd(
         max_sessions=max_sessions,
         verify_timeout=verify_timeout,
         options=ResumeOptions(
-            claude_args=claude_arg, max_starting=max_starting, stagger_seconds=stagger, verify_timeout=verify_timeout
+            claude_args=claude_arg or [],
+            max_starting=max_starting,
+            stagger_seconds=stagger,
+            verify_timeout=verify_timeout,
         ),
     )
     summary = run_startup(

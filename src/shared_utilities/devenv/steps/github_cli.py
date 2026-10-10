@@ -15,6 +15,8 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from rich.console import Console
 
+from shared_utilities.typed_json import load_json
+
 from ..engine.context import StepContext
 from ..engine.registry import step
 
@@ -61,10 +63,10 @@ def overlay_state(source: Path = OVERLAY_SOURCE, target: Path | None = None) -> 
     if not target.is_file():
         return OverlayState.MISSING
     try:
-        installed = json.loads(target.read_text(encoding="utf-8"))
+        installed = load_json(target.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return OverlayState.OUT_OF_DATE
-    declared = json.loads(source.read_text(encoding="utf-8"))
+    declared = load_json(source.read_text(encoding="utf-8"))
     return OverlayState.IN_SYNC if installed == declared else OverlayState.OUT_OF_DATE
 
 

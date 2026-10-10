@@ -6,10 +6,10 @@ import contextvars
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
-import types
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -168,14 +168,13 @@ def _ensure_terminal_command_initializer(initializer: TerminalCommandInitializer
             lock_handle.flush()
         lock_handle.seek(0)
 
-        msvcrt = _try_import_msvcrt()
-        if msvcrt is None:
+        if not _CAN_LOCK:
             _TERMINAL_COMMAND_INIT_RESULTS[command_name] = _run_terminal_command_initializer(initializer)
             return
 
         while True:
             try:
-                msvcrt.locking(lock_handle.fileno(), msvcrt.LK_LOCK, 1)
+                _lock_first_byte(lock_handle.fileno(), unlock=False)
                 break
             except OSError:
                 if _TERMINAL_COMMAND_INIT_RESULTS.get(command_name, False):
@@ -189,22 +188,23 @@ def _ensure_terminal_command_initializer(initializer: TerminalCommandInitializer
     finally:
         if lock_handle is not None:
             try:
-                msvcrt = _try_import_msvcrt()
-                if msvcrt is not None:
+                if _CAN_LOCK:
                     lock_handle.seek(0)
-                    msvcrt.locking(lock_handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    _lock_first_byte(lock_handle.fileno(), unlock=True)
             except OSError:
                 pass
             lock_handle.close()
 
 
-def _try_import_msvcrt() -> types.ModuleType | None:
-    try:
+_CAN_LOCK = sys.platform == "win32"
+
+
+def _lock_first_byte(fd: int, *, unlock: bool) -> None:
+    """Lock or unlock the first byte of ``fd`` with msvcrt; a no-op off Windows."""
+    if sys.platform == "win32":
         import msvcrt
 
-        return msvcrt
-    except ImportError:
-        return None
+        msvcrt.locking(fd, msvcrt.LK_UNLCK if unlock else msvcrt.LK_LOCK, 1)
 
 
 def _run_terminal_command_initializer(initializer: TerminalCommandInitializer) -> bool:

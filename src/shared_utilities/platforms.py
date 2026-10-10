@@ -21,11 +21,21 @@ import inspect
 import sys
 from collections.abc import Callable
 from enum import StrEnum
+from typing import Protocol
 
 import click
 import typer
 
 _DECLARED: dict[Callable[..., object], tuple[Platform, ...]] = {}
+
+
+class _Unwrap(Protocol):
+    def __call__(
+        self, func: Callable[..., object], /, *, stop: Callable[[Callable[..., object]], bool]
+    ) -> Callable[..., object]: ...
+
+
+_UNWRAP: _Unwrap = inspect.unwrap
 
 
 class Platform(StrEnum):
@@ -62,7 +72,7 @@ def supported_platforms(func: Callable[..., object]) -> tuple[Platform, ...] | N
 
     Follows ``__wrapped__``, so it also finds the declaration through wrappers Typer adds.
     """
-    return _DECLARED.get(inspect.unwrap(func, stop=lambda f: f in _DECLARED))
+    return _DECLARED.get(_UNWRAP(func, stop=lambda f: f in _DECLARED))
 
 
 def requires[**P, R](*platforms: Platform) -> Callable[[Callable[P, R]], Callable[P, R]]:

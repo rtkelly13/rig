@@ -35,7 +35,7 @@ from pathlib import Path
 
 from pydantic import StrictStr
 
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import try_decode_json
 
 WARP_PROCESS_NAME = "warp.exe"
 
@@ -130,16 +130,13 @@ def warp_update_log_path() -> Path:
 
 def installed_warp_version() -> str | None:
     """The build Warp currently has on disk, e.g. ``v0.2026.07.29.09.05.stable_02``."""
-    import json
-
     version_file = warp_version_file()
-    payload: object
     try:
         # Warp writes this file with a UTF-8 BOM.
-        payload = json.loads(version_file.read_text(encoding="utf-8-sig"))
+        text = version_file.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
         return None
-    meta = try_decode(_WarpVersionFile, payload)
+    meta = try_decode_json(_WarpVersionFile, text)
     return meta.warp_version if meta is not None and meta.warp_version else None
 
 

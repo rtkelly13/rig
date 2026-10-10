@@ -27,7 +27,7 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import load_json, try_decode
 
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
@@ -276,7 +276,7 @@ def load_plan_template(
 
 
 def parse_plan_json(raw_text: str, *, source: str = "<memory>", base_dir: Path | None = None) -> WorkspacePlan:
-    raw_data: object = json.loads(raw_text)
+    raw_data = load_json(raw_text)
     data = coerce_dict(raw_data)
     merged = _resolve_plan_bundle(data, source=source, base_dir=base_dir)
     return WorkspacePlan.from_dict(merged)
@@ -304,7 +304,7 @@ def _resolve_plan_bundle(data: dict[str, object], *, source: str, base_dir: Path
         if base_dir is None:
             raise ValueError(f"Bundle desktop entries in {source} require a filesystem base directory")
         desktop_path = (base_dir / relative_path).resolve()
-        desktop_data = json.loads(desktop_path.read_text(encoding="utf-8"))
+        desktop_data = load_json(desktop_path.read_text(encoding="utf-8"))
         desktop_dict = coerce_dict(desktop_data)
         name = spec.get("name")
         if name is not None:
@@ -497,9 +497,9 @@ def substitute_placeholders(value: str | None, substitutions: dict[str, str]) ->
         return None
     for name, replacement in substitutions.items():
         value = value.replace(f"{{{name}}}", replacement)
-    unresolved = PLACEHOLDER_PATTERN.findall(value)
+    unresolved = {match.group(0) for match in PLACEHOLDER_PATTERN.finditer(value)}
     if unresolved:
-        placeholders = ", ".join(sorted({f"{{{item}}}" for item in unresolved}))
+        placeholders = ", ".join(sorted(unresolved))
         raise ValueError(f"Unresolved placeholders: {placeholders}")
     return value
 

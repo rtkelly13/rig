@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from shared_utilities.typed_json import JsonObject, JsonValue, try_decode
+from shared_utilities.typed_json import JsonObject, JsonValue, load_json, try_decode
 
 console = Console()
 
@@ -44,7 +44,7 @@ def setup_opencode(dry_run: bool = False) -> None:
     if path.is_file():
         try:
             with path.open(encoding="utf-8") as f:
-                existing = try_decode(dict[str, JsonValue], json.load(f)) or {}
+                existing = try_decode(dict[str, JsonValue], load_json(f.read())) or {}
         except (OSError, ValueError):
             existing = {}
 

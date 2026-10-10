@@ -7,10 +7,9 @@ import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
 
-from pydantic import StrictStr, TypeAdapter, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
-from yaml import YAMLError, safe_load
+from pydantic import StrictStr, TypeAdapter, ValidationError
+from yaml import YAMLError
 
 from shared_utilities.skills.models import (
     CLI_SYSTEM_DISPLAY_NAMES,
@@ -20,7 +19,8 @@ from shared_utilities.skills.models import (
     SkillsAuditReport,
     SystemSkillStatus,
 )
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import Lenient, try_decode
+from shared_utilities.typed_yaml import load_yaml
 
 
 def get_canonical_repo_skills_dir() -> Path:
@@ -277,23 +277,12 @@ def get_system_directory(system: CliSystem, home: Path | None = None) -> Path:
             return base_home / ".agents" / "skills"
 
 
-def _or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
-    """A field of the wrong type reads as absent; the other fields still count."""
-    try:
-        return handler(value)
-    except ValidationError:
-        return None
-
-
-type _Lenient[T] = Annotated[T | None, WrapValidator(_or_none)]
-
-
 @dataclass(frozen=True, slots=True)
 class _FrontmatterInput:
     """The SKILL.md frontmatter fields this module reads."""
 
-    name: _Lenient[StrictStr] = None
-    description: _Lenient[StrictStr] = None
+    name: Lenient[StrictStr] = None
+    description: Lenient[StrictStr] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,7 +310,7 @@ def parse_skill_frontmatter(skill_md: Path) -> SkillFrontmatter:
         if len(parts) < 3:
             return SkillFrontmatter(default_name, default_desc)
 
-        metadata = try_decode(_FrontmatterInput, safe_load(parts[1]))
+        metadata = try_decode(_FrontmatterInput, load_yaml(parts[1]))
         if metadata is None:
             return SkillFrontmatter(default_name, default_desc)
 

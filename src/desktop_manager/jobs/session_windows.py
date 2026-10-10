@@ -6,6 +6,14 @@ import ctypes
 import sys
 import time
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+def _call_int(function: Callable[[], int]) -> int:
+    return function()
 
 
 def boot_time() -> datetime:
@@ -14,7 +22,7 @@ def boot_time() -> datetime:
         return datetime.fromtimestamp(0).astimezone()
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.GetTickCount64.restype = ctypes.c_ulonglong
-    milliseconds: int = kernel32.GetTickCount64()
+    milliseconds = _call_int(kernel32.GetTickCount64)
     return datetime.now().astimezone() - timedelta(milliseconds=milliseconds)
 
 

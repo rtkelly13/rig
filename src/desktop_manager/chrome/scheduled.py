@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
@@ -33,6 +34,10 @@ COMMAND = ("organise", "--unattended", "--consolidate-saved", "--trigger", "sche
 DEFAULT_WAIT_MINUTES = 45
 TIME_LIMIT_MINUTES = 55
 _HANG_DUMP_SECONDS = (TIME_LIMIT_MINUTES - 2) * 60
+
+
+def _invoke(app: Callable[..., object], command: list[str]) -> object:
+    return app(command, standalone_mode=False)
 
 
 def install_root() -> Path:
@@ -57,7 +62,7 @@ def main(extra: list[str] | None = None) -> int:
         try:
             from desktop_manager.chrome.cli import chrome_tabs_app
 
-            code = chrome_tabs_app(command, standalone_mode=False)
+            code = _invoke(chrome_tabs_app, command)
             return code if isinstance(code, int) else 0
         except SystemExit as exit_:
             return exit_.code if isinstance(exit_.code, int) else 1

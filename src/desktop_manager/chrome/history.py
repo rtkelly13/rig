@@ -14,10 +14,15 @@ from __future__ import annotations
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from pydantic import StrictStr
+
+from shared_utilities.typed_json import decode, try_decode
 
 _MAX_TITLES_PER_QUERY = 500
 
@@ -27,6 +32,22 @@ def history_path(profile_dir: str) -> Path | None:
     if not local:
         return None
     return Path(local) / "Google" / "Chrome" / "User Data" / profile_dir / "History"
+
+
+@dataclass(frozen=True, slots=True)
+class _HistoryRow:
+    title: str
+    url: str
+
+
+def _history_rows(raw_rows: list[object]) -> Iterator[_HistoryRow]:
+    """The rows with a string title and URL; a malformed row is skipped, not fatal."""
+    for raw in raw_rows:
+        match try_decode(list[StrictStr], raw):
+            case [title, url]:
+                yield _HistoryRow(title=title, url=url)
+            case _:
+                continue
 
 
 def hosts_by_title(profile_dir: str, titles: Iterable[str]) -> dict[str, str]:
@@ -45,10 +66,10 @@ def hosts_by_title(profile_dir: str, titles: Iterable[str]) -> dict[str, str]:
                     f"select title, url from urls where title in ({marks})",  # nosec B608 - only ? placeholders are interpolated
                     chunk,
                 )
-                for title, url in rows:
-                    host: str | None = urlsplit(str(url)).hostname
+                for row in _history_rows(decode(list[object], rows.fetchall())):
+                    host = urlsplit(row.url).hostname
                     if host:
-                        seen[str(title)].add(host)
+                        seen[row.title].add(host)
     except sqlite3.Error:
         return {}
     return {title: next(iter(hosts)) for title, hosts in seen.items() if len(hosts) == 1}

@@ -32,6 +32,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import StrictStr
+
+from shared_utilities.typed_json import decode_json
+
 SHORT_SHA = 12
 LINK_NAME = "current"
 STATE_NAME = "state.json"
@@ -95,17 +99,16 @@ def executable(copy: Path, name: str) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class State:
-    current: str | None = None
-    previous: str | None = None
-    repo: str | None = None
+    current: StrictStr | None = None
+    previous: StrictStr | None = None
+    repo: StrictStr | None = None
 
 
 def read_state(root: Path) -> State:
     path = root / STATE_NAME
     if not path.is_file():
         return State()
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return State(current=data.get("current"), previous=data.get("previous"), repo=data.get("repo"))
+    return decode_json(State, path.read_text(encoding="utf-8"))
 
 
 def write_state(root: Path, state: State) -> None:
@@ -119,8 +122,7 @@ def read_installed(copy: Path) -> dict[str, str]:
     path = copy / INSTALLED_NAME
     if not path.is_file():
         return {}
-    data: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
-    return data
+    return decode_json(dict[str, StrictStr], path.read_text(encoding="utf-8"))
 
 
 def run(command: Sequence[str], cwd: Path | None = None) -> Ran:

@@ -99,7 +99,7 @@ def parse_track(upstream: str, track: str) -> Track:
         return Track(ahead=None, behind=None, gone=False)
     if track.strip() == "[gone]":
         return Track(ahead=None, behind=None, gone=True)
-    counts = {kind: int(n) for kind, n in _TRACK_PART.findall(track)}
+    counts = {match.group(1): int(match.group(2)) for match in _TRACK_PART.finditer(track)}
     return Track(ahead=counts.get("ahead", 0), behind=counts.get("behind", 0), gone=False)
 
 

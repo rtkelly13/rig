@@ -27,7 +27,7 @@ from pydantic import StrictBool, StrictStr
 
 from desktop_manager.models import JsonObject, JsonValue
 from shared_utilities import tracing
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import load_json, try_decode
 
 # ---------------------------------------------------------------------------
 # Path helpers
@@ -226,7 +226,7 @@ def infer_repo_name(repo_url: str) -> str:
 def load_managed_projects(config_path: Path | None = None) -> list[ManagedProject]:
     """Load the managed virtual-monorepo project list from JSON."""
     path = config_path or managed_projects_config_path()
-    data = try_decode(_ManagedProjectsFile, json.loads(path.read_text(encoding="utf-8")))
+    data = try_decode(_ManagedProjectsFile, load_json(path.read_text(encoding="utf-8")))
     if data is None:
         msg = f"Invalid managed-project config: {path}"
         raise ValueError(msg)
@@ -483,7 +483,11 @@ def clone_project(
         tracing.run(command, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as exc:
         _cleanup_failed_clone(target_path)
-        output = str(exc.stderr) if exc.stderr is not None else str(exc)
+        match exc:
+            case subprocess.CalledProcessError(stderr=str() as stderr):
+                output = stderr
+            case _:
+                output = str(exc)
         if sys.platform == "win32" and "invalid path" in output.lower():
             msg = (
                 f"Clone failed for {repo_name}: repository contains Windows-incompatible paths. "

@@ -18,7 +18,6 @@ pure file work, so the reports run anywhere, not just on Windows.
 
 from __future__ import annotations
 
-import json
 import re
 import statistics
 from collections import Counter
@@ -33,7 +32,7 @@ from pydantic import Field, StrictStr
 
 from desktop_manager.chrome.scheduled import install_root
 from desktop_manager.models import JsonObject, JsonValue
-from shared_utilities.typed_json import decode, try_decode
+from shared_utilities.typed_json import decode, load_json, try_decode
 
 SCOPE = "desktop_manager.chrome"
 RUN_SPAN = "chrome_tabs.organise"
@@ -242,7 +241,7 @@ def parse_lines(lines: Iterable[str]) -> list[SpanRecord]:
     spans: dict[_SpanKey, SpanRecord] = {}
     for line in lines:
         try:
-            envelope = try_decode(_OtlpEnvelope, json.loads(line))
+            envelope = try_decode(_OtlpEnvelope, load_json(line))
         except ValueError:
             continue
         if envelope is None:

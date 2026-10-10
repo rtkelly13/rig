@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
 
 from rich.console import Console
 
-from shared_utilities.typed_json import decode, try_decode
+from shared_utilities.devenv.downloads import fetch_bytes
+from shared_utilities.typed_json import decode, load_json, try_decode
 
 console = Console()
 
@@ -100,10 +100,7 @@ def _check_url(url: str) -> str:
 
 
 def _get(url: str, timeout: int = 30) -> bytes:
-    checked = _check_url(url)  # raises unless https:// from an allowed host
-    req = urllib.request.Request(checked, headers={"User-Agent": "devenv-obsidian-plugins"})  # nosec B310
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - scheme/host checked above
-        return r.read()
+    return fetch_bytes(_check_url(url), user_agent="devenv-obsidian-plugins", timeout=timeout)
 
 
 def parse_registry(data: object) -> list[PluginSpec]:
@@ -114,7 +111,7 @@ def parse_registry(data: object) -> list[PluginSpec]:
 
 def fetch_registry() -> list[PluginSpec]:
     """The official community plugin registry."""
-    return parse_registry(json.loads(_get(REGISTRY_URL).decode("utf-8")))
+    return parse_registry(load_json(_get(REGISTRY_URL).decode("utf-8")))
 
 
 def resolve_plugin(plugin_id: str, registry: list[PluginSpec]) -> PluginSpec | None:
@@ -128,7 +125,7 @@ def installed_version(vault: Path, plugin_id: str) -> str | None:
     if not manifest.is_file():
         return None
     try:
-        parsed = try_decode(_PluginManifest, json.loads(manifest.read_text(encoding="utf-8")))
+        parsed = try_decode(_PluginManifest, load_json(manifest.read_text(encoding="utf-8")))
     except (OSError, json.JSONDecodeError):
         return None
     return parsed.version if parsed else None
@@ -140,7 +137,7 @@ def enable_plugin(vault: Path, plugin_id: str, dry_run: bool = False) -> bool:
     enabled: list[str] = []
     if path.is_file():
         try:
-            raw: object = json.loads(path.read_text(encoding="utf-8"))
+            raw = load_json(path.read_text(encoding="utf-8"))
             enabled = [str(x) for x in try_decode(list[object], raw) or []]
         except (OSError, json.JSONDecodeError):
             enabled = []
@@ -168,7 +165,7 @@ def enable_core_plugins(
     if not path.is_file():
         return []
     try:
-        raw: object = json.loads(path.read_text(encoding="utf-8"))
+        raw = load_json(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return []
 
@@ -197,7 +194,7 @@ def enable_core_plugins(
 def install_plugin(vault: Path, spec: PluginSpec, dry_run: bool = False) -> str | None:
     """Download the latest release into the vault. Returns the version installed."""
     try:
-        release = decode(_Release, json.loads(_get(RELEASE_API.format(repo=spec.repo)).decode("utf-8")))
+        release = decode(_Release, load_json(_get(RELEASE_API.format(repo=spec.repo)).decode("utf-8")))
     except _FETCH_ERRORS as e:
         console.print(f"[red]{spec.id}: could not read latest release ({e})[/red]")
         return None

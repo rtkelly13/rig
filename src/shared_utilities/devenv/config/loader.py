@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from shared_utilities.typed_json import decode, try_decode
+from shared_utilities.typed_json import decode, load_json, try_decode
 
 from .models import DevenvConfig, ToolDefinition
 
@@ -28,7 +28,7 @@ def load_tools_from_file(path: Path) -> list[ToolDefinition]:
     if not path.is_file():
         return []
     with path.open(encoding="utf-8") as f:
-        data: object = json.load(f)
+        data = load_json(f.read())
     if try_decode(list[object], data) is not None:
         return decode(list[ToolDefinition], data)
     return decode(_ToolCatalog, data).tools
@@ -76,7 +76,7 @@ def load_user_config() -> DevenvConfig:
         return DevenvConfig()
     try:
         with CONFIG_PATH.open(encoding="utf-8") as f:
-            data: object = json.load(f)
+            data = load_json(f.read())
             if isinstance(data, dict):
                 return DevenvConfig.model_validate(data)
             return DevenvConfig()

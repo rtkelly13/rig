@@ -13,7 +13,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from shared_utilities.typed_json import try_decode, try_decode_json
+from shared_utilities.typed_json import load_json, try_decode, try_decode_json
 
 from .session_ledger import (
     hook_script_current,
@@ -90,7 +90,7 @@ def load_settings(path: Path) -> dict[str, object]:
         return {}
     try:
         with path.open(encoding="utf-8") as f:
-            data: object = json.load(f)
+            data = load_json(f.read())
             return try_decode(dict[str, object], data) or {}
     except (OSError, ValueError):
         return {}

@@ -12,6 +12,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 import typer
+from typer.core import TyperGroup, TyperOption
 
 from desktop_manager.chrome.cli import chrome_tabs_app
 from desktop_manager.chrome.traces_cli import traces_app
@@ -55,7 +56,6 @@ app.add_typer(jobs_app)
 @app.command(name="help")
 def help_cmd() -> None:
     """Show a compact overview of every command, option, and subcommand."""
-    import inspect
 
     from rich.table import Table
     from rich.text import Text
@@ -70,23 +70,18 @@ def help_cmd() -> None:
 
     # --- render a command group ---
     def _render_group(group_app: typer.Typer, group_name: str) -> None:
-        for cmd_info in group_app.registered_commands:
-            callback = cmd_info.callback
-            if callback is None:
-                continue
-            name: str = cmd_info.name or callback.__name__.replace("_", "-")
-            doc = (callback.__doc__ or "").strip().split("\n")[0]
+        group = typer.main.get_command(group_app)
+        commands = group.commands if isinstance(group, TyperGroup) else {group.name or group_name: group}
+        for name, command in commands.items():
+            doc = (command.help or "").strip().split("\n")[0]
 
             console.print(f"  [green]{group_name} {name}[/green]")
             console.print(f"    {doc}")
 
-            sig = inspect.signature(callback)
-            for param in sig.parameters.values():
-                if isinstance(param.default, typer.models.OptionInfo):
-                    opt_names = param.default.param_decls or (f"--{param.name.replace('_', '-')}",)
-                    opt_help = param.default.help or ""
-                    flags = ", ".join(opt_names)
-                    console.print(f"      [cyan]{flags}[/cyan]  [dim]{opt_help}[/dim]")
+            for param in command.params:
+                if isinstance(param, TyperOption):
+                    flags = ", ".join([*param.opts, *param.secondary_opts])
+                    console.print(f"      [cyan]{flags}[/cyan]  [dim]{param.help or ''}[/dim]")
 
             console.print()
 

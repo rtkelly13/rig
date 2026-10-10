@@ -7,9 +7,9 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
+from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, WrapValidator
 
-from shared_utilities.typed_json import is_list, is_object, try_decode
+from shared_utilities.typed_json import Lenient, WrapHandler, is_list, is_object, try_decode
 
 WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
@@ -63,7 +63,7 @@ def _decode[T](kind: type[T], data: object) -> T:
     return _adapter(kind).validate_python(data)
 
 
-def _rect_or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+def _rect_or_none(value: object, handler: WrapHandler) -> object:
     """Bounds may be an object or a ``[left, top, width, height]`` list; anything unreadable is absent."""
     if is_list(value) and len(value) == 4:
         value = dict(zip(("left", "top", "width", "height"), value, strict=True))
@@ -99,14 +99,6 @@ def _text(value: object) -> object:
     return value if value is None else str(value)
 
 
-def _int_or_none(value: object, handler: ValidatorFunctionWrapHandler) -> object:
-    """An optional number that cannot be read is absent."""
-    try:
-        return handler(value)
-    except ValidationError:
-        return None
-
-
 def _object_or_none(value: object) -> object:
     """An optional nested object that is not a JSON object is absent."""
     return value if is_object(value) else None
@@ -123,7 +115,7 @@ def _ignore_input(_value: object) -> object:
 
 type Text = Annotated[str, BeforeValidator(_text)]
 type OptionalText = Annotated[str | None, BeforeValidator(_text)]
-type OptionalInt = Annotated[int | None, WrapValidator(_int_or_none)]
+type OptionalInt = Lenient[int]
 type OptionalObject[T] = Annotated[T | None, BeforeValidator(_object_or_none)]
 type ListOrEmpty[T] = Annotated[list[T], BeforeValidator(_list_or_empty)]
 type DictOrEmpty[V] = Annotated[dict[Text, V], BeforeValidator(_dict_or_empty)]
