@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from pydantic import ValidationError
+import yaml
+from pydantic import StrictInt, StrictStr, ValidationError
 
-from shared_utilities.typed_json import decode, decode_json, try_decode, try_decode_json
+from shared_utilities.typed_json import Lenient, decode, decode_json, load_json, try_decode, try_decode_json
+from shared_utilities.typed_yaml import decode_yaml, load_yaml, try_decode_yaml
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,3 +40,28 @@ def test_decode_json_raises_validation_error_for_bad_text_or_shape(text: str) ->
     with pytest.raises(ValidationError):
         decode_json(_Point, text)
     assert try_decode_json(_Point, text) is None
+
+
+def test_load_json_parses_and_raises_value_error() -> None:
+    assert load_json('{"a": [1]}') == {"a": [1]}
+    with pytest.raises(ValueError, match="Expecting value"):
+        load_json("not json")
+
+
+@dataclass(frozen=True, slots=True)
+class _Loose:
+    name: Lenient[StrictStr] = None
+    size: Lenient[StrictInt] = None
+
+
+def test_lenient_field_of_the_wrong_type_reads_as_absent() -> None:
+    assert decode(_Loose, {"name": 3, "size": 4}) == _Loose(name=None, size=4)
+
+
+def test_yaml_helpers_parse_decode_and_reject() -> None:
+    assert load_yaml("a: 1") == {"a": 1}
+    assert decode_yaml(_Point, "x: 1\ny: 2") == _Point(1, 2)
+    assert try_decode_yaml(_Point, "x: [") is None
+    assert try_decode_yaml(_Point, "x: 1") is None
+    with pytest.raises(yaml.YAMLError):
+        decode_yaml(_Point, "x: [")

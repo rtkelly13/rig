@@ -2,12 +2,43 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from functools import cache
+from typing import Annotated, Protocol
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError, WrapValidator
 
 type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
 type JsonObject = dict[str, JsonValue]
+
+
+_JSON_LOADS: Callable[[str | bytes], object] = json.loads
+
+
+def load_json(text: str | bytes) -> object:
+    """``json.loads`` typed as ``object``, so the result must be narrowed or decoded before use.
+
+    Raises ``json.JSONDecodeError`` (a ``ValueError``) on malformed text, exactly as ``json.loads`` does.
+    """
+    return _JSON_LOADS(text)
+
+
+class WrapHandler(Protocol):
+    """The inner validator a pydantic ``WrapValidator`` receives, typed so its result is not ``Any``."""
+
+    def __call__(self, value: object, /) -> object: ...
+
+
+def or_none(value: object, handler: WrapHandler) -> object:
+    """A field of the wrong type reads as absent; the rest of its record still counts."""
+    try:
+        return handler(value)
+    except ValidationError:
+        return None
+
+
+type Lenient[T] = Annotated[T | None, WrapValidator(or_none)]
 
 
 @cache
