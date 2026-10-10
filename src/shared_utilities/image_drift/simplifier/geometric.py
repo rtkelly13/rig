@@ -1,5 +1,3 @@
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
 """Geometric Decimation Engine: Shapely Polyline RDP & Bézier Knot Simplification."""
 
 from __future__ import annotations

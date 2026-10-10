@@ -1,5 +1,3 @@
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
 """Decomposed Visual Drift Diagnostics & Attribution Engine.
 
 Bridges SVG generation simplification and PNG raster comparison by decomposing
@@ -284,8 +282,8 @@ def analyze_decomposed_drift(
     # High-frequency gradient field correlation
     gy_ref, gx_ref = np.gradient(y_ref)
     gy_ren, gx_ren = np.gradient(y_ren)
-    grad_ref = np.sqrt(gx_ref**2 + gy_ref**2)
-    grad_ren = np.sqrt(gx_ren**2 + gy_ren**2)
+    grad_ref: FloatArray = np.sqrt(gx_ref**2 + gy_ref**2)
+    grad_ren: FloatArray = np.sqrt(gx_ren**2 + gy_ren**2)
 
     cov = np.cov(grad_ref.flatten(), grad_ren.flatten())
     denom = float(np.sqrt(cov[0, 0] * cov[1, 1]))

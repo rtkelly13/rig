@@ -16,10 +16,6 @@ Every geometry helper comes from `hex_geometry` and every gradient and glow
 definition from `svg_builder`, so fixes to the shared parts -- the arc-sweep convention, the
 global gradient units, off-clip culling -- apply here too rather than drifting.
 """
-# svgwrite ships no type stubs, so every element it constructs is Unknown to
-# pyright. Suppress only the resulting inference rules, and only in this module.
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
 
 from __future__ import annotations
 
@@ -602,7 +598,7 @@ def build_svg_logo(
 
     # --- Layer 2: frame outline + socket ring ------------------------------
     frame_group = Group(filter="url(#glow-circuit)")
-    for outline in (frame_outline_d, socket_dome_d) if show_frame else []:
+    for outline in (frame_outline_d, socket_dome_d) if show_frame else ():
         frame_group.add(
             dwg.path(
                 d=outline,

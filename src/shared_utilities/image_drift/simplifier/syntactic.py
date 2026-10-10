@@ -1,5 +1,3 @@
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
 """Syntactic SVG Minification & Multi-Tool Scrubbing (Scour + SVGO)."""
 
 from __future__ import annotations

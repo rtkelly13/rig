@@ -4,11 +4,6 @@ Kept separate from `imaging` so a script can compose comparison sheets without
 pulling in numpy, and score without pulling in Playwright.
 """
 
-# numpy's ndarray is generic and PIL ships no stubs for the parts used here;
-# suppress only the resulting inference rules, and only in this module.
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
-
 from __future__ import annotations
 
 from collections.abc import Mapping

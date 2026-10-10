@@ -17,10 +17,6 @@ Layer order:
 
 A `herringbone` tiling is also available for candidate comparison.
 """
-# svgwrite ships no type stubs, so every element it constructs is Unknown to
-# pyright. Suppress only the resulting inference rules, and only in this module.
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
 
 from __future__ import annotations
 

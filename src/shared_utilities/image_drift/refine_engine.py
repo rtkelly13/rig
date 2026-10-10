@@ -18,11 +18,6 @@ Optimization pipeline:
    specifically tailored for GitHub organization profiles (500x500) and web touch points.
 """
 
-# numpy's ndarray is generic and PIL ships no stubs for the parts used here;
-# suppress only the resulting inference rules, and only in this module.
-# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownVariableType=false
-
 from __future__ import annotations
 
 import re
@@ -35,6 +30,7 @@ from PIL import Image
 from rich.console import Console
 from rich.table import Table
 
+from shared_utilities.image_drift.geometry import FloatArray
 from shared_utilities.image_drift.imaging import chromium_available, render_svg
 from shared_utilities.image_drift.labs_builder import build_svg_logo
 from shared_utilities.image_drift.metrics import compute_ssim
@@ -142,8 +138,8 @@ def compute_deterministic_metrics(ref_img: Image.Image, ren_img: Image.Image) ->
     gray_ren = np.mean(ren_arr, axis=2)
     gx_ref, gy_ref = np.gradient(gray_ref)
     gx_ren, gy_ren = np.gradient(gray_ren)
-    grad_ref = np.sqrt(gx_ref**2 + gy_ref**2)
-    grad_ren = np.sqrt(gx_ren**2 + gy_ren**2)
+    grad_ref: FloatArray = np.sqrt(gx_ref**2 + gy_ref**2)
+    grad_ren: FloatArray = np.sqrt(gx_ren**2 + gy_ren**2)
 
     edge_diff = float(np.mean(np.abs(grad_ref - grad_ren)))
     cov = np.cov(grad_ref.flatten(), grad_ren.flatten())
