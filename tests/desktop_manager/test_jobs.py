@@ -1,0 +1,154 @@
+"""The jobs coordinator: which jobs a run takes, what it records, and the tasks that drive it."""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from desktop_manager.jobs import install
+from desktop_manager.jobs.registry import Cadence, Environment, Job, Trigger, default_jobs
+from desktop_manager.jobs.runner import plan, run
+from desktop_manager.jobs.state import STATE_NAME, Outcome, read_state, write_state
+
+pytestmark = pytest.mark.ci
+
+NOW = datetime(2026, 10, 10, 9, 0).astimezone()
+BOOTED = NOW - timedelta(hours=1)
+_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+
+
+def _job(name: str, cadence: Cadence = Cadence.EVERY_RUN, *, triggers=(Trigger.TICK,), requires=()) -> Job:
+    return Job(
+        name=name,
+        description=name,
+        argv=("tool", name),
+        triggers=frozenset(triggers),
+        cadence=cadence,
+        timeout_minutes=1,
+        requires=tuple(requires),
+    )
+
+
+def _ran(hours_ago: float, returncode: int = 0) -> Outcome:
+    started = (NOW - timedelta(hours=hours_ago)).isoformat(timespec="seconds")
+    return Outcome(started=started, seconds=1.0, returncode=returncode, trigger="tick")
+
+
+def _decisions(jobs, trigger=Trigger.TICK, state=None, **kwargs) -> dict[str, str]:
+    planned = plan(jobs, trigger, state or {}, now=NOW, booted=BOOTED, **kwargs)
+    return {item.job.name: ("run" if item.run else item.reason) for item in planned}
+
+
+def test_each_cadence_runs_only_when_due(tmp_path: Path):
+    jobs = [
+        _job("every"),
+        _job("daily-fresh", Cadence.DAILY),
+        _job("daily-stale", Cadence.DAILY),
+        _job("boot-this", Cadence.ONCE_PER_BOOT),
+        _job("boot-last", Cadence.ONCE_PER_BOOT),
+        _job("logon-only", triggers=(Trigger.LOGON,)),
+        _job("absent", requires=(tmp_path / "missing",)),
+    ]
+    state = {
+        "every": _ran(0.1),
+        "daily-fresh": _ran(19),
+        "daily-stale": _ran(21),
+        "boot-this": _ran(0.5),
+        "boot-last": _ran(2),
+    }
+
+    assert _decisions(jobs, state=state) == {
+        "every": "run",
+        "daily-fresh": "not due (daily)",
+        "daily-stale": "run",
+        "boot-this": "not due (once-per-boot)",
+        "boot-last": "run",
+        "logon-only": "not on tick",
+        "absent": f"missing {tmp_path / 'missing'}",
+    }
+
+
+def test_only_runs_the_named_job_whatever_its_trigger_or_cadence():
+    jobs = [_job("a", Cadence.DAILY, triggers=(Trigger.LOGON,)), _job("b")]
+    assert _decisions(jobs, state={"a": _ran(1)}, only=frozenset({"a"})) == {"a": "run"}
+
+
+def test_a_run_records_every_outcome_and_fails_when_any_job_fails(tmp_path: Path):
+    def execute(job: Job, _logs: Path) -> int:
+        if job.name == "boom":
+            raise OSError("no such tool")
+        return 3 if job.name == "bad" else 0
+
+    jobs = [_job("good"), _job("bad"), _job("boom"), _job("later")]
+    code = run(jobs, Trigger.TICK, tmp_path, booted=BOOTED, execute=execute, clock=lambda: NOW, report=lambda _: None)
+
+    state = read_state(tmp_path / STATE_NAME)
+    assert code == 1
+    assert {name: (outcome.returncode, outcome.error, outcome.ok) for name, outcome in state.items()} == {
+        "good": (0, None, True),
+        "bad": (3, None, False),
+        "boom": (None, "OSError: no such tool", False),
+        "later": (0, None, True),
+    }
+
+
+def test_state_survives_a_round_trip_and_reads_garbage_as_empty(tmp_path: Path):
+    path = tmp_path / STATE_NAME
+    write_state(path, {"a": _ran(1, returncode=2)})
+    assert read_state(path) == {"a": _ran(1, returncode=2)}
+
+    path.write_text('{"a": "not an outcome"}', encoding="utf-8")
+    assert read_state(path) == {}
+    path.write_text("not json", encoding="utf-8")
+    assert read_state(path) == {}
+
+
+def test_workspace_maintain_is_optional_and_restore_needs_the_plan(tmp_path: Path):
+    env = Environment(scripts=tmp_path / "Scripts", plan=tmp_path / "plan.json", workspace_root=tmp_path / "ws")
+    decisions = _decisions(default_jobs(env), Trigger.LOGON)
+    assert decisions["workspace-maintain"].startswith("missing ")
+    assert decisions["restore"] == f"missing {tmp_path / 'plan.json'}"
+
+    env.plan.write_text("{}", encoding="utf-8")
+    assert _decisions(default_jobs(env), Trigger.LOGON)["restore"] == "run"
+
+
+@pytest.mark.parametrize(
+    ("spec", "trigger_path", "argument"),
+    [
+        (install.LOGON, "t:Triggers/t:LogonTrigger/t:Delay", "logon"),
+        (install.TICK, "t:Triggers/t:TimeTrigger/t:Repetition/t:Interval", "tick"),
+    ],
+)
+def test_tasks_run_the_coordinator_under_pythonw_as_the_interactive_user(spec, trigger_path, argument):
+    xml = install.render_task_xml(
+        spec,
+        Path(r"C:\rt\current\.venv\Scripts\pythonw.exe"),
+        user_id=r"CORP\me & you",
+        start=datetime(2026, 10, 10, 9, 0),
+    )
+    root = ET.fromstring(xml.split("\n", 1)[1])
+
+    def text(path: str) -> str | None:
+        return root.findtext(path, namespaces=_NS)
+
+    assert {
+        "uri": text("t:RegistrationInfo/t:URI"),
+        "trigger": text(trigger_path),
+        "user": text("t:Principals/t:Principal/t:UserId"),
+        "logon": text("t:Principals/t:Principal/t:LogonType"),
+        "instances": text("t:Settings/t:MultipleInstancesPolicy"),
+        "command": text("t:Actions/t:Exec/t:Command"),
+        "arguments": text("t:Actions/t:Exec/t:Arguments"),
+    } == {
+        "uri": f"\\{spec.name}",
+        "trigger": "PT5S" if spec is install.LOGON else "PT15M",
+        "user": r"CORP\me & you",
+        "logon": "InteractiveToken",
+        "instances": "IgnoreNew",
+        "command": r"C:\rt\current\.venv\Scripts\pythonw.exe",
+        "arguments": f"-m desktop_manager.jobs.scheduled {argument}",
+    }

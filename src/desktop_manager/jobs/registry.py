@@ -1,0 +1,138 @@
+"""The jobs the coordinator runs, and when each one is due.
+
+Every recurring thing that keeps the machine aligned is one entry here, instead
+of a Task Scheduler task of its own. Two scheduled tasks drive them all (see
+`install`): one at logon and one every `TICK_MINUTES`. Each run names its
+trigger, and a job runs on the triggers it lists, subject to its cadence:
+
+- `Cadence.EVERY_RUN` runs every time its trigger fires;
+- `Cadence.ONCE_PER_BOOT` runs on the first of its triggers after a boot;
+- `Cadence.DAILY` runs when its last start is `DAILY_HOURS` old.
+
+A job whose `requires` paths are missing is skipped, not failed, so jobs backed
+by another checkout (the workspace repo) are optional enrichment.
+"""
+
+from __future__ import annotations
+
+import enum
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+TICK_MINUTES = 15
+DAILY_HOURS = 20
+
+
+class Trigger(enum.StrEnum):
+    LOGON = "logon"
+    TICK = "tick"
+
+
+class Cadence(enum.StrEnum):
+    EVERY_RUN = "every-run"
+    ONCE_PER_BOOT = "once-per-boot"
+    DAILY = "daily"
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    name: str
+    description: str
+    argv: tuple[str, ...]
+    triggers: frozenset[Trigger]
+    cadence: Cadence
+    timeout_minutes: int
+    requires: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Environment:
+    """Where the jobs' commands live on this machine."""
+
+    scripts: Path
+    plan: Path
+    workspace_root: Path
+
+    @property
+    def workspace_python(self) -> Path:
+        return self.workspace_root / ".venv" / "Scripts" / "python.exe"
+
+    @property
+    def workspace_maintain(self) -> Path:
+        return self.workspace_root / "src" / "workspace_cli" / "maintain" / "__main__.py"
+
+    def script(self, name: str) -> str:
+        suffix = ".exe" if os.name == "nt" else ""
+        return str(self.scripts / f"{name}{suffix}")
+
+
+def default_jobs(env: Environment) -> tuple[Job, ...]:
+    """The jobs, in the order a run takes them."""
+    desktop_manager = env.script("desktop-manager")
+    python = str(env.scripts / ("python.exe" if os.name == "nt" else "python"))
+    both = frozenset({Trigger.LOGON, Trigger.TICK})
+    return (
+        Job(
+            name="restore",
+            description="Open and place every window in the workspace plan.",
+            argv=(desktop_manager, "workspace", "restore", "--config", str(env.plan)),
+            triggers=frozenset({Trigger.LOGON}),
+            cadence=Cadence.EVERY_RUN,
+            timeout_minutes=45,
+            requires=(env.plan,),
+        ),
+        Job(
+            name="chrome-organise",
+            description="Close merged, duplicate and superseded Chrome tabs, and group the rest, once idle.",
+            argv=(python, "-m", "desktop_manager.chrome.scheduled", "--wait-minutes", str(TICK_MINUTES - 5)),
+            triggers=frozenset({Trigger.TICK}),
+            cadence=Cadence.EVERY_RUN,
+            timeout_minutes=TICK_MINUTES + 5,
+        ),
+        Job(
+            name="estate-sync",
+            description="`git fetch --prune` across the personal repos, so later checks see gone branches.",
+            argv=(env.script("estate"), "sync"),
+            triggers=both,
+            cadence=Cadence.DAILY,
+            timeout_minutes=30,
+        ),
+        Job(
+            name="estate-risk",
+            description="Report personal repos holding uncommitted or unpushed work.",
+            argv=(env.script("estate"), "risk"),
+            triggers=both,
+            cadence=Cadence.DAILY,
+            timeout_minutes=10,
+        ),
+        Job(
+            name="workspace-maintain",
+            description="The workspace repo's own due housekeeping (`workspace maintain run --due`).",
+            argv=(str(env.workspace_python), "-m", "workspace_cli.maintain", "run", "--due"),
+            triggers=both,
+            cadence=Cadence.EVERY_RUN,
+            timeout_minutes=60,
+            requires=(env.workspace_python, env.workspace_maintain),
+        ),
+    )
+
+
+def current_environment() -> Environment:
+    """The environment this process runs in: its own scripts, and the plan its restore uses.
+
+    Run from an installed runtime copy, the plan is the copy's bundled one and
+    restore logs go outside every copy, as `install-startup` arranged; from a
+    checkout, the per-user plan."""
+    import sys
+
+    from desktop_manager import runtime
+    from desktop_manager.models import MACHINE_WORKSPACE_PATH
+    from desktop_manager.plan import LOG_DIR_ENV, default_plan_path
+
+    if runtime.running_copy(__file__):
+        plan = runtime.current_link() / runtime.PLAN_RELATIVE
+        os.environ.setdefault(LOG_DIR_ENV, str(runtime.workspace_logs_dir()))
+    else:
+        plan = default_plan_path()
+    return Environment(scripts=Path(sys.executable).parent, plan=plan, workspace_root=Path(MACHINE_WORKSPACE_PATH))

@@ -34,6 +34,7 @@ from desktop_manager.cli_projects import (
     workspace_sync_projects,
     workspace_vscode,
 )
+from desktop_manager.jobs.cli import jobs_app
 from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from desktop_manager.runtime_cli import runtime_app
 from desktop_manager.work.cli import work_app
@@ -49,6 +50,7 @@ app.add_typer(claude_sessions_app)
 app.add_typer(chrome_tabs_app)
 app.add_typer(runtime_app)
 app.add_typer(work_app)
+app.add_typer(jobs_app)
 
 
 @app.command(name="help")
@@ -114,6 +116,11 @@ def help_cmd() -> None:
     console.rule("[bold]Work item commands[/bold]", style="dim")
     console.print()
     _render_group(work_app, "work")
+
+    # --- machine jobs ---
+    console.rule("[bold]Machine jobs[/bold]", style="dim")
+    console.print()
+    _render_group(jobs_app, "jobs")
 
     # --- linked project repos ---
     from desktop_manager.projects import collect_linked_projects

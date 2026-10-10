@@ -10,8 +10,7 @@ places it on the right monitor.
 uv run desktop-manager workspace wire-machine --workspace C:/code/workspace --personal-workspace C:/code/personal/shared-utilities
 uv run desktop-manager workspace validate-plan
 uv run desktop-manager workspace restore
-uv run desktop-manager workspace install-startup
-uv run desktop-manager workspace install-guard
+uv run desktop-manager jobs install
 ```
 
 `uv run desktop-manager workspace --help` lists every command and flag.
@@ -23,6 +22,7 @@ uv run desktop-manager workspace install-guard
 | [restore.md](restore.md) | Restore modes, restoring one desktop or app, inspecting live state, desktop names |
 | [plan-files.md](plan-files.md) | Writing or exporting a plan: entries, placement, placeholders, bundles, validation |
 | [feature-flags.md](feature-flags.md) | Pausing a group of entries or a whole desktop without deleting it |
+| [jobs.md](jobs.md) | The logon, every-15-minute and daily jobs, and the scheduled tasks that run them |
 | [startup-and-display-guard.md](startup-and-display-guard.md) | Restore at sign-in, and keeping windows in place across monitor drop-outs and sleep |
 | [design.md](design.md) | Why the plan is curated rather than inferred, and the current machine layout |
 

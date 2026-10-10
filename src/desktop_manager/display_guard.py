@@ -425,6 +425,7 @@ def render_guard_task_xml(
     *,
     user_id: str,
     delay: str = "PT30S",
+    task_name: str = GUARD_TASK_NAME,
 ) -> str:
     """Render Task Scheduler XML that keeps the display guard running for the session.
 
@@ -442,7 +443,7 @@ def render_guard_task_xml(
         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
         "  <RegistrationInfo>\n"
         "    <Description>Put windows back after a monitor drops out or the machine wakes.</Description>\n"
-        f"    <URI>\\{GUARD_TASK_NAME}</URI>\n"
+        f"    <URI>\\{task_name}</URI>\n"
         "  </RegistrationInfo>\n"
         "  <Triggers>\n"
         "    <LogonTrigger>\n"

@@ -153,8 +153,8 @@ def install_startup(
         # The task is machine-global, so whichever checkout installs it owns every
         # future logon. On 2026-09-25 an install from a linked worktree repointed it
         # at that worktree's stale runner and the next restore failed silently.
-        main_checkout = _main_checkout_root(repo_root)
-        if main_checkout is not None and not _same_path(main_checkout, repo_root):
+        main_checkout = main_checkout_root(repo_root)
+        if main_checkout is not None and not same_path(main_checkout, repo_root):
             console.print("[red]install-startup must run from the main checkout, not a linked worktree.[/red]")
             console.print(f"[dim]This checkout:[/dim] {repo_root}")
             console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
@@ -313,8 +313,8 @@ def install_guard(
         config_path = config or config_option()
         repo_root = Path(__file__).resolve().parents[2]
         task_dir = repo_root / "desktop-manager"
-        main_checkout = _main_checkout_root(repo_root)
-        if main_checkout is not None and not _same_path(main_checkout, repo_root):
+        main_checkout = main_checkout_root(repo_root)
+        if main_checkout is not None and not same_path(main_checkout, repo_root):
             console.print("[red]install-guard must run from the main checkout, not a linked worktree.[/red]")
             console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
             raise typer.Exit(code=1)
@@ -385,7 +385,7 @@ def name_desktops(
         raise typer.Exit(code=1)
 
 
-def _main_checkout_root(repo_root: Path) -> Path | None:
+def main_checkout_root(repo_root: Path) -> Path | None:
     """Return the primary worktree of the repo containing ``repo_root``, or None outside git.
 
     Every worktree shares one common git dir, and that dir lives inside the
@@ -401,7 +401,7 @@ def _main_checkout_root(repo_root: Path) -> Path | None:
     return Path(result.stdout.strip()).parent
 
 
-def _same_path(left: Path, right: Path) -> bool:
+def same_path(left: Path, right: Path) -> bool:
     return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
 
 

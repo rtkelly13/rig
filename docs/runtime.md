@@ -57,6 +57,14 @@ running from a copy and registers paths through `current`, so later installs and
 rollbacks move the task without registering it again:
 
 ```bash
+"%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" jobs install
+```
+
+`jobs install` registers the Logon, Tick and Display Guard tasks that run every
+machine job (see [desktop-manager/jobs.md](desktop-manager/jobs.md)), and removes
+the standalone tasks. The standalone installers still register one task each:
+
+```bash
 "%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" chrome-tabs install --every 15
 "%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" workspace install-startup
 ```

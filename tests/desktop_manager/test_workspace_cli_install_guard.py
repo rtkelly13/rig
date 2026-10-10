@@ -58,7 +58,7 @@ def test_install_guard_from_the_main_checkout_registers_and_starts(monkeypatch, 
     monkeypatch.setattr(
         "desktop_manager.cli_machine.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: repo_root)
+    monkeypatch.setattr("desktop_manager.cli_machine.main_checkout_root", lambda _root: repo_root)
 
     result = CliRunner().invoke(app, ["workspace", "install-guard", "--config", str(tmp_path / "plan.json")])
 

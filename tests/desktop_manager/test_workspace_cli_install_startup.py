@@ -31,7 +31,7 @@ def test_install_startup_registers_scheduled_task(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "desktop_manager.cli_machine.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: repo_root)
+    monkeypatch.setattr("desktop_manager.cli_machine.main_checkout_root", lambda _root: repo_root)
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_startup_task_xml",
         lambda *_args, **_kwargs: "<Task/>\n",
@@ -70,7 +70,7 @@ def test_install_startup_reports_schtasks_failure(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "desktop_manager.cli_machine.Path.resolve", lambda self: repo_root / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: repo_root)
+    monkeypatch.setattr("desktop_manager.cli_machine.main_checkout_root", lambda _root: repo_root)
     monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n")
     monkeypatch.setattr(
         "desktop_manager.windows_workspace.render_startup_runner_script", lambda *_a, **_k: "@echo off\n"
@@ -99,7 +99,7 @@ def test_install_startup_refuses_a_linked_worktree(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "desktop_manager.cli_machine.Path.resolve", lambda self: worktree / "src" / "desktop_manager" / "cli.py"
     )
-    monkeypatch.setattr("desktop_manager.cli_machine._main_checkout_root", lambda _root: main_checkout)
+    monkeypatch.setattr("desktop_manager.cli_machine.main_checkout_root", lambda _root: main_checkout)
     monkeypatch.setattr("desktop_manager.cli_machine.subprocess.run", lambda cmd, *_a, **_k: schtasks_calls.append(cmd))
 
     result = runner.invoke(app, ["workspace", "install-startup", "--config", str(tmp_path / "workspace.json")])
@@ -114,7 +114,7 @@ def test_install_startup_refuses_a_linked_worktree(monkeypatch, tmp_path: Path):
 def test_main_checkout_root_is_the_same_from_a_linked_worktree(tmp_path: Path):
     import subprocess
 
-    from desktop_manager.cli_machine import _main_checkout_root, _same_path
+    from desktop_manager.cli_machine import main_checkout_root, same_path
 
     main_checkout = tmp_path / "main"
     main_checkout.mkdir()
@@ -124,12 +124,12 @@ def test_main_checkout_root_is_the_same_from_a_linked_worktree(tmp_path: Path):
     worktree = tmp_path / "wt"
     subprocess.run([*git, "worktree", "add", "-q", str(worktree)], check=True)
 
-    from_main = _main_checkout_root(main_checkout)
-    from_worktree = _main_checkout_root(worktree)
+    from_main = main_checkout_root(main_checkout)
+    from_worktree = main_checkout_root(worktree)
     assert from_main is not None and from_worktree is not None
-    assert _same_path(from_main, main_checkout)
-    assert _same_path(from_worktree, main_checkout)
-    assert _main_checkout_root(tmp_path) is None
+    assert same_path(from_main, main_checkout)
+    assert same_path(from_worktree, main_checkout)
+    assert main_checkout_root(tmp_path) is None
 
 
 def test_install_startup_rejects_non_windows(monkeypatch):
