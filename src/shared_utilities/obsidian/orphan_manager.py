@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -9,7 +8,7 @@ from pathlib import Path
 from pydantic import StrictBool, StrictStr
 
 from shared_utilities.obsidian.config import get_vault_path
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import try_decode, try_decode_json
 
 
 def get_all_md_files(vault_path: Path) -> dict[str, str]:
@@ -66,7 +65,8 @@ def _get_all_references(vault_path: Path, md_files: dict[str, str]) -> set[str]:
         abs_path = vault_path / rel_path
         try:
             content = abs_path.read_text(encoding="utf-8", errors="ignore")
-            for link_match in link_re.findall(content):
+            for match in link_re.finditer(content):
+                link_match = match.group(1)
                 target_raw = link_match.split("|")[0].strip()
                 if not target_raw:
                     continue
@@ -121,10 +121,10 @@ def _obsidian_open_vault() -> Path | None:
     if not registry.is_file():
         return None
     try:
-        data: object = json.loads(registry.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        text = registry.read_text(encoding="utf-8")
+    except OSError:
         return None
-    registry_file = try_decode(_VaultRegistry, data)
+    registry_file = try_decode_json(_VaultRegistry, text)
     if registry_file is None:
         return None
     for value in registry_file.vaults.values():

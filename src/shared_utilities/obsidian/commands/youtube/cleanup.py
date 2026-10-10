@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import http.cookiejar
-import json
 import os
 import random
 import tempfile
@@ -25,9 +24,17 @@ from shared_utilities.obsidian.commands.youtube.paths import (
 )
 from shared_utilities.tracing import init_tracing, span
 from shared_utilities.tracing import run as traced_run
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import JsonValue, try_decode, try_decode_json
 
 console = Console()
+
+
+@dataclass(frozen=True, slots=True)
+class _EditResult:
+    """The InnerTube edit_playlist response fields that say whether a removal took."""
+
+    status: JsonValue = None
+    actions: list[JsonValue] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,8 +121,8 @@ def remove_video_from_watch_later(
             timeout=15.0,
         )
         if resp.status_code == 200:
-            data = resp.json()
-            return data.get("status") == "STATUS_SUCCEEDED" or "actions" in data
+            result = try_decode_json(_EditResult, resp.content)
+            return result is not None and (result.status == "STATUS_SUCCEEDED" or result.actions is not None)
         return False
     except Exception:
         return False
@@ -148,7 +155,7 @@ def cleanup_watch_later(
     if wl_path.exists():
         try:
             wl_raw = wl_path.read_text(encoding="utf-8")
-            playlist = try_decode(_WatchLater, json.loads(wl_raw))
+            playlist = try_decode_json(_WatchLater, wl_raw)
             for item in (playlist.entries or []) if playlist else []:
                 entry = try_decode(_WatchLaterEntry, item)
                 if entry is not None and entry.id:

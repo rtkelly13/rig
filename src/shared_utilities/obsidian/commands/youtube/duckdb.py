@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import json
+import contextlib
 from dataclasses import astuple, dataclass
 from pathlib import Path
 
 import duckdb
+from pydantic import StrictFloat, StrictInt, StrictStr
 from rich.console import Console
 from rich.table import Table
 
@@ -14,8 +15,87 @@ from shared_utilities.obsidian.commands.youtube.paths import (
     get_triage_cache_path,
     get_youtube_data_dir,
 )
+from shared_utilities.typed_json import decode, try_decode, try_decode_json
 
 console = Console()
+
+
+@dataclass(frozen=True, slots=True)
+class _Playlist:
+    """A yt-dlp playlist dump; entries are decoded one at a time so a bad one is skipped, not fatal."""
+
+    entries: list[object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _YtEntry:
+    """The yt-dlp entry fields the tables read; which ones are present depends on the playlist."""
+
+    id: StrictStr | None = None
+    channel_id: StrictStr | None = None
+    title: StrictStr | None = None
+    channel: StrictStr | None = None
+    uploader: StrictStr | None = None
+    url: StrictStr | None = None
+    channel_url: StrictStr | None = None
+    description: StrictStr | None = None
+    channel_follower_count: StrictInt | StrictFloat | None = None
+    duration: StrictInt | StrictFloat | None = None
+    view_count: StrictInt | StrictFloat | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedVerdict:
+    """The triage-cache fields mirrored into DuckDB."""
+
+    title: StrictStr | None = None
+    channel: StrictStr | None = None
+    time_sensitivity: StrictStr | None = None
+    domain: StrictStr | None = None
+    quality: StrictInt | StrictFloat | None = None
+    action: StrictStr | None = None
+
+
+def _read_entries(path: Path) -> list[_YtEntry]:
+    playlist = try_decode_json(_Playlist, path.read_text(encoding="utf-8"))
+    entries = (try_decode(_YtEntry, item) for item in (playlist.entries or [] if playlist else []))
+    return [entry for entry in entries if entry is not None]
+
+
+def _read_triage_cache(path: Path) -> dict[str, _CachedVerdict]:
+    stored = try_decode_json(dict[str, object], path.read_text(encoding="utf-8")) or {}
+    verdicts = {video_id: try_decode(_CachedVerdict, value) for video_id, value in stored.items()}
+    return {video_id: verdict for video_id, verdict in verdicts.items() if verdict is not None}
+
+
+def _fetch[T](con: duckdb.DuckDBPyConnection, kind: type[T], query: str) -> list[T]:
+    """Run ``query`` and decode each row, by column name, into ``kind``."""
+    cursor = con.execute(query)
+    names = [column[0] for column in cursor.description]
+    return [decode(kind, dict(zip(names, row, strict=True))) for row in cursor.fetchall()]
+
+
+@dataclass(frozen=True, slots=True)
+class _ChannelTitle:
+    channel_title: StrictStr | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ChannelEngagement:
+    """One channel's subscription row joined with its triage, history, queue and curation counts."""
+
+    channel_id: StrictStr
+    channel_title: StrictStr
+    subscribers: StrictInt | None
+    watched: StrictInt
+    in_wl: StrictInt
+    in_curated: StrictInt
+    cached_vids: StrictInt
+    avg_quality: StrictFloat
+    vault_tier_vids: StrictInt
+    domains: StrictStr
+    channel_url: StrictStr
+    description: StrictStr | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,12 +132,12 @@ class _EvaluatedChannel:
 class SubscriptionUsage:
     """How much a subscribed channel is actually watched, queued or curated."""
 
-    channel_title: str
-    subscribers: int | None
-    watched: int
-    in_watch_later: int
-    in_curated: int
-    status: str
+    channel_title: StrictStr
+    subscribers: StrictInt | None
+    watched: StrictInt
+    in_watch_later: StrictInt
+    in_curated: StrictInt
+    status: StrictStr
 
 
 def get_duckdb_path() -> Path:
@@ -89,17 +169,15 @@ def init_duckdb_tables() -> None:
     subs_path = data_dir / "subscriptions.json"
     if subs_path.exists():
         try:
-            subs = json.loads(subs_path.read_text(encoding="utf-8")).get("entries", [])
             sub_rows = [
                 (
-                    s.get("channel_id") or s.get("id") or "",
-                    (s.get("channel") or s.get("title") or "").strip(),
-                    s.get("channel_url") or s.get("url") or "",
-                    int(s.get("channel_follower_count") or 0),
-                    s.get("description") or "",
+                    s.channel_id or s.id or "",
+                    (s.channel or s.title or "").strip(),
+                    s.channel_url or s.url or "",
+                    int(s.channel_follower_count or 0),
+                    s.description or "",
                 )
-                for s in subs
-                if s
+                for s in _read_entries(subs_path)
             ]
             con.executemany("INSERT INTO subscriptions VALUES (?, ?, ?, ?, ?)", sub_rows)
         except Exception as e:
@@ -118,15 +196,13 @@ def init_duckdb_tables() -> None:
         hist_path = data_dir / "watch_history.json"
     if hist_path.exists():
         try:
-            hist = json.loads(hist_path.read_text(encoding="utf-8")).get("entries", [])
             hist_rows = [
                 (
-                    h.get("id") or "",
-                    h.get("title") or "",
-                    (h.get("channel") or h.get("uploader") or "").strip(),
+                    h.id or "",
+                    h.title or "",
+                    (h.channel or h.uploader or "").strip(),
                 )
-                for h in hist
-                if h
+                for h in _read_entries(hist_path)
             ]
             con.executemany("INSERT INTO watch_history VALUES (?, ?, ?)", hist_rows)
         except Exception as e:
@@ -145,17 +221,15 @@ def init_duckdb_tables() -> None:
     wl_path = data_dir / "watch_later.json"
     if wl_path.exists():
         try:
-            wl = json.loads(wl_path.read_text(encoding="utf-8")).get("entries", [])
             wl_rows = [
                 (
-                    w.get("id") or "",
-                    w.get("title") or "",
-                    (w.get("uploader") or w.get("channel") or "").strip(),
-                    int(w.get("duration") or 0),
-                    int(w.get("view_count") or 0),
+                    w.id or "",
+                    w.title or "",
+                    (w.uploader or w.channel or "").strip(),
+                    int(w.duration or 0),
+                    int(w.view_count or 0),
                 )
-                for w in wl
-                if w
+                for w in _read_entries(wl_path)
             ]
             con.executemany("INSERT INTO watch_later VALUES (?, ?, ?, ?, ?)", wl_rows)
         except Exception as e:
@@ -174,21 +248,16 @@ def init_duckdb_tables() -> None:
     for p_name, fname in [("to_watch", "to_watch.json"), ("development", "development.json")]:
         fpath = data_dir / fname
         if fpath.exists():
-            try:
-                pl_entries = json.loads(fpath.read_text(encoding="utf-8")).get("entries", [])
-                for e in pl_entries:
-                    if not e:
-                        continue
-                    curated_rows.append(
-                        _CuratedVideo(
-                            playlist=p_name,
-                            video_id=e.get("id") or "",
-                            title=e.get("title") or "",
-                            channel_title=(e.get("uploader") or e.get("channel") or "").strip(),
-                        )
+            with contextlib.suppress(OSError, ValueError):
+                curated_rows.extend(
+                    _CuratedVideo(
+                        playlist=p_name,
+                        video_id=e.id or "",
+                        title=e.title or "",
+                        channel_title=(e.uploader or e.channel or "").strip(),
                     )
-            except Exception:
-                pass
+                    for e in _read_entries(fpath)
+                )
     if curated_rows:
         con.executemany("INSERT INTO curated_playlists VALUES (?, ?, ?, ?)", [astuple(row) for row in curated_rows])
 
@@ -207,18 +276,17 @@ def init_duckdb_tables() -> None:
     t_cache_path = get_triage_cache_path()
     if t_cache_path.exists():
         try:
-            t_cache = json.loads(t_cache_path.read_text(encoding="utf-8"))
             triage_rows = [
                 (
                     vid,
-                    val.get("title") or "",
-                    (val.get("channel") or "").strip(),
-                    val.get("time_sensitivity") or "",
-                    val.get("domain") or "",
-                    float(val.get("quality") or 0.0),
-                    val.get("action") or "",
+                    val.title or "",
+                    (val.channel or "").strip(),
+                    val.time_sensitivity or "",
+                    val.domain or "",
+                    float(val.quality or 0.0),
+                    val.action or "",
                 )
-                for vid, val in t_cache.items()
+                for vid, val in _read_triage_cache(t_cache_path).items()
             ]
             con.executemany("INSERT INTO triage_cache VALUES (?, ?, ?, ?, ?, ?, ?)", triage_rows)
         except Exception:
@@ -241,8 +309,11 @@ def get_protected_channels_from_db() -> set[str]:
 
     con = get_db_connection()
     try:
-        res = con.execute("""
-        SELECT DISTINCT LOWER(s.channel_title)
+        rows = _fetch(
+            con,
+            _ChannelTitle,
+            """
+        SELECT DISTINCT LOWER(s.channel_title) AS channel_title
         FROM subscriptions s
         LEFT JOIN (
             SELECT LOWER(channel_title) as l_ch, COUNT(*) as cnt 
@@ -265,8 +336,9 @@ def get_protected_channels_from_db() -> set[str]:
         WHERE COALESCE(h.cnt, 0) > 0 
            OR COALESCE(c.cnt, 0) > 0 
            OR COALESCE(w.cnt, 0) >= 3
-        """).fetchall()
-        return {r[0].strip() for r in res if r[0]}
+        """,
+        )
+        return {r.channel_title.strip() for r in rows if r.channel_title}
     finally:
         con.close()
 
@@ -317,18 +389,7 @@ def evaluate_subscription_usage() -> list[SubscriptionUsage]:
         LEFT JOIN curated_counts c ON LOWER(s.channel_title) = c.l_channel
         ORDER BY watched DESC, in_curated DESC, in_watch_later DESC
         """
-        rows = con.execute(query).fetchall()
-        return [
-            SubscriptionUsage(
-                channel_title=r[0],
-                subscribers=r[1],
-                watched=r[2],
-                in_watch_later=r[3],
-                in_curated=r[4],
-                status=r[5],
-            )
-            for r in rows
-        ]
+        return _fetch(con, SubscriptionUsage, query)
     finally:
         con.close()
 
@@ -374,7 +435,10 @@ def build_evaluated_subscriptions_table() -> None:
     init_duckdb_tables()
     con = get_db_connection()
     try:
-        res = con.execute("""
+        res = _fetch(
+            con,
+            _ChannelEngagement,
+            """
         WITH channel_stats AS (
             SELECT 
                 LOWER(channel_title) as l_ch,
@@ -413,7 +477,7 @@ def build_evaluated_subscriptions_table() -> None:
             COALESCE(w.wl_cnt, 0) as in_wl,
             COALESCE(c.curated_cnt, 0) as in_curated,
             COALESCE(cs.cached_vids, 0) as cached_vids,
-            COALESCE(cs.avg_qual, 0.0) as avg_quality,
+            CAST(COALESCE(cs.avg_qual, 0.0) AS DOUBLE) as avg_quality,
             COALESCE(cs.vault_vids, 0) as vault_tier_vids,
             COALESCE(cs.domains, '') as domains,
             s.channel_url,
@@ -423,7 +487,8 @@ def build_evaluated_subscriptions_table() -> None:
         LEFT JOIN hist_stats h ON LOWER(s.channel_title) = h.l_ch
         LEFT JOIN wl_stats w ON LOWER(s.channel_title) = w.l_ch
         LEFT JOIN curated_stats c ON LOWER(s.channel_title) = c.l_ch
-        """).fetchall()
+        """,
+        )
 
         con.execute("""
         CREATE OR REPLACE TABLE evaluated_subscriptions (
@@ -446,7 +511,8 @@ def build_evaluated_subscriptions_table() -> None:
 
         rows_to_insert: list[_EvaluatedChannel] = []
         for r in res:
-            cid, ch, subs, watched, in_wl, in_curated, cached_v, avg_q, vault_v, domains, url, desc = r
+            ch, watched, in_wl, in_curated = r.channel_title, r.watched, r.in_wl, r.in_curated
+            cached_v, avg_q, vault_v = r.cached_vids, r.avg_quality, r.vault_tier_vids
             if vault_v >= 2 or in_curated >= 2 or (cached_v >= 2 and avg_q >= 1.70):
                 tier = "Evergreen Reference & Curated"
                 rec = "KEEP (High-Value Evergreen)"
@@ -475,20 +541,20 @@ def build_evaluated_subscriptions_table() -> None:
 
             rows_to_insert.append(
                 _EvaluatedChannel(
-                    channel_id=cid,
+                    channel_id=r.channel_id,
                     channel_title=ch,
-                    subscribers=subs,
+                    subscribers=r.subscribers,
                     watched=watched,
                     in_watch_later=in_wl,
                     in_curated=in_curated,
                     triaged_videos=cached_v,
                     avg_quality=avg_q,
                     vault_tier_videos=vault_v,
-                    domains=domains,
+                    domains=r.domains,
                     tier=tier,
                     recommendation=rec,
-                    channel_url=url,
-                    description=desc,
+                    channel_url=r.channel_url,
+                    description=r.description,
                 )
             )
 

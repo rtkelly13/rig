@@ -6,12 +6,12 @@ import csv
 import json
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import typer
-from pydantic import StrictFloat, StrictInt, StrictStr
+from pydantic import StrictFloat, StrictInt, StrictStr, ValidationError
 from rich.console import Console
 from rich.table import Table
 
@@ -31,7 +31,7 @@ from shared_utilities.obsidian.commands.youtube.taxonomy import (
 )
 from shared_utilities.obsidian.config import Config
 from shared_utilities.tracing import init_tracing, span, submit
-from shared_utilities.typed_json import try_decode
+from shared_utilities.typed_json import decode_json, try_decode
 
 if TYPE_CHECKING:
     from typesafe_sdk import Question, SystemOneResponse
@@ -100,7 +100,22 @@ class _LedgerRow:
 
     @classmethod
     def of(cls, result: TriageResult) -> _LedgerRow:
-        return cls(**{name: str(value) for name, value in asdict(result).items()})
+        return cls(
+            id=result.id,
+            title=result.title,
+            channel=result.channel,
+            duration_min=str(result.duration_min),
+            url=result.url,
+            watched=result.watched,
+            in_vault=result.in_vault,
+            time_sensitivity=result.time_sensitivity,
+            still_current=result.still_current,
+            domain=result.domain,
+            quality=str(result.quality),
+            action=result.action,
+            confidence=result.confidence,
+            reason=result.reason,
+        )
 
     @classmethod
     def read(cls, row: Mapping[str | None, str | list[str] | None]) -> _LedgerRow:
@@ -111,20 +126,14 @@ class _LedgerRow:
 _LEDGER_FIELDS = [f.name for f in fields(_LedgerRow)]
 
 
-@dataclass(frozen=True, slots=True)
-class _TriageCache:
-    videos: dict[str, object] = field(default_factory=dict[str, object])
-
-
-def _playlist_entries(raw: object) -> list[_VideoEntry]:
-    playlist = try_decode(_Playlist, raw)
-    entries = (try_decode(_VideoEntry, item) for item in (playlist.entries or [] if playlist else []))
+def _playlist_entries(text: str) -> list[_VideoEntry]:
+    playlist = decode_json(_Playlist, text)
+    entries = (try_decode(_VideoEntry, item) for item in playlist.entries or [])
     return [entry for entry in entries if entry is not None]
 
 
-def _load_cache(raw: object) -> dict[str, TriageResult]:
-    stored = try_decode(_TriageCache, {"videos": raw})
-    videos = stored.videos if stored else {}
+def _load_cache(text: str) -> dict[str, TriageResult]:
+    videos = decode_json(dict[str, object], text)
     results = {video_id: try_decode(TriageResult, value) for video_id, value in videos.items()}
     return {video_id: result for video_id, result in results.items() if result is not None}
 
@@ -168,7 +177,7 @@ def triage_videos(
         watched_ids: set[str] = set()
         if history_path.exists():
             try:
-                for entry in _playlist_entries(json.loads(history_path.read_text(encoding="utf-8"))):
+                for entry in _playlist_entries(history_path.read_text(encoding="utf-8")):
                     if entry.id:
                         watched_ids.add(entry.id)
             except Exception:
@@ -184,13 +193,17 @@ def triage_videos(
         cache: dict[str, TriageResult] = {}
         if cache_path.exists():
             try:
-                cache = _load_cache(json.loads(cache_path.read_text(encoding="utf-8")))
+                cache = _load_cache(cache_path.read_text(encoding="utf-8"))
                 console.print(f"[cyan]Loaded {len(cache)} cached Jev evaluations.[/cyan]")
             except Exception:
                 cache = {}
 
         # Load target video entries
-        raw_entries = _playlist_entries(json.loads(src_path.read_text(encoding="utf-8")))
+        try:
+            raw_entries = _playlist_entries(src_path.read_text(encoding="utf-8"))
+        except ValidationError as err:
+            console.print(f"[red]Source file is not a valid playlist dump: {src_path}[/red] {err}")
+            raise typer.Exit(1) from err
         if sample:
             raw_entries = raw_entries[:sample]
 

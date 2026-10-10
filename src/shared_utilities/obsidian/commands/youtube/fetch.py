@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 
 from shared_utilities.obsidian.commands.youtube.paths import (
@@ -15,8 +17,16 @@ from shared_utilities.obsidian.commands.youtube.paths import (
 )
 from shared_utilities.tracing import init_tracing, span
 from shared_utilities.tracing import run as traced_run
+from shared_utilities.typed_json import JsonValue, decode_json, try_decode
 
 console = Console()
+
+
+@dataclass(frozen=True, slots=True)
+class _Dump:
+    """The part of a yt-dlp playlist dump the fetch summary counts."""
+
+    entries: list[object] | None = None
 
 
 def fetch_youtube_data(
@@ -67,13 +77,14 @@ def fetch_youtube_data(
                 raise typer.Exit(1)
 
             try:
-                parsed = json.loads(res.stdout)
-                out_file.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
-                entries_count = len(parsed.get("entries") or [])
-                console.print(f"✓ Saved [bold]{entries_count}[/bold] items to {out_file.name}")
-            except json.JSONDecodeError as err:
+                parsed = decode_json(dict[str, JsonValue], res.stdout)
+            except ValidationError as err:
                 console.print(f"[red]JSON parse error for {name}:[/red] {err}")
                 raise typer.Exit(1) from err
+            out_file.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+            dump = try_decode(_Dump, parsed)
+            entries_count = len(dump.entries or []) if dump else 0
+            console.print(f"✓ Saved [bold]{entries_count}[/bold] items to {out_file.name}")
 
         # Update local DuckDB tables with freshly fetched data
         try:

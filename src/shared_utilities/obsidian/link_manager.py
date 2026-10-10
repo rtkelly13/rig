@@ -68,7 +68,8 @@ def find_broken_links(vault_path: Path) -> list[BrokenLink]:
         try:
             lines = abs_path.read_text(encoding="utf-8", errors="ignore").splitlines()
             for i, line in enumerate(lines):
-                for link_match in link_re.findall(line):
+                for match in link_re.finditer(line):
+                    link_match = match.group(1)
                     target_raw = link_match.split("|")[0].split("#")[0].strip()
                     if not target_raw:
                         continue
