@@ -82,8 +82,8 @@ def devices_in_use(executable: str = "chrome.exe") -> list[str]:
                     continue
                 with winreg.OpenKey(apps, name) as app:
                     try:
-                        started = winreg.QueryValueEx(app, "LastUsedTimeStart")[0]
-                        stopped = winreg.QueryValueEx(app, "LastUsedTimeStop")[0]
+                        started = dlls.registry_value(winreg.QueryValueEx, app, "LastUsedTimeStart")
+                        stopped = dlls.registry_value(winreg.QueryValueEx, app, "LastUsedTimeStop")
                     except OSError:
                         continue
                     if started and not stopped:
@@ -143,7 +143,7 @@ def wait_until_clear(
 
 
 def _now_tick() -> int:
-    return int(dlls.system_dll("kernel32").GetTickCount()) % _TICK_WRAP
+    return dlls.call_int(dlls.system_dll("kernel32").GetTickCount) % _TICK_WRAP
 
 
 class InputWatch:

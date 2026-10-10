@@ -47,17 +47,21 @@ class ProcessInfo:
 
 class _ProcessEntry32(ctypes.Structure):
     _fields_ = (
-        ("dwSize", wintypes.DWORD),
-        ("cntUsage", wintypes.DWORD),
-        ("th32ProcessID", wintypes.DWORD),
-        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
-        ("th32ModuleID", wintypes.DWORD),
-        ("cntThreads", wintypes.DWORD),
-        ("th32ParentProcessID", wintypes.DWORD),
-        ("pcPriClassBase", ctypes.c_long),
-        ("dwFlags", wintypes.DWORD),
-        ("szExeFile", ctypes.c_char * _MAX_PATH),
+        ("size", wintypes.DWORD),
+        ("usage", wintypes.DWORD),
+        ("process_id", wintypes.DWORD),
+        ("default_heap_id", ctypes.POINTER(ctypes.c_ulong)),
+        ("module_id", wintypes.DWORD),
+        ("threads", wintypes.DWORD),
+        ("parent_process_id", wintypes.DWORD),
+        ("priority_class_base", ctypes.c_long),
+        ("flags", wintypes.DWORD),
+        ("exe_file", ctypes.c_char * _MAX_PATH),
     )
+    size: int
+    process_id: int
+    parent_process_id: int
+    exe_file: bytes
 
 
 def _process_created_at(pid: int) -> float | None:
@@ -69,7 +73,7 @@ def _process_created_at(pid: int) -> float | None:
     if not IS_WINDOWS:
         return None
     kernel32 = dlls.system_dll("kernel32")
-    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    handle = dlls.call_int(kernel32.OpenProcess, _PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return None
     try:
@@ -77,7 +81,8 @@ def _process_created_at(pid: int) -> float | None:
         exit_time = wintypes.FILETIME()
         kernel_time = wintypes.FILETIME()
         user_time = wintypes.FILETIME()
-        ok = kernel32.GetProcessTimes(
+        ok = dlls.call_int(
+            kernel32.GetProcessTimes,
             handle,
             ctypes.byref(creation),
             ctypes.byref(exit_time),
@@ -102,22 +107,22 @@ def snapshot_processes(*, with_times: bool = False) -> list[ProcessInfo]:
     if not IS_WINDOWS:
         return []
     kernel32 = dlls.system_dll("kernel32")
-    snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    snapshot = dlls.call_int(kernel32.CreateToolhelp32Snapshot, _TH32CS_SNAPPROCESS, 0)
     if snapshot == _INVALID_HANDLE_VALUE:
         return []
     processes: list[ProcessInfo] = []
     try:
         entry = _ProcessEntry32()
-        entry.dwSize = ctypes.sizeof(_ProcessEntry32)
+        entry.size = ctypes.sizeof(_ProcessEntry32)
         if not kernel32.Process32First(snapshot, ctypes.byref(entry)):
             return []
         while True:
-            pid = int(entry.th32ProcessID)
+            pid = entry.process_id
             processes.append(
                 ProcessInfo(
                     pid=pid,
-                    parent_pid=int(entry.th32ParentProcessID),
-                    image_name=entry.szExeFile.decode("latin-1", errors="replace"),
+                    parent_pid=entry.parent_process_id,
+                    image_name=entry.exe_file.decode("latin-1", errors="replace"),
                     created_at=_process_created_at(pid) if with_times else None,
                 )
             )

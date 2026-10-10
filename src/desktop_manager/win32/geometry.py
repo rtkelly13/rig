@@ -43,7 +43,8 @@ def extended_frame_bounds(hwnd: int) -> Rect | None:
 
         dwmwa_extended_frame_bounds = 9
         rect = ctypes.wintypes.RECT()
-        result = dlls.system_dll("dwmapi").DwmGetWindowAttribute(
+        result = dlls.call_int(
+            dlls.system_dll("dwmapi").DwmGetWindowAttribute,
             hwnd,
             dwmwa_extended_frame_bounds,
             ctypes.byref(rect),
@@ -137,7 +138,7 @@ def current_window_handles_to_preserve() -> set[int]:
     if foreground:
         handles.add(foreground)
 
-    console = _top_level_window_handle(int(dlls.system_dll("kernel32").GetConsoleWindow()))
+    console = _top_level_window_handle(dlls.call_int(dlls.system_dll("kernel32").GetConsoleWindow))
     if console:
         handles.add(console)
     return handles
@@ -241,7 +242,7 @@ def foreground_window_handle() -> int | None:
 def console_window_handle() -> int | None:
     """The top-level console window of this process, or ``None`` when it has none (e.g. pythonw)."""
     win32.ensure_windows()
-    return _top_level_window_handle(int(dlls.system_dll("kernel32").GetConsoleWindow())) or None
+    return _top_level_window_handle(dlls.call_int(dlls.system_dll("kernel32").GetConsoleWindow)) or None
 
 
 def window_show_state(hwnd: int) -> ShowState:

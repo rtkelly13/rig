@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from desktop_manager import win32
+from desktop_manager.win32 import dlls
 from desktop_manager.win32.errors import PYVDA_ERRORS, pyvda_errors
 from shared_utilities import tracing
 
@@ -104,7 +105,7 @@ def get_virtual_desktop_count() -> int:
     for registry_path in registry_paths:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, registry_path) as key:
-                value, _ = winreg.QueryValueEx(key, "VirtualDesktopIDs")
+                value = dlls.registry_value(winreg.QueryValueEx, key, "VirtualDesktopIDs")
         except FileNotFoundError:
             continue
 

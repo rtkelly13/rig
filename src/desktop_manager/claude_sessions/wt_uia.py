@@ -89,7 +89,7 @@ def _process_image(hwnd: int) -> str:
     pid = wintypes.DWORD()
     _user32().GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     kernel32 = dlls.system_dll("kernel32")
-    handle = kernel32.OpenProcess(0x1000, False, pid.value)
+    handle = dlls.call_int(kernel32.OpenProcess, 0x1000, False, pid.value)
     if not handle:
         return ""
     try:
@@ -200,7 +200,7 @@ def _utf16_units(char: str) -> list[int]:
 
 def _send(events: list[KeyEvent]) -> None:
     batch = (_Input * len(events))(*(_key(event) for event in events))
-    sent = _user32().SendInput(len(events), batch, ctypes.sizeof(_Input))
+    sent = dlls.call_int(_user32().SendInput, len(events), batch, ctypes.sizeof(_Input))
     if sent != len(events):
         raise TerminalAutomationError(f"SendInput delivered {sent} of {len(events)} key events")
 
