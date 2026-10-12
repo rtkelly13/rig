@@ -24,7 +24,7 @@ from desktop_manager.claude_sessions.plan import (
     shell_kind_for_title,
 )
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
-from desktop_manager.claude_sessions.wt_uia import KeyEvent, keystrokes_for
+from desktop_manager.claude_sessions.wt_uia import KeyEvent, echoed, keystrokes_for
 
 pytestmark = pytest.mark.ci
 
@@ -351,3 +351,22 @@ class TestParseSince:
     def test_rejects_bare_numbers(self):
         with pytest.raises(typer.BadParameter):
             parse_since("12")
+
+
+class TestEchoed:
+    COMMAND = r"Set-Location -LiteralPath 'C:\code\workspace'; claude"
+    PROMPT = "PS C:\\code\\workspace> "
+
+    def test_typed_text_counts_once_it_newly_appears_even_wrapped(self):
+        assert not echoed(self.PROMPT, self.PROMPT, self.COMMAND)
+        assert echoed(self.PROMPT, self.PROMPT + self.COMMAND, self.COMMAND)
+        wrapped = self.COMMAND.replace("workspace", "work\n  space")
+        assert echoed(self.PROMPT, self.PROMPT + wrapped, self.COMMAND)
+
+    def test_the_same_command_already_in_scrollback_does_not_count(self):
+        screen = f"{self.PROMPT}{self.COMMAND}\n{self.PROMPT}"
+        assert not echoed(screen, screen, self.COMMAND)
+        assert echoed(screen, screen + self.COMMAND, self.COMMAND)
+
+    def test_nothing_to_type_never_counts(self):
+        assert not echoed(self.PROMPT, self.PROMPT, "")

@@ -66,6 +66,10 @@ A run takes its jobs in registry order, one at a time:
   exits 3 when sessions were left over (run `claude-sessions recover`). `align`
   exits 3 when it could not move a window, such as one running as administrator,
   and does so on every tick until that window moves or closes.
+- **Retries.** A job's `retry_exit_codes` mean "could not run yet". When its last
+  run this boot exited with one, each tick runs it again, even if it is a logon-only
+  job, until it exits otherwise. `claude-sessions` exits 4 when the workstation was
+  locked at logon, so its sessions come up on the first tick after unlocking.
 - **One run at a time.** A run holds `run.lock`. A logon run waits up to 30 minutes
   for a tick that started first. A tick that finds another run in progress skips.
 

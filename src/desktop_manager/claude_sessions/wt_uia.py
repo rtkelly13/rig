@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -202,6 +203,16 @@ def _utf16_units(char: str) -> list[int]:
     return [int.from_bytes(encoded[i : i + 2], "little") for i in range(0, len(encoded), 2)]
 
 
+def echoed(before: str, after: str, text: str) -> bool:
+    """Whether `text` has appeared on screen since `before`, wherever the terminal wrapped it."""
+    wanted = _squash(text)
+    return bool(wanted) and _squash(after).count(wanted) > _squash(before).count(wanted)
+
+
+def _squash(text: str) -> str:
+    return "".join(text.split())
+
+
 def _send(events: list[KeyEvent]) -> None:
     batch = (_Input * len(events))(*(_key(event) for event in events))
     sent = dlls.call_int(_user32().SendInput, len(events), batch, ctypes.sizeof(_Input))
@@ -359,16 +370,49 @@ class WindowsTerminalUia:
 
         _wait_for(settled, timeout=timeout, what="the shell prompt")
 
-    def type_line(self, hwnd: int, runtime_id: tuple[int, ...], text: str) -> None:
-        """Type `text` + Enter into the given tab, refusing if focus has moved anywhere else."""
+    def type_line(self, hwnd: int, runtime_id: tuple[int, ...], text: str, *, echo_timeout: float = 15) -> None:
+        """Type `text` + Enter into the given tab, refusing if focus has moved anywhere else.
+
+        Enter goes only once the text shows on the tab's screen. At logon a restored
+        window can hold the foreground with keyboard focus outside its terminal control:
+        SendInput then reports every key delivered and the shell sees none of them. So
+        the control is given focus first, and if the text still does not appear it is
+        typed once more before giving up with nothing submitted.
+        """
+        before = self.selected_text(hwnd)
+        for attempt in range(2):
+            self._take_focus(hwnd, runtime_id)
+            _send(keystrokes_for(text, submit=False))
+            try:
+                _wait_for(
+                    lambda: True if echoed(before, self.selected_text(hwnd), text) else None,
+                    timeout=echo_timeout,
+                    what="the typed text to appear",
+                )
+                break
+            except TerminalAutomationError:
+                if attempt:
+                    raise TerminalAutomationError(
+                        f"the typed text never appeared in window {hwnd} after {echo_timeout:.0f}s; nothing submitted"
+                    ) from None
+        self._take_focus(hwnd, runtime_id)
+        _send(keystrokes_for("", clear_line=False))
+
+    def _take_focus(self, hwnd: int, runtime_id: tuple[int, ...]) -> None:
+        """Foreground `hwnd` with keyboard focus in its terminal control, on the target tab."""
         if not _bring_to_front(hwnd):
             raise TerminalAutomationError(f"could not bring window {hwnd} to the foreground")
         selected = self.selected_tab(hwnd)
         if selected is None or selected.runtime_id != runtime_id:
             raise TerminalAutomationError("the target tab is no longer selected; typed nothing")
+        control = self._island(hwnd).FindFirst(
+            self._u.TreeScope_Descendants, self._condition(self._u.UIA_ClassNamePropertyId, "TermControl")
+        )
+        if control:
+            with suppress(*UIA_ERRORS):  # focus is a best effort; the echo check is the guard
+                control.SetFocus()
         if _user32().GetForegroundWindow() != hwnd:
             raise TerminalAutomationError("focus moved away before typing; typed nothing")
-        _send(keystrokes_for(text))
 
     def open_window(self) -> int:
         """Open a new Windows Terminal window in the default profile and return its handle."""

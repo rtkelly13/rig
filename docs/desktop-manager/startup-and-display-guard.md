@@ -53,10 +53,23 @@ desktop-manager claude-sessions startup [--config ...] [--enable ...]
   restore has exited and released its lock. A restore without
   `--defer-logon-commands`, such as a manual one or the plain "Workspace Restore"
   task above, runs the command as usual.
-- Startup first resumes sessions that stopped within `--since` (default `24h`)
-  into idle tabs. It then types each deferred terminal's command (`Set-Location` to
-  its folder, then `claude`) into any planned terminal still at a bare prompt.
+- Startup first resumes sessions that stopped within `--since` into idle tabs. It
+  then types each deferred terminal's command (`Set-Location` to its folder, then
+  `claude`) into any planned terminal still at a bare prompt.
+- `--since auto`, the default, reaches back to the start of the last run that
+  exited 0, as stamped in `claude-sessions-startup.last-ok` beside the log, plus an
+  hour. The window is at least 24 hours and at most 7 days, and 3 days before any
+  run has succeeded. A weekend off, or a run that failed, therefore does not age
+  sessions out of reach. `--since 12h` sets the window explicitly.
 - It never prompts. `--dry-run` prints the plan and types nothing.
+- Before pressing Enter it checks the typed text appeared in the tab. At logon a
+  restored window can hold the foreground while keyboard focus is elsewhere, so
+  keystrokes go nowhere. Startup focuses the terminal control first, types once
+  more if the text still does not show, and otherwise fails that tab with nothing
+  submitted.
+- When the workstation is locked, as it is after Windows Update signs in following
+  an overnight restart, it types nothing and exits 4. The
+  [jobs coordinator](jobs.md) runs it again on each tick until it gets past that.
 
 **Which sessions it resumes.** By default (`--crashed-only`) it resumes sessions
 that crashed, plus any that stopped mid-task: a tool call running, or a prompt
@@ -95,6 +108,7 @@ A dry run writes no log.
 | 1 | A resume or fresh start did not come up. |
 | 2 | Bad arguments. |
 | 3 | Everything attempted came up, but sessions were left over; run `claude-sessions recover`. |
+| 4 | The workstation was locked, so nothing was typed. |
 
 If startup does not run after a deferred restore, the deferred terminals stay at a
 bare prompt: type `claude`, or run `claude-sessions startup` by hand.

@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from desktop_manager.claude_sessions.startup_run import EXIT_DEFERRED
 from desktop_manager.jobs import install
-from desktop_manager.jobs.registry import Cadence, Environment, Job, Trigger, default_jobs
+from desktop_manager.jobs.registry import CLAUDE_SESSIONS_DEFERRED, Cadence, Environment, Job, Trigger, default_jobs
 from desktop_manager.jobs.runner import plan, run
 from desktop_manager.jobs.state import STATE_NAME, Outcome, read_state, write_state
 
@@ -21,7 +22,13 @@ _NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
 
 def _job(
-    name: str, cadence: Cadence = Cadence.EVERY_RUN, *, triggers=(Trigger.TICK,), requires=(), idle_minutes: int = 0
+    name: str,
+    cadence: Cadence = Cadence.EVERY_RUN,
+    *,
+    triggers=(Trigger.TICK,),
+    requires=(),
+    idle_minutes: int = 0,
+    retry_exit_codes=(),
 ) -> Job:
     return Job(
         name=name,
@@ -32,6 +39,7 @@ def _job(
         timeout_minutes=1,
         requires=tuple(requires),
         idle_minutes=idle_minutes,
+        retry_exit_codes=frozenset(retry_exit_codes),
     )
 
 
@@ -72,6 +80,30 @@ def test_each_cadence_runs_only_when_due(tmp_path: Path):
         "logon-only": "not on tick",
         "absent": f"missing {tmp_path / 'missing'}",
     }
+
+
+def test_a_tick_retries_a_logon_job_that_could_not_run_yet_this_boot():
+    jobs = [
+        _job(name, triggers=(Trigger.LOGON,), retry_exit_codes=(4,))
+        for name in ("deferred", "deferred-last-boot", "failed", "done", "never")
+    ]
+    state = {"deferred": _ran(0.5, 4), "deferred-last-boot": _ran(2, 4), "failed": _ran(0.5, 1), "done": _ran(0.5)}
+
+    assert _decisions(jobs, state=state) == {
+        "deferred": "run",
+        "deferred-last-boot": "not on tick",
+        "failed": "not on tick",
+        "done": "not on tick",
+        "never": "not on tick",
+    }
+    assert _decisions(jobs, state=state, trigger=Trigger.LOGON)["done"] == "run"
+
+
+def test_claude_sessions_is_retried_when_startup_defers():
+    assert CLAUDE_SESSIONS_DEFERRED == EXIT_DEFERRED
+    env = Environment(scripts=Path("scripts"), plan=Path("plan.json"), workspace_root=Path("ws"))
+    (job,) = [job for job in default_jobs(env) if job.name == "claude-sessions"]
+    assert job.retry_exit_codes == frozenset({EXIT_DEFERRED})
 
 
 def test_only_runs_the_named_job_whatever_its_trigger_or_cadence():

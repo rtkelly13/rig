@@ -63,6 +63,8 @@ def plan(
             planned.append(Planned(job, run=False, reason=f"missing {missing[0]}"))
         elif force or job.name in only:
             planned.append(Planned(job, run=True, reason="requested"))
+        elif retry := _retry(job, trigger, state.get(job.name), booted=booted):
+            planned.append(Planned(job, run=True, reason=retry))
         elif trigger not in job.triggers:
             planned.append(Planned(job, run=False, reason=f"not on {trigger}"))
         elif not is_due(job, state.get(job.name), now=now, booted=booted):
@@ -70,6 +72,15 @@ def plan(
         else:
             planned.append(Planned(job, run=True, reason=str(job.cadence)))
     return planned
+
+
+def _retry(job: Job, trigger: Trigger, last: Outcome | None, *, booted: datetime) -> str | None:
+    """Why a tick reruns a job whose run this boot said it could not run yet; None if it does not."""
+    if trigger is not Trigger.TICK or last is None or last.started_at < booted:
+        return None
+    if last.returncode is None or last.returncode not in job.retry_exit_codes:
+        return None
+    return f"retry: last run exited {last.returncode}"
 
 
 def run(

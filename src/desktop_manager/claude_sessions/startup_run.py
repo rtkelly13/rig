@@ -2,13 +2,20 @@
 
 Unattended: it never prompts. Everything it decides and does is appended to
 `claude-sessions-startup.log` in the restore logs directory as well as printed.
+
+A run that brings everything up stamps `claude-sessions-startup.last-ok` beside the
+log, and the next run looks back to that stamp rather than a fixed window: a weekend
+off, or a run that failed, must not age the sessions it should have resumed out of
+reach. A run that finds the workstation locked (Windows Update signs in and locks
+after an overnight restart) types nothing and exits `EXIT_DEFERRED`, which the jobs
+coordinator retries on its ticks until the screen is unlocked.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
@@ -24,11 +31,21 @@ from desktop_manager.claude_sessions.startup import (
 from desktop_manager.models import WorkspacePlan
 
 STARTUP_LOG_FILE_NAME = "claude-sessions-startup.log"
+LAST_OK_FILE_NAME = "claude-sessions-startup.last-ok"
+
+#: The look-back with no stamp yet: long enough to cover a weekend.
+FIRST_RUN_LOOKBACK = timedelta(days=3)
+MIN_LOOKBACK = timedelta(hours=24)
+MAX_LOOKBACK = timedelta(days=7)
+#: Reaches a little before the stamp, so a session that died just as that run started is still seen.
+_STAMP_OVERLAP = timedelta(hours=1)
 
 #: Some resume or fresh start was attempted and did not come up.
 EXIT_FAILED = 1
 #: Everything attempted came up, but candidate sessions were left unresumed: follow up by hand.
 EXIT_LEFT_OVER = 3
+#: The workstation was locked, so nothing was typed; run again once it is unlocked.
+EXIT_DEFERRED = 4
 
 _LEFT_ALONE = "left alone"
 
@@ -90,14 +107,20 @@ class StartupSummary:
     failed: int
     #: Candidate sessions the plan had no room for; they still need resuming.
     left_over: int
+    #: The workstation was locked, so nothing was attempted.
+    deferred: bool = False
 
     @property
     def line(self) -> str:
+        if self.deferred:
+            return "deferred: the workstation is locked; nothing typed"
         failed = f", failed {self.failed}" if self.failed else ""
         return f"resumed {self.resumed}, started {self.started} fresh, skipped {self.skipped}{failed}"
 
     @property
     def exit_code(self) -> int:
+        if self.deferred:
+            return EXIT_DEFERRED
         if self.failed:
             return EXIT_FAILED
         return EXIT_LEFT_OVER if self.left_over else 0
@@ -147,8 +170,12 @@ def run_startup(
     log: StartupLog,
     dry_run: bool,
     prepare: Callable[[], None] = lambda: None,
+    locked: Callable[[], bool] = lambda: False,
 ) -> StartupSummary:
-    """Plan and carry out startup; `prepare` runs once before anything is typed (the `claude` update)."""
+    """Plan and carry out startup; `prepare` runs once before anything is typed (the `claude` update).
+
+    `locked` is asked once, just before typing; while it holds, the run is deferred.
+    """
     candidates = startup_candidates(found, include_exited=settings.include_exited)
     plan = plan_startup(
         candidates.wanted,
@@ -165,6 +192,8 @@ def run_startup(
         return StartupSummary(len(plan.resume), len(plan.fresh), left_over, failed=0, left_over=left_over)
     if plan.is_empty:
         return StartupSummary(0, 0, left_over, failed=0, left_over=left_over)
+    if locked():
+        return StartupSummary(0, 0, 0, failed=0, left_over=left_over, deferred=True)
 
     prepare()
     outcomes: list[Outcome] = []
@@ -191,3 +220,24 @@ def run_startup(
         failed=failed,
         left_over=left_over,
     )
+
+
+def read_last_ok(path: Path) -> datetime | None:
+    """When the last run that brought everything up started; None if never, or unreadable."""
+    try:
+        stamp = datetime.fromisoformat(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return stamp if stamp.tzinfo is not None else None
+
+
+def write_last_ok(path: Path, started: datetime) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text(started.isoformat(timespec="seconds") + "\n", encoding="utf-8")
+
+
+def lookback(last_ok: datetime | None, now: datetime) -> timedelta:
+    """How far back to look for sessions to resume: to the last full recovery, within bounds."""
+    if last_ok is None:
+        return FIRST_RUN_LOOKBACK
+    return min(max(now - last_ok + _STAMP_OVERLAP, MIN_LOOKBACK), MAX_LOOKBACK)

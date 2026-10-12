@@ -36,6 +36,10 @@ class Cadence(enum.StrEnum):
     DAILY = "daily"
 
 
+#: `claude-sessions startup` found the workstation locked and typed nothing (its EXIT_DEFERRED).
+CLAUDE_SESSIONS_DEFERRED = 4
+
+
 @dataclass(frozen=True, slots=True)
 class Job:
     name: str
@@ -47,6 +51,8 @@ class Job:
     requires: tuple[Path, ...] = ()
     #: Run only once nobody has touched the keyboard or mouse for this long; 0 runs regardless.
     idle_minutes: int = 0
+    #: Exit codes meaning "could not run yet": a tick reruns the job until it exits otherwise, once per boot.
+    retry_exit_codes: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +99,7 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             cadence=Cadence.EVERY_RUN,
             timeout_minutes=20,
             requires=(env.plan,),
+            retry_exit_codes=frozenset({CLAUDE_SESSIONS_DEFERRED}),
         ),
         Job(
             name="chrome-organise",
