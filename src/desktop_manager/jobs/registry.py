@@ -62,6 +62,8 @@ class Environment:
     scripts: Path
     plan: Path
     workspace_root: Path
+    #: The directory holding the personal clones, passed to every `estate` job.
+    personal_root: Path
 
     @property
     def workspace_python(self) -> Path:
@@ -122,7 +124,7 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
         Job(
             name="estate-sync",
             description="`git fetch --prune` across the personal repos, so later checks see gone branches.",
-            argv=(env.script("estate"), "sync"),
+            argv=(env.script("estate"), "sync", "--root", str(env.personal_root)),
             triggers=both,
             cadence=Cadence.DAILY,
             timeout_minutes=30,
@@ -130,10 +132,18 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
         Job(
             name="estate-risk",
             description="Report personal repos holding uncommitted or unpushed work.",
-            argv=(env.script("estate"), "risk"),
+            argv=(env.script("estate"), "risk", "--root", str(env.personal_root)),
             triggers=both,
             cadence=Cadence.DAILY,
             timeout_minutes=10,
+        ),
+        Job(
+            name="estate-trim",
+            description="Delete node_modules, venvs and build output in personal worktrees idle 7+ days.",
+            argv=(env.script("estate"), "trim", "--apply", "--root", str(env.personal_root)),
+            triggers=both,
+            cadence=Cadence.DAILY,
+            timeout_minutes=30,
         ),
         Job(
             name="workspace-maintain",
@@ -152,16 +162,32 @@ def current_environment() -> Environment:
 
     Run from an installed runtime copy, the plan is the copy's bundled one and
     restore logs go outside every copy, as `install-startup` arranged; from a
-    checkout, the per-user plan."""
+    checkout, the per-user plan.
+
+    The personal root is passed to `estate` explicitly. Left to itself, `estate`
+    places it beside the checkout its code sits in, which for an installed copy
+    is the runtime directory, where it finds no clones at all. The copy's
+    `state.json` records the checkout it came from, and that checkout's parent
+    is the personal root."""
     import sys
 
     from desktop_manager import runtime
     from desktop_manager.models import MACHINE_WORKSPACE_PATH
     from desktop_manager.plan import LOG_DIR_ENV, default_plan_path
+    from shared_utilities.repo_governance.repo_discovery import personal_repos_dir
 
+    personal_root = personal_repos_dir()
     if runtime.running_copy(__file__):
         plan = runtime.current_link() / runtime.PLAN_RELATIVE
         os.environ.setdefault(LOG_DIR_ENV, str(runtime.workspace_logs_dir()))
+        source = runtime.read_state(runtime.runtime_root()).repo
+        if source:
+            personal_root = Path(source).parent
     else:
         plan = default_plan_path()
-    return Environment(scripts=Path(sys.executable).parent, plan=plan, workspace_root=Path(MACHINE_WORKSPACE_PATH))
+    return Environment(
+        scripts=Path(sys.executable).parent,
+        plan=plan,
+        workspace_root=Path(MACHINE_WORKSPACE_PATH),
+        personal_root=personal_root,
+    )

@@ -101,7 +101,12 @@ def test_a_tick_retries_a_logon_job_that_could_not_run_yet_this_boot():
 
 def test_claude_sessions_is_retried_when_startup_defers():
     assert CLAUDE_SESSIONS_DEFERRED == EXIT_DEFERRED
-    env = Environment(scripts=Path("scripts"), plan=Path("plan.json"), workspace_root=Path("ws"))
+    env = Environment(
+        scripts=Path("scripts"),
+        plan=Path("plan.json"),
+        workspace_root=Path("ws"),
+        personal_root=Path("personal"),
+    )
     (job,) = [job for job in default_jobs(env) if job.name == "claude-sessions"]
     assert job.retry_exit_codes == frozenset({EXIT_DEFERRED})
 
@@ -160,7 +165,12 @@ def test_an_idle_gated_job_waits_for_an_idle_machine_unless_asked_for_by_name(tm
 
 
 def test_logon_restores_with_deferred_commands_then_resumes_sessions(tmp_path: Path):
-    env = Environment(scripts=tmp_path / "Scripts", plan=tmp_path / "plan.json", workspace_root=tmp_path / "ws")
+    env = Environment(
+        scripts=tmp_path / "Scripts",
+        plan=tmp_path / "plan.json",
+        workspace_root=tmp_path / "ws",
+        personal_root=tmp_path / "personal",
+    )
     env.plan.write_text("{}", encoding="utf-8")
     jobs = {job.name: job for job in default_jobs(env)}
 
@@ -184,7 +194,12 @@ def test_state_survives_a_round_trip_and_reads_garbage_as_empty(tmp_path: Path):
 
 
 def test_workspace_maintain_is_optional_and_restore_needs_the_plan(tmp_path: Path):
-    env = Environment(scripts=tmp_path / "Scripts", plan=tmp_path / "plan.json", workspace_root=tmp_path / "ws")
+    env = Environment(
+        scripts=tmp_path / "Scripts",
+        plan=tmp_path / "plan.json",
+        workspace_root=tmp_path / "ws",
+        personal_root=tmp_path / "personal",
+    )
     decisions = _decisions(default_jobs(env), Trigger.LOGON)
     assert decisions["workspace-maintain"].startswith("missing ")
     assert decisions["restore"] == f"missing {tmp_path / 'plan.json'}"

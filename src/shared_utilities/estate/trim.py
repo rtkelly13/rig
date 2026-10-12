@@ -1,0 +1,226 @@
+"""Regenerable output inside worktrees nobody has used for a week.
+
+Worktrees pile up faster than branches land, and each one carries its own
+`node_modules`, `.venv` and build output. `tidy` removes a worktree once its
+branch is provably finished; until then the worktree stays, but the bulk inside
+it comes back from `pnpm install`, `uv sync` or a build, so it need not stay.
+
+**Idle is judged from git's own bookkeeping**, not from file timestamps: the
+newest of the worktree's `index`, `HEAD` and `logs/HEAD` moves on every commit,
+checkout, stage and status refresh, while a build rewrites `node_modules` and
+`obj` long after anyone looked at the branch. A worktree whose bookkeeping
+cannot be read counts as active, so it is never trimmed.
+
+**Each directory proves its own safety.** Whatever its name, it is refused when:
+
+- git does not ignore it, or tracks a file inside it;
+- it resolves outside its worktree (a symlink or junction);
+- a `.git` lives anywhere below it, i.e. a checkout parked inside it.
+
+`bin` and `obj` count only next to a .NET project file, `packages` only next to
+a `.sln`, and `target` only next to `Cargo.toml`, so a hand-written `bin/` of
+scripts is never mistaken for build output. Locked worktrees, the main checkout
+and the worktree's own `temp/` (often the only copy of a session's output) are
+never touched.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import shutil
+import stat
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+from shared_utilities.estate.checks import list_worktrees
+from shared_utilities.estate.disksize import Measure, measure
+
+DEFAULT_IDLE_DAYS = 7
+DEFAULT_FLOOR = 10 * 1024 * 1024
+MAX_DEPTH = 3
+
+#: Directory name → category, matched anywhere within `MAX_DEPTH`.
+_BY_NAME: dict[str, str] = {
+    "node_modules": "node_modules",
+    ".venv": "python venv",
+    "venv": "python venv",
+    "dist": "js build output",
+    ".next": "js build output",
+    ".turbo": "js build output",
+    "storybook-static": "js build output",
+    ".pytest_cache": "tool caches",
+    ".mypy_cache": "tool caches",
+    ".ruff_cache": "tool caches",
+    ".tox": "tool caches",
+    ".nox": "tool caches",
+}
+_DOTNET_DIRS = frozenset({"bin", "obj"})
+_DOTNET_PROJECTS: tuple[str, ...] = ("*.csproj", "*.fsproj", "*.vbproj")
+_NEVER_DESCEND = frozenset({".git", ".worktrees", "temp"})
+
+
+@dataclass(frozen=True, slots=True)
+class Trimmable:
+    """One directory inside an idle worktree, and whether it may go."""
+
+    worktree: pathlib.Path
+    path: pathlib.Path
+    category: str
+    size: Measure
+    #: Why it may not be removed; empty when it may.
+    refused: str = ""
+
+
+def category_of(path: pathlib.Path) -> str | None:
+    """The regenerable category *path* belongs to, or None when it is not one."""
+    name, parent = path.name, path.parent
+    if name in _BY_NAME:
+        return _BY_NAME[name]
+    if name in _DOTNET_DIRS and any(next(parent.glob(p), None) for p in _DOTNET_PROJECTS):
+        return "dotnet build output"
+    if name == "packages" and next(parent.glob("*.sln"), None):
+        return "dotnet build output"
+    if name == "target" and (parent / "Cargo.toml").is_file():
+        return "rust build output"
+    return None
+
+
+def _is_link(path: pathlib.Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+@dataclass(frozen=True, slots=True)
+class _Found:
+    path: pathlib.Path
+    category: str
+
+
+def _walk(root: pathlib.Path) -> Iterator[_Found]:
+    """Every candidate directory within `MAX_DEPTH` of *root*, without entering one."""
+    stack = [(root, 0)]
+    while stack:
+        current, depth = stack.pop()
+        try:
+            children = sorted(p for p in current.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for child in children:
+            if child.name in _NEVER_DESCEND or _is_link(child):
+                continue
+            category = category_of(child)
+            if category:
+                yield _Found(child, category)
+            elif depth + 1 < MAX_DEPTH:
+                stack.append((child, depth + 1))
+
+
+def _git_lines(cwd: pathlib.Path, args: list[str]) -> list[str] | None:
+    """Output lines of a git command; None when git failed (1 is a valid "no match")."""
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode not in (0, 1):
+        return None
+    return [line.strip().rstrip("/") for line in done.stdout.splitlines() if line.strip()]
+
+
+def refusal(root: pathlib.Path, path: pathlib.Path, *, ignored: bool) -> str:
+    """Why *path* may not be removed from the checkout at *root*; empty when it may."""
+    try:
+        _ = path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return "resolves outside the worktree"
+    tracked = _git_lines(root, ["ls-files", "--", path.relative_to(root).as_posix()])
+    if tracked is None or tracked:
+        return "contains tracked files"
+    if not ignored:
+        return "not gitignored"
+    return ""
+
+
+def judge(root: pathlib.Path, found: list[_Found], *, floor: int) -> list[Trimmable]:
+    """Measure and rule on each candidate directory under *root*."""
+    rels = [f.path.relative_to(root).as_posix() for f in found]
+    ignored = set(_git_lines(root, ["check-ignore", "--", *rels]) or []) if rels else set[str]()
+    out: list[Trimmable] = []
+    for item, rel in zip(found, rels, strict=True):
+        size = measure(item.path)
+        if size.holds_checkout:
+            out.append(Trimmable(root, item.path, item.category, size, "holds a git checkout"))
+            continue
+        if size.freeable < floor:
+            continue
+        reason = refusal(root, item.path, ignored=rel in ignored)
+        out.append(Trimmable(root, item.path, item.category, size, reason))
+    return out
+
+
+def last_activity(worktree: pathlib.Path) -> float:
+    """When anyone last used *worktree* (epoch seconds), from git's admin files for it.
+
+    Unreadable bookkeeping reads as "now", so a worktree we cannot judge is never idle.
+    """
+    marker = worktree / ".git"
+    try:
+        if marker.is_file():
+            pointer = marker.read_text(encoding="utf-8").split("gitdir:", 1)[1].strip()
+            admin = pathlib.Path(pointer)
+            if not admin.is_absolute():
+                admin = worktree / admin
+        else:
+            admin = marker
+    except (OSError, IndexError, UnicodeDecodeError):
+        return time.time()
+    stamps: list[float] = []
+    for name in ("index", "HEAD", "logs/HEAD"):
+        try:
+            stamps.append((admin / name).stat().st_mtime)
+        except OSError:
+            continue
+    return max(stamps) if stamps else time.time()
+
+
+def idle_worktrees(clone: pathlib.Path, *, idle_days: int, now: float) -> list[pathlib.Path]:
+    """Linked worktrees of *clone* that are unlocked, present, and idle *idle_days* or more."""
+    out: list[pathlib.Path] = []
+    for tree in list_worktrees(clone):
+        if tree.is_main or tree.bare or tree.locked or tree.prunable or not tree.path.is_dir():
+            continue
+        if now - last_activity(tree.path) >= idle_days * 86400:
+            out.append(tree.path)
+    return out
+
+
+def scan(
+    clone: pathlib.Path,
+    *,
+    idle_days: int = DEFAULT_IDLE_DAYS,
+    floor: int = DEFAULT_FLOOR,
+    now: float | None = None,
+) -> list[Trimmable]:
+    """Regenerable directories inside *clone*'s idle worktrees, biggest first."""
+    moment = time.time() if now is None else now
+    out: list[Trimmable] = []
+    for worktree in idle_worktrees(clone, idle_days=idle_days, now=moment):
+        out += judge(worktree, list(_walk(worktree)), floor=floor)
+    return sorted(out, key=lambda t: -t.size.freeable)
+
+
+def _clear_readonly(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
+    """Retry a delete that failed on a read-only file, which Windows refuses outright."""
+    pathlib.Path(path).chmod(stat.S_IWRITE)
+    _ = func(path)
+
+
+def remove(item: Trimmable) -> str:
+    """Delete one candidate, returning `removed`, `refused` or `failed: <reason>`."""
+    if item.refused:
+        return "refused"
+    try:
+        shutil.rmtree(item.path, onexc=_clear_readonly)
+    except OSError as exc:
+        return f"failed: {exc}"
+    return "removed"

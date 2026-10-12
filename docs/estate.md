@@ -24,6 +24,7 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate audit` | the dashboard — one row per clone, sorted by risk. `--json` for a machine |
 | `estate risk` | only what exists here and nowhere else, with the `push` command per branch |
 | `estate reclaim` | the regenerable disk, biggest first. `--min 500MB` to cut the noise |
+| `estate trim` | `node_modules`, venvs and build output inside worktrees idle 7+ days |
 | `estate tidy` | stale worktrees, and branches that are provably finished |
 | `estate apps` | installed application sizes, versions, and age; flags dormant apps (>180d) |
 | `estate downloads` | `~/Downloads` triage: categorizes large files & flags Google Drive duplicates |
@@ -31,11 +32,45 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate sync` | `fetch --prune` everywhere, so `tidy` tells the truth about gone upstreams |
 | `estate clones` | the cached clone list and its age |
 
-Read-only by default. `reclaim` and `tidy` need `--apply`.
+Read-only by default. `reclaim`, `trim` and `tidy` need `--apply`.
 
 The ordering encodes two real dependencies: **`risk` before any `--apply`**, and
 **`sync` before `tidy`** — an upstream only reads `gone` after a fetch has pruned
 the ref.
+
+## Trimming idle worktrees
+
+A worktree stays until its branch is provably finished, which can take weeks,
+but the bulk inside it, such as `node_modules`, `.venv` and `obj`, comes back from
+one install. `estate trim` deletes that bulk from worktrees nobody has used for
+`--idle-days` (7 by default) and leaves the worktree itself in place. The
+scheduled `estate-trim` job runs it daily with `--apply`.
+
+**Idle comes from git's bookkeeping, not file timestamps.** The worktree's
+admin `index`, `HEAD` and `logs/HEAD` change on every commit, checkout, stage
+and status refresh. A build rewrites `node_modules` long after anyone looked at
+the branch, so tree mtimes would keep a dead worktree "active" forever.
+Bookkeeping that cannot be read counts as active.
+
+Every candidate directory has to prove it is safe on its own:
+
+| refused when | why |
+|---|---|
+| git does not ignore it, or tracks a file inside it | a vendored patch or a committed `bin/` is source |
+| it resolves outside the worktree | a symlink or junction points at someone else's data |
+| a `.git` exists anywhere below it | a checkout is parked inside it |
+
+`bin`/`obj` count as build output only beside a .NET project file, `packages`
+only beside a `.sln`, and `target` only beside `Cargo.toml`. The main checkout,
+locked worktrees and each worktree's `temp/` are never touched. Sizes are
+measured in Python rather than with `du`, because `du` is not on a scheduled
+task's PATH. A file hard-linked from the uv cache or pnpm store frees nothing
+when it is deleted, so it does not count as freeable.
+
+The scheduled jobs pass `--root` explicitly. Left to itself, `estate` puts the
+code root beside the checkout its own code runs from. For the installed runtime
+copy that directory is `%LOCALAPPDATA%\shared-utilities\runtime`, which holds
+no clones.
 
 ## Discovery is two levels and stops at the repo
 

@@ -1,19 +1,21 @@
 """`estate` — manage the code assets cloned on this machine.
 
-Six commands, ordered by the decision each one supports:
+Seven commands, ordered by the decision each one supports:
 
 ``audit``    the dashboard. One row per clone: what is at risk, what is
              reclaimable, how much sprawl.
 ``risk``     only what exists here and nowhere else. The precondition for
              deleting anything.
 ``reclaim``  the disk that regenerates from a command.
+``trim``     the same, inside worktrees nobody has used for a week.
 ``tidy``     stale worktrees and finished branches.
 ``doctor``   one clone, every finding, each with its fix.
 ``sync``     `fetch --prune` across the estate, so `tidy` tells the truth about
              upstreams that are gone.
 
-Read-only by default throughout. `reclaim` and `tidy` take `--apply`, and both
-refuse a clone holding uncommitted or unpushed work unless `--force`.
+Read-only by default throughout. `reclaim`, `trim` and `tidy` take `--apply`;
+`reclaim` and `tidy` refuse a clone holding uncommitted or unpushed work unless
+`--force`, and `trim` refuses any directory git tracks or does not ignore.
 
 Per § *Agent DX* in `docs/agent-consistency.md`, `--json` writes the payload to
 stdout with no Rich formatting; progress narration goes to stderr.
@@ -37,6 +39,7 @@ from shared_utilities.estate import discovery
 from shared_utilities.estate import downloads as downloads_mod
 from shared_utilities.estate import reclaim as reclaim_mod
 from shared_utilities.estate import risk as risk_mod
+from shared_utilities.estate import trim as trim_mod
 from shared_utilities.estate.checks import inspect_repo
 from shared_utilities.estate.cleanup import Outcome, clean_repo
 from shared_utilities.estate.reclaim import human
@@ -392,6 +395,49 @@ def _parse_size(text: str) -> int:
             except ValueError:
                 return 0
     return int(raw) if raw.isdigit() else 0
+
+
+@app.command()
+def trim(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    apply: bool = typer.Option(False, "--apply", help="Actually delete. Off by default."),
+    refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
+    idle_days: int = typer.Option(trim_mod.DEFAULT_IDLE_DAYS, "--idle-days", help="Days since the worktree was used"),
+    min_size: str = typer.Option("10MB", "--min", help="Ignore anything freeing less (e.g. 100MB)"),
+) -> None:
+    """Regenerable output inside worktrees idle `--idle-days` or more.
+
+    The worktree, its branch and its `temp/` stay; `node_modules`, venvs and
+    build output go. Locked worktrees are skipped. Sizes are freeable bytes:
+    a pnpm or uv tree hardlinked from its store frees far less than it shows.
+    """
+    clones = _clones(_root(root), refresh=refresh, quiet=False)
+    floor = _parse_size(min_size)
+
+    table = Table(title="Idle worktrees" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
+    table.add_column("worktree")
+    table.add_column("path", style="dim")
+    table.add_column("frees", justify="right")
+    table.add_column("", justify="right")
+
+    freed = 0
+    for clone in clones:
+        for item in trim_mod.scan(clone, idle_days=idle_days, floor=floor):
+            if item.refused:
+                status, style = f"refused: {item.refused}", "yellow"
+            elif not apply:
+                status, style = "would remove", "cyan"
+            else:
+                status = trim_mod.remove(item)
+                style = "bold green" if status == "removed" else "bold red"
+            if status in ("removed", "would remove"):
+                freed += item.size.freeable
+            table.add_row(
+                item.worktree.name, _short(item.path, item.worktree), human(item.size.freeable), f"[{style}]{status}[/]"
+            )
+
+    console.print(table)
+    console.print(f"\n[bold]{'Freed' if apply else 'Would free'} {human(freed)}[/bold]")
 
 
 @app.command()
