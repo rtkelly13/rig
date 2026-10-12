@@ -3,8 +3,22 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.vscode/**'
+      - 'skills/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.vscode/**'
+      - 'skills/**'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -67,9 +81,16 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --dev
-      # image_drift renders SVGs through headless Chromium. `uv sync` installs the
-      # playwright package but not its browsers, so its render tests would skip.
+      # image_drift renders SVGs through headless Chromium. Cache Playwright's browser
+      # binaries to avoid 25-35s download overhead on every CI run.
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-linux-${{ hashFiles('uv.lock') }}
       - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: uv run playwright install --with-deps chromium
       - name: Run tests with coverage
         run: |
@@ -142,7 +163,19 @@ jobs:
   test-windows:
     name: test-windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    # Only run Windows runner when:
+    # 1. Pushing to main
+    # 2. PR title or branch contains 'windows' / 'win32'
+    # 3. Explicit label 'ci:windows' or manual workflow_dispatch
+    if: |
+      github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.title, '[windows]') ||
+      contains(github.event.pull_request.title, 'win32') ||
+      contains(github.head_ref, 'windows') ||
+      contains(github.head_ref, 'win32') ||
+      contains(github.event.pull_request.labels.*.name, 'ci:windows')
     permissions:
       contents: read
     steps:
@@ -152,7 +185,14 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --dev
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache-win
+        with:
+          path: ~\AppData\Local\ms-playwright
+          key: playwright-windows-${{ hashFiles('uv.lock') }}
       - name: Install Playwright Chromium
+        if: steps.playwright-cache-win.outputs.cache-hit != 'true'
         run: uv run playwright install chromium
       - name: Run tests
         run: uv run pytest -m "not integration" -p no:cacheprovider --basetemp="${{ runner.temp }}/pytest" -ra

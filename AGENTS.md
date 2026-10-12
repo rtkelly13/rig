@@ -53,7 +53,12 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 - `@pytest.mark.windows` — requires Windows OS with pyvda/win32 APIs
 - `@pytest.mark.integration` — requires live state (open windows, virtual desktops running)
 
-CI runs the suite twice: `test` on Ubuntu (with coverage, `windows` tests auto-skipped) and `test-windows` on `windows-latest`, which runs `pytest -m "not integration"`. Anything that drives a real desktop, window or UI Automation tree must carry `integration`, or it will run on the Windows runner.
+CI runs the suite on Ubuntu (`test`, with coverage and Windows portability lint gates). To conserve runner minutes on private repos, `test-windows` on `windows-latest` runs conditionally:
+- Automatically on pushes to `main`
+- On pull requests whose branch or title contains `windows` or `win32` (or with label `ci:windows`)
+- On manual `workflow_dispatch`
+
+Pure Windows unit tests, path semantics, and mock wrappers execute on Linux CI via `as_windows` test doubles; only tests actually requiring live win32 APIs or native Windows subsystem behavior are deferred to `test-windows`. Anything that drives a real desktop, window or UI Automation tree must carry `integration`, or it will run on the Windows runner.
 
 Test isolation guards (autouse, so new tests get them for free):
 

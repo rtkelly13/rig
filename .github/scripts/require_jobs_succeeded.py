@@ -21,7 +21,7 @@ def failed_jobs(needs: object) -> list[str]:
     failed: list[str] = []
     for job, outcome in needs.items():
         result = outcome.get("result") if isinstance(outcome, dict) else None
-        if result != "success":
+        if result not in ("success", "skipped"):
             failed.append(f"{job} ({result})")
     return sorted(failed)
 
