@@ -217,7 +217,19 @@ def audit(
             if not repo_res.is_aligned:
                 console.print("   - Repo settings (squash merge / delete branch) not enforced")
             if not prot_res.is_aligned:
-                console.print(f"   - Branch protection on 'main' not enforced (allow_force_pushes={allow_force_push})")
+                reasons: list[str] = []
+                if not prot_res.linear_history:
+                    reasons.append("linear_history missing")
+                if not prot_res.reviews_enforced:
+                    reasons.append("reviews not enforced")
+                if not prot_res.checks_enforced:
+                    reasons.append("required checks not enforced")
+                if not prot_res.conversation_resolution:
+                    reasons.append("conversation resolution not enforced")
+                if prot_res.force_pushes_allowed != allow_force_push:
+                    reasons.append(f"allow_force_pushes != {allow_force_push}")
+                reason_str = f" ({', '.join(reasons)})" if reasons else ""
+                console.print(f"   - Branch protection on 'main' not enforced{reason_str}")
             if not npmrc_res.is_aligned:
                 console.print(f"   - .npmrc status: {npmrc_res.status}")
             if not agents_res.is_aligned:

@@ -144,6 +144,7 @@ def test_inspect_branch_protection_aligned():
             "required_linear_history": {"enabled": True},
             "required_pull_request_reviews": {},
             "allow_force_pushes": {"enabled": True},
+            "required_conversation_resolution": {"enabled": True},
             "required_status_checks": {
                 "strict": True,
                 # The extra context keeps this honest as a subset check rather than an equality one.
@@ -158,6 +159,7 @@ def test_inspect_branch_protection_aligned():
         assert res.linear_history is True
         assert res.reviews_enforced is True
         assert res.checks_enforced is True
+        assert res.conversation_resolution is True
 
 
 def test_inspect_branch_protection_empty_contexts_not_aligned():
@@ -485,10 +487,29 @@ def test_verify_pr_checks_all_passing():
         {"name": "Lint & Typecheck", "state": "SUCCESS", "bucket": "pass"},
         {"name": "Tests & Coverage", "state": "SUCCESS", "bucket": "pass"},
     ]
+    mock_threads = {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [{"id": "t1", "isResolved": True, "comments": {"nodes": []}}],
+                    }
+                }
+            }
+        }
+    }
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value.returncode = 0
-        mock_run.return_value.stdout = json.dumps(mock_checks)
-        result = runner.invoke(app, ["verify-pr-checks", "123"])
+
+        def side_effect(cmd: list[str], **kwargs: object) -> MagicMock:
+            if "checks" in cmd:
+                return MagicMock(returncode=0, stdout=json.dumps(mock_checks))
+            if "graphql" in cmd:
+                return MagicMock(returncode=0, stdout=json.dumps(mock_threads))
+            return MagicMock(returncode=0, stdout="rtkelly13/custom-unregistered")
+
+        mock_run.side_effect = side_effect
+        result = runner.invoke(app, ["verify-pr-checks", "123", "--repo", "rtkelly13/custom-unregistered"])
         assert result.exit_code == 0
         assert "All hardcoded required status checks passed" in result.output
 
@@ -1101,5 +1122,7 @@ def test_verify_pr_checks_always_targets_the_resolved_repo():
         mock_run.return_value.returncode = 0
         mock_run.return_value.stdout = "[]"
         runner.invoke(app, ["verify-pr-checks", "123"])
-    cmd = mock_run.call_args.args[0]
+    checks_calls = [c for c in mock_run.call_args_list if "checks" in c.args[0]]
+    assert len(checks_calls) == 1
+    cmd = checks_calls[0].args[0]
     assert cmd[cmd.index("--repo") + 1] == "rtkelly13/shared-utilities"

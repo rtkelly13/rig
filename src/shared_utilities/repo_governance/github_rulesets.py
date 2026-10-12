@@ -87,6 +87,7 @@ class BranchProtectionResult:
     linear_history: bool = False
     reviews_enforced: bool = False
     checks_enforced: bool = False
+    conversation_resolution: bool = False
     required_checks: tuple[str, ...] = ()
     force_pushes_allowed: bool = False
     status: str | None = None
@@ -155,6 +156,7 @@ class _Protection:
     required_linear_history: _Enabled = field(default_factory=_Enabled)
     allow_force_pushes: _Enabled = field(default_factory=_Enabled)
     required_status_checks: _StatusChecks = field(default_factory=_StatusChecks)
+    required_conversation_resolution: _Enabled = field(default_factory=_Enabled)
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,18 +270,24 @@ def inspect_branch_protection(
 
         linear_history = protection.required_linear_history.enabled
         reviews_enforced = "required_pull_request_reviews" in data
+        conversation_resolution = protection.required_conversation_resolution.enabled
         force_pushes_allowed = protection.allow_force_pushes.enabled
         actual_checks = protection.required_status_checks.contexts or []
         expected_checks = get_required_checks_for_repo(repo_name)
         checks_enforced = set(expected_checks).issubset(set(actual_checks))
 
         is_aligned = (
-            linear_history and reviews_enforced and checks_enforced and (force_pushes_allowed == allow_force_pushes)
+            linear_history
+            and reviews_enforced
+            and checks_enforced
+            and conversation_resolution
+            and (force_pushes_allowed == allow_force_pushes)
         )
         return BranchProtectionResult(
             linear_history=linear_history,
             reviews_enforced=reviews_enforced,
             checks_enforced=checks_enforced,
+            conversation_resolution=conversation_resolution,
             required_checks=tuple(actual_checks),
             force_pushes_allowed=force_pushes_allowed,
             is_aligned=is_aligned,
