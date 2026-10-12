@@ -65,7 +65,15 @@ Test isolation guards (autouse, so new tests get them for free):
 - `tests/conftest.py` points `LOCALAPPDATA` and `APPDATA` at per-test temp dirs and clears `DESKTOP_MANAGER_LOG_DIR`, so no test writes into the live runtime, restore logs or plans.
 - `tests/desktop_manager/integration/conftest.py` fakes desktop navigation, reports every process as not running, and fails a test that reaches the real `move_existing_window_to_entry`. A test exercising window reuse patches that move itself.
 
-Windows portability: create directory links with `tests/links.py` (junctions need no privilege; file symlinks skip without Developer Mode), and read and write text with `encoding="utf-8"`.
+Windows-safe tests (the `test-windows` job catches these, but write them right first time):
+
+- **Links**: create directory links with `tests/links.py` `dir_link`. It makes a junction, which needs no privilege. Use `file_symlink_or_skip` when a test truly needs a file symlink. Never call `os.symlink` directly: without Developer Mode it fails with WinError 1314. Product code goes through `shared_utilities.fs_links` for the same reason.
+- **Encoding**: always pass `encoding="utf-8"` to `read_text`, `write_text` and `open`. The Windows default is cp1252.
+- **Paths in output**: render paths with `.as_posix()` wherever a report, snapshot or assertion compares text. Otherwise Windows prints backslashes.
+- **Line endings**: when a test hashes a checked-in file, give that file type `-text` in `.gitattributes`, as `*.svg` has. Otherwise CRLF conversion on checkout changes the digest.
+- **Machine state**: never depend on the real monitor count, open windows or running processes. `tests/desktop_manager/conftest.py` fakes three monitors, and the integration conftest reports every process as not running.
+- **Filenames**: Windows cannot create names containing `:`, `?` or `*`. Mark those tests with `skipif(sys.platform == "win32")`, as `needs_colon_filenames` does in `tests/obsidian/test_lint_manager.py`.
+- **Console width**: compare wrapped CLI output with whitespace normalised. The Windows console wraps at 80 columns.
 
 ## Standards
 
