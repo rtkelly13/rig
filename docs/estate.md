@@ -31,8 +31,11 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate doctor` | one clone, every finding, each with its fix. Defaults to the cwd's repo |
 | `estate sync` | `fetch --prune` everywhere, so `tidy` tells the truth about gone upstreams |
 | `estate clones` | the cached clone list and its age |
+| `estate prune-caches` | the tool caches that refill themselves: uv, pnpm, NuGet http, Claude temp, Docker build |
+| `estate decisions` | what only a human can decide: dubious ownership, unpushed or PR-less idle worktrees, leftovers |
 
-Read-only by default. `reclaim`, `trim` and `tidy` need `--apply`.
+Read-only by default. `reclaim`, `trim`, `tidy` and `prune-caches` need `--apply`.
+`decisions` never changes anything; each entry carries the command that would.
 
 The ordering encodes two real dependencies: **`risk` before any `--apply`**, and
 **`sync` before `tidy`** — an upstream only reads `gone` after a fetch has pruned
@@ -71,6 +74,91 @@ The scheduled jobs pass `--root` explicitly. Left to itself, `estate` puts the
 code root beside the checkout its own code runs from. For the installed runtime
 copy that directory is `%LOCALAPPDATA%\shared-utilities\runtime`, which holds
 no clones.
+
+## Pruning tool caches
+
+`estate prune-caches` prunes the caches each tool can rebuild, and reports the
+bytes each category gave back. The scheduled `estate-prune-caches` job runs it
+daily with `--apply`.
+
+| category | command | measured by |
+|---|---|---|
+| uv cache | `uv cache prune` | walking `uv cache dir` before and after |
+| pnpm store | `pnpm store prune` | walking `pnpm store path` before and after |
+| nuget http-cache | `dotnet nuget locals http-cache --clear` | walking the listed http-cache |
+| claude temp | deletes `<temp>/claude/<project>/<session-id>` dirs idle `--idle-days` (7) | the dirs themselves |
+| docker build cache | `docker builder prune -f --filter until=168h` | Docker's own `Total:` line |
+
+Every tool is optional. A tool that cannot be found is `skipped` with that
+reason, and so is Docker when its daemon does not answer `docker info`. A
+scheduled task starts with a thinner PATH than a terminal, so each tool is also
+looked for where its installer puts it (`~/.local/bin`, WinGet `Links`,
+`%LOCALAPPDATA%\pnpm`, `%APPDATA%\npm`, `Program Files\dotnet`, Docker's
+`resources\bin`).
+
+A dry run runs only the read-only commands that locate each cache, so its
+`frees` column is filled in only where that is knowable without pruning: the
+NuGet http-cache is cleared outright, and the idle Claude sessions are listed
+exactly. A Claude session counts as idle when neither its newest file nor the
+directory itself has been written for `--idle-days`. `--json` prints the
+results; the command exits 1 when any category failed.
+
+## Reclaiming merged work worktrees
+
+The scheduled `worktree-reclaim` job runs the workspace repo's
+`workspace worktree reclaim --all-repos --apply` daily, with the workspace
+checkout's own Python. That command owns the work repos' worktree policy: it
+removes worktrees whose work is merged and keeps any holding untracked files,
+so hand-written notes in a worktree are never lost to it. Like
+`workspace-maintain`, the job is skipped, not failed, when the workspace
+checkout or its venv is missing.
+
+## The decision feed
+
+`estate decisions` lists what the cleanup jobs leave for a human, one entry per
+path, in the first kind that applies:
+
+| kind | means | command |
+|---|---|---|
+| `dubious-ownership` | git refuses to read the checkout: another account owns it | `git config --global --add safe.directory <path>` (or `takeown`) |
+| `unpushed-worktree` | an idle worktree holds uncommitted files or commits on no remote | `git push -u origin <branch>`, or `git status` |
+| `closed-pr-worktree` | an idle worktree's branch had its newest PR closed unmerged | `git worktree remove` |
+| `no-pr-worktree` | an idle worktree's branch never had a PR, or is detached | `git worktree remove` |
+| `locked-path` | a worktree directory git no longer tracks, which an earlier delete left behind | `cmd /c rmdir /s /q`, which removes junctions without entering them |
+
+Idle uses the same git-bookkeeping test as `trim` (7 days), so live work never
+appears. Locked worktrees are not judged on PR state, and merged or open PRs are
+not decisions. PR state comes from `gh` and is fetched only for clones with an
+idle, clean, pushed worktree; when `gh` cannot reach the clone's GitHub origin,
+those worktrees are left out rather than reported as having no PR. A
+`locked-path` is a directory under `.worktrees/` or `temp/worktrees/` with no
+live `.git` pointer, or one directly under `temp/` whose `.git` file points at an
+admin directory that is gone. Sizes never follow symlinks or junctions, so a
+leftover workspace checkout does not count the clones linked under its
+`projects/`.
+
+`--root` repeats; without it the personal code root and, when it exists,
+`C:\code\sentric` are scanned. `--json` prints the feed and `--write PATH`
+writes it. Each entry is a `Decision`:
+
+```json
+{
+  "kind": "no-pr-worktree",
+  "repo": "shared-utilities",
+  "path": "C:\\code\\personal\\shared-utilities\\.worktrees\\spike",
+  "reason": "`spike` has never had a PR; untouched for 7+ days",
+  "size_bytes": 1048576,
+  "suggested_action": "Open a PR if the work is wanted; otherwise remove the worktree",
+  "command": "git -C C:\\code\\personal\\shared-utilities worktree remove ..."
+}
+```
+
+The scheduled `estate-decisions` job runs daily after `worktree-reclaim`, over
+the personal root, `C:\code\sentric` and `C:\code\workspace`, and writes the
+feed to **`%LOCALAPPDATA%\shared-utilities\jobs\decisions.json`**, beside the
+coordinator's own state. The file is a JSON array of `Decision` objects,
+replaced in one step; its modified time is when it was collected.
+`shared_utilities.estate.decisions.read_feed` reads it back.
 
 ## Discovery is two levels and stops at the repo
 

@@ -1,6 +1,6 @@
 """`estate` — manage the code assets cloned on this machine.
 
-Seven commands, ordered by the decision each one supports:
+Nine commands, ordered by the decision each one supports:
 
 ``audit``    the dashboard. One row per clone: what is at risk, what is
              reclaimable, how much sprawl.
@@ -12,8 +12,12 @@ Seven commands, ordered by the decision each one supports:
 ``doctor``   one clone, every finding, each with its fix.
 ``sync``     `fetch --prune` across the estate, so `tidy` tells the truth about
              upstreams that are gone.
+``prune-caches``  the tool caches that refill themselves (uv, pnpm, NuGet http,
+             Claude temp, Docker build cache).
+``decisions``     what only a human can decide: dubious ownership, unpushed or
+             PR-less idle worktrees, directories a delete left behind.
 
-Read-only by default throughout. `reclaim`, `trim` and `tidy` take `--apply`;
+Read-only by default throughout. `reclaim`, `trim`, `tidy` and `prune-caches` take `--apply`;
 `reclaim` and `tidy` refuse a clone holding uncommitted or unpushed work unless
 `--force`, and `trim` refuses any directory git tracks or does not ignore.
 
@@ -35,7 +39,7 @@ from rich.console import Console
 from rich.table import Table
 
 from shared_utilities.estate import apps as apps_mod
-from shared_utilities.estate import discovery
+from shared_utilities.estate import discovery, tiers_cli
 from shared_utilities.estate import downloads as downloads_mod
 from shared_utilities.estate import reclaim as reclaim_mod
 from shared_utilities.estate import risk as risk_mod
@@ -732,6 +736,10 @@ def downloads_command(
         f"\n[bold]{human(total_bytes)}[/bold] in large downloads · "
         f"[bold green]{human(dupe_bytes)}[/bold green] already backed up to Google Drive"
     )
+
+
+_ = app.command(name="prune-caches")(tiers_cli.prune_caches)
+_ = app.command(name="decisions")(tiers_cli.decisions)
 
 
 def main() -> None:

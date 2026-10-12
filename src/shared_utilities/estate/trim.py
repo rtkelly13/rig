@@ -215,12 +215,17 @@ def _clear_readonly(func: Callable[[str], object], path: str, _exc: BaseExceptio
     _ = func(path)
 
 
+def remove_tree(path: pathlib.Path) -> None:
+    """Delete *path* and everything under it, read-only files included. Raises `OSError`."""
+    shutil.rmtree(path, onexc=_clear_readonly)
+
+
 def remove(item: Trimmable) -> str:
     """Delete one candidate, returning `removed`, `refused` or `failed: <reason>`."""
     if item.refused:
         return "refused"
     try:
-        shutil.rmtree(item.path, onexc=_clear_readonly)
+        remove_tree(item.path)
     except OSError as exc:
         return f"failed: {exc}"
     return "removed"

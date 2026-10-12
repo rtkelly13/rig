@@ -23,6 +23,7 @@ from pathlib import Path
 TICK_MINUTES = 15
 DAILY_HOURS = 20
 ALIGN_IDLE_MINUTES = 3
+SENTRIC_ROOT = r"C:\code\sentric"
 
 
 class Trigger(enum.StrEnum):
@@ -64,6 +65,10 @@ class Environment:
     workspace_root: Path
     #: The directory holding the personal clones, passed to every `estate` job.
     personal_root: Path
+    #: The directory holding the work clones; `estate decisions` skips it when absent.
+    sentric_root: Path
+    #: Where `estate decisions` writes its feed, beside the coordinator's own state.
+    decisions_feed: Path
 
     @property
     def workspace_python(self) -> Path:
@@ -72,6 +77,10 @@ class Environment:
     @property
     def workspace_maintain(self) -> Path:
         return self.workspace_root / "src" / "workspace_cli" / "maintain" / "__main__.py"
+
+    @property
+    def workspace_cli(self) -> Path:
+        return self.workspace_root / "src" / "workspace_cli" / "main.py"
 
     def script(self, name: str) -> str:
         suffix = ".exe" if os.name == "nt" else ""
@@ -146,6 +155,50 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             timeout_minutes=30,
         ),
         Job(
+            name="estate-prune-caches",
+            description="Prune the uv, pnpm, NuGet http and Docker build caches, and Claude temp idle 7+ days.",
+            argv=(env.script("estate"), "prune-caches", "--apply"),
+            triggers=both,
+            cadence=Cadence.DAILY,
+            timeout_minutes=60,
+        ),
+        Job(
+            name="worktree-reclaim",
+            description="Remove worktrees whose work is merged, across every work repo (`workspace worktree reclaim`).",
+            argv=(
+                str(env.workspace_python),
+                "-m",
+                "workspace_cli.main",
+                "worktree",
+                "reclaim",
+                "--all-repos",
+                "--apply",
+            ),
+            triggers=both,
+            cadence=Cadence.DAILY,
+            timeout_minutes=60,
+            requires=(env.workspace_python, env.workspace_cli),
+        ),
+        Job(
+            name="estate-decisions",
+            description="Write the feed of worktrees and directories only a human can decide about.",
+            argv=(
+                env.script("estate"),
+                "decisions",
+                "--root",
+                str(env.personal_root),
+                "--root",
+                str(env.sentric_root),
+                "--root",
+                str(env.workspace_root),
+                "--write",
+                str(env.decisions_feed),
+            ),
+            triggers=both,
+            cadence=Cadence.DAILY,
+            timeout_minutes=30,
+        ),
+        Job(
             name="workspace-maintain",
             description="The workspace repo's own due housekeeping (`workspace maintain run --due`).",
             argv=(str(env.workspace_python), "-m", "workspace_cli.maintain", "run", "--due"),
@@ -174,6 +227,7 @@ def current_environment() -> Environment:
     from desktop_manager import runtime
     from desktop_manager.models import MACHINE_WORKSPACE_PATH
     from desktop_manager.plan import LOG_DIR_ENV, default_plan_path
+    from shared_utilities.estate.decisions import default_feed_path
     from shared_utilities.repo_governance.repo_discovery import personal_repos_dir
 
     personal_root = personal_repos_dir()
@@ -190,4 +244,6 @@ def current_environment() -> Environment:
         plan=plan,
         workspace_root=Path(MACHINE_WORKSPACE_PATH),
         personal_root=personal_root,
+        sentric_root=Path(SENTRIC_ROOT),
+        decisions_feed=default_feed_path(),
     )

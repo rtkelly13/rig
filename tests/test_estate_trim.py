@@ -127,7 +127,12 @@ def test_remove_deletes_read_only_files_and_refuses_refused(repo: pathlib.Path) 
 def test_estate_jobs_scan_the_personal_root_not_the_runtime_copy(tmp_path: pathlib.Path) -> None:
     root = tmp_path / "personal"
     env = Environment(
-        scripts=tmp_path / "Scripts", plan=tmp_path / "plan.json", workspace_root=tmp_path / "ws", personal_root=root
+        scripts=tmp_path / "Scripts",
+        plan=tmp_path / "plan.json",
+        workspace_root=tmp_path / "ws",
+        personal_root=root,
+        sentric_root=tmp_path / "sentric",
+        decisions_feed=tmp_path / "decisions.json",
     )
     jobs = {j.name: j for j in default_jobs(env)}
 

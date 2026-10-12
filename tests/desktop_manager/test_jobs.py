@@ -106,6 +106,8 @@ def test_claude_sessions_is_retried_when_startup_defers():
         plan=Path("plan.json"),
         workspace_root=Path("ws"),
         personal_root=Path("personal"),
+        sentric_root=Path("sentric"),
+        decisions_feed=Path("jobs") / "decisions.json",
     )
     (job,) = [job for job in default_jobs(env) if job.name == "claude-sessions"]
     assert job.retry_exit_codes == frozenset({EXIT_DEFERRED})
@@ -170,6 +172,8 @@ def test_logon_restores_with_deferred_commands_then_resumes_sessions(tmp_path: P
         plan=tmp_path / "plan.json",
         workspace_root=tmp_path / "ws",
         personal_root=tmp_path / "personal",
+        sentric_root=tmp_path / "sentric",
+        decisions_feed=tmp_path / "jobs" / "decisions.json",
     )
     env.plan.write_text("{}", encoding="utf-8")
     jobs = {job.name: job for job in default_jobs(env)}
@@ -199,6 +203,8 @@ def test_workspace_maintain_is_optional_and_restore_needs_the_plan(tmp_path: Pat
         plan=tmp_path / "plan.json",
         workspace_root=tmp_path / "ws",
         personal_root=tmp_path / "personal",
+        sentric_root=tmp_path / "sentric",
+        decisions_feed=tmp_path / "jobs" / "decisions.json",
     )
     decisions = _decisions(default_jobs(env), Trigger.LOGON)
     assert decisions["workspace-maintain"].startswith("missing ")
