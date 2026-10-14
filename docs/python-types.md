@@ -33,6 +33,49 @@ by string key and the other gated rules below. The full plan, with the starting 
 
 - A recursive `JsonValue` alias for payloads that really are free-form and passed through unchanged.
 
+## Decoding patterns
+
+### `Lenient[T]` for formats you do not own
+
+`typed_json.Lenient[T]` is `T | None` with a `WrapValidator` (`or_none`) that turns a field that fails validation
+into `None` instead of failing the whole record. That covers any `ValidationError` from `T`, so a failed constraint
+or custom validator is dropped too, not only a wrong type. Decode strictly by default: a config or plan we write ourselves should
+fail loudly when it is wrong. Use `Lenient` for data another tool writes and may change under us (Claude Code
+transcripts, Chrome traces, the jobs state file), where one odd field should cost that field, not the record. Keep
+the fields the record cannot work without strict, so a line that lacks them is still rejected:
+
+```python
+@dataclass(frozen=True, slots=True)
+class _Registration:
+    """One `sessions/<pid>.json` registry file; pid and session id are required."""
+
+    pid: StrictInt
+    session_id: Annotated[StrictStr, Field(alias="sessionId")]
+    cwd: Lenient[StrictStr] = None
+    status: Lenient[StrictStr] = None
+```
+
+Pair it with `Strict*` types so `"3"` reads as absent rather than being coerced to `3`, and give every `Lenient`
+field a `None` default so a missing key is absent too.
+
+### Readable messages from a `ValidationError`
+
+A raw `ValidationError` is fine in a log but not as an answer to someone who hand-edited a file. Decode
+`error.errors()` into a small dataclass, take the first error's `loc[0]` as the field name, and map known fields
+to a sentence that says what is expected. `desktop_manager.claude_sessions.plan._decode` does this:
+
+```python
+except ValidationError as error:
+    first = decode(list[_ErrorDetail], error.errors())[0]
+    field = str(first.loc[0]) if first.loc else ""
+    problem = problems.get(field, f"`{field}`: {first.msg}" if field else "expected an object")
+    raise PlanError(f"{where}: {problem}") from error
+```
+
+Callers pass the location and the per-field sentences, so a bad group reads as
+``groups[2]: `window` must be a window handle from `terminals`, or "new"``. An empty `loc` means the error is about the
+whole value (a wrong shape or a model-level check); `_decode` falls back to "expected an object" there. Keep `from error` so the full pydantic detail stays in the traceback.
+
 ## How CI enforces it
 
 | Gate | Covers | Allowance |
