@@ -40,7 +40,7 @@ jobs:
       - name: Basedpyright
         run: uv run basedpyright
       - name: ty
-        run: uv run ty check src
+        run: uv run ty check src packages/type-ratchet/src
       - name: Type-soup ratchet
         run: uv run ratchet --report
       - name: Bandit Security Scan

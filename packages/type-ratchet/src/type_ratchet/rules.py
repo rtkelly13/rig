@@ -1,43 +1,24 @@
-"""Type-soup gate: code smells that must not appear under src/.
-
-Every rule fails on any occurrence outside the exemptions in `[tool.repo-health.ratchet]`.
-See docs/python-types.md.
-"""
+"""The rules and the per-module counter that finds them."""
 
 from __future__ import annotations
 
 import ast
 import io
 import re
-import subprocess
-import sys
 import tokenize
-import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
-from typing import Annotated, override
+from typing import override
 
-import typer
-from pydantic import Field, StrictStr
-from rich.console import Console
-from rich.table import Table
-
-from shared_utilities.typed_json import decode
-
-SOURCE_ROOT = "src"
-LONG_MODULE_LINES = 800
+DEFAULT_LONG_MODULE_LINES = 800
 
 _TYPE_IGNORE = re.compile(r"#\s*(type|pyright):\s*ignore")
 _NOQA = re.compile(r"#\s*noqa\b", re.IGNORECASE)
 _PYRIGHT_DIRECTIVE = re.compile(r"#\s*pyright:\s*(?P<body>.*)")
 _RELAXED_MODES = frozenset({"basic", "standard", "off"})
 _RELAXED_LEVELS = frozenset({"false", "none", "hint", "information", "warning"})
-
-_app = typer.Typer(add_completion=False)
-_console = Console()
 
 
 class Rule(StrEnum):
@@ -73,64 +54,6 @@ _YAML_LOADERS = frozenset(
     )
 )
 _ENVIRON = frozenset({"os.environ"})
-
-type FileCounts = dict[str, int]
-type RuleCounts = dict[Rule, FileCounts]
-
-
-@dataclass(slots=True, frozen=True)
-class Violation:
-    rule: Rule
-    path: str
-    count: int
-
-
-@dataclass(frozen=True, slots=True)
-class _RatchetConfig:
-    pyright_pragma_allow: Annotated[list[StrictStr], Field(alias="pyright-pragma-allow")] = field(
-        default_factory=list[StrictStr]
-    )
-    boundary_modules: Annotated[list[StrictStr], Field(alias="boundary-modules")] = field(
-        default_factory=list[StrictStr]
-    )
-    str_key_receivers: Annotated[list[StrictStr], Field(alias="str-key-receivers")] = field(
-        default_factory=list[StrictStr]
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class _RepoHealthConfig:
-    ratchet: _RatchetConfig = field(default_factory=_RatchetConfig)
-
-
-@dataclass(frozen=True, slots=True)
-class _ToolConfig:
-    repo_health: Annotated[_RepoHealthConfig, Field(alias="repo-health")] = field(default_factory=_RepoHealthConfig)
-
-
-@dataclass(frozen=True, slots=True)
-class _Pyproject:
-    tool: _ToolConfig = field(default_factory=_ToolConfig)
-
-
-@dataclass(frozen=True, slots=True)
-class RatchetConfig:
-    """The exemptions under `[tool.repo-health.ratchet]` in pyproject.toml."""
-
-    pyright_pragma_allow: frozenset[str] = frozenset()
-    """Repo-relative paths that may keep a file-level pyright pragma."""
-    boundary_modules: frozenset[str] = frozenset()
-    """Repo-relative paths allowed to parse raw JSON/YAML and narrow it with `isinstance(x, dict)`."""
-    str_key_receivers: frozenset[str] = frozenset()
-    """Dotted receivers that are homogeneous string-keyed maps, not records; `*.attr` matches any `x.attr`."""
-
-
-def load_config(pyproject: Path) -> RatchetConfig:
-    """Read `[tool.repo-health.ratchet]`; a missing table means no exemptions."""
-    raw = decode(_Pyproject, tomllib.loads(pyproject.read_text(encoding="utf-8"))).tool.repo_health.ratchet
-    return RatchetConfig(
-        frozenset(raw.pyright_pragma_allow), frozenset(raw.boundary_modules), frozenset(raw.str_key_receivers)
-    )
 
 
 @dataclass(slots=True)
@@ -338,7 +261,11 @@ def _relaxes_checking(comment: tokenize.TokenInfo) -> bool:
     return False
 
 
-def count_source(source: str, str_key_receivers: frozenset[str] = frozenset()) -> Counter[Rule]:
+def count_source(
+    source: str,
+    str_key_receivers: frozenset[str] = frozenset(),
+    long_module_lines: int = DEFAULT_LONG_MODULE_LINES,
+) -> Counter[Rule]:
     """Count every rule's occurrences in one module's source."""
     tree = ast.parse(source)
     visitor = _Visitor(_import_aliases(tree), _import_bindings(tree), str_key_receivers)
@@ -351,81 +278,6 @@ def count_source(source: str, str_key_receivers: frozenset[str] = frozenset()) -
             counts[Rule.PYRIGHT_PRAGMA] += 1
         if _NOQA.search(comment.string):
             counts[Rule.NOQA] += 1
-    if len(source.splitlines()) > LONG_MODULE_LINES:
+    if len(source.splitlines()) > long_module_lines:
         counts[Rule.LONG_MODULE] = 1
     return counts
-
-
-def _tracked_files(root: Path) -> list[Path]:
-    r = subprocess.run(
-        ["git", "ls-files", "--", f"{SOURCE_ROOT}/*.py"], capture_output=True, text=True, cwd=root, check=True
-    )
-    return [root / line for line in r.stdout.splitlines() if line]
-
-
-def measure(root: Path, config: RatchetConfig | None = None) -> RuleCounts:
-    """Per-rule, per-file counts for every tracked Python file under src/."""
-    receivers = config.str_key_receivers if config else frozenset[str]()
-    result: RuleCounts = {rule: {} for rule in Rule}
-    for path in _tracked_files(root):
-        rel = path.relative_to(root).as_posix()
-        for rule, n in count_source(path.read_text(encoding="utf-8"), receivers).items():
-            if n:
-                result[rule][rel] = n
-    return result
-
-
-def _exempt(rule: Rule, path: str, config: RatchetConfig) -> bool:
-    if rule is Rule.PYRIGHT_PRAGMA:
-        return path in config.pyright_pragma_allow
-    return rule in BOUNDARY_RULES and path in config.boundary_modules
-
-
-def violations(actual: RuleCounts, config: RatchetConfig | None = None) -> tuple[Violation, ...]:
-    """Every file with an unexempted occurrence, in rule then path order."""
-    exemptions = config or RatchetConfig()
-    return tuple(
-        Violation(rule, path, count)
-        for rule in sorted(Rule)
-        for path, count in sorted(actual.get(rule, {}).items())
-        if count and not _exempt(rule, path, exemptions)
-    )
-
-
-def _repo_root() -> Path:
-    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
-    return Path(r.stdout.strip())
-
-
-def _totals_table(actual: RuleCounts) -> Table:
-    table = Table(title="Type-soup gate")
-    table.add_column("Rule")
-    table.add_column("Now", justify="right")
-    for rule in Rule:
-        table.add_row(rule.value, str(sum(actual[rule].values())))
-    return table
-
-
-@_app.command()
-def ratchet(
-    report: bool = typer.Option(False, "--report", help="Print totals for every rule."),
-) -> None:
-    """Fail if any gated code smell appears under src/."""
-    root = _repo_root()
-    config = load_config(root / "pyproject.toml")
-    actual = measure(root, config)
-
-    if report:
-        _console.print(_totals_table(actual))
-
-    found = violations(actual, config)
-    for v in found:
-        _console.print(f"[red]{v.path}[/]: {v.count} {v.rule.value}")
-    if found:
-        _console.print("Remove them. See docs/python-types.md for the replacements.")
-        sys.exit(1)
-    _console.print("No gated type soup.")
-
-
-def main() -> None:
-    _app()

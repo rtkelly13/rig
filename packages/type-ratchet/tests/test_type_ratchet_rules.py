@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import textwrap
-from pathlib import Path
 
 import pytest
-
-from repo_health.ratchet import RatchetConfig, Rule, count_source, load_config, violations
+from type_ratchet import RatchetConfig, Rule, count_source, violations
 
 pytestmark = pytest.mark.ci
 
@@ -220,24 +218,6 @@ def test_configured_receivers_are_maps_not_records() -> None:
     assert counts.get(Rule.STR_KEY_GET, 0) == 0
 
 
-def test_config_is_read_from_pyproject(tmp_path: Path) -> None:
-    pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text(
-        '[tool.repo-health.ratchet]\npyright-pragma-allow = ["src/p.py"]\n'
-        'boundary-modules = ["src/a.py"]\nstr-key-receivers = ["*.attrib"]\n',
-        encoding="utf-8",
-    )
-    assert load_config(pyproject) == RatchetConfig(
-        frozenset({"src/p.py"}), frozenset({"src/a.py"}), frozenset({"*.attrib"})
-    )
-
-
-def test_missing_config_table_means_no_exemptions(tmp_path: Path) -> None:
-    pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text('[project]\nname = "x"\n', encoding="utf-8")
-    assert load_config(pyproject) == RatchetConfig()
-
-
 def test_loader_aliases_reused_across_functions_are_all_counted() -> None:
     counts = _count(
         """
@@ -252,3 +232,14 @@ def test_loader_aliases_reused_across_functions_are_all_counted() -> None:
     )
     assert counts[Rule.JSON_LOADS] == 1
     assert counts[Rule.YAML_LOAD] == 1
+
+
+def test_long_module_threshold_is_configurable() -> None:
+    assert count_source("x = 1\n" * 11, long_module_lines=10)[Rule.LONG_MODULE] == 1
+    assert count_source("x = 1\n" * 10, long_module_lines=10).get(Rule.LONG_MODULE, 0) == 0
+
+
+def test_disabled_rules_never_gate() -> None:
+    actual = {Rule.NOQA: {"a.py": 3}, Rule.CAST: {"a.py": 1}}
+    found = violations(actual, RatchetConfig(disabled_rules=frozenset({Rule.NOQA})))
+    assert [v.rule for v in found] == [Rule.CAST]

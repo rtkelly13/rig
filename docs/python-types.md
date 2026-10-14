@@ -102,6 +102,9 @@ Keep it short and say why in the PR that adds an entry. `self.headers` is there 
 headers are a case-insensitive `email.message.Message`, which a dataclass decode cannot match by name. `uv run ratchet
 --report` prints every rule's total.
 
+`uv run ratchet` is the `type-ratchet` package in `packages/type-ratchet`; see its
+[README](../packages/type-ratchet/README.md) for every rule and config key.
+
 There are no baselines. A new occurrence of a gated rule fails CI in the PR that adds it, so fix it there rather than
 suppressing it.
 

@@ -30,6 +30,7 @@ dependencies = [
     "duckdb>=1.5.5",
     "comtypes>=1.4.16; sys_platform == 'win32'",
     "pywin32>=311; sys_platform == 'win32'",
+    "type-ratchet",
 ]
 
 [project.scripts]
@@ -37,7 +38,6 @@ desktop-manager = "desktop_manager.cli:main"
 estate = "shared_utilities.estate.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
-ratchet = "repo_health.ratchet:main"
 agent-browser = "shared_utilities.agent_browser.cli:main"
 image-reconcile = "shared_utilities.image_drift.cli:main"
 vault = "shared_utilities.obsidian.cli:main"
@@ -57,11 +57,17 @@ required-environments = [
     "sys_platform == 'linux'",
 ]
 
+[tool.uv.workspace]
+members = ["packages/type-ratchet"]
+
+[tool.uv.sources]
+type-ratchet = { workspace = true }
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/desktop_manager", "src/repo_health", "src/shared_utilities"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "packages/type-ratchet/tests"]
 pythonpath = ["src"]
 addopts = "-ra"
 markers = [
@@ -161,7 +167,7 @@ ignore = [
 max-complexity = 10
 
 [tool.basedpyright]
-include = ["src"]
+include = ["src", "packages/type-ratchet/src"]
 typeCheckingMode = "strict"
 reportExplicitAny = "error"
 reportAny = "error"
@@ -178,6 +184,7 @@ reportMissingTypeStubs = false
 reportMissingModuleSource = false
 executionEnvironments = [
     { root = "src", extraPaths = ["src"] },
+    { root = "packages/type-ratchet/src", extraPaths = ["packages/type-ratchet/src"] },
 ]
 
 [tool.ty.environment]
@@ -222,6 +229,12 @@ exclude_lines = [
 ]
 
 [tool.repo-health.ratchet]
+paths = ["src", "packages/type-ratchet/src"]
+hint = "Remove them. See docs/python-types.md for the replacements."
 pyright-pragma-allow = []
-boundary-modules = ["src/shared_utilities/typed_json.py", "src/shared_utilities/typed_yaml.py"]
+boundary-modules = [
+    "src/shared_utilities/typed_json.py",
+    "src/shared_utilities/typed_yaml.py",
+    "packages/type-ratchet/src/type_ratchet/config.py",
+]
 str-key-receivers = ["self.headers"]
