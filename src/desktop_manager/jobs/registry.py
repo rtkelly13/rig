@@ -37,8 +37,10 @@ class Cadence(enum.StrEnum):
     DAILY = "daily"
 
 
-#: `claude-sessions startup` found the workstation locked and typed nothing (its EXIT_DEFERRED).
+#: `claude-sessions startup` typed nothing: the workstation was locked or the plan's screens were missing.
 CLAUDE_SESSIONS_DEFERRED = 4
+#: `workspace restore` found fewer screens than the plan places windows on and opened nothing.
+RESTORE_DEFERRED = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,7 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             cadence=Cadence.EVERY_RUN,
             timeout_minutes=45,
             requires=(env.plan,),
+            retry_exit_codes=frozenset({RESTORE_DEFERRED}),
         ),
         Job(
             name="claude-sessions",

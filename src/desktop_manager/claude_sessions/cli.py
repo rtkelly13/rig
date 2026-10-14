@@ -40,8 +40,12 @@ from shared_utilities.platforms import Platform, requires
 from shared_utilities.typed_json import load_json
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
     from desktop_manager.claude_sessions.folders import FolderFacts
+    from desktop_manager.claude_sessions.startup import LeftOver
+    from desktop_manager.placement import MonitorShortfall
 
 claude_sessions_app = typer.Typer(
     name="claude-sessions",
@@ -90,6 +94,32 @@ def _discover(since: str | timedelta, crashed_only: bool, include_cleared: bool 
 
 def _hours(window: timedelta) -> str:
     return f"{window.total_seconds() / 3600:.0f}h"
+
+
+def _screen_shortfall(config_path: Path, enable: list[str], disable: list[str]) -> MonitorShortfall | None:
+    """Fewer screens than the plan places windows on: restore opened no terminals to type into."""
+    from desktop_manager.placement import monitor_shortfall
+    from desktop_manager.plan import load_plan_context
+
+    try:
+        return monitor_shortfall(load_plan_context(config_path, enable_features=enable, disable_features=disable))
+    except (OSError, ValueError):
+        return None
+
+
+def left_over_note(left_over: Sequence[LeftOver], window: timedelta) -> list[str]:
+    """The note listing sessions startup did not resume, with the command that resumes them."""
+    ids = " ".join(item.session.session_id[:8] for item in left_over)
+    return [
+        "Claude sessions left unresumed",
+        "",
+        f"Logon startup did not resume {len(left_over)} session(s) that were cut off:",
+        "",
+        *(f"  {item.session.session_id[:8]}  {item.session.label[:60]}  ({item.reason})" for item in left_over),
+        "",
+        "Resume them with:",
+        f"  desktop-manager claude-sessions recover --since {_hours(window + timedelta(hours=1))} {ids}",
+    ]
 
 
 def _workstation_locked() -> bool:
@@ -589,6 +619,7 @@ def startup_cmd(
     from desktop_manager.claude_sessions.folders import folder_facts
     from desktop_manager.claude_sessions.startup import DeferredTerminal, group_key
     from desktop_manager.claude_sessions.startup_run import (
+        EXIT_DEFERRED,
         LAST_OK_FILE_NAME,
         STARTUP_LOG_FILE_NAME,
         StartupLog,
@@ -616,6 +647,14 @@ def startup_cmd(
     else:
         window = parse_since(since)
         log(f"claude-sessions startup: plan {config_path}, since {since}")
+
+    shortfall = None if dry_run or print_only else _screen_shortfall(config_path, enable_feature, disable_feature)
+    if shortfall is not None:
+        log(
+            f"deferred: the plan needs {shortfall.required} screens, only {shortfall.live} detected, so restore"
+            " opened no terminals; nothing typed"
+        )
+        raise typer.Exit(EXIT_DEFERRED)
 
     terminals: list[DeferredTerminal] = []
     entries: list[LaunchEntry] = []
@@ -669,11 +708,15 @@ def startup_cmd(
     # Only a run that covered the automatic window and really typed may narrow the next one.
     if summary.exit_code == 0 and since == "auto" and backend.drives_terminal:
         write_last_ok(last_ok_path, started)
-    if summary.left_over:
+    if summary.left_over and not summary.deferred:
         typer.echo(
-            f"{summary.left_over} session(s) were left unresumed; see `claude-sessions list` and resume them with"
-            " `claude-sessions recover`.",
+            f"{len(summary.left_over)} session(s) were left unresumed; see `claude-sessions list` and resume them"
+            " with `claude-sessions recover`.",
             err=True,
         )
+        if backend.drives_terminal:
+            from desktop_manager.restore_fallbacks import open_note
+
+            open_note("claude-sessions-left-over.txt", left_over_note(summary.left_over, window))
     if summary.exit_code:
         raise typer.Exit(summary.exit_code)

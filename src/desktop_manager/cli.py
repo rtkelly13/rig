@@ -269,7 +269,11 @@ def restore(
         help="Additional checks to run after the first successful state before continuing.",
     ),
 ) -> None:
-    """Restore the workspace from a saved plan."""
+    """Restore the workspace from a saved plan.
+
+    Opens nothing, writes a note and exits 4 when fewer screens are live than the plan
+    places windows on; the jobs coordinator retries on its ticks until they are back.
+    """
     from desktop_manager.windows_workspace import (
         clear_virtual_desktop_event_callback,
         create_restore_run_logger,
@@ -284,6 +288,8 @@ def restore(
         raise typer.Exit(code=1)
 
     if not dry_run and desktop is None and screen is None:
+        from desktop_manager.jobs.registry import RESTORE_DEFERRED
+        from desktop_manager.jobs.session_windows import boot_time
         from desktop_manager.placement import monitor_shortfall
         from desktop_manager.plan import load_plan_context
         from desktop_manager.restore_fallbacks import open_monitor_shortfall_note
@@ -292,12 +298,12 @@ def restore(
             load_plan_context(config_path, enable_features=enable_feature, disable_features=disable_feature)
         )
         if shortfall is not None:
-            note_path = open_monitor_shortfall_note(shortfall.required, shortfall.live)
+            note_path = open_monitor_shortfall_note(shortfall.required, shortfall.live, quiet_since=boot_time())
             console.print(
                 f"[yellow]Workspace restore skipped:[/yellow] plan needs {shortfall.required} screens, "
-                f"only {shortfall.live} detected. Opened note {note_path}."
+                f"only {shortfall.live} detected. Note: {note_path}."
             )
-            raise typer.Exit(code=0)
+            raise typer.Exit(code=RESTORE_DEFERRED)
 
     plan = _load_plan_with_features(config_path, enable=enable_feature, disable=disable_feature)
     if defer_logon_commands:

@@ -213,7 +213,12 @@ def plan_startup(
                     target = min(roomy, key=lambda load: load.tab_count)
                     slot = new_tab(target, session)
         if slot is None or target is None:
-            left_over.append(LeftOver(session, f"no idle tab and every window has {max_tabs_per_window} tabs"))
+            reason = (
+                f"no idle tab and every window has {max_tabs_per_window} tabs"
+                if loads
+                else "no Windows Terminal window is open"
+            )
+            left_over.append(LeftOver(session, reason))
             continue
         resume.append(slot)
         claimed.add(target.hwnd)

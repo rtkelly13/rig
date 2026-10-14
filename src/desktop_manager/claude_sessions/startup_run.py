@@ -106,7 +106,7 @@ class StartupSummary:
     skipped: int
     failed: int
     #: Candidate sessions the plan had no room for; they still need resuming.
-    left_over: int
+    left_over: tuple[LeftOver, ...]
     #: The workstation was locked, so nothing was attempted.
     deferred: bool = False
 
@@ -186,12 +186,12 @@ def run_startup(
         max_sessions=settings.max_sessions,
     )
     _log_plan(plan, candidates.passed, found, log)
-    left_over = len(plan.left_over)
+    left_over = plan.left_over
     if dry_run:
         log("dry run: nothing typed")
-        return StartupSummary(len(plan.resume), len(plan.fresh), left_over, failed=0, left_over=left_over)
+        return StartupSummary(len(plan.resume), len(plan.fresh), len(left_over), failed=0, left_over=left_over)
     if plan.is_empty:
-        return StartupSummary(0, 0, left_over, failed=0, left_over=left_over)
+        return StartupSummary(0, 0, len(left_over), failed=0, left_over=left_over)
     if locked():
         return StartupSummary(0, 0, 0, failed=0, left_over=left_over, deferred=True)
 
@@ -209,7 +209,7 @@ def run_startup(
     for item in fresh:
         if not item.ok:
             log(f"fresh {item.target.describe}: {item.detail}")
-    skipped = left_over + sum(not o.ok and _is_skip(o.detail) for o in outcomes)
+    skipped = len(left_over) + sum(not o.ok and _is_skip(o.detail) for o in outcomes)
     skipped += sum(not f.ok and _is_skip(f.detail) for f in fresh)
     failed = sum(not o.ok and not _is_skip(o.detail) for o in outcomes) + (len(plan.resume) - len(outcomes))
     failed += sum(not f.ok and not _is_skip(f.detail) for f in fresh) + (len(plan.fresh) - len(fresh))

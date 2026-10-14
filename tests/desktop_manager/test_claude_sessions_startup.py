@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from desktop_manager import terminal_init
+from desktop_manager import restore_fallbacks, terminal_init
 from desktop_manager.claude_sessions import backends, cli, recover
 from desktop_manager.claude_sessions.discovery import Discovery, ExitKind, SessionRecord, TurnState
 from desktop_manager.claude_sessions.outcomes import FreshOutcome, Outcome
@@ -28,6 +28,7 @@ from desktop_manager.claude_sessions.startup import (
     wants_resume_at_logon,
 )
 from desktop_manager.claude_sessions.startup_run import (
+    EXIT_DEFERRED,
     FIRST_RUN_LOOKBACK,
     LAST_OK_FILE_NAME,
     MAX_LOOKBACK,
@@ -39,7 +40,7 @@ from desktop_manager.claude_sessions.startup_run import (
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
 from desktop_manager.launching import build_terminal_command
 from desktop_manager.models import DesktopPlan, LaunchEntry, WorkspacePlan
-from desktop_manager.placement import validate_plan
+from desktop_manager.placement import MonitorShortfall, validate_plan
 from desktop_manager.plan import defer_logon_commands, deferred_logon_terminals
 
 pytestmark = pytest.mark.ci
@@ -212,6 +213,13 @@ class TestPlanStartup:
         plan = plan_startup(sessions, windows, [], group_of=_by_cwd, max_tabs_per_window=2)
 
         assert _where(plan.resume) == [("a", 1, (1, 0)), ("b", 1, None), ("c", 2, None)]
+
+    def test_with_no_terminal_window_open_sessions_are_left_over_saying_so(self):
+        plan = plan_startup([_session("a")], [], [], group_of=_by_cwd)
+
+        assert [(item.session.session_id, item.reason) for item in plan.left_over] == [
+            ("a", "no Windows Terminal window is open")
+        ]
 
     def test_no_new_windows_at_logon_sessions_with_no_room_are_left_over(self):
         plan = plan_startup(
@@ -397,8 +405,15 @@ class TestStartupCommand:
         *args: str,
         locked: bool = False,
         windows: list[str | timedelta] | None = None,
+        shortfall: MonitorShortfall | None = None,
+        notes: list[tuple[str, list[str]]] | None = None,
     ) -> tuple[int, str]:
         found = Discovery(candidates=sessions, live={}, skipped=[])
+        opened = [] if notes is None else notes
+
+        def open_note(file_name: str, lines: Sequence[str], **_: object) -> Path:
+            opened.append((file_name, list(lines)))
+            return Path(file_name)
 
         def discover(since: str | timedelta, **_: object) -> Discovery:
             if windows is not None:
@@ -407,6 +422,8 @@ class TestStartupCommand:
 
         monkeypatch.setattr(cli, "_discover", discover)
         monkeypatch.setattr(cli, "_workstation_locked", lambda: locked)
+        monkeypatch.setattr(cli, "_screen_shortfall", lambda *_: shortfall)
+        monkeypatch.setattr(restore_fallbacks, "open_note", open_note)
         monkeypatch.setattr(backends, "select_backend", lambda print_only: driver)  # noqa: ARG005
         result = CliRunner().invoke(cli.claude_sessions_app, ["startup", *args])
         return result.exit_code, result.output
@@ -454,6 +471,74 @@ class TestStartupCommand:
         assert code == 3, output
         assert "resumed 1, started 0 fresh, skipped 1" in output
         assert "1 session(s) were left unresumed" in output
+
+    def test_sessions_left_unresumed_are_listed_in_a_note_with_the_recover_command(
+        self, env: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        driver = _StartupDriver([_window(1, "pwsh in workspace")])
+        notes: list[tuple[str, list[str]]] = []
+
+        code, output = self._invoke(
+            monkeypatch,
+            driver,
+            [_session("a"), _session("b")],
+            "--config",
+            str(env),
+            "--max-tabs",
+            "1",
+            "--since",
+            "2h",
+            notes=notes,
+        )
+
+        assert code == 3, output
+        ((name, lines),) = notes
+        assert name == "claude-sessions-left-over.txt"
+        assert any(line.startswith("  b  ") and "no idle tab and every window has 1 tabs" in line for line in lines)
+        assert lines[-1] == "  desktop-manager claude-sessions recover --since 3h b"
+
+    def test_a_deferred_run_opens_no_note(self, env: Path, monkeypatch: pytest.MonkeyPatch):
+        notes: list[tuple[str, list[str]]] = []
+        driver = _StartupDriver([_window(1, "pwsh in workspace")])
+
+        code, output = self._invoke(
+            monkeypatch,
+            driver,
+            [_session("a"), _session("b")],
+            "--config",
+            str(env),
+            "--max-tabs",
+            "1",
+            locked=True,
+            notes=notes,
+        )
+
+        assert code == EXIT_DEFERRED, output
+        assert notes == []
+
+    def test_a_print_run_opens_no_note(self, env: Path, monkeypatch: pytest.MonkeyPatch):
+        notes: list[tuple[str, list[str]]] = []
+        driver = _StartupDriver([_window(1, "pwsh in workspace")])
+        driver.drives_terminal = False
+
+        self._invoke(
+            monkeypatch, driver, [_session("a"), _session("b")], "--config", str(env), "--max-tabs", "1", notes=notes
+        )
+
+        assert notes == []
+
+    def test_missing_screens_defer_without_typing(self, env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        driver = _StartupDriver([_window(1, "pwsh in workspace")])
+
+        code, output = self._invoke(
+            monkeypatch, driver, [_session("a")], "--config", str(env), shortfall=MonitorShortfall(required=3, live=1)
+        )
+
+        assert code == EXIT_DEFERRED, output
+        assert "the plan needs 3 screens, only 1 detected" in output
+        assert driver.resumed == []
+        assert driver.fresh == []
+        assert not (tmp_path / "logs" / LAST_OK_FILE_NAME).exists()
 
     def test_a_failed_resume_exits_1(self, env: Path, monkeypatch: pytest.MonkeyPatch):
         driver = _StartupDriver([_window(1, "pwsh in workspace")], failing=frozenset({"a"}))

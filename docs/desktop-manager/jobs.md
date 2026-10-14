@@ -70,6 +70,8 @@ A run takes its jobs in registry order, one at a time:
   run this boot exited with one, each tick runs it again, even if it is a logon-only
   job, until it exits otherwise. `claude-sessions` exits 4 when the workstation was
   locked at logon, so its sessions come up on the first tick after unlocking.
+  `restore` and `claude-sessions` both exit 4 when fewer screens are live than the
+  plan needs, so they run once the screens are back.
 - **One run at a time.** A run holds `run.lock`. A logon run waits up to 30 minutes
   for a tick that started first. A tick that finds another run in progress skips.
 

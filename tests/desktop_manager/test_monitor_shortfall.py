@@ -8,6 +8,7 @@ the note writer's ``notepad.exe`` launch is stubbed so nothing is spawned.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ from desktop_manager.models import (
     WorkspacePlan,
 )
 from desktop_manager.placement import MonitorShortfall, monitor_shortfall
-from desktop_manager.restore_fallbacks import open_monitor_shortfall_note
+from desktop_manager.restore_fallbacks import open_monitor_shortfall_note, open_note
 
 
 def _plan(*screens: int) -> WorkspacePlan:
@@ -84,3 +85,27 @@ class TestMonitorShortfallNote:
         assert "Workspace restore skipped" in content
         assert "Plan needs 3 screens; only 1 detected." in content
         assert calls and Path(calls[0][0]).name == "notepad.exe"
+
+    def test_note_is_not_reopened_when_already_written_since(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[list[str]] = []
+        monkeypatch.setattr(
+            "desktop_manager.restore_fallbacks.subprocess.Popen",
+            lambda args, **_kwargs: calls.append(args),
+        )
+        before = datetime.now().astimezone() - timedelta(seconds=5)
+        open_note("quiet-since-test.txt", ["one"], quiet_since=before)
+        note_path = open_note("quiet-since-test.txt", ["two"], quiet_since=before)
+
+        assert len(calls) == 1
+        assert note_path.read_text(encoding="utf-8") == "two\n"
+
+    def test_note_opens_again_when_written_before_quiet_since(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[list[str]] = []
+        monkeypatch.setattr(
+            "desktop_manager.restore_fallbacks.subprocess.Popen",
+            lambda args, **_kwargs: calls.append(args),
+        )
+        open_note("quiet-since-test.txt", ["one"])
+        open_note("quiet-since-test.txt", ["two"], quiet_since=datetime.now().astimezone() + timedelta(minutes=1))
+
+        assert len(calls) == 2

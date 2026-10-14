@@ -10,7 +10,15 @@ import pytest
 
 from desktop_manager.claude_sessions.startup_run import EXIT_DEFERRED
 from desktop_manager.jobs import install
-from desktop_manager.jobs.registry import CLAUDE_SESSIONS_DEFERRED, Cadence, Environment, Job, Trigger, default_jobs
+from desktop_manager.jobs.registry import (
+    CLAUDE_SESSIONS_DEFERRED,
+    RESTORE_DEFERRED,
+    Cadence,
+    Environment,
+    Job,
+    Trigger,
+    default_jobs,
+)
 from desktop_manager.jobs.runner import plan, run
 from desktop_manager.jobs.state import STATE_NAME, Outcome, read_state, write_state
 
@@ -111,6 +119,19 @@ def test_claude_sessions_is_retried_when_startup_defers():
     )
     (job,) = [job for job in default_jobs(env) if job.name == "claude-sessions"]
     assert job.retry_exit_codes == frozenset({EXIT_DEFERRED})
+
+
+def test_restore_is_retried_when_screens_are_missing():
+    env = Environment(
+        scripts=Path("scripts"),
+        plan=Path("plan.json"),
+        workspace_root=Path("ws"),
+        personal_root=Path("personal"),
+        sentric_root=Path("sentric"),
+        decisions_feed=Path("jobs") / "decisions.json",
+    )
+    (job,) = [job for job in default_jobs(env) if job.name == "restore"]
+    assert job.retry_exit_codes == frozenset({RESTORE_DEFERRED})
 
 
 def test_only_runs_the_named_job_whatever_its_trigger_or_cadence():

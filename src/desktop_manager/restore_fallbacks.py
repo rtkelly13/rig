@@ -8,7 +8,9 @@ import re
 import subprocess
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from desktop_manager import launching
@@ -109,29 +111,46 @@ def _notepad_path() -> str:
     return str(Path(os.environ.get("SYSTEMROOT") or r"C:\Windows") / "System32" / "notepad.exe")
 
 
-def open_monitor_shortfall_note(required: int, live: int) -> Path:
+def open_note(file_name: str, lines: Sequence[str], *, quiet_since: datetime | None = None) -> Path:
+    """Write a note to the workspace-manager temp folder and open it in Notepad; return its path.
+
+    With `quiet_since`, a note already written since then is rewritten but not opened
+    again, so a job a tick reruns does not stack up Notepad windows.
+    """
+    note_dir = Path(tempfile.gettempdir()) / "workspace-manager"
+    note_dir.mkdir(parents=True, exist_ok=True)
+    note_path = note_dir / file_name
+    already_open = (
+        quiet_since is not None
+        and note_path.exists()
+        and datetime.fromtimestamp(note_path.stat().st_mtime).astimezone() >= quiet_since
+    )
+    note_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if not already_open:
+        with contextlib.suppress(OSError):
+            subprocess.Popen([_notepad_path(), str(note_path)], creationflags=detached_creation_flags())
+    return note_path
+
+
+def open_monitor_shortfall_note(required: int, live: int, *, quiet_since: datetime | None = None) -> Path:
     """Write and open a Notepad note explaining a skipped restore, then return its path.
 
     Mirrors the missing-app fallback convention (a visible Notepad note instead of a
     crash) so a cold-boot monitor shortfall degrades gracefully rather than raising.
     """
-    note_dir = Path(tempfile.gettempdir()) / "workspace-manager"
-    note_dir.mkdir(parents=True, exist_ok=True)
-    note_path = note_dir / "workspace-restore-skipped.txt"
-    body = "\n".join(
+    return open_note(
+        "workspace-restore-skipped.txt",
         [
             "Workspace restore skipped",
             "",
             f"Plan needs {required} screens; only {live} detected.",
             "",
-            "Reconnect displays (or wait for them to wake) and re-run:",
+            "Reconnect displays (or wait for them to wake). The scheduled jobs retry the restore",
+            "every 15 minutes until the screens are back; to run it now:",
             "  desktop-manager workspace restore",
-        ]
+        ],
+        quiet_since=quiet_since,
     )
-    note_path.write_text(body + "\n", encoding="utf-8")
-    with contextlib.suppress(OSError):
-        subprocess.Popen([_notepad_path(), str(note_path)], creationflags=detached_creation_flags())
-    return note_path
 
 
 def open_missing_path_fallbacks(
