@@ -82,10 +82,11 @@ class StartupPlan:
 
 
 def wants_resume_at_logon(record: SessionRecord, *, include_exited: bool) -> bool:
-    """Startup's default: sessions that crashed, or were mid-task or unanswered when they stopped.
+    """Whether startup resumes this session: by default every one discovery offers.
 
-    A session that exited cleanly after Claude had answered was closed on purpose;
-    `include_exited` resumes those too.
+    Discovery has already dropped running and /clear'd sessions, /clear being how a
+    session is marked done. `include_exited=False` (`--crashed-only`) narrows it to
+    sessions that crashed, or were mid-task or unanswered when they stopped.
     """
     return include_exited or record.exit_kind == "crashed" or record.turn_state != "answered"
 
@@ -159,8 +160,8 @@ def plan_startup(
     terminals: Sequence[DeferredTerminal],
     *,
     group_of: Callable[[SessionRecord], str],
-    max_tabs_per_window: int = 4,
-    max_sessions: int = 12,
+    max_tabs_per_window: int = 10,
+    max_sessions: int = 40,
 ) -> StartupPlan:
     """Which sessions resume where, and which planned terminals start fresh. `sessions` newest first."""
     kept, over = list(sessions[:max_sessions]), sessions[max_sessions:]

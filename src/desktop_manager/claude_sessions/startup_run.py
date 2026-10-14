@@ -3,19 +3,18 @@
 Unattended: it never prompts. Everything it decides and does is appended to
 `claude-sessions-startup.log` in the restore logs directory as well as printed.
 
-A run that brings everything up stamps `claude-sessions-startup.last-ok` beside the
-log, and the next run looks back to that stamp rather than a fixed window: a weekend
-off, or a run that failed, must not age the sessions it should have resumed out of
-reach. A run that finds the workstation locked (Windows Update signs in and locks
-after an overnight restart) types nothing and exits `EXIT_DEFERRED`, which the jobs
-coordinator retries on its ticks until the screen is unlocked.
+It looks back a fixed week, so a weekend or a few days off does not age sessions
+out of reach; /clear is how a session is marked done. A run that finds the
+workstation locked (Windows Update signs in and locks after an overnight restart)
+types nothing and exits `EXIT_DEFERRED`, which the jobs coordinator retries on its
+ticks until the screen is unlocked.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from desktop_manager.claude_sessions.backends import ResumeOptions, TerminalBackend
@@ -31,15 +30,6 @@ from desktop_manager.claude_sessions.startup import (
 from desktop_manager.models import WorkspacePlan
 
 STARTUP_LOG_FILE_NAME = "claude-sessions-startup.log"
-LAST_OK_FILE_NAME = "claude-sessions-startup.last-ok"
-
-#: The look-back with no stamp yet: long enough to cover a weekend.
-FIRST_RUN_LOOKBACK = timedelta(days=3)
-MIN_LOOKBACK = timedelta(hours=24)
-MAX_LOOKBACK = timedelta(days=7)
-#: Reaches a little before the stamp, so a session that died just as that run started is still seen.
-_STAMP_OVERLAP = timedelta(hours=1)
-
 #: Some resume or fresh start was attempted and did not come up.
 EXIT_FAILED = 1
 #: Everything attempted came up, but candidate sessions were left unresumed: follow up by hand.
@@ -220,24 +210,3 @@ def run_startup(
         failed=failed,
         left_over=left_over,
     )
-
-
-def read_last_ok(path: Path) -> datetime | None:
-    """When the last run that brought everything up started; None if never, or unreadable."""
-    try:
-        stamp = datetime.fromisoformat(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return None
-    return stamp if stamp.tzinfo is not None else None
-
-
-def write_last_ok(path: Path, started: datetime) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _ = path.write_text(started.isoformat(timespec="seconds") + "\n", encoding="utf-8")
-
-
-def lookback(last_ok: datetime | None, now: datetime) -> timedelta:
-    """How far back to look for sessions to resume: to the last full recovery, within bounds."""
-    if last_ok is None:
-        return FIRST_RUN_LOOKBACK
-    return min(max(now - last_ok + _STAMP_OVERLAP, MIN_LOOKBACK), MAX_LOOKBACK)

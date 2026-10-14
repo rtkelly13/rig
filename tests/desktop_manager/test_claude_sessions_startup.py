@@ -29,13 +29,6 @@ from desktop_manager.claude_sessions.startup import (
 )
 from desktop_manager.claude_sessions.startup_run import (
     EXIT_DEFERRED,
-    FIRST_RUN_LOOKBACK,
-    LAST_OK_FILE_NAME,
-    MAX_LOOKBACK,
-    MIN_LOOKBACK,
-    lookback,
-    read_last_ok,
-    write_last_ok,
 )
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
 from desktop_manager.launching import build_terminal_command
@@ -434,7 +427,7 @@ class TestStartupCommand:
         driver = _StartupDriver([_window(1, "pwsh in workspace"), _window(2, "pwsh in workspace")])
         sessions = [_session("a"), _session("b", exit_kind="exited")]
 
-        code, output = self._invoke(monkeypatch, driver, sessions, "--config", str(env))
+        code, output = self._invoke(monkeypatch, driver, sessions, "--config", str(env), "--crashed-only")
 
         assert code == 0, output
         assert [s.session.session_id for s in driver.resumed] == ["a"]
@@ -538,7 +531,6 @@ class TestStartupCommand:
         assert "the plan needs 3 screens, only 1 detected" in output
         assert driver.resumed == []
         assert driver.fresh == []
-        assert not (tmp_path / "logs" / LAST_OK_FILE_NAME).exists()
 
     def test_a_failed_resume_exits_1(self, env: Path, monkeypatch: pytest.MonkeyPatch):
         driver = _StartupDriver([_window(1, "pwsh in workspace")], failing=frozenset({"a"}))
@@ -569,34 +561,19 @@ class TestStartupCommand:
         assert "deferred: the workstation is locked; nothing typed" in output
         assert driver.resumed == []
         assert driver.fresh == []
-        assert not (tmp_path / "logs" / LAST_OK_FILE_NAME).exists()
 
-    def test_a_full_recovery_stamps_the_next_look_back_and_a_failed_one_does_not(
-        self, env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        stamp = tmp_path / "logs" / LAST_OK_FILE_NAME
-        failing = _StartupDriver([_window(1, "pwsh in workspace")], failing=frozenset({"a"}))
+    def test_looks_back_a_week_and_resumes_clean_exits_by_default(self, env: Path, monkeypatch: pytest.MonkeyPatch):
+        driver = _StartupDriver([_window(1, "pwsh in workspace")])
         windows: list[str | timedelta] = []
+        sessions = [_session("a", exit_kind="exited"), _session("b", exit_kind="crashed")]
 
-        assert self._invoke(monkeypatch, failing, [_session("a")], "--config", str(env), windows=windows)[0] == 1
-        assert not stamp.exists()
-        assert windows == [FIRST_RUN_LOOKBACK]
+        code, output = self._invoke(monkeypatch, driver, sessions, "--config", str(env), windows=windows)
 
-        before = datetime.now().astimezone().replace(microsecond=0)
-        code, output = self._invoke(
-            monkeypatch, _StartupDriver([_window(1, "pwsh")]), [_session("a")], "--config", str(env)
-        )
         assert code == 0, output
-        last_ok = read_last_ok(stamp)
-        assert last_ok is not None
-        assert last_ok >= before
+        assert windows == [timedelta(days=7)]
+        assert sorted(s.session.session_id for s in driver.resumed) == ["a", "b"]
 
-        self._invoke(monkeypatch, _StartupDriver([_window(1, "pwsh")]), [], "--config", str(env), windows=windows)
-        assert windows[-1] == MIN_LOOKBACK
-
-    def test_an_explicit_since_overrides_the_stamp_and_does_not_move_it(
-        self, env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
+    def test_an_explicit_since_sets_the_window(self, env: Path, monkeypatch: pytest.MonkeyPatch):
         windows: list[str | timedelta] = []
 
         code, output = self._invoke(
@@ -605,35 +582,3 @@ class TestStartupCommand:
 
         assert code == 0, output
         assert windows == [timedelta(hours=2)]
-        assert not (tmp_path / "logs" / LAST_OK_FILE_NAME).exists()
-
-    def test_a_print_only_run_does_not_stamp(self, env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        driver = _StartupDriver([_window(1, "pwsh")])
-        driver.drives_terminal = False
-
-        code, output = self._invoke(monkeypatch, driver, [_session("a")], "--config", str(env))
-
-        assert code == 0, output
-        assert not (tmp_path / "logs" / LAST_OK_FILE_NAME).exists()
-
-
-class TestLookBack:
-    def test_reaches_back_to_the_last_full_recovery_within_bounds(self):
-        now = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
-
-        assert lookback(None, now) == FIRST_RUN_LOOKBACK
-        assert lookback(now - timedelta(hours=2), now) == MIN_LOOKBACK
-        assert lookback(now - timedelta(days=3), now) == timedelta(days=3, hours=1)
-        assert lookback(now - timedelta(days=30), now) == MAX_LOOKBACK
-
-    def test_the_stamp_round_trips_and_garbage_or_a_naive_time_reads_as_none(self, tmp_path: Path):
-        path = tmp_path / "logs" / LAST_OK_FILE_NAME
-        assert read_last_ok(path) is None
-
-        write_last_ok(path, NOW)
-        assert read_last_ok(path) == NOW
-
-        path.write_text("yesterday", encoding="utf-8")
-        assert read_last_ok(path) is None
-        path.write_text("2026-10-12T09:00:00", encoding="utf-8")
-        assert read_last_ok(path) is None

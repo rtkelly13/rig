@@ -56,10 +56,7 @@ desktop-manager claude-sessions startup [--config ...] [--enable ...]
 - Startup first resumes sessions that stopped within `--since` into idle tabs. It
   then types each deferred terminal's command (`Set-Location` to its folder, then
   `claude`) into any planned terminal still at a bare prompt.
-- `--since auto`, the default, reaches back to the start of the last run that
-  exited 0, as stamped in `claude-sessions-startup.last-ok` beside the log, plus an
-  hour. The window is at least 24 hours and at most 7 days, and 3 days before any
-  run has succeeded. A weekend off, or a run that failed, therefore does not age
+- `--since` defaults to `7d`, so a weekend or a few days off does not age
   sessions out of reach. `--since 12h` sets the window explicitly.
 - It never prompts. `--dry-run` prints the plan and types nothing.
 - Before pressing Enter it checks the typed text appeared in the tab. At logon a
@@ -80,24 +77,24 @@ desktop-manager claude-sessions startup [--config ...] [--enable ...]
   `--max-sessions`) are listed in `claude-sessions-left-over.txt`. The note opens
   in Notepad with the `claude-sessions recover` command that resumes them.
 
-**Which sessions it resumes.** By default (`--crashed-only`) it resumes sessions
-that crashed, plus any that stopped mid-task: a tool call running, or a prompt
-Claude had not answered. A session that exited cleanly after an answered turn was
-closed on purpose and is left alone; `--include-exited` resumes those too.
-Sessions running now and sessions that were `/clear`'d are never resumed. A session
-closed gracefully by the reboot itself can look "exited", so the mid-task rule is
-what catches work that was in flight.
+**Which sessions it resumes.** Every session active within `--since` that is not
+running now and was not ended with `/clear`. `/clear` is how a session is marked
+done: run it before closing a tab you will not come back to. Closing the tab, `/exit`
+or a reboot all leave the session to be resumed at the next logon, because a
+session closed by the reboot looks the same as one closed by hand.
+`--crashed-only` narrows it to sessions that crashed or stopped mid-task (a tool
+call running, or a prompt Claude had not answered).
 
 **Where they go.**
 
 - Sessions are grouped by the git repo or worktree they were last working in
   (their folder outside git). Each group shares one Windows Terminal window: an
   idle tab there, else a new tab while the window has fewer than `--max-tabs`
-  (default 4).
+  (default 10).
 - A group's first session takes an idle tab in a window no other group has, then
   any idle tab, then a new tab in the window with the fewest tabs.
 - Startup opens no new windows. Sessions with nowhere to go, and those beyond the
-  newest `--max-sessions` (default 12), are left over for `claude-sessions recover`.
+  newest `--max-sessions` (default 40), are left over for `claude-sessions recover`.
 - A tab counts as idle when it shows a bare shell's title or a deferred terminal's
   `window_title`. Idle tabs are paired with planned terminals by that title, then
   by a title ending in the terminal's folder name (`pwsh in workspace`), then in

@@ -578,18 +578,19 @@ def startup_cmd(
         [], "--disable", metavar="FEATURE", help="Plan feature off, as given to `workspace restore`. Repeatable."
     ),
     since: str = typer.Option(
-        "auto",
+        "7d",
         "--since",
-        help="Only sessions whose transcript changed within this window. `auto` (the default) reaches back to the"
-        " last run that brought everything up: 24h at least, 7d at most, 3d before any run has.",
+        help="Only sessions whose transcript changed within this window. A week by default, so a weekend or a"
+        " few days off still finds Friday's sessions.",
     ),
     crashed_only: bool = typer.Option(
-        True,
+        False,
         "--crashed-only/--include-exited",
-        help="Resume sessions that crashed or stopped mid-task (default), or also ones that exited cleanly.",
+        help="Resume only sessions that crashed or stopped mid-task, or also ones that exited cleanly (default)."
+        " Sessions ended with /clear are never resumed.",
     ),
-    max_tabs: int = typer.Option(4, "--max-tabs", min=1, help="Open no new tab in a window that has this many."),
-    max_sessions: int = typer.Option(12, "--max-sessions", min=0, help="Resume at most this many, newest first."),
+    max_tabs: int = typer.Option(10, "--max-tabs", min=1, help="Open no new tab in a window that has this many."),
+    max_sessions: int = typer.Option(40, "--max-sessions", min=0, help="Resume at most this many, newest first."),
     max_starting: _MaxStartingOpt = 4,
     stagger: _StaggerOpt = 0.0,
     verify_timeout: _VerifyTimeoutOpt = 120.0,
@@ -602,8 +603,8 @@ def startup_cmd(
     Run right after `workspace restore --defer-logon-commands`, which opens the plan's
     `command_at_logon: "deferred"` terminals as bare shells. Unattended, never prompts:
 
-    1. Sessions that died within --since (crashed, or stopped mid-task) and are not
-       running are resumed into idle tabs, sessions from the same repo or worktree in
+    1. Sessions active within --since (7d) that are not running and were not ended
+       with /clear are resumed into idle tabs, sessions from the same repo or worktree in
        the same window, new tabs up to --max-tabs. No new windows are opened.
     2. Each planned terminal whose tab no resume took gets its own command typed in.
 
@@ -620,15 +621,11 @@ def startup_cmd(
     from desktop_manager.claude_sessions.startup import DeferredTerminal, group_key
     from desktop_manager.claude_sessions.startup_run import (
         EXIT_DEFERRED,
-        LAST_OK_FILE_NAME,
         STARTUP_LOG_FILE_NAME,
         StartupLog,
         StartupSettings,
         deferred_terminals,
-        lookback,
-        read_last_ok,
         run_startup,
-        write_last_ok,
     )
     from desktop_manager.cli_common import config_option
     from desktop_manager.models import LaunchEntry
@@ -637,16 +634,8 @@ def startup_cmd(
     config_path = config or config_option()
     log_dir = runtime.workspace_logs_dir() if runtime.running_copy(__file__) else workspace_logs_dir(config_path)
     log = StartupLog(None if dry_run else log_dir / STARTUP_LOG_FILE_NAME, lambda line: console.print(escape(line)))
-    started = datetime.now().astimezone()
-    last_ok_path = log_dir / LAST_OK_FILE_NAME
-    if since == "auto":
-        last_ok = read_last_ok(last_ok_path)
-        window = lookback(last_ok, started)
-        reason = f"last full recovery {last_ok:%a %d %b %H:%M}" if last_ok else "no full recovery recorded yet"
-        log(f"claude-sessions startup: plan {config_path}, since {_hours(window)} ({reason})")
-    else:
-        window = parse_since(since)
-        log(f"claude-sessions startup: plan {config_path}, since {since}")
+    window = parse_since(since)
+    log(f"claude-sessions startup: plan {config_path}, since {since}")
 
     shortfall = None if dry_run or print_only else _screen_shortfall(config_path, enable_feature, disable_feature)
     if shortfall is not None:
@@ -705,9 +694,6 @@ def startup_cmd(
     log(("dry run: would have " if dry_run else "") + summary.line)
     if dry_run:
         return
-    # Only a run that covered the automatic window and really typed may narrow the next one.
-    if summary.exit_code == 0 and since == "auto" and backend.drives_terminal:
-        write_last_ok(last_ok_path, started)
     if summary.left_over and not summary.deferred:
         typer.echo(
             f"{len(summary.left_over)} session(s) were left unresumed; see `claude-sessions list` and resume them"
