@@ -9,15 +9,15 @@
       "command": "claude",
       "command_at_logon": "deferred",
       "feature": "wt-terminals",
-      "summary": "First of two side-by-side Windows Terminal sessions on screen 1. Replaces the paired Warp sessions after Warp kept killing long-running Claude sessions mid-run. Unlike Warp on Windows, `wt-pwsh` can auto-run the terminal command, so `claude` starts in the workspace root without a manual step. At logon the command is deferred: the shell opens bare and `claude-sessions startup` resumes a session that died into it, or starts `claude` fresh. `--title` gives each window a distinct anchor; wt-pwsh terminals are force-relaunched rather than reused, so title drift once Claude renames the window does not accumulate duplicates.",
+      "summary": "First of the side-by-side Windows Terminal sessions on screen 1, in columns at least 800px wide: three on the 2560px main screen, two on a 1920px one. Replaces the paired Warp sessions after Warp kept killing long-running Claude sessions mid-run. Unlike Warp on Windows, `wt-pwsh` can auto-run the terminal command, so `claude` starts in the workspace root without a manual step. At logon the command is deferred: the shell opens bare and `claude-sessions startup` resumes a session that died into it, or starts `claude` fresh. `--title` gives each window a distinct anchor; wt-pwsh terminals are force-relaunched rather than reused, so title drift once Claude renames the window does not accumulate duplicates.",
       "delay_ms": 1500,
       "window_title": "Workspace Terminal 1",
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "halves",
+          "mode": "columns",
           "slot": 1,
-          "orientation": "vertical"
+          "min_width": 800
         }
       },
       "window_process_name": "WindowsTerminal.exe"
@@ -30,15 +30,36 @@
       "command": "claude",
       "command_at_logon": "deferred",
       "feature": "wt-terminals",
-      "summary": "Second side-by-side Windows Terminal session on screen 1, slot 2.",
+      "summary": "Second side-by-side Windows Terminal session on screen 1, column 2.",
       "delay_ms": 1200,
       "window_title": "Workspace Terminal 2",
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "halves",
+          "mode": "columns",
           "slot": 2,
-          "orientation": "vertical"
+          "min_width": 800
+        }
+      },
+      "window_process_name": "WindowsTerminal.exe"
+    },
+    {
+      "name": "Workspace Terminal 5",
+      "type": "terminal",
+      "shell": "wt-pwsh",
+      "cwd": "{workspace-root}",
+      "command": "claude",
+      "command_at_logon": "deferred",
+      "feature": "wt-terminals",
+      "summary": "Third column on screen 1, opened only when the screen is wide enough for three 800px columns (the 2560px main screen); a narrower screen 1 leaves it out for that run.",
+      "delay_ms": 1200,
+      "window_title": "Workspace Terminal 5",
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "columns",
+          "slot": 3,
+          "min_width": 800
         }
       },
       "window_process_name": "WindowsTerminal.exe"

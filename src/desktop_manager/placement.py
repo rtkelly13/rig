@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
 from desktop_manager.models import (
     COMMAND_AT_LOGON_VALUES,
+    DesktopPlan,
     LaunchEntry,
     PlacementLayout,
     PlacementSpec,
@@ -332,15 +334,19 @@ def validate_placement_spec(
     errors.extend(_validate_layout(placement.layout, prefix, allow_orientation=True))
     if placement.subdivide is not None:
         errors.extend(_validate_layout(placement.subdivide, prefix, allow_orientation=True))
+        if placement.subdivide.mode == "columns":
+            errors.append(f"{prefix}: columns applies to the screen, not a subdivide")
     return errors
 
 
 def _validate_layout(layout: PlacementLayout, prefix: str, allow_orientation: bool) -> list[str]:
     errors: list[str] = []
-    valid_modes = {"full", "halves", "thirds", "two-thirds", "quarters"}
+    valid_modes = {"full", "halves", "thirds", "two-thirds", "quarters", "columns"}
     if layout.mode not in valid_modes:
         errors.append(f"{prefix}: invalid layout mode `{layout.mode}`")
         return errors
+    if layout.min_width is not None and layout.mode != "columns":
+        errors.append(f"{prefix}: min_width only applies to columns")
     if layout.mode == "full":
         return errors
     if layout.mode == "halves":
@@ -351,6 +357,11 @@ def _validate_layout(layout: PlacementLayout, prefix: str, allow_orientation: bo
         return errors
     if layout.orientation is not None and allow_orientation:
         errors.append(f"{prefix}: orientation only applies to halves")
+    if layout.mode == "columns":
+        if layout.slot < 1:
+            errors.append(f"{prefix}: columns slot must be >= 1")
+        if layout.min_width is not None and layout.min_width < 1:
+            errors.append(f"{prefix}: columns min_width must be >= 1")
     if layout.mode == "thirds" and layout.slot not in {1, 2, 3}:
         errors.append(f"{prefix}: thirds slot must be 1, 2, or 3")
     if layout.mode == "two-thirds" and layout.slot not in {1, 2}:
@@ -432,6 +443,8 @@ def _normalized_rect_from_layout(rect: UnitRect, layout: PlacementLayout) -> Uni
         return rect.with_columns(_fractional_horizontal_two_thirds(rect.left, rect.width, layout.slot))
     if layout.mode == "quarters":
         return _fractional_quarter_rect(rect, layout.slot)
+    if layout.mode == "columns":
+        return rect.with_columns(_fractional_horizontal_fraction(rect.left, rect.width, _count(layout), layout.slot))
     raise ValueError(f"Unknown layout mode: {layout.mode}")
 
 
@@ -505,6 +518,9 @@ def _rect_from_layout(rect: Rect, layout: PlacementLayout) -> Rect:
         return _with_columns(rect, _horizontal_two_thirds(rect.left, rect.width, layout.slot))
     if layout.mode == "quarters":
         return _quarter_rect(rect, layout.slot)
+    if layout.mode == "columns":
+        count = layout.count or columns_for_width(rect.width, layout.min_width)
+        return _with_columns(rect, _horizontal_fraction(rect.left, rect.width, max(count, layout.slot), layout.slot))
     raise ValueError(f"Unknown layout mode: {layout.mode}")
 
 
@@ -640,3 +656,61 @@ def format_placement(placement: PlacementSpec) -> str:
         if placement.subdivide.orientation:
             text += f"/{placement.subdivide.orientation}"
     return text
+
+
+DEFAULT_COLUMN_MIN_WIDTH = 800
+
+
+def columns_for_width(width: int, min_width: int | None) -> int:
+    """How many columns at least `min_width` pixels wide fit across `width`; always at least one."""
+    return max(1, width // (min_width or DEFAULT_COLUMN_MIN_WIDTH))
+
+
+def _count(layout: PlacementLayout) -> int:
+    return max(layout.count or 0, layout.slot)
+
+
+def live_screen_widths() -> dict[int, int]:
+    """Each live screen's work-area width by screen number; empty off Windows or when it cannot be read."""
+    if sys.platform != "win32":
+        return {}
+    from desktop_manager.win32.geometry import monitor_display_areas
+
+    try:
+        return {area.screen_number: area.bounds.width for area in monitor_display_areas()}
+    except WIN32_ERRORS:
+        return {}
+
+
+def fit_columns(plan: WorkspacePlan, widths: Mapping[int, int]) -> WorkspacePlan:
+    """Settle each `columns` placement's count from its screen's width, and switch off entries that do not fit.
+
+    A wide screen holds more columns than a narrow one, so the same plan opens a third
+    terminal on a 2560px screen and leaves it out on a 1920px one. A screen whose width
+    is not in `widths` (not detected, or not on Windows) keeps the plan as written: as
+    many columns as the highest slot any entry on that desktop and screen asks for.
+    """
+    desktops: list[DesktopPlan] = []
+    for desktop in plan.desktops:
+        written: dict[int, int] = {}
+        for entry in desktop.launch:
+            if entry.placement is not None and entry.placement.layout.mode == "columns":
+                screen = entry.placement.screen
+                written[screen] = max(written.get(screen, 0), entry.placement.layout.slot)
+        if not written:
+            desktops.append(desktop)
+            continue
+        launch: list[LaunchEntry] = []
+        for entry in desktop.launch:
+            placement = entry.placement
+            if placement is None or placement.layout.mode != "columns":
+                launch.append(entry)
+                continue
+            width = widths.get(placement.screen)
+            count = (
+                columns_for_width(width, placement.layout.min_width) if width is not None else written[placement.screen]
+            )
+            fitted = replace(placement, layout=replace(placement.layout, count=count))
+            launch.append(replace(entry, placement=fitted, disabled=entry.disabled or placement.layout.slot > count))
+        desktops.append(replace(desktop, launch=launch))
+    return replace(plan, desktops=desktops)

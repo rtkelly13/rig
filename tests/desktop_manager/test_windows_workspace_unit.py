@@ -665,6 +665,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "work_entries": [
             "Workspace Terminal 1",
             "Workspace Terminal 2",
+            "Workspace Terminal 5",
             "Work Browser - Believe Profile",
             "Fork",
             "Workspace Terminal 3",
@@ -684,6 +685,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         "work_active_entries": [
             "Workspace Terminal 1",
             "Workspace Terminal 2",
+            "Workspace Terminal 5",
             "Work Browser - Believe Profile",
             "Workspace Terminal 3",
             "Workspace Terminal 4",

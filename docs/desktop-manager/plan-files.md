@@ -38,8 +38,16 @@ An app entry, here Chrome with explicit profile flags:
 ```
 
 - `placement` puts the window after launch. It takes a `screen`, a `layout`
-  (`mode` of `full`, `halves` or `thirds`, a `slot`, and an `orientation` for
-  halves), and an optional `subdivide` with the same shape to split that region again.
+  (`mode` of `full`, `halves`, `thirds`, `two-thirds`, `quarters` or `columns`, a
+  `slot`, and an `orientation` for halves), and an optional `subdivide` with the
+  same shape to split that region again.
+- `columns` is resolution aware: `{"mode": "columns", "slot": 3, "min_width": 800}`
+  splits the screen into as many columns at least `min_width` pixels wide (default
+  800) as its live work area holds. A 2560px screen gets three and a 1920px screen
+  two. An entry whose slot is past the last column is switched off for that run, as
+  if `disabled`. When the screen's width can't be read, the plan is taken as
+  written: as many columns as the highest slot on that desktop and screen.
+  `columns` goes in `layout` only, not in `subdivide`.
 - `disabled: true` keeps an entry in the plan but skips it.
 - `feature` ties an entry to a [feature flag](feature-flags.md).
 - `"command_at_logon": "deferred"` (terminal entries with shell `wt-pwsh` only)

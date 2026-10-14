@@ -32,8 +32,11 @@ from desktop_manager.placement import (
     _horizontal_two_thirds,
     _looks_like_obsidian_vault_arg,
     _quarter_rect,
+    _rect_from_layout,
     _vertical_fraction,
+    columns_for_width,
     coverage_summary,
+    fit_columns,
     format_placement,
     normalized_placement_rect,
     placement_spec,
@@ -710,3 +713,82 @@ class TestValidatePlanStructure:
         )
         issues = validate_plan_structure(plan, expected_screen_count=1, strict=False)
         assert not any("overlap" in i for i in issues)
+
+
+class TestColumns:
+    @staticmethod
+    def _plan(*slots: int) -> WorkspacePlan:
+        launch = [
+            LaunchEntry(
+                name=f"T{slot}",
+                type="terminal",
+                command="claude",
+                cwd="/w",
+                placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="columns", slot=slot, min_width=800)),
+            )
+            for slot in slots
+        ]
+        return WorkspacePlan(desktops=[DesktopPlan(name="Work", launch=launch)])
+
+    def test_column_count_follows_the_screen_width(self) -> None:
+        assert columns_for_width(2560, 800) == 3
+        assert columns_for_width(1920, 800) == 2
+        assert columns_for_width(500, 800) == 1
+        assert columns_for_width(2560, None) == 3
+
+    def test_a_wide_screen_takes_every_column(self) -> None:
+        fitted = fit_columns(self._plan(1, 2, 3), {1: 2560})
+
+        entries = fitted.desktops[0].launch
+        assert [e.disabled for e in entries] == [False, False, False]
+        assert [e.placement.layout.count for e in entries if e.placement] == [3, 3, 3]
+
+    def test_a_narrow_screen_switches_off_the_column_that_does_not_fit(self) -> None:
+        fitted = fit_columns(self._plan(1, 2, 3), {1: 1920})
+
+        assert [e.disabled for e in fitted.desktops[0].launch] == [False, False, True]
+        first = fitted.desktops[0].launch[0].placement
+        assert first is not None
+        assert normalized_placement_rect(first) == UnitRect(Fraction(0), Fraction(0), Fraction(1, 2), Fraction(1))
+
+    def test_an_unknown_width_keeps_the_plan_as_written(self) -> None:
+        fitted = fit_columns(self._plan(1, 2, 3), {})
+
+        assert [e.disabled for e in fitted.desktops[0].launch] == [False, False, False]
+        third = fitted.desktops[0].launch[2].placement
+        assert third is not None
+        assert normalized_placement_rect(third).left == Fraction(2, 3)
+
+    def test_pixel_rect_splits_the_work_area(self) -> None:
+        layout = PlacementLayout(mode="columns", slot=3, min_width=800)
+
+        assert _rect_from_layout(Rect(0, 0, 2560, 1392), layout) == Rect(1706, 0, 854, 1392)
+
+    def test_validation(self) -> None:
+        ok = PlacementSpec(screen=1, layout=PlacementLayout(mode="columns", slot=4, min_width=640))
+        bad = PlacementSpec(screen=1, layout=PlacementLayout(mode="columns", slot=0, min_width=0))
+        stray = PlacementSpec(screen=1, layout=PlacementLayout(mode="thirds", slot=1, min_width=800))
+
+        assert validate_placement_spec(ok, "D", "E") == []
+        assert len(validate_placement_spec(bad, "D", "E")) == 2
+        assert validate_placement_spec(stray, "D", "E") == ["D/E: min_width only applies to columns"]
+        for mode, orientation in (("full", None), ("halves", "vertical")):
+            spec = PlacementSpec(
+                screen=1, layout=PlacementLayout(mode=mode, slot=1, orientation=orientation, min_width=800)
+            )
+            assert validate_placement_spec(spec, "D", "E") == ["D/E: min_width only applies to columns"]
+
+    def test_columns_is_rejected_in_a_subdivide(self) -> None:
+        spec = PlacementSpec(
+            screen=1,
+            layout=PlacementLayout(mode="full"),
+            subdivide=PlacementLayout(mode="columns", slot=3, min_width=800),
+        )
+
+        assert validate_placement_spec(spec, "D", "E") == ["D/E: columns applies to the screen, not a subdivide"]
+
+    def test_min_width_round_trips_and_count_is_not_saved(self) -> None:
+        layout = PlacementLayout(mode="columns", slot=2, min_width=800, count=3)
+
+        assert layout.to_dict() == {"mode": "columns", "slot": 2, "min_width": 800}
+        assert PlacementLayout.from_dict(layout.to_dict()) == PlacementLayout(mode="columns", slot=2, min_width=800)

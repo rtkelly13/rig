@@ -25,6 +25,8 @@ from desktop_manager.models import (
     coerce_dict,
 )
 from desktop_manager.placement import (
+    fit_columns,
+    live_screen_widths,
     placement_spec,
     validate_plan,
     validate_plan_structure,
@@ -191,6 +193,7 @@ def load_plan(
 ) -> WorkspacePlan:
     plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
     plan = apply_feature_flags(plan, enable=enable_features, disable=disable_features)
+    plan = fit_columns(plan, live_screen_widths())
     return verify_plan(plan, source=str(path), require_existing_paths=require_existing_paths)
 
 
@@ -201,7 +204,8 @@ def load_plan_context(
     disable_features: Sequence[str] = (),
 ) -> WorkspacePlan:
     plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
-    return apply_feature_flags(plan, enable=enable_features, disable=disable_features)
+    plan = apply_feature_flags(plan, enable=enable_features, disable=disable_features)
+    return fit_columns(plan, live_screen_widths())
 
 
 def save_plan(plan: WorkspacePlan, path: Path) -> None:
@@ -279,7 +283,7 @@ def parse_plan_json(raw_text: str, *, source: str = "<memory>", base_dir: Path |
     raw_data = load_json(raw_text)
     data = coerce_dict(raw_data)
     merged = _resolve_plan_bundle(data, source=source, base_dir=base_dir)
-    return WorkspacePlan.from_dict(merged)
+    return fit_columns(WorkspacePlan.from_dict(merged), {})
 
 
 @dataclass(frozen=True, slots=True)

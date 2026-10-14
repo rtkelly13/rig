@@ -263,11 +263,17 @@ class PlacementLayout:
     mode: Text
     slot: int = 1
     orientation: OptionalText = None
+    #: `columns` only: the narrowest a column may be, which sets how many fit across the screen.
+    min_width: OptionalInt = None
+    #: `columns` only: how many columns the screen holds this run, set when the plan loads. Never saved.
+    count: OptionalInt = None
 
     def to_dict(self) -> JsonObject:
         data: JsonObject = {"mode": self.mode, "slot": self.slot}
         if self.orientation:
             data["orientation"] = self.orientation
+        if self.min_width is not None:
+            data["min_width"] = self.min_width
         return data
 
     @classmethod
