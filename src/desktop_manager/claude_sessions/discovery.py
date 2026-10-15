@@ -41,6 +41,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StrictInt, StrictStr
 
+from desktop_manager.claude_sessions.orca import OrcaFolders
 from shared_utilities.typed_json import Lenient, try_decode_json
 
 ExitKind = Literal["crashed", "exited"]
@@ -348,13 +349,15 @@ def discover(
     include_exited: bool = True,
     include_cleared: bool = False,
     exclude_ids: Iterable[str] = (),
+    orca: OrcaFolders = OrcaFolders(),
 ) -> Discovery:
     """Sessions active since `since` that are not running now, newest first.
 
     A clean exit is usually a closed tab, not a decision to stop, so exited sessions are
     kept unless `include_exited` is False. Sessions the user ended with `/clear` are
     skipped unless `include_cleared`. Print-mode sessions, sessions nobody typed into,
-    and sessions whose directory has gone are always skipped.
+    and sessions whose directory has gone are always skipped, as are sessions in folders
+    Orca owns (`orca`): Orca resumes those itself.
     """
     root = home or claude_home()
     live = read_live_sessions(root / "sessions", is_alive)
@@ -366,7 +369,12 @@ def discover(
         record = read_transcript(path)
         record = replace(record, end_reason=_end_reason(record, ends.get(record.session_id)))
         reason = _skip_reason(
-            record, live=live, excluded=excluded, include_exited=include_exited, include_cleared=include_cleared
+            record,
+            live=live,
+            excluded=excluded,
+            include_exited=include_exited,
+            include_cleared=include_cleared,
+            orca=orca,
         )
         if reason is None:
             candidates.append(record)
@@ -384,11 +392,15 @@ def _skip_reason(
     excluded: set[str],
     include_exited: bool,
     include_cleared: bool,
+    orca: OrcaFolders,
 ) -> str | None:
     if record.session_id in live:
         return f"running (pid {live[record.session_id].pid})"
     if record.session_id in excluded:
         return "excluded"
+    owner = orca.owner(record.start_cwd) or orca.owner(record.last_cwd)
+    if owner is not None:
+        return f"left to Orca ({owner})"
     if not record.interactive:
         return "not an interactive session"
     if record.prompt_count == 0:

@@ -65,7 +65,8 @@ def isolate_app_state_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: py
     value would otherwise leak into every later one.
 
     Playwright finds its browsers under ``%LOCALAPPDATA%``, so its path is pinned to
-    the real install first.
+    the real install first. ``WORKSPACE_HOME`` is pointed at an empty folder so the
+    developer's Orca marks in ``~/.workspace/config.json`` never change what discovery offers.
     """
     real_local = os.environ.get("LOCALAPPDATA")
     if real_local and "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
@@ -73,6 +74,7 @@ def isolate_app_state_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: py
     monkeypatch.delenv("DESKTOP_MANAGER_LOG_DIR", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("localappdata")))
     monkeypatch.setenv("APPDATA", str(tmp_path_factory.mktemp("appdata")))
+    monkeypatch.setenv("WORKSPACE_HOME", str(tmp_path_factory.mktemp("workspace-home")))
 
 
 def pytest_collection_modifyitems(config, items) -> None:

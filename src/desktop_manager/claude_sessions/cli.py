@@ -24,6 +24,7 @@ from desktop_manager.claude_sessions.discovery import (
     read_live_sessions,
     read_transcript,
 )
+from desktop_manager.claude_sessions.orca import load_orca_folders
 from desktop_manager.claude_sessions.plan import (
     Placement,
     PlanError,
@@ -89,6 +90,7 @@ def _discover(since: str | timedelta, crashed_only: bool, include_cleared: bool 
         is_alive=process_is_alive,
         include_exited=not crashed_only,
         include_cleared=include_cleared,
+        orca=load_orca_folders(),
     )
 
 
@@ -220,7 +222,8 @@ def list_cmd(
 ) -> None:
     """List recent sessions that are not running, newest first. Read-only.
 
-    Sessions you ended with /clear are left out (under `skipped` in --json): the Claude
+    Sessions in repos set up for Orca are left to Orca, and sessions you ended with
+    /clear are left out (both under `skipped` in --json): the Claude
     Code SessionEnd hook records each /clear in the session-end ledger
     (~/.claude/session-ends, or $CLAUDE_SESSION_LEDGER_DIR). `--json` is the triage
     input: how each session ended and stopped, the directory it started in (where it
@@ -239,9 +242,12 @@ def list_cmd(
         typer.echo(json.dumps(payload, indent=2))
         return
     cleared = sum(s.reason == "cleared with /clear" for s in found.skipped)
+    orca = sum(s.reason.startswith("left to Orca") for s in found.skipped)
     console.print(
         f"[dim]{len(found.live)} session(s) running now, never offered; {cleared} ended with /clear, left out"
-        " (--include-cleared to offer them).[/dim]"
+        " (--include-cleared to offer them)."
+        + (f" {orca} in repos set up for Orca, left to Orca." if orca else "")
+        + "[/dim]"
     )
     if not found.candidates:
         console.print("No resumable sessions in that window.")

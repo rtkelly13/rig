@@ -85,6 +85,21 @@ session closed by the reboot looks the same as one closed by hand.
 `--crashed-only` narrows it to sessions that crashed or stopped mid-task (a tool
 call running, or a prompt Claude had not answered).
 
+**Repos set up for Orca are left to Orca.** [Orca](https://github.com/stablyai/orca)
+resumes its own sessions, so `startup`, `recover` and `list` skip any session that
+started or was last working in one of these places:
+
+- a repo listed in `~/.workspace/config.json` under `tools.orca.repos`. Edit the file
+  by hand. Keys are paths relative to the code root (`CODE_ROOT`, else `~/code` or
+  `<drive>/code`), for example `"personal/shared-utilities": {}`; absolute keys are
+  ignored. `uv run workspace orca check` in the workspace repo validates the list.
+  `WORKSPACE_HOME` overrides the config location.
+- Orca's worktree folder, `~/orca/workspaces`. This only applies once at least one
+  repo is listed.
+
+`claude-sessions list` counts them, and `list --json` lists each one under `skipped` as
+`left to Orca (<folder>)`.
+
 **Where they go.**
 
 - Sessions are grouped by the git repo or worktree they were last working in
