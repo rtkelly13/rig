@@ -14,16 +14,20 @@ pytestmark = pytest.mark.ci
 BUNDLE_PLAN_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "workspace-plan.bundle.json"
 
 
-def test_lab_desktop_is_off_by_default():
+def test_lab_desktop_is_on_by_default_with_t3_code_and_orca_side_by_side():
     plan = load_plan(BUNDLE_PLAN_PATH)
-    assert "Lab" not in [desktop.name for desktop in plan.desktops]
-
-
-def test_enabling_the_feature_appends_the_lab_desktop_last():
-    plan = load_plan(BUNDLE_PLAN_PATH, enable_features=["experimental-desktop"])
     assert plan.desktops[-1].name == "Lab"
-    lab_entries = [entry.name for entry in plan.desktops[-1].launch if not entry.disabled]
-    assert "Lab T3 Code" in lab_entries
+    halves = {
+        entry.name: (entry.placement.screen, entry.placement.layout.slot)
+        for entry in plan.desktops[-1].launch
+        if not entry.disabled and entry.placement and entry.placement.layout.mode == "halves"
+    }
+    assert halves == {"Lab T3 Code": (1, 1), "Lab Orca": (1, 2)}
+
+
+def test_disabling_the_feature_drops_the_lab_desktop():
+    plan = load_plan(BUNDLE_PLAN_PATH, disable_features=["experimental-desktop"])
+    assert "Lab" not in [desktop.name for desktop in plan.desktops]
 
 
 def test_lab_desktop_tooling_is_installable_through_devenv():

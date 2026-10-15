@@ -675,7 +675,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Warp (Claude experiment)",
         ],
         "work_features": {
-            "experimental-desktop": False,
+            "experimental-desktop": True,
             "personal-desktop": False,
             "warp-terminals": False,
             "work-chrome": True,
