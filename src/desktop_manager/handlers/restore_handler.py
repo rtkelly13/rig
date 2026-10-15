@@ -102,6 +102,15 @@ def _restore_workspace(
         with tracing.span("restore.settle_app_updates", scope=RESTORE_SCOPE):
             _settle_pending_app_updates(logger=logger)
 
+    # Set the desktops up before planning which live windows to reuse: retiring a
+    # leftover renumbers the desktops after it, so planning first would match each
+    # step against the windows of the desktop that used to sit at its number.
+    starting_desktop_index: int | None = None
+    if not dry_run:
+        starting_desktop_index = _prepare_desktops(
+            plan, commands=resolved_commands, queries=resolved_queries, logger=logger
+        )
+
     planned_desktops = [
         PlannedDesktopExecution(
             desktop=desktop,
@@ -144,34 +153,6 @@ def _restore_workspace(
 
     fallback_state = RestoreFailureFallbacks()
     pending_second_pass_entries: dict[int, list[LaunchEntry]] = {}
-
-    resolved_commands.ensure_windows()
-    if logger is not None:
-        logger.log("Ensured Windows environment is available")
-
-    starting_desktop_index = resolved_queries.get_current_desktop_number()
-    if logger is not None:
-        logger.log(f"Captured starting desktop: {starting_desktop_index or '?'}")
-
-    with tracing.span("restore.ensure_desktop_count", scope=RESTORE_SCOPE, **{"desktop.count": len(plan.desktops)}):
-        resolved_commands.ensure_desktop_count(len(plan.desktops), plan.switch_delay_ms / 1000)
-    if logger is not None:
-        logger.log(f"Ensured desktop count is at least {len(plan.desktops)}")
-
-    if plan.retired_desktop_names:
-        with tracing.span(
-            "restore.retire_desktops",
-            scope=RESTORE_SCOPE,
-            **{"desktop.retire_candidates": list(plan.retired_desktop_names)},
-        ) as retire_span:
-            retired = resolved_commands.retire_surplus_desktops(len(plan.desktops), plan.retired_desktop_names)
-            retire_span.set(**{"desktop.retired": retired})
-        if logger is not None and retired:
-            logger.log(f"Removed switched-off desktop(s): {', '.join(retired)}")
-        # Starting on a removed desktop means Windows already moved us to the fallback,
-        # so "return to the starting desktop" has to aim at a desktop that still exists.
-        if retired and starting_desktop_index is not None and starting_desktop_index > len(plan.desktops):
-            starting_desktop_index = len(plan.desktops)
 
     if execution_plan.target_desktop_index is not None:
         resolved_commands.ensure_current_desktop_number(
@@ -256,12 +237,53 @@ def _restore_workspace(
     return actions
 
 
+def _prepare_desktops(
+    plan: WorkspacePlan,
+    *,
+    commands: WorkspaceCommands,
+    queries: WorkspaceQueries,
+    logger: RestoreRunLogger | None,
+) -> int | None:
+    """Retire switched-off desktops, top the count up, and return the starting desktop."""
+    commands.ensure_windows()
+    if logger is not None:
+        logger.log("Ensured Windows environment is available")
+
+    starting_desktop_index = queries.get_current_desktop_number()
+    if logger is not None:
+        logger.log(f"Captured starting desktop: {starting_desktop_index or '?'}")
+
+    # Retire before topping up the count: a leftover can sit among the planned desktops,
+    # and removing it there leaves a gap that ensure_desktop_count then fills.
+    if plan.retired_desktop_names:
+        with tracing.span(
+            "restore.retire_desktops",
+            scope=RESTORE_SCOPE,
+            **{"desktop.retire_candidates": list(plan.retired_desktop_names)},
+        ) as retire_span:
+            retired = commands.retire_switched_off_desktops(len(plan.desktops), plan.retired_desktop_names)
+            retire_span.set(**{"desktop.retired": retired})
+        if logger is not None and retired:
+            logger.log(f"Removed switched-off desktop(s): {', '.join(retired)}")
+        # Removing desktops renumbers the ones after them, and starting on a removed one
+        # moves us to the fallback, so re-read where "return to the starting desktop" aims.
+        if retired:
+            starting_desktop_index = queries.get_current_desktop_number()
+
+    with tracing.span("restore.ensure_desktop_count", scope=RESTORE_SCOPE, **{"desktop.count": len(plan.desktops)}):
+        commands.ensure_desktop_count(len(plan.desktops), plan.switch_delay_ms / 1000)
+    if logger is not None:
+        logger.log(f"Ensured desktop count is at least {len(plan.desktops)}")
+
+    return starting_desktop_index
+
+
 def _retire_actions(plan: WorkspacePlan) -> list[str]:
     """The dry-run line for desktops a switched-off feature retires."""
     if not plan.retired_desktop_names:
         return []
     names = ", ".join(plan.retired_desktop_names)
-    return [f"Remove switched-off desktop(s) past {len(plan.desktops)}, if present: {names}"]
+    return [f"Remove switched-off desktop(s), if present: {names}"]
 
 
 def _restore_one_desktop(

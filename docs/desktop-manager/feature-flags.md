@@ -53,9 +53,11 @@ A desktop ref in the bundle can carry a `feature` too. For example,
 `personal-desktop` gates the Personal desktop.
 
 - A desktop behind a feature that is off is dropped from the plan, not left empty.
-- Restore **retires** it. Any virtual desktop past the planned count that has a
-  switched-off desktop's name is removed. Windows moves its windows onto the last
-  kept desktop, so nothing is closed.
+- Restore **retires** it. Any virtual desktop with a switched-off desktop's name is
+  removed, wherever it sits, before the desktop count is topped up. So switching off
+  a desktop in the middle, such as Personal ahead of Lab, doesn't leave its old
+  desktop to be renamed after the next one. Windows moves the removed desktop's
+  windows onto the last planned desktop, so nothing is closed.
 - Extra desktops with other names are left alone.
 - `--enable personal-desktop` creates and names it again.
 

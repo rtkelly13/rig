@@ -361,15 +361,19 @@ def name_desktops(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
-    from desktop_manager.win32.desktops import rename_desktop, retire_surplus_desktops
+    from desktop_manager.win32.desktops import ensure_desktop_count, rename_desktop, retire_switched_off_desktops
 
     if plan.retired_desktop_names:
         if dry_run:
             names = ", ".join(plan.retired_desktop_names)
-            console.print(f"  Remove leftover switched-off desktop(s) past {len(plan.desktops)}: {names}")
+            console.print(f"  Remove leftover switched-off desktop(s): {names}")
         else:
-            for name in retire_surplus_desktops(len(plan.desktops), plan.retired_desktop_names):
+            retired = retire_switched_off_desktops(len(plan.desktops), plan.retired_desktop_names)
+            for name in retired:
                 console.print(f"  [yellow]Removed[/yellow] switched-off desktop {name}")
+            # Removing a leftover from among the planned desktops leaves one fewer to name.
+            if retired:
+                ensure_desktop_count(len(plan.desktops), plan.switch_delay_ms / 1000)
 
     failures = 0
     for desktop_index, desktop in enumerate(plan.desktops, start=1):

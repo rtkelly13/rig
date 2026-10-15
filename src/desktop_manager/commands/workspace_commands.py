@@ -33,10 +33,10 @@ class WorkspaceCommands:
 
         return rename_desktop(desktop_index, name)
 
-    def retire_surplus_desktops(self, keep_count: int, retired_names: list[str]) -> list[str]:
-        from desktop_manager.win32.desktops import retire_surplus_desktops
+    def retire_switched_off_desktops(self, keep_count: int, retired_names: list[str]) -> list[str]:
+        from desktop_manager.win32.desktops import retire_switched_off_desktops
 
-        return retire_surplus_desktops(keep_count, retired_names)
+        return retire_switched_off_desktops(keep_count, retired_names)
 
     def move_right(self, steps: int) -> None:
         from desktop_manager.win32.desktops import move_right

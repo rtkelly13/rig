@@ -84,6 +84,9 @@ def test_restore_emits_one_connected_trace(
     assert _attr(root, "restore.dry_run") is False
     for phase in ("restore.plan", "restore.ensure_desktop_count", "restore.retire_desktops", "restore.return_to_start"):
         assert phase in names, phase
+    # Retiring renumbers desktops, so it and the top-up must finish before windows are planned.
+    start = {span["name"]: int(span["startTimeUnixNano"]) for span in spans}
+    assert start["restore.retire_desktops"] < start["restore.ensure_desktop_count"] < start["restore.plan"]
     desktops = [span for span in spans if span["name"] == "restore.desktop"]
     assert [_attr(span, "desktop.name") for span in desktops] == ["Work", "Admin"]
     assert {span["parentSpanId"] for span in desktops} == {root["spanId"]}
@@ -111,7 +114,7 @@ def test_dry_run_lists_the_desktop_it_would_retire(tmp_path: Path, monkeypatch: 
 
     actions = restore_workspace_with_options(plan, dry_run=True, diff_existing=True)
 
-    assert actions[0] == "Remove switched-off desktop(s) past 2, if present: Personal"
+    assert actions[0] == "Remove switched-off desktop(s), if present: Personal"
 
 
 def test_cli_main_opens_a_root_span_named_after_the_command(

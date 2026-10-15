@@ -29,7 +29,7 @@ from desktop_manager.windows_workspace import (
     rename_desktop,
     render_planned_workspace_visualizer,
     render_workspace_diff,
-    retire_surplus_desktops,
+    retire_switched_off_desktops,
     validate_plan,
     validate_plan_structure,
     verify_plan,
@@ -504,27 +504,43 @@ def _install_fake_pyvda_desktops(monkeypatch, names: list[str], *, remove_raises
     return live, fallbacks
 
 
-def test_retire_surplus_desktops_removes_a_switched_off_desktop(monkeypatch):
+def test_retire_switched_off_desktops_removes_a_switched_off_desktop(monkeypatch):
     live, fallbacks = _install_fake_pyvda_desktops(monkeypatch, ["Review", "Work", "Admin", "Personal"])
 
-    assert retire_surplus_desktops(3, ["Personal"]) == ["Personal"]
+    assert retire_switched_off_desktops(3, ["Personal"]) == ["Personal"]
     assert live == ["Review", "Work", "Admin"]
     # Its windows land on the last kept desktop rather than jumping to desktop 1.
     assert fallbacks == [3]
 
 
-def test_retire_surplus_desktops_leaves_planned_and_user_desktops_alone(monkeypatch):
+def test_retire_switched_off_desktops_removes_a_leftover_among_the_planned_ones(monkeypatch):
+    # Personal was on ahead of Lab; with it off the plan is Review/Work/Admin/Lab.
+    live, fallbacks = _install_fake_pyvda_desktops(monkeypatch, ["Review", "Work", "Admin", "Personal", "Lab"])
+
+    assert retire_switched_off_desktops(4, ["Personal"]) == ["Personal"]
+    assert live == ["Review", "Work", "Admin", "Lab"]
+    # Its windows go to the desktop that ends up last of the planned four: Lab.
+    assert fallbacks == [5]
+
+
+def test_retire_switched_off_desktops_matches_any_case_and_leaves_user_desktops_alone(monkeypatch):
     live, _ = _install_fake_pyvda_desktops(monkeypatch, ["Personal", "Work", "Admin", "Scratch", "personal"])
 
-    # "Personal" at desktop 1 is inside the planned count; "Scratch" is the user's own.
-    assert retire_surplus_desktops(3, ["Personal"]) == ["personal"]
-    assert live == ["Personal", "Work", "Admin", "Scratch"]
+    assert retire_switched_off_desktops(3, ["Personal"]) == ["personal", "Personal"]
+    assert live == ["Work", "Admin", "Scratch"]
 
 
-def test_retire_surplus_desktops_never_raises(monkeypatch):
+def test_retire_switched_off_desktops_always_keeps_one(monkeypatch):
+    live, _ = _install_fake_pyvda_desktops(monkeypatch, ["Personal"])
+
+    assert retire_switched_off_desktops(1, ["Personal"]) == []
+    assert live == ["Personal"]
+
+
+def test_retire_switched_off_desktops_never_raises(monkeypatch):
     _install_fake_pyvda_desktops(monkeypatch, ["Review", "Work", "Admin", "Personal"], remove_raises=True)
 
-    assert retire_surplus_desktops(3, ["Personal"]) == []
+    assert retire_switched_off_desktops(3, ["Personal"]) == []
 
 
 def test_list_current_desktop_windows_filters_other_desktops(monkeypatch):

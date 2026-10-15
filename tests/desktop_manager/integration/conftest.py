@@ -119,7 +119,7 @@ def fake_desktop_navigation(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[s
     monkeypatch.setattr("desktop_manager.win32.desktops.move_right", tracker["move_right"].append)
     monkeypatch.setattr("desktop_manager.win32.desktops.go_to_desktop_number", tracker["go_to_desktop"].append)
     monkeypatch.setattr("desktop_manager.win32.desktops.rename_desktop", _fake_rename)
-    monkeypatch.setattr("desktop_manager.win32.desktops.retire_surplus_desktops", _fake_retire)
+    monkeypatch.setattr("desktop_manager.win32.desktops.retire_switched_off_desktops", _fake_retire)
     monkeypatch.setattr("time.sleep", tracker["sleeps"].append)
 
     yield tracker

@@ -171,27 +171,30 @@ def rename_desktop(desktop_index: int, name: str) -> bool:
             return False
 
 
-def retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
-    """Remove virtual desktops past ``keep_count`` whose name is in ``retired_names``.
+def retire_switched_off_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
+    """Remove every virtual desktop named after a switched-off plan desktop, wherever it sits.
 
     ``ensure_desktop_count`` only ever adds desktops, so a desktop whose feature is
-    switched off would otherwise linger after the plan stops managing it. Only
-    desktops beyond the planned count *and* named after a switched-off plan desktop
-    are removed; any other surplus desktop is the user's own and is left alone.
-    Windows moves a removed desktop's windows onto the fallback (the last kept
-    desktop), so nothing is closed. Returns the names removed; never raises.
+    switched off would otherwise linger after the plan stops managing it. A leftover
+    can sit among the planned desktops, not just after them: with Personal switched
+    off ahead of Lab, the old Personal desktop sits at Lab's position and restore
+    would rename it to Lab, leaving the real Lab desktop as an unmanaged extra. Only
+    desktops named after a switched-off plan desktop are removed; any other desktop
+    is left alone. Windows moves a removed desktop's windows onto the desktop that
+    ends up last among the first ``keep_count`` kept ones, so nothing is closed. At
+    least one desktop is always kept. Returns the names removed; never raises.
     """
     with tracing.span(
-        "win32.retire_surplus_desktops",
+        "win32.retire_switched_off_desktops",
         scope=_SCOPE,
         **{"desktop.keep_count": keep_count, "desktop.retire_candidates": list(retired_names)},
     ) as s:
-        removed = _retire_surplus_desktops(keep_count, retired_names)
+        removed = _retire_switched_off_desktops(keep_count, retired_names)
         s.set(**{"desktop.retired": removed})
         return removed
 
 
-def _retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
+def _retire_switched_off_desktops(keep_count: int, retired_names: Sequence[str]) -> list[str]:
     wanted = {name.casefold() for name in retired_names if name}
     if not wanted or keep_count < 1:
         return []
@@ -201,16 +204,17 @@ def _retire_surplus_desktops(keep_count: int, retired_names: Sequence[str]) -> l
         import pyvda
 
         with pyvda_errors():
-            desktops = list(pyvda.get_virtual_desktops())
-            fallback = pyvda.VirtualDesktop(number=min(keep_count, len(desktops)))
-            # Highest number first so removing one does not renumber the rest still to check.
-            for desktop in sorted(desktops, key=lambda item: item.number, reverse=True):
-                if desktop.number <= keep_count:
-                    break
+            desktops = sorted(pyvda.get_virtual_desktops(), key=lambda item: item.number)
+            doomed = [desktop for desktop in desktops if str(desktop.name or "").casefold() in wanted]
+            kept = [desktop for desktop in desktops if desktop not in doomed]
+            if not doomed or not kept:
+                return []
+            fallback = kept[min(keep_count, len(kept)) - 1]
+            # Highest number first so removing one does not renumber the rest still to remove.
+            for desktop in reversed(doomed):
                 name = str(desktop.name or "")
-                if name.casefold() in wanted:
-                    desktop.remove(fallback=fallback)
-                    removed.append(name)
+                desktop.remove(fallback=fallback)
+                removed.append(name)
     except PYVDA_ERRORS:
         return removed
     return removed

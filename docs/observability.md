@@ -27,7 +27,7 @@ run is one trace. Tracing never breaks the tool: write errors are swallowed.
     `restore.entry.launch` / `restore.entry.reuse` per entry, then
     `restore.launch_entry`, `win32.apply_window_placement`, and helper subprocesses.
   - Virtual-desktop calls: `win32.ensure_desktop_count`, `win32.rename_desktop` (with
-    the previous name), `win32.retire_surplus_desktops`, `win32.go_to_desktop`,
+    the previous name), `win32.retire_switched_off_desktops`, `win32.go_to_desktop`,
     `win32.ensure_current_desktop`.
   The restore log (`%APPDATA%\workspace-manager\logs\`) writes a `Trace spans:` line
   pointing at that run's trace file.
