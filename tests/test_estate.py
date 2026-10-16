@@ -407,7 +407,7 @@ def test_a_sibling_worktree_is_not_a_clone(tmp_path: pathlib.Path, repo: pathlib
 
 def test_a_worktree_outside_the_clone_does_not_crash_rendering(repo: pathlib.Path, tmp_path: pathlib.Path) -> None:
     """`relative_to` raises on exactly the case `worktree-off-convention` reports."""
-    from shared_utilities.estate.cli import _short
+    from shared_utilities.estate.locate import short as _short
 
     outside = tmp_path / "elsewhere"
     _git(["worktree", "add", "-q", "-b", "spike", str(outside)], repo)

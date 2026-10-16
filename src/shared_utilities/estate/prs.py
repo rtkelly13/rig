@@ -42,7 +42,7 @@ query($owner:String!,$name:String!,$page:Int!,$cursor:String){
   repository(owner:$owner,name:$name){
     pullRequests(first:$page, after:$cursor, orderBy:{field:UPDATED_AT,direction:DESC}){
       pageInfo{hasNextPage endCursor}
-      nodes{number state headRefName}
+      nodes{number state headRefName headRefOid}
     }
   }
 }
@@ -52,7 +52,7 @@ _MINE = """
 query($q:String!,$page:Int!,$cursor:String){
   search(query:$q, type:ISSUE, first:$page, after:$cursor){
     pageInfo{hasNextPage endCursor}
-    nodes{ ... on PullRequest { number state headRefName } }
+    nodes{ ... on PullRequest { number state headRefName headRefOid } }
   }
 }
 """
@@ -65,6 +65,8 @@ class PullRequest:
     number: int
     state: str
     head_ref: str
+    #: The PR's last head commit; for a merged PR, what was merged.
+    head_oid: str = ""
 
     @property
     def merged(self) -> bool:
@@ -94,6 +96,7 @@ class _PullNode:
     number: int | None = None
     state: str | None = None
     head_ref_name: Annotated[str | None, Field(alias="headRefName")] = None
+    head_oid: Annotated[str | None, Field(alias="headRefOid")] = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -192,7 +195,9 @@ def _collect(connection: _Connection, into: dict[str, PullRequest]) -> None:
         head = node.head_ref_name
         existing = into.get(head)
         if existing is None or node.number > existing.number:
-            into[head] = PullRequest(number=node.number, state=node.state or "", head_ref=head)
+            into[head] = PullRequest(
+                number=node.number, state=node.state or "", head_ref=head, head_oid=node.head_oid or ""
+            )
 
 
 def _paged(query: str, base: list[str], extract: _Extract, cwd: pathlib.Path, limit: int) -> dict[str, PullRequest]:

@@ -1,6 +1,6 @@
 """`estate` — manage the code assets cloned on this machine.
 
-Nine commands, ordered by the decision each one supports:
+Commands, ordered by the decision each one supports:
 
 ``audit``    the dashboard. One row per clone: what is at risk, what is
              reclaimable, how much sprawl.
@@ -17,8 +17,11 @@ Nine commands, ordered by the decision each one supports:
 ``decisions``     what only a human can decide: dubious ownership, unpushed or
              PR-less idle worktrees, directories a delete left behind.
 ``volume``   (Windows) where a whole drive's space went, from a WizTree MFT scan.
+``shelve``   resolve a worktree `tidy` refuses: push a `TEMP-SHELVED:` snapshot to
+             `shelved/<user>/<name>`, verify it on origin, remove the worktree.
+             ``unshelve`` restores one; ``shelved`` lists and prunes them.
 
-Read-only by default throughout. `reclaim`, `trim`, `tidy` and `prune-caches` take `--apply`;
+Read-only by default throughout. `reclaim`, `trim`, `tidy`, `prune-caches` and `shelve` take `--apply`;
 `reclaim` and `tidy` refuse a clone holding uncommitted or unpushed work unless
 `--force`, and `trim` refuses any directory git tracks or does not ignore.
 
@@ -28,7 +31,6 @@ stdout with no Rich formatting; progress narration goes to stderr.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import pathlib
 import subprocess
@@ -40,7 +42,7 @@ from rich.console import Console
 from rich.table import Table
 
 from shared_utilities.estate import apps as apps_mod
-from shared_utilities.estate import apps_windows, discovery, tiers_cli, volume_report
+from shared_utilities.estate import apps_windows, discovery, locate, shelve_cli, tiers_cli, volume_report
 from shared_utilities.estate import downloads as downloads_mod
 from shared_utilities.estate import reclaim as reclaim_mod
 from shared_utilities.estate import risk as risk_mod
@@ -62,61 +64,6 @@ _OUTCOME_STYLE = {
 }
 
 
-def _root(explicit: str | None) -> pathlib.Path:
-    """Return the code root to scan.
-
-    Prefers an explicit path, then `PERSONAL_REPOS_DIR` via the governance
-    helper, so both tools agree on where the estate lives.
-    """
-    if explicit:
-        return pathlib.Path(explicit).expanduser().resolve()
-    from shared_utilities.repo_governance.align_repo_conventions import personal_repos_dir
-
-    return personal_repos_dir().resolve()
-
-
-def _clones(root: pathlib.Path, *, refresh: bool, quiet: bool) -> list[pathlib.Path]:
-    """Resolve the clone list, reporting cache provenance to stderr."""
-    discovered = discovery.repos(root, refresh=refresh)
-    found, cached = discovered.paths, discovered.from_cache
-    if not quiet:
-        age = discovery.cache_age(root)
-        provenance = f"cached {_ago(age)}" if cached and age else "freshly scanned"
-        err.print(f"[dim]{len(found)} clones under {root} ({provenance})[/dim]")
-    return found
-
-
-def _ago(delta: dt.timedelta | None) -> str:
-    if delta is None:
-        return "just now"
-    hours = int(delta.total_seconds() // 3600)
-    if hours < 1:
-        return f"{int(delta.total_seconds() // 60)}m ago"
-    return f"{hours}h ago" if hours < 48 else f"{hours // 24}d ago"
-
-
-def _short(path: pathlib.Path | str, clone: pathlib.Path) -> str:
-    """Render *path* relative to *clone* when it is inside it, else in full.
-
-    A worktree can legitimately live outside its clone — `estate` reports that
-    as `worktree-off-convention` — so `relative_to` raises on a case the checks
-    deliberately look for. It did, on `Parquet.SourceGenerator-golden`.
-    """
-    candidate = pathlib.Path(path)
-    try:
-        return candidate.relative_to(clone).as_posix()
-    except ValueError:
-        return str(candidate)
-
-
-def _one(path: str | None) -> pathlib.Path:
-    """Resolve a single clone — the given path, or the repo containing the cwd."""
-    if path:
-        return pathlib.Path(path).expanduser().resolve()
-    done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
-    return pathlib.Path(done.stdout.strip()) if done.returncode == 0 else pathlib.Path.cwd()
-
-
 # ---------------------------------------------------------------------------
 
 
@@ -133,8 +80,8 @@ def audit(
     disk is worth nothing next to work that exists nowhere else, and the two
     live in the same directory tree.
     """
-    scan_root = _root(root)
-    clones = _clones(scan_root, refresh=refresh, quiet=json_output)
+    scan_root = locate.code_root(root)
+    clones = locate.clones(scan_root, refresh=refresh, quiet=json_output, err=err)
 
     exposures = [risk_mod.inspect_exposure(c, per_branch=per_branch) for c in clones]
     reclaims = [reclaim_mod.scan_repo(c) for c in clones]
@@ -215,9 +162,10 @@ def risk(
     Run this before `reclaim --apply` or `tidy --apply`: everything else those
     commands touch comes back from a command, and nothing here does.
     """
-    scan_root = _root(root)
+    scan_root = locate.code_root(root)
     exposures = [
-        risk_mod.inspect_exposure(c, per_branch=True) for c in _clones(scan_root, refresh=refresh, quiet=json_output)
+        risk_mod.inspect_exposure(c, per_branch=True)
+        for c in locate.clones(scan_root, refresh=refresh, quiet=json_output, err=err)
     ]
     exposed = [e for e in exposures if e.at_risk]
 
@@ -290,9 +238,9 @@ def reclaim(
     Uncommitted files elsewhere in the clone are reported, not blocking. `--force`
     is therefore only needed for a dirty worktree you are certain about.
     """
-    scan_root = _root(root)
+    scan_root = locate.code_root(root)
     floor = _parse_size(min_size)
-    clones = _clones(scan_root, refresh=refresh, quiet=False)
+    clones = locate.clones(scan_root, refresh=refresh, quiet=False, err=err)
 
     table = Table(title="Reclaimable" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
     table.add_column("clone")
@@ -324,7 +272,7 @@ def reclaim(
                 pending += entry.bytes_used
             table.add_row(
                 clone.name,
-                _short(entry.path, clone),
+                locate.short(entry.path, clone),
                 human(entry.bytes_used),
                 entry.regenerate,
                 f"[{style}]{status}[/]",
@@ -416,7 +364,7 @@ def trim(
     build output go. Locked worktrees are skipped. Sizes are freeable bytes:
     a pnpm or uv tree hardlinked from its store frees far less than it shows.
     """
-    clones = _clones(_root(root), refresh=refresh, quiet=False)
+    clones = locate.clones(locate.code_root(root), refresh=refresh, quiet=False, err=err)
     floor = _parse_size(min_size)
 
     table = Table(title="Idle worktrees" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
@@ -438,7 +386,10 @@ def trim(
             if status in ("removed", "would remove"):
                 freed += item.size.freeable
             table.add_row(
-                item.worktree.name, _short(item.path, item.worktree), human(item.size.freeable), f"[{style}]{status}[/]"
+                item.worktree.name,
+                locate.short(item.path, item.worktree),
+                human(item.size.freeable),
+                f"[{style}]{status}[/]",
             )
 
     console.print(table)
@@ -467,7 +418,7 @@ def tidy(
     merged PR is what authorises deletion in that case. Without it this stays
     entirely local and says so in the refusal.
     """
-    clones = _clones(_root(root), refresh=refresh, quiet=False)
+    clones = locate.clones(locate.code_root(root), refresh=refresh, quiet=False, err=err)
 
     table = Table(title="Tidy" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
     table.add_column("clone")
@@ -488,7 +439,7 @@ def tidy(
             continue
         for action in clean_repo(report, apply=apply, force=force, merged_heads=heads):
             counts[action.outcome] = counts.get(action.outcome, 0) + 1
-            subject = _short(action.subject, clone)
+            subject = locate.short(action.subject, clone)
             table.add_row(
                 clone.name,
                 action.check,
@@ -513,7 +464,7 @@ def doctor(
     merged: bool = typer.Option(False, "--merged", help="Ask GitHub which head refs have a merged PR"),
 ) -> None:
     """One clone, every finding, each with the command that resolves it."""
-    clone = _one(path)
+    clone = locate.one_clone(path)
     if not (clone / ".git").exists():
         err.print(f"[bold red]{clone} is not a git checkout.[/bold red]")
         raise typer.Exit(code=2)
@@ -570,7 +521,7 @@ def doctor(
     table.add_column("subject", no_wrap=True)
     table.add_column("finding")
     for finding in sorted(report.findings, key=lambda f: ["error", "warn", "info"].index(str(f.severity))):
-        subject = _short(finding.subject, clone)
+        subject = locate.short(finding.subject, clone)
         body = finding.message + (f"\n[dim]{finding.fix}[/dim]" if finding.fix else "")
         table.add_row(f"[{_SEVERITY_STYLE.get(str(finding.severity), 'white')}]{finding.check}[/]", subject, body)
     console.print(table)
@@ -589,7 +540,7 @@ def sync(
     A precondition for `tidy` being truthful: an upstream is only reported
     `gone` after a fetch has pruned the ref that no longer exists.
     """
-    clones = _clones(_root(root), refresh=refresh, quiet=False)
+    clones = locate.clones(locate.code_root(root), refresh=refresh, quiet=False, err=err)
     failed: list[str] = []
     with console.status("fetching…") as status:
         for clone in clones:
@@ -615,12 +566,12 @@ def clones_command(
     refresh: bool = typer.Option(False, "--refresh", help="Rescan now and rewrite the cache"),
 ) -> None:
     """Show the cached clone list, and when it was last scanned."""
-    scan_root = _root(root)
+    scan_root = locate.code_root(root)
     discovered = discovery.repos(scan_root, refresh=refresh)
     found, cached = discovered.paths, discovered.from_cache
     age = discovery.cache_age(scan_root)
     console.print(f"[bold]{len(found)}[/bold] clones under {scan_root}")
-    provenance = f"cached, scanned {_ago(age)}" if cached else "freshly scanned"
+    provenance = f"cached, scanned {locate.ago(age)}" if cached else "freshly scanned"
     console.print(f"[dim]{provenance} · {discovery.CACHE_FILE}[/dim]\n")
     for clone in found:
         console.print(f"  {clone}")
@@ -761,12 +712,15 @@ def volume(
         drive=drive,
         csv=pathlib.Path(csv) if csv else None,
         keep_csv=keep_csv,
-        code_root=pathlib.Path(code_root) if code_root else _root(None).parent,
+        code_root=pathlib.Path(code_root) if code_root else locate.code_root(None).parent,
         min_bytes=_parse_size(min_size),
         min_label=min_size,
         depth=depth,
     )
     volume_report.run(request, json_output=json_output, console=console, err=err)
+
+
+app.add_typer(shelve_cli.app)
 
 
 def main() -> None:

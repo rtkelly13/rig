@@ -34,8 +34,10 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate prune-caches` | the tool caches that refill themselves: uv, pnpm, NuGet http, Claude temp, Docker build |
 | `estate decisions` | what only a human can decide: dubious ownership, unpushed or PR-less idle worktrees, leftovers |
 | `estate volume` | (Windows) a whole drive from a WizTree MFT scan: drill-down, dev-artefact partition, known hogs |
+| `estate shelve` | resolve a worktree `tidy` refuses: push its unpushed work to `shelved/<user>/<name>`, verify, remove |
+| `estate unshelve` / `shelved` | restore a shelf as a worktree; list shelves and `--prune` the ones that landed |
 
-Read-only by default. `reclaim`, `trim`, `tidy` and `prune-caches` need `--apply`.
+Read-only by default. `reclaim`, `trim`, `tidy`, `prune-caches` and `shelve` need `--apply`.
 `decisions` never changes anything; each entry carries the command that would.
 
 The ordering encodes two real dependencies: **`risk` before any `--apply`**, and
@@ -285,11 +287,56 @@ on a native Python's PATH, so every size read **0** and failed silently —
   export is ~400 MB: on a drive with less free space than that, the elevated
   child stalls silently with zero CPU. Free a little first.
 
+## Shelving: what `tidy` refuses, made safe to remove
+
+`tidy` refuses a worktree with uncommitted changes or commits on no remote, and
+nothing else ever clears one. Measured on this estate: 59 of 299 registered
+worktrees were in that state. `estate shelve` resolves them:
+
+1. **Snapshot without touching the branch.** The working tree, untracked files
+   included, is staged into a throwaway index and written with `commit-tree` on
+   top of HEAD. No hook runs, the worktree's own index is untouched, and the PR
+   branch does not move.
+2. **One marker commit per shelf.** Its subject starts `TEMP-SHELVED:` and its
+   trailers (`Shelved-Branch`, `-Base`, `-Path`, `-PR`, `-At`, `-By`) are the
+   record. A clean worktree with local commits gets a marker too, with an
+   unchanged tree, so every shelf looks the same and `unshelve` always drops
+   exactly one commit.
+3. **Push to `refs/heads/shelved/<user>/<name>`**, never the PR branch.
+   `--to-upstream` also fast-forwards the branch's own upstream with the real
+   commits; the marker still goes only to the shelf.
+4. **Prove it, then remove.** `ls-remote` must report the pushed SHA and the
+   commit must be on a remote-tracking ref. Only then does `git worktree remove`
+   run, and the branch is deleted only if nothing on it is local-only.
+
+A plan carries `decision_needed`, and `shelve` exits 2, when a snapshot would
+silently lose or leak something: ignored files that do not regenerate (an
+`.env`: choose `--include-ignored` or `--discard-ignored`), an untracked file
+over 50 MB, a locked worktree,
+another repository nested inside it (no flag clears that: `git worktree remove`
+would delete it), a shelf already on origin holding other content,
+or a tree touched within `--idle` (default 2h), which is how a live agent
+session looks from outside.
+
+`estate unshelve <name>` recreates the worktree at `Shelved-Path` on
+`Shelved-Branch`, and the snapshot comes back as unstaged changes. Whether a
+change was staged is not preserved. `estate shelved --prune` drops a shelf whose
+PR merged or whose base reached the default branch, and never drops a snapshot.
+
+`TEMP-SHELVED:` is a contract, and it makes a guard easy: a PR check that fails
+on any commit with that subject prefix stops a shelf being merged by accident.
+
 ## What it does not do
 
 - **Decide what to delete.** Every actuator is opt-in and every refusal is
   printed with its reason.
-- **Touch remotes.** `sync` fetches; nothing pushes. The `push` commands in
+- **Push to a branch you work on.** `sync` fetches, and `shelve` pushes only to
+  `shelved/*` refs unless `--to-upstream` is passed. The `push` commands in
   `estate risk` are printed for you to run.
 - **Judge whether a clone is still wanted.** It reports last-commit age and
   duplicate origins; abandonment is your call.
+
+## Lessons from the first real run
+
+Progress, root causes and open gaps from cleaning a Windows estate with these
+commands: [`estate-worktree-cleanup-lessons.md`](estate-worktree-cleanup-lessons.md).
