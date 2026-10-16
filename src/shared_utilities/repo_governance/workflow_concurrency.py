@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import pathlib
 from dataclasses import dataclass
+from typing import Annotated
 
 import yaml
+from pydantic import AliasChoices, Field
 
-from shared_utilities.typed_json import Lenient, try_decode
+from shared_utilities.repo_governance.workflow_yaml import Triggers, workflow_keys
+from shared_utilities.typed_json import Lenient, is_object, try_decode
 from shared_utilities.typed_yaml import load_yaml
 
 
@@ -21,12 +24,15 @@ class ConcurrencyIssue:
 @dataclass(frozen=True, slots=True)
 class _WorkflowConcurrency:
     group: Lenient[str] = None
-    cancel_in_progress: Lenient[bool] = None
+    cancel_in_progress: Annotated[
+        Lenient[bool], Field(validation_alias=AliasChoices("cancel-in-progress", "cancel_in_progress"))
+    ] = None
 
 
 @dataclass(frozen=True, slots=True)
 class _WorkflowDef:
-    on: object = None
+    on: Lenient[Triggers] = None
+    #: A mapping, a bare group name, or absent; only a mapping can say whether superseded runs are cancelled.
     concurrency: object = None
 
 
@@ -38,48 +44,16 @@ def inspect_workflow_concurrency(workflow_path: pathlib.Path) -> list[str]:
     except (yaml.YAMLError, OSError):
         return []
 
-    mapping = try_decode(dict[object, object], loaded)
-    if mapping is None:
-        return []
-
-    fields: dict[str, object] = {}
-    for key, value in mapping.items():
-        if isinstance(key, str):
-            fields[key] = value
-        elif key is True:
-            fields["on"] = value
-
-    wf = try_decode(_WorkflowDef, fields)
-    if wf is None or wf.on is None:
-        return []
-
-    triggers: list[str] = []
-    triggers_dict = try_decode(dict[object, object], wf.on)
-    triggers_list = try_decode(list[object], wf.on)
-    if triggers_dict is not None:
-        triggers = [str(k) for k in triggers_dict]
-    elif triggers_list is not None:
-        triggers = [str(k) for k in triggers_list]
-    elif isinstance(wf.on, str):
-        triggers = [wf.on]
-
-    if "pull_request" not in triggers:
+    wf = try_decode(_WorkflowDef, workflow_keys(loaded))
+    if wf is None or wf.on is None or "pull_request" not in wf.on:
         return []
 
     if wf.concurrency is None:
         return ["missing top-level 'concurrency' block (runs continue billing when superseded)"]
 
-    c_map = try_decode(dict[object, object], wf.concurrency)
-    if c_map is not None:
-        c_fields: dict[str, object] = {}
-        for k, v in c_map.items():
-            if k in {"cancel-in-progress", "cancel_in_progress"}:
-                c_fields["cancel_in_progress"] = v
-            elif isinstance(k, str):
-                c_fields[k] = v
-        parsed_c = try_decode(_WorkflowConcurrency, c_fields)
-        if parsed_c is not None and not parsed_c.cancel_in_progress:
-            return ["concurrency block is missing 'cancel-in-progress: true' or dynamic PR cancellation"]
+    parsed_c = try_decode(_WorkflowConcurrency, workflow_keys(wf.concurrency)) if is_object(wf.concurrency) else None
+    if parsed_c is not None and not parsed_c.cancel_in_progress:
+        return ["concurrency block is missing 'cancel-in-progress: true' or dynamic PR cancellation"]
 
     return []
 

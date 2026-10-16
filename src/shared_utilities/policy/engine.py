@@ -10,6 +10,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pydantic import StrictStr
+
 from shared_utilities.policy.models import CommandRisk, CommandRule, Policy, ProjectCommand
 from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
 
@@ -123,14 +125,18 @@ def _command_risk(name: str, invocation: str) -> CommandRisk:
     return CommandRisk.LOCAL
 
 
+#: Script name -> its command; a value that is not a string reads as None and is skipped.
+type _Scripts = Lenient[dict[str, Lenient[StrictStr]]]
+
+
 @dataclass(frozen=True, slots=True)
 class _PackageJson:
-    scripts: Lenient[dict[str, object]] = None
+    scripts: _Scripts = None
 
 
 @dataclass(frozen=True, slots=True)
 class _ProjectTable:
-    scripts: Lenient[dict[str, object]] = None
+    scripts: _Scripts = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +153,7 @@ def audit_project_commands(root: Path) -> list[ProjectCommand]:
         if package_file.is_file():
             package = try_decode(_PackageJson, load_json(package_file.read_text(encoding="utf-8")))
             for name, invocation in (package.scripts if package is not None and package.scripts else {}).items():
-                if isinstance(invocation, str):
+                if invocation is not None:
                     results.append(
                         ProjectCommand(
                             project=project.name,
@@ -164,7 +170,7 @@ def audit_project_commands(root: Path) -> list[ProjectCommand]:
             project_table = manifest.project if manifest is not None else None
             scripts = project_table.scripts if project_table is not None else None
             for name, target in (scripts or {}).items():
-                if isinstance(target, str):
+                if target is not None:
                     results.append(
                         ProjectCommand(
                             project=project.name,

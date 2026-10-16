@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import StrictBool, StrictFloat, StrictInt, StrictStr
 
 from desktop_manager.jobs.registry import DAILY_HOURS, Cadence, Job
-from shared_utilities.typed_json import Lenient, try_decode, try_decode_json
+from shared_utilities.typed_json import Lenient, try_decode_json
 
 STATE_NAME = "state.json"
 LOCK_NAME = "run.lock"
@@ -66,10 +66,8 @@ def read_state(path: Path) -> dict[str, Outcome]:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return {}
-    raw = try_decode_json(dict[str, object], text)
-    if raw is None:
-        return {}
-    parsed = {name: _outcome(entry) for name, entry in raw.items()}
+    stored = try_decode_json(dict[str, Lenient[_StoredOutcome]], text) or {}
+    parsed = {name: _outcome(entry) for name, entry in stored.items() if entry is not None}
     return {name: outcome for name, outcome in parsed.items() if outcome is not None}
 
 
@@ -85,10 +83,7 @@ class _StoredOutcome:
     detail: Lenient[tuple[StrictStr, ...]] = None
 
 
-def _outcome(value: object) -> Outcome | None:
-    stored = try_decode(_StoredOutcome, value)
-    if stored is None:
-        return None
+def _outcome(stored: _StoredOutcome) -> Outcome | None:
     try:
         datetime.fromisoformat(stored.started)
     except ValueError:

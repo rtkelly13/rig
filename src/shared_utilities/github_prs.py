@@ -25,9 +25,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Annotated, Literal, override
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
-from shared_utilities.typed_json import decode, try_decode, try_decode_json
+from shared_utilities.typed_json import Lenient, decode, is_object, try_decode, try_decode_json
 
 LOCK_LABEL = "locked-merging"
 AUTOMERGE_LABEL = "automerge"
@@ -414,10 +414,22 @@ class _GraphQlError:
     path: tuple[str | int, ...] = ()
 
 
+def _repository_views(value: object) -> object:
+    """The repository object's aliases have different shapes, so it is read twice: as lookups and as the listing."""
+    return {"lookups": value, "listing": value} if is_object(value) else value
+
+
+@dataclass(slots=True, frozen=True)
+class _Repository:
+    #: Alias (``pr<n>``) -> its lookup; null or misshapen reads as ``None``. ``open`` lands here too, unused.
+    lookups: dict[str, Lenient[_Lookup]]
+    #: The ``open`` alias; ``None`` when it is misshapen.
+    listing: Lenient[_OpenField]
+
+
 @dataclass(slots=True, frozen=True)
 class _Data:
-    #: Keyed by alias (``open``, ``pr<n>``), each a different shape, so each value is decoded on its own.
-    repository: dict[str, object] | None = None
+    repository: Annotated[_Repository | None, BeforeValidator(_repository_views)] = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -457,8 +469,7 @@ class _GhError(RuntimeError):
 
 @dataclass(slots=True, frozen=True)
 class _Answer:
-    #: Alias (``open``, ``pr<n>``) -> its raw value.
-    repository: dict[str, object]
+    repository: _Repository
     #: Alias -> why GitHub could not answer it.
     alias_errors: dict[str, str]
 
@@ -486,8 +497,7 @@ def _run(runner: GhRunner, query: str) -> _Answer:
 
 def _lookup_state(answer: _Answer, number: int) -> PrState:
     alias = f"pr{number}"
-    raw = answer.repository.get(alias)
-    lookup = try_decode(_Lookup, raw)
+    lookup = answer.repository.lookups.get(alias)
     if lookup is None:
         return PrState("UNKNOWN", answer.alias_errors.get(alias, "not found"))
     details = _details(lookup)
@@ -501,7 +511,7 @@ def _lookup_state(answer: _Answer, number: int) -> PrState:
 
 
 def _open_list(answer: _Answer) -> _OpenList:
-    decoded = try_decode(_OpenField, answer.repository)
+    decoded = answer.repository.listing
     if decoded is None:
         # Chains built from a partial list would be wrong, so this fails the repository.
         raise _GhError("unreadable open-PR list")

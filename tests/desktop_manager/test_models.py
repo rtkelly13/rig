@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from desktop_manager.models import (
     DesktopPlan,
@@ -12,38 +13,30 @@ from desktop_manager.models import (
     Rect,
     WindowSnapshot,
     WorkspacePlan,
-    coerce_dict,
+    decode_plan_entry,
 )
 
 # ---------------------------------------------------------------------------
-# coerce_dict
+# decode_plan_entry
 # ---------------------------------------------------------------------------
 
 
-class TestCoerceDict:
-    def test_returns_dict_unchanged(self) -> None:
-        d = {"key": "value", "num": 42}
-        result = coerce_dict(d)
-        assert result == d
+class TestDecodePlanEntry:
+    def test_decodes_an_object_into_the_record(self) -> None:
+        assert decode_plan_entry(DesktopPlan, {"name": "Work"}) == DesktopPlan(name="Work")
 
     def test_raises_for_list(self) -> None:
         with pytest.raises(ValueError, match="JSON objects"):
-            coerce_dict([1, 2, 3])
+            decode_plan_entry(DesktopPlan, [1, 2, 3])
 
-    def test_raises_for_string(self) -> None:
-        with pytest.raises(ValueError):
-            coerce_dict("not a dict")
+    @pytest.mark.parametrize("value", ["not a dict", None, 123])
+    def test_raises_for_scalars(self, value: object) -> None:
+        with pytest.raises(ValueError, match="JSON objects"):
+            decode_plan_entry(DesktopPlan, value)
 
-    def test_raises_for_none(self) -> None:
-        with pytest.raises(ValueError):
-            coerce_dict(None)
-
-    def test_raises_for_int(self) -> None:
-        with pytest.raises(ValueError):
-            coerce_dict(123)
-
-    def test_empty_dict_is_valid(self) -> None:
-        assert coerce_dict({}) == {}
+    def test_an_object_that_does_not_fit_raises_a_validation_error(self) -> None:
+        with pytest.raises(ValidationError):
+            decode_plan_entry(DesktopPlan, {})
 
 
 # ---------------------------------------------------------------------------

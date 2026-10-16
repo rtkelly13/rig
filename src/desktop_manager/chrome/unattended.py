@@ -12,6 +12,7 @@ from rich.markup import escape
 from desktop_manager.chrome.presence import Block
 from desktop_manager.chrome.tabs import ChromeWindow
 from shared_utilities import tracing
+from shared_utilities.tracing import AttributeValue
 
 if TYPE_CHECKING:
     pass
@@ -33,7 +34,7 @@ class GroupingWait:
     checks: int = 1
     last_block: str | None = None
 
-    def attributes(self) -> dict[str, object]:
+    def attributes(self) -> dict[str, AttributeValue]:
         return {
             "wait.outcome": self.outcome,
             "wait.seconds": round(self.waited_seconds, 1),
@@ -82,7 +83,7 @@ def await_unattended_grouping(
         return result
 
 
-def _check_attributes(block: Block | None) -> dict[str, object]:
+def _check_attributes(block: Block | None) -> dict[str, AttributeValue]:
     if block is None:
         return {"blocked": False}
     hint = block.clears_in

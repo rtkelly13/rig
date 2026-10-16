@@ -74,6 +74,10 @@ _SNIPPET = 200
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
+type AttributeScalar = str | int | float | bool
+#: What a span or event attribute may hold; anything else is not an OTLP attribute.
+type AttributeValue = AttributeScalar | Sequence[AttributeScalar]
+
 
 @dataclass
 class _State:
@@ -130,7 +134,7 @@ class SpanEvent:
 
     name: str
     at_ns: int
-    attributes: dict[str, object]
+    attributes: dict[str, AttributeValue]
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,15 +155,15 @@ class Span:
     span_id: str = field(default_factory=lambda: secrets.token_hex(8))
     start_ns: int = field(default_factory=time.time_ns)
     end_ns: int = 0
-    attributes: dict[str, object] = field(default_factory=dict[str, object])
+    attributes: dict[str, AttributeValue] = field(default_factory=dict[str, AttributeValue])
     events: list[SpanEvent] = field(default_factory=list[SpanEvent])
     error: str = ""
 
-    def set(self, **attrs: object) -> None:
+    def set(self, **attrs: AttributeValue) -> None:
         """Attach attributes. Dots are allowed via a dict: `set(**{"git.args": ...})`."""
         self.attributes.update(attrs)
 
-    def event(self, name: str, **attrs: object) -> None:
+    def event(self, name: str, **attrs: AttributeValue) -> None:
         """Record something that happened at this moment inside the span."""
         self.events.append(SpanEvent(name=name, at_ns=time.time_ns(), attributes=attrs))
 
@@ -208,12 +212,12 @@ def _attr_value(value: object) -> JsonObject:
     return {"stringValue": str(value)}
 
 
-def _attrs(attrs: Mapping[str, object]) -> list[JsonValue]:
+def _attrs(attrs: Mapping[str, AttributeValue]) -> list[JsonValue]:
     return [{"key": key, "value": _attr_value(value)} for key, value in attrs.items()]
 
 
 @contextmanager
-def span(name: str, *, scope: str = "shared_utilities", **attrs: object) -> Generator[Span]:
+def span(name: str, *, scope: str = "shared_utilities", **attrs: AttributeValue) -> Generator[Span]:
     """Time the enclosed block as a child of whatever span is current."""
     parent = _current.get()
     current = Span(name=name, scope=scope, parent_id=parent.span_id if parent else "", attributes=dict(attrs))

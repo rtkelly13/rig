@@ -8,21 +8,30 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import StrictStr
+from pydantic import BeforeValidator, Field, StrictStr
 
 from desktop_manager.models import (
     MACHINE_PLAN_TEMPLATE_PATH,
+    PLAN_ENTRY_NOT_OBJECT,
+    PLAN_VERSION,
     SAMPLE_PLAN_SCREEN_COUNT,
     SAMPLE_PLAN_TEMPLATE_PATH,
     DesktopPlan,
+    DictOrEmpty,
+    FeatureFlag,
     JsonObject,
     JsonValue,
     LaunchEntry,
+    LaunchItem,
+    ListOrEmpty,
+    OptionalText,
     RestoreRunLogger,
+    Text,
     WindowSnapshot,
     WorkspacePlan,
-    coerce_dict,
+    decode_plan_entry,
 )
 from desktop_manager.placement import (
     fit_columns,
@@ -31,7 +40,7 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
-from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
+from shared_utilities.typed_json import Lenient, decode, is_object, load_json, try_decode
 
 
 def default_plan_path() -> Path:
@@ -280,15 +289,28 @@ def load_plan_template(
 
 
 def parse_plan_json(raw_text: str, *, source: str = "<memory>", base_dir: Path | None = None) -> WorkspacePlan:
-    raw_data = load_json(raw_text)
-    data = coerce_dict(raw_data)
-    merged = _resolve_plan_bundle(data, source=source, base_dir=base_dir)
-    return fit_columns(WorkspacePlan.from_dict(merged), {})
+    data = load_json(raw_text)
+    if not is_object(data):
+        raise ValueError(PLAN_ENTRY_NOT_OBJECT)
+    if "bundle" in data:
+        plan = _resolve_plan_bundle(data, source=source, base_dir=base_dir)
+    else:
+        plan = WorkspacePlan.from_dict(data)
+    return fit_columns(plan, {})
+
+
+def _as_bool(value: object) -> object:
+    """A bundle ref's ``disabled`` is read for its truthiness, as Python reads it."""
+    return value if value is None else bool(value)
+
+
+type _Stringified = Annotated[str, BeforeValidator(str)]
+type _Truthiness = Annotated[bool | None, BeforeValidator(_as_bool)]
 
 
 @dataclass(frozen=True, slots=True)
 class _BundleBody:
-    aliases: dict[str, object] = field(default_factory=dict[str, object])
+    aliases: dict[str, _Stringified] = field(default_factory=dict[str, str])
     desktops: Lenient[list[object]] = field(default_factory=list[object])
 
 
@@ -297,7 +319,26 @@ class _PlanBundle:
     """A plan whose desktops live in separate files: ``{"bundle": {...}, "aliases": {...}, ...}``."""
 
     bundle: _BundleBody
-    aliases: Lenient[dict[str, object]] = None
+    aliases: Lenient[dict[str, _Stringified]] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _BundleRoot:
+    """A bundle plan's own settings: everything but the desktops and aliases, which the bundle supplies."""
+
+    version: int = PLAN_VERSION
+    workspace: OptionalText = None
+    personal_workspace: Annotated[OptionalText, Field(alias="personal-workspace")] = None
+    switch_delay_ms: int = 650
+    notes: ListOrEmpty[Text] = field(default_factory=list[str])
+    features: DictOrEmpty[FeatureFlag] = field(default_factory=dict[str, bool])
+
+
+@dataclass(frozen=True, slots=True)
+class _RootDesktops:
+    """The desktops a bundle plan lists inline, used only when its bundle names none."""
+
+    desktops: ListOrEmpty[DesktopPlan] = field(default_factory=list[DesktopPlan])
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,57 +346,87 @@ class _BundleDesktopRef:
     """One ``bundle.desktops`` entry: the desktop file to load, and what the bundle overrides in it."""
 
     path: Lenient[StrictStr] = None
-    name: object = None
-    feature: object = None
-    disabled: object = None
+    name: OptionalText = None
+    feature: OptionalText = None
+    disabled: _Truthiness = None
 
 
-def _resolve_plan_bundle(data: dict[str, object], *, source: str, base_dir: Path | None) -> dict[str, object]:
-    if "bundle" not in data:
-        return data
+@dataclass(frozen=True, slots=True)
+class _DesktopFile:
+    """A bundled desktop file. Its name may come from the bundle ref instead."""
 
+    name: OptionalText = None
+    launch: ListOrEmpty[LaunchItem] = field(default_factory=list[LaunchEntry])
+    captured_windows: ListOrEmpty[WindowSnapshot] = field(default_factory=list[WindowSnapshot])
+    disabled: bool = False
+    feature: OptionalText = None
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadedDesktop:
+    ref: _BundleDesktopRef
+    path: Path
+    data: object
+
+
+def _bundled_desktop(loaded: _LoadedDesktop, *, source: str) -> DesktopPlan:
+    """The desktop file as the plan sees it, with the bundle ref's overrides applied."""
+    desktop = decode_plan_entry(_DesktopFile, loaded.data)
+    ref = loaded.ref
+    name = ref.name if ref.name is not None else desktop.name
+    if name is None:
+        raise ValueError(f"Bundle desktop {loaded.path.as_posix()} in {source} must define a name")
+    # The ref is where a desktop is switched on or off, so the bundle file alone
+    # shows the shape of the workspace without opening every desktop file.
+    return DesktopPlan(
+        name=name,
+        launch=desktop.launch,
+        captured_windows=desktop.captured_windows,
+        disabled=ref.disabled if ref.disabled is not None else desktop.disabled,
+        feature=ref.feature if ref.feature is not None else desktop.feature,
+    )
+
+
+def _resolve_plan_bundle(data: object, *, source: str, base_dir: Path | None) -> WorkspacePlan:
     envelope = try_decode(_PlanBundle, data)
     if envelope is None:
-        raise ValueError("Workspace plan entries must be JSON objects.")
+        raise ValueError(PLAN_ENTRY_NOT_OBJECT)
     body = envelope.bundle
-    root: dict[str, object] = {key: value for key, value in data.items() if key != "bundle"}
-
-    alias_map = {alias: str(value) for alias, value in body.aliases.items()}
 
     if body.desktops is None:
         raise ValueError(f"Bundle desktops must be a list in {source}")
 
-    desktops: list[dict[str, object]] = []
+    loaded: list[_LoadedDesktop] = []
     for item in body.desktops:
-        spec = decode(_BundleDesktopRef, coerce_dict(item))
-        relative_path = spec.path
+        ref = decode_plan_entry(_BundleDesktopRef, item)
+        relative_path = ref.path
         if relative_path is None or not relative_path.strip():
             raise ValueError(f"Bundle desktop entries must define a relative path in {source}")
         if base_dir is None:
             raise ValueError(f"Bundle desktop entries in {source} require a filesystem base directory")
         desktop_path = (base_dir / relative_path).resolve()
         desktop_data = load_json(desktop_path.read_text(encoding="utf-8"))
-        desktop_dict = coerce_dict(desktop_data)
-        if spec.name is not None:
-            desktop_dict["name"] = str(spec.name)
-        # The ref is where a desktop is switched on or off, so the bundle file alone
-        # shows the shape of the workspace without opening every desktop file.
-        if spec.feature is not None:
-            desktop_dict["feature"] = str(spec.feature)
-        if spec.disabled is not None:
-            desktop_dict["disabled"] = bool(spec.disabled)
-        desktops.append(desktop_dict)
+        if not is_object(desktop_data):
+            raise ValueError(PLAN_ENTRY_NOT_OBJECT)
+        loaded.append(_LoadedDesktop(ref, desktop_path, desktop_data))
 
-    if desktops:
-        root["desktops"] = desktops
+    desktops = [_bundled_desktop(desktop, source=source) for desktop in loaded]
+    root = decode(_BundleRoot, data)
+    if not desktops:
+        desktops = decode(_RootDesktops, data).desktops
 
-    existing_aliases = envelope.aliases or {}
-    merged_aliases = {key: str(value) for key, value in existing_aliases.items()}
-    merged_aliases.update(alias_map)
-    if merged_aliases:
-        root["aliases"] = merged_aliases
+    aliases = {**(envelope.aliases or {}), **body.aliases}
 
-    return root
+    return WorkspacePlan(
+        version=root.version,
+        workspace=root.workspace,
+        personal_workspace=root.personal_workspace,
+        switch_delay_ms=root.switch_delay_ms,
+        desktops=desktops,
+        notes=root.notes,
+        aliases=aliases,
+        features=root.features,
+    )
 
 
 def _slugify_filename(value: str) -> str:

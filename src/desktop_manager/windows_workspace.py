@@ -61,7 +61,7 @@ from desktop_manager.models import (
     WindowHandleCollector,
     WindowSnapshot,
     WorkspacePlan,
-    coerce_dict,
+    decode_plan_entry,
 )
 from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.placement import (
@@ -213,7 +213,7 @@ __all__ = [
     "WindowHandleCollector",
     "WindowSnapshot",
     "WorkspacePlan",
-    "coerce_dict",
+    "decode_plan_entry",
     # placement
     "coverage_summary",
     "format_placement",

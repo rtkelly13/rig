@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 console = Console(soft_wrap=True)
 
 
-def trace_span(name: str, **attrs: object) -> AbstractContextManager[tracing.Span]:
+def trace_span(name: str, **attrs: tracing.AttributeValue) -> AbstractContextManager[tracing.Span]:
     return tracing.span(f"chrome_tabs.{name}", scope=SCOPE, **attrs)
 
 

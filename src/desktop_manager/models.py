@@ -137,11 +137,18 @@ type FeatureFlag = Annotated[bool, BeforeValidator(_feature_flag)]
 type LaunchItem = Annotated[LaunchEntry, BeforeValidator(_default_terminal_shell)]
 
 
-def coerce_dict(value: object) -> dict[str, object]:
-    decoded = try_decode(dict[str, object], value)
-    if decoded is None:
-        raise ValueError("Workspace plan entries must be JSON objects.")
-    return decoded
+PLAN_ENTRY_NOT_OBJECT = "Workspace plan entries must be JSON objects."
+
+
+def decode_plan_entry[T](kind: type[T], value: object) -> T:
+    """Decode one parsed plan object as *kind*.
+
+    Anything but a JSON object raises ``ValueError`` with a plain message; an object that does not fit
+    *kind* raises ``pydantic.ValidationError`` (also a ``ValueError``).
+    """
+    if not is_object(value):
+        raise ValueError(PLAN_ENTRY_NOT_OBJECT)
+    return _decode(kind, value)
 
 
 def _empty_string_list() -> list[str]:

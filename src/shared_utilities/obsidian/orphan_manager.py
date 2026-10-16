@@ -8,7 +8,7 @@ from pathlib import Path
 from pydantic import StrictBool, StrictStr
 
 from shared_utilities.obsidian.config import get_vault_path
-from shared_utilities.typed_json import try_decode, try_decode_json
+from shared_utilities.typed_json import Lenient, try_decode_json
 
 
 def get_all_md_files(vault_path: Path) -> dict[str, str]:
@@ -103,16 +103,16 @@ def link_orphan_to_parent(vault_path: Path, orphan_rel_path: str) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
-class _VaultRegistry:
-    """obsidian.json: the vaults the desktop app knows, keyed by an opaque id."""
-
-    vaults: dict[str, object] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, slots=True)
 class _VaultEntry:
     path: StrictStr = ""
     open: StrictBool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _VaultRegistry:
+    """obsidian.json: the vaults the desktop app knows, keyed by an opaque id; a misshapen entry reads as None."""
+
+    vaults: dict[str, Lenient[_VaultEntry]] = field(default_factory=dict[str, _VaultEntry | None])
 
 
 def _obsidian_open_vault() -> Path | None:
@@ -127,8 +127,7 @@ def _obsidian_open_vault() -> Path | None:
     registry_file = try_decode_json(_VaultRegistry, text)
     if registry_file is None:
         return None
-    for value in registry_file.vaults.values():
-        vault = try_decode(_VaultEntry, value)
+    for vault in registry_file.vaults.values():
         if vault is not None and vault.open and vault.path:
             return Path(vault.path)
     return None

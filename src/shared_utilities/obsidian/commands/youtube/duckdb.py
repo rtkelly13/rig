@@ -15,7 +15,7 @@ from shared_utilities.obsidian.commands.youtube.paths import (
     get_triage_cache_path,
     get_youtube_data_dir,
 )
-from shared_utilities.typed_json import decode, try_decode, try_decode_json
+from shared_utilities.typed_json import Lenient, decode, try_decode, try_decode_json
 
 console = Console()
 
@@ -67,9 +67,8 @@ def _read_entries(path: Path) -> list[_YtEntry]:
 
 
 def _read_triage_cache(path: Path) -> dict[str, _CachedVerdict]:
-    stored = try_decode_json(dict[str, object], path.read_text(encoding="utf-8")) or {}
-    verdicts = {video_id: try_decode(_CachedVerdict, value) for video_id, value in stored.items()}
-    return {video_id: verdict for video_id, verdict in verdicts.items() if verdict is not None}
+    stored = try_decode_json(dict[str, Lenient[_CachedVerdict]], path.read_text(encoding="utf-8")) or {}
+    return {video_id: verdict for video_id, verdict in stored.items() if verdict is not None}
 
 
 def _fetch[T](con: duckdb.DuckDBPyConnection, kind: type[T], query: str) -> list[T]:

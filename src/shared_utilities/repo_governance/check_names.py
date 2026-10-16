@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import yaml
 
+from shared_utilities.repo_governance.workflow_yaml import KeyText, Triggers, workflow_keys
 from shared_utilities.typed_json import Lenient, try_decode
 from shared_utilities.typed_yaml import load_yaml
 
@@ -150,8 +151,8 @@ class _Job:
 class _Workflow:
     """The parts of a workflow file the check-name lint reads."""
 
-    on: object = None
-    jobs: Lenient[dict[str, Lenient[_Job]]] = None
+    on: Triggers = ()
+    jobs: Lenient[dict[KeyText, Lenient[_Job]]] = None
 
 
 def _load_workflow(path: pathlib.Path) -> _Workflow | None:
@@ -159,41 +160,12 @@ def _load_workflow(path: pathlib.Path) -> _Workflow | None:
 
     A malformed workflow is skipped rather than fatal: this is a naming guard, and failing the
     whole sweep because one unrelated file does not parse would make it the thing people turn off.
-
-    `on` is a YAML 1.1 boolean, so `yaml.safe_load` parses the key `on:` as `True` rather than
-    the string `"on"`. Reading only the string key finds nothing in any real workflow file, so a
-    `True` key is folded into `on` (a literal `"on"` key wins if both are present).
     """
     try:
         loaded = load_yaml(path.read_text(encoding="utf-8"))
     except (yaml.YAMLError, OSError):
         return None
-    mapping = try_decode(dict[object, object], loaded)
-    if mapping is None:
-        return None
-    fields: dict[str, object] = {}
-    for key, value in mapping.items():
-        if isinstance(key, str):
-            jobs = try_decode(dict[object, object], value) if key == "jobs" else None
-            fields[key] = value if jobs is None else {str(job_id): job for job_id, job in jobs.items()}
-    for key, value in mapping.items():
-        if key is True:
-            _ = fields.setdefault("on", value)
-    return try_decode(_Workflow, fields)
-
-
-def _workflow_triggers(workflow: _Workflow) -> list[str]:
-    """Extracts a workflow's trigger names."""
-    raw = workflow.on
-    if raw is None:
-        return []
-    by_name = try_decode(dict[object, object], raw)
-    if by_name is not None:
-        return [str(key) for key in by_name]
-    listed = try_decode(list[object], raw)
-    if listed is not None:
-        return [str(item) for item in listed]
-    return [str(raw)]
+    return try_decode(_Workflow, workflow_keys(loaded))
 
 
 def discover_pr_check_names(repo_path: pathlib.Path) -> dict[str, str]:
@@ -210,7 +182,7 @@ def discover_pr_check_names(repo_path: pathlib.Path) -> dict[str, str]:
 
     for path in sorted(workflows_dir.glob("*.y*ml")):
         workflow = _load_workflow(path)
-        if workflow is None or workflow.jobs is None or "pull_request" not in _workflow_triggers(workflow):
+        if workflow is None or workflow.jobs is None or "pull_request" not in workflow.on:
             continue
 
         for job_id, job in workflow.jobs.items():

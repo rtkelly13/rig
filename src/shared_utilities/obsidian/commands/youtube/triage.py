@@ -33,7 +33,7 @@ from shared_utilities.obsidian.commands.youtube.taxonomy import (
 from shared_utilities.obsidian.commands.youtube.tsv import DictRow, decode_row
 from shared_utilities.obsidian.config import Config
 from shared_utilities.tracing import init_tracing, span, submit
-from shared_utilities.typed_json import decode_json, try_decode
+from shared_utilities.typed_json import Lenient, decode_json, try_decode
 
 if TYPE_CHECKING:
     from typesafe_sdk import Question, SystemOneResponse
@@ -135,8 +135,7 @@ def _playlist_entries(text: str) -> list[_VideoEntry]:
 
 
 def _load_cache(text: str) -> dict[str, TriageResult]:
-    videos = decode_json(dict[str, object], text)
-    results = {video_id: try_decode(TriageResult, value) for video_id, value in videos.items()}
+    results = decode_json(dict[str, Lenient[TriageResult]], text)
     return {video_id: result for video_id, result in results.items() if result is not None}
 
 
