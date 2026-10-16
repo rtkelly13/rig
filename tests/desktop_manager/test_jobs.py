@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,8 +20,18 @@ from desktop_manager.jobs.registry import (
     Trigger,
     default_jobs,
 )
-from desktop_manager.jobs.runner import plan, run
-from desktop_manager.jobs.state import STATE_NAME, Outcome, read_state, write_state
+from desktop_manager.jobs.runner import log_path, plan, run, run_output
+from desktop_manager.jobs.scheduled import prune_traces
+from desktop_manager.jobs.state import (
+    STATE_NAME,
+    Decision,
+    Outcome,
+    RunRecord,
+    last_run_path,
+    read_run,
+    read_state,
+    write_state,
+)
 
 pytestmark = pytest.mark.ci
 
@@ -37,6 +48,7 @@ def _job(
     requires=(),
     idle_minutes: int = 0,
     retry_exit_codes=(),
+    detail_log: Path | None = None,
 ) -> Job:
     return Job(
         name=name,
@@ -48,7 +60,22 @@ def _job(
         requires=tuple(requires),
         idle_minutes=idle_minutes,
         retry_exit_codes=frozenset(retry_exit_codes),
+        detail_log=detail_log,
     )
+
+
+def _printing(outputs: dict[str, tuple[int, str]]):
+    """An executor that writes each job's output under a run-id header, as the real one does."""
+
+    def execute(job: Job, logs: Path, run_id: str) -> int:
+        code, text = outputs.get(job.name, (0, ""))
+        path = log_path(logs, job)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as log:
+            log.write(f"--- 2026-10-10 09:00:00 [{run_id}] tool {job.name}\n{text}--- exit {code}\n")
+        return code
+
+    return execute
 
 
 def _ran(hours_ago: float, returncode: int = 0) -> Outcome:
@@ -140,7 +167,7 @@ def test_only_runs_the_named_job_whatever_its_trigger_or_cadence():
 
 
 def test_a_run_records_every_outcome_and_fails_when_any_job_fails(tmp_path: Path):
-    def execute(job: Job, _logs: Path) -> int:
+    def execute(job: Job, _logs: Path, _run_id: str) -> int:
         if job.name == "boom":
             raise OSError("no such tool")
         return 3 if job.name == "bad" else 0
@@ -161,7 +188,7 @@ def test_a_run_records_every_outcome_and_fails_when_any_job_fails(tmp_path: Path
 def test_an_idle_gated_job_waits_for_an_idle_machine_unless_asked_for_by_name(tmp_path: Path):
     ran: list[str] = []
 
-    def execute(job: Job, _logs: Path) -> int:
+    def execute(job: Job, _logs: Path, _run_id: str) -> int:
         ran.append(job.name)
         return 0
 
@@ -185,6 +212,128 @@ def test_an_idle_gated_job_waits_for_an_idle_machine_unless_asked_for_by_name(tm
     tick(idle=180)
     tick(idle=0, only=frozenset({"quiet"}))
     assert ran == ["always", "always", "quiet", "quiet"]
+
+
+def test_a_failed_job_keeps_the_end_of_its_output_and_the_run_is_recorded(tmp_path: Path):
+    reasons = "".join(f"step {n}\n" for n in range(20)) + "!! worktree-reclaim: exit 1\n"
+    execute = _printing({"fine": (0, "align: 0 moved, 11 in place\n"), "broken": (1, reasons)})
+    lines: list[str] = []
+
+    code = run(
+        [_job("fine"), _job("broken"), _job("gated", idle_minutes=3)],
+        Trigger.TICK,
+        tmp_path,
+        booted=BOOTED,
+        execute=execute,
+        idle_seconds=lambda: 0,
+        clock=lambda: NOW,
+        report=lines.append,
+        run_id="tick-1",
+    )
+
+    fine = Outcome(NOW.isoformat(timespec="seconds"), 0.0, 0, "tick", None, "tick-1", "align: 0 moved, 11 in place")
+    broken = Outcome(
+        NOW.isoformat(timespec="seconds"),
+        0.0,
+        1,
+        "tick",
+        None,
+        "tick-1",
+        "!! worktree-reclaim: exit 1",
+        (*(f"step {n}" for n in range(9, 20)), "!! worktree-reclaim: exit 1"),
+    )
+    record = read_run(last_run_path(tmp_path, Trigger.TICK))
+    assert code == 1
+    assert record == RunRecord(
+        run_id="tick-1",
+        trigger="tick",
+        started=NOW.isoformat(timespec="seconds"),
+        finished=NOW.isoformat(timespec="seconds"),
+        decisions=(
+            Decision("fine", ran=True, reason="every-run", outcome=fine),
+            Decision("broken", ran=True, reason="every-run", outcome=broken),
+            Decision("gated", ran=False, reason="in use (idle 0s, needs 3 min)"),
+        ),
+    )
+    assert read_state(tmp_path / STATE_NAME) == {"fine": fine, "broken": broken}
+    assert "       | !! worktree-reclaim: exit 1" in lines
+
+
+def test_a_job_that_logs_elsewhere_is_explained_from_its_own_log(tmp_path: Path):
+    own_log = tmp_path / "organise.log"
+    own_log.write_text("--- 2026-10-10 08:45:00 organise\nClosed 1/1\n", encoding="utf-8")
+    os.utime(own_log, (0, 0))
+    printing = _printing({"chrome": (1, "")})
+
+    def execute(job: Job, logs: Path, run_id: str) -> int:
+        with own_log.open("a", encoding="utf-8") as log:
+            log.write("--- 2026-10-10 09:00:00 organise\nNot closed #236: tab is still present\nClosed 0/1\n")
+        return printing(job, logs, run_id)
+
+    run([_job("chrome", detail_log=own_log)], Trigger.TICK, tmp_path, booted=BOOTED, execute=execute, clock=lambda: NOW)
+
+    outcome = read_state(tmp_path / STATE_NAME)["chrome"]
+    assert (outcome.summary, outcome.detail) == ("Closed 0/1", ("Not closed #236: tab is still present", "Closed 0/1"))
+
+
+def test_a_job_that_died_before_logging_is_not_explained_by_an_earlier_run(tmp_path: Path):
+    own_log = tmp_path / "organise.log"
+    own_log.write_text("--- 2026-10-10 08:45:00 organise\nClosed 0/1\n", encoding="utf-8")
+
+    run(
+        [_job("chrome", detail_log=own_log)],
+        Trigger.TICK,
+        tmp_path,
+        booted=BOOTED,
+        execute=_printing({"chrome": (1, "")}),
+        clock=lambda: NOW,
+        report=lambda _: None,
+    )
+
+    outcome = read_state(tmp_path / STATE_NAME)["chrome"]
+    assert (outcome.summary, outcome.detail) == (None, ())
+
+
+def test_the_run_is_recorded_before_its_first_job_finishes(tmp_path: Path):
+    seen: list[RunRecord | None] = []
+    printing = _printing({})
+
+    def execute(job: Job, logs: Path, run_id: str) -> int:
+        seen.append(read_run(last_run_path(tmp_path, Trigger.TICK)))
+        return printing(job, logs, run_id)
+
+    run([_job("first")], Trigger.TICK, tmp_path, booted=BOOTED, execute=execute, clock=lambda: NOW, run_id="tick-1")
+
+    assert seen == [RunRecord("tick-1", "tick", NOW.isoformat(timespec="seconds"), None, ())]
+
+
+def test_run_output_reads_only_the_named_runs_section(tmp_path: Path):
+    path = tmp_path / "job.log"
+    path.write_text(
+        "--- 2026-10-10 08:00:00 [tick-1] tool\nfirst\n--- exit 0\n"
+        "--- 2026-10-10 08:15:00 [tick-2] tool\n\nsecond\n--- exit 1\n",
+        encoding="utf-8",
+    )
+    assert (run_output(path, "tick-1"), run_output(path, "tick-2"), run_output(path)) == (
+        ["first"],
+        ["second"],
+        ["second"],
+    )
+    assert (run_output(path, "tick-3"), run_output(tmp_path / "missing.log")) == ([], [])
+
+
+def test_logon_prunes_only_old_trace_files(tmp_path: Path):
+    old, recent, other = tmp_path / "a" / "old.ndjson", tmp_path / "b" / "new.ndjson", tmp_path / "a" / "old.txt"
+    for path in (old, recent, other):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    now = NOW.timestamp()
+    for path in (old, other):
+        os.utime(path, (now - 15 * 86400, now - 15 * 86400))
+
+    assert prune_traces(tmp_path, keep_days=14, now=now) == 1
+    assert (old.exists(), recent.exists(), other.exists()) == (False, True, True)
+    assert prune_traces(tmp_path / "absent", keep_days=14, now=now) == 0
 
 
 def test_logon_restores_with_deferred_commands_then_resumes_sessions(tmp_path: Path):

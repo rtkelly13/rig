@@ -704,7 +704,9 @@ def main() -> None:
 
     Each run is one trace: a root span named after the subcommand, with the restore
     phases, per-desktop and per-entry work, virtual-desktop calls, and every helper
-    subprocess as children. Spans land in ``temp/traces/sdk/desktop-manager/``.
+    subprocess as children. Spans land in ``temp/traces/sdk/desktop-manager/``, or,
+    under the jobs coordinator from a runtime copy, in
+    ``%LOCALAPPDATA%/shared-utilities/traces/desktop-manager/``.
     """
     tracing.init_tracing("desktop-manager")
     command = " ".join(arg for arg in sys.argv[1:3] if not arg.startswith("-"))

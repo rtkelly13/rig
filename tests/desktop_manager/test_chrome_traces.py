@@ -108,6 +108,20 @@ class TestExporter:
         assert not (tmp_path / "ignored").exists()
         assert [span.name for span in _spans(isolate_trace_output)] == ["isolated"]
 
+    def test_trace_home_moves_only_the_default_and_set_trace_dir_still_wins(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.delenv("SHARED_UTILITIES_TRACE_DIR", raising=False)
+        monkeypatch.setenv(tracing.TRACE_HOME_ENV, str(tmp_path / "home"))
+        tracing.init_tracing("tool")
+        try:
+            assert tracing.trace_file().parent == tmp_path / "home" / "tool"
+            tracing.set_trace_dir(tmp_path / "own")
+            assert tracing.trace_file().parent == tmp_path / "own"
+        finally:
+            tracing.set_trace_dir(None)
+            tracing.init_tracing("shared-utilities")
+
     def test_tracing_off_writes_nothing(self, own_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SHARED_UTILITIES_TRACING", "0")
         with tracing.span("quiet", scope="test"):

@@ -1,8 +1,10 @@
-"""What the coordinator remembers between runs: each job's last outcome.
+"""What the coordinator remembers between runs: each job's last outcome, and each trigger's last run.
 
-`state.json` maps job name to its last `Outcome`. Nothing else reads it, so its
-shape can change; an unreadable file reads as empty, which only makes every
-job due once.
+`state.json` maps job name to its last `Outcome`. `last-<trigger>.json` is the
+latest run on that trigger as a `RunRecord`: every job it ran or skipped, and why,
+so `jobs last --trigger logon` answers "what did sign-in do?" from one file.
+Nothing else reads either file, so their shapes can change; an unreadable file
+reads as empty, which only makes every job due once.
 """
 
 from __future__ import annotations
@@ -12,13 +14,14 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from pydantic import StrictFloat, StrictInt, StrictStr
+from pydantic import StrictBool, StrictFloat, StrictInt, StrictStr
 
 from desktop_manager.jobs.registry import DAILY_HOURS, Cadence, Job
 from shared_utilities.typed_json import Lenient, try_decode, try_decode_json
 
 STATE_NAME = "state.json"
 LOCK_NAME = "run.lock"
+LAST_RUN_NAME = "last-{trigger}.json"
 
 
 def jobs_dir() -> Path:
@@ -31,6 +34,10 @@ def logs_dir() -> Path:
     return jobs_dir() / "logs"
 
 
+def last_run_path(directory: Path, trigger: str) -> Path:
+    return directory / LAST_RUN_NAME.format(trigger=trigger)
+
+
 @dataclass(frozen=True, slots=True)
 class Outcome:
     started: str
@@ -38,6 +45,12 @@ class Outcome:
     returncode: int | None
     trigger: str
     error: str | None = None
+    #: The coordinator run that started it; its log section is headed with this id.
+    run_id: str | None = None
+    #: The last line the job printed, such as "align: 0 moved, 11 in place".
+    summary: str | None = None
+    #: When it failed, the end of its output: the reason, without opening the log.
+    detail: tuple[str, ...] = ()
 
     @property
     def started_at(self) -> datetime:
@@ -67,6 +80,9 @@ class _StoredOutcome:
     trigger: StrictStr
     returncode: Lenient[StrictInt] = None
     error: Lenient[StrictStr] = None
+    run_id: Lenient[StrictStr] = None
+    summary: Lenient[StrictStr] = None
+    detail: Lenient[tuple[StrictStr, ...]] = None
 
 
 def _outcome(value: object) -> Outcome | None:
@@ -83,13 +99,79 @@ def _outcome(value: object) -> Outcome | None:
         returncode=stored.returncode,
         trigger=stored.trigger,
         error=stored.error,
+        run_id=stored.run_id,
+        summary=stored.summary,
+        detail=stored.detail or (),
     )
 
 
 def write_state(path: Path, state: dict[str, Outcome]) -> None:
+    _write_json(path, {name: asdict(outcome) for name, outcome in sorted(state.items())})
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """One job in one run: whether it ran, why, and how it went."""
+
+    job: str
+    ran: bool
+    reason: str
+    outcome: Outcome | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunRecord:
+    run_id: str
+    trigger: str
+    started: str
+    #: None while the run is still going, or when it was killed part-way.
+    finished: str | None
+    decisions: tuple[Decision, ...]
+
+    @property
+    def failed(self) -> tuple[Decision, ...]:
+        return tuple(item for item in self.decisions if item.outcome is not None and not item.outcome.ok)
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredDecision:
+    job: StrictStr
+    ran: StrictBool
+    reason: StrictStr
+    outcome: object = None
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredRun:
+    run_id: StrictStr
+    trigger: StrictStr
+    started: StrictStr
+    decisions: tuple[_StoredDecision, ...]
+    finished: Lenient[StrictStr] = None
+
+
+def read_run(path: Path) -> RunRecord | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    stored = try_decode_json(_StoredRun, text)
+    if stored is None:
+        return None
+    decisions = tuple(
+        Decision(job=item.job, ran=item.ran, reason=item.reason, outcome=_outcome(item.outcome))
+        for item in stored.decisions
+    )
+    return RunRecord(stored.run_id, stored.trigger, stored.started, stored.finished, decisions)
+
+
+def write_run(path: Path, record: RunRecord) -> None:
+    _write_json(path, asdict(record))
+
+
+def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    payload = {name: asdict(outcome) for name, outcome in sorted(state.items())}
     temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
 

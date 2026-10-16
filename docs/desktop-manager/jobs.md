@@ -8,6 +8,8 @@ daily.
 ```bash
 desktop-manager jobs status            # each job: when it runs, last outcome, whether the next tick takes it
 desktop-manager jobs status --trigger logon
+desktop-manager jobs last              # the latest sign-in run: every job, why it ran or not, how it went
+desktop-manager jobs last --trigger tick
 desktop-manager jobs run --dry-run     # what a tick would run now
 desktop-manager jobs run --only estate-risk   # one job, due or not
 desktop-manager jobs log chrome-organise
@@ -78,13 +80,37 @@ A run takes its jobs in registry order, one at a time:
 To add a job, append it to `default_jobs` with its triggers, cadence, timeout and
 any `requires` paths.
 
+## Tracing a run
+
+Every run has an id, `<trigger>-<YYYYmmdd-HHMMSS>`, such as `logon-20261011-080201`.
+Every `coordinator.log` line names it, it heads that run's section of each job log
+(`--- <time> [<id>] <command>`), and the job sees it as `SHARED_UTILITIES_JOB_RUN`.
+
+- **Summary.** Each outcome keeps the last line the job printed, such as
+  `align: 0 moved, 11 in place`. `coordinator.log`, `jobs status` and `jobs last`
+  show it beside the exit code.
+- **Why it failed.** A failed job also keeps the last 12 lines of its output.
+  `coordinator.log` prints them under the failure, and `jobs status` and `jobs last`
+  print them below the table. A job that writes its narrative to its own log, as
+  `chrome-organise` does to `chrome-tabs\organise.log`, is read from that log's
+  last section instead.
+- **The latest run.** `last-logon.json` and `last-tick.json` record each trigger's
+  latest run: every job it ran or skipped, with the reason, and each outcome. The
+  record is saved after every job, so a run killed part-way shows as not finished.
+  `jobs last` reads it.
+- **Traces.** Jobs run from a runtime copy write their spans to
+  `%LOCALAPPDATA%\shared-utilities\traces\<tool>\`, outside every copy, so they
+  outlive a `runtime install`. Each logon run deletes trace files there older than
+  14 days. Chrome organise keeps its own traces directory.
+
 ## Where things live
 
 Everything is under `%LOCALAPPDATA%\shared-utilities\jobs\`:
 
-- `coordinator.log`: each scheduled run's decisions, which jobs ran or were skipped and why.
-- `logs\<job>.log`: each job's own output. One previous generation is kept as `.log.1`.
-- `state.json`: each job's last start, duration, exit code and error.
+- `coordinator.log`: each scheduled run's decisions, which jobs ran or were skipped and why, and why a job failed.
+- `logs\<job>.log`: each job's own output, one section per run. One previous generation is kept as `.log.1`.
+- `state.json`: each job's last start, duration, exit code, error, summary and failure detail.
+- `last-logon.json`, `last-tick.json`: each trigger's latest run.
 
 Restore still logs to `workspace-restore\logs`. Chrome organise still logs to
-`chrome-tabs\organise.log` and writes its traces.
+`chrome-tabs\organise.log` and writes its traces to `chrome-tabs\traces`.

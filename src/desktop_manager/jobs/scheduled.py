@@ -2,10 +2,12 @@
 
 Task Scheduler starts this under `pythonw.exe`, so nothing flashes up every
 `TICK_MINUTES`; pythonw has no stdout, so the run's own narrative goes to
-`jobs/coordinator.log` and each job's output to `jobs/logs/<job>.log`.
+`jobs/coordinator.log` and each job's output to `jobs/logs/<job>.log`. Every
+coordinator line names the run's id, which also heads its sections of the job logs.
 
 A logon run first waits for Explorer's shell window, the precondition for the
-virtual-desktop APIs the restore uses, instead of a blind trigger delay.
+virtual-desktop APIs the restore uses, instead of a blind trigger delay. It also
+deletes trace files older than `TRACE_KEEP_DAYS` from the shared traces directory.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from __future__ import annotations
 import logging
 import sys
 import time
+from datetime import datetime
+from pathlib import Path
 
 from desktop_manager.jobs.registry import Trigger, current_environment, default_jobs
 from desktop_manager.jobs.session_windows import boot_time, wait_for_shell
@@ -23,11 +27,15 @@ logger = logging.getLogger(__name__)
 LOG_NAME = "coordinator.log"
 _LOG_LIMIT_BYTES = 512 * 1024
 SHELL_READY_TIMEOUT_SECONDS = 120
+TRACE_KEEP_DAYS = 14
 
 
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     trigger = Trigger(arguments[0]) if arguments else Trigger.TICK
+    from desktop_manager.jobs.runner import new_run_id
+
+    run_id = new_run_id(trigger, datetime.now().astimezone())
     directory = jobs_dir()
     log_path = directory / LOG_NAME
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout = sys.stderr = log
 
         def report(line: str) -> None:
-            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{trigger}] {line}\n")
+            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{run_id}] {line}\n")
             log.flush()
 
         try:
@@ -46,10 +54,31 @@ def main(argv: list[str] | None = None) -> int:
                 report("Explorer shell ready" if ready else "shell probe timed out; continuing")
             from desktop_manager.jobs.runner import run
 
-            return run(default_jobs(current_environment()), trigger, directory, booted=boot_time(), report=report)
+            environment = current_environment()
+            if trigger is Trigger.LOGON:
+                from desktop_manager.runtime import traces_dir
+
+                removed = prune_traces(traces_dir(), keep_days=TRACE_KEEP_DAYS, now=time.time())
+                if removed:
+                    report(f"pruned {removed} trace file(s) older than {TRACE_KEEP_DAYS} days")
+            return run(default_jobs(environment), trigger, directory, booted=boot_time(), report=report, run_id=run_id)
         except Exception:
             logger.exception("Jobs coordinator run crashed (trigger %s)", trigger)
             return 1
+
+
+def prune_traces(directory: Path, *, keep_days: int, now: float) -> int:
+    """Delete `*.ndjson` files under `directory` last written over `keep_days` ago; how many went."""
+    cutoff = now - keep_days * 86400
+    removed = 0
+    for path in directory.rglob("*.ndjson") if directory.is_dir() else ():
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 if __name__ == "__main__":

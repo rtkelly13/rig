@@ -74,6 +74,11 @@ def current_link(root: Path | None = None) -> Path:
     return (root or runtime_root()) / LINK_NAME
 
 
+def traces_dir() -> Path:
+    """Where tools run from a copy write their traces: outside every copy, so they outlive it."""
+    return base_dir() / "traces"
+
+
 def workspace_logs_dir() -> Path:
     """Where Workspace Restore logs when it runs from a copy: outside every copy, so history survives an update."""
     return base_dir() / "workspace-restore" / "logs"

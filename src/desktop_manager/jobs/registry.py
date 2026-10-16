@@ -56,6 +56,8 @@ class Job:
     idle_minutes: int = 0
     #: Exit codes meaning "could not run yet": a tick reruns the job until it exits otherwise, once per boot.
     retry_exit_codes: frozenset[int] = frozenset()
+    #: The `--- `-headed log the job writes its own narrative to, when that is not stdout.
+    detail_log: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +93,8 @@ class Environment:
 
 def default_jobs(env: Environment) -> tuple[Job, ...]:
     """The jobs, in the order a run takes them."""
+    from desktop_manager.chrome.install_location import LOG_NAME, install_root
+
     desktop_manager = env.script("desktop-manager")
     python = str(env.scripts / ("python.exe" if os.name == "nt" else "python"))
     both = frozenset({Trigger.LOGON, Trigger.TICK})
@@ -122,6 +126,7 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             triggers=frozenset({Trigger.TICK}),
             cadence=Cadence.EVERY_RUN,
             timeout_minutes=TICK_MINUTES + 5,
+            detail_log=install_root() / LOG_NAME,
         ),
         Job(
             name="align",
@@ -216,9 +221,9 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
 def current_environment() -> Environment:
     """The environment this process runs in: its own scripts, and the plan its restore uses.
 
-    Run from an installed runtime copy, the plan is the copy's bundled one and
-    restore logs go outside every copy, as `install-startup` arranged; from a
-    checkout, the per-user plan.
+    Run from an installed runtime copy, the plan is the copy's bundled one, and
+    restore logs and the jobs' traces go outside every copy, so they outlive it;
+    from a checkout, the per-user plan.
 
     The personal root is passed to `estate` explicitly. Left to itself, `estate`
     places it beside the checkout its code sits in, which for an installed copy
@@ -232,11 +237,13 @@ def current_environment() -> Environment:
     from desktop_manager.plan import LOG_DIR_ENV, default_plan_path
     from shared_utilities.estate.decisions import default_feed_path
     from shared_utilities.repo_governance.repo_discovery import personal_repos_dir
+    from shared_utilities.tracing import TRACE_HOME_ENV
 
     personal_root = personal_repos_dir()
     if runtime.running_copy(__file__):
         plan = runtime.current_link() / runtime.PLAN_RELATIVE
         os.environ.setdefault(LOG_DIR_ENV, str(runtime.workspace_logs_dir()))
+        os.environ.setdefault(TRACE_HOME_ENV, str(runtime.traces_dir()))
         source = runtime.read_state(runtime.runtime_root()).repo
         if source:
             personal_root = Path(source).parent

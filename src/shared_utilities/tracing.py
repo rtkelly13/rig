@@ -13,6 +13,8 @@ Output lands in the repo's gitignored `temp/`:
 `SHARED_UTILITIES_TRACING=0` turns it off. A tool installed outside the checkout
 names its own directory with `set_trace_dir`; files then land straight in it as
 `<YYYY-MM-DD>.ndjson`. The environment override still wins, so tests stay isolated.
+`SHARED_UTILITIES_TRACE_HOME` replaces only the `temp/traces/sdk` default, below
+both: an installed copy points it outside itself so its traces outlive it.
 
 Spans are buffered in memory and appended on exit, or once the buffer passes
 `_FLUSH_AT`, so an estate-wide sweep costs a handful of writes, not thousands.
@@ -65,6 +67,7 @@ from typing import Literal, TypeIs
 from shared_utilities.typed_json import JsonObject, JsonValue
 
 _ENV_DIR = "SHARED_UTILITIES_TRACE_DIR"
+TRACE_HOME_ENV = "SHARED_UTILITIES_TRACE_HOME"
 _ENV_ENABLED = "SHARED_UTILITIES_TRACING"
 _FLUSH_AT = 2000
 _SNIPPET = 200
@@ -93,7 +96,7 @@ def _enabled() -> bool:
 
 
 def _traces_root() -> pathlib.Path:
-    override = os.environ.get(_ENV_DIR)
+    override = os.environ.get(_ENV_DIR) or os.environ.get(TRACE_HOME_ENV)
     return pathlib.Path(override).expanduser() if override else _REPO_ROOT / "temp" / "traces" / "sdk"
 
 

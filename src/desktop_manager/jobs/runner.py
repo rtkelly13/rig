@@ -5,6 +5,14 @@ generation kept), never in-process: a hung or crashing job then costs only its
 own timeout, and the jobs after it still run. The state file is saved after
 every job, so a run killed part-way keeps what it finished.
 
+Every run has an id (`<trigger>-<YYYYmmdd-HHMMSS>`). It heads the run's section
+of each job log, reaches the job as `RUN_ID_ENV`, and names the run in
+`last-<trigger>.json`, which lists every job the run took or skipped. A job's
+outcome keeps the last line it printed as its summary and, when it failed, the
+end of its output, read from `Job.detail_log` when the job logs there instead of
+to stdout. `jobs status` and `jobs last` then show why a job failed without
+opening a log.
+
 One run at a time holds `run.lock`. A logon run waits for a tick that got there
 first; a tick that finds a run in progress skips, because the next tick is soon.
 """
@@ -13,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -22,7 +31,18 @@ from datetime import datetime
 from pathlib import Path
 
 from desktop_manager.jobs.registry import Job, Trigger
-from desktop_manager.jobs.state import LOCK_NAME, STATE_NAME, Outcome, is_due, read_state, write_state
+from desktop_manager.jobs.state import (
+    LOCK_NAME,
+    STATE_NAME,
+    Decision,
+    Outcome,
+    RunRecord,
+    is_due,
+    last_run_path,
+    read_state,
+    write_run,
+    write_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +50,11 @@ _LOG_LIMIT_BYTES = 512 * 1024
 _CREATE_NO_WINDOW = 0x08000000
 LOGON_LOCK_WAIT_SECONDS = 30 * 60
 TIMED_OUT = 124
+RUN_ID_ENV = "SHARED_UTILITIES_JOB_RUN"
+DETAIL_LINES = 12
+_SUMMARY_CHARS = 200
+_TAIL_BYTES = 64 * 1024
+_SECTION_HEADER = re.compile(r"--- \d")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +64,7 @@ class Planned:
     reason: str
 
 
-Execute = Callable[[Job, Path], int]
+Execute = Callable[[Job, Path, str], int]
 IdleSeconds = Callable[[], float]
 
 
@@ -83,6 +108,10 @@ def _retry(job: Job, trigger: Trigger, last: Outcome | None, *, booted: datetime
     return f"retry: last run exited {last.returncode}"
 
 
+def new_run_id(trigger: Trigger, now: datetime) -> str:
+    return f"{trigger}-{now:%Y%m%d-%H%M%S}"
+
+
 def run(
     jobs: Iterable[Job],
     trigger: Trigger,
@@ -95,6 +124,7 @@ def run(
     idle_seconds: IdleSeconds | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     report: Callable[[str], None] = print,
+    run_id: str | None = None,
 ) -> int:
     """Run the due jobs; 0 when every job that ran succeeded, else 1.
 
@@ -112,24 +142,40 @@ def run(
         if not acquired:
             report(f"another jobs run holds {directory / LOCK_NAME}; skipping this {trigger} run")
             return 0
+        started = clock()
+        run_id = run_id or new_run_id(trigger, started)
         state_path = directory / STATE_NAME
+        record_path = last_run_path(directory, trigger)
         state = read_state(state_path)
-        failed = False
-        for item in plan(jobs, trigger, state, now=clock(), booted=booted, only=only, force=force):
-            if not item.run:
-                report(f"skip {item.job.name}: {item.reason}")
-                continue
-            busy = None if item.reason == "requested" else _busy(item.job, idle_seconds)
-            if busy:
-                report(f"skip {item.job.name}: {busy}")
+        decisions: list[Decision] = []
+
+        def save(finished: datetime | None) -> None:
+            stamp = None if finished is None else finished.isoformat(timespec="seconds")
+            write_run(
+                record_path,
+                RunRecord(run_id, str(trigger), started.isoformat(timespec="seconds"), stamp, tuple(decisions)),
+            )
+
+        for item in plan(jobs, trigger, state, now=started, booted=booted, only=only, force=force):
+            busy = None if not item.run or item.reason == "requested" else _busy(item.job, idle_seconds)
+            if not item.run or busy:
+                reason = busy or item.reason
+                report(f"skip {item.job.name}: {reason}")
+                decisions.append(Decision(item.job.name, ran=False, reason=reason))
                 continue
             report(f"run  {item.job.name} ({item.reason})")
-            outcome = _run_one(item.job, trigger, directory / "logs", execute, clock)
+            # Recorded before the job starts, so a run killed part way still shows in `jobs last`.
+            save(None)
+            outcome = _run_one(item.job, trigger, directory / "logs", execute, clock, run_id)
             state[item.job.name] = outcome
             write_state(state_path, state)
+            decisions.append(Decision(item.job.name, ran=True, reason=item.reason, outcome=outcome))
+            save(None)
             report(f"     {item.job.name}: {_describe(outcome)}")
-            failed = failed or not outcome.ok
-    return 1 if failed else 0
+            for line in outcome.detail:
+                report(f"       | {line}")
+        save(clock())
+    return 1 if any(item.outcome is not None and not item.outcome.ok for item in decisions) else 0
 
 
 def _busy(job: Job, idle_seconds: IdleSeconds) -> str | None:
@@ -150,43 +196,84 @@ def machine_idle_seconds() -> float:
     return idle_seconds()
 
 
-def _run_one(job: Job, trigger: Trigger, logs: Path, execute: Execute, clock: Callable[[], datetime]) -> Outcome:
+def _run_one(
+    job: Job, trigger: Trigger, logs: Path, execute: Execute, clock: Callable[[], datetime], run_id: str
+) -> Outcome:
     started = clock()
     begun = time.monotonic()
+    before = _modified(job.detail_log)
     try:
-        returncode = execute(job, logs)
+        returncode = execute(job, logs, run_id)
         error = None
     except Exception as exc:
         logger.error("Job %s crashed", job.name, exc_info=True)
         returncode = None
         error = f"{type(exc).__name__}: {exc}"
+    printed = run_output(log_path(logs, job), run_id)
+    # Its own log's last section explains this run only if this run wrote to it.
+    if job.detail_log is not None and not printed and _modified(job.detail_log) != before:
+        printed = run_output(job.detail_log)
+    failed = returncode != 0 or error is not None
     return Outcome(
         started=started.isoformat(timespec="seconds"),
         seconds=round(time.monotonic() - begun, 1),
         returncode=returncode,
         trigger=str(trigger),
         error=error,
+        run_id=run_id,
+        summary=printed[-1][:_SUMMARY_CHARS] if printed else None,
+        detail=tuple(printed[-DETAIL_LINES:]) if failed else (),
     )
+
+
+def _modified(path: Path | None) -> int | None:
+    try:
+        return None if path is None else path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def run_output(path: Path, run_id: str | None = None) -> list[str]:
+    """The non-blank lines of one section of a log headed `--- <timestamp> ...`: the one naming `run_id`, else the last.
+
+    Empty when the log is missing or, given `run_id`, has no section for it.
+    """
+    try:
+        with path.open("rb") as handle:
+            size = handle.seek(0, 2)
+            _ = handle.seek(max(0, size - _TAIL_BYTES))
+            text = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    lines = text.splitlines()
+    headers = [index for index, line in enumerate(lines) if _SECTION_HEADER.match(line)]
+    chosen = [index for index in headers if run_id is None or f"[{run_id}]" in lines[index]]
+    if not chosen:
+        return []
+    start = chosen[-1] + 1
+    end = next((index for index in headers if index > chosen[-1]), len(lines))
+    return [line.rstrip() for line in lines[start:end] if line.strip() and not line.startswith("--- ")]
 
 
 def _describe(outcome: Outcome) -> str:
     if outcome.error:
         return f"error after {outcome.seconds:.0f}s: {outcome.error}"
-    return f"exit {outcome.returncode} after {outcome.seconds:.0f}s"
+    described = f"exit {outcome.returncode} after {outcome.seconds:.0f}s"
+    return f"{described}: {outcome.summary}" if outcome.summary else described
 
 
 def log_path(logs: Path, job: Job) -> Path:
     return logs / f"{job.name}.log"
 
 
-def execute_subprocess(job: Job, logs: Path) -> int:
-    """Run `job` with no console window, appending its output to its log."""
+def execute_subprocess(job: Job, logs: Path, run_id: str) -> int:
+    """Run `job` with no console window, appending its output to its log under a header naming `run_id`."""
     path = log_path(logs, job)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and path.stat().st_size > _LOG_LIMIT_BYTES:
         path.replace(path.with_suffix(".log.1"))
     with path.open("a", encoding="utf-8") as log:
-        log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(job.argv)}\n")
+        log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} [{run_id}] {' '.join(job.argv)}\n")
         log.flush()
         try:
             completed = subprocess.run(
@@ -196,7 +283,7 @@ def execute_subprocess(job: Job, logs: Path) -> int:
                 stderr=subprocess.STDOUT,
                 timeout=job.timeout_minutes * 60,
                 creationflags=_CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                env={**os.environ, "PYTHONIOENCODING": "utf-8", RUN_ID_ENV: run_id},
                 check=False,
             )
         except subprocess.TimeoutExpired:
