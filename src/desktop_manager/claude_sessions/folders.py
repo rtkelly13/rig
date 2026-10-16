@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -16,9 +16,6 @@ class FolderFacts:
     branch: str | None = None
     #: True for a linked worktree (`git worktree add`), False for a main checkout.
     is_worktree: bool = False
-
-    def as_dict(self) -> dict[str, object]:
-        return asdict(self)
 
 
 def _git(path: str, *args: str) -> str | None:

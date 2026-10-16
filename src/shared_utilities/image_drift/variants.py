@@ -13,7 +13,7 @@ therefore raises, and callers that want a default pass `None`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -71,7 +71,7 @@ class UnknownVariantError(ValueError):
     """Raised when a builder is asked for a variant it does not declare."""
 
 
-def resolve_variant(variant: str | None, variants: Mapping[str, object], default: str) -> str:
+def resolve_variant(variant: str | None, variants: Collection[str], default: str) -> str:
     """Resolve a requested variant key against a builder's declared variants.
 
     Args:

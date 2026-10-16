@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import time
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -47,11 +46,15 @@ def _load_frontmatter(path: Path) -> frontmatter.Post:
     return frontmatter.load(str(path))
 
 
+def _blank_post() -> frontmatter.Post:
+    return frontmatter.Post("")
+
+
 @dataclass(frozen=True, slots=True)
 class _LoadedNote:
     """A note's frontmatter and the lint codes it opts out of, or why it could not be read."""
 
-    metadata: Mapping[str, object] = field(default_factory=dict[str, object])
+    post: frontmatter.Post = field(default_factory=_blank_post)
     meta: NoteMeta = field(default_factory=NoteMeta)
     ignored_codes: frozenset[str] = frozenset()
     error: Exception | None = None
@@ -117,11 +120,11 @@ class VaultLinter:
 
     def _load_note(self, md_file: Path) -> _LoadedNote:
         try:
-            metadata: dict[str, object] = _load_frontmatter(md_file).metadata
+            post = _load_frontmatter(md_file)
         except FRONTMATTER_ERRORS as exc:
             return _LoadedNote(error=exc)
-        meta = read_note_meta(metadata)
-        return _LoadedNote(metadata, meta, _ignored_codes(meta.lint_ignore or meta.lint_ignore_kebab))
+        meta = read_note_meta(post.metadata)
+        return _LoadedNote(post, meta, _ignored_codes(meta.lint_ignore or meta.lint_ignore_kebab))
 
     def _is_ignored(self, ignored_codes: frozenset[str], code: str) -> bool:
         return code.upper() in ignored_codes or "ALL" in ignored_codes or "TVS" in ignored_codes
@@ -308,7 +311,7 @@ class VaultLinter:
                 continue
 
             note = self._load_note(md_file)
-            post, ignored_codes, exc = note.metadata, note.ignored_codes, note.error
+            post, ignored_codes, exc = note.post, note.ignored_codes, note.error
             if exc is not None:
                 failures.append(
                     self._build_metadata_failure(
@@ -421,8 +424,8 @@ class VaultLinter:
                 orig_metadata = post.metadata.copy()
 
                 # Helper to check if a field is functionally empty
-                def is_field_empty(metadata: dict[str, object], f: str) -> bool:
-                    v = metadata.get(f)
+                def is_field_empty(post: frontmatter.Post, f: str) -> bool:
+                    v = post.get(f)
                     if v is None:
                         return True
                     if isinstance(v, str) and not v.strip():
@@ -439,9 +442,9 @@ class VaultLinter:
                     note_type = suggested
 
                 # 2. Backfill 'status' and 'created' (Common for all)
-                if is_field_empty(post.metadata, "status"):
+                if is_field_empty(post, "status"):
                     post.metadata["status"] = "active"
-                if is_field_empty(post.metadata, "created"):
+                if is_field_empty(post, "created"):
                     mtime = md_file.stat().st_mtime
                     post.metadata["created"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
 
@@ -454,13 +457,13 @@ class VaultLinter:
 
                 if source_match:
                     has_url_in_body = True
-                    if note_type == "resource" and is_field_empty(post.metadata, "source"):
+                    if note_type == "resource" and is_field_empty(post, "source"):
                         post.metadata["source"] = source_match.group(1)
 
                 # 3b. Hub Refinement (If no source found and no URL in body, it's likely a hub)
                 if (
                     note_type == "resource"
-                    and is_field_empty(post.metadata, "source")
+                    and is_field_empty(post, "source")
                     and not has_url_in_body
                     and "Resources" in rel_str
                 ):
@@ -468,7 +471,7 @@ class VaultLinter:
                     note_type = "resource-hub"
 
                 # 3c. Social Source Restoration
-                if note_type == "social" and is_field_empty(post.metadata, "source"):
+                if note_type == "social" and is_field_empty(post, "source"):
                     article = meta.related_article
                     if article:
                         article_name = re.sub(r"\[\[(.*?)\]\]", r"\1", article).replace(".md", "").strip()

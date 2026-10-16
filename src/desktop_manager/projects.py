@@ -25,7 +25,7 @@ from pathlib import Path
 
 from pydantic import StrictBool, StrictStr
 
-from desktop_manager.models import JsonObject, JsonValue
+from desktop_manager.models import JsonValue
 from shared_utilities import tracing
 from shared_utilities.typed_json import load_json, try_decode
 
@@ -367,8 +367,7 @@ def generate_vscode_workspace(output_path: Path | None = None) -> Path:
         relative = os.path.relpath(project.path, repo_root).replace(os.sep, "/")
         folders.append({"path": relative, "name": project.name})
 
-    workspace: JsonObject = {"folders": folders, "settings": {}}
-    target.write_text(json.dumps(workspace, indent=2) + "\n", encoding="utf-8")
+    target.write_text(json.dumps({"folders": folders, "settings": {}}, indent=2) + "\n", encoding="utf-8")
     return target
 
 

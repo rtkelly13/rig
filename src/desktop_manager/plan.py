@@ -21,7 +21,6 @@ from desktop_manager.models import (
     DesktopPlan,
     DictOrEmpty,
     FeatureFlag,
-    JsonObject,
     JsonValue,
     LaunchEntry,
     LaunchItem,
@@ -235,30 +234,9 @@ def save_plan_bundle(plan: WorkspacePlan, path: Path, *, desktop_dir_name: str =
         desktop_path = desktop_dir / f"{file_name}.json"
         desktop_path.write_text(json.dumps(desktop.to_dict(), indent=2) + "\n", encoding="utf-8")
         relative_path = Path(os.path.relpath(desktop_path, path.parent)).as_posix()
-        ref: JsonObject = {"path": relative_path}
-        if desktop.feature:
-            ref["feature"] = desktop.feature
-        if desktop.disabled:
-            ref["disabled"] = True
-        desktop_refs.append(ref)
+        desktop_refs.append(desktop.bundle_ref(relative_path))
 
-    bundle_root: JsonObject = {
-        "version": plan.version,
-        "switch_delay_ms": plan.switch_delay_ms,
-        "bundle": {"desktops": desktop_refs},
-    }
-    if plan.workspace:
-        bundle_root["workspace"] = plan.workspace
-    if plan.personal_workspace:
-        bundle_root["personal-workspace"] = plan.personal_workspace
-    if plan.notes:
-        bundle_root["notes"] = [*plan.notes]
-    if plan.aliases:
-        bundle_root["aliases"] = {**plan.aliases}
-    if plan.features:
-        bundle_root["features"] = dict[str, JsonValue](plan.features)
-
-    path.write_text(json.dumps(bundle_root, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(plan.bundle_root(desktop_refs), indent=2) + "\n", encoding="utf-8")
 
 
 def load_machine_plan_template(workspace: Path, *, personal_workspace: Path | None = None) -> WorkspacePlan:

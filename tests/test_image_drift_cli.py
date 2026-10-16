@@ -31,20 +31,20 @@ def _candidate(
     composite: float = 12.0,
     *,
     description: str = "A description",
-) -> dict[str, object]:
-    return {
-        "key": key,
-        "name": name,
-        "short_name": name.split(":", maxsplit=1)[0],
-        "description": description,
-        "composite_pct": composite,
-        "full_pct": composite - 1.0,
-        "per_feature": {region.key: composite for region in REGIONS},
-        "hero": PIXEL,
-        "feature_crops": {region.key: PIXEL for region in REGIONS},
-        "badge_class": cli_gallery._badge_class(composite),
-        "is_chosen": True,
-    }
+) -> cli_gallery._CandidateView:
+    return cli_gallery._CandidateView(
+        key=key,
+        name=name,
+        short_name=name.split(":", maxsplit=1)[0],
+        description=description,
+        composite_pct=composite,
+        full_pct=composite - 1.0,
+        per_feature={region.key: composite for region in REGIONS},
+        hero=PIXEL,
+        feature_crops={region.key: PIXEL for region in REGIONS},
+        badge_class=cli_gallery._badge_class(composite),
+        is_chosen=True,
+    )
 
 
 def _context(**overrides: object) -> dict[str, object]:
@@ -79,7 +79,7 @@ def test_template_directory_ships_with_the_package() -> None:
 @pytest.mark.parametrize("template", ["wave_gallery.html.jinja", "single_gallery.html.jinja"])
 def test_gallery_renders_self_contained_html(template: str) -> None:
     """No external stylesheet or script: the file must open straight from disk."""
-    html = cli_gallery._render_gallery(template, _context())
+    html = cli_gallery._render_gallery(template, **_context())
     assert html.startswith("<!DOCTYPE html>")
     assert "<style>" in html
     assert "<link" not in html
@@ -88,9 +88,35 @@ def test_gallery_renders_self_contained_html(template: str) -> None:
     assert "--color-ink" in html  # Tailwind @theme token
 
 
+def test_choose_gallery_renders_candidate_records() -> None:
+    chips = [cli_gallery._SizeChip(64, PIXEL), cli_gallery._SizeChip(32, PIXEL)]
+    choice = cli_gallery._ChoiceView(
+        key="woven",
+        name="Woven <grid>",
+        description="Interlaced strands",
+        hero=PIXEL,
+        sizes=chips,
+        spec=[cli_gallery._SpecRow("tiling", "hex")],
+        is_current=True,
+    )
+    html = cli_gallery._render_gallery(
+        "choose_gallery.html.jinja",
+        project_name="Parquet.SourceGenerator",
+        reference_name="icon.jpg",
+        reference_hero=PIXEL,
+        reference_sizes=chips,
+        candidates=[choice],
+        socket_sheet="",
+    )
+    assert "Woven &lt;grid&gt;" in html
+    assert "woven at 32px" in html
+    assert "--variant woven" in html
+    assert "hex" in html
+
+
 def test_wave_gallery_includes_the_reference_hero() -> None:
     """The original regression: the gallery scored fidelity without showing the source."""
-    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context())
     assert "Canonical Reference" in html
     assert "icon.jpg" in html
     assert html.count(PIXEL) >= 2
@@ -98,31 +124,31 @@ def test_wave_gallery_includes_the_reference_hero() -> None:
 
 def test_labels_are_escaped_by_the_template() -> None:
     """Region labels are plain text, so the template must do the escaping."""
-    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context())
     assert "Alpha &amp; Ampersand" in html
     assert "&lt;beta&gt;" in html
     assert "<beta>" not in html
 
 
 def test_reference_box_override_is_flagged_in_the_matrix() -> None:
-    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context())
     assert "reference box offset" in html
 
 
 def test_tie_banner_appears_only_when_tied() -> None:
-    tied = cli_gallery._render_gallery("wave_gallery.html.jinja", _context(tied=True, spread=0.1))
+    tied = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context(tied=True, spread=0.1))
     assert "statistically indistinguishable" in tied
     assert "Default (tied)" in tied
     assert "Best Match" not in tied
 
-    ranked = cli_gallery._render_gallery("wave_gallery.html.jinja", _context(tied=False, spread=3.0))
+    ranked = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context(tied=False, spread=3.0))
     assert "statistically indistinguishable" not in ranked
     assert "Best Match" in ranked
 
 
 def test_rendering_is_deterministic() -> None:
-    first = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
-    second = cli_gallery._render_gallery("wave_gallery.html.jinja", _context())
+    first = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context())
+    second = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context())
     assert first == second
 
 
@@ -131,7 +157,7 @@ def test_every_candidate_appears_in_the_feature_matrix() -> None:
         _candidate(key="a", name="Candidate A: One", composite=10.0),
         _candidate(key="b", name="Candidate B: Two", composite=20.0),
     ]
-    html = cli_gallery._render_gallery("wave_gallery.html.jinja", _context(candidates=candidates))
+    html = cli_gallery._render_gallery("wave_gallery.html.jinja", **_context(candidates=candidates))
     for region in REGIONS:
         assert region.label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") in html
     assert html.count("Candidate A") >= len(REGIONS)

@@ -8,6 +8,8 @@ by string key and the other gated rules below. The full plan, with the starting 
 ## Banned
 
 - `dict[str, Any]`, `Mapping[str, Any]`, and bare `dict` or `list` used as a record.
+- `dict[str, object]`, `Mapping[str, object]`, `MutableMapping[str, object]` and the `JsonObject` aliases, outside the
+  output serializers and foreign-config round-trips in `loose-dict-allow`.
 - Fixed-length tuples in any annotation: `tuple[A, B]`, `-> tuple[X, Y]`, `list[tuple[str, int]]`, tuple dict keys.
 - `NamedTuple` and `namedtuple`. They still allow positional unpacking and index access.
 - Explicit `Any` outside a boundary module, and any value whose inferred type is `Any`.
@@ -32,6 +34,10 @@ by string key and the other gated rules below. The full plan, with the starting 
   replace a tuple key.
 
 - A recursive `JsonValue` alias for payloads that really are free-form and passed through unchanged.
+
+- `JsonObject` (`dict[str, JsonValue]`) or `dict[str, object]` only where a module builds JSON output from typed
+  records (`to_dict`, `to_json`, OTLP or API payloads) or rewrites a config file another tool owns and must keep its
+  unknown keys. Those modules are listed in `loose-dict-allow`. Everywhere else, decode into a dataclass.
 
 ## Decoding patterns
 
@@ -87,6 +93,7 @@ whole value (a wrong shape or a model-level check); `_decode` falls back to "exp
 | `uv run ratchet` `json-loads`, `yaml-load` | any reference to `json.load`/`json.loads` or a `yaml.*load*` function | `[tool.repo-health.ratchet] boundary-modules`: `typed_json.py` and `typed_yaml.py` |
 | `uv run ratchet` `isinstance-dict` | `isinstance(x, dict)`, alone or in a tuple | the same `boundary-modules` |
 | `uv run ratchet` `str-key-get`, `str-key-subscript` | reads by string literal: `x.get("k")` and a Load-context `x["k"]` | `os.environ`, and `[tool.repo-health.ratchet] str-key-receivers`: `self.headers` |
+| `uv run ratchet` `loose-dict` | `dict[str, object]`, `Mapping[str, object]`, `MutableMapping[str, object]` and the `loose-dict-aliases` (`JsonObject`) in any annotation, type alias or type argument (`try_decode(dict[str, object], ...)`) | the `boundary-modules`, and `[tool.repo-health.ratchet] loose-dict-allow`: the JSON output serializers and foreign-config round-trips |
 | ruff `BLE001` | `except Exception` | none |
 | ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |
 
@@ -101,6 +108,14 @@ that really are homogeneous string-keyed maps rather than records: an exact dott
 Keep it short and say why in the PR that adds an entry. `self.headers` is there because `BaseHTTPRequestHandler`
 headers are a case-insensitive `email.message.Message`, which a dataclass decode cannot match by name. `uv run ratchet
 --report` prints every rule's total.
+
+`loose-dict` catches decoding into `dict[str, object]` and then picking it apart by hand. Decode into a dataclass
+instead: `dict[str, Lenient[Record]]` for a map of records, a `BeforeValidator` for an odd shape. A Jinja context
+becomes a dataclass too, since templates read attributes and keys the same way. `loose-dict-allow` lists whole files,
+so add one only when the loose dict is the module's job: building JSON output from typed records, or editing a config
+file another tool owns (Claude `settings.json`, the opencode config, Obsidian plugin data) where unknown keys must
+survive. If only one function in a module needs it, move that function to a serializer module rather than listing
+the module.
 
 `uv run ratchet` is the `type-ratchet` package in `packages/type-ratchet`; see its
 [README](../packages/type-ratchet/README.md) for every rule and config key.

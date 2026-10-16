@@ -88,8 +88,8 @@ def resolve_app(entry: EntryPoint) -> typer.Typer | None:
     module = importlib.import_module(entry.module)
     if entry.function != "main":
         return None
-    members: dict[str, object] = vars(module)
-    apps = [value for value in members.values() if isinstance(value, typer.Typer)]
+    members = list[object](vars(module).values())
+    apps = [value for value in members if isinstance(value, typer.Typer)]
     mounted = {id(group.typer_instance) for app in apps for group in app.registered_groups}
     roots = [app for app in apps if id(app) not in mounted]
     if len(roots) != 1:

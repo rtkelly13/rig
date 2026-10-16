@@ -24,8 +24,22 @@ _LONG_MODULE_LINES = "long-module-lines"
 _PRAGMA_ALLOW = "pyright-pragma-allow"
 _BOUNDARY_MODULES = "boundary-modules"
 _STR_KEY_RECEIVERS = "str-key-receivers"
+_LOOSE_DICT_ALIASES = "loose-dict-aliases"
+_LOOSE_DICT_ALLOW = "loose-dict-allow"
 _HINT = "hint"
-_KEYS = frozenset({_PATHS, _DISABLE, _LONG_MODULE_LINES, _PRAGMA_ALLOW, _BOUNDARY_MODULES, _STR_KEY_RECEIVERS, _HINT})
+_KEYS = frozenset(
+    {
+        _PATHS,
+        _DISABLE,
+        _LONG_MODULE_LINES,
+        _PRAGMA_ALLOW,
+        _BOUNDARY_MODULES,
+        _STR_KEY_RECEIVERS,
+        _LOOSE_DICT_ALIASES,
+        _LOOSE_DICT_ALLOW,
+        _HINT,
+    }
+)
 
 
 class ConfigError(ValueError):
@@ -48,6 +62,10 @@ class RatchetConfig:
     """Repo-relative paths allowed to parse raw JSON/YAML and narrow it with `isinstance(x, dict)`."""
     str_key_receivers: frozenset[str] = frozenset()
     """Dotted receivers that are homogeneous string-keyed maps, not records; `*.attr` matches any `x.attr`."""
+    loose_dict_aliases: frozenset[str] = frozenset()
+    """Type alias names that `loose-dict` counts like `dict[str, object]`, wherever they are referenced."""
+    loose_dict_allow: tuple[str, ...] = ()
+    """Repo-relative paths or `fnmatch` globs that may keep loose dicts: output serializers and config round-trips."""
     hint: str = DEFAULT_HINT
     """Printed after the violations, typically a pointer to the repo's own guidance."""
 
@@ -130,6 +148,8 @@ def parse_config(document: dict[str, object]) -> RatchetConfig:
         pyright_pragma_allow=frozenset(_strings(table, _PRAGMA_ALLOW) or ()),
         boundary_modules=frozenset(_strings(table, _BOUNDARY_MODULES) or ()),
         str_key_receivers=frozenset(_strings(table, _STR_KEY_RECEIVERS) or ()),
+        loose_dict_aliases=frozenset(_strings(table, _LOOSE_DICT_ALIASES) or ()),
+        loose_dict_allow=_strings(table, _LOOSE_DICT_ALLOW) or (),
         hint=_string(table, _HINT, DEFAULT_HINT),
     )
 

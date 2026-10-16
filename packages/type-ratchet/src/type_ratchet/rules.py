@@ -34,9 +34,10 @@ class Rule(StrEnum):
     JSON_LOADS = "json-loads"
     YAML_LOAD = "yaml-load"
     PYRIGHT_PRAGMA = "pyright-pragma"
+    LOOSE_DICT = "loose-dict"
 
 
-BOUNDARY_RULES: frozenset[Rule] = frozenset({Rule.JSON_LOADS, Rule.YAML_LOAD, Rule.ISINSTANCE_DICT})
+BOUNDARY_RULES: frozenset[Rule] = frozenset({Rule.JSON_LOADS, Rule.YAML_LOAD, Rule.ISINSTANCE_DICT, Rule.LOOSE_DICT})
 """Rules a designated boundary module may break: it is where raw parsed data is turned into typed shapes."""
 
 _JSON_LOADERS = frozenset({"json.loads", "json.load"})
@@ -54,6 +55,16 @@ _YAML_LOADERS = frozenset(
     )
 )
 _ENVIRON = frozenset({"os.environ"})
+_LOOSE_MAPS = frozenset(
+    {
+        "dict",
+        "typing.Dict",
+        "typing.Mapping",
+        "typing.MutableMapping",
+        "collections.abc.Mapping",
+        "collections.abc.MutableMapping",
+    }
+)
 
 
 @dataclass(slots=True)
@@ -61,7 +72,9 @@ class _Visitor(ast.NodeVisitor):
     aliases: dict[str, str]
     bindings: dict[str, frozenset[str]] = field(default_factory=dict[str, frozenset[str]])
     str_key_receivers: frozenset[str] = frozenset()
+    loose_dict_aliases: frozenset[str] = frozenset()
     counts: Counter[Rule] = field(default_factory=Counter[Rule])
+    _in_alias_definition: bool = False
 
     def _is_map_receiver(self, node: ast.expr) -> bool:
         """A receiver read by string key because it is a homogeneous map (the environment, or configured)."""
@@ -90,12 +103,43 @@ class _Visitor(ast.NodeVisitor):
 
     @override
     def visit_Name(self, node: ast.Name) -> None:
+        self._loose_alias(node)
         self._loader(node)
 
     @override
     def visit_Attribute(self, node: ast.Attribute) -> None:
+        self._loose_alias(node)
         if not self._loader(node):
             self.generic_visit(node)
+
+    def _loose_alias(self, node: ast.Name | ast.Attribute) -> None:
+        """A read of a configured loose-dict alias, however it is imported or qualified."""
+        if isinstance(node.ctx, ast.Load) and self._name(node).rpartition(".")[2] in self.loose_dict_aliases:
+            self.counts[Rule.LOOSE_DICT] += 1
+
+    def _is_loose_dict(self, node: ast.AST) -> bool:
+        """`dict[str, object]`, `Mapping[str, object]` or `MutableMapping[str, object]`, however it is imported."""
+        if self._in_alias_definition or not isinstance(node, ast.Subscript):
+            return False
+        name = self._name(node.value)
+        if name not in _LOOSE_MAPS and f"typing.{name}" not in _LOOSE_MAPS:
+            return False
+        elts = node.slice.elts if isinstance(node.slice, ast.Tuple) else []
+        return len(elts) == 2 and _dotted_name(elts[0]) == "str" and _dotted_name(elts[1]) == "object"
+
+    def _defines_loose_alias(self, target: ast.expr) -> bool:
+        return isinstance(target, ast.Name) and target.id in self.loose_dict_aliases
+
+    def _visit_definition(self, node: ast.AST, defines_alias: bool) -> None:
+        """The value of a configured alias's own definition is not counted: that is where the alias is declared."""
+        outer = self._in_alias_definition
+        self._in_alias_definition = outer or defines_alias
+        self.generic_visit(node)
+        self._in_alias_definition = outer
+
+    @override
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self._visit_definition(node, any(self._defines_loose_alias(target) for target in node.targets))
 
     def _name(self, node: ast.expr) -> str:
         """Dotted name with its first segment resolved through the module's imports."""
@@ -121,13 +165,17 @@ class _Visitor(ast.NodeVisitor):
 
     @override
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        self._annotation(node.annotation)
-        self.generic_visit(node)
+        defines_alias = self._defines_loose_alias(node.target)
+        if not defines_alias:
+            self._annotation(node.annotation)
+        self._visit_definition(node, defines_alias)
 
     @override
     def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
-        self._annotation(node.value)
-        self.generic_visit(node)
+        defines_alias = self._defines_loose_alias(node.name)
+        self._visit_definition(node, defines_alias)
+        if not defines_alias:
+            self._annotation(node.value)
 
     @override
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
@@ -163,16 +211,26 @@ class _Visitor(ast.NodeVisitor):
         is_str_key = isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)
         if is_read and is_str_key and not is_literal and not self._is_map_receiver(node.value):
             self.counts[Rule.STR_KEY_SUBSCRIPT] += 1
+        if self._is_loose_dict(node):
+            self.counts[Rule.LOOSE_DICT] += 1
         self.generic_visit(node)
 
-    def _annotation(self, node: ast.expr | None) -> None:
+    def _annotation(self, node: ast.expr | None, quoted: bool = False) -> None:
+        """Annotation-only rules; inside a quoted annotation the loose-dict check runs too, as no visitor reaches it."""
         if node is None:
             return
         for sub in ast.walk(node):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-                self._annotation(_parse_quoted(sub.value))
+                self._annotation(_parse_quoted(sub.value), quoted=True)
             elif self._is_fixed_tuple(sub):
                 self.counts[Rule.FIXED_TUPLE] += 1
+            if quoted and (self._is_loose_dict(sub) or self._is_quoted_alias(sub)):
+                self.counts[Rule.LOOSE_DICT] += 1
+
+    def _is_quoted_alias(self, node: ast.AST) -> bool:
+        return isinstance(node, ast.Name | ast.Attribute) and (
+            self._name(node).rpartition(".")[2] in self.loose_dict_aliases
+        )
 
     def _is_fixed_tuple(self, node: ast.AST) -> bool:
         """`tuple[A, B]` and `Tuple[A]` are shapes; `tuple[T, ...]` is a sequence and allowed."""
@@ -265,10 +323,11 @@ def count_source(
     source: str,
     str_key_receivers: frozenset[str] = frozenset(),
     long_module_lines: int = DEFAULT_LONG_MODULE_LINES,
+    loose_dict_aliases: frozenset[str] = frozenset(),
 ) -> Counter[Rule]:
     """Count every rule's occurrences in one module's source."""
     tree = ast.parse(source)
-    visitor = _Visitor(_import_aliases(tree), _import_bindings(tree), str_key_receivers)
+    visitor = _Visitor(_import_aliases(tree), _import_bindings(tree), str_key_receivers, loose_dict_aliases)
     visitor.visit(tree)
     counts = visitor.counts
     for comment in _comments(source):

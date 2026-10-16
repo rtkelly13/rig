@@ -25,12 +25,13 @@ def test_detect_repo_metadata_fallback(tmp_path: pathlib.Path):
 
 @pytest.mark.ci
 def test_render_policy_template():
-    context = {
-        "repo_name": "rtkelly13/Parquet.TypeProvider",
-        "license": "MIT",
-        "supported_runtimes": ".NET 8 & .NET 9",
-        "author_email": "test@example.com",
-    }
+    context = RepoMetadata(
+        repo_name="rtkelly13/Parquet.TypeProvider",
+        is_public=True,
+        license="MIT",
+        supported_runtimes=".NET 8 & .NET 9",
+        author_email="test@example.com",
+    )
     rendered = render_policy_template("AI_POLICY.md.jinja", context)
     assert "rtkelly13/Parquet.TypeProvider" in rendered
     assert ".NET 8 & .NET 9" in rendered

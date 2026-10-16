@@ -15,8 +15,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from shared_utilities.typed_json import load_json, try_decode
 
@@ -143,13 +142,29 @@ class _GhDeployReviewers:
     reviewers: list[_GhReviewerEntry]
 
 
-def _gh_api(method: str, endpoint: str, payload: Mapping[str, object] | None = None) -> _GhCall:
+@dataclass(frozen=True, slots=True)
+class _WaitTimerBody:
+    wait_timer: int
+
+
+@dataclass(frozen=True, slots=True)
+class _ReviewerBody:
+    id: int
+    reviewer_type: str = "User"
+
+
+@dataclass(frozen=True, slots=True)
+class _ReviewersBody:
+    reviewers: list[_ReviewerBody]
+
+
+def _gh_api(method: str, endpoint: str, payload: _WaitTimerBody | _ReviewersBody | None = None) -> _GhCall:
     """Run one `gh api` call; ``body`` is the parsed JSON, or ``None`` when there was none."""
     cmd = ["gh", "api", "-X", method, endpoint]
     if payload is not None:
         cmd.extend(["--input", "-"])
     res = subprocess.run(
-        cmd, input=json.dumps(payload) if payload is not None else None, capture_output=True, text=True
+        cmd, input=json.dumps(asdict(payload)) if payload is not None else None, capture_output=True, text=True
     )
     body: object = None
     if res.stdout.strip():
@@ -212,7 +227,7 @@ def sync_repo_environments(
         policy = desired[action.environment]
         if action.kind == "create":
             call = _gh_api(
-                "PUT", f"repos/{repo_name}/environments/{action.environment}", {"wait_timer": policy.wait_timer}
+                "PUT", f"repos/{repo_name}/environments/{action.environment}", _WaitTimerBody(policy.wait_timer)
             )
             log.append(
                 f"created {action.environment}"
@@ -224,7 +239,7 @@ def sync_repo_environments(
             call = _gh_api(
                 "PUT",
                 f"repos/{repo_name}/environments/{action.environment}",
-                {"wait_timer": policy.wait_timer},
+                _WaitTimerBody(policy.wait_timer),
             )
             log.append(
                 f"updated wait_timer on {action.environment}"
@@ -233,19 +248,19 @@ def sync_repo_environments(
             )
 
         elif action.kind == "add-reviewers" and policy.reviewers:
-            reviewers: list[dict[str, object]] = []
+            reviewers: list[_ReviewerBody] = []
             for login in policy.reviewers:
                 uid = _user_id(login)
                 if uid is None:
                     log.append(f"FAILED add-reviewers {action.environment}: cannot resolve user {login}")
                     reviewers = []
                     break
-                reviewers.append({"reviewer_type": "User", "id": uid})
+                reviewers.append(_ReviewerBody(id=uid))
             if reviewers:
                 call = _gh_api(
                     "PATCH",
                     f"repos/{repo_name}/environments/{action.environment}/deploy_reviewers",
-                    {"reviewers": reviewers},
+                    _ReviewersBody(reviewers),
                 )
                 if call.code != 0:
                     log.append(f"FAILED add-reviewers {action.environment}: {call.stderr}")

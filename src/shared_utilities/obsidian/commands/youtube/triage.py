@@ -36,7 +36,7 @@ from shared_utilities.tracing import init_tracing, span, submit
 from shared_utilities.typed_json import Lenient, decode_json, try_decode
 
 if TYPE_CHECKING:
-    from typesafe_sdk import Question, SystemOneResponse
+    from typesafe_sdk import Answer, Question, SystemOneResponse
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -144,7 +144,7 @@ def _write_cache(cache_path: Path, cache: Mapping[str, TriageResult]) -> None:
     cache_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-def _answer[T](answers: Mapping[str, object], key: str, kind: type[T]) -> T:
+def _answer[T](answers: Mapping[str, Answer], key: str, kind: type[T]) -> T:
     """Return ``answers[key]`` narrowed to the answer type its question was asked as."""
     answer = answers[key]
     if not isinstance(answer, kind):

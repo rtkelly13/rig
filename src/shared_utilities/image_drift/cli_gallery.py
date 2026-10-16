@@ -484,20 +484,35 @@ def _badge_class(composite_pct: float) -> str:
     return "badge-warn" if composite_pct < 28.0 else "badge-bad"
 
 
-def _render_gallery(template_name: str, context: dict[str, object]) -> str:
+def _render_gallery(template_name: str, **context: object) -> str:
     """Render a preview page to a self-contained HTML string."""
     return _template_env().get_template(template_name).render(**context)
 
 
-def _size_chips(image: ImageType, tmp: Path, prefix: str) -> list[dict[str, object]]:
+@dataclass(frozen=True, slots=True)
+class _SizeChip:
+    """One small-size render of an image."""
+
+    size: int
+    uri: str
+
+
+def _size_chips(image: ImageType, tmp: Path, prefix: str) -> list[_SizeChip]:
     """Small-size renders, the decisive test for a logo."""
-    return [
-        {
-            "size": size,
-            "uri": image_data_uri(thumbnail(image, size), tmp, f"{prefix}_{size}"),
-        }
-        for size in CHOICE_SIZES
-    ]
+    return [_SizeChip(size, image_data_uri(thumbnail(image, size), tmp, f"{prefix}_{size}")) for size in CHOICE_SIZES]
+
+
+@dataclass(frozen=True, slots=True)
+class _ChoiceView:
+    """One candidate as the choice gallery shows it."""
+
+    key: str
+    name: str
+    description: str
+    hero: str
+    sizes: list[_SizeChip]
+    spec: list[_SpecRow]
+    is_current: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -552,7 +567,7 @@ def _build_choose_gallery(
         (fr for fr in builder.feature_regions if fr.key == "top_right_socket"),
         builder.feature_regions[0] if builder.feature_regions else None,
     )
-    candidates: list[dict[str, object]] = []
+    candidates: list[_ChoiceView] = []
     detail_panels: list[SheetPanel] = []
     if socket_region is not None:
         detail_panels.append(SheetPanel(crop(ref_img, socket_region.ref_bbox), "reference", highlight=True))
@@ -565,15 +580,15 @@ def _build_choose_gallery(
         image = load_normalised(cand_png)
 
         candidates.append(
-            {
-                "key": key,
-                "name": info.name or key,
-                "description": info.description,
-                "hero": data_uri(cand_png),
-                "sizes": _size_chips(image, tmp, f"chip_{key}"),
-                "spec": _variant_spec(builder, key),
-                "is_current": key == current_variant,
-            }
+            _ChoiceView(
+                key=key,
+                name=info.name or key,
+                description=info.description,
+                hero=data_uri(cand_png),
+                sizes=_size_chips(image, tmp, f"chip_{key}"),
+                spec=_variant_spec(builder, key),
+                is_current=key == current_variant,
+            )
         )
         if socket_region is not None:
             label = (info.name or key).split(":", maxsplit=1)[0]
@@ -587,14 +602,12 @@ def _build_choose_gallery(
 
     return _render_gallery(
         "choose_gallery.html.jinja",
-        {
-            "project_name": PROJECT_NAME,
-            "reference_name": reference.name,
-            "reference_hero": ref_hero_b64,
-            "reference_sizes": _size_chips(ref_img, tmp, "chip_reference"),
-            "candidates": candidates,
-            "socket_sheet": socket_sheet,
-        },
+        project_name=PROJECT_NAME,
+        reference_name=reference.name,
+        reference_hero=ref_hero_b64,
+        reference_sizes=_size_chips(ref_img, tmp, "chip_reference"),
+        candidates=candidates,
+        socket_sheet=socket_sheet,
     )
 
 
@@ -686,37 +699,51 @@ def _build_wave_gallery(
 
     return _render_gallery(
         "wave_gallery.html.jinja",
-        {
-            "project_name": PROJECT_NAME,
-            "reference_name": reference.name,
-            "reference_hero": ref_hero_b64,
-            "reference_crops": ref_crops,
-            "regions": builder.feature_regions,
-            "candidates": [_candidate_context(c, is_chosen=c.key == chosen.key) for c in candidates],
-            "tied": tied,
-            "spread": spread,
-            "tie_threshold": TIE_THRESHOLD_PCT,
-            "frame_weight": int(FRAME_WEIGHT * 100),
-            "feature_weight": int((1.0 - FRAME_WEIGHT) * 100),
-        },
+        project_name=PROJECT_NAME,
+        reference_name=reference.name,
+        reference_hero=ref_hero_b64,
+        reference_crops=ref_crops,
+        regions=builder.feature_regions,
+        candidates=[_candidate_context(c, is_chosen=c.key == chosen.key) for c in candidates],
+        tied=tied,
+        spread=spread,
+        tie_threshold=TIE_THRESHOLD_PCT,
+        frame_weight=int(FRAME_WEIGHT * 100),
+        feature_weight=int((1.0 - FRAME_WEIGHT) * 100),
     )
 
 
-def _candidate_context(candidate: _Candidate, *, is_chosen: bool) -> dict[str, object]:
-    """Flatten a candidate into the plain values the template consumes."""
-    return {
-        "key": candidate.key,
-        "name": candidate.name,
-        "short_name": candidate.name.split(":")[0],
-        "description": candidate.description,
-        "composite_pct": candidate.composite_pct,
-        "full_pct": candidate.full_pct,
-        "per_feature": candidate.per_feature,
-        "hero": candidate.hero_b64,
-        "feature_crops": candidate.feature_crops,
-        "badge_class": _badge_class(candidate.composite_pct),
-        "is_chosen": is_chosen,
-    }
+@dataclass(frozen=True, slots=True)
+class _CandidateView:
+    """A scored candidate flattened into the plain values the template consumes."""
+
+    key: str
+    name: str
+    short_name: str
+    description: str
+    composite_pct: float
+    full_pct: float
+    per_feature: dict[str, float]
+    hero: str
+    feature_crops: dict[str, str]
+    badge_class: str
+    is_chosen: bool
+
+
+def _candidate_context(candidate: _Candidate, *, is_chosen: bool) -> _CandidateView:
+    return _CandidateView(
+        key=candidate.key,
+        name=candidate.name,
+        short_name=candidate.name.split(":")[0],
+        description=candidate.description,
+        composite_pct=candidate.composite_pct,
+        full_pct=candidate.full_pct,
+        per_feature=candidate.per_feature,
+        hero=candidate.hero_b64,
+        feature_crops=candidate.feature_crops,
+        badge_class=_badge_class(candidate.composite_pct),
+        is_chosen=is_chosen,
+    )
 
 
 def _build_single_gallery(builder: Builder, reference: Path, ref_hero_b64: str, svg: Path, tmp: Path) -> str:
@@ -759,12 +786,10 @@ def _build_single_gallery(builder: Builder, reference: Path, ref_hero_b64: str, 
 
     return _render_gallery(
         "single_gallery.html.jinja",
-        {
-            "project_name": PROJECT_NAME,
-            "reference_name": reference.name,
-            "reference_hero": ref_hero_b64,
-            "reference_crops": ref_crops,
-            "regions": builder.feature_regions,
-            "candidates": [_candidate_context(candidate, is_chosen=True)],
-        },
+        project_name=PROJECT_NAME,
+        reference_name=reference.name,
+        reference_hero=ref_hero_b64,
+        reference_crops=ref_crops,
+        regions=builder.feature_regions,
+        candidates=[_candidate_context(candidate, is_chosen=True)],
     )

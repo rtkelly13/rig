@@ -7,7 +7,6 @@ and renders parameterized governance policies (AI_POLICY.md, SECURITY.md, README
 
 import pathlib
 import subprocess
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Annotated
 
@@ -92,15 +91,15 @@ def detect_repo_metadata(repo_path: pathlib.Path) -> RepoMetadata:
     )
 
 
-def render_policy_template(template_name: str, context: Mapping[str, object]) -> str:
+def render_policy_template(template_name: str, context: RepoMetadata) -> str:
     """Renders a Jinja policy template with provided repository context."""
     template = jinja_env.get_template(template_name)
-    return template.render(**context)
+    return template.render(**asdict(context))
 
 
 def apply_ai_policy(repo_path: pathlib.Path, context: RepoMetadata | None = None, dry_run: bool = False) -> bool:
     """Renders and writes AI_POLICY.md to target repository."""
-    ctx = asdict(context or detect_repo_metadata(repo_path))
+    ctx = context or detect_repo_metadata(repo_path)
     content = render_policy_template("AI_POLICY.md.jinja", ctx)
     target_file = repo_path / "AI_POLICY.md"
 
@@ -113,7 +112,7 @@ def apply_ai_policy(repo_path: pathlib.Path, context: RepoMetadata | None = None
 
 def apply_security_policy(repo_path: pathlib.Path, context: RepoMetadata | None = None, dry_run: bool = False) -> bool:
     """Renders and writes SECURITY.md to target repository."""
-    ctx = asdict(context or detect_repo_metadata(repo_path))
+    ctx = context or detect_repo_metadata(repo_path)
     content = render_policy_template("SECURITY.md.jinja", ctx)
     target_file = repo_path / "SECURITY.md"
 
@@ -132,7 +131,7 @@ def inject_readme_ai_disclosure(
     if not readme_path.exists():
         return False
 
-    ctx = asdict(context or detect_repo_metadata(repo_path))
+    ctx = context or detect_repo_metadata(repo_path)
     readme_text = readme_path.read_text(encoding="utf-8")
 
     # 1. Badge Injection

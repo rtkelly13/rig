@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from type_ratchet.config import RatchetConfig
@@ -40,7 +41,10 @@ def measure(root: Path, config: RatchetConfig | None = None) -> RuleCounts:
     for path in tracked_files(root, settings.paths):
         rel = path.relative_to(root).as_posix()
         source = path.read_text(encoding="utf-8")
-        for rule, n in count_source(source, settings.str_key_receivers, settings.long_module_lines).items():
+        counts = count_source(
+            source, settings.str_key_receivers, settings.long_module_lines, settings.loose_dict_aliases
+        )
+        for rule, n in counts.items():
             if n:
                 result[rule][rel] = n
     return result
@@ -51,6 +55,8 @@ def _exempt(rule: Rule, path: str, config: RatchetConfig) -> bool:
         return True
     if rule is Rule.PYRIGHT_PRAGMA:
         return path in config.pyright_pragma_allow
+    if rule is Rule.LOOSE_DICT and any(fnmatchcase(path, pattern) for pattern in config.loose_dict_allow):
+        return True
     return rule in BOUNDARY_RULES and path in config.boundary_modules
 
 

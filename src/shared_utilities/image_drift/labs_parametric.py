@@ -113,7 +113,7 @@ class IsoLoopParams:
             ValueError: If a value cannot be coerced to the field's type.
         """
         types = {f.name: f.type for f in fields(self)}
-        coerced: dict[str, object] = {}
+        coerced: dict[str, int | float | str | Point] = {}
         for key, raw in overrides.items():
             if key not in types:
                 raise KeyError(f"Unknown parameter {key!r}. Known: {', '.join(sorted(types))}")

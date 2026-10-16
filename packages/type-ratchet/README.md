@@ -46,10 +46,11 @@ is not run inside a git work tree.
 | `json-loads` | any reference to `json.load` or `json.loads`, including aliases and assignments |
 | `yaml-load` | any reference to a `yaml.*load*` function |
 | `pyright-pragma` | a file-level `# pyright:` comment that lowers the mode (`basic`, `standard`, `off`) or switches a rule down (`reportX=false`, `warning`, ...) |
+| `loose-dict` | `dict[str, object]`, `Mapping[str, object]` and `MutableMapping[str, object]` (from `typing` or `collections.abc`, however imported), and any read of a `loose-dict-aliases` name: in annotations, type aliases, quoted annotations and type arguments such as `decode(dict[str, object], raw)` or `default_factory=dict[str, object]`. The alias's own definition does not count. |
 
-`json-loads`, `yaml-load` and `isinstance-dict` are boundary rules: the `boundary-modules`, where raw data is decoded
-into typed shapes, may break them. `pyright-pragma` is exempt only in `pyright-pragma-allow` paths. Every other rule
-has no per-file exemption.
+`json-loads`, `yaml-load`, `isinstance-dict` and `loose-dict` are boundary rules: the `boundary-modules`, where raw
+data is decoded into typed shapes, may break them. `pyright-pragma` is exempt only in `pyright-pragma-allow` paths,
+and `loose-dict` also in `loose-dict-allow` paths. Every other rule has no per-file exemption.
 
 ## Config
 
@@ -65,6 +66,8 @@ unknown key. Every key is optional.
 | `boundary-modules` | list of paths | `[]` | repo-relative files that may break the boundary rules |
 | `pyright-pragma-allow` | list of paths | `[]` | repo-relative files that may keep a relaxing file-level pyright pragma |
 | `str-key-receivers` | list of strings | `[]` | receivers that are homogeneous string-keyed maps, not records: an exact dotted name (`self.headers`) or `*.attr` for any `x.attr` |
+| `loose-dict-aliases` | list of strings | `[]` | type alias names `loose-dict` counts like `dict[str, object]`, matched on the last segment of the resolved name, so `JsonObject`, `typed_json.JsonObject` and `JsonObject as Obj` all count |
+| `loose-dict-allow` | list of strings | `[]` | repo-relative paths or `fnmatch` globs (`*` also matches `/`) that may keep loose dicts, such as JSON output serializers and config files rewritten with their unknown keys |
 | `hint` | string | `"Remove them."` | printed after the violations, for example a pointer to your typing guide |
 
 ```toml
@@ -74,5 +77,7 @@ disable = ["noqa"]
 long-module-lines = 600
 boundary-modules = ["src/app/decode.py"]
 str-key-receivers = ["self.headers", "*.attrib"]
+loose-dict-aliases = ["JsonObject"]
+loose-dict-allow = ["src/app/serialize.py"]
 hint = "See docs/python-types.md for the replacements."
 ```

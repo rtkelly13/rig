@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -24,6 +23,6 @@ class NoteMeta:
     lint_ignore_kebab: Annotated[Lenient[StrictStr | list[object]], Field(alias="lint-ignore")] = None
 
 
-def read_note_meta(metadata: Mapping[str, object]) -> NoteMeta:
+def read_note_meta(metadata: object) -> NoteMeta:
     """Decode the named fields out of a note's frontmatter mapping, ignoring every other key."""
-    return decode(NoteMeta, dict(metadata))
+    return decode(NoteMeta, metadata)

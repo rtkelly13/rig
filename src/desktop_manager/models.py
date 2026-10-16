@@ -397,6 +397,15 @@ class DesktopPlan:
             data["captured_windows"] = [window.to_dict() for window in self.captured_windows]
         return data
 
+    def bundle_ref(self, path: str) -> JsonObject:
+        """The entry a plan bundle lists for this desktop, whose own file sits at `path`."""
+        ref: JsonObject = {"path": path}
+        if self.feature:
+            ref["feature"] = self.feature
+        if self.disabled:
+            ref["disabled"] = True
+        return ref
+
     @classmethod
     def from_dict(cls, data: object) -> DesktopPlan:
         return _decode(cls, data)
@@ -434,6 +443,25 @@ class WorkspacePlan:
         if self.aliases:
             data["aliases"] = dict[str, JsonValue](self.aliases)
         return data
+
+    def bundle_root(self, desktop_refs: list[JsonValue]) -> JsonObject:
+        """The root file of a plan bundle: this plan's settings, listing desktops by `DesktopPlan.bundle_ref`."""
+        root: JsonObject = {
+            "version": self.version,
+            "switch_delay_ms": self.switch_delay_ms,
+            "bundle": {"desktops": desktop_refs},
+        }
+        if self.workspace:
+            root["workspace"] = self.workspace
+        if self.personal_workspace:
+            root["personal-workspace"] = self.personal_workspace
+        if self.notes:
+            root["notes"] = list[JsonValue](self.notes)
+        if self.aliases:
+            root["aliases"] = dict[str, JsonValue](self.aliases)
+        if self.features:
+            root["features"] = dict[str, JsonValue](self.features)
+        return root
 
     def substitutions(self) -> dict[str, str]:
         """Return a mapping of placeholder names to their resolved values."""

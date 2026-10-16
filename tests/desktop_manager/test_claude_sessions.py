@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -232,7 +233,7 @@ def _window(hwnd: int, *titles: str) -> TerminalWindow:
 class TestFolderFacts:
     def test_missing_dir(self, tmp_path: Path):
         gone = str(tmp_path / "gone")
-        assert folder_facts(gone).as_dict() == {
+        assert asdict(folder_facts(gone)) == {
             "path": gone,
             "exists": False,
             "git_root": None,

@@ -18,6 +18,7 @@ from rich.table import Table
 from desktop_manager.claude_sessions.discovery import (
     Discovery,
     SessionRecord,
+    TurnState,
     claude_home,
     discover,
     process_is_alive,
@@ -187,24 +188,42 @@ def _last_dir(record: SessionRecord) -> FolderFacts | None:
     return folder_facts(record.last_cwd) if record.last_cwd else None
 
 
-def _session_facts(record: SessionRecord, *, reply_chars: int) -> dict[str, object]:
-    """Everything the recover skill judges a session on, in one record."""
+@dataclass(frozen=True, slots=True)
+class _SessionFacts:
+    """Everything the recover skill judges a session on, in one record; `--json` emits its fields in order."""
+
+    session_id: str
+    title: str
+    last_activity: str | None
+    ended: str
+    turn_state: TurnState
+    prompts: int
+    size_bytes: int
+    start_dir: str | None
+    last_dir: FolderFacts | None
+    moved: bool
+    last_prompt: str | None
+    last_reply_tail: str
+    last_reply_truncated: bool
+
+
+def _session_facts(record: SessionRecord, *, reply_chars: int) -> _SessionFacts:
     reply = _reply_tail(record, reply_chars)
-    return {
-        "session_id": record.session_id,
-        "title": record.label,
-        "last_activity": record.last_activity.isoformat() if record.last_activity else None,
-        "ended": _ended(record),
-        "turn_state": record.turn_state,
-        "prompts": record.prompt_count,
-        "size_bytes": record.size_bytes,
-        "start_dir": record.start_cwd,
-        "last_dir": last_dir.as_dict() if (last_dir := _last_dir(record)) else None,
-        "moved": _moved(record),
-        "last_prompt": record.last_prompt,
-        "last_reply_tail": reply.text,
-        "last_reply_truncated": reply.truncated,
-    }
+    return _SessionFacts(
+        session_id=record.session_id,
+        title=record.label,
+        last_activity=record.last_activity.isoformat() if record.last_activity else None,
+        ended=_ended(record),
+        turn_state=record.turn_state,
+        prompts=record.prompt_count,
+        size_bytes=record.size_bytes,
+        start_dir=record.start_cwd,
+        last_dir=_last_dir(record),
+        moved=_moved(record),
+        last_prompt=record.last_prompt,
+        last_reply_tail=reply.text,
+        last_reply_truncated=reply.truncated,
+    )
 
 
 _ReplyCharsOpt = Annotated[
@@ -233,7 +252,7 @@ def list_cmd(
     found = _discover(since, crashed_only, include_cleared)
     if as_json:
         payload = {
-            "candidates": [_session_facts(r, reply_chars=reply_chars) for r in found.candidates],
+            "candidates": [asdict(_session_facts(r, reply_chars=reply_chars)) for r in found.candidates],
             "running": sorted(found.live),
             "skipped": [
                 {"session_id": s.record.session_id, "title": s.record.label, "reason": s.reason} for s in found.skipped
@@ -269,7 +288,7 @@ def show_cmd(
         console.print(f"started in: {escape(record.start_cwd or '?')}")
         if _moved(record):
             last_dir = _last_dir(record)
-            console.print(f"last in:    {escape(json.dumps(last_dir.as_dict() if last_dir else None))}")
+            console.print(f"last in:    {escape(json.dumps(asdict(last_dir) if last_dir else None))}")
         console.print(f"[bold]last prompt:[/bold] {escape((record.last_prompt or '-')[:500])}")
         console.print("[bold]last reply:[/bold]")
         console.print(escape(("..." if reply.truncated else "") + (reply.text or "-")))
