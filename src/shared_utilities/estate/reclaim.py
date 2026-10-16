@@ -21,8 +21,9 @@ two live in the same directory tree.
 from __future__ import annotations
 
 import pathlib
-import subprocess
 from dataclasses import dataclass, field
+
+from shared_utilities.estate.disksize import du
 
 
 @dataclass(frozen=True)
@@ -52,20 +53,6 @@ CATEGORIES: tuple[Category, ...] = (
 
 #: Below this, an entry is noise in a report about gigabytes.
 REPORT_FLOOR = 20 * 1024 * 1024
-
-
-def du(path: pathlib.Path) -> int:
-    """Return bytes used by *path*, via `du`.
-
-    Shelling out beats walking in Python here: `du` is one process for a tree of
-    a hundred thousand files, and `node_modules` is exactly that.
-    """
-    try:
-        done = subprocess.run(["du", "-sk", str(path)], capture_output=True, text=True, check=False, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return 0
-    head = done.stdout.split()
-    return int(head[0]) * 1024 if head and head[0].isdigit() else 0
 
 
 @dataclass(frozen=True)

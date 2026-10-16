@@ -29,7 +29,6 @@ up with prunable entries pointing at nothing.
 from __future__ import annotations
 
 import pathlib
-import shutil
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -42,6 +41,7 @@ from shared_utilities.estate.checks import (
     list_worktrees,
     orphaned_count,
 )
+from shared_utilities.estate.trim import GIT_WRITE, remove_tree
 
 
 class Outcome(StrEnum):
@@ -100,7 +100,7 @@ def _guard_path(repo: pathlib.Path, path: pathlib.Path) -> str:
 def _clean_prunable(repo: pathlib.Path, apply: bool) -> Action:
     if not apply:
         return Action("worktree-prunable", str(repo), Outcome.WOULD_CLEAN, "git worktree prune")
-    run = _run(["git", "worktree", "prune"], repo)
+    run = _run([*GIT_WRITE, "worktree", "prune"], repo)
     ok, out = run.ok, run.output
     return Action(
         "worktree-prunable",
@@ -156,7 +156,7 @@ def _clean_branch(
     # landed, so -d would refuse a branch just proved safe.
     if not apply:
         return Action(finding.check, branch, Outcome.WOULD_CLEAN, f"{authority} · git branch -D {branch}")
-    run = _run(["git", "branch", "-D", branch], repo)
+    run = _run([*GIT_WRITE, "branch", "-D", branch], repo)
     ok, out = run.ok, run.output
     return Action(finding.check, branch, Outcome.CLEANED if ok else Outcome.FAILED, out or authority)
 
@@ -200,7 +200,7 @@ def _clean_worktree(
 
     if not apply:
         return Action(finding.check, finding.subject, Outcome.WOULD_CLEAN, f"git worktree remove {path}")
-    run = _run(["git", "worktree", "remove", str(path)], repo)
+    run = _run([*GIT_WRITE, "worktree", "remove", str(path)], repo)
     ok, out = run.ok, run.output
     return Action(finding.check, finding.subject, Outcome.CLEANED if ok else Outcome.FAILED, out or "removed")
 
@@ -214,7 +214,7 @@ def _clean_temp(repo: pathlib.Path, finding: Finding, apply: bool) -> Action:
         return Action(finding.check, finding.subject, Outcome.WOULD_CLEAN, f"rm -rf {path}")
     try:
         if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
+            remove_tree(path)
         else:
             path.unlink()
     except OSError as exc:

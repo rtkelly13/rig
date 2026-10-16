@@ -440,16 +440,23 @@ def _dir_size(path: pathlib.Path) -> int:
             return path.lstat().st_size
         except OSError:
             return 0
+    # scandir, not rglob: on Windows each entry carries its size from the directory
+    # listing, where rglob costs three calls per file -- 40+ minutes over a 56 GB temp/.
     total = 0
-    try:
-        for child in path.rglob("*"):
+    stack = [str(path)]
+    while stack:
+        try:
+            entries = list(os.scandir(stack.pop()))
+        except OSError:
+            continue
+        for entry in entries:
             try:
-                if child.is_file() or child.is_symlink():
-                    total += child.lstat().st_size
+                if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
+                    stack.append(entry.path)
+                else:
+                    total += entry.stat(follow_symlinks=False).st_size
             except OSError:
                 continue
-    except OSError:
-        return total
     return total
 
 
@@ -483,8 +490,12 @@ def check_temp(
     temp_dir: pathlib.Path | None = None,
     stale_after: dt.timedelta = DEFAULT_STALE_AFTER,
     now: dt.datetime | None = None,
+    entries: list[TempEntry] | None = None,
 ) -> list[Finding]:
-    """Report the scratch directory: whether it is ignored, and what has gone stale."""
+    """Report the scratch directory: whether it is ignored, and what has gone stale.
+
+    Pass *entries* from an earlier `scan_temp` to avoid walking the tree twice.
+    """
     temp = temp_dir or (repo / "temp")
     findings: list[Finding] = []
     if not temp.is_dir():
@@ -501,7 +512,7 @@ def check_temp(
             )
         )
 
-    for entry in scan_temp(repo, temp_dir=temp):
+    for entry in entries if entries is not None else scan_temp(repo, temp_dir=temp):
         if entry.age(now=now) < stale_after:
             continue
         days = entry.age(now=now).days
@@ -662,9 +673,10 @@ def inspect_repo(
     report = RepoReport(repo=repo)
     report.findings.extend(check_worktrees(repo, merged_heads=merged_heads))
     report.findings.extend(check_branches(repo, protected=protected, base=base))
-    report.findings.extend(check_temp(repo, stale_after=stale_after, now=now))
+    temp_entries = scan_temp(repo)
+    report.findings.extend(check_temp(repo, stale_after=stale_after, now=now, entries=temp_entries))
     report.findings.extend(check_repo_state(repo))
-    report.temp_bytes = sum(entry.bytes_used for entry in scan_temp(repo))
+    report.temp_bytes = sum(entry.bytes_used for entry in temp_entries)
     report.worktree_count = max(len(list_worktrees(repo)) - 1, 0)
     report.branch_count = len(list_branches(repo))
     return report

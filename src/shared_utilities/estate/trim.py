@@ -26,6 +26,9 @@ never touched.
 
 from __future__ import annotations
 
+import contextlib
+import functools
+import os
 import pathlib
 import shutil
 import stat
@@ -210,14 +213,86 @@ def scan(
 
 
 def _clear_readonly(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
-    """Retry a delete that failed on a read-only file, which Windows refuses outright."""
-    pathlib.Path(path).chmod(stat.S_IWRITE)
-    _ = func(path)
+    """Retry a delete that failed on a read-only file, or on a file whose ACL denies delete."""
+    with contextlib.suppress(PermissionError):
+        pathlib.Path(path).chmod(stat.S_IWRITE)
+    try:
+        _ = func(path)
+    except PermissionError:
+        if os.name != "nt" or func not in (os.unlink, os.remove):
+            raise
+        _allow_delete_child(str(pathlib.Path(path).parent))
+        _ = func(path)
+
+
+@functools.cache
+def _user_sid() -> str:
+    try:
+        done = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True)
+    except subprocess.SubprocessError as exc:
+        raise OSError(f"whoami: {exc}") from exc
+    return done.stdout.strip().split(",")[-1].strip('"')
+
+
+@functools.cache
+def _allow_delete_child(directory: str) -> None:
+    """Grant the current user delete-child on *directory*.
+
+    A uv `.venv` hardlinks files from uv's cache, and some carry an ACL that
+    denies the user delete. Changing that ACL would change every link, the
+    cache's included; delete-child on the parent allows the unlink instead and
+    touches only the tree being removed.
+    """
+    _ = subprocess.run(["icacls", directory, "/grant", f"*{_user_sid()}:(DC)"], capture_output=True, check=False)
+
+
+#: git for anything that deletes or moves files. Windows git stops at 260
+#: characters without `core.longpaths`, part-way through a tree: a worktree
+#: holding `node_modules` is unregistered first and then left half-deleted.
+GIT_WRITE = ("git", "-c", "core.longpaths=true")
+
+
+def long_path(path: pathlib.Path) -> str:
+    """Return *path* absolute, with the long-path prefix on Windows that lifts the 260-character limit."""
+    target = str(path.absolute())
+    if os.name == "nt" and not target.startswith("\\\\"):
+        target = "\\\\?\\" + target
+    return target
 
 
 def remove_tree(path: pathlib.Path) -> None:
-    """Delete *path* and everything under it, read-only files included. Raises `OSError`."""
-    shutil.rmtree(path, onexc=_clear_readonly)
+    """Delete *path* and everything under it, read-only and over-long paths included. Raises `OSError`."""
+    try:
+        shutil.rmtree(long_path(path), onexc=_clear_readonly)
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        _unlock_owner_dirs(path)
+        shutil.rmtree(long_path(path), onexc=_clear_readonly)
+
+
+def _unlock_owner_dirs(root: pathlib.Path) -> None:
+    """Reset the ACL of each directory under *root* that its owner cannot list.
+
+    Python 3.13.0's `os.mkdir(mode=0o700)` wrote a protected ACL granting only
+    SYSTEM and Administrators, so pytest's `.pytest_cache` locks out the user
+    who made it. The owner can still rewrite the ACL. Links are never entered:
+    a pnpm junction points into a store shared by every clone.
+    """
+    stack = [long_path(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except PermissionError:
+            _ = subprocess.run(["icacls", current, "/reset", "/q"], capture_output=True, check=False)
+            try:
+                entries = list(os.scandir(current))
+            except OSError:
+                continue
+        except OSError:
+            continue
+        stack.extend(e.path for e in entries if e.is_dir(follow_symlinks=False) and not e.is_junction())
 
 
 def remove(item: Trimmable) -> str:

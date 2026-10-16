@@ -11,6 +11,8 @@ import pathlib
 import subprocess
 from dataclasses import dataclass
 
+from shared_utilities.estate.disksize import du
+
 
 @dataclass(frozen=True)
 class AppInfo:
@@ -50,21 +52,6 @@ def _get_app_version(app_path: pathlib.Path) -> str:
     return "unknown"
 
 
-def _du_app(app_path: pathlib.Path) -> int:
-    try:
-        proc = subprocess.run(
-            ["du", "-sk", str(app_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        head = proc.stdout.split()
-        return int(head[0]) * 1024 if head and head[0].isdigit() else 0
-    except (OSError, subprocess.SubprocessError):
-        return 0
-
-
 def scan_applications(
     app_dirs: list[pathlib.Path] | None = None,
     *,
@@ -99,7 +86,7 @@ def scan_applications(
                 continue
             seen.add(real)
 
-            size = _du_app(app_path)
+            size = du(app_path)
             if size < min_size:
                 continue
 

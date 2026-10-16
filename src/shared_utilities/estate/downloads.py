@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import pathlib
-import subprocess
 from dataclasses import dataclass
 from enum import StrEnum
+
+from shared_utilities.estate.disksize import du
 
 
 class DownloadCategory(StrEnum):
@@ -74,21 +75,6 @@ class DownloadItem:
         return self.cloud_duplicate_path is not None
 
 
-def _du_path(path: pathlib.Path) -> int:
-    try:
-        proc = subprocess.run(
-            ["du", "-sk", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        head = proc.stdout.split()
-        return int(head[0]) * 1024 if head and head[0].isdigit() else 0
-    except (OSError, subprocess.SubprocessError):
-        return 0
-
-
 def _file_digest(path: pathlib.Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -144,7 +130,7 @@ def scan_downloads(
     for child in children:
         try:
             is_directory = child.is_dir()
-            size = _du_path(child) if is_directory else child.stat().st_size
+            size = du(child) if is_directory else child.stat().st_size
         except OSError:
             # Broken symlink or unreadable entry: skip it rather than abort the scan.
             continue

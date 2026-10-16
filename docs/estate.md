@@ -33,6 +33,7 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate clones` | the cached clone list and its age |
 | `estate prune-caches` | the tool caches that refill themselves: uv, pnpm, NuGet http, Claude temp, Docker build |
 | `estate decisions` | what only a human can decide: dubious ownership, unpushed or PR-less idle worktrees, leftovers |
+| `estate volume` | (Windows) a whole drive from a WizTree MFT scan: drill-down, dev-artefact partition, known hogs |
 
 Read-only by default. `reclaim`, `trim`, `tidy` and `prune-caches` need `--apply`.
 `decisions` never changes anything; each entry carries the command that would.
@@ -260,6 +261,29 @@ Removing a worktree frees the branch it held, which until then was refused as
 "checked out in another worktree". A first pass on `design-system` deleted 12
 branches and 4 worktrees; a second pass then found one more branch that the
 worktree removal had released. Two passes is usually enough.
+
+## Windows is a parallel implementation, not a port
+
+`apps`, `downloads` and `reclaim` were written against macOS: they shelled out to
+`du` and walked `/Applications` for `.app` bundles. On Windows there is no `du`
+on a native Python's PATH, so every size read **0** and failed silently —
+`reclaim` reported nothing reclaimable and `downloads` dropped every directory.
+
+- **Sizing** (`estate.disksize.du`) keeps `du` on POSIX and walks the tree on
+  Windows, counting a hardlinked file only when *every* link is inside the tree.
+  uv builds `.venv`s from hardlinks into its cache, so logical size overstates
+  what deleting one frees by 2-3x; the walker reports what deletion would
+  actually free.
+- **Apps** (`estate.apps_windows`) reads the three Uninstall registry hives.
+  Windows keeps no reliable last-used time, so "dormant" means *not installed or
+  updated in 180 days*. Side-by-side IDE and SDK versions are the stronger
+  signal.
+- **Volume** (`estate volume`) answers the question the clone-scoped commands
+  cannot: where did the *drive* go. Walking is hopeless at volume scale (a
+  repo-root `du` ran 40+ minutes), so it drives WizTree, which reads the MFT and
+  exports allocated sizes in about a minute. It needs a UAC approval, and its
+  export is ~400 MB: on a drive with less free space than that, the elevated
+  child stalls silently with zero CPU. Free a little first.
 
 ## What it does not do
 

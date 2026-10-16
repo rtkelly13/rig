@@ -140,3 +140,80 @@ def test_estate_jobs_scan_the_personal_root_not_the_runtime_copy(tmp_path: pathl
     assert jobs["estate-trim"].cadence is Cadence.DAILY
     assert jobs["estate-sync"].argv[1:] == ("sync", "--root", str(root))
     assert jobs["estate-risk"].argv[1:] == ("risk", "--root", str(root))
+
+
+def test_remove_tree_reaches_past_the_windows_path_limit(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / "node_modules"
+    deep = root
+    while len(str(deep)) < 300:
+        deep = deep / ("d" * 40)
+    _ = pathlib.Path(trim.long_path(deep)).mkdir(parents=True)
+    leaf = pathlib.Path(trim.long_path(deep / "index.js"))
+    _ = leaf.write_text("x")
+    leaf.chmod(stat.S_IREAD)
+
+    trim.remove_tree(root)
+
+    assert not root.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="ACLs are Windows-only")
+def test_remove_tree_unlocks_a_directory_its_owner_cannot_list(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / "wt"
+    cache = root / ".pytest_cache" / "v"
+    cache.mkdir(parents=True)
+    _ = (cache / "lastfailed").write_text("{}")
+    locked = str(root / ".pytest_cache")
+    owner_rights = "*S-1-3-4"
+    for change in (
+        ["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
+        ["/remove:g", owner_rights],
+    ):
+        _ = subprocess.run(["icacls", locked, *change], capture_output=True, check=True)
+    try:
+        _ = list(os.scandir(root / ".pytest_cache"))
+    except PermissionError:
+        pass
+    else:
+        pytest.skip("an elevated process reads the directory through Administrators")
+
+    trim.remove_tree(root)
+
+    assert not root.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="ACLs are Windows-only")
+def test_remove_tree_deletes_a_file_whose_acl_denies_delete(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / "venv"
+    site = root / "site-packages"
+    site.mkdir(parents=True)
+    probe = site / "probe.py"
+    locked = site / "from_thread.py"
+    sid = trim._user_sid()  # pyright: ignore[reportPrivateUsage]
+    for change in (["/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)M"], ["/remove:g", "*S-1-3-4"]):
+        _ = subprocess.run(["icacls", str(site), *change], capture_output=True, check=True)
+    for target in (probe, locked):
+        _ = target.write_text("x")
+        _ = subprocess.run(
+            ["icacls", str(target), "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F"],
+            capture_output=True,
+            check=True,
+        )
+    try:
+        probe.unlink()
+    except PermissionError:
+        pass
+    else:
+        pytest.skip("an elevated process deletes the file through Administrators")
+
+    trim.remove_tree(root)
+
+    assert not root.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the prefix is Windows-only")
+def test_long_path_prefixes_once() -> None:
+    once = trim.long_path(pathlib.Path("C:/code/x"))
+
+    assert once == "\\\\?\\C:\\code\\x"
+    assert trim.long_path(pathlib.Path(once)) == once

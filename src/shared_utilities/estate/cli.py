@@ -16,6 +16,7 @@ Nine commands, ordered by the decision each one supports:
              Claude temp, Docker build cache).
 ``decisions``     what only a human can decide: dubious ownership, unpushed or
              PR-less idle worktrees, directories a delete left behind.
+``volume``   (Windows) where a whole drive's space went, from a WizTree MFT scan.
 
 Read-only by default throughout. `reclaim`, `trim`, `tidy` and `prune-caches` take `--apply`;
 `reclaim` and `tidy` refuse a clone holding uncommitted or unpushed work unless
@@ -30,8 +31,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
-import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 import typer
@@ -39,7 +40,7 @@ from rich.console import Console
 from rich.table import Table
 
 from shared_utilities.estate import apps as apps_mod
-from shared_utilities.estate import discovery, tiers_cli
+from shared_utilities.estate import apps_windows, discovery, tiers_cli, volume_report
 from shared_utilities.estate import downloads as downloads_mod
 from shared_utilities.estate import reclaim as reclaim_mod
 from shared_utilities.estate import risk as risk_mod
@@ -371,7 +372,7 @@ def _reclaim_one(
         if not apply:
             return _ReclaimOutcome("would remove", "cyan")
         done = subprocess.run(
-            ["git", "worktree", "remove", str(entry.path)], cwd=clone, capture_output=True, check=False
+            [*trim_mod.GIT_WRITE, "worktree", "remove", str(entry.path)], cwd=clone, capture_output=True, check=False
         )
         return (
             _ReclaimOutcome("removed", "bold green") if done.returncode == 0 else _ReclaimOutcome("failed", "bold red")
@@ -382,7 +383,7 @@ def _reclaim_one(
     if not apply:
         return _ReclaimOutcome("would remove", "cyan")
     try:
-        shutil.rmtree(entry.path)
+        trim_mod.remove_tree(entry.path)
     except OSError:
         return _ReclaimOutcome("failed", "bold red")
     return _ReclaimOutcome("removed", "bold green")
@@ -632,7 +633,10 @@ def apps_command(
 ) -> None:
     """Audit installed desktop applications by size, version, and last-modified date."""
     floor = _parse_size(min_size)
-    items = apps_mod.scan_applications(min_size=floor)
+    if sys.platform == "win32":
+        items = apps_windows.scan_applications(min_size=floor)
+    else:
+        items = apps_mod.scan_applications(min_size=floor)
 
     if json_output:
         typer.echo(
@@ -740,6 +744,29 @@ def downloads_command(
 
 _ = app.command(name="prune-caches")(tiers_cli.prune_caches)
 _ = app.command(name="decisions")(tiers_cli.decisions)
+
+
+@app.command()
+def volume(
+    drive: str = typer.Option("C", "--drive", help="Drive letter to scan"),
+    csv: str | None = typer.Option(None, "--csv", help="Reuse an existing WizTree folder export instead of scanning"),
+    keep_csv: bool = typer.Option(False, "--keep-csv", help="Keep the export (it is ~400 MB) for a later --csv"),
+    code_root: str | None = typer.Option(None, "--code-root", help="Clone root for the dev-artefact partition"),
+    min_size: str = typer.Option("5GB", "--min", help="Smallest folder shown in the drill-down"),
+    depth: int = typer.Option(4, "--depth", help="Drill-down depth below the drive root"),
+    json_output: bool = typer.Option(False, "--json", help="Emit for a machine"),
+) -> None:
+    """(Windows) Where a whole drive's space went: drill-down, dev-artefact partition, known hogs."""
+    request = volume_report.VolumeRequest(
+        drive=drive,
+        csv=pathlib.Path(csv) if csv else None,
+        keep_csv=keep_csv,
+        code_root=pathlib.Path(code_root) if code_root else _root(None).parent,
+        min_bytes=_parse_size(min_size),
+        min_label=min_size,
+        depth=depth,
+    )
+    volume_report.run(request, json_output=json_output, console=console, err=err)
 
 
 def main() -> None:
