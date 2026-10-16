@@ -59,6 +59,14 @@ def _touch(worktree: pathlib.Path, when: float) -> None:
             os.utime(admin / name, (when, when))
 
 
+SHELVE = (
+    "Preview a shelve, then re-run it with --apply: the work goes to a shelved/ branch on origin, "
+    "verified, before the worktree is removed"
+)
+HAND_WRITTEN = "Some may be hand-written; git cannot restore them"
+LIST_FIRST = "List the files, keep anything hand-written, then delete the rest"
+
+
 def _size(path: pathlib.Path) -> int:
     return footprint(path).bytes_used
 
@@ -105,8 +113,8 @@ def test_collect_puts_each_idle_worktree_under_one_kind(clone: pathlib.Path) -> 
             path=str(unpushed),
             reason="1 commit(s) on no remote; untouched for 7+ days",
             size_bytes=_size(unpushed),
-            suggested_action="Push or commit the work if it is wanted; otherwise discard it and remove the worktree",
-            command=f"git -C {unpushed} push -u origin unpushed",
+            suggested_action=SHELVE,
+            command=f'estate shelve "{unpushed}"',
         ),
         Decision(
             kind="unpushed-worktree",
@@ -114,8 +122,8 @@ def test_collect_puts_each_idle_worktree_under_one_kind(clone: pathlib.Path) -> 
             path=str(dirty),
             reason="uncommitted changes; untouched for 7+ days",
             size_bytes=_size(dirty),
-            suggested_action="Push or commit the work if it is wanted; otherwise discard it and remove the worktree",
-            command=f"git -C {dirty} status",
+            suggested_action=SHELVE,
+            command=f'estate shelve "{dirty}"',
         ),
         Decision(
             kind="closed-pr-worktree",
@@ -139,19 +147,19 @@ def test_collect_puts_each_idle_worktree_under_one_kind(clone: pathlib.Path) -> 
             kind="locked-path",
             repo="app",
             path=str(ghost),
-            reason="git no longer tracks it: an earlier delete left it behind, usually on a locked file",
+            reason=f"git no longer tracks it, but 1 file(s) remain: left.bin. {HAND_WRITTEN}",
             size_bytes=4096,
-            suggested_action="Close whatever holds its files open (or reboot), then delete it",
-            command=f'cmd /c rmdir /s /q "{ghost}"',
+            suggested_action=LIST_FIRST,
+            command=f'cmd /c dir /s /b /a-d "{ghost}"',
         ),
         Decision(
             kind="locked-path",
             repo="app",
             path=str(stale),
-            reason="git no longer tracks it: an earlier delete left it behind, usually on a locked file",
+            reason=f"git no longer tracks it, but 1 file(s) remain: .git. {HAND_WRITTEN}",
             size_bytes=_size(stale),
-            suggested_action="Close whatever holds its files open (or reboot), then delete it",
-            command=f'cmd /c rmdir /s /q "{stale}"',
+            suggested_action=LIST_FIRST,
+            command=f'cmd /c dir /s /b /a-d "{stale}"',
         ),
     ]
 
@@ -245,9 +253,9 @@ def test_the_cli_writes_the_feed_it_prints(clone: pathlib.Path, tmp_path: pathli
             kind="locked-path",
             repo="app",
             path=str(ghost),
-            reason="git no longer tracks it: an earlier delete left it behind, usually on a locked file",
+            reason="git no longer tracks it, and only links and empty directories remain",
             size_bytes=0,
-            suggested_action="Close whatever holds its files open (or reboot), then delete it",
+            suggested_action="Delete the skeleton; it holds no files",
             command=f'cmd /c rmdir /s /q "{ghost}"',
         )
     ]
@@ -288,4 +296,19 @@ def test_the_cleanup_jobs_pass_explicit_roots_and_paths(tmp_path: pathlib.Path) 
     assert jobs["worktree-reclaim"].requires == (
         env.workspace_python,
         tmp_path / "ws" / "src" / "workspace_cli" / "main.py",
+    )
+
+
+def test_a_leftover_names_a_few_of_its_files_and_counts_the_rest(clone: pathlib.Path) -> None:
+    ghost = clone / ".worktrees" / "ghost"
+    ghost.mkdir(parents=True)
+    for n in range(7):
+        _ = (ghost / f"f{n}.txt").write_text("x", encoding="utf-8")
+
+    found = decisions.leftover(ghost)
+    [decision] = decisions.collect(clone.parent, pull_requests=lambda _: {}, now=LATER)
+
+    assert (found.files, found.bytes_used, len(found.sample)) == (7, 7, decisions.SAMPLE_FILES)
+    assert decision.reason.startswith(
+        f"git no longer tracks it, but 7 file(s) remain: {', '.join(found.sample)} and 2 more."
     )

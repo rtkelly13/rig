@@ -124,16 +124,19 @@ def _unpushed(repo: str, tree: Worktree, *, orphaned: int, dirty: bool, idle_day
     parts = [f"{orphaned} commit(s) on no remote"] if orphaned else []
     if dirty:
         parts.append("uncommitted changes")
-    branch = tree.branch
-    command = f"git -C {tree.path} push -u origin {branch}" if orphaned and branch else f"git -C {tree.path} status"
+    # Not `push -u origin <branch>`: that lands half-finished work on a PR branch.
+    # The shelve preview pushes nothing and lists anything a person must settle first.
     return Decision(
         kind=Kind.UNPUSHED_WORKTREE,
         repo=repo,
         path=str(tree.path),
         reason=f"{' and '.join(parts)}; untouched for {idle_days}+ days",
         size_bytes=_size(tree.path),
-        suggested_action="Push or commit the work if it is wanted; otherwise discard it and remove the worktree",
-        command=command,
+        suggested_action=(
+            "Preview a shelve, then re-run it with --apply: the work goes to a shelved/ branch on origin, "
+            "verified, before the worktree is removed"
+        ),
+        command=f'estate shelve "{tree.path}"',
     )
 
 
@@ -215,17 +218,74 @@ def left_behind(clone: pathlib.Path) -> list[pathlib.Path]:
     return found + scratch
 
 
+#: How many leftover files a `locked-path` reason names.
+SAMPLE_FILES = 5
+
+
+@dataclass(frozen=True, slots=True)
+class Leftover:
+    """What an unfinished delete left: its files' bytes, how many, and a few of their names."""
+
+    bytes_used: int = 0
+    files: int = 0
+    sample: tuple[str, ...] = ()
+
+
+def leftover(path: pathlib.Path) -> Leftover:
+    """Walk *path* without entering links, counting the regular files still in it."""
+    total = 0
+    count = 0
+    sample: list[str] = []
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_symlink() or entry.is_junction():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(pathlib.Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+                    count += 1
+                    if len(sample) < SAMPLE_FILES:
+                        sample.append(pathlib.Path(entry.path).relative_to(path).as_posix())
+            except OSError:
+                continue
+    return Leftover(total, count, tuple(sample))
+
+
 def _locked(repo: str, path: pathlib.Path) -> Decision:
-    # `rmdir /s` removes a junction without entering it; a leftover workspace
-    # checkout links whole clones in under `projects/`.
+    found = leftover(path)
+    if not found.files:
+        # `rmdir /s` removes a junction without entering it, so with no files
+        # left (what pnpm's junctions leave after `git worktree remove`) it can
+        # only delete links and empty directories.
+        return Decision(
+            kind=Kind.LOCKED_PATH,
+            repo=repo,
+            path=str(path),
+            reason="git no longer tracks it, and only links and empty directories remain",
+            size_bytes=0,
+            suggested_action="Delete the skeleton; it holds no files",
+            command=f'cmd /c rmdir /s /q "{path}"',
+        )
+    more = f" and {found.files - len(found.sample)} more" if found.files > len(found.sample) else ""
     return Decision(
         kind=Kind.LOCKED_PATH,
         repo=repo,
         path=str(path),
-        reason="git no longer tracks it: an earlier delete left it behind, usually on a locked file",
-        size_bytes=_size(path),
-        suggested_action="Close whatever holds its files open (or reboot), then delete it",
-        command=f'cmd /c rmdir /s /q "{path}"',
+        reason=(
+            f"git no longer tracks it, but {found.files} file(s) remain: {', '.join(found.sample)}{more}. "
+            "Some may be hand-written; git cannot restore them"
+        ),
+        size_bytes=found.bytes_used,
+        suggested_action="List the files, keep anything hand-written, then delete the rest",
+        command=f'cmd /c dir /s /b /a-d "{path}"',
     )
 
 

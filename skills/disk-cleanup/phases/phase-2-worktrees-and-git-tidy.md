@@ -51,7 +51,19 @@ git -C <parent-repo> worktree remove <worktree-path>
 
 ---
 
-## 3. Worktrees `tidy` Refuses: Shelve Them
+## 3. Start From the Daily Jobs
+
+The scheduled jobs already do the safe part every day. `estate-trim` drops regenerable output inside worktrees idle for a week, `estate-prune-caches` empties the tool caches, and `worktree-reclaim` removes merged worktrees. What is left for a human is in the decision feed, `%LOCALAPPDATA%\shared-utilities\jobs\decisions.json`, refreshed daily by `estate-decisions`:
+
+```bash
+uv run estate decisions          # or read the feed; --json for the raw entries
+```
+
+Each entry carries one command. `unpushed-worktree` points at the `estate shelve <path>` preview (section 4). A `locked-path` with no files left says `rmdir /s /q`; one that still holds files lists them instead, because some may be hand-written. If the feed is older than a day, check the `estate-decisions` job before acting on it.
+
+---
+
+## 4. Worktrees `tidy` Refuses: Shelve Them
 
 `tidy` never removes a worktree with uncommitted changes or local-only commits. On a busy estate those refusals pile up into most of the reclaimable space: 59 of 299 worktrees, over 120 GB, the first time this was measured. `estate shelve` pushes what exists only locally to `shelved/<user>/<name>` as one `TEMP-SHELVED:` commit. It checks origin holds that commit, then removes the worktree. Design: [`docs/estate.md`](../../../docs/estate.md#shelving-what-tidy-refuses-made-safe-to-remove).
 
@@ -91,4 +103,4 @@ Put the per-worktree list in front of the user for a discard, archive or keep ch
 > [!CAUTION]
 > **Windows leaves a junction skeleton.** `git worktree remove` does not delete pnpm's `node_modules` junctions. The directory survives as thousands of links in empty dirs. `shelve` sweeps it with `sweep_link_skeleton`, which never follows a link and stops if any regular file remains. Plain `git worktree remove` and `tidy` do not sweep it yet.
 
-Lessons and open gaps from the first real run: [`docs/estate-worktree-cleanup-lessons.md`](../../../docs/estate-worktree-cleanup-lessons.md).
+Lessons and open gaps from the first real run: [`docs/estate.md`](../../../docs/estate.md#lessons-from-the-first-real-run).
