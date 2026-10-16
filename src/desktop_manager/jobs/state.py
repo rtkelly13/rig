@@ -133,7 +133,7 @@ class _StoredDecision:
     job: StrictStr
     ran: StrictBool
     reason: StrictStr
-    outcome: object = None
+    outcome: Lenient[_StoredOutcome] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +154,12 @@ def read_run(path: Path) -> RunRecord | None:
     if stored is None:
         return None
     decisions = tuple(
-        Decision(job=item.job, ran=item.ran, reason=item.reason, outcome=_outcome(item.outcome))
+        Decision(
+            job=item.job,
+            ran=item.ran,
+            reason=item.reason,
+            outcome=_outcome(item.outcome) if item.outcome is not None else None,
+        )
         for item in stored.decisions
     )
     return RunRecord(stored.run_id, stored.trigger, stored.started, stored.finished, decisions)
