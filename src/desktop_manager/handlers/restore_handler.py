@@ -8,6 +8,7 @@ from desktop_manager.models import LaunchEntry, RestoreRunLogger, WorkspacePlan
 from desktop_manager.queries.workspace_queries import WorkspaceQueries
 from desktop_manager.restore_models import PlannedDesktopExecution, RestoreExecutionPlan
 from desktop_manager.restore_planner import resolve_target_desktop_index
+from desktop_manager.restore_timing import SLOW_DESKTOP_SECONDS, StepTimer
 from shared_utilities import tracing
 
 if TYPE_CHECKING:
@@ -74,6 +75,7 @@ def _restore_workspace(
 
     resolved_queries = queries or WorkspaceQueries()
     resolved_commands = commands or WorkspaceCommands()
+    steps = StepTimer(logger, RESTORE_SCOPE)
 
     if logger is not None:
         desktop_label = target_desktop or "all"
@@ -99,8 +101,8 @@ def _restore_workspace(
     # restored session onto whatever desktop is active, so it has to happen (and
     # be waited out) before any entry is matched to a window.
     if not dry_run:
-        with tracing.span("restore.settle_app_updates", scope=RESTORE_SCOPE):
-            _settle_pending_app_updates(logger=logger)
+        with steps.step("restore.settle_app_updates"):
+            _settle_pending_app_updates(plan=plan, logger=logger)
 
     # Set the desktops up before planning which live windows to reuse: retiring a
     # leftover renumbers the desktops after it, so planning first would match each
@@ -108,7 +110,7 @@ def _restore_workspace(
     starting_desktop_index: int | None = None
     if not dry_run:
         starting_desktop_index = _prepare_desktops(
-            plan, commands=resolved_commands, queries=resolved_queries, logger=logger
+            plan, commands=resolved_commands, queries=resolved_queries, logger=logger, steps=steps
         )
 
     planned_desktops = [
@@ -127,7 +129,7 @@ def _restore_workspace(
         target_desktop_index=target_desktop_index,
     )
 
-    with tracing.span("restore.plan", scope=RESTORE_SCOPE):
+    with steps.step("restore.plan"):
         for desktop_step in execution_plan.desktops:
             refresh_desktop_execution_plan(
                 plan,
@@ -146,7 +148,7 @@ def _restore_workspace(
     # overlaps the rest of the restore instead of blocking each terminal launch.
     from desktop_manager.terminal_init import start_terminal_command_upgrades_for_plan
 
-    with tracing.span("restore.start_terminal_command_upgrades", scope=RESTORE_SCOPE):
+    with steps.step("restore.start_terminal_command_upgrades"):
         start_terminal_command_upgrades_for_plan(plan)
     if logger is not None:
         logger.log("Started terminal command upgrades in the background")
@@ -172,10 +174,11 @@ def _restore_workspace(
 
     previous_desktop_index: int | None = None
     for desktop_step in execution_plan.desktops:
-        with tracing.span(
+        with steps.step(
             "restore.desktop",
-            scope=RESTORE_SCOPE,
-            **{"desktop.index": desktop_step.desktop_index, "desktop.name": desktop_step.desktop.name},
+            {"desktop.index": desktop_step.desktop_index, "desktop.name": desktop_step.desktop.name},
+            label=f"desktop {desktop_step.desktop_index} ({desktop_step.desktop.name})",
+            slow_after=SLOW_DESKTOP_SECONDS,
         ) as desktop_span:
             desktop_pending = _restore_one_desktop(
                 plan,
@@ -194,14 +197,13 @@ def _restore_workspace(
         previous_desktop_index = desktop_step.desktop_index
 
     if fallback_state.has_missing_paths():
-        with tracing.span("restore.missing_path_fallbacks", scope=RESTORE_SCOPE):
+        with steps.step("restore.missing_path_fallbacks"):
             actions.extend(resolved_commands.open_missing_path_fallbacks(fallback_state, logger=logger))
 
     if pending_second_pass_entries:
-        with tracing.span(
+        with steps.step(
             "restore.second_pass",
-            scope=RESTORE_SCOPE,
-            **{"entry.count": sum(len(entries) for entries in pending_second_pass_entries.values())},
+            {"entry.count": sum(len(entries) for entries in pending_second_pass_entries.values())},
         ):
             actions.extend(
                 _run_second_pass(
@@ -216,9 +218,7 @@ def _restore_workspace(
         logger.log("First pass fully successful; skipped second-pass placement")
 
     if starting_desktop_index is not None:
-        with tracing.span(
-            "restore.return_to_start", scope=RESTORE_SCOPE, **{"desktop.index": starting_desktop_index}
-        ) as return_span:
+        with steps.step("restore.return_to_start", {"desktop.index": starting_desktop_index}) as return_span:
             returned = resolved_commands.ensure_current_desktop_number(
                 starting_desktop_index,
                 settle_seconds=plan.switch_delay_ms / 1000,
@@ -231,6 +231,7 @@ def _restore_workspace(
                 f"({'confirmed' if returned else 'best-effort only'})"
             )
 
+    steps.log_summary()
     if logger is not None:
         logger.log("Restore finished successfully")
 
@@ -243,6 +244,7 @@ def _prepare_desktops(
     commands: WorkspaceCommands,
     queries: WorkspaceQueries,
     logger: RestoreRunLogger | None,
+    steps: StepTimer,
 ) -> int | None:
     """Retire switched-off desktops, top the count up, and return the starting desktop."""
     commands.ensure_windows()
@@ -256,10 +258,8 @@ def _prepare_desktops(
     # Retire before topping up the count: a leftover can sit among the planned desktops,
     # and removing it there leaves a gap that ensure_desktop_count then fills.
     if plan.retired_desktop_names:
-        with tracing.span(
-            "restore.retire_desktops",
-            scope=RESTORE_SCOPE,
-            **{"desktop.retire_candidates": list(plan.retired_desktop_names)},
+        with steps.step(
+            "restore.retire_desktops", {"desktop.retire_candidates": list(plan.retired_desktop_names)}
         ) as retire_span:
             retired = commands.retire_switched_off_desktops(len(plan.desktops), plan.retired_desktop_names)
             retire_span.set(**{"desktop.retired": retired})
@@ -270,7 +270,7 @@ def _prepare_desktops(
         if retired:
             starting_desktop_index = queries.get_current_desktop_number()
 
-    with tracing.span("restore.ensure_desktop_count", scope=RESTORE_SCOPE, **{"desktop.count": len(plan.desktops)}):
+    with steps.step("restore.ensure_desktop_count", {"desktop.count": len(plan.desktops)}):
         commands.ensure_desktop_count(len(plan.desktops), plan.switch_delay_ms / 1000)
     if logger is not None:
         logger.log(f"Ensured desktop count is at least {len(plan.desktops)}")
@@ -354,14 +354,18 @@ def _run_second_pass(
     )
 
 
-def _settle_pending_app_updates(*, logger: RestoreRunLogger | None) -> bool:
+def _settle_pending_app_updates(*, plan: WorkspacePlan, logger: RestoreRunLogger | None) -> bool:
     """Apply or wait out pending self-updates for the apps the plan launches."""
-    from desktop_manager.app_updates import settle_warp_update
+    from desktop_manager.app_updates import plan_launches_warp, settle_warp_update
 
     def log(message: str) -> None:
         if logger is not None:
             logger.log(message)
 
+    # The check alone costs seconds and an update would launch Warp, so a plan without it skips both.
+    if not plan_launches_warp(plan):
+        log("Warp update check skipped: the plan launches no Warp window")
+        return False
     try:
         return settle_warp_update(log=log)
     except Exception as err:  # pragma: no cover - defensive: never block a restore

@@ -68,7 +68,9 @@ def _restore_with_fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     )
 
     restore_workspace_with_options(plan, dry_run=False, diff_existing=False, logger=logger)
-    assert "Trace spans: " in logger.run_log_path.read_text(encoding="utf-8")
+    log = logger.run_log_path.read_text(encoding="utf-8")
+    assert "Trace spans: " in log
+    assert "Step timings: settle_app_updates " in log
 
 
 def test_restore_emits_one_connected_trace(

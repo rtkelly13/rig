@@ -3,13 +3,57 @@
 from __future__ import annotations
 
 import re
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 
 from desktop_manager.models import (
     LaunchEntry,
     RestoreRunLogger,
 )
+from shared_utilities import tracing
+
+#: A restore phase taking longer than this is logged as slow when it ends.
+SLOW_STEP_SECONDS = 15.0
+#: A desktop launches and places every entry on it, so it gets longer before it counts as slow.
+SLOW_DESKTOP_SECONDS = 90.0
+
+
+@dataclass(slots=True)
+class StepTimer:
+    """Times restore phases: each is a trace span, logged when slow, and listed in one closing line."""
+
+    logger: RestoreRunLogger | None
+    scope: str
+    clock: Callable[[], float] = time.perf_counter
+    taken: list[str] = field(default_factory=list[str])
+
+    @contextmanager
+    def step(
+        self,
+        span: str,
+        attrs: Mapping[str, object] | None = None,
+        *,
+        label: str | None = None,
+        slow_after: float = SLOW_STEP_SECONDS,
+    ) -> Generator[tracing.Span]:
+        name = label or span.removeprefix("restore.")
+        started = self.clock()
+        try:
+            with tracing.span(span, scope=self.scope, **(attrs or {})) as current:
+                yield current
+        finally:
+            seconds = self.clock() - started
+            slow = seconds > slow_after
+            self.taken.append(f"{name} {seconds:.1f}s" + (" (slow)" if slow else ""))
+            if slow and self.logger is not None:
+                self.logger.log(f"Slow step: {name} took {seconds:.1f}s (over {slow_after:.0f}s)")
+
+    def log_summary(self) -> None:
+        if self.logger is not None and self.taken:
+            self.logger.log(f"Step timings: {', '.join(self.taken)}")
 
 
 def logger_callback(logger: RestoreRunLogger | None) -> Callable[[str], None] | None:

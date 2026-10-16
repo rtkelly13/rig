@@ -208,6 +208,11 @@ it are child spans for each step:
 
 An exception leaving a span is recorded on it as an `exception` event.
 
+The outcome is `ok`, `partial`, `failed`, `dry_run` or `skipped_live`. A tab that
+would not close is still open, so the next run plans it again. That run is
+`partial`: it ends with a `Warning: N tab(s) not closed` line and exits 0. Grouping
+or consolidation that stopped part-way is `failed` and exits 1.
+
 The spans go to `%LOCALAPPDATA%\shared-utilities\chrome-tabs\traces\<YYYY-MM-DD>.ndjson`,
 one file per day. Each line is an OTLP-JSON envelope, the same format the
 repo-wide `shared_utilities.tracing` writes. The process flushes them every 30

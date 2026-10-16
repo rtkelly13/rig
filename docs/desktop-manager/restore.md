@@ -26,6 +26,13 @@ uv run desktop-manager workspace restore --desktop Work   # restore one desktop 
   `%LOCALAPPDATA%\shared-utilities\workspace-restore\`. A second restore exits
   instead of fighting it, and the [display guard](startup-and-display-guard.md)
   pauses until the lock is released.
+- The run log times each phase: settling app updates, planning, creating desktops,
+  each desktop, the second pass and the return to the starting desktop. A phase that
+  runs over 15 seconds (90 for a desktop) is logged as `Slow step:` when it ends. A
+  closing `Step timings:` line lists every phase.
+- Before inventorying windows, restore applies or waits out a staged Warp update.
+  A plan that launches no Warp window, for example with `warp-terminals` off, skips
+  the check.
 
 ## One app or one window
 

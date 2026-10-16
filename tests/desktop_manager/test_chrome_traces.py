@@ -606,6 +606,30 @@ class TestOrganiseFlow:
         assert "microphone" in str(run.root.attributes.get("run.skipped"))
         assert [span.name for span in run.spans if span.name != "chrome_tabs.read_windows"] == []
 
+    def test_a_tab_that_would_not_close_warns_without_failing_the_run(
+        self,
+        chrome: type[_FakeUia],
+        isolate_trace_output: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from desktop_manager.chrome import pr_prune, presence
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        stuck = types.SimpleNamespace(item=types.SimpleNamespace(label="rtkelly13/shared-utilities#236"))
+        monkeypatch.setattr(
+            pr_prune,
+            "apply_plans",
+            lambda *_, **__: [pr_prune.AppliedClose(stuck, False, "tab is still present", 0.1)],  # pyright: ignore[reportArgumentType]
+        )
+
+        _organise()
+
+        run = _run(isolate_trace_output)
+        assert run.root.attributes.get("run.outcome") == "partial"
+        assert (run.root.attributes.get("tabs.closed"), run.root.attributes.get("tabs.close_failed")) == (0, 1)
+        assert capsys.readouterr().out.splitlines()[-1] == "Warning: 1 tab(s) not closed; the next run tries again"
+
     def test_grouping_that_switched_desktops_switches_back(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

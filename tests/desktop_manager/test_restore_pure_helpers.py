@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
-from desktop_manager.models import LaunchEntry
+from desktop_manager.models import LaunchEntry, RestoreRunLogger
 from desktop_manager.restore_fallbacks import (
     _build_missing_path_note,
     _sanitize_notepad_stem,
     is_missing_path_error,
     normalize_missing_path_error_message,
 )
-from desktop_manager.restore_timing import new_terminal_restore_token, should_force_terminal_relaunch
+from desktop_manager.restore_timing import StepTimer, new_terminal_restore_token, should_force_terminal_relaunch
 from desktop_manager.window_reuse import describe_launch
 
 # ---------------------------------------------------------------------------
@@ -305,3 +306,22 @@ def test_describe_launch_prefix_matches_entry_type(entry_type: str, expected_pre
         entry = LaunchEntry(name="Test", type=entry_type, command="run")
     result = describe_launch(entry, {})
     assert result.startswith(expected_prefix)
+
+
+def test_step_timer_flags_slow_steps_and_lists_every_step(tmp_path: Path) -> None:
+    logger = RestoreRunLogger(tmp_path / "run.log", tmp_path / "latest.log")
+    ticks = iter([0.0, 47.2, 50.0, 50.3, 60.0, 130.0])
+    steps = StepTimer(logger, "test", clock=lambda: next(ticks))
+
+    with steps.step("restore.settle_app_updates"):
+        pass
+    with steps.step("restore.plan"):
+        pass
+    with steps.step("restore.desktop", label="desktop 1 (Work)", slow_after=90):
+        pass
+    steps.log_summary()
+
+    assert [line.split("] ", 1)[1] for line in logger.lines] == [
+        "Slow step: settle_app_updates took 47.2s (over 15s)",
+        "Step timings: settle_app_updates 47.2s (slow), plan 0.3s, desktop 1 (Work) 70.0s",
+    ]

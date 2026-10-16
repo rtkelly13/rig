@@ -32,10 +32,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import StrictStr
 
 from shared_utilities.typed_json import try_decode_json
+
+if TYPE_CHECKING:
+    from desktop_manager.models import WorkspacePlan
 
 WARP_PROCESS_NAME = "warp.exe"
 
@@ -340,6 +344,15 @@ def _wait_for_warp_updater_to_start(*, log: Logged | None = None) -> bool:
             return True
         time.sleep(_POLL_INTERVAL_SECONDS)
     return False
+
+
+def plan_launches_warp(plan: WorkspacePlan) -> bool:
+    """Whether any entry the plan will launch is Warp; a switched-off feature's entries are disabled."""
+    return any(
+        not entry.disabled and entry_targets_warp(entry.window_process_name, entry.path)
+        for desktop in plan.desktops
+        for entry in desktop.launch
+    )
 
 
 def entry_targets_warp(process_name: str | None, path: str | None) -> bool:

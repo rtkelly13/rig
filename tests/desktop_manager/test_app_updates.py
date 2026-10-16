@@ -13,6 +13,7 @@ from desktop_manager.app_updates import (
     WarpUpdateState,
     entry_targets_warp,
     installed_warp_version,
+    plan_launches_warp,
     settle_warp_update,
     staged_warp_installers,
     warp_update_log_active,
@@ -259,6 +260,20 @@ class TestEntryTargeting:
     )
     def test_entry_targets_warp(self, process_name: str | None, path: str | None, expected: bool):
         assert entry_targets_warp(process_name, path) is expected
+
+    def test_a_plan_launches_warp_only_while_its_feature_is_on(self):
+        from desktop_manager.models import DesktopPlan, LaunchEntry, WorkspacePlan
+        from desktop_manager.plan import apply_feature_flags
+
+        warp = LaunchEntry(name="warp", path="warp.exe", window_process_name="warp.exe", feature="warp-terminals")
+        plan = WorkspacePlan(
+            desktops=[DesktopPlan(name="Work", launch=[warp, LaunchEntry(name="wt", path="wt.exe")])],
+            features={"warp-terminals": False},
+        )
+
+        assert plan_launches_warp(plan) is True
+        assert plan_launches_warp(apply_feature_flags(plan)) is False
+        assert plan_launches_warp(apply_feature_flags(plan, enable=["warp-terminals"])) is True
 
 
 def test_state_describe_includes_the_decision_inputs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

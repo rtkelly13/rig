@@ -564,7 +564,10 @@ def _organise(
     this_desktop: bool,
     consolidate: bool,
 ) -> bool:
-    """`organise`, with its counts and verdicts recorded on the run span: True when the run failed."""
+    """`organise`, with its counts and verdicts recorded on the run span: True when the run failed.
+
+    Tabs that would not close only warn (outcome `partial`); grouping or consolidating that stopped fails.
+    """
     from desktop_manager.chrome.pr_prune import apply_plans
     from desktop_manager.chrome.uia import ChromeUia
     from desktop_manager.win32.desktops import get_current_desktop_number
@@ -670,10 +673,13 @@ def _organise(
         f"[green]Closed {len(applied) - len(failures)}/{len(applied)}, grouped {moved}/{len(plan.moves)}"
         f"{consolidated}[/green] [dim]in {time.perf_counter() - started:.2f}s[/dim]"
     )
-    failed = bool(failures) or unsaved is not None or (stopped is not None and not unattended)
+    # A tab that would not close is still open, so the next run plans it again: a warning, not a failure.
+    failed = unsaved is not None or (stopped is not None and not unattended)
+    if failures and not failed:
+        console.print(f"[yellow]Warning[/yellow]: {len(failures)} tab(s) not closed; the next run tries again")
     run.set(
         **{
-            "run.outcome": "failed" if failed else "ok",
+            "run.outcome": "failed" if failed else "partial" if failures else "ok",
             "group.outcome": _group_outcome(plan, deferred=deferred, stopped=stopped),
             "group.planned": len(plan.moves),
             "group.moved": moved,
