@@ -34,7 +34,7 @@ class StepTimer:
     def step(
         self,
         span: str,
-        attrs: Mapping[str, object] | None = None,
+        attrs: Mapping[str, tracing.AttributeValue] | None = None,
         *,
         label: str | None = None,
         slow_after: float = SLOW_STEP_SECONDS,
