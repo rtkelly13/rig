@@ -14,7 +14,7 @@
           "name": "Terminal A",
           "type": "terminal",
           "cwd": "{workspace}",
-          "command": "opencode",
+          "command": "opencode --auto",
           "shell": "wt-pwsh",
           "window_title": "Terminal A",
           "window_process_name": "WindowsTerminal.exe",

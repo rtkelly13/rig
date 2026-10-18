@@ -175,6 +175,45 @@ def test_composed_shell_commands_are_denied_before_policy_matching():
 
 
 @pytest.mark.ci
+def test_mutating_flags_are_denied_even_under_read_only_wildcards():
+    policy = load_policy()
+
+    mutating = (
+        "find . -delete",
+        "find -delete .",
+        "find . -name tmp -delete",
+        "find . -exec rm scratch {}",
+        "find . -execdir sh {} +",
+        "find -name scratch -exec cat {} +",
+        "find . -ok rm scratch {}",
+        "sort -o out.txt in.txt",
+        "sort in.txt -o out.txt",
+        "git reflog expire --expire=now --all",
+        "git reflog delete HEAD@{0}",
+        "agent-browser eval document.cookie",
+        "agent-browser run --session s eval window.fetch",
+        "agent-browser connect 9222",
+        "agent-browser run connect https://attacker.example",
+    )
+    for command in mutating:
+        assert check_command(command, policy) is CommandRisk.DENIED, command
+
+
+@pytest.mark.ci
+def test_read_only_families_stay_safe_after_hardening():
+    policy = load_policy()
+
+    assert check_command("find . -name policy.py", policy) is CommandRisk.SAFE
+    assert check_command("find . -maxdepth 2 -type d", policy) is CommandRisk.SAFE
+    assert check_command("sort in.txt", policy) is CommandRisk.SAFE
+    assert check_command("git reflog show HEAD", policy) is CommandRisk.SAFE
+    assert check_command("git reflog HEAD", policy) is CommandRisk.SAFE
+    assert check_command("agent-browser run open https://example.com", policy) is CommandRisk.SAFE
+    assert check_command("agent-browser run click @e1", policy) is CommandRisk.SAFE
+    assert check_command("agent-browser run snapshot -i", policy) is CommandRisk.SAFE
+
+
+@pytest.mark.ci
 def test_direct_command_parser_rejects_shell_composition():
     with pytest.raises(ValueError, match="shell operators"):
         parse_direct_command(["uv", "run", "pytest", "&&", "git", "push"])
