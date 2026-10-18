@@ -144,7 +144,21 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
     assert '"model": "custom"' in claude.read_text(encoding="utf-8")
     assert "Bash(uv run pytest:*)" in claude.read_text(encoding="utf-8")
     assert '"api": "keep"' in opencode.read_text(encoding="utf-8")
-    assert '"uv run pytest *": "allow"' in opencode.read_text(encoding="utf-8")
+    opencode_content = opencode.read_text(encoding="utf-8")
+    assert '"shell"' in opencode_content
+    assert '"bash"' in opencode_content
+    assert '"external_directory"' in opencode_content
+    assert '"~/code/**": "allow"' in opencode_content
+    assert '"uv run pytest *": "allow"' in opencode_content
+    plugin = opencode.parent / "plugins" / "estate-guard.ts"
+    assert plugin.is_file()
+    plugin_content = plugin.read_text(encoding="utf-8")
+    # The installed plugin must use the OpenCode 2 plugin API. V1 exports a named
+    # factory returning string-keyed hooks, which OpenCode 2 refuses to load.
+    assert "export default Plugin.define({" in plugin_content
+    assert 'id: "estate-guard"' in plugin_content
+    assert 'ctx.tool.hook("execute.before"' in plugin_content
+    assert '"tool.execute.before"' not in plugin_content
     assert 'pattern=["custom"]' in codex.read_text(encoding="utf-8")
     assert "BEGIN shared-utilities policy" in codex.read_text(encoding="utf-8")
     assert '"theme": "dark"' in antigravity.read_text(encoding="utf-8")

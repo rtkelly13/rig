@@ -44,15 +44,36 @@ class NativeProjection:
                 return _apply_codex(self.path, policy, dry_run)
             data = _load_json(self.path)
             rendered = _render_json_config(self.system, data, policy)
-            if rendered == data:
+            plugin_changed = False
+            if self.system == "opencode":
+                plugin_changed = _sync_opencode_plugin(self.path.parent, dry_run)
+            if rendered == data and not plugin_changed:
                 return ProjectionResult(self.system, self.path, ProjectionStatus.UNCHANGED, "Already up to date.")
             if dry_run:
                 return ProjectionResult(self.system, self.path, ProjectionStatus.DRY_RUN, "Would update native rules.")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(rendered, indent=2) + "\n", encoding="utf-8")
+            if self.system == "opencode":
+                _sync_opencode_plugin(self.path.parent, dry_run=False)
             return ProjectionResult(self.system, self.path, ProjectionStatus.APPLIED, "Updated native rules.")
         except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
             return ProjectionResult(self.system, self.path, ProjectionStatus.FAILED, str(exc))
+
+
+def _sync_opencode_plugin(config_dir: Path, dry_run: bool) -> bool:
+    """Ensure the lightweight estate guard plugin is deployed to opencode plugins directory."""
+    plugin_source = Path(__file__).resolve().parents[3] / "plugins" / "opencode" / "estate-guard.ts"
+    if not plugin_source.is_file():
+        return False
+    target_plugin = config_dir / "plugins" / "estate-guard.ts"
+    source_content = plugin_source.read_text(encoding="utf-8")
+    existing_content = target_plugin.read_text(encoding="utf-8") if target_plugin.is_file() else None
+    if existing_content == source_content:
+        return False
+    if not dry_run:
+        target_plugin.parent.mkdir(parents=True, exist_ok=True)
+        target_plugin.write_text(source_content, encoding="utf-8")
+    return True
 
 
 def get_native_projection(system: str, home: Path | None = None) -> NativeProjection:
@@ -118,7 +139,11 @@ def _render_json_config(system: str, data: dict[str, object], policy: Policy) ->
 
     if system == "opencode":
         permission = _object_at(rendered, "permission", "permission")
+        # In v2, OpenCode's shell tool action is named "shell", while v1 is "bash".
+        # We project into both so all versions and migration paths resolve cleanly.
+        shell = _object_at(permission, "shell", "permission.shell")
         bash = _object_at(permission, "bash", "permission.bash")
+        shell.setdefault("*", "ask")
         bash.setdefault("*", "ask")
         for risk, effect in (
             (CommandRisk.SAFE, "allow"),
@@ -127,7 +152,14 @@ def _render_json_config(system: str, data: dict[str, object], policy: Policy) ->
             (CommandRisk.DENIED, "deny"),
         ):
             for prefix in _rules_for(policy, risk):
-                bash.setdefault(_opencode_rule(prefix), effect)
+                rule_str = _opencode_rule(prefix)
+                shell.setdefault(rule_str, effect)
+                bash.setdefault(rule_str, effect)
+
+        # Allow access to the monorepo estate root so cross-repo sibling traversal
+        # doesn't trip OpenCode's external_directory circuit-breaker
+        ext_dir = _object_at(permission, "external_directory", "permission.external_directory")
+        ext_dir.setdefault("~/code/**", "allow")
         return rendered
 
     raise ValueError(f"JSON projection is not supported for {system}")
