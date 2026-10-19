@@ -279,7 +279,7 @@ def resolve_agent_command(
         wsl_path = windows_to_wsl_path(cwd or Path.cwd())
         has_mode_flag = any(arg == "--mode" or arg.startswith("--mode=") for arg in passthrough)
         mode_args = ["--mode", "auto"] if not has_mode_flag else []
-        cmd = ["wsl", "-d", "Ubuntu", "--cd", wsl_path, "agy.exe", *mode_args, *passthrough]
+        cmd = ["wsl", "-d", "Ubuntu", "--cd", wsl_path, "agy", *mode_args, *passthrough]
         return AgentResolution(
             agent_id=agent_id,
             display_name=meta.display_name,
