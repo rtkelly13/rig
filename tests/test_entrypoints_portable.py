@@ -40,7 +40,7 @@ def _gated_off_linux() -> list[CommandRecord]:
 def test_every_script_is_covered():
     assert {entry.script for entry in ENTRY_POINTS} >= {"desktop-manager", "help", "md-lint", "workspace"}
     hand_rolled = {entry.script for entry in ENTRY_POINTS if entry.function != "main"}
-    assert hand_rolled == {"help", "md-lint"}, "a new non-main entry point needs its own smoke test here"
+    assert hand_rolled == {"agent", "help", "md-lint"}, "a new non-main entry point needs its own smoke test here"
 
 
 @pytest.mark.parametrize("entry", ENTRY_POINTS, ids=lambda entry: entry.script)
@@ -79,6 +79,15 @@ def test_help_script_runs_on_linux(monkeypatch, capsys):
     monkeypatch.setattr("sys.platform", "linux")
     help_main()
     assert "desktop-manager" in capsys.readouterr().out
+
+
+def test_agent_script_runs_on_linux(monkeypatch, capsys):
+    from shared_utilities.agent_launcher.cli import agent_main
+
+    monkeypatch.setattr("sys.platform", "linux")
+    exit_code = agent_main(["-h"])
+    assert exit_code == 0
+    assert "Usage: agent" in capsys.readouterr().out
 
 
 def test_some_commands_are_gated():

@@ -10,6 +10,7 @@ from rich.table import Table
 from ...engine.context import StepContext
 from ...engine.registry import step
 from .agent_browser import setup_agent_browser_profiles
+from .agent_launcher_setup import setup_agent_launcher
 from .claude_code import setup_claude_code
 from .discovery import detect_installed_agents
 from .estate_rules import setup_estate_rules
@@ -63,3 +64,7 @@ def run_ai_tools_setup(ctx: StepContext) -> None:
     # 7. Global Custom Skills Installation
     console.print("\n[cyan]Provisioning Custom Skills Globally...[/cyan]")
     install_skills_globally(dry_run=ctx.dry_run)
+
+    # 8. Agent launcher root shim and shell shortcut
+    console.print("\n[cyan]Configuring agent launcher root shim & shell shortcut...[/cyan]")
+    setup_agent_launcher(dry_run=ctx.dry_run)
