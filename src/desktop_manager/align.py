@@ -14,6 +14,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from desktop_manager.desktop_reconcile import (
+    DesktopReconciliationResult,
+    DesktopRenameAction,
+    plan_virtual_desktops,
+)
 from desktop_manager.display_guard import ShowState
 from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, PlacementSpec, Rect, WorkspacePlan
 from desktop_manager.placement import format_placement, normalized_placement_rect, rect_similarity
@@ -96,6 +101,7 @@ class AlignReport:
     decisions: list[AlignDecision]
     blocked: str | None = None
     view_restored: bool = False
+    desktop_reconciliation: DesktopReconciliationResult | None = None
 
     def count(self, outcome: AlignOutcome) -> int:
         return sum(1 for decision in self.decisions if decision.outcome is outcome)
@@ -255,8 +261,28 @@ def summary_line(report: AlignReport, *, dry_run: bool) -> str:
     prefix = "align (dry run)" if dry_run else "align"
     if report.blocked is not None:
         return f"{prefix}: skipped ({report.blocked})"
+    parts: list[str] = []
+    if report.desktop_reconciliation is not None:
+        rec = report.desktop_reconciliation
+        action_parts: list[str] = []
+        if dry_run:
+            if rec.plan.to_retire:
+                action_parts.append(f"{len(rec.plan.to_retire)} to retire")
+            if rec.plan.to_create:
+                action_parts.append(f"{len(rec.plan.to_create)} to create")
+            if rec.plan.to_rename:
+                action_parts.append(f"{len(rec.plan.to_rename)} to rename")
+        else:
+            if rec.retired:
+                action_parts.append(f"{len(rec.retired)} retired")
+            if rec.created:
+                action_parts.append(f"{len(rec.created)} created")
+            if rec.renamed:
+                action_parts.append(f"{len(rec.renamed)} renamed")
+        if action_parts:
+            parts.append(f"desktops: {', '.join(action_parts)}")
     moved = report.count(AlignOutcome.MOVE) if dry_run else report.count(AlignOutcome.MOVED)
-    parts = [f"{moved} {'to move' if dry_run else 'moved'}", f"{report.count(AlignOutcome.IN_PLACE)} in place"]
+    parts.extend([f"{moved} {'to move' if dry_run else 'moved'}", f"{report.count(AlignOutcome.IN_PLACE)} in place"])
     missing = report.count(AlignOutcome.MISSING)
     if missing:
         parts.append(f"{missing} missing")
@@ -289,6 +315,9 @@ class AlignPorts(Protocol):
     def move_to_desktop(self, hwnd: int, desktop_index: int) -> str | None: ...
     def place(self, hwnd: int, rect: Rect) -> str | None: ...
     def restore_view(self, *, desktop: int | None, foreground: int | None, moved_hwnds: set[int]) -> bool: ...
+    def ensure_desktop_count(self, count: int, settle_seconds: float = 0.65) -> None: ...
+    def rename_desktop(self, desktop_index: int, name: str) -> bool: ...
+    def retire_desktops(self, keep_count: int, retired_names: Sequence[str]) -> list[str]: ...
 
 
 def run_alignment(
@@ -297,16 +326,80 @@ def run_alignment(
     *,
     target_desktop: str | None = None,
     dry_run: bool = False,
+    reconcile_desktops: bool = False,
     log: Callable[[str], None] = lambda _message: None,
 ) -> AlignReport:
     """Decide, then (unless ``dry_run``) move the out-of-place windows.
 
+    When ``reconcile_desktops=True``, ensures virtual desktops exist and have the right
+    names (IaC reconciliation) instead of blocking when names drift.
+
     Raises ``ValueError`` for a ``target_desktop`` the plan does not have.
     """
     target_index = resolve_target_desktop_index(plan, target_desktop)
-    mismatch = desktop_name_mismatch(plan, ports.desktop_names())
-    if mismatch is not None:
-        return AlignReport(decisions=[], blocked=f"{mismatch}; run workspace restore")
+
+    desktop_result: DesktopReconciliationResult | None = None
+    if reconcile_desktops:
+        target_names = [d.name for d in plan.desktops]
+        desktop_plan = plan_virtual_desktops(
+            target_names,
+            retired_names=plan.retired_desktop_names,
+            current_names=ports.desktop_names(),
+        )
+        if desktop_plan.has_drift:
+            if dry_run:
+                desktop_result = DesktopReconciliationResult(
+                    plan=desktop_plan,
+                    retired=[],
+                    created=[],
+                    renamed=[],
+                    failed_renames=[],
+                    unchanged=desktop_plan.unchanged,
+                    unmanaged=desktop_plan.unmanaged,
+                    dry_run=True,
+                )
+                log(
+                    f"desktop drift (dry run): {len(desktop_plan.to_create)} to create, "
+                    f"{len(desktop_plan.to_rename)} to rename, {len(desktop_plan.to_retire)} to retire"
+                )
+            else:
+                retired: list[str] = []
+                if plan.retired_desktop_names:
+                    retired = ports.retire_desktops(len(target_names), plan.retired_desktop_names)
+                if desktop_plan.to_create:
+                    ports.ensure_desktop_count(len(target_names))
+                renamed: list[DesktopRenameAction] = []
+                failed_renames: list[DesktopRenameAction] = []
+                for action in desktop_plan.to_rename:
+                    ok = ports.rename_desktop(action.index, action.target_name)
+                    res_action = DesktopRenameAction(
+                        index=action.index,
+                        current_name=action.current_name,
+                        target_name=action.target_name,
+                        success=ok,
+                        error=None if ok else "Rename failed",
+                    )
+                    renamed.append(res_action)
+                    if not ok:
+                        failed_renames.append(res_action)
+                desktop_result = DesktopReconciliationResult(
+                    plan=desktop_plan,
+                    retired=retired,
+                    created=desktop_plan.to_create,
+                    renamed=renamed,
+                    failed_renames=failed_renames,
+                    unchanged=desktop_plan.unchanged,
+                    unmanaged=desktop_plan.unmanaged,
+                    dry_run=False,
+                )
+                log(
+                    f"reconciled virtual desktops: {len(desktop_plan.to_create)} created, "
+                    f"{len(renamed)} renamed, {len(retired)} retired"
+                )
+    else:
+        mismatch = desktop_name_mismatch(plan, ports.desktop_names())
+        if mismatch is not None:
+            return AlignReport(decisions=[], blocked=f"{mismatch}; run workspace restore")
 
     console = ports.console_hwnd()
     windows = ports.inventory(excluded_hwnds={console} if console is not None else set())
@@ -319,7 +412,7 @@ def run_alignment(
     )
     decisions = decide_alignment(plan, windows, context, target_desktop_index=target_index)
     if dry_run or not any(decision.outcome is AlignOutcome.MOVE for decision in decisions):
-        return AlignReport(decisions=decisions)
+        return AlignReport(decisions=decisions, desktop_reconciliation=desktop_result)
 
     starting_desktop = ports.current_desktop()
     applied = [
@@ -335,7 +428,7 @@ def run_alignment(
     )
     if view_restored:
         log("Put the user's desktop or foreground window back after moving windows")
-    return AlignReport(decisions=applied, view_restored=view_restored)
+    return AlignReport(decisions=applied, view_restored=view_restored, desktop_reconciliation=desktop_result)
 
 
 def _apply(decision: AlignDecision, ports: AlignPorts, log: Callable[[str], None]) -> AlignDecision:

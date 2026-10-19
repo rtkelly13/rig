@@ -7,6 +7,8 @@ run in the background does not disturb whatever the user is doing.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from desktop_manager import win32
 from desktop_manager.display_guard import ShowState
 from desktop_manager.models import LiveWindow, PlacementSpec, Rect
@@ -21,6 +23,15 @@ class Win32AlignPorts:
 
     def desktop_count(self) -> int:
         return desktops.get_virtual_desktop_count()
+
+    def ensure_desktop_count(self, count: int, settle_seconds: float = 0.65) -> None:
+        desktops.ensure_desktop_count(count, settle_seconds)
+
+    def rename_desktop(self, desktop_index: int, name: str) -> bool:
+        return desktops.rename_desktop(desktop_index, name)
+
+    def retire_desktops(self, keep_count: int, retired_names: Sequence[str]) -> list[str]:
+        return desktops.retire_switched_off_desktops(keep_count, retired_names)
 
     def current_desktop(self) -> int | None:
         return desktops.get_current_desktop_number()

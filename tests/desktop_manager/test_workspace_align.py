@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -328,6 +328,22 @@ class FakePorts:
         self.placements.append((hwnd, rect))
         return None
 
+    def ensure_desktop_count(self, count: int, settle_seconds: float = 0.65) -> None:
+        while len(self.names) < count:
+            self.names.append("")
+
+    def rename_desktop(self, desktop_index: int, name: str) -> bool:
+        if 1 <= desktop_index <= len(self.names):
+            self.names[desktop_index - 1] = name
+            return True
+        return False
+
+    def retire_desktops(self, keep_count: int, retired_names: Sequence[str]) -> list[str]:
+        retired_set = {n.casefold() for n in retired_names}
+        removed = [n for n in self.names if n.casefold() in retired_set]
+        self.names = [n for n in self.names if n.casefold() not in retired_set]
+        return removed
+
     def restore_view(self, *, desktop: int | None, foreground: int | None, moved_hwnds: set[int]) -> bool:
         self.restore_calls.append(moved_hwnds)
         return False
@@ -392,6 +408,28 @@ def test_renamed_desktops_block_the_run():
 
     assert report.blocked == "desktop 1 is named 'Personal' but the plan expects 'Work'; run workspace restore"
     assert not ports.inventoried
+
+
+def test_reconcile_desktops_aligns_misnamed_desktops_and_moves_windows():
+    ports = FakePorts([fork_window(desktop=2), slack_window()], names=["Personal", "Admin"])
+
+    report = run_alignment(TWO_DESKTOPS, ports, reconcile_desktops=True)
+
+    assert report.blocked is None
+    assert ports.names == ["Work", "Admin"]
+    assert ports.desktop_moves == [(10, 1)]
+    assert summary_line(report, dry_run=False) == "align: desktops: 1 renamed, 1 moved, 1 in place"
+
+
+def test_reconcile_desktops_dry_run_reports_desktop_drift():
+    ports = FakePorts([fork_window(desktop=2), slack_window(desktop=2)], names=["Personal", "Admin"])
+
+    report = run_alignment(TWO_DESKTOPS, ports, reconcile_desktops=True, dry_run=True)
+
+    assert report.blocked is None
+    assert ports.names == ["Personal", "Admin"]
+    assert ports.desktop_moves == []
+    assert summary_line(report, dry_run=True) == "align (dry run): desktops: 1 to rename, 1 to move, 1 in place"
 
 
 def test_unknown_desktop_name_raises():

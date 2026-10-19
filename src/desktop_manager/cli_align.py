@@ -67,6 +67,11 @@ def align(
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would move without moving anything."),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="List every plan entry's outcome."),
+    reconcile_desktops: bool = typer.Option(
+        True,
+        "--reconcile-desktops/--no-reconcile-desktops",
+        help="Ensure correct virtual desktops exist and have the right names like IaC.",
+    ),
 ) -> None:
     """Move open plan windows back to their planned desktop and slot. Never launches or closes windows.
 
@@ -119,11 +124,21 @@ def align(
                     Win32AlignPorts(),
                     target_desktop=desktop,
                     dry_run=dry_run,
+                    reconcile_desktops=reconcile_desktops,
                     log=logger.info,
                 )
             except ValueError as error:
                 report(f"align: error: {error}", echo=True)
                 raise typer.Exit(code=1) from error
+
+        if result.desktop_reconciliation is not None:
+            rec = result.desktop_reconciliation
+            for r in rec.renamed:
+                report(f"  desktop {r.index}: renamed '{r.current_name}' -> '{r.target_name}'", echo=verbose)
+            for c in rec.created:
+                report(f"  desktop {c.index}: created '{c.name}'", echo=verbose)
+            for ret in rec.retired:
+                report(f"  desktop retired: '{ret}'", echo=verbose)
 
         for decision in result.decisions:
             if decision.outcome is AlignOutcome.IN_PLACE:
