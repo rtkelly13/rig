@@ -10,7 +10,7 @@ from .doctor.core import run_doctor
 from .engine.context import StepContext, get_current_platform
 from .engine.registry import registry
 from .engine.runner import run_steps
-from .steps import ai_tools, fonts, git, github_cli, runtimes, tools
+from .steps import ai_tools, fonts, git, github_cli, runtimes, terminal, tools
 from .steps.ai_tools.claude_code import setup_claude_code
 from .steps.ai_tools.skills import (
     discover_skills,
@@ -148,6 +148,16 @@ def fonts_cmd() -> None:
     platform = get_current_platform()
     ctx = StepContext(platform=platform, mode="full")
     fonts.run_fonts_setup(ctx)
+
+
+@app.command("terminal")
+def terminal_cmd(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report planned changes without modifying system"),
+) -> None:
+    """Configure terminal environment and emulator settings."""
+    platform = get_current_platform()
+    ctx = StepContext(platform=platform, mode="full", dry_run=dry_run)
+    terminal.run_terminal_setup(ctx)
 
 
 @app.command("git")

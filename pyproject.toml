@@ -251,6 +251,7 @@ loose-dict-allow = [
     "src/shared_utilities/devenv/steps/ai_tools/obsidian_plugins.py",
     "src/shared_utilities/devenv/steps/ai_tools/opencode.py",
     "src/shared_utilities/devenv/steps/ai_tools/session_ledger.py",
+    "src/shared_utilities/devenv/steps/terminal.py",
     "src/shared_utilities/estate/discovery.py",
     "src/shared_utilities/policy/projections.py",
     "src/shared_utilities/repo_governance/github_rulesets.py",

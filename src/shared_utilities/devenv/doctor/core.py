@@ -18,6 +18,7 @@ from ..steps.ai_tools.session_ledger import LedgerHookState, session_ledger_hook
 from ..steps.fonts import NERD_FONTS, is_nerd_font_installed
 from ..steps.git import get_git_config_val
 from ..steps.github_cli import OverlayState, overlay_state, overlay_target
+from ..steps.terminal import get_windows_terminal_status
 from ..tool_manager import ToolManager
 from ..ui import console, table_box
 
@@ -46,7 +47,17 @@ def run_doctor() -> int:
             issues_found += 1
         t_table.add_row(tool.name, tool.category, status_str)
 
+    if ctx.is_windows:
+        wt_stat = get_windows_terminal_status()
+        if wt_stat.installed:
+            if wt_stat.snap_to_grid is False:
+                t_table.add_row("Windows Terminal (snapToGrid: off)", "terminal", "[green]✓ Configured[/green]")
+            else:
+                t_table.add_row("Windows Terminal (snapToGrid: on)", "terminal", "[yellow]! Jitter Risk[/yellow]")
+                issues_found += 1
+
     console.print(t_table)
+
     console.print()
 
     # 2. Python Runtime & Quality Toolchain
