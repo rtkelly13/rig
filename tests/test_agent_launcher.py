@@ -189,6 +189,99 @@ def test_resolve_agent_command_agywsl_with_mode():
 
 
 @pytest.mark.ci
+def test_parse_args_danger():
+    res1 = parse_args(["-dng", "prompt"])
+    assert res1.danger is True
+    assert res1.passthrough == ["prompt"]
+
+    res2 = parse_args(["-agy", "--dng", "status"])
+    assert res2.agent_override == "antigravity"
+    assert res2.danger is True
+    assert res2.passthrough == ["status"]
+
+    res3 = parse_args(["--dangerously-skip-permissions", "-oc", "run"])
+    assert res3.agent_override == "opencode"
+    assert res3.danger is True
+    assert res3.passthrough == ["run"]
+
+
+@pytest.mark.ci
+def test_resolve_agent_command_danger():
+    # Test Antigravity on Windows
+    res_agy = resolve_agent_command(parse_args(["-agy", "-dng", "status"]))
+    assert res_agy.full_command == ["agy", "--dangerously-skip-permissions", "status"]
+
+    # Test Claude Code
+    res_ccc = resolve_agent_command(parse_args(["-ccc", "-dng", "prompt"]))
+    assert res_ccc.full_command == ["claude", "--dangerously-skip-permissions", "--model", "opus", "prompt"]
+
+    # Test Claude Code with remote control
+    res_ccc_r = resolve_agent_command(parse_args(["-ccc", "-dng", "-r", "prompt"]))
+    assert res_ccc_r.full_command == [
+        "claude",
+        "--remote-control",
+        "--dangerously-skip-permissions",
+        "--model",
+        "opus",
+        "prompt",
+    ]
+
+    # Test WSL Antigravity
+    cwd = Path("C:/code/personal/shared-utilities")
+    res_wsl = resolve_agent_command(parse_args(["-agywsl", "-dng", "prompt"]), cwd=cwd)
+    assert res_wsl.full_command == [
+        "wsl",
+        "-d",
+        "Ubuntu",
+        "--cd",
+        "/mnt/c/code/personal/shared-utilities",
+        "agy",
+        "--mode",
+        "auto",
+        "--dangerously-skip-permissions",
+        "prompt",
+    ]
+
+    # Test OpenCode
+    res_oc = resolve_agent_command(parse_args(["-oc", "-dng", "run"]))
+    assert res_oc.full_command == ["opencode", "--auto", "run"]
+
+    # Test OpenAI Codex
+    res_codex = resolve_agent_command(parse_args(["-codex", "-dng", "prompt"]))
+    assert res_codex.full_command == ["codex", "--dangerously-bypass-approvals-and-sandbox", "prompt"]
+
+    # Test GitHub Copilot
+    res_copilot = resolve_agent_command(parse_args(["--use", "github-copilot", "-dng", "prompt"]))
+    assert res_copilot.full_command == ["copilot", "--allow-all", "prompt"]
+
+
+@pytest.mark.ci
+def test_resolve_agent_command_danger_deduplication():
+    # Deduplicate Antigravity flag
+    res_agy = resolve_agent_command(parse_args(["-agy", "-dng", "--dangerously-skip-permissions", "status"]))
+    assert res_agy.full_command == ["agy", "--dangerously-skip-permissions", "status"]
+
+    # Deduplicate OpenCode flag
+    res_oc = resolve_agent_command(parse_args(["-oc", "-dng", "--auto", "run"]))
+    assert res_oc.full_command == ["opencode", "--auto", "run"]
+
+    # Deduplicate Codex with --yolo alias already provided
+    res_codex = resolve_agent_command(parse_args(["-codex", "-dng", "--yolo", "prompt"]))
+    assert res_codex.full_command == ["codex", "--yolo", "prompt"]
+
+    # Deduplicate Copilot with --yolo alias already provided
+    res_copilot = resolve_agent_command(parse_args(["--use", "github-copilot", "-dng", "--yolo", "prompt"]))
+    assert res_copilot.full_command == ["copilot", "--yolo", "prompt"]
+
+
+@pytest.mark.ci
+def test_resolve_agent_command_danger_from_config():
+    cfg = AgentConfig(preferred="antigravity", danger=True)
+    res = resolve_agent_command(parse_args([]), config=cfg)
+    assert res.full_command == ["agy", "--dangerously-skip-permissions"]
+
+
+@pytest.mark.ci
 def test_resolve_agent_command_unknown_agent():
     parsed = parse_args(["--use", "invalid-agent"])
     with pytest.raises(ValueError, match="Unknown agent id 'invalid-agent'"):
@@ -197,11 +290,11 @@ def test_resolve_agent_command_unknown_agent():
 
 @pytest.mark.ci
 def test_main_print_config(capsys: pytest.CaptureFixture[str]):
-    exit_code = main(["--print-config", "-agy", "status"])
+    exit_code = main(["--print-config", "-agy", "-dng", "status"])
     assert exit_code == 0
     captured = capsys.readouterr()
     assert "agent: Antigravity CLI (antigravity)" in captured.out
-    assert "command: agy status" in captured.out
+    assert "command: agy --dangerously-skip-permissions status" in captured.out
 
 
 @pytest.mark.ci
@@ -213,6 +306,7 @@ def test_main_help(capsys: pytest.CaptureFixture[str]):
     assert "-agy" in captured.out
     assert "-ccc" in captured.out
     assert "-agywsl" in captured.out
+    assert "-dng" in captured.out
 
 
 @pytest.mark.ci

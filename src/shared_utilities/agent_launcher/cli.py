@@ -40,6 +40,7 @@ class AgentConfig(BaseModel):
 
     preferred: str | None = None
     defaults: AgentDefaults | None = None
+    danger: bool = False
 
 
 class ToolsConfig(BaseModel):
@@ -67,8 +68,26 @@ SUPPORTED_AGENTS: dict[str, AgentMeta] = {
 
 VALID_AGENT_IDS_STR = ", ".join(SUPPORTED_AGENTS.keys())
 
+AGENT_DANGER_FLAGS: dict[str, str] = {
+    "antigravity": "--dangerously-skip-permissions",
+    "claude-code": "--dangerously-skip-permissions",
+    "agywsl": "--dangerously-skip-permissions",
+    "opencode": "--auto",
+    "codex": "--dangerously-bypass-approvals-and-sandbox",
+    "github-copilot": "--allow-all",
+}
+
+AGENT_DANGER_EQUIVALENTS: dict[str, set[str]] = {
+    "antigravity": {"--dangerously-skip-permissions"},
+    "claude-code": {"--dangerously-skip-permissions"},
+    "agywsl": {"--dangerously-skip-permissions"},
+    "opencode": {"--auto"},
+    "codex": {"--dangerously-bypass-approvals-and-sandbox", "--yolo"},
+    "github-copilot": {"--allow-all", "--yolo"},
+}
+
 USAGE = f"""\
-Usage: agent [-agy | -ccc | -agywsl | -oc | -codex] [-r] [--use <agent-id>] [--print-config] [<agent args>...]
+Usage: agent [-agy | -ccc | -agywsl | -oc | -codex] [-dng] [-r] [--use <agent-id>] [--print-config] [<agent args>...]
 
 Launches your preferred AI coding agent or the specified agent.
 
@@ -80,6 +99,8 @@ Agent shortcuts:
   -codex             Launch OpenAI Codex
 
 Options:
+  -dng, --dng        Dangerously run with permissions skipped / auto-approved
+                     for the target agent.
   -r, --remote-control
                      Enable Remote Control for this run (Claude Code only), so
                      the session is reachable from the Claude mobile app / claude.ai.
@@ -88,7 +109,7 @@ Options:
   --print-config     Print the resolved agent and exact command, then exit.
   -h, --help         Show this help and exit.
 
-Note: `-r` is consumed by this launcher, not forwarded. Use the long form
+Note: `-r` and `-dng` are consumed by this launcher, not forwarded. Use the long form
 `--resume` to resume a Claude Code session.
 
 Any other arguments are forwarded verbatim to the underlying agent CLI.
@@ -135,6 +156,7 @@ class ParsedArgs:
     print_config: bool
     show_help: bool
     remote_control: bool
+    danger: bool
     passthrough: list[str]
 
 
@@ -144,6 +166,7 @@ def parse_args(argv: Sequence[str]) -> ParsedArgs:
     print_config = False
     show_help = False
     remote_control = False
+    danger = False
     rest = list(argv)
 
     while rest:
@@ -154,6 +177,10 @@ def parse_args(argv: Sequence[str]) -> ParsedArgs:
             continue
         if tok in ("-r", "--remote-control"):
             remote_control = True
+            rest.pop(0)
+            continue
+        if tok in ("-dng", "--dng", "--dangerously-skip-permissions"):
+            danger = True
             rest.pop(0)
             continue
         if tok == "--print-config":
@@ -197,6 +224,7 @@ def parse_args(argv: Sequence[str]) -> ParsedArgs:
         print_config=print_config,
         show_help=show_help,
         remote_control=remote_control,
+        danger=danger,
         passthrough=rest,
     )
 
@@ -252,6 +280,8 @@ def resolve_agent_command(
 
     meta = SUPPORTED_AGENTS[agent_id]
     passthrough = list(parsed.passthrough)
+    is_danger = parsed.danger or bool(cfg.danger)
+    danger_present = any(flag in passthrough for flag in AGENT_DANGER_EQUIVALENTS.get(agent_id, set()))
 
     if agent_id == "claude-code":
         cmd_args: list[str] = []
@@ -260,6 +290,9 @@ def resolve_agent_command(
             remote = cfg.defaults.claude_code.remote_control
         if remote and "--remote-control" not in passthrough:
             cmd_args.append("--remote-control")
+
+        if is_danger and not danger_present:
+            cmd_args.append("--dangerously-skip-permissions")
 
         has_model_flag = any(arg == "--model" or arg.startswith("--model=") for arg in passthrough)
         if not has_model_flag:
@@ -279,7 +312,8 @@ def resolve_agent_command(
         wsl_path = windows_to_wsl_path(cwd or Path.cwd())
         has_mode_flag = any(arg == "--mode" or arg.startswith("--mode=") for arg in passthrough)
         mode_args = ["--mode", "auto"] if not has_mode_flag else []
-        cmd = ["wsl", "-d", "Ubuntu", "--cd", wsl_path, "agy", *mode_args, *passthrough]
+        danger_args = ["--dangerously-skip-permissions"] if is_danger and not danger_present else []
+        cmd = ["wsl", "-d", "Ubuntu", "--cd", wsl_path, "agy", *mode_args, *danger_args, *passthrough]
         return AgentResolution(
             agent_id=agent_id,
             display_name=meta.display_name,
@@ -287,11 +321,15 @@ def resolve_agent_command(
             full_command=cmd,
         )
 
+    extra_args: list[str] = []
+    if is_danger and not danger_present and agent_id in AGENT_DANGER_FLAGS:
+        extra_args.append(AGENT_DANGER_FLAGS[agent_id])
+
     return AgentResolution(
         agent_id=agent_id,
         display_name=meta.display_name,
         executable=meta.executable,
-        full_command=[meta.executable, *passthrough],
+        full_command=[meta.executable, *extra_args, *passthrough],
     )
 
 
