@@ -12,7 +12,16 @@
       "repo": "git@github.com:rtkelly-labs/design-system.git",
       "description": "Foundational visual design system and component library (@rtkelly13/design-system).",
       "domain": "Frontend & UI Design System",
-      "stack": "React / TypeScript"
+      "stack": "React / TypeScript",
+      "packages": [
+        {
+          "registry": "npm",
+          "name": "@rtkelly13/design-system",
+          "manifest": "packages/design-system/package.json",
+          "workflow": "publish-package.yml",
+          "auth": "oidc"
+        }
+      ]
     },
     {
       "name": "shared-utilities",
@@ -26,7 +35,16 @@
       "repo": "git@github.com:rtkelly13/mermaid-toolkit.git",
       "description": "Mermaid diagram theme engine and ASCII rendering tools (@rtkelly/mermaid-toolkit).",
       "domain": "Visualization & Diagram Tooling",
-      "stack": "Node / TypeScript"
+      "stack": "Node / TypeScript",
+      "packages": [
+        {
+          "registry": "npm",
+          "name": "@rtkelly/mermaid-toolkit",
+          "manifest": "package.json",
+          "workflow": "release.yml",
+          "auth": "token"
+        }
+      ]
     },
     {
       "name": "obsidian-vault",
@@ -47,14 +65,46 @@
       "repo": "git@github.com:rtkelly-labs/Parquet.SourceGenerator.git",
       "description": "High-performance C# source generator for Apache Parquet serialization.",
       "domain": "Data Engineering & .NET",
-      "stack": ".NET 10 / C#"
+      "stack": ".NET 10 / C#",
+      "packages": [
+        {
+          "registry": "nuget",
+          "name": "Parquet.SourceGenerator",
+          "manifest": "Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Parquet.SourceGenerator.Attributes",
+          "manifest": "Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Parquet.SourceGenerator.Legacy",
+          "manifest": "Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        }
+      ]
     },
     {
       "name": "Parquet.TypeProvider",
       "repo": "git@github.com:rtkelly-labs/Parquet.TypeProvider.git",
       "description": "F# Type Provider for Apache Parquet with compile-time schema inference.",
       "domain": "Data Engineering & F#",
-      "stack": ".NET 10 / F#"
+      "stack": ".NET 10 / F#",
+      "packages": [
+        {
+          "registry": "nuget",
+          "name": "Parquet.TypeProvider",
+          "manifest": "Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        }
+      ]
     },
     {
       "name": "ProceduralGeneration3DMazes",

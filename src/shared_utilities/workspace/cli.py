@@ -29,6 +29,7 @@ from shared_utilities.workspace.engine import (
     sync_estate_code_workspace,
     sync_estate_router,
 )
+from shared_utilities.workspace.packages_cli import packages_cli
 
 app = typer.Typer(
     name="workspace",
@@ -39,6 +40,8 @@ app = typer.Typer(
 app.add_typer(skills_cli, name="skills")
 app.add_typer(policy_cli, name="policy")
 app.add_typer(ci_cli, name="ci")
+app.add_typer(packages_cli, name="packages")
+app.add_typer(packages_cli, name="artifacts")
 gitignore_app = typer.Typer(
     name="gitignore",
     help="Audit and synchronize common .gitignore rules across estate repositories.",

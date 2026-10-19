@@ -207,6 +207,7 @@ pulumi preview
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
 
 - **Estate & disk hygiene** — `estate audit`, `estate apps`, `estate downloads` ([docs/estate.md](./docs/estate.md)).
+- **Published packages** — `workspace packages audit` checks npm/NuGet packages against the repos that publish them; bindings live in `config/managed-projects.json` ([docs/packages.md](./docs/packages.md)).
 
 ## Brand Asset & Production Cuts Invariants
 
