@@ -141,6 +141,7 @@ from desktop_manager.win32.desktops import (
     send_hotkey,
     set_virtual_desktop_event_callback,
     switch_leftmost,
+    virtual_desktop_names,
 )
 from desktop_manager.win32.entry_windows import (
     apply_window_placement,
@@ -173,6 +174,15 @@ from desktop_manager.win32.inventory import (
     inventory_reusable_windows,
     list_current_desktop_window_handles,
     list_current_desktop_windows,
+)
+from desktop_manager.win32.reconcile import (
+    DesktopCreationAction,
+    DesktopItem,
+    DesktopReconciliationPlan,
+    DesktopReconciliationResult,
+    DesktopRenameAction,
+    plan_virtual_desktops,
+    reconcile_virtual_desktops,
 )
 from desktop_manager.window_reuse import (
     apply_second_pass_placements,
@@ -291,6 +301,11 @@ __all__ = [
     "truncate_text",
     "window_identity_match_score",
     # win32
+    "DesktopCreationAction",
+    "DesktopItem",
+    "DesktopReconciliationPlan",
+    "DesktopReconciliationResult",
+    "DesktopRenameAction",
     "adjust_rect_for_window_frame",
     "apply_window_placement",
     "choose_best_window_handle",
@@ -319,7 +334,9 @@ __all__ = [
     "move_right",
     "move_window",
     "move_window_to_desktop_number",
+    "plan_virtual_desktops",
     "primary_monitor_work_area",
+    "reconcile_virtual_desktops",
     "rename_desktop",
     "request_close_window",
     "retire_switched_off_desktops",
@@ -327,6 +344,7 @@ __all__ = [
     "send_hotkey",
     "set_virtual_desktop_event_callback",
     "switch_leftmost",
+    "virtual_desktop_names",
     "wait_for_window_by_process",
     "wait_for_window_by_title",
     "wait_for_window_for_entry",

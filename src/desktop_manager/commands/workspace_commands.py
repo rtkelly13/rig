@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, override
 
 from desktop_manager.models import LaunchEntry, LiveWindow, PlacementOutcome, RestoreRunLogger, WorkspacePlan
 
 if TYPE_CHECKING:
     from desktop_manager.restore_fallbacks import RestoreFailureFallbacks
+    from desktop_manager.win32.reconcile import DesktopReconciliationResult
     from desktop_manager.window_reuse import WindowMove
 
 
@@ -17,6 +18,25 @@ class WorkspaceCommands:
         from desktop_manager.win32 import ensure_windows
 
         ensure_windows()
+
+    def reconcile_virtual_desktops(
+        self,
+        plan: WorkspacePlan,
+        *,
+        dry_run: bool = False,
+    ) -> DesktopReconciliationResult:
+        from desktop_manager.win32.reconcile import reconcile_virtual_desktops
+
+        target_names = [d.name for d in plan.desktops]
+        return reconcile_virtual_desktops(
+            target_names,
+            retired_names=plan.retired_desktop_names,
+            switch_delay_seconds=plan.switch_delay_ms / 1000,
+            dry_run=dry_run,
+            retire_fn=self.retire_switched_off_desktops,
+            ensure_count_fn=self.ensure_desktop_count,
+            rename_fn=self.rename_desktop,
+        )
 
     def ensure_desktop_count(self, count: int, settle_seconds: float) -> None:
         from desktop_manager.win32.desktops import ensure_desktop_count
@@ -33,7 +53,7 @@ class WorkspaceCommands:
 
         return rename_desktop(desktop_index, name)
 
-    def retire_switched_off_desktops(self, keep_count: int, retired_names: list[str]) -> list[str]:
+    def retire_switched_off_desktops(self, keep_count: int, retired_names: Sequence[str]) -> list[str]:
         from desktop_manager.win32.desktops import retire_switched_off_desktops
 
         return retire_switched_off_desktops(keep_count, retired_names)

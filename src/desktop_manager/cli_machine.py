@@ -348,11 +348,13 @@ def name_desktops(
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the names that would be applied without setting them."),
 ) -> None:
-    """Apply each plan desktop's name to the matching Windows virtual desktop.
+    """Ensure the declared virtual desktops exist and have the right names (IaC).
 
     Windows periodically drops user-assigned desktop names; restore re-applies
-    them on every run, but this reapplies them on demand without a full restore.
+    them on every run, but this reconciles virtual desktops on demand to match
+    the declared plan specification (Infrastructure as Code).
     """
+    from desktop_manager.win32.reconcile import reconcile_virtual_desktops
     from desktop_manager.windows_workspace import load_plan
 
     config_path = config or config_option()
@@ -361,32 +363,60 @@ def name_desktops(
         raise typer.Exit(code=1)
 
     plan = load_plan(config_path)
-    from desktop_manager.win32.desktops import ensure_desktop_count, rename_desktop, retire_switched_off_desktops
+    target_names = [desktop.name for desktop in plan.desktops]
 
-    if plan.retired_desktop_names:
-        if dry_run:
-            names = ", ".join(plan.retired_desktop_names)
-            console.print(f"  Remove leftover switched-off desktop(s): {names}")
-        else:
-            retired = retire_switched_off_desktops(len(plan.desktops), plan.retired_desktop_names)
-            for name in retired:
-                console.print(f"  [yellow]Removed[/yellow] switched-off desktop {name}")
-            # Removing a leftover from among the planned desktops leaves one fewer to name.
-            if retired:
-                ensure_desktop_count(len(plan.desktops), plan.switch_delay_ms / 1000)
+    console.print("[bold]Virtual Desktop Reconciliation[/bold] (IAC)")
+    console.print(f"[dim]Config:[/dim] {config_path} ({len(target_names)} planned desktop(s))")
 
-    failures = 0
-    for desktop_index, desktop in enumerate(plan.desktops, start=1):
-        if dry_run:
-            console.print(f"  Desktop {desktop_index} -> [bold]{desktop.name}[/bold]")
-            continue
-        if rename_desktop(desktop_index, desktop.name):
-            console.print(f"  [green]Desktop {desktop_index}[/green] -> {desktop.name}")
+    result = reconcile_virtual_desktops(
+        target_names,
+        retired_names=plan.retired_desktop_names,
+        switch_delay_seconds=plan.switch_delay_ms / 1000,
+        dry_run=dry_run,
+    )
+
+    if dry_run:
+        p = result.plan
+        if not p.has_drift:
+            console.print("[green]No drift detected:[/green] all virtual desktops match declared state.")
+        for name in p.to_retire:
+            console.print(f"  [yellow]- remove[/yellow] switched-off desktop: {name}")
+        for create_action in p.to_create:
+            console.print(f'  [green]+ create[/green] Desktop {create_action.index} ("{create_action.name}")')
+        for rename_action in p.to_rename:
+            curr_str = f'"{rename_action.current_name}"' if rename_action.current_name else "(unnamed)"
+            console.print(
+                f'  [cyan]~ rename[/cyan] Desktop {rename_action.index} ({curr_str} -> "{rename_action.target_name}")'
+            )
+        for item in p.unchanged:
+            console.print(f'  [dim]= unchanged[/dim] Desktop {item.index} ("{item.name}")')
+        for unmanaged in p.unmanaged:
+            console.print(f'  [dim]! unmanaged surplus[/dim] Desktop {unmanaged.index} ("{unmanaged.name}")')
+
+        console.print(
+            f"[dim]Plan:[/dim] {len(p.to_retire)} to remove, {len(p.to_create)} to create, "
+            f"{len(p.to_rename)} to rename, {len(p.unchanged)} unchanged."
+        )
+        console.print("[yellow]Dry run:[/yellow] no changes applied.")
+        return
+
+    for name in result.retired:
+        console.print(f"  [yellow]Removed[/yellow] switched-off desktop {name}")
+    for create_action in result.created:
+        console.print(f'  [green]Created[/green] Desktop {create_action.index} ("{create_action.name}")')
+    for rename_action in result.renamed:
+        if rename_action.success:
+            console.print(f"  [green]Desktop {rename_action.index}[/green] -> {rename_action.target_name}")
         else:
-            failures += 1
-            console.print(f"  [red]Desktop {desktop_index}[/red] -> {desktop.name} (failed)")
-    if failures:
+            console.print(f"  [red]Desktop {rename_action.index}[/red] -> {rename_action.target_name} (failed)")
+    for item in result.unchanged:
+        console.print(f"  [dim]Desktop {item.index} -> {item.name} (already matched)[/dim]")
+
+    if not result.converged:
+        console.print(f"[red]Failed to rename {len(result.failed_renames)} desktop(s).[/red]")
         raise typer.Exit(code=1)
+
+    console.print(f"[green]All {len(target_names)} virtual desktop(s) converged to declared state.[/green]")
 
 
 def main_checkout_root(repo_root: Path) -> Path | None:

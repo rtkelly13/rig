@@ -134,8 +134,8 @@ def ensure_desktop_count(target_count: int, switch_delay_seconds: float) -> None
 
 
 def get_virtual_desktop_count() -> int:
-    win32.ensure_windows()
     try:
+        win32.ensure_windows()
         with pyvda_errors():
             import pyvda
 
@@ -363,8 +363,8 @@ def virtual_desktop_names() -> list[str]:
 
     Empty when the names cannot be read, so callers treat that as "unknown", not "unnamed".
     """
-    win32.ensure_windows()
     try:
+        win32.ensure_windows()
         with pyvda_errors():
             import pyvda
 
