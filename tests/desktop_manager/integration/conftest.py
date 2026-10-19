@@ -113,6 +113,7 @@ def fake_desktop_navigation(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[s
         return []
 
     monkeypatch.setattr("desktop_manager.win32.ensure_windows", lambda: None)
+    monkeypatch.setattr("desktop_manager.win32.desktops.get_virtual_desktop_count", lambda: 4)
     monkeypatch.setattr("desktop_manager.win32.desktops.ensure_desktop_count", lambda _count, _delay: None)
     monkeypatch.setattr("desktop_manager.win32.desktops.ensure_current_desktop_number", lambda *_args, **_kwargs: True)
     monkeypatch.setattr("desktop_manager.win32.desktops.switch_leftmost", tracker["switch_leftmost"].append)

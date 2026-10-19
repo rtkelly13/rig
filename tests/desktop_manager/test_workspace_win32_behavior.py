@@ -1,5 +1,6 @@
 import base64
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -861,3 +862,205 @@ def test_wait_for_window_by_title_skips_excluded_hwnds(monkeypatch):
 
     assert entry_windows.wait_for_window_by_title("workspace", timeout_seconds=0.5, excluded_hwnds={111}) == 222
     assert entry_windows.wait_for_window_by_title("workspace", timeout_seconds=0.5, excluded_hwnds={111, 222}) is None
+
+
+def test_get_virtual_desktop_count_uses_com(monkeypatch):
+    """get_virtual_desktop_count uses pyvda COM list when available."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    fake_pyvda = SimpleNamespace(
+        get_virtual_desktops=lambda: [
+            SimpleNamespace(number=1),
+            SimpleNamespace(number=2),
+            SimpleNamespace(number=3),
+        ]
+    )
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+
+    assert desktops.get_virtual_desktop_count() == 3
+
+
+def test_get_virtual_desktop_count_falls_back_on_pyvda_error(monkeypatch):
+    """When pyvda raises PYVDA_ERRORS and platform is non-win32, returns 0."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+
+    def _broken():
+        raise RuntimeError("COM error")
+
+    fake_pyvda = SimpleNamespace(get_virtual_desktops=_broken)
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    assert desktops.get_virtual_desktop_count() == 0
+
+
+def test_get_virtual_desktop_count_uses_registry_fallback(monkeypatch):
+    """When pyvda raises PYVDA_ERRORS, get_virtual_desktop_count reads registry on Windows."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+
+    def _broken():
+        raise RuntimeError("COM error")
+
+    fake_pyvda = SimpleNamespace(get_virtual_desktops=_broken)
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    class _FakeKey:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    fake_winreg = SimpleNamespace(
+        HKEY_CURRENT_USER=1,
+        OpenKey=lambda *args, **kwargs: _FakeKey(),
+        QueryValueEx=lambda key, name: (b"1234567890123456" * 3, 1),
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+
+    assert desktops.get_virtual_desktop_count() == 3
+
+
+def test_ensure_current_desktop_number_bounds_guard(monkeypatch):
+    """ensure_current_desktop_number rejects desktop indices beyond the available count."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    events: list[str] = []
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(desktops, "get_virtual_desktop_count", lambda: 3)
+    monkeypatch.setattr(desktops, "get_current_desktop_number", lambda: 1)
+    monkeypatch.setattr(desktops, "_emit_virtual_desktop_event", events.append)
+    monkeypatch.setattr(desktops, "go_to_desktop_number", lambda _idx: pytest.fail("go_to_desktop_number called"))
+    monkeypatch.setattr(desktops, "_anchor_to_desktop_via_hotkeys", lambda _idx, **_kw: pytest.fail("anchor called"))
+
+    # Above upper bound
+    assert desktops.ensure_current_desktop_number(4) is False
+    assert any("Target desktop 4 exceeds desktop count 3; skipping navigation" in e for e in events)
+
+    # Below lower bound
+    events.clear()
+    assert desktops.ensure_current_desktop_number(0) is False
+    assert any("Target desktop 0 exceeds desktop count 3; skipping navigation" in e for e in events)
+
+
+def test_anchor_to_desktop_via_hotkeys_bounds_guard(monkeypatch):
+    """_anchor_to_desktop_via_hotkeys returns None immediately if out of bounds."""
+    from desktop_manager.win32 import desktops
+
+    monkeypatch.setattr(desktops, "get_virtual_desktop_count", lambda: 2)
+    monkeypatch.setattr(desktops, "switch_leftmost", lambda _steps: pytest.fail("switch_leftmost called"))
+
+    assert desktops._anchor_to_desktop_via_hotkeys(3, settle_seconds=0.0) is None
+    assert desktops._anchor_to_desktop_via_hotkeys(0, settle_seconds=0.0) is None
+
+
+def test_go_to_desktop_number_bounds_guard(monkeypatch):
+    """go_to_desktop_number emits event and does not call pyvda if out of bounds."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    events: list[str] = []
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(desktops, "get_virtual_desktop_count", lambda: 2)
+    monkeypatch.setattr(desktops, "_emit_virtual_desktop_event", events.append)
+
+    desktops.go_to_desktop_number(3)
+    assert any("Target desktop 3 exceeds desktop count 2; skipping navigation" in e for e in events)
+
+
+def test_move_window_to_desktop_number_bounds_guard(monkeypatch):
+    """move_window_to_desktop_number emits event and skips if out of bounds."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    events: list[str] = []
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(desktops, "get_virtual_desktop_count", lambda: 2)
+    monkeypatch.setattr(desktops, "_emit_virtual_desktop_event", events.append)
+
+    desktops.move_window_to_desktop_number(hwnd=1001, desktop_index=3)
+    assert any("Target desktop 3 exceeds desktop count 2; skipping window move for hwnd=1001" in e for e in events)
+
+
+def test_ensure_desktop_count_uses_com_creation(monkeypatch):
+    """ensure_desktop_count uses pyvda VirtualDesktop.create to reach target count."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    created: list[bool] = []
+    current_count = [2]
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(desktops, "get_virtual_desktop_count", lambda: current_count[0])
+
+    class _FakeDesktop:
+        @classmethod
+        def create(cls):
+            created.append(True)
+            current_count[0] += 1
+
+    fake_pyvda = SimpleNamespace(VirtualDesktop=_FakeDesktop)
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+    monkeypatch.setattr(desktops, "switch_leftmost", lambda _steps: pytest.fail("switch_leftmost called"))
+    monkeypatch.setattr(
+        desktops, "_send_virtual_desktop_hotkey", lambda *_args, **_kwargs: pytest.fail("hotkey called")
+    )
+
+    desktops.ensure_desktop_count(4, switch_delay_seconds=0.0)
+    assert len(created) == 2
+
+
+def test_ensure_desktop_count_falls_back_to_hotkeys(monkeypatch):
+    """ensure_desktop_count falls back to hotkeys when COM creation fails."""
+    from desktop_manager import win32
+    from desktop_manager.win32 import desktops
+
+    hotkey_calls: list[str] = []
+    current_count = [2]
+
+    monkeypatch.setattr(win32, "ensure_windows", lambda: None)
+    monkeypatch.setattr(desktops, "get_virtual_desktop_count", lambda: current_count[0])
+
+    class _FailingDesktop:
+        @classmethod
+        def create(cls):
+            raise RuntimeError("COM creation failed")
+
+    fake_pyvda = SimpleNamespace(VirtualDesktop=_FailingDesktop)
+    monkeypatch.setitem(sys.modules, "pyvda", fake_pyvda)
+
+    monkeypatch.setattr(desktops, "switch_leftmost", lambda _steps: None)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+
+    def _fake_hotkey(direction: str, *, settle_seconds: float, reason: str):
+        hotkey_calls.append(direction)
+        current_count[0] += 1
+
+    monkeypatch.setattr(desktops, "_send_virtual_desktop_hotkey", _fake_hotkey)
+
+    desktops.ensure_desktop_count(3, switch_delay_seconds=0.0)
+    assert hotkey_calls == ["create"]
+
+
+def test_move_window_to_target_desktop_catches_pyvda_error(monkeypatch):
+    """_move_window_to_target_desktop catches PYVDA_ERRORS and returns False."""
+    from desktop_manager.win32 import entry_windows
+
+    monkeypatch.setattr(entry_windows.desktops, "get_window_desktop_number", lambda _hwnd: 1)
+
+    def _failing_move(_hwnd: int, _desktop: int) -> None:
+        raise ValueError("Invalid desktop")
+
+    monkeypatch.setattr(entry_windows.desktops, "move_window_to_desktop_number", _failing_move)
+
+    assert entry_windows._move_window_to_target_desktop(hwnd=42, target_desktop_number=2) is False

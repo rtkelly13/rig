@@ -7,6 +7,7 @@ from desktop_manager import win32
 from desktop_manager.models import LaunchEntry, PlacementOutcome, PlacementSpec, WindowMatch
 from desktop_manager.placement import placement_rect_for, rect_similarity
 from desktop_manager.win32 import desktops, geometry, inventory
+from desktop_manager.win32.errors import PYVDA_ERRORS
 from shared_utilities import tracing
 
 _SCOPE = "desktop_manager.win32"
@@ -201,7 +202,10 @@ def _move_window_to_target_desktop(hwnd: int, target_desktop_number: int | None)
     if current_desktop == target_desktop_number:
         return False
 
-    desktops.move_window_to_desktop_number(hwnd, target_desktop_number)
+    try:
+        desktops.move_window_to_desktop_number(hwnd, target_desktop_number)
+    except PYVDA_ERRORS:
+        return False
     time.sleep(0.15)
     return True
 

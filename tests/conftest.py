@@ -36,6 +36,7 @@ def forbid_real_virtual_desktop_changes(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(pyvda.VirtualDesktop, "rename", _forbidden("rename"))
     monkeypatch.setattr(pyvda.VirtualDesktop, "remove", _forbidden("remove"))
+    monkeypatch.setattr(pyvda.VirtualDesktop, "create", _forbidden("create"))
 
 
 @pytest.fixture(autouse=True)

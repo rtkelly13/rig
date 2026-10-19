@@ -45,12 +45,24 @@ def _record_virtual_desktop_change(before: int | None, after: int | None, *, rea
 
 
 def _send_virtual_desktop_hotkey(direction: str, *, settle_seconds: float, reason: str) -> None:
-    before = get_current_desktop_number()
-    send_hotkey(direction)
-    if settle_seconds > 0:
-        time.sleep(settle_seconds)
-    after = get_current_desktop_number()
-    _record_virtual_desktop_change(before, after, reason=reason)
+    with tracing.span(
+        "win32.send_virtual_desktop_hotkey",
+        scope=_SCOPE,
+        **{"hotkey.direction": direction, "hotkey.reason": reason},
+    ) as s:
+        before = get_current_desktop_number()
+        send_hotkey(direction)
+        if settle_seconds > 0:
+            time.sleep(settle_seconds)
+        after = get_current_desktop_number()
+        s.set(
+            **{
+                "desktop.before": before if before is not None else 0,
+                "desktop.after": after if after is not None else 0,
+                "desktop.reason": reason,
+            }
+        )
+        _record_virtual_desktop_change(before, after, reason=reason)
 
 
 def switch_leftmost(steps: int) -> None:
@@ -87,16 +99,54 @@ def ensure_desktop_count(target_count: int, switch_delay_seconds: float) -> None
         if current_count >= target_count:
             return
 
-        switch_leftmost(current_count + 2)
+        needed = target_count - current_count if current_count > 0 else target_count - 1
+        com_succeeded = False
+        try:
+            win32.ensure_windows()
+            import pyvda
+
+            with pyvda_errors():
+                for _ in range(needed):
+                    pyvda.VirtualDesktop.create()
+                current_count = get_virtual_desktop_count()
+                com_succeeded = current_count >= target_count
+        except PYVDA_ERRORS:
+            com_succeeded = False
+
+        if com_succeeded:
+            return
+
+        current_count = get_virtual_desktop_count()
+        if current_count >= target_count:
+            return
+
+        effective_count = max(1, current_count)
+        switch_leftmost(effective_count + 2)
         time.sleep(switch_delay_seconds)
-        for _ in range(target_count - current_count):
+        for _ in range(target_count - effective_count):
             _send_virtual_desktop_hotkey("create", settle_seconds=switch_delay_seconds, reason="ensure_desktop_count")
+
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if get_virtual_desktop_count() >= target_count:
+                break
+            time.sleep(0.1)
 
 
 def get_virtual_desktop_count() -> int:
     win32.ensure_windows()
+    try:
+        with pyvda_errors():
+            import pyvda
+
+            desktops = pyvda.get_virtual_desktops()
+            if desktops:
+                return len(desktops)
+    except PYVDA_ERRORS:
+        pass
+
     if sys.platform != "win32":
-        return 1
+        return 0
     import winreg
 
     registry_paths = [
@@ -112,7 +162,7 @@ def get_virtual_desktop_count() -> int:
         if isinstance(value, bytes) and value:
             return max(1, len(value) // 16)
 
-    return 1
+    return 0
 
 
 def get_current_desktop_number() -> int | None:
@@ -128,6 +178,12 @@ def get_current_desktop_number() -> int | None:
 
 def go_to_desktop_number(desktop_index: int) -> None:
     win32.ensure_windows()
+    count = get_virtual_desktop_count()
+    if desktop_index < 1 or (count > 0 and desktop_index > count):
+        _emit_virtual_desktop_event(
+            f"Target desktop {desktop_index} exceeds desktop count {count}; skipping navigation"
+        )
+        return
     import pyvda
 
     with tracing.span("win32.go_to_desktop", scope=_SCOPE, **{"desktop.target": desktop_index}) as s:
@@ -221,6 +277,9 @@ def _retire_switched_off_desktops(keep_count: int, retired_names: Sequence[str])
 
 
 def _anchor_to_desktop_via_hotkeys(desktop_index: int, *, settle_seconds: float) -> int | None:
+    count = get_virtual_desktop_count()
+    if desktop_index < 1 or (count > 0 and desktop_index > count):
+        return None
     switch_leftmost(desktop_index + 2)
     anchored_desktop = get_current_desktop_number()
     if anchored_desktop != 1 and desktop_index > 1:
@@ -243,6 +302,13 @@ def ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float =
 
 def _ensure_current_desktop_number(desktop_index: int, *, settle_seconds: float, max_attempts: int) -> bool:
     win32.ensure_windows()
+    count = get_virtual_desktop_count()
+    if desktop_index < 1 or (count > 0 and desktop_index > count):
+        _emit_virtual_desktop_event(
+            f"Target desktop {desktop_index} exceeds desktop count {count}; skipping navigation"
+        )
+        return False
+
     for _ in range(max(1, max_attempts)):
         current_desktop = get_current_desktop_number()
         if current_desktop == desktop_index:
@@ -309,6 +375,12 @@ def virtual_desktop_names() -> list[str]:
 
 def move_window_to_desktop_number(hwnd: int, desktop_index: int) -> None:
     win32.ensure_windows()
+    count = get_virtual_desktop_count()
+    if desktop_index < 1 or (count > 0 and desktop_index > count):
+        _emit_virtual_desktop_event(
+            f"Target desktop {desktop_index} exceeds desktop count {count}; skipping window move for hwnd={hwnd}"
+        )
+        return
     import pyvda
 
     with pyvda_errors():
