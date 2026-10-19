@@ -91,9 +91,14 @@ class Provenance:
     owner_id: int | None
 
 
+def is_stable_version(version: str) -> bool:
+    """True if version has no prerelease identifier (e.g., '1.0.0' or '1.0.0+build1')."""
+    return "-" not in version.partition("+")[0]
+
+
 @dataclass(slots=True, frozen=True)
 class Release:
-    """The registry's latest version of a package."""
+    """The registry's version information of a package."""
 
     version: str
     published: datetime | None
@@ -102,6 +107,13 @@ class Release:
     provenance: Provenance | None = None
     # NuGet: the catalog entry's ``repository.url`` (from the nuspec).
     source_repo_url: str | None = None
+    stable_version: str | None = None
+    stable_published: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.stable_version is None and is_stable_version(self.version):
+            object.__setattr__(self, "stable_version", self.version)
+            object.__setattr__(self, "stable_published", self.published)
 
 
 @dataclass(slots=True, frozen=True)
@@ -197,19 +209,46 @@ def manifest_fields(registry: Registry, text: str) -> ManifestFields:
     return ManifestFields(url.group(1) if url else None, version.group(1) if version else None)
 
 
+_CHUNK_RE = re.compile(r"\d+|\D+")
+
+
+@dataclass(slots=True, frozen=True, order=True)
+class _PreChunk:
+    kind: int  # 0 for numeric, 1 for string
+    num: int = 0
+    text: str = ""
+
+
 @dataclass(slots=True, frozen=True, order=True)
 class _VersionKey:
     parts: tuple[int, ...]
     released: bool  # a release sorts after its prereleases
+    pre_parts: tuple[_PreChunk, ...] = ()
 
 
-def _version_key(version: str) -> _VersionKey:
+def version_key(version: str) -> _VersionKey:
     core, _, pre = version.partition("-")
-    return _VersionKey(tuple(int(p) if p.isdigit() else 0 for p in core.split(".")), not pre)
+    core_parts = tuple(int(p) if p.isdigit() else 0 for p in core.split("."))
+    if not pre:
+        return _VersionKey(core_parts, True, ())
+    chunks: list[_PreChunk] = []
+    matches: list[str] = _CHUNK_RE.findall(pre)
+    for c in matches:
+        c_clean: str = c.strip(".-_+")
+        if not c_clean:
+            continue
+        if c_clean.isdigit():
+            chunks.append(_PreChunk(kind=0, num=int(c_clean)))
+        else:
+            chunks.append(_PreChunk(kind=1, text=c_clean.lower()))
+    return _VersionKey(core_parts, False, tuple(chunks))
+
+
+_version_key = version_key
 
 
 def is_ahead(manifest: str, registry: str) -> bool:
-    return _version_key(manifest) > _version_key(registry)
+    return version_key(manifest) > version_key(registry)
 
 
 def consecutive_failures(conclusions: Iterable[str]) -> int:
@@ -477,6 +516,20 @@ class PackageTrackingRecord:
     published_at: datetime | None
     registry_url: str
     detail: str = ""
+    latest_version: str | None = None
+    latest_stable_version: str | None = None
+    latest_published_at: datetime | None = None
+    stable_published_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.latest_version is None and self.deployed_version is not None:
+            object.__setattr__(self, "latest_version", self.deployed_version)
+        if self.deployed_version is None and self.latest_version is not None:
+            object.__setattr__(self, "deployed_version", self.latest_version)
+        if self.latest_published_at is None and self.published_at is not None:
+            object.__setattr__(self, "latest_published_at", self.published_at)
+        if self.published_at is None and self.latest_published_at is not None:
+            object.__setattr__(self, "published_at", self.latest_published_at)
 
 
 def registry_web_url(spec: PackageSpec) -> str:
@@ -541,7 +594,11 @@ def track_package(
 
     release = fetcher.registry_release(spec)
     deployed_version = release.version if release else None
+    latest_version = release.version if release else None
+    latest_stable_version = release.stable_version if release else None
     published_at = release.published if release else None
+    latest_published_at = release.published if release else None
+    stable_published_at = release.stable_published if release else None
     url = registry_web_url(spec)
 
     if release is None:
@@ -574,6 +631,10 @@ def track_package(
         published_at=published_at,
         registry_url=url,
         detail=detail,
+        latest_version=latest_version,
+        latest_stable_version=latest_stable_version,
+        latest_published_at=latest_published_at,
+        stable_published_at=stable_published_at,
     )
 
 

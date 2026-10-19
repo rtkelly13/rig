@@ -25,7 +25,15 @@ import httpx
 from pydantic import Field
 
 from shared_utilities.typed_json import Lenient, load_json, try_decode, try_decode_json
-from shared_utilities.workspace.packages import PackageSpec, Provenance, Release, RepoIdentity, TrustConfig
+from shared_utilities.workspace.packages import (
+    PackageSpec,
+    Provenance,
+    Release,
+    RepoIdentity,
+    TrustConfig,
+    is_stable_version,
+    version_key,
+)
 
 type NpmRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -296,10 +304,22 @@ class LiveFetcher:
 
     def _npm(self, name: str) -> Release | None:
         pkg = try_decode(_Packument, self._get(f"https://registry.npmjs.org/{name.replace('/', '%2f')}"))
-        latest = pkg.dist_tags.latest if pkg and pkg.dist_tags else None
-        if pkg is None or latest is None:
+        if pkg is None:
             return None
+        versions = list(pkg.versions.keys()) if pkg.versions else []
+        dist_latest = pkg.dist_tags.latest if pkg.dist_tags else None
+        if dist_latest and dist_latest not in versions:
+            versions.append(dist_latest)
+        if not versions:
+            return None
+
+        latest = max(versions, key=version_key)
+        stables = [v for v in versions if is_stable_version(v)]
+        stable_ver = max(stables, key=version_key) if stables else None
+
         meta = (pkg.versions or {}).get(latest)
+        if meta is None and dist_latest:
+            meta = (pkg.versions or {}).get(dist_latest)
         user = meta.npm_user if meta else None
         att = meta.dist.attestations if meta and meta.dist else None
         return Release(
@@ -307,6 +327,8 @@ class LiveFetcher:
             published=(pkg.time or {}).get(latest),
             trusted_publisher=None if user is None else user.trusted_publisher is not None,
             provenance=parse_npm_provenance(self._get(att.url)) if att else None,
+            stable_version=stable_ver,
+            stable_published=(pkg.time or {}).get(stable_ver) if stable_ver else None,
         )
 
     def _nuget(self, name: str) -> Release | None:
@@ -314,15 +336,35 @@ class LiveFetcher:
         index = try_decode(_RegistrationIndex, self._get(f"{base}/{name.lower()}/index.json"))
         if not index or not index.items:
             return None
-        page = index.items[-1]
-        leaves = page.items
-        if leaves is None:
-            fetched = try_decode(_RegistrationPage, self._get(page.id))
-            leaves = fetched.items if fetched else None
-        listed = [leaf.catalog_entry for leaf in leaves or () if leaf.catalog_entry.listed]
-        if not listed:
+
+        latest_entry: _CatalogSummary | None = None
+        stable_entry: _CatalogSummary | None = None
+
+        for page in reversed(index.items):
+            leaves = page.items
+            if leaves is None:
+                fetched = try_decode(_RegistrationPage, self._get(page.id))
+                leaves = fetched.items if fetched else None
+            listed = [leaf.catalog_entry for leaf in leaves or () if leaf.catalog_entry.listed]
+            for entry in reversed(listed):
+                if latest_entry is None:
+                    latest_entry = entry
+                if stable_entry is None and is_stable_version(entry.version):
+                    stable_entry = entry
+                if stable_entry is not None:
+                    break
+            if latest_entry is not None and stable_entry is not None:
+                break
+
+        if latest_entry is None:
             return None
-        entry = listed[-1]
-        leaf = try_decode(_CatalogLeaf, self._get(entry.id))
+
+        leaf = try_decode(_CatalogLeaf, self._get(latest_entry.id))
         repo = leaf.repository if leaf else None
-        return Release(version=entry.version, published=entry.published, source_repo_url=repo.url if repo else None)
+        return Release(
+            version=latest_entry.version,
+            published=latest_entry.published,
+            source_repo_url=repo.url if repo else None,
+            stable_version=stable_entry.version if stable_entry else None,
+            stable_published=stable_entry.published if stable_entry else None,
+        )

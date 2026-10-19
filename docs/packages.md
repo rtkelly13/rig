@@ -1,7 +1,7 @@
 # Published packages and deployed artifacts
 
 `uv run workspace packages` (alias `uv run workspace artifacts`) tracks every npm and NuGet package the estate publishes,
-comparing local manifest versions against the latest releases on public registries.
+surfacing local manifest versions alongside both latest deployed releases and latest stable releases on public registries.
 
 `uv run workspace packages audit` performs deep governance validation against the publishing GitHub repositories,
 verifying provenance, OIDC trust configuration, and workflow health.

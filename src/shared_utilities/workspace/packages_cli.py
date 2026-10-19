@@ -82,9 +82,13 @@ def status_command(
                 "registry": r.registry,
                 "manifest_path": r.manifest_path,
                 "local_version": r.local_version,
+                "latest_version": r.latest_version,
+                "latest_stable_version": r.latest_stable_version,
                 "deployed_version": r.deployed_version,
                 "status": r.status.value,
                 "published_at": r.published_at.isoformat() if r.published_at else None,
+                "latest_published_at": r.latest_published_at.isoformat() if r.latest_published_at else None,
+                "stable_published_at": r.stable_published_at.isoformat() if r.stable_published_at else None,
                 "registry_url": r.registry_url,
                 "detail": r.detail,
             }
@@ -98,7 +102,8 @@ def status_command(
     table.add_column("Package", style="bold cyan", no_wrap=True)
     table.add_column("Registry", style="magenta", no_wrap=True)
     table.add_column("Local", style="bold", no_wrap=True)
-    table.add_column("Deployed", style="bold", no_wrap=True)
+    table.add_column("Latest", style="bold", no_wrap=True)
+    table.add_column("Stable", style="bold", no_wrap=True)
     table.add_column("Status", no_wrap=True)
     table.add_column("Published", no_wrap=True)
     table.add_column("Registry URL", style="dim")
@@ -106,19 +111,22 @@ def status_command(
     for r in records:
         style = _SYNC_STYLE[r.status]
         status_badge = f"[{style}]{r.status.value}[/{style}]"
+        published_dt = r.latest_published_at or r.published_at
         published_str = (
-            f"{r.published_at.strftime('%Y-%m-%d')} ({format_relative_age(r.published_at)})"
-            if r.published_at
+            f"{published_dt.strftime('%Y-%m-%d')} ({format_relative_age(published_dt)})"
+            if published_dt
             else "[dim]--[/dim]"
         )
         local_str = r.local_version or "[dim]--[/dim]"
-        deployed_str = r.deployed_version or "[dim]--[/dim]"
+        latest_str = r.latest_version or "[dim]--[/dim]"
+        stable_str = r.latest_stable_version or "[dim]--[/dim]"
         table.add_row(
             r.project,
             r.package,
             r.registry,
             local_str,
-            deployed_str,
+            latest_str,
+            stable_str,
             status_badge,
             published_str,
             r.registry_url,

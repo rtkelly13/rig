@@ -28,10 +28,12 @@ from shared_utilities.workspace.packages import (
     RepoIdentity,
     Status,
     TrustConfig,
+    _version_key,
     audit_packages,
     consecutive_failures,
     format_relative_age,
     is_ahead,
+    is_stable_version,
     load_package_bindings,
     manifest_fields,
     repo_slug,
@@ -601,3 +603,135 @@ def test_cli_packages_status_and_artifacts_alias(tmp_path: pathlib.Path, monkeyp
     assert res_artifacts.exit_code == 0
     payload_artifacts = json.loads(res_artifacts.stdout)
     assert payload_artifacts == payload
+    assert "latest_version" in payload[0]
+    assert "latest_stable_version" in payload[0]
+    assert "deployed_version" in payload[0]
+
+
+def test_is_stable_version() -> None:
+    assert is_stable_version("1.0.0") is True
+    assert is_stable_version("0.0.3") is True
+    assert is_stable_version("1.0.0+meta123") is True
+    assert is_stable_version("0.2.0-beta05") is False
+    assert is_stable_version("1.0.0-rc1") is False
+    assert is_stable_version("16.5.0-canary.18") is False
+
+
+def test_version_key_prerelease_ordering() -> None:
+    assert _version_key("0.2.0-beta05") < _version_key("0.2.0-beta06")
+    assert _version_key("16.5.0-canary.2") < _version_key("16.5.0-canary.18")
+    assert _version_key("1.0.0-alpha") < _version_key("1.0.0-beta")
+    assert _version_key("1.0.0-beta") < _version_key("1.0.0-rc1")
+    assert _version_key("1.0.0-rc1") < _version_key("1.0.0")
+    assert _version_key("1.0.0") < _version_key("1.0.1")
+
+
+def test_release_stable_version_defaults() -> None:
+    rel_stable = Release("0.0.3", published=NOW)
+    assert rel_stable.version == "0.0.3"
+    assert rel_stable.stable_version == "0.0.3"
+    assert rel_stable.stable_published == NOW
+
+    rel_pre = Release("0.2.0-beta05", published=NOW)
+    assert rel_pre.version == "0.2.0-beta05"
+    assert rel_pre.stable_version is None
+    assert rel_pre.stable_published is None
+
+    t_stable = datetime(2025, 1, 1, tzinfo=UTC)
+    rel_custom = Release("1.0.0-rc1", published=NOW, stable_version="0.9.0", stable_published=t_stable)
+    assert rel_custom.version == "1.0.0-rc1"
+    assert rel_custom.stable_version == "0.9.0"
+    assert rel_custom.stable_published == t_stable
+
+
+def test_track_package_latest_and_stable_fields() -> None:
+    # Package with only prerelease
+    fetcher_pre = FakeFetcher(
+        files={"package.json": _manifest("git+https://github.com/rtkelly-labs/design-system.git", "0.2.0-beta05")},
+        release=Release("0.2.0-beta05", published=NOW),
+    )
+    binding = PackageBinding("design-system", "git@github.com:rtkelly-labs/design-system.git", NPM)
+    record = track_package(binding, fetcher_pre)
+    assert record.latest_version == "0.2.0-beta05"
+    assert record.latest_stable_version is None
+    assert record.deployed_version == "0.2.0-beta05"
+
+    # Package with newer prerelease than stable
+    t_stable = datetime(2025, 1, 1, tzinfo=UTC)
+    fetcher_mixed = FakeFetcher(
+        files={"package.json": _manifest("git+https://github.com/rtkelly-labs/design-system.git", "1.0.0-rc1")},
+        release=Release("1.0.0-rc1", published=NOW, stable_version="0.9.0", stable_published=t_stable),
+    )
+    record_mixed = track_package(binding, fetcher_mixed)
+    assert record_mixed.latest_version == "1.0.0-rc1"
+    assert record_mixed.latest_stable_version == "0.9.0"
+    assert record_mixed.deployed_version == "1.0.0-rc1"
+    assert record_mixed.latest_published_at == NOW
+    assert record_mixed.stable_published_at == t_stable
+
+
+def test_live_fetcher_nuget_prerelease_and_stable_resolution() -> None:
+    base = "https://api.nuget.org/v3/registration5-gz-semver2/pkg"
+    entry_stable = {
+        "@id": f"{base}/0.9.0.json",
+        "version": "0.9.0",
+        "listed": True,
+        "published": "2025-01-01T00:00:00Z",
+    }
+    entry_rc1 = {
+        "@id": f"{base}/1.0.0-rc1.json",
+        "version": "1.0.0-rc1",
+        "listed": True,
+        "published": "2026-09-01T00:00:00Z",
+    }
+    entry_rc2 = {
+        "@id": f"{base}/1.0.0-rc2.json",
+        "version": "1.0.0-rc2",
+        "listed": True,
+        "published": "2026-10-01T00:00:00Z",
+    }
+    routes: dict[str, object] = {
+        f"{base}/index.json": {
+            "items": [
+                {
+                    "@id": f"{base}/page.json",
+                    "items": [
+                        {"catalogEntry": entry_stable},
+                        {"catalogEntry": entry_rc1},
+                        {"catalogEntry": entry_rc2},
+                    ],
+                }
+            ]
+        },
+        f"{base}/1.0.0-rc2.json": {"repository": {"type": "git", "url": "https://github.com/org/repo.git"}},
+    }
+    fetcher = LiveFetcher(client=httpx.Client(transport=_transport(routes)))
+    release = fetcher.registry_release(NUGET)
+    assert release is not None
+    assert release.version == "1.0.0-rc2"
+    assert release.stable_version == "0.9.0"
+    assert release.published == datetime(2026, 10, 1, 0, 0, tzinfo=UTC)
+    assert release.stable_published == datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
+
+
+def test_live_fetcher_npm_prerelease_and_stable_resolution() -> None:
+    t_stable = "2025-01-01T00:00:00.000Z"
+    t_beta = "2026-10-01T00:00:00.000Z"
+    routes = {
+        "https://registry.npmjs.org/@s%2fpkg": {
+            "dist-tags": {"latest": "0.9.0"},
+            "versions": {
+                "0.9.0": {"_npmUser": {"name": "u"}},
+                "1.0.0-beta.1": {"_npmUser": {"name": "u"}},
+            },
+            "time": {
+                "0.9.0": t_stable,
+                "1.0.0-beta.1": t_beta,
+            },
+        }
+    }
+    fetcher = LiveFetcher(client=httpx.Client(transport=_transport(routes)))
+    release = fetcher.registry_release(NPM)
+    assert release is not None
+    assert release.version == "1.0.0-beta.1"
+    assert release.stable_version == "0.9.0"

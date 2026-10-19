@@ -118,7 +118,39 @@
       "repo": "git@github.com:Resultful/Resultful.git",
       "description": "Railway-oriented programming primitives and discriminated unions for C#.",
       "domain": "Functional Architecture & .NET",
-      "stack": ".NET 10 / C#"
+      "stack": ".NET 10 / C#",
+      "packages": [
+        {
+          "registry": "nuget",
+          "name": "Resultful",
+          "manifest": "Resultful/Resultful.csproj",
+          "workflow": "Publish.yml",
+          "auth": "token"
+        }
+      ]
+    },
+    {
+      "name": "FluentAssertions.Resultful",
+      "repo": "git@github.com:Resultful/FluentAssertions.Resultful.git",
+      "description": "FluentAssertions extensions for Resultful and OneOf union types.",
+      "domain": "Functional Architecture & .NET",
+      "stack": ".NET / C#",
+      "packages": [
+        {
+          "registry": "nuget",
+          "name": "FluentAssertions.Resultful",
+          "manifest": "src/FluentAssertions.Resultful/FluentAssertions.Resultful.csproj",
+          "workflow": "Publish.yml",
+          "auth": "token"
+        },
+        {
+          "registry": "nuget",
+          "name": "FluentAssertions.OneOf",
+          "manifest": "src/FluentAssertions.OneOf/FluentAssertions.OneOf.csproj",
+          "workflow": "Publish.yml",
+          "auth": "token"
+        }
+      ]
     },
     {
       "name": "blobflags",
