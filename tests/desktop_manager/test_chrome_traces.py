@@ -482,6 +482,21 @@ class _NoInput:
         return False
 
 
+class _InputFor:
+    """An InputWatch whose first `attempts` grouping attempts each see input at once."""
+
+    attempts = 0
+
+    def mark(self) -> None:
+        pass
+
+    def user_moved(self) -> bool:
+        if type(self).attempts > 0:
+            type(self).attempts -= 1
+            return True
+        return False
+
+
 @pytest.fixture
 def chrome(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[_FakeUia]]:
     """Replace every Windows seam the organise flow touches."""
@@ -590,6 +605,70 @@ class TestOrganiseFlow:
         assert [event.attributes["blocked"] for event in wait.events] == [True, True, False]
         [window] = [span for span in run.spans if span.name == "chrome_tabs.group_window"]
         assert window.attributes.get("group.moved") == 3
+
+    def test_input_pauses_grouping_with_a_note_and_it_goes_again_once_left_alone(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence, unattended
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        monkeypatch.setattr(presence, "InputWatch", _InputFor)
+        monkeypatch.setattr(_InputFor, "attempts", 1)
+        notes: list[object] = []
+        monkeypatch.setattr(unattended, "show_paused_note", lambda **kwargs: notes.append(kwargs))
+
+        _organise()
+
+        run = _run(isolate_trace_output)
+        assert len(notes) == 1
+        assert run.root.attributes.get("run.outcome") == "ok"
+        assert run.root.attributes.get("group.outcome") == "grouped"
+        assert (run.root.attributes.get("group.moved"), run.root.attributes.get("group.retries")) == (3, 1)
+        reads = sorted(
+            (span for span in run.spans if span.name == "chrome_tabs.read_windows"), key=lambda s: s.start_ns
+        )
+        assert [span.attributes.get("read.phase") for span in reads][-2:] == ["wait_check", "retry"]
+
+    def test_input_that_keeps_coming_leaves_grouping_to_the_next_run_without_failing(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from desktop_manager.chrome import presence, unattended
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        monkeypatch.setattr(presence, "InputWatch", _InputFor)
+        monkeypatch.setattr(_InputFor, "attempts", 99)
+        notes: list[object] = []
+        monkeypatch.setattr(unattended, "show_paused_note", lambda **kwargs: notes.append(kwargs))
+
+        _organise()
+
+        run = _run(isolate_trace_output)
+        assert len(notes) == unattended.INPUT_RETRIES
+        assert run.root.attributes.get("run.outcome") == "ok"
+        assert run.root.attributes.get("group.outcome") == "interrupted"
+        assert run.root.attributes.get("group.retries") == unattended.INPUT_RETRIES
+        assert run.root.attributes.get("group.stopped") == "keyboard or mouse input again after 2 retries"
+
+    def test_grouping_that_fails_by_itself_fails_an_unattended_run(
+        self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import typer
+
+        from desktop_manager.chrome import presence, unattended
+
+        monkeypatch.setattr(presence, "idle_seconds", lambda: 600.0)
+        monkeypatch.setattr(_FakeUia, "group_tab", lambda self, tab, **_: _Grouped(False, "menu never opened"))
+        notes: list[object] = []
+        monkeypatch.setattr(unattended, "show_paused_note", lambda **kwargs: notes.append(kwargs))
+
+        with pytest.raises(typer.Exit):
+            _organise()
+
+        run = _run(isolate_trace_output)
+        assert notes == []
+        assert run.root.attributes.get("run.outcome") == "failed"
+        assert run.root.attributes.get("group.outcome") == "stopped"
+        assert run.root.attributes.get("group.retries") == 0
 
     def test_a_live_call_leaves_chrome_alone(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch

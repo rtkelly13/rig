@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, replace
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -52,7 +53,13 @@ from desktop_manager.chrome.site_rules import identify
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, screen_order
 from desktop_manager.chrome.traces import RUN_SPAN, SCOPE
 from desktop_manager.chrome.traces_cli import traces_app
-from desktop_manager.chrome.unattended import await_unattended_grouping, skip_if_live, stop_on_input
+from desktop_manager.chrome.unattended import (
+    GroupingResult,
+    await_unattended_grouping,
+    group_outcome,
+    group_until_left_alone,
+    skip_if_live,
+)
 from shared_utilities import tracing
 from shared_utilities.github_prs import GhResult, GhRunner, Resolution
 from shared_utilities.platforms import Platform, requires
@@ -513,8 +520,10 @@ def organise(
     is live: a tab recording or sharing the screen, an audible call site, or Chrome
     holding the microphone or camera. Grouping then waits, for up to
     `--wait-minutes`, until the machine has been idle for `--idle-minutes` and is not
-    locked or on a call, and stops at the first key press or mouse move. The wait
-    backs off between checks, so it costs next to nothing.
+    locked or on a call. The wait backs off between checks, so it costs next to
+    nothing. Grouping stops at the first key press or mouse move, opens a Notepad
+    note, and goes again once the machine has been left alone for 30 seconds. It
+    waits up to 5 minutes for that, at most twice, then leaves the rest to the next run.
 
     Every step that brings windows forward puts you back on the virtual desktop you
     were on when it started.
@@ -573,6 +582,7 @@ def _organise(
     from desktop_manager.win32.desktops import get_current_desktop_number
 
     started = time.perf_counter()
+    run_started = datetime.now().astimezone()
     uia = ChromeUia()
     windows = list_profile_windows(uia, profile, phase="initial")
     if unattended and skip_if_live(windows, run):
@@ -626,9 +636,9 @@ def _organise(
     regrouped = read_windows("regroup")
     plan = plan_grouping(regrouped, current, min_size, this_desktop)
     print_lines(render_group_plan(plan))
-    moved, stopped, deferred = 0, None, None
+    deferred = None
+    grouped = GroupingResult(planned=len(plan.moves))
     if plan.moves:
-        interrupted = None
         if unattended:
             wait = await_unattended_grouping(read_windows, idle_minutes, wait_minutes)
             run.set(**wait.attributes())
@@ -636,17 +646,24 @@ def _organise(
             if deferred is None:
                 # Tabs come and go while the run waits; group what is there now.
                 plan = plan_grouping(read_windows("replan"), current, min_size, this_desktop, phase="replan")
-            interrupted = stop_on_input()
         if deferred is not None:
             console.print(f"[yellow]Grouping deferred[/yellow]: {escape(deferred)}")
         elif plan.moves:
-            ran = run_group_plan(uia, plan, interrupted=interrupted)
-            moved, stopped = ran.moved, ran.stopped
-    if stopped is not None:
+
+            def replan(phase: str) -> GroupPlan:
+                return plan_grouping(read_windows(phase), current, min_size, this_desktop, phase=phase)
+
+            grouped = group_until_left_alone(
+                uia, plan, read_windows=read_windows, replan=replan, unattended=unattended, run_started=run_started
+            )
+    moved, stopped = grouped.moved, grouped.stopped
+    if stopped is not None and grouped.by_input:
+        console.print(f"[yellow]Left grouping[/yellow]: {escape(stopped)}; the next run carries on")
+    elif stopped is not None:
         console.print(f"[red]Stopped grouping[/red] {escape(stopped)}")
     consolidated = ""
     unsaved = None
-    created = moved > 0 and any(move.new for move in plan.moves)
+    created = grouped.created
     pending: set[str] = pending_profiles() if consolidate else set()
     if consolidate:
         reason = "ran" if created else "pending" if pending else "no_new_groups"
@@ -670,32 +687,26 @@ def _organise(
             console.print(f"[red]Stopped consolidating[/red] {escape(unsaved)}")
         consolidated = f", deleted {deleted}/{saved.total} saved duplicates"
     console.print(
-        f"[green]Closed {len(applied) - len(failures)}/{len(applied)}, grouped {moved}/{len(plan.moves)}"
+        f"[green]Closed {len(applied) - len(failures)}/{len(applied)}, grouped {moved}/{grouped.planned}"
         f"{consolidated}[/green] [dim]in {time.perf_counter() - started:.2f}s[/dim]"
     )
     # A tab that would not close is still open, so the next run plans it again: a warning, not a failure.
-    failed = unsaved is not None or (stopped is not None and not unattended)
+    # So is grouping someone's input stopped; grouping that failed by itself fails the run.
+    failed = unsaved is not None or (stopped is not None and not grouped.by_input)
     if failures and not failed:
         console.print(f"[yellow]Warning[/yellow]: {len(failures)} tab(s) not closed; the next run tries again")
     run.set(
         **{
             "run.outcome": "failed" if failed else "partial" if failures else "ok",
-            "group.outcome": _group_outcome(plan, deferred=deferred, stopped=stopped),
-            "group.planned": len(plan.moves),
+            "group.outcome": group_outcome(grouped, deferred=deferred),
+            "group.planned": grouped.planned,
             "group.moved": moved,
+            "group.retries": grouped.retries,
             **({"group.stopped": stopped} if stopped else {}),
             **({"group.deferred": deferred} if deferred else {}),
         }
     )
     return failed
-
-
-def _group_outcome(plan: GroupPlan, *, deferred: str | None, stopped: str | None) -> str:
-    if deferred is not None:
-        return "deferred"
-    if not plan.moves:
-        return "nothing_to_group"
-    return "stopped" if stopped is not None else "grouped"
 
 
 def _without(windows: Sequence[ChromeWindow], closing: set[tuple[int, ...]]) -> list[ChromeWindow]:

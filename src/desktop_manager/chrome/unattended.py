@@ -4,18 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
+from desktop_manager.chrome.group_run import run_group_plan
+from desktop_manager.chrome.grouping import GroupPlan
 from desktop_manager.chrome.presence import Block
 from desktop_manager.chrome.tabs import ChromeWindow
 from shared_utilities import tracing
 from shared_utilities.tracing import AttributeValue
 
 if TYPE_CHECKING:
-    pass
+    from desktop_manager.chrome.presence import InputWatch
+    from desktop_manager.chrome.uia import ChromeUia
 
 from desktop_manager.chrome.cli_common import (
     console,
@@ -138,16 +142,114 @@ def skip_if_live(windows: Sequence[ChromeWindow], run: tracing.Span | None = Non
     return True
 
 
-def stop_on_input() -> Callable[[], str | None]:
-    """An `interrupted` hook that stops grouping once anyone touches the keyboard or mouse."""
-    from desktop_manager.chrome.presence import InputWatch
+#: After input stops grouping, it goes again once the machine has been left alone this long.
+RETRY_IDLE_MINUTES = 0.5
+#: How long a retry waits for that idle spell before leaving grouping to the next run.
+RETRY_WAIT_MINUTES = 5.0
+#: Retries a run makes after input stops it, before leaving the rest to the next run.
+INPUT_RETRIES = 2
+PAUSED_NOTE = "chrome-tidy-paused.txt"
 
-    watch = InputWatch()
 
-    def interrupted() -> str | None:
-        if watch.user_moved():
-            return "keyboard or mouse input; left the rest for the next run"
-        watch.mark()
+@dataclass(slots=True)
+class InputStop:
+    """An `interrupted` hook that stops grouping at the first key press or mouse move, and remembers it did.
+
+    Grouping also stops for its own failures; `fired` tells the two apart."""
+
+    watch: InputWatch
+    fired: bool = False
+
+    def __call__(self) -> str | None:
+        if self.watch.user_moved():
+            self.fired = True
+            return "keyboard or mouse input"
+        self.watch.mark()
         return None
 
-    return interrupted
+
+def stop_on_input() -> InputStop:
+    from desktop_manager.chrome.presence import InputWatch
+
+    return InputStop(InputWatch())
+
+
+def show_paused_note(*, quiet_since: datetime) -> None:
+    """Open a Notepad note asking the user to leave the machine alone so grouping can finish.
+
+    `quiet_since` is the run's start: a run that is interrupted again does not open a second note."""
+    from desktop_manager.restore_fallbacks import open_note
+
+    idle = f"{RETRY_IDLE_MINUTES * 60:.0f} seconds"
+    open_note(
+        PAUSED_NOTE,
+        [
+            "Chrome tidy paused",
+            "",
+            "You used the keyboard or mouse while it was grouping tabs, so it stopped.",
+            f"Leave the machine alone for {idle} and it carries on by itself;",
+            f"it waits up to {RETRY_WAIT_MINUTES:g} minutes, then leaves the rest to the next hourly run.",
+            "",
+            "You can close this note.",
+        ],
+        quiet_since=quiet_since,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupingResult:
+    """How grouping went over every attempt: input that stopped it is `by_input`, not a failure."""
+
+    planned: int
+    moved: int = 0
+    created: bool = False
+    stopped: str | None = None
+    by_input: bool = False
+    retries: int = 0
+
+
+def group_until_left_alone(
+    uia: ChromeUia,
+    plan: GroupPlan,
+    *,
+    read_windows: Callable[[str], list[ChromeWindow]],
+    replan: Callable[[str], GroupPlan],
+    unattended: bool,
+    run_started: datetime,
+) -> GroupingResult:
+    """Run the grouping plan; unattended, input that stops it opens a note and it retries once left alone.
+
+    Each retry waits `RETRY_IDLE_MINUTES` of idle, for up to `RETRY_WAIT_MINUTES`, and plans afresh."""
+    planned, moved, created, retries = len(plan.moves), 0, False, 0
+    while True:
+        stop = stop_on_input() if unattended else None
+        ran = run_group_plan(uia, plan, interrupted=stop)
+        moved += ran.moved
+        created = created or (ran.moved > 0 and any(move.new for move in plan.moves))
+        by_input = stop is not None and stop.fired
+        result = GroupingResult(planned, moved, created, ran.stopped, by_input, retries)
+        if ran.stopped is None or not by_input:
+            return result
+        if retries == INPUT_RETRIES:
+            return replace(result, stopped=f"{ran.stopped} again after {retries} retries")
+        show_paused_note(quiet_since=run_started)
+        console.print(
+            f"[yellow]Paused grouping[/yellow]: {escape(ran.stopped)}; "
+            f"goes again after {RETRY_IDLE_MINUTES * 60:.0f}s idle (waits up to {RETRY_WAIT_MINUTES:g} min)"
+        )
+        wait = await_unattended_grouping(lambda: read_windows("wait_check"), RETRY_IDLE_MINUTES, RETRY_WAIT_MINUTES)
+        if wait.deferred is not None:
+            return replace(result, stopped=f"{ran.stopped}, then {wait.deferred}")
+        plan, retries = replan("retry"), retries + 1
+        if not plan.moves:
+            return replace(result, stopped=None, by_input=False, retries=retries)
+
+
+def group_outcome(grouped: GroupingResult, *, deferred: str | None) -> str:
+    if deferred is not None:
+        return "deferred"
+    if not grouped.planned:
+        return "nothing_to_group"
+    if grouped.stopped is None:
+        return "grouped"
+    return "interrupted" if grouped.by_input else "stopped"

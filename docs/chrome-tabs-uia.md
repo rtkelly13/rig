@@ -125,7 +125,11 @@ With `--unattended`, which is what the scheduled task runs:
   `--idle-minutes` (default 5), and never while a call is live. Otherwise it
   is deferred to the next run;
 - grouping stops at the first key press or mouse move after one of its own
-  steps, leaving the rest for the next run.
+  steps. It then opens a Notepad note, `chrome-tidy-paused.txt`, asking you to
+  leave the machine alone. Once the keyboard and mouse have been idle for 30
+  seconds it plans again and carries on. It waits up to 5 minutes for that,
+  and retries at most twice. After that the rest is left for the next run. A
+  run opens the note once, however often it is interrupted.
 
 Closing, grouping and saved-group deletes each note the virtual desktop you are
 on before they start. If bringing a window forward, or sending one home, took
@@ -211,7 +215,13 @@ An exception leaving a span is recorded on it as an `exception` event.
 The outcome is `ok`, `partial`, `failed`, `dry_run` or `skipped_live`. A tab that
 would not close is still open, so the next run plans it again. That run is
 `partial`: it ends with a `Warning: N tab(s) not closed` line and exits 0. Grouping
-or consolidation that stopped part-way is `failed` and exits 1.
+that your input stopped is not a failure: the next run carries on. Grouping or
+consolidation that stopped part-way by itself is `failed` and exits 1, unattended
+or not.
+
+The root span's `group.outcome` is `grouped`, `nothing_to_group`, `deferred`,
+`interrupted` (input stopped it and it never finished) or `stopped` (it failed).
+`group.retries` counts the retries after input.
 
 The spans go to `%LOCALAPPDATA%\shared-utilities\chrome-tabs\traces\<YYYY-MM-DD>.ndjson`,
 one file per day. Each line is an OTLP-JSON envelope, the same format the
