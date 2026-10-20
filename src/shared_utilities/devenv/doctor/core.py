@@ -10,6 +10,7 @@ from pathlib import Path
 
 from rich.table import Table
 
+from ...workspace.repo_resolver import check_repo_folder
 from ..config.loader import load_all_builtin_tools
 from ..engine.context import StepContext, get_current_platform
 from ..steps.ai_tools.claude_code import get_claude_settings_path, load_settings
@@ -118,6 +119,39 @@ def run_doctor() -> int:
 
     ssh_key = (Path.home() / ".ssh" / "id_ed25519").exists() or (Path.home() / ".ssh" / "id_rsa").exists()
     g_table.add_row("SSH Key", "[green]✓ Found[/green]" if ssh_key else "[yellow]! Missing[/yellow]", "~/.ssh")
+
+    repo_check = check_repo_folder(Path.cwd())
+    if repo_check.status == "ok":
+        g_table.add_row(
+            "Repository Folder",
+            "[green]✓ Canonical[/green]",
+            f"{repo_check.folder_name} (matches upstream {repo_check.owner}/{repo_check.canonical_name})",
+        )
+    elif repo_check.status == "folder_renamed":
+        g_table.add_row(
+            "Repository Folder",
+            "[yellow]! Renamed Upstream[/yellow]",
+            f"Folder '{repo_check.folder_name}' -> canonical '{repo_check.canonical_name}'",
+        )
+        issues_found += 1
+    elif repo_check.status == "folder_mismatch":
+        g_table.add_row(
+            "Repository Folder",
+            "[yellow]! Mismatch[/yellow]",
+            f"Folder '{repo_check.folder_name}' != upstream '{repo_check.canonical_name}'",
+        )
+        issues_found += 1
+    elif repo_check.status == "remote_outdated":
+        g_table.add_row(
+            "Repository Folder",
+            "[yellow]! Remote Outdated[/yellow]",
+            f"Remote '{repo_check.remote_repo_name}' -> canonical '{repo_check.canonical_name}'",
+        )
+        issues_found += 1
+    elif repo_check.status == "local_only":
+        g_table.add_row("Repository Folder", "[dim]- Local/Non-GitHub[/dim]", repo_check.detail)
+    else:
+        g_table.add_row("Repository Folder", "[dim]- Unresolved[/dim]", repo_check.detail)
 
     overlay = overlay_state()
     if overlay is OverlayState.IN_SYNC:
