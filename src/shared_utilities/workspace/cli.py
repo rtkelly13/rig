@@ -9,12 +9,11 @@ import json
 import pathlib
 
 import typer
-from rich import box
-from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from shared_utilities.devenv.ui import make_console, table_box
 from shared_utilities.policy.cli import policy_cli
 from shared_utilities.repo_governance.gitignore_manager import (
     audit_estate_gitignores,
@@ -50,7 +49,7 @@ gitignore_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(gitignore_app, name="gitignore")
-console = Console()
+console = make_console()
 
 
 @app.command(name="audit")
@@ -174,7 +173,7 @@ def doctor_command(
     title = f"Estate Repository Doctor: {estate_dir}"
     console.print(Panel.fit(f"[bold cyan]{title}[/bold cyan]", border_style="cyan"))
 
-    table = Table(box=box.ROUNDED, show_header=True)
+    table = Table(box=table_box(), show_header=True)
     table.add_column("Folder", style="cyan")
     table.add_column("Canonical Upstream", style="magenta")
     table.add_column("Remote Slug", style="dim")

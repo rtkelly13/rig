@@ -174,7 +174,13 @@ def test_check_repo_folder_detects_renamed(tmp_path: Path) -> None:
     # Set up a repo named 'shared-utilities' whose upstream is 'rig'
     repo_dir = tmp_path / "shared-utilities"
     repo_dir.mkdir()
-    (repo_dir / ".git").mkdir()
+    subprocess.run(["git", "init"], cwd=repo_dir, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:rtkelly13/shared-utilities.git"],
+        cwd=repo_dir,
+        capture_output=True,
+        check=True,
+    )
 
     canonical = CanonicalRepo(
         owner="rtkelly13",
@@ -188,8 +194,9 @@ def test_check_repo_folder_detects_renamed(tmp_path: Path) -> None:
         repo_dir,
         canonical=canonical,
     )
-    # Without git config remote origin in this temp dir, it detects local_only
-    assert check.status == "local_only"
+    assert check.status == "folder_renamed"
+    assert check.canonical_name == "rig"
+    assert not check.is_match
 
 
 def test_check_repo_folder_live_git(tmp_path: Path) -> None:
