@@ -24,8 +24,8 @@
       ]
     },
     {
-      "name": "shared-utilities",
-      "repo": "git@github.com:rtkelly13/shared-utilities.git",
+      "name": "rig",
+      "repo": "git@github.com:rtkelly13/rig.git",
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
       "domain": "Developer Tooling & Estate Governance",
       "stack": "Python / uv"
