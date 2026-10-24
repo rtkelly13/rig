@@ -1,8 +1,10 @@
-"""Orca live RPC communication and repository updates.
+"""Changing Orca's per-repo settings.
 
-Orca exposes a local Unix domain socket IPC RPC (`repo.update`) when running,
-allowing atomic, live updates to repo colors, icons, hook scripts, base refs, and external
-worktree visibility without restart. Fallbacks use the `orca` CLI.
+Visibility and base ref go through the documented `orca repo` CLI. Badge colour and icon have
+no CLI command, so they go through `repo.update`, the call Orca's own CLI makes over the
+running app's local socket, authenticated with the token in `orca-runtime.json`. That call is
+not a documented interface and only works while Orca is running; callers report it as failed
+rather than falling back.
 """
 
 from __future__ import annotations
@@ -13,13 +15,14 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter
 
 from shared_utilities.typed_json import decode_json, try_decode_json
+from shared_utilities.workspace.orca_hooks import HookSettings
 
 type Visibility = Literal["show", "hide", "inherit"]
 type CommandRunner = Callable[[list[str]], str | None]
@@ -85,27 +88,12 @@ def build_repo_icon_payload(icon: str) -> _RepoIconPayload:
 
 
 @dataclass(slots=True, frozen=True)
-class _ScriptsPayload:
-    setup: str = ""
-    archive: str = ""
-
-
-@dataclass(slots=True, frozen=True)
-class _HookSettingsPayload:
-    mode: str = "auto"
-    setup_run_policy: Annotated[str, Field(alias="setupRunPolicy")] = "run-by-default"
-    setup_agent_startup_policy: Annotated[str, Field(alias="setupAgentStartupPolicy")] = "start-immediately"
-    scripts: _ScriptsPayload = field(default_factory=_ScriptsPayload)
-    command_source_policy: Annotated[str, Field(alias="commandSourcePolicy")] = "local-only"
-
-
-@dataclass(slots=True, frozen=True)
 class RepoRpcUpdates:
+    """The `repo.update` fields `sync` sends. Orca merges top-level fields but replaces ``hookSettings`` whole."""
+
     badge_color: Annotated[str | None, Field(alias="badgeColor")] = None
-    worktree_base_ref: Annotated[str | None, Field(alias="worktreeBaseRef")] = None
-    external_worktree_visibility: Annotated[str | None, Field(alias="externalWorktreeVisibility")] = None
-    hook_settings: Annotated[_HookSettingsPayload | None, Field(alias="hookSettings")] = None
     repo_icon: Annotated[_RepoIconPayload | None, Field(alias="repoIcon")] = None
+    hook_settings: Annotated[HookSettings | None, Field(alias="hookSettings")] = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -185,54 +173,27 @@ def run_orca(args: list[str]) -> str | None:
 
 def update_repo(
     repo_path: str,
+    updates: RepoRpcUpdates,
     *,
-    setup: str | None = None,
-    archive: str | None = None,
-    visibility: Visibility | None = None,
-    base_ref: str | None = None,
-    color: str | None = None,
-    icon: str | None = None,
-    auth_token: str = "",
+    auth_token: str,
     rpc: RpcCaller | None = None,
-    run: CommandRunner = run_orca,
 ) -> bool:
-    """Apply repo settings to Orca via local socket RPC or CLI fallback."""
-    hook_settings = (
-        _HookSettingsPayload(scripts=_ScriptsPayload(setup=setup or "", archive=archive or ""))
-        if setup is not None or archive is not None
-        else None
-    )
-    repo_icon = build_repo_icon_payload(icon) if icon is not None else None
-    ext_vis: str | None = None
-    if visibility is not None:
-        ext_vis = None if visibility == "inherit" else visibility
-
-    updates = RepoRpcUpdates(
-        badge_color=color,
-        worktree_base_ref=base_ref,
-        external_worktree_visibility=ext_vis,
-        hook_settings=hook_settings,
-        repo_icon=repo_icon,
-    )
+    """Send one `repo.update` to the running Orca. False when Orca is unreachable or refuses it."""
     req = RpcRequest(
         id=str(uuid.uuid4()),
         auth_token=auth_token,
         method="repo.update",
         params=RepoUpdateParams(repo=f"path:{repo_path}", updates=updates),
     )
+    return (rpc or send_orca_rpc)(req)
 
-    caller = rpc or send_orca_rpc
-    if caller(req):
-        return True
 
-    # CLI fallback for options supported by `orca repo set` and `orca repo set-base-ref`
-    cli_ok = True
-    if visibility is not None:
-        out = run(["repo", "set", "--repo", f"path:{repo_path}", "--external-worktree-visibility", visibility])
-        if out is None:
-            cli_ok = False
-    if base_ref is not None:
-        out = run(["repo", "set-base-ref", "--repo", f"path:{repo_path}", "--ref", base_ref])
-        if out is None:
-            cli_ok = False
-    return cli_ok
+def set_visibility(repo_path: str, visibility: Visibility, run: CommandRunner = run_orca) -> bool:
+    """`orca repo set --external-worktree-visibility`; ``inherit`` clears the override."""
+    args = ["repo", "set", "--repo", f"path:{repo_path}", "--external-worktree-visibility", visibility]
+    return run(args) is not None
+
+
+def set_base_ref(repo_path: str, base_ref: str, run: CommandRunner = run_orca) -> bool:
+    """`orca repo set-base-ref`."""
+    return run(["repo", "set-base-ref", "--repo", f"path:{repo_path}", "--ref", base_ref]) is not None

@@ -37,6 +37,8 @@ _STYLE = {
     Status.MANUAL: "cyan",
     Status.SKIP: "dim",
 }
+_SYNC_STATUS = {"error": "error", "manual": "manual"}
+_SYNC_STYLE = {"applied": "green", "planned": "yellow", "manual": "cyan", "error": "bold red"}
 
 
 @dataclass(slots=True, frozen=True)
@@ -146,15 +148,16 @@ def sync_command(
             return
 
         for a in actions:
-            status_style = "green" if a.applied else ("yellow" if a.action != "error" else "bold red")
-            status_text = "applied" if a.applied else ("planned" if a.action != "error" else "error")
+            status_text = "applied" if a.applied else _SYNC_STATUS.get(a.action, "planned")
+            status_style = _SYNC_STYLE[status_text]
+            detail = f"\n[dim]{escape(a.detail)}[/dim]" if a.detail and not a.applied and a.detail != "planned" else ""
             table.add_row(
                 a.repo,
                 a.action,
                 a.field,
                 escape(a.old_value or "(none)"),
                 escape(a.new_value or "(none)"),
-                f"[{status_style}]{status_text}[/{status_style}]",
+                f"[{status_style}]{status_text}[/{status_style}]{detail}",
             )
         console.print(table)
 

@@ -10,7 +10,7 @@ uv run workspace orca doctor          # table; exits 1 on any failure
 uv run workspace orca doctor --json
 
 uv run workspace orca sync            # dry-run: preview changes against Orca
-uv run workspace orca sync --apply    # apply planned changes (live IPC RPC + CLI fallback)
+uv run workspace orca sync --apply    # apply planned changes
 uv run workspace orca sync --apply --repo rig  # target a specific repo
 ```
 
@@ -21,8 +21,8 @@ uv run workspace orca sync --apply --repo rig  # target a specific repo
 | `agent_args` | Extra arguments Orca adds when it launches each agent (`agentDefaultArgs`). `""` means none. Agents left out are not checked. |
 | `workspace_dir` | Where Orca creates its worktrees (`~` is expanded). |
 | `repos.<name>.path` | Optional filesystem path to repo (defaults to `<estate_root>/<name>`). |
-| `repos.<name>.setup` | The repo's setup hook script, run in each new Orca worktree. |
-| `repos.<name>.archive` | Optional archive hook script run when a worktree is archived. |
+| `repos.<name>.setup` | The setup script each new Orca worktree should run. The repo's committed `orca.yaml` should declare it (see below). |
+| `repos.<name>.archive` | The archive script, run when a worktree is archived; same rule as `setup`. |
 | `repos.<name>.external_worktree_visibility` | `show`, `hide` or `inherit`: whether worktrees Orca did not create appear in the sidebar. |
 | `repos.<name>.base_ref` | Default base ref for future worktrees (e.g. `main`). |
 | `repos.<name>.color` | Hex badge color (e.g. `#6366f1`). |
@@ -43,19 +43,47 @@ launches with `--auto`; Antigravity (`agy`) with `--dangerously-skip-permissions
   doctor never opens it. It reports the backup's age and warns past 24 hours.
 - **Repos**: `orca repo list --json`, which is safe while Orca runs.
 
-## Fixing what it finds (Sync & Apply)
+## Setup and archive scripts belong in `orca.yaml`
 
-`workspace orca sync` brings Orca repos into full alignment with `config/orca.json`:
+Orca reads `orca.yaml` from the root of each new worktree:
 
-1. **Unregistered repos**: registered using `orca repo add --path <path>`.
-2. **Live socket IPC RPC (`repo.update`)**: when Orca is running, `workspace orca sync --apply`
-   connects to Orca's Unix domain socket (`~/Library/Application Support/orca/o-*.sock`)
-   authenticated with `orca-runtime.json` credentials. This updates `badgeColor`, `repoIcon`,
-   `hookSettings` (setup/archive scripts), `worktreeBaseRef`, and `externalWorktreeVisibility`
-   atomically in memory and in SQLite, immediately reflected in Orca's UI.
-3. **CLI fallback**: if the socket is unreachable (e.g. headless), it falls back to
-   `orca repo set` and `orca repo set-base-ref`.
-4. **Global settings**: Agent arguments and workspace folder are changed in Orca's Settings UI.
+```yaml
+scripts:
+  setup: |
+    uv sync && pnpm install
+```
+
+It also keeps a per-repo local script in its own settings (Repository settings in the UI).
+`commandSourcePolicy` chooses between them, and when it is unset **any local script wins and
+`orca.yaml` is ignored**. So the doctor reports a script as:
+
+| Status | Meaning |
+|---|---|
+| OK | `orca.yaml` declares it and Orca uses it |
+| WARN | it runs, but only from Orca's local settings, or a local copy overrides `orca.yaml` |
+| FAIL | a new worktree would run something else, or nothing |
+
+Because `orca.yaml` is read from the worktree, it takes effect once it is committed on the
+base branch. `sync` never writes repo files and never copies scripts from
+`config/orca.json` into Orca; add `orca.yaml` to a repo through a PR.
+
+## Fixing what it finds: `sync`
+
+`workspace orca sync` plans changes and makes them with `--apply`. It sends only the fields
+that differ:
+
+1. **Unregistered repos**: `orca repo add --path <path>`. Run `sync` again for their settings.
+2. **External worktrees and base ref**: `orca repo set` and `orca repo set-base-ref`.
+3. **Badge colour and icon**: no CLI command exists, so these use `repo.update`, the call
+   Orca's own CLI makes over the running app's socket, authenticated with the token in
+   `orca-runtime.json`. It is not a documented interface. It needs Orca running; when the
+   socket refuses or is unreachable the row is an error, not a silent success.
+4. **Local scripts shadowing `orca.yaml`**: cleared through `repo.update`, and
+   `commandSourcePolicy` set to `shared-only`. Orca replaces `hookSettings` whole, so the
+   other hook settings are read first and sent back unchanged. A local script with no
+   `orca.yaml` equivalent is never cleared; that row is `manual`.
+5. **Scripts `orca.yaml` lacks**: `manual`, with the script to commit.
+6. **Agent arguments and workspace folder**: change these in Orca's Settings.
 
 ## Restoring agent sessions into Orca
 

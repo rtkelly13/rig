@@ -1,0 +1,4 @@
+# Orca runs this in each new worktree. Policy and checks: config/orca.json, docs/orca.md.
+scripts:
+  setup: |
+    uv sync && pnpm install

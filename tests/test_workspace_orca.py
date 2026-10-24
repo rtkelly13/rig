@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -34,8 +35,8 @@ from shared_utilities.workspace.orca import (
     read_settings,
     read_settings_copy,
     sync_repos,
-    update_repo,
 )
+from shared_utilities.workspace.orca_hooks import Scripts
 from shared_utilities.workspace.packages import Status
 
 pytestmark = pytest.mark.ci
@@ -148,8 +149,8 @@ def test_live_repos_reads_all_repo_attributes() -> None:
         color="#6366f1",
         icon=OrcaRepoIcon(type="lucide", name="terminal"),
     )
-    assert repo.setup == "pnpm install"
-    assert repo.archive == "pnpm clean"
+    assert repo.hook_settings is not None
+    assert repo.hook_settings.scripts == Scripts(setup="pnpm install", archive="pnpm clean")
     assert repo.external_worktree_visibility == "show"
     assert repo.base_ref == "develop"
     assert repo.color == "#6366f1"
@@ -268,95 +269,178 @@ def test_icon_payload_and_matching() -> None:
     assert not icon_matches("terminal", repo)
 
 
-def test_sync_repos_dry_run(tmp_path: pathlib.Path) -> None:
-    (tmp_path / "rig" / ".git").mkdir(parents=True)
-    policy = OrcaPolicy(
-        repos={
-            "rig": RepoPolicy(
-                path=str(tmp_path / "rig"),
-                setup="uv sync",
-                color="#6366f1",
-            ),
+def _hooked_repo(path: pathlib.Path, hooks: dict[str, object], color: str = "#6366f1") -> OrcaRepo:
+    return decode_repo(
+        {
+            "path": str(path),
+            "displayName": "rig",
+            "hookSettings": hooks,
+            "externalWorktreeVisibility": "hide",
+            "worktreeBaseRef": "main",
+            "badgeColor": color,
+            "repoIcon": {"type": "lucide", "name": "terminal"},
         }
     )
-    repos = (_repo("rig", str(tmp_path / "rig"), setup="", color="#737373"),)
-    snapshot = OrcaSnapshot(settings=None, repos=repos)
 
-    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=False)
-    assert len(actions) == 2
+
+def _write_orca_yaml(path: pathlib.Path, setup: str) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "orca.yaml").write_text(f"scripts:\n  setup: |\n    {setup}\n", encoding="utf-8")
+
+
+def _recording_rpc(requests: list[RpcRequest], *, ok: bool = True) -> Callable[[RpcRequest], bool]:
+    def rpc(req: RpcRequest) -> bool:
+        requests.append(req)
+        return ok
+
+    return rpc
+
+
+def _no_cli(args: list[str]) -> str | None:
+    raise AssertionError(f"unexpected orca {args}")
+
+
+@pytest.mark.parametrize(
+    ("yaml_setup", "hooks", "status", "detail"),
+    [
+        ("uv sync", {}, Status.OK, "from orca.yaml"),
+        ("uv sync", {"scripts": {"setup": "uv sync"}}, Status.WARN, "overrides orca.yaml"),
+        ("uv sync", {"scripts": {"setup": "old"}, "commandSourcePolicy": "local-only"}, Status.FAIL, "overrides"),
+        ("uv sync", {"scripts": {"setup": "old"}, "commandSourcePolicy": "shared-only"}, Status.OK, "from orca.yaml"),
+        (None, {"scripts": {"setup": "uv sync"}}, Status.WARN, "only in Orca's local settings"),
+        (None, {}, Status.FAIL, "not in orca.yaml"),
+        ("pnpm i", {}, Status.FAIL, 'orca.yaml has "pnpm i"'),
+    ],
+)
+def test_setup_check_follows_orca_source_resolution(
+    tmp_path: pathlib.Path, yaml_setup: str | None, hooks: dict[str, object], status: Status, detail: str
+) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    if yaml_setup is not None:
+        _write_orca_yaml(repo_path, yaml_setup)
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(setup="uv sync")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, hooks),))
+    findings = diagnose(policy, snapshot, estate_root=tmp_path, now=NOW)
+    (finding,) = [f for f in findings if f.check == "setup script"]
+    assert finding.status is status
+    assert detail in finding.detail
+
+
+def test_sync_dry_run_plans_without_calling_orca(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(setup="uv sync", color="#ec4899", base_ref="develop")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, {}),))
+    actions = sync_repos(policy, snapshot, estate_root=tmp_path, run=_no_cli, rpc=_recording_rpc([], ok=False))
     by_field = {a.field: a for a in actions}
-    assert by_field["setup script"].action == "update"
-    assert not by_field["setup script"].applied
+    assert by_field["setup script"].action == "manual"
     assert by_field["badge color"].action == "update"
-    assert not by_field["badge color"].applied
+    assert by_field["base ref"].action == "update"
+    assert not any(a.applied for a in actions)
 
 
-def test_sync_repos_apply_with_mock_rpc(tmp_path: pathlib.Path) -> None:
-    (tmp_path / "rig" / ".git").mkdir(parents=True)
-    policy = OrcaPolicy(
-        repos={
-            "rig": RepoPolicy(
-                path=str(tmp_path / "rig"),
-                setup="uv sync",
-                color="#6366f1",
-                icon="terminal",
-            ),
-        }
+def test_sync_never_writes_scripts_from_policy(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(setup="uv sync", color="#ec4899", icon="terminal")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, {"scripts": {"setup": "old"}}),))
+    requests: list[RpcRequest] = []
+    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=True, run=_no_cli, rpc=_recording_rpc(requests))
+
+    (request,) = requests
+    assert request.params.updates.hook_settings is None
+    assert request.params.updates.badge_color == "#ec4899"
+    assert request.params.updates.repo_icon is None  # icon already matches
+    by_field = {a.field: a for a in actions}
+    assert by_field["badge color"].applied
+    assert by_field["setup script"].action == "manual"
+    assert not by_field["setup script"].applied
+
+
+def test_sync_clears_shadowing_local_script_and_keeps_other_hook_settings(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    _write_orca_yaml(repo_path, "uv sync")
+    hooks: dict[str, object] = {
+        "mode": "auto",
+        "setupRunPolicy": "ask",
+        "setupAgentStartupPolicy": "wait-for-setup",
+        "scripts": {"setup": "old", "archive": ""},
+        "commandSourcePolicy": "local-only",
+    }
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(setup="uv sync")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, hooks),))
+    requests: list[RpcRequest] = []
+    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=True, run=_no_cli, rpc=_recording_rpc(requests))
+
+    (request,) = requests
+    sent = request.params.updates.hook_settings
+    assert sent is not None
+    assert sent.scripts is not None
+    assert (sent.scripts.setup, sent.scripts.archive) == ("", "")
+    assert sent.command_source_policy == "shared-only"
+    assert (sent.mode, sent.setup_run_policy, sent.setup_agent_startup_policy) == ("auto", "ask", "wait-for-setup")
+    assert request.params.updates.badge_color is None
+    assert [a.applied for a in actions] == [True]
+
+
+def test_sync_will_not_clear_a_local_script_orca_yaml_lacks(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    _write_orca_yaml(repo_path, "uv sync")
+    hooks: dict[str, object] = {"scripts": {"setup": "old", "archive": "uv cache prune"}}
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(setup="uv sync")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, hooks),))
+    requests: list[RpcRequest] = []
+    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=True, run=_no_cli, rpc=_recording_rpc(requests))
+    assert requests == []
+    (action,) = actions
+    assert action.action == "manual"
+    assert "archive" in action.detail
+
+
+def test_sync_reports_unreachable_orca_as_error(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(color="#ec4899", icon="palette")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, {}),))
+    actions = sync_repos(
+        policy, snapshot, estate_root=tmp_path, apply=True, run=_no_cli, rpc=_recording_rpc([], ok=False)
     )
-    repos = (_repo("rig", str(tmp_path / "rig"), setup="", color="#737373"),)
-    snapshot = OrcaSnapshot(settings=None, repos=repos)
-
-    recorded_requests: list[RpcRequest] = []
-
-    def mock_rpc(req: RpcRequest) -> bool:
-        recorded_requests.append(req)
-        return True
-
-    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=True, rpc=mock_rpc)
-    assert all(a.applied for a in actions)
-    assert len(recorded_requests) == 1
-    req = recorded_requests[0]
-    assert req.method == "repo.update"
-    assert req.params.repo == f"path:{tmp_path / 'rig'}"
-    assert req.params.updates.badge_color == "#6366f1"
-    assert req.params.updates.hook_settings is not None
-    assert req.params.updates.hook_settings.scripts.setup == "uv sync"
-    assert req.params.updates.repo_icon is not None
-    assert req.params.updates.repo_icon.name == "terminal"
+    assert [(a.field, a.action, a.applied) for a in actions] == [
+        ("badge color", "error", False),
+        ("icon", "error", False),
+    ]
 
 
-def test_update_repo_cli_fallback_when_rpc_fails() -> None:
-    executed_commands: list[list[str]] = []
+def test_sync_sets_visibility_and_base_ref_through_the_cli(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(external_worktree_visibility="show", base_ref="develop")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, {}),))
+    commands: list[list[str]] = []
 
-    def mock_run(args: list[str]) -> str | None:
-        executed_commands.append(args)
-        return "ok"
+    def run(args: list[str]) -> str | None:
+        commands.append(args)
+        return None if args[1] == "set-base-ref" else "{}"
 
-    ok = update_repo(
-        "/code/rig",
-        visibility="show",
-        base_ref="develop",
-        rpc=lambda _req: False,
-        run=mock_run,
+    requests: list[RpcRequest] = []
+    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=True, run=run, rpc=_recording_rpc(requests))
+    selector = f"path:{repo_path}"
+    assert commands == [
+        ["repo", "set", "--repo", selector, "--external-worktree-visibility", "show"],
+        ["repo", "set-base-ref", "--repo", selector, "--ref", "develop"],
+    ]
+    assert requests == []
+    assert [(a.field, a.applied) for a in actions] == [("external worktrees", True), ("base ref", False)]
+
+
+def test_sync_registration_failure_is_an_error(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "blog").mkdir()
+    policy = OrcaPolicy(repos={"blog": RepoPolicy(color="#14b8a6")})
+    actions = sync_repos(
+        policy, OrcaSnapshot(settings=None, repos=()), estate_root=tmp_path, apply=True, run=lambda _args: None
     )
-    assert ok
-    assert len(executed_commands) == 2
-    assert executed_commands[0] == [
-        "repo",
-        "set",
-        "--repo",
-        "path:/code/rig",
-        "--external-worktree-visibility",
-        "show",
-    ]
-    assert executed_commands[1] == [
-        "repo",
-        "set-base-ref",
-        "--repo",
-        "path:/code/rig",
-        "--ref",
-        "develop",
-    ]
+    assert [(a.action, a.applied) for a in actions] == [("error", False)]
 
 
 def test_unregistered_managed_project_warns(tmp_path: pathlib.Path) -> None:

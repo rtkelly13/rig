@@ -20,7 +20,16 @@ from typing import Annotated
 
 from pydantic import Field
 
-from shared_utilities.typed_json import Lenient, decode, decode_json, try_decode_json
+from shared_utilities.typed_json import decode, decode_json, try_decode_json
+from shared_utilities.workspace.orca_hooks import (
+    ORCA_YAML,
+    HookSettings,
+    ScriptKind,
+    Scripts,
+    defer_to_orca_yaml,
+    read_orca_yaml,
+    resolve,
+)
 from shared_utilities.workspace.orca_rpc import (
     CommandRunner,
     OrcaRuntimeMetadata,
@@ -33,6 +42,8 @@ from shared_utilities.workspace.orca_rpc import (
     read_orca_runtime_metadata,
     run_orca,
     send_orca_rpc,
+    set_base_ref,
+    set_visibility,
     update_repo,
 )
 from shared_utilities.workspace.packages import Status
@@ -69,6 +80,8 @@ __all__ = [
     "send_orca_rpc",
     "sync_repos",
     "take_snapshot",
+    "set_base_ref",
+    "set_visibility",
     "update_repo",
 ]
 
@@ -115,17 +128,6 @@ class OrcaSettings:
 
 
 @dataclass(slots=True, frozen=True)
-class _Scripts:
-    setup: str = ""
-    archive: str = ""
-
-
-@dataclass(slots=True, frozen=True)
-class _HookSettings:
-    scripts: Lenient[_Scripts] = None
-
-
-@dataclass(slots=True, frozen=True)
 class OrcaRepoIcon:
     type: str = ""
     name: str = ""
@@ -139,21 +141,11 @@ class OrcaRepoIcon:
 class OrcaRepo:
     path: str
     display_name: Annotated[str, Field(alias="displayName")] = ""
-    hook_settings: Annotated[_HookSettings | None, Field(alias="hookSettings")] = None
+    hook_settings: Annotated[HookSettings | None, Field(alias="hookSettings")] = None
     external_worktree_visibility: Annotated[str | None, Field(alias="externalWorktreeVisibility")] = None
     worktree_base_ref: Annotated[str | None, Field(alias="worktreeBaseRef")] = None
     badge_color: Annotated[str | None, Field(alias="badgeColor")] = None
     repo_icon: Annotated[OrcaRepoIcon | None, Field(alias="repoIcon")] = None
-
-    @property
-    def setup(self) -> str:
-        scripts = self.hook_settings.scripts if self.hook_settings else None
-        return scripts.setup if scripts else ""
-
-    @property
-    def archive(self) -> str:
-        scripts = self.hook_settings.scripts if self.hook_settings else None
-        return scripts.archive if scripts else ""
 
     @property
     def base_ref(self) -> str:
@@ -300,6 +292,42 @@ def diagnose(
     return findings
 
 
+@dataclass(slots=True, frozen=True)
+class _WantedScript:
+    kind: ScriptKind
+    script: str
+
+
+def _wanted_scripts(want: RepoPolicy) -> list[_WantedScript]:
+    wanted = [_WantedScript("setup", want.setup or ""), _WantedScript("archive", want.archive or "")]
+    present = [want.setup is not None, want.archive is not None]
+    return [_WantedScript(w.kind, w.script.strip()) for w, keep in zip(wanted, present, strict=True) if keep]
+
+
+def _script_finding(
+    name: str, kind: ScriptKind, want: str, local: HookSettings | None, shared: Scripts | None
+) -> OrcaFinding:
+    source = resolve(kind, local, shared)
+    subject, check = f"repo {name}", f"{kind} script"
+    if source.shared == want:
+        if source.policy != "local-only" and source.effective == want:
+            return OrcaFinding(subject, check, Status.OK, f'"{want}" from {ORCA_YAML}')
+        return OrcaFinding(
+            subject,
+            check,
+            Status.WARN if source.effective == want else Status.FAIL,
+            f'Orca\'s local script "{source.local}" overrides {ORCA_YAML}',
+            "run `workspace orca sync --apply` to clear the local script",
+        )
+    commit_fix = f"commit {ORCA_YAML} to {name} declaring scripts.{kind}: {want}"
+    if source.effective == want:
+        return OrcaFinding(
+            subject, check, Status.WARN, f'"{want}" is set only in Orca\'s local settings, not {ORCA_YAML}', commit_fix
+        )
+    shared_note = f'{ORCA_YAML} has "{source.shared}"' if source.shared else f"not in {ORCA_YAML}"
+    return OrcaFinding(subject, check, Status.FAIL, f'"{source.effective}" ({shared_note}), want "{want}"', commit_fix)
+
+
 def _settings_findings(policy: OrcaPolicy, copy: SettingsCopy | None, now: datetime) -> list[OrcaFinding]:
     if copy is None:
         return [
@@ -397,28 +425,8 @@ def _repo_findings(
 
 def _repo_policy_findings(name: str, repo: OrcaRepo, want: RepoPolicy) -> list[OrcaFinding]:
     findings: list[OrcaFinding] = []
-    if want.setup is not None:
-        ok = repo.setup.strip() == want.setup.strip()
-        findings.append(
-            OrcaFinding(
-                f"repo {name}",
-                "setup script",
-                Status.OK if ok else Status.FAIL,
-                f'"{repo.setup}"' + ("" if ok else f', want "{want.setup}"'),
-                "" if ok else f'run `workspace orca sync --apply` or set setup script to "{want.setup}"',
-            )
-        )
-    if want.archive is not None:
-        ok = repo.archive.strip() == want.archive.strip()
-        findings.append(
-            OrcaFinding(
-                f"repo {name}",
-                "archive script",
-                Status.OK if ok else Status.FAIL,
-                f'"{repo.archive}"' + ("" if ok else f', want "{want.archive}"'),
-                "" if ok else f'run `workspace orca sync --apply` or set archive script to "{want.archive}"',
-            )
-        )
+    shared = read_orca_yaml(Path(repo.path))
+    findings += [_script_finding(name, w.kind, w.script, repo.hook_settings, shared) for w in _wanted_scripts(want)]
     if want.external_worktree_visibility is not None:
         have = repo.external_worktree_visibility or "inherit"
         ok = have == want.external_worktree_visibility
@@ -477,7 +485,7 @@ def _repo_policy_findings(name: str, repo: OrcaRepo, want: RepoPolicy) -> list[O
 @dataclass(slots=True, frozen=True)
 class SyncAction:
     repo: str
-    action: str  # "register", "update", "skip", "error"
+    action: str  # "register", "update", "manual", "error"
     field: str
     old_value: str
     new_value: str
@@ -492,6 +500,9 @@ class _FieldDiff:
     new_value: str
 
 
+_SOCKET_FAILURE = "Orca's socket refused or was unreachable; colour, icon and local scripts need Orca running"
+
+
 def sync_repos(
     policy: OrcaPolicy,
     snapshot: OrcaSnapshot,
@@ -502,163 +513,128 @@ def sync_repos(
     run: CommandRunner = run_orca,
     rpc: RpcCaller | None = None,
 ) -> list[SyncAction]:
-    """Calculate and optionally apply sync actions to bring Orca into alignment with policy."""
+    """Plan, and with ``apply`` make, the changes that bring Orca's repos in line with the policy.
+
+    Only fields that differ are sent. Scripts are never written to Orca from the policy: they
+    belong in each repo's committed `orca.yaml`, so a missing one is reported as manual work.
+    """
     if snapshot.repos is None:
         return [
-            SyncAction(
-                repo="all",
-                action="error",
-                field="repos",
-                old_value="",
-                new_value="",
-                applied=False,
-                detail="Orca repos could not be listed (run `orca open` first)",
-            )
+            SyncAction("all", "error", "repos", "", "", False, "Orca repos could not be listed (run `orca open` first)")
         ]
-
     by_name = {repo.display_name: repo for repo in snapshot.repos}
-    actions: list[SyncAction] = []
     meta = read_orca_runtime_metadata()
     auth_token = meta.auth_token if meta else ""
-
+    actions: list[SyncAction] = []
     for name, want in sorted(policy.repos.items()):
         if target_repo is not None and name != target_repo:
             continue
-
         repo = by_name.get(name)
-        resolved_path = Path(want.path).expanduser() if want.path else estate_root / name
-
         if repo is None:
-            if not resolved_path.exists():
-                actions.append(
-                    SyncAction(
-                        repo=name,
-                        action="error",
-                        field="registered",
-                        old_value="unregistered",
-                        new_value=resolved_path.as_posix(),
-                        applied=False,
-                        detail=f"path {resolved_path.as_posix()} does not exist on disk",
-                    )
-                )
-                continue
-
-            if apply:
-                out = run(["repo", "add", "--path", resolved_path.as_posix()])
-                if out is not None:
-                    actions.append(
-                        SyncAction(
-                            repo=name,
-                            action="register",
-                            field="registered",
-                            old_value="unregistered",
-                            new_value="registered",
-                            applied=True,
-                            detail=f"added {resolved_path.as_posix()}",
-                        )
-                    )
-                    update_repo(
-                        resolved_path.as_posix(),
-                        setup=want.setup,
-                        archive=want.archive,
-                        visibility=want.external_worktree_visibility,
-                        base_ref=want.base_ref,
-                        color=want.color,
-                        icon=want.icon,
-                        auth_token=auth_token,
-                        rpc=rpc,
-                        run=run,
-                    )
-                else:
-                    actions.append(
-                        SyncAction(
-                            repo=name,
-                            action="error",
-                            field="registered",
-                            old_value="unregistered",
-                            new_value=resolved_path.as_posix(),
-                            applied=False,
-                            detail="`orca repo add` failed",
-                        )
-                    )
-            else:
-                actions.append(
-                    SyncAction(
-                        repo=name,
-                        action="register",
-                        field="registered",
-                        old_value="unregistered",
-                        new_value="registered",
-                        applied=False,
-                        detail=f"would add {resolved_path.as_posix()}",
-                    )
-                )
+            path = Path(want.path).expanduser() if want.path else estate_root / name
+            actions.append(_register(name, path, apply=apply, run=run))
             continue
-
-        # Existing repo: compare and update fields
-        diffs: list[_FieldDiff] = []
-        if want.setup is not None and repo.setup.strip() != want.setup.strip():
-            diffs.append(_FieldDiff("setup script", repo.setup, want.setup))
-        if want.archive is not None and repo.archive.strip() != want.archive.strip():
-            diffs.append(_FieldDiff("archive script", repo.archive, want.archive))
-        if (
-            want.external_worktree_visibility is not None
-            and (repo.external_worktree_visibility or "inherit") != want.external_worktree_visibility
-        ):
-            diffs.append(
-                _FieldDiff(
-                    "external worktrees",
-                    repo.external_worktree_visibility or "inherit",
-                    want.external_worktree_visibility,
-                )
-            )
-        if want.base_ref is not None and repo.base_ref != want.base_ref:
-            diffs.append(_FieldDiff("base ref", repo.base_ref or "(none)", want.base_ref))
-        if want.color is not None and repo.color.lower() != want.color.lower():
-            diffs.append(_FieldDiff("badge color", repo.color or "(none)", want.color))
-        if want.icon is not None and not icon_matches(want.icon, repo):
-            diffs.append(_FieldDiff("icon", repo.icon_identifier or "(none)", want.icon))
-
-        if not diffs:
-            continue
-
-        if apply:
-            success = update_repo(
-                repo.path,
-                setup=want.setup,
-                archive=want.archive,
-                visibility=want.external_worktree_visibility,
-                base_ref=want.base_ref,
-                color=want.color,
-                icon=want.icon,
-                auth_token=auth_token,
-                rpc=rpc,
-                run=run,
-            )
-            for diff in diffs:
-                actions.append(
-                    SyncAction(
-                        repo=name,
-                        action="update" if success else "error",
-                        field=diff.field,
-                        old_value=diff.old_value,
-                        new_value=diff.new_value,
-                        applied=success,
-                        detail="" if success else "update failed",
-                    )
-                )
-        else:
-            for diff in diffs:
-                actions.append(
-                    SyncAction(
-                        repo=name,
-                        action="update",
-                        field=diff.field,
-                        old_value=diff.old_value,
-                        new_value=diff.new_value,
-                        applied=False,
-                        detail=f"would update to {diff.new_value}",
-                    )
-                )
-
+        context = _SyncContext(name, repo, apply=apply, run=run, rpc=rpc, auth_token=auth_token)
+        actions += _sync_scripts(context, want)
+        actions += _sync_cli_fields(context, want)
+        actions += _sync_badge(context, want)
     return actions
+
+
+@dataclass(slots=True, frozen=True)
+class _SyncContext:
+    name: str
+    repo: OrcaRepo
+    apply: bool
+    run: CommandRunner
+    rpc: RpcCaller | None
+    auth_token: str
+
+    def outcome(self, diff: _FieldDiff, ok: bool, failure: str) -> SyncAction:
+        if not self.apply:
+            return SyncAction(self.name, "update", diff.field, diff.old_value, diff.new_value, False, "planned")
+        action = "update" if ok else "error"
+        return SyncAction(self.name, action, diff.field, diff.old_value, diff.new_value, ok, "" if ok else failure)
+
+
+def _register(name: str, path: Path, *, apply: bool, run: CommandRunner) -> SyncAction:
+    target = path.as_posix()
+    if not path.exists():
+        return SyncAction(name, "error", "registered", "unregistered", target, False, f"{target} does not exist")
+    if not apply:
+        return SyncAction(name, "register", "registered", "unregistered", target, False, f"would add {target}")
+    if run(["repo", "add", "--path", target]) is None:
+        return SyncAction(name, "error", "registered", "unregistered", target, False, "`orca repo add` failed")
+    return SyncAction(
+        name, "register", "registered", "unregistered", target, True, "added; run sync again for its settings"
+    )
+
+
+def _sync_scripts(ctx: _SyncContext, want: RepoPolicy) -> list[SyncAction]:
+    """Clear local scripts that shadow a matching `orca.yaml`; report scripts `orca.yaml` lacks."""
+    local = ctx.repo.hook_settings
+    shared = read_orca_yaml(Path(ctx.repo.path))
+    manual: list[SyncAction] = []
+    shadowed: list[_FieldDiff] = []
+    for wanted in _wanted_scripts(want):
+        source = resolve(wanted.kind, local, shared)
+        field_name = f"{wanted.kind} script"
+        if source.shared == wanted.script:
+            if source.policy == "local-only" or source.effective != wanted.script:
+                shadowed.append(_FieldDiff(field_name, source.local or "(none)", f"{ORCA_YAML}: {wanted.script}"))
+        elif source.effective != wanted.script:
+            detail = f"commit {ORCA_YAML} to {ctx.name} declaring scripts.{wanted.kind}; sync does not write repo files"
+            manual.append(
+                SyncAction(ctx.name, "manual", field_name, source.effective or "(none)", wanted.script, False, detail)
+            )
+    if not shadowed:
+        return manual
+    # Clearing drops every local script, so it is safe only when orca.yaml covers each one.
+    kinds: list[ScriptKind] = ["setup", "archive"]
+    sources = [resolve(kind, local, shared) for kind in kinds]
+    orphaned = [kind for kind, source in zip(kinds, sources, strict=True) if source.local and not source.shared]
+    if orphaned:
+        detail = f"local {', '.join(orphaned)} script has no {ORCA_YAML} equivalent; clearing would lose it"
+        return manual + [
+            SyncAction(ctx.name, "manual", d.field, d.old_value, d.new_value, False, detail) for d in shadowed
+        ]
+    ok = ctx.apply and update_repo(
+        ctx.repo.path,
+        RepoRpcUpdates(hook_settings=defer_to_orca_yaml(local)),
+        auth_token=ctx.auth_token,
+        rpc=ctx.rpc,
+    )
+    return manual + [ctx.outcome(diff, ok, _SOCKET_FAILURE) for diff in shadowed]
+
+
+def _sync_cli_fields(ctx: _SyncContext, want: RepoPolicy) -> list[SyncAction]:
+    """Visibility and base ref, through the documented `orca repo` commands."""
+    actions: list[SyncAction] = []
+    path = ctx.repo.path
+    visibility = want.external_worktree_visibility
+    have_visibility = ctx.repo.external_worktree_visibility or "inherit"
+    if visibility is not None and have_visibility != visibility:
+        ok = ctx.apply and set_visibility(path, visibility, ctx.run)
+        diff = _FieldDiff("external worktrees", have_visibility, visibility)
+        actions.append(ctx.outcome(diff, ok, "`orca repo set` failed"))
+    if want.base_ref is not None and ctx.repo.base_ref != want.base_ref:
+        ok = ctx.apply and set_base_ref(path, want.base_ref, ctx.run)
+        diff = _FieldDiff("base ref", ctx.repo.base_ref or "(none)", want.base_ref)
+        actions.append(ctx.outcome(diff, ok, "`orca repo set-base-ref` failed"))
+    return actions
+
+
+def _sync_badge(ctx: _SyncContext, want: RepoPolicy) -> list[SyncAction]:
+    """Badge colour and icon, which only `repo.update` can set; one call carrying just the changed fields."""
+    color = want.color if want.color is not None and ctx.repo.color.lower() != want.color.lower() else None
+    icon = want.icon if want.icon is not None and not icon_matches(want.icon, ctx.repo) else None
+    diffs: list[_FieldDiff] = []
+    if color is not None:
+        diffs.append(_FieldDiff("badge color", ctx.repo.color or "(none)", color))
+    if icon is not None:
+        diffs.append(_FieldDiff("icon", ctx.repo.icon_identifier or "(none)", icon))
+    if not diffs:
+        return []
+    updates = RepoRpcUpdates(badge_color=color, repo_icon=build_repo_icon_payload(icon) if icon else None)
+    ok = ctx.apply and update_repo(ctx.repo.path, updates, auth_token=ctx.auth_token, rpc=ctx.rpc)
+    return [ctx.outcome(diff, ok, _SOCKET_FAILURE) for diff in diffs]
