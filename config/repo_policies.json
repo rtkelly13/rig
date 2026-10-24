@@ -92,14 +92,6 @@
       "window_days": 3
     }
   },
-  "repo_overrides": {
-    "Resultful": {
-      "expected_owner": "Resultful"
-    },
-    "FluentAssertions.Resultful": {
-      "expected_owner": "Resultful"
-    }
-  },
   "profiles": {
     "public_open_source": {
       "description": "Standard policies for public, community-facing open source repositories.",
@@ -206,6 +198,12 @@
   },
   "repo_overrides": {
     "Resultful": {
+      "expected_owner": "Resultful",
+      "allowed_owners": [
+        "Resultful"
+      ]
+    },
+    "FluentAssertions.Resultful": {
       "expected_owner": "Resultful",
       "allowed_owners": [
         "Resultful"
