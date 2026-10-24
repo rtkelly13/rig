@@ -71,6 +71,7 @@ def status(
     table.add_column("Repository", style="bold white")
     table.add_column("GitHub Name", style="dim")
     table.add_column("Owner", style="bold")
+    table.add_column("Base Branch", style="bold")
     table.add_column("Repo Settings", style="bold")
     table.add_column("Branch Protection", style="bold")
     table.add_column("NPMRC Status", style="bold")
@@ -90,14 +91,16 @@ def status(
                 "-",
                 "-",
                 "-",
+                "-",
                 f"[dim]{exist_res.status}[/dim]",
             )
             continue
 
         repo_name = exist_res.repo_name
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
-        repo_res = inspect_repo_settings(repo_name)
-        prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
+        expected_branch = cfg.expected_base_branch(target.name)
+        repo_res = inspect_repo_settings(repo_name, expected_branch=expected_branch)
+        prot_res = inspect_branch_protection(repo_name, branch=expected_branch, allow_force_pushes=allow_force_push)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
         gitignore_res = inspect_gitignore(target)
@@ -108,6 +111,12 @@ def status(
             f"[green]✓ {owner_res.actual_owner}[/green]"
             if owner_res.is_aligned
             else f"[red]✗ {owner_res.actual_owner or 'N/A'}[/red]"
+        )
+
+        base_branch_str = (
+            f"[green]✓ {repo_res.default_branch}[/green]"
+            if repo_res.base_branch_aligned
+            else f"[red]✗ {repo_res.default_branch} (need {repo_res.expected_branch})[/red]"
         )
 
         settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.is_aligned else "[red]DRIFTED[/red]"
@@ -145,6 +154,7 @@ def status(
             target.name,
             repo_name,
             owner_str,
+            base_branch_str,
             settings_str,
             prot_str,
             npmrc_str,
@@ -185,8 +195,9 @@ def audit(
 
         repo_name = exist_res.repo_name
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
-        repo_res = inspect_repo_settings(repo_name)
-        prot_res = inspect_branch_protection(repo_name, allow_force_pushes=allow_force_push)
+        expected_branch = cfg.expected_base_branch(target.name)
+        repo_res = inspect_repo_settings(repo_name, expected_branch=expected_branch)
+        prot_res = inspect_branch_protection(repo_name, branch=expected_branch, allow_force_pushes=allow_force_push)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
         gitignore_res = inspect_gitignore(target)
@@ -214,8 +225,15 @@ def audit(
             console.print(f"[bold yellow]⚠ {target.name} ({repo_name}): DRIFT DETECTED[/bold yellow]")
             if not owner_res.is_aligned:
                 console.print(f"   - Repository owner/org governance failure: {owner_res.message}")
-            if not repo_res.is_aligned:
+            if not repo_res.base_branch_aligned:
+                console.print(
+                    f"   - Base branch deviation: default branch is '{repo_res.default_branch}', "
+                    f"expected '{repo_res.expected_branch}'"
+                )
+            if not (repo_res.delete_on_merge and repo_res.squash_only):
                 console.print("   - Repo settings (squash merge / delete branch) not enforced")
+            elif not repo_res.is_aligned and repo_res.base_branch_aligned:
+                console.print("   - Repo settings not enforced")
             if not prot_res.is_aligned:
                 reasons: list[str] = []
                 if not prot_res.linear_history:
@@ -229,7 +247,7 @@ def audit(
                 if prot_res.force_pushes_allowed != allow_force_push:
                     reasons.append(f"allow_force_pushes != {allow_force_push}")
                 reason_str = f" ({', '.join(reasons)})" if reasons else ""
-                console.print(f"   - Branch protection on 'main' not enforced{reason_str}")
+                console.print(f"   - Branch protection on '{expected_branch}' not enforced{reason_str}")
             if not npmrc_res.is_aligned:
                 console.print(f"   - .npmrc status: {npmrc_res.status}")
             if not agents_res.is_aligned:
@@ -342,8 +360,11 @@ def enforce(
             )
             continue
 
-        repo_res = align_github_repo_settings(repo_name, dry_run=dry_run)
-        prot_res = align_branch_protection(repo_name, allow_force_pushes=allow_force_push, dry_run=dry_run)
+        expected_branch = cfg.expected_base_branch(target.name)
+        repo_res = align_github_repo_settings(repo_name, expected_branch=expected_branch, dry_run=dry_run)
+        prot_res = align_branch_protection(
+            repo_name, branch=expected_branch, allow_force_pushes=allow_force_push, dry_run=dry_run
+        )
 
         # Refuse to push a required check no `pull_request` job declares — the one mutation here
         # with no local undo, since recovery means editing the ruleset in the GitHub UI. Everything

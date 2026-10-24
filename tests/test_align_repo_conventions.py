@@ -133,6 +133,46 @@ def test_inspect_repo_settings_drifted():
         assert res.is_aligned is False
 
 
+def test_inspect_repo_settings_base_branch_aligned():
+    mock_json = json.dumps(
+        {
+            "default_branch": "main",
+            "delete_branch_on_merge": True,
+            "allow_squash_merge": True,
+            "allow_merge_commit": False,
+            "allow_rebase_merge": False,
+            "allow_auto_merge": True,
+        }
+    )
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(stdout=mock_json)
+        res = inspect_repo_settings("rtkelly13/design-system", expected_branch="main")
+        assert res.is_aligned is True
+        assert res.base_branch_aligned is True
+        assert res.default_branch == "main"
+        assert res.expected_branch == "main"
+
+
+def test_inspect_repo_settings_base_branch_deviation():
+    mock_json = json.dumps(
+        {
+            "default_branch": "master",
+            "delete_branch_on_merge": True,
+            "allow_squash_merge": True,
+            "allow_merge_commit": False,
+            "allow_rebase_merge": False,
+            "allow_auto_merge": True,
+        }
+    )
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(stdout=mock_json)
+        res = inspect_repo_settings("rtkelly13/design-system", expected_branch="main")
+        assert res.is_aligned is False
+        assert res.base_branch_aligned is False
+        assert res.default_branch == "master"
+        assert res.expected_branch == "main"
+
+
 def test_inspect_branch_protection_aligned():
     # Derive the contexts from the map instead of restating them. This test is about the subset
     # comparison in inspect_branch_protection, not about which checks design-system happens to
@@ -200,12 +240,18 @@ def test_align_github_repo_settings_execution():
         res = align_github_repo_settings("rtkelly13/design-system", dry_run=False)
         assert res.status == "success"
         mock_run.assert_called_once()
+        cmd = mock_run.call_args[0][0]
+        assert "--default-branch=main" in cmd
 
 
 def test_align_github_repo_settings_dry_run():
     res = align_github_repo_settings("rtkelly13/design-system", dry_run=True)
     assert res.status == "dry_run"
     assert "gh repo edit" in res.command
+    assert "--default-branch=main" in res.command
+
+    res_custom = align_github_repo_settings("rtkelly13/design-system", expected_branch="develop", dry_run=True)
+    assert "--default-branch=develop" in res_custom.command
 
 
 def test_align_branch_protection_execution():
@@ -431,6 +477,119 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
         assert "AUDIT FAILED" in result.output
 
 
+def test_status_command_base_branch_drift(tmp_path: pathlib.Path):
+    (tmp_path / ".git").mkdir()
+    with (
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
+            return_value="rtkelly13/test-repo",
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
+            return_value=RepoSettingsResult(
+                is_aligned=False,
+                delete_on_merge=True,
+                squash_only=True,
+                auto_merge=True,
+                default_branch="master",
+                expected_branch="main",
+                base_branch_aligned=False,
+            ),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
+            return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
+            ),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
+            return_value=HygieneResult(status="PRESENT", is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
+            return_value=HygieneResult(status="PINNED", is_aligned=True),
+        ),
+    ):
+        result = runner.invoke(app, ["status", str(tmp_path)], env={"COLUMNS": "200"})
+        assert result.exit_code == 0
+        assert "DRIFTED" in result.output
+        assert "master" in result.output
+        assert "need main" in result.output
+
+
+def test_audit_command_failure_base_branch_drift(tmp_path: pathlib.Path):
+    (tmp_path / ".git").mkdir()
+    with (
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.get_gh_repo_name",
+            return_value="rtkelly13/test-repo",
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
+            return_value=RepoSettingsResult(
+                is_aligned=False,
+                delete_on_merge=True,
+                squash_only=True,
+                auto_merge=True,
+                default_branch="master",
+                expected_branch="main",
+                base_branch_aligned=False,
+            ),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
+            return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
+            ),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
+            return_value=HygieneResult(status="PRESENT", is_aligned=True),
+        ),
+        patch(
+            "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
+            return_value=HygieneResult(status="PINNED", is_aligned=True),
+        ),
+    ):
+        result = runner.invoke(app, ["audit", str(tmp_path)])
+        assert result.exit_code == 1
+        assert "DRIFTED DETECTED" in result.output or "DRIFT DETECTED" in result.output
+        assert "Base branch deviation: default branch is 'master', expected 'main'" in result.output
+
+
 _CHECKS = "shared_utilities.repo_governance.cli_repo_checks"
 
 
@@ -463,7 +622,9 @@ def test_enforce_command_dry_run(tmp_path: pathlib.Path):
         result = runner.invoke(app, ["enforce", str(tmp_path), "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "Conventions Enforcement Complete!" in result.output
-    mocks["align_github_repo_settings"].assert_called_once_with("rtkelly13/test-repo", dry_run=True)
+    mocks["align_github_repo_settings"].assert_called_once_with(
+        "rtkelly13/test-repo", expected_branch="main", dry_run=True
+    )
     assert not (tmp_path / "AGENTS.md").exists()
 
 
@@ -478,7 +639,9 @@ def test_enforce_command_execution(tmp_path: pathlib.Path):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
     assert result.exit_code == 0, result.output
     assert "Conventions Enforcement Complete" in result.output
-    mocks["align_github_repo_settings"].assert_called_once_with("rtkelly13/test-repo", dry_run=False)
+    mocks["align_github_repo_settings"].assert_called_once_with(
+        "rtkelly13/test-repo", expected_branch="main", dry_run=False
+    )
     hooks.assert_called_once_with(tmp_path, dry_run=False)
 
 

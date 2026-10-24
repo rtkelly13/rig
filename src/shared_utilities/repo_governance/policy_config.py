@@ -431,6 +431,7 @@ class PolicyLayer:
 
     expected_owner: Annotated[str | None, BeforeValidator(_null_clears)] = None
     allowed_owners: tuple[str, ...] | None = None
+    expected_base_branch: str | None = None
     copyright_holder: str | None = None
     contact_email: str | None = None
     license: LicenseSpec | str | None = None
@@ -554,6 +555,10 @@ class PolicyConfig:
     def expected_owner(self, repo: str) -> str | None:
         """Return specific expected owner/org if explicitly configured."""
         return self._resolve(repo, lambda layer: layer.expected_owner) or None
+
+    def expected_base_branch(self, repo: str) -> str:
+        """Return expected base/default branch for *repo*, falling back to 'main'."""
+        return self._resolve(repo, lambda layer: layer.expected_base_branch) or "main"
 
     def copyright_holder(self, repo: str) -> str:
         """Return expected copyright holder for *repo*, falling back to 'Ryan Kelly'."""

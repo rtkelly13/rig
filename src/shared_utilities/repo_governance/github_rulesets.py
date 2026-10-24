@@ -76,6 +76,9 @@ class RepoSettingsResult:
     delete_on_merge: bool = False
     squash_only: bool = False
     auto_merge: bool = False
+    default_branch: str = "main"
+    expected_branch: str = "main"
+    base_branch_aligned: bool = True
     error: str | None = None
 
 
@@ -133,6 +136,7 @@ class AlignResult:
 
 @dataclass(frozen=True, slots=True)
 class _RepoSettings:
+    default_branch: str = "main"
     delete_branch_on_merge: bool = False
     allow_squash_merge: bool | None = None
     allow_merge_commit: bool | None = None
@@ -203,7 +207,7 @@ def build_ruleset_payload(repo_name: str) -> JsonObject:
     }
 
 
-def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
+def inspect_repo_settings(repo_name: str, expected_branch: str = "main") -> RepoSettingsResult:
     """Inspects current GitHub repo settings via gh CLI."""
     try:
         res = subprocess.run(
@@ -214,6 +218,8 @@ def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
         )
         settings = decode_json(_RepoSettings, res.stdout)
 
+        default_branch = settings.default_branch or "main"
+        base_branch_aligned = default_branch == expected_branch
         delete_on_merge = settings.delete_branch_on_merge
         squash_only = (
             settings.allow_squash_merge is True
@@ -226,16 +232,22 @@ def inspect_repo_settings(repo_name: str) -> RepoSettingsResult:
         # (auto-merge requires branch protection, which is Pro-only for private repos).
         auto_merge_ok = auto_merge or settings.private
 
-        is_aligned = delete_on_merge and squash_only and auto_merge_ok
+        is_aligned = delete_on_merge and squash_only and auto_merge_ok and base_branch_aligned
         return RepoSettingsResult(
-            delete_on_merge=delete_on_merge, squash_only=squash_only, auto_merge=auto_merge, is_aligned=is_aligned
+            delete_on_merge=delete_on_merge,
+            squash_only=squash_only,
+            auto_merge=auto_merge,
+            default_branch=default_branch,
+            expected_branch=expected_branch,
+            base_branch_aligned=base_branch_aligned,
+            is_aligned=is_aligned,
         )
     except (OSError, subprocess.CalledProcessError, ValidationError) as e:
         return RepoSettingsResult(error=str(e), is_aligned=False)
 
 
-def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> AlignResult:
-    """Applies repo settings via gh repo edit (squash merge only, delete branch on merge, auto-merge)."""
+def align_github_repo_settings(repo_name: str, expected_branch: str = "main", dry_run: bool = False) -> AlignResult:
+    """Applies repo settings via gh repo edit (squash, delete-on-merge, auto-merge, default branch)."""
     cmd = [
         "gh",
         "repo",
@@ -246,6 +258,7 @@ def align_github_repo_settings(repo_name: str, dry_run: bool = False) -> AlignRe
         "--enable-squash-merge=true",
         "--enable-merge-commit=false",
         "--enable-rebase-merge=false",
+        f"--default-branch={expected_branch}",
     ]
     if dry_run:
         return AlignResult(status="dry_run", command=" ".join(cmd))

@@ -7,8 +7,10 @@
     "expected_owner": "rtkelly13",
     "allowed_owners": [
       "rtkelly13",
-      "rtkelly-labs"
+      "rtkelly-labs",
+      "Resultful"
     ],
+    "expected_base_branch": "main",
     "repo_selection": {
       "description": "Which repos governance touches at all during an --all sweep. A repo named in any profile's `repos` list is always managed, whatever these say.",
       "manage_forks": false,
@@ -88,6 +90,14 @@
       "description": "Account facts for `repo-governance vercel-gating` \u2014 see docs/repo-governance.md. Hobby's 100 deployments/day is spent at creation, so branch pushes that create-then-skip deployments are budget burn even when the build is correctly ignored.",
       "team_id": "team_359p3EN2vzqqcyrxavcNdc1x",
       "window_days": 3
+    }
+  },
+  "repo_overrides": {
+    "Resultful": {
+      "expected_owner": "Resultful"
+    },
+    "FluentAssertions.Resultful": {
+      "expected_owner": "Resultful"
     }
   },
   "profiles": {
