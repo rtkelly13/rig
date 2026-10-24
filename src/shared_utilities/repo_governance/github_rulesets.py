@@ -45,6 +45,7 @@ REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly-labs/Parquet.SourceGenerator": ["build", "pr-title"],
     "rtkelly-labs/Parquet.TypeProvider": ["build", "pr-title"],
     "rtkelly-labs/mermaid-toolkit": ["pr-checks"],
+    "rtkelly-labs/Iceberg.NET": ["ci"],
 }
 
 HARDCODED_REQUIRED_CHECKS: list[str] = [

@@ -192,7 +192,8 @@
         "design-system",
         "Parquet.SourceGenerator",
         "Parquet.TypeProvider",
-        "Diffra"
+        "Diffra",
+        "Iceberg.NET"
       ]
     }
   },
