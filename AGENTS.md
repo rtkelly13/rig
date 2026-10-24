@@ -187,6 +187,7 @@ pulumi preview
 - **Brand Assets & Image Drift**: [`docs/brand-assets.md`](docs/brand-assets.md) — **authoritative** for asset layout, thresholds, and the promotion gate
 - **Image Vectorization Harness**: [`docs/image-vectorization-harness.md`](docs/image-vectorization-harness.md)
 - **SVG Simplification & Reverse Engineering**: [`docs/svg-simplification-and-reverse-engineering.md`](docs/svg-simplification-and-reverse-engineering.md)
+- **Orca (agent terminals & worktrees)**: [`docs/orca.md`](docs/orca.md) — `workspace orca doctor` checks agent launch flags, workspace folder and repo setup against `config/orca.json`; restoring Claude/agy/opencode sessions into Orca worktrees
 - **Runtime copies for scheduled tasks**: [`docs/runtime.md`](docs/runtime.md) — `desktop-manager runtime install/status/rollback`; what Chrome Tabs and Workspace Restore run from
 - **Git Strategy**: [`docs/git/README.md`](docs/git/README.md) — stacking, splitting, landing, conflicts, worktrees
 - **Observability**: `docs/observability.md`

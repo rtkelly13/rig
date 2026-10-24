@@ -1,0 +1,18 @@
+{
+  "agent_args": {
+    "claude": "",
+    "claude-agent-teams": "",
+    "openclaude": "",
+    "opencode": "--auto",
+    "antigravity": "--dangerously-skip-permissions"
+  },
+  "workspace_dir": "~/orca/workspaces",
+  "repos": {
+    "rig": {
+      "setup": "uv sync && pnpm install"
+    },
+    "design-system": {
+      "external_worktree_visibility": "show"
+    }
+  }
+}
