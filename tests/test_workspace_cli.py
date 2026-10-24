@@ -19,6 +19,7 @@ from shared_utilities.workspace.engine import (
 from shared_utilities.workspace.models import (
     EstateItem,
     EstateItemKind,
+    ManagedRepoSpec,
 )
 from tests.links import file_symlink_or_skip
 
@@ -255,3 +256,46 @@ def test_known_system_entries_recognizes_pnpm_store_and_temp(tmp_path: pathlib.P
     assert ".pnpm-store" in known_names
     assert "temp" in known_names
     assert len(result.unmanaged_items) == 0
+
+
+@pytest.mark.ci
+def test_retained_archives_recognized_and_protected_from_clean(tmp_path: pathlib.Path):
+    """Archived repositories marked enabled=false must not be treated as unmanaged nor deleted by clean."""
+    estate_dir = tmp_path / "personal"
+    estate_dir.mkdir()
+
+    archive_repo = estate_dir / "notes-old-clone"
+    archive_repo.mkdir()
+    (archive_repo / ".git").mkdir()
+
+    archive_backup = estate_dir / "obsidian-backup-clean"
+    archive_backup.mkdir()
+
+    specs = [
+        ManagedRepoSpec(
+            name="notes-old-clone",
+            repo="git@github.com:rtkelly13/notes.git",
+            description="Legacy notes repository clone preserved for migration reference.",
+            enabled=False,
+        ),
+        ManagedRepoSpec(
+            name="obsidian-backup-clean",
+            repo="local/obsidian-backup-clean",
+            description="Clean snapshot backup of Obsidian vault notes.",
+            enabled=False,
+        ),
+    ]
+
+    result = audit_estate(estate_dir, specs=specs)
+    retained_names = {item.name for item in result.retained_archives}
+    assert "notes-old-clone" in retained_names
+    assert "obsidian-backup-clean" in retained_names
+    assert len(result.unmanaged_items) == 0
+    assert result.is_clean
+
+    # Ensure clean refuses to remove retained archives
+    for item in result.retained_archives:
+        outcome = clean_estate_item(item, dry_run=False)
+        assert not outcome.ok
+        assert "Refused" in outcome.message
+        assert item.path.exists()

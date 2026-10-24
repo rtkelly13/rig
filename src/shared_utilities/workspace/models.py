@@ -14,6 +14,7 @@ class EstateItemKind(StrEnum):
     UNMANAGED_DIR = "unmanaged_dir"
     UNMANAGED_FILE = "unmanaged_file"
     KNOWN_SYSTEM = "known_system"  # e.g. .claude, personal.code-workspace, AGENTS.md, CLAUDE.md
+    RETAINED_ARCHIVE = "retained_archive"  # Registered with enabled=false (e.g. legacy clones or backups)
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class WorkspaceAuditResult:
     unmanaged_items: list[EstateItem] = field(default_factory=_default_estate_items)
     missing_managed_repos: list[ManagedRepoSpec] = field(default_factory=_default_repo_specs)
     known_system_items: list[EstateItem] = field(default_factory=_default_estate_items)
+    retained_archives: list[EstateItem] = field(default_factory=_default_estate_items)
 
     @property
     def is_clean(self) -> bool:

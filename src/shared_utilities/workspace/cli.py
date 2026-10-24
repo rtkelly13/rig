@@ -83,6 +83,10 @@ def audit_command(
                 for spec in audit.missing_managed_repos
             ],
             "known_system_items": [{"name": item.name, "path": str(item.path)} for item in audit.known_system_items],
+            "retained_archives": [
+                {"name": item.name, "path": str(item.path), "remote": item.remote_url, "detail": item.detail}
+                for item in audit.retained_archives
+            ],
         }
         typer.echo(json.dumps(payload, indent=2))
         if strict and not audit.is_clean:
@@ -97,6 +101,13 @@ def audit_command(
     for item in audit.managed_repos:
         remote_str = f" [dim]({item.remote_url})[/dim]" if item.remote_url else ""
         console.print(f"  • [bold]{item.name}[/bold]{remote_str}")
+
+    # Retained Archives
+    if audit.retained_archives:
+        console.print(f"\n[bold magenta]📦 Retained Archives ({len(audit.retained_archives)})[/bold magenta]")
+        for item in audit.retained_archives:
+            remote_str = f" [dim]({item.remote_url})[/dim]" if item.remote_url else ""
+            console.print(f"  • [magenta]{item.name}[/magenta]{remote_str} [dim]({item.detail})[/dim]")
 
     # Linked Worktrees
     if audit.linked_worktrees:
@@ -230,13 +241,24 @@ def status_command(
     table.add_column("Description")
 
     present_names = {item.name for item in audit.managed_repos}
+    retained_names = {item.name for item in audit.retained_archives}
     for spec in specs:
-        status = "[green]Present[/green]" if spec.name in present_names else "[red]Missing[/red]"
+        if not spec.enabled:
+            status = (
+                "[magenta]Retained (Archive)[/magenta]"
+                if spec.name in retained_names
+                else "[dim]Archived (Absent)[/dim]"
+            )
+        elif spec.name in present_names:
+            status = "[green]Present[/green]"
+        else:
+            status = "[red]Missing[/red]"
         table.add_row(spec.name, status, spec.description or "[dim]--[/dim]")
 
     console.print(table)
     console.print(
-        f"\n[dim]{len(present_names)}/{len(specs)} managed repos present · "
+        f"\n[dim]{len(present_names)}/{len([s for s in specs if s.enabled])} active managed repos present · "
+        f"{len(audit.retained_archives)} retained archives · "
         f"{len(audit.unmanaged_items)} unmanaged items detected[/dim]\n"
     )
 

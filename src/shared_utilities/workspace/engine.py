@@ -166,6 +166,7 @@ def audit_estate(
     estate_dir = root or estate_root_path()
     managed_specs = specs if specs is not None else load_managed_specs()
     managed_names = {s.name for s in managed_specs if s.enabled}
+    retained_names = {s.name for s in managed_specs if not s.enabled}
 
     result = WorkspaceAuditResult(estate_root=estate_dir)
 
@@ -229,6 +230,21 @@ def audit_estate(
                                     detail="Registered managed repository",
                                 )
                             )
+                    elif name in retained_names:
+                        spec = next((s for s in managed_specs if s.name == name), None)
+                        discovered_names.add(name)
+                        desc = spec.description if spec else ""
+                        detail = f"Retained archive ({desc})" if desc else "Retained archive"
+                        result.retained_archives.append(
+                            EstateItem(
+                                name=name,
+                                path=item,
+                                kind=EstateItemKind.RETAINED_ARCHIVE,
+                                is_dir=True,
+                                remote_url=remote_url,
+                                detail=detail,
+                            )
+                        )
                     else:
                         result.unmanaged_items.append(
                             EstateItem(
@@ -251,6 +267,21 @@ def audit_estate(
                             detail="Linked git worktree sibling",
                         )
                     )
+            elif name in retained_names:
+                # Directory without .git registered as retained archive
+                spec = next((s for s in managed_specs if s.name == name), None)
+                discovered_names.add(name)
+                desc = spec.description if spec else ""
+                detail = f"Retained archive ({desc})" if desc else "Retained archive"
+                result.retained_archives.append(
+                    EstateItem(
+                        name=name,
+                        path=item,
+                        kind=EstateItemKind.RETAINED_ARCHIVE,
+                        is_dir=True,
+                        detail=detail,
+                    )
+                )
             else:
                 # Directory without .git
                 result.unmanaged_items.append(
@@ -290,8 +321,8 @@ def clean_estate_item(
     dry_run: bool = False,
 ) -> CleanOutcome:
     """Purges or removes an unmanaged item from the estate directory."""
-    if item.kind in {EstateItemKind.MANAGED_REPO, EstateItemKind.KNOWN_SYSTEM}:
-        return CleanOutcome(False, f"Refused: {item.name} is a managed or system item")
+    if item.kind in {EstateItemKind.MANAGED_REPO, EstateItemKind.KNOWN_SYSTEM, EstateItemKind.RETAINED_ARCHIVE}:
+        return CleanOutcome(False, f"Refused: {item.name} is a managed, system, or retained archive item")
 
     if dry_run:
         return CleanOutcome(True, f"[dry-run] Would remove {item.kind.value}: {item.path}")
