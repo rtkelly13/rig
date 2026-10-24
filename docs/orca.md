@@ -53,7 +53,7 @@ scripts:
     uv sync && pnpm install
 ```
 
-It also keeps a per-repo local script in its own settings (Repository settings in the UI).
+Orca also keeps its own local script per repo, in its per-repo settings.
 `commandSourcePolicy` chooses between them, and when it is unset **any local script wins and
 `orca.yaml` is ignored**. So the doctor reports a script as:
 
@@ -64,7 +64,8 @@ It also keeps a per-repo local script in its own settings (Repository settings i
 | FAIL | a new worktree would run something else, or nothing |
 
 Because `orca.yaml` is read from the worktree, it takes effect once it is committed on the
-base branch. `sync` never writes repo files and never copies scripts from
+base branch. The doctor reads `orca.yaml` from the repo's checkout at its registered path, so a
+file there that is not yet committed reads OK while new worktrees will not get it. `sync` never writes repo files and never copies scripts from
 `config/orca.json` into Orca; add `orca.yaml` to a repo through a PR.
 
 ## Fixing what it finds: `sync`
