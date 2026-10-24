@@ -591,6 +591,17 @@ def track_package(
     if manifest_text is not None:
         fields = manifest_fields(spec.registry, manifest_text)
         local_version = fields.version
+        if local_version is None and spec.registry == "nuget":
+            if estate_root is not None:
+                props_file = (estate_root / binding.project / "Directory.Build.props").resolve()
+                if props_file.is_file():
+                    try:
+                        pfields = manifest_fields(spec.registry, props_file.read_text(encoding="utf-8"))
+                        local_version = pfields.version
+                    except OSError:
+                        pass
+            if local_version is None:
+                local_version = "1.0.0"
 
     release = fetcher.registry_release(spec)
     deployed_version = release.version if release else None
@@ -604,9 +615,12 @@ def track_package(
     if release is None:
         status = PackageSyncStatus.UNPUBLISHED
         detail = "not found on registry"
-    elif local_version is None:
+    elif manifest_text is None:
         status = PackageSyncStatus.UNKNOWN
         detail = "local manifest not found"
+    elif local_version is None:
+        status = PackageSyncStatus.UNKNOWN
+        detail = "version not specified in manifest"
     elif local_version == release.version:
         status = PackageSyncStatus.SYNCED
         detail = "up to date"

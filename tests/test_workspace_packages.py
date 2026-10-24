@@ -556,6 +556,48 @@ def test_track_package_reads_local_estate_file_first(tmp_path: pathlib.Path) -> 
     assert record.status == PackageSyncStatus.UNRELEASED
 
 
+def test_track_package_reads_local_nuget_directory_build_props(tmp_path: pathlib.Path) -> None:
+    pkg_dir = tmp_path / "Resultful"
+    src_dir = pkg_dir / "Resultful"
+    src_dir.mkdir(parents=True)
+    (src_dir / "Resultful.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"></Project>', encoding="utf-8")
+    (pkg_dir / "Directory.Build.props").write_text(
+        "<Project><PropertyGroup><VersionPrefix>1.2.3</VersionPrefix></PropertyGroup></Project>",
+        encoding="utf-8",
+    )
+    fetcher = FakeFetcher(
+        files={"Resultful/Resultful.csproj": "<Project></Project>"},
+        release=Release("0.2.0", published=NOW),
+    )
+    binding = PackageBinding(
+        "Resultful",
+        "git@github.com:Resultful/Resultful.git",
+        PackageSpec("nuget", "Resultful", "Resultful/Resultful.csproj", "Publish.yml", "token"),
+    )
+    record = track_package(binding, fetcher, estate_root=tmp_path)
+    assert record.local_version == "1.2.3"
+    assert record.status == PackageSyncStatus.UNRELEASED
+
+
+def test_track_package_nuget_defaults_to_1_0_0_when_no_version_tag(tmp_path: pathlib.Path) -> None:
+    pkg_dir = tmp_path / "Resultful"
+    src_dir = pkg_dir / "Resultful"
+    src_dir.mkdir(parents=True)
+    (src_dir / "Resultful.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"></Project>', encoding="utf-8")
+    fetcher = FakeFetcher(
+        files={"Resultful/Resultful.csproj": "<Project></Project>"},
+        release=Release("0.2.0", published=NOW),
+    )
+    binding = PackageBinding(
+        "Resultful",
+        "git@github.com:Resultful/Resultful.git",
+        PackageSpec("nuget", "Resultful", "Resultful/Resultful.csproj", "Publish.yml", "token"),
+    )
+    record = track_package(binding, fetcher, estate_root=tmp_path)
+    assert record.local_version == "1.0.0"
+    assert record.status == PackageSyncStatus.UNRELEASED
+
+
 def test_format_relative_age() -> None:
     now = datetime(2026, 10, 19, 12, 0, 0, tzinfo=UTC)
     assert format_relative_age(None, now) == "--"

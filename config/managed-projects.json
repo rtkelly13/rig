@@ -134,20 +134,34 @@
       "repo": "git@github.com:Resultful/FluentAssertions.Resultful.git",
       "description": "FluentAssertions extensions for Resultful and OneOf union types.",
       "domain": "Functional Architecture & .NET",
-      "stack": ".NET / C#",
+      "stack": ".NET 10 / C#",
       "packages": [
         {
           "registry": "nuget",
           "name": "FluentAssertions.Resultful",
           "manifest": "src/FluentAssertions.Resultful/FluentAssertions.Resultful.csproj",
-          "workflow": "Publish.yml",
+          "workflow": "ci.yml",
           "auth": "token"
         },
         {
           "registry": "nuget",
           "name": "FluentAssertions.OneOf",
           "manifest": "src/FluentAssertions.OneOf/FluentAssertions.OneOf.csproj",
-          "workflow": "Publish.yml",
+          "workflow": "ci.yml",
+          "auth": "token"
+        },
+        {
+          "registry": "nuget",
+          "name": "FluentAssertions.OneOf.Extended",
+          "manifest": "src/FluentAssertions.OneOf.Extended/FluentAssertions.OneOf.Extended.csproj",
+          "workflow": "ci.yml",
+          "auth": "token"
+        },
+        {
+          "registry": "nuget",
+          "name": "FluentAssertions.Union",
+          "manifest": "src/FluentAssertions.Union/FluentAssertions.Union.csproj",
+          "workflow": "ci.yml",
           "auth": "token"
         }
       ]
