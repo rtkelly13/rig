@@ -35,6 +35,7 @@ REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly13/mermaid-toolkit": ["pr-checks"],
     "rtkelly13/blobflags": ["build"],
     "Resultful/Resultful": ["build"],
+    "Resultful/FluentAssertions.Resultful": ["build"],
     "rtkelly13/ProceduralGeneration3DMazes": ["test"],
     # Standardised: these repos declare jobs named `build` and `pr-title`.
     "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],

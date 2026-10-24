@@ -124,7 +124,7 @@
           "registry": "nuget",
           "name": "Resultful",
           "manifest": "Resultful/Resultful.csproj",
-          "workflow": "Publish.yml",
+          "workflow": "ci.yml",
           "auth": "token"
         }
       ]
