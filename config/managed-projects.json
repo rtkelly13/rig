@@ -225,6 +225,64 @@
       "stack": "AWS Batch / Python"
     },
     {
+      "name": "Iceberg.NET",
+      "repo": "git@github.com:rtkelly-labs/Iceberg.NET.git",
+      "description": "Native .NET implementation of Apache Iceberg: tables, catalogs (Glue, REST, JDBC), writes, reads and maintenance.",
+      "domain": "Data Engineering & .NET",
+      "stack": ".NET 10 / C#",
+      "packages": [
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.Core",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.Avro",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.Puffin",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.IO",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.Catalog",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.Data",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        },
+        {
+          "registry": "nuget",
+          "name": "Iceberg.Net.Linq",
+          "manifest": "src/Directory.Build.props",
+          "workflow": "release.yml",
+          "auth": "oidc"
+        }
+      ]
+    },
+    {
       "name": "Diffra",
       "repo": "git@github.com:rtkelly-labs/Diffra.git",
       "description": "Typed evidence and trusted baseline comparison protocol.",
