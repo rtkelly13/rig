@@ -1,37 +1,80 @@
-"""`workspace orca doctor`: compare the Orca install against `config/orca.json`. Read-only.
+"""`workspace orca doctor` and `workspace orca sync`: audit and manage Orca per repo.
 
 Orca keeps its settings in a SQLite document store that it holds open and rewrites while it
-runs, so this never opens the live database. It reads the newest
-`profile-state.db.backup.*.db` that Orca writes beside it, and reports that copy's age.
-Repos come from the live `orca repo list --json`, which is safe while Orca runs.
+runs. For diagnosis, settings come from the newest `profile-state.db.backup.*.db` that Orca
+writes beside it. Live repos come from `orca repo list --json`.
 
-Nothing here writes Orca state. Settings change in Orca's Settings UI; repo visibility
-changes through `orca repo set`. Each finding says which.
+For mutations, see `shared_utilities.workspace.orca_rpc`.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
-import subprocess
 import sys
-from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field
 
 from shared_utilities.typed_json import Lenient, decode, decode_json, try_decode_json
+from shared_utilities.workspace.orca_rpc import (
+    CommandRunner,
+    OrcaRuntimeMetadata,
+    RepoRpcUpdates,
+    RepoUpdateParams,
+    RpcCaller,
+    RpcRequest,
+    Visibility,
+    build_repo_icon_payload,
+    read_orca_runtime_metadata,
+    run_orca,
+    send_orca_rpc,
+    update_repo,
+)
 from shared_utilities.workspace.packages import Status
+
+__all__ = [
+    "CONFIG_RELATIVE_PATH",
+    "CommandRunner",
+    "OrcaFinding",
+    "OrcaPolicy",
+    "OrcaRepo",
+    "OrcaRepoIcon",
+    "OrcaRuntimeMetadata",
+    "OrcaSettings",
+    "OrcaSnapshot",
+    "RepoPolicy",
+    "RepoRpcUpdates",
+    "RepoUpdateParams",
+    "RpcCaller",
+    "RpcRequest",
+    "SettingsCopy",
+    "SyncAction",
+    "Visibility",
+    "build_repo_icon_payload",
+    "diagnose",
+    "icon_matches",
+    "live_repos",
+    "load_policy",
+    "newest_backup",
+    "orca_profile_dir",
+    "read_orca_runtime_metadata",
+    "read_settings",
+    "read_settings_copy",
+    "run_orca",
+    "send_orca_rpc",
+    "sync_repos",
+    "take_snapshot",
+    "update_repo",
+]
 
 CONFIG_RELATIVE_PATH = Path("config") / "orca.json"
 STALE_AFTER_HOURS = 24
 _BACKUP_GLOB = "profile-state.db.backup.*.db"
-
-type Visibility = Literal["show", "hide", "inherit"]
 
 
 # ---------------------------------------------------------------- policy
@@ -39,8 +82,13 @@ type Visibility = Literal["show", "hide", "inherit"]
 
 @dataclass(slots=True, frozen=True)
 class RepoPolicy:
+    path: str | None = None
     setup: str | None = None
+    archive: str | None = None
     external_worktree_visibility: Visibility | None = None
+    base_ref: str | None = None
+    color: str | None = None
+    icon: str | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -69,6 +117,7 @@ class OrcaSettings:
 @dataclass(slots=True, frozen=True)
 class _Scripts:
     setup: str = ""
+    archive: str = ""
 
 
 @dataclass(slots=True, frozen=True)
@@ -77,16 +126,54 @@ class _HookSettings:
 
 
 @dataclass(slots=True, frozen=True)
+class OrcaRepoIcon:
+    type: str = ""
+    name: str = ""
+    emoji: str = ""
+    src: str = ""
+    source: str = ""
+    label: str = ""
+
+
+@dataclass(slots=True, frozen=True)
 class OrcaRepo:
     path: str
     display_name: Annotated[str, Field(alias="displayName")] = ""
     hook_settings: Annotated[_HookSettings | None, Field(alias="hookSettings")] = None
     external_worktree_visibility: Annotated[str | None, Field(alias="externalWorktreeVisibility")] = None
+    worktree_base_ref: Annotated[str | None, Field(alias="worktreeBaseRef")] = None
+    badge_color: Annotated[str | None, Field(alias="badgeColor")] = None
+    repo_icon: Annotated[OrcaRepoIcon | None, Field(alias="repoIcon")] = None
 
     @property
     def setup(self) -> str:
         scripts = self.hook_settings.scripts if self.hook_settings else None
         return scripts.setup if scripts else ""
+
+    @property
+    def archive(self) -> str:
+        scripts = self.hook_settings.scripts if self.hook_settings else None
+        return scripts.archive if scripts else ""
+
+    @property
+    def base_ref(self) -> str:
+        return self.worktree_base_ref or ""
+
+    @property
+    def color(self) -> str:
+        return self.badge_color or ""
+
+    @property
+    def icon_identifier(self) -> str:
+        if not self.repo_icon:
+            return ""
+        if self.repo_icon.type == "lucide":
+            return self.repo_icon.name
+        if self.repo_icon.type == "emoji":
+            return self.repo_icon.emoji
+        if self.repo_icon.type == "image":
+            return self.repo_icon.src
+        return ""
 
 
 @dataclass(slots=True, frozen=True)
@@ -159,21 +246,6 @@ def read_settings_copy(profile_dir: Path) -> SettingsCopy | None:
     return SettingsCopy(source=backup, saved=saved, settings=settings)
 
 
-type CommandRunner = Callable[[list[str]], str | None]
-
-
-def run_orca(args: list[str]) -> str | None:
-    """Stdout of ``orca <args>``, or None when the CLI is missing or fails."""
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    try:
-        res = subprocess.run(
-            ["orca", *args], capture_output=True, text=True, encoding="utf-8", check=False, creationflags=flags
-        )
-    except OSError:
-        return None
-    return res.stdout if res.returncode == 0 else None
-
-
 def live_repos(run: CommandRunner = run_orca) -> tuple[OrcaRepo, ...] | None:
     out = run(["repo", "list", "--json"])
     reply = try_decode_json(_RepoListReply, out) if out else None
@@ -182,6 +254,24 @@ def live_repos(run: CommandRunner = run_orca) -> tuple[OrcaRepo, ...] | None:
 
 def take_snapshot(profile_dir: Path | None = None, run: CommandRunner = run_orca) -> OrcaSnapshot:
     return OrcaSnapshot(settings=read_settings_copy(profile_dir or orca_profile_dir()), repos=live_repos(run))
+
+
+# ---------------------------------------------------------------- icon helper
+
+
+def icon_matches(want: str, repo: OrcaRepo) -> bool:
+    if repo.repo_icon is None:
+        return False
+    want_payload = build_repo_icon_payload(want)
+    if want_payload.type != repo.repo_icon.type:
+        return False
+    if want_payload.type == "lucide":
+        return want_payload.name == repo.repo_icon.name
+    if want_payload.type == "emoji":
+        return want_payload.emoji == repo.repo_icon.emoji
+    if want_payload.type == "image":
+        return want_payload.src == repo.repo_icon.src
+    return False
 
 
 # ---------------------------------------------------------------- diagnosis
@@ -277,13 +367,14 @@ def _repo_findings(
     for name, want in sorted(policy.repos.items()):
         repo = by_name.get(name)
         if repo is None:
+            resolved_path = Path(want.path).expanduser() if want.path else estate_root / name
             findings.append(
                 OrcaFinding(
                     f"repo {name}",
                     "registered",
                     Status.FAIL,
                     "named in config/orca.json but not registered in Orca",
-                    f"orca repo add --path {(estate_root / name).as_posix()}",
+                    f"orca repo add --path {resolved_path.as_posix()}",
                 )
             )
             continue
@@ -291,7 +382,7 @@ def _repo_findings(
     registered = {Path(repo.path) for repo in repos}
     for name in managed_projects:
         path = estate_root / name
-        if (path / ".git").exists() and path not in registered:
+        if (path / ".git").exists() and path not in registered and name not in policy.repos:
             findings.append(
                 OrcaFinding(
                     f"repo {name}",
@@ -314,7 +405,18 @@ def _repo_policy_findings(name: str, repo: OrcaRepo, want: RepoPolicy) -> list[O
                 "setup script",
                 Status.OK if ok else Status.FAIL,
                 f'"{repo.setup}"' + ("" if ok else f', want "{want.setup}"'),
-                "" if ok else f'Orca repo settings for {name}: set the setup script to "{want.setup}"',
+                "" if ok else f'run `workspace orca sync --apply` or set setup script to "{want.setup}"',
+            )
+        )
+    if want.archive is not None:
+        ok = repo.archive.strip() == want.archive.strip()
+        findings.append(
+            OrcaFinding(
+                f"repo {name}",
+                "archive script",
+                Status.OK if ok else Status.FAIL,
+                f'"{repo.archive}"' + ("" if ok else f', want "{want.archive}"'),
+                "" if ok else f'run `workspace orca sync --apply` or set archive script to "{want.archive}"',
             )
         )
     if want.external_worktree_visibility is not None:
@@ -332,4 +434,231 @@ def _repo_policy_findings(name: str, repo: OrcaRepo, want: RepoPolicy) -> list[O
                 f"--external-worktree-visibility {want.external_worktree_visibility}",
             )
         )
+    if want.base_ref is not None:
+        ok = repo.base_ref == want.base_ref
+        findings.append(
+            OrcaFinding(
+                f"repo {name}",
+                "base ref",
+                Status.OK if ok else Status.FAIL,
+                (repo.base_ref or "(none)") + ("" if ok else f", want {want.base_ref}"),
+                "" if ok else f"orca repo set-base-ref --repo path:{Path(repo.path).as_posix()} --ref {want.base_ref}",
+            )
+        )
+    if want.color is not None:
+        ok = repo.color.lower() == want.color.lower()
+        findings.append(
+            OrcaFinding(
+                f"repo {name}",
+                "badge color",
+                Status.OK if ok else Status.FAIL,
+                (repo.color or "(none)") + ("" if ok else f", want {want.color}"),
+                "" if ok else f"run `workspace orca sync --apply` to set badge color to {want.color}",
+            )
+        )
+    if want.icon is not None:
+        ok = icon_matches(want.icon, repo)
+        summary = repo.icon_identifier or "(none)"
+        findings.append(
+            OrcaFinding(
+                f"repo {name}",
+                "icon",
+                Status.OK if ok else Status.FAIL,
+                summary + ("" if ok else f", want {want.icon}"),
+                "" if ok else f"run `workspace orca sync --apply` to set repo icon to {want.icon}",
+            )
+        )
     return findings
+
+
+# ---------------------------------------------------------------- sync
+
+
+@dataclass(slots=True, frozen=True)
+class SyncAction:
+    repo: str
+    action: str  # "register", "update", "skip", "error"
+    field: str
+    old_value: str
+    new_value: str
+    applied: bool
+    detail: str = ""
+
+
+@dataclass(slots=True, frozen=True)
+class _FieldDiff:
+    field: str
+    old_value: str
+    new_value: str
+
+
+def sync_repos(
+    policy: OrcaPolicy,
+    snapshot: OrcaSnapshot,
+    *,
+    estate_root: Path,
+    apply: bool = False,
+    target_repo: str | None = None,
+    run: CommandRunner = run_orca,
+    rpc: RpcCaller | None = None,
+) -> list[SyncAction]:
+    """Calculate and optionally apply sync actions to bring Orca into alignment with policy."""
+    if snapshot.repos is None:
+        return [
+            SyncAction(
+                repo="all",
+                action="error",
+                field="repos",
+                old_value="",
+                new_value="",
+                applied=False,
+                detail="Orca repos could not be listed (run `orca open` first)",
+            )
+        ]
+
+    by_name = {repo.display_name: repo for repo in snapshot.repos}
+    actions: list[SyncAction] = []
+    meta = read_orca_runtime_metadata()
+    auth_token = meta.auth_token if meta else ""
+
+    for name, want in sorted(policy.repos.items()):
+        if target_repo is not None and name != target_repo:
+            continue
+
+        repo = by_name.get(name)
+        resolved_path = Path(want.path).expanduser() if want.path else estate_root / name
+
+        if repo is None:
+            if not resolved_path.exists():
+                actions.append(
+                    SyncAction(
+                        repo=name,
+                        action="error",
+                        field="registered",
+                        old_value="unregistered",
+                        new_value=resolved_path.as_posix(),
+                        applied=False,
+                        detail=f"path {resolved_path.as_posix()} does not exist on disk",
+                    )
+                )
+                continue
+
+            if apply:
+                out = run(["repo", "add", "--path", resolved_path.as_posix()])
+                if out is not None:
+                    actions.append(
+                        SyncAction(
+                            repo=name,
+                            action="register",
+                            field="registered",
+                            old_value="unregistered",
+                            new_value="registered",
+                            applied=True,
+                            detail=f"added {resolved_path.as_posix()}",
+                        )
+                    )
+                    update_repo(
+                        resolved_path.as_posix(),
+                        setup=want.setup,
+                        archive=want.archive,
+                        visibility=want.external_worktree_visibility,
+                        base_ref=want.base_ref,
+                        color=want.color,
+                        icon=want.icon,
+                        auth_token=auth_token,
+                        rpc=rpc,
+                        run=run,
+                    )
+                else:
+                    actions.append(
+                        SyncAction(
+                            repo=name,
+                            action="error",
+                            field="registered",
+                            old_value="unregistered",
+                            new_value=resolved_path.as_posix(),
+                            applied=False,
+                            detail="`orca repo add` failed",
+                        )
+                    )
+            else:
+                actions.append(
+                    SyncAction(
+                        repo=name,
+                        action="register",
+                        field="registered",
+                        old_value="unregistered",
+                        new_value="registered",
+                        applied=False,
+                        detail=f"would add {resolved_path.as_posix()}",
+                    )
+                )
+            continue
+
+        # Existing repo: compare and update fields
+        diffs: list[_FieldDiff] = []
+        if want.setup is not None and repo.setup.strip() != want.setup.strip():
+            diffs.append(_FieldDiff("setup script", repo.setup, want.setup))
+        if want.archive is not None and repo.archive.strip() != want.archive.strip():
+            diffs.append(_FieldDiff("archive script", repo.archive, want.archive))
+        if (
+            want.external_worktree_visibility is not None
+            and (repo.external_worktree_visibility or "inherit") != want.external_worktree_visibility
+        ):
+            diffs.append(
+                _FieldDiff(
+                    "external worktrees",
+                    repo.external_worktree_visibility or "inherit",
+                    want.external_worktree_visibility,
+                )
+            )
+        if want.base_ref is not None and repo.base_ref != want.base_ref:
+            diffs.append(_FieldDiff("base ref", repo.base_ref or "(none)", want.base_ref))
+        if want.color is not None and repo.color.lower() != want.color.lower():
+            diffs.append(_FieldDiff("badge color", repo.color or "(none)", want.color))
+        if want.icon is not None and not icon_matches(want.icon, repo):
+            diffs.append(_FieldDiff("icon", repo.icon_identifier or "(none)", want.icon))
+
+        if not diffs:
+            continue
+
+        if apply:
+            success = update_repo(
+                repo.path,
+                setup=want.setup,
+                archive=want.archive,
+                visibility=want.external_worktree_visibility,
+                base_ref=want.base_ref,
+                color=want.color,
+                icon=want.icon,
+                auth_token=auth_token,
+                rpc=rpc,
+                run=run,
+            )
+            for diff in diffs:
+                actions.append(
+                    SyncAction(
+                        repo=name,
+                        action="update" if success else "error",
+                        field=diff.field,
+                        old_value=diff.old_value,
+                        new_value=diff.new_value,
+                        applied=success,
+                        detail="" if success else "update failed",
+                    )
+                )
+        else:
+            for diff in diffs:
+                actions.append(
+                    SyncAction(
+                        repo=name,
+                        action="update",
+                        field=diff.field,
+                        old_value=diff.old_value,
+                        new_value=diff.new_value,
+                        applied=False,
+                        detail=f"would update to {diff.new_value}",
+                    )
+                )
+
+    return actions

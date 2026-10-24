@@ -1,4 +1,4 @@
-"""`workspace orca`: check the Orca install against `config/orca.json`."""
+"""`workspace orca`: audit and sync the Orca install against `config/orca.json`."""
 
 from __future__ import annotations
 
@@ -13,12 +13,18 @@ from rich.table import Table
 from shared_utilities.devenv.ui import make_console, table_box
 from shared_utilities.typed_json import decode_json
 from shared_utilities.workspace.engine import config_file_path, estate_root_path
-from shared_utilities.workspace.orca import CONFIG_RELATIVE_PATH, diagnose, load_policy, take_snapshot
+from shared_utilities.workspace.orca import (
+    CONFIG_RELATIVE_PATH,
+    diagnose,
+    load_policy,
+    sync_repos,
+    take_snapshot,
+)
 from shared_utilities.workspace.packages import Status
 
 orca_cli = typer.Typer(
     name="orca",
-    help="Check the Orca install (agent flags, workspace folder, repos) against config/orca.json.",
+    help="Manage Orca workspace configuration (agent flags, repos, hooks, base refs, colors).",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -86,4 +92,71 @@ def doctor_command(
         console.print(table)
 
     if any(f.status is Status.FAIL for f in findings):
+        raise typer.Exit(code=1)
+
+
+@orca_cli.command(name="sync")
+def sync_command(
+    apply: bool = typer.Option(False, "--apply", help="Apply planned changes (default is dry-run)"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to orca.json"),
+    repo: str | None = typer.Option(None, "--repo", "-r", help="Sync only the named repo"),
+    estate_root: str | None = typer.Option(None, "--root", help="Estate root holding the managed projects"),
+    json_output: bool = typer.Option(False, "--json", help="Output actions as JSON"),
+) -> None:
+    """Sync Orca repos (registration, colors, icons, hook scripts, base refs, visibility) to config/orca.json."""
+    policy_path = pathlib.Path(config).resolve() if config else config_file_path().parent.parent / CONFIG_RELATIVE_PATH
+    policy = load_policy(policy_path)
+    snapshot = take_snapshot()
+    root = estate_root_path(estate_root)
+
+    actions = sync_repos(
+        policy,
+        snapshot,
+        estate_root=root,
+        apply=apply,
+        target_repo=repo,
+    )
+
+    if json_output:
+        payload = [
+            {
+                "repo": a.repo,
+                "action": a.action,
+                "field": a.field,
+                "old_value": a.old_value,
+                "new_value": a.new_value,
+                "applied": a.applied,
+                "detail": a.detail,
+            }
+            for a in actions
+        ]
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        mode_str = "[green]APPLIED[/green]" if apply else "[yellow]DRY-RUN (pass --apply to execute)[/yellow]"
+        table = Table(title=f"Orca Sync vs {policy_path.name} ({mode_str})", expand=True, box=table_box())
+        table.add_column("Repo", style="bold", no_wrap=True)
+        table.add_column("Action", no_wrap=True)
+        table.add_column("Field", no_wrap=True)
+        table.add_column("Current")
+        table.add_column("Target")
+        table.add_column("Status", no_wrap=True)
+
+        if not actions:
+            console.print("[green]All Orca repositories are in sync with policy.[/green]")
+            return
+
+        for a in actions:
+            status_style = "green" if a.applied else ("yellow" if a.action != "error" else "bold red")
+            status_text = "applied" if a.applied else ("planned" if a.action != "error" else "error")
+            table.add_row(
+                a.repo,
+                a.action,
+                a.field,
+                escape(a.old_value or "(none)"),
+                escape(a.new_value or "(none)"),
+                f"[{status_style}]{status_text}[/{status_style}]",
+            )
+        console.print(table)
+
+    if any(a.action == "error" for a in actions):
         raise typer.Exit(code=1)
