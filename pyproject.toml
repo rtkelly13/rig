@@ -34,6 +34,7 @@ dependencies = [
 ]
 
 [project.scripts]
+rig = "desktop_manager.cli:main"
 desktop-manager = "desktop_manager.cli:main"
 estate = "shared_utilities.estate.cli:main"
 help = "desktop_manager.cli:help_main"

@@ -1,0 +1,20 @@
+# Experiments in Rig
+
+This directory houses technical, visual, and architectural experiments directly inside **`rig`**, consolidating developer tooling and prototypes into one unified environment.
+
+---
+
+## Active Experiments
+
+| Experiment | Focus & Technologies | Location / Launch |
+|---|---|---|
+| **3D Optical Prism & Dispersion** | Three.js WebGL physical transmission, Snell's law refraction, chromatic dispersion, and automated 1:1 / 16:9 asset snapshotting. | `uv run rig web` $\rightarrow$ `[ 💎 3D_PRISM ]` |
+| **Asset Drift Reconciler** | Deterministic vectorization, SSIM / PSNR / RMSE scoring, and decomposed luminance vs chrominance drift diagnostics. | `uv run image-reconcile serve` |
+
+---
+
+## Architecture & Principles
+
+1. **Zero Resource Waste**: Experiments run on-demand or inside `rig web`'s low-footprint Python server (`~25 MB RAM`, `0% CPU` idle) instead of spawning separate Node/Next.js servers.
+2. **Direct Asset Pipeline**: Visual experiments can directly export production cuts to `assets/<project>/` and estate clones.
+3. **Estate Visibility**: Experiments are directly accessible through the `rig web` control plane dashboard.

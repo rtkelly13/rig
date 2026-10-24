@@ -285,10 +285,15 @@ class AssetIndexer:
                             production_cuts.append(
                                 ProductionCut(cut_type="cut_2000", path=file, filename=file.name, size_bytes=size)
                             )
-                        elif "1000x1000" in file.name or "1000px" in file.name:
-                            master_png = file
+                        elif "1000x1000" in file.name or "1000px" in file.name or "logo" in file.name.lower():
+                            if master_png is None:
+                                master_png = file
                             production_cuts.append(
                                 ProductionCut(cut_type="master_png", path=file, filename=file.name, size_bytes=size)
+                            )
+                        elif "banner" in file.name.lower():
+                            production_cuts.append(
+                                ProductionCut(cut_type="banner", path=file, filename=file.name, size_bytes=size)
                             )
                         elif "avatar" in file.name:
                             production_cuts.append(
@@ -312,20 +317,37 @@ class AssetIndexer:
                             production_cuts.append(
                                 ProductionCut(cut_type="raster", path=file, filename=file.name, size_bytes=size)
                             )
+                    elif file.suffix.lower() in (".jpg", ".jpeg", ".webp"):
+                        if "logo" in file.name.lower() or "icon" in file.name.lower():
+                            if master_png is None:
+                                master_png = file
+                            production_cuts.append(
+                                ProductionCut(cut_type="logo", path=file, filename=file.name, size_bytes=size)
+                            )
+                        elif "banner" in file.name.lower() or "og" in file.name.lower():
+                            production_cuts.append(
+                                ProductionCut(cut_type="banner", path=file, filename=file.name, size_bytes=size)
+                            )
+                        else:
+                            production_cuts.append(
+                                ProductionCut(cut_type="raster", path=file, filename=file.name, size_bytes=size)
+                            )
                     elif file.suffix.lower() == ".ico":
                         production_cuts.append(
                             ProductionCut(cut_type="favicon", path=file, filename=file.name, size_bytes=size)
                         )
 
-                # Prioritize cuts: 2000px -> 1000px -> SVG -> avatar -> raster -> favicon
+                # Prioritize cuts: 2000px -> 1000px -> logo -> SVG -> banner -> avatar -> raster -> favicon
                 cut_order = {
                     "cut_2000": 1,
                     "master_png": 2,
+                    "logo": 2,
                     "svg": 3,
-                    "avatar": 4,
-                    "reference_raster": 5,
-                    "raster": 6,
-                    "favicon": 7,
+                    "banner": 4,
+                    "avatar": 5,
+                    "reference_raster": 6,
+                    "raster": 7,
+                    "favicon": 8,
                 }
                 production_cuts.sort(key=lambda c: (cut_order.get(c.cut_type, 99), c.filename))
 

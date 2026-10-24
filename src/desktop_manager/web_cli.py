@@ -1,0 +1,130 @@
+"""CLI subcommands for the Rig web dashboard, background services, and SQLite database."""
+
+from __future__ import annotations
+
+import webbrowser
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+console = Console()
+
+web_app = typer.Typer(
+    name="web",
+    help="Rig web dashboard & visual studio (static site + Python API).",
+    invoke_without_command=True,
+    add_completion=False,
+)
+
+
+@web_app.callback()
+def web_main(
+    ctx: typer.Context,
+    port: int = typer.Option(8080, "--port", "-p", help="Port to bind the web server to."),
+    host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host address to bind to."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open in browser on launch."),
+    preview: bool = typer.Option(False, "--preview", help="Run as preview environment (defaults to port 8081)."),
+) -> None:
+    """Launch the persistent rig web dashboard & visual studio."""
+    if ctx.invoked_subcommand is not None:
+        return
+
+    effective_port = 8081 if (preview and port == 8080) else port
+    from shared_utilities.image_drift.server import StudioServer
+
+    server = StudioServer(host=host, port=effective_port, is_preview=preview)
+    url = f"http://{host}:{effective_port}"
+    mode_str = "[bold magenta][PREVIEW MODE][/bold magenta]" if preview else "[bold green][PROD MODE][/bold green]"
+    console.print(f"{mode_str} Rig Web Dashboard running at [cyan]{url}[/cyan]")
+    console.print("[dim]Static site hosted with Python API · Low resource consumption[/dim]")
+
+    if open_browser:
+        webbrowser.open(url)
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Stopping server...[/yellow]")
+        server.server_close()
+
+
+@web_app.command(name="install")
+def web_install_cmd(
+    preview: bool = typer.Option(False, "--preview", help="Install preview background service on port 8081."),
+    port: int | None = typer.Option(None, "--port", "-p", help="Explicit port override."),
+) -> None:
+    """Register and start the web dashboard as a background service (macOS LaunchAgent or Windows Task)."""
+    from desktop_manager.service_installer import install_web_service
+
+    result = install_web_service(preview=preview, port=port)
+    console.print(result)
+
+
+@web_app.command(name="uninstall")
+def web_uninstall_cmd(
+    preview: bool = typer.Option(False, "--preview", help="Uninstall preview background service."),
+) -> None:
+    """Unload and remove the background web service."""
+    from desktop_manager.service_installer import uninstall_web_service
+
+    result = uninstall_web_service(preview=preview)
+    console.print(result)
+
+
+@web_app.command(name="backup")
+def web_backup_cmd() -> None:
+    """Perform an immediate SQLite database backup into backups/."""
+    from shared_utilities.db.backup import backup_database
+
+    backup_path = backup_database()
+    console.print(f"[bold green]Database backup created:[/bold green] {backup_path}")
+
+
+@web_app.command(name="migrate")
+def web_migrate_cmd() -> None:
+    """Run pending SQLite schema migrations."""
+    from shared_utilities.db import default_db_path, get_db_connection, run_migrations
+
+    conn = get_db_connection()
+    try:
+        applied = run_migrations(conn)
+        console.print(f"[bold green]Migrations applied:[/bold green] {applied} on {default_db_path()}")
+    finally:
+        conn.close()
+
+
+@web_app.command(name="db-status")
+def web_db_status_cmd() -> None:
+    """Display current SQLite schema version and applied migration history."""
+    from shared_utilities.db import (
+        current_schema_version,
+        default_db_path,
+        get_applied_migrations,
+        get_db_connection,
+    )
+
+    db_path = default_db_path()
+    conn = get_db_connection()
+    try:
+        version = current_schema_version(conn)
+        records = get_applied_migrations(conn)
+
+        console.print(f"[bold cyan]Database Path:[/bold cyan] {db_path}")
+        console.print(f"[bold cyan]Current Schema Version:[/bold cyan] {version}")
+
+        if not records:
+            console.print("[yellow]No migrations have been recorded yet.[/yellow]")
+            return
+
+        table = Table(title="Applied Schema Migrations", header_style="bold magenta")
+        table.add_column("Version", justify="right", style="cyan")
+        table.add_column("Name", style="green")
+        table.add_column("Applied At", style="dim")
+
+        for r in records:
+            table.add_row(str(r.version), r.name, r.applied_at)
+
+        console.print(table)
+    finally:
+        conn.close()

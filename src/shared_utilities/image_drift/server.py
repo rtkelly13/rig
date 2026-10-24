@@ -6,6 +6,8 @@ import base64
 import json
 import logging
 import mimetypes
+import subprocess
+import sys
 import tempfile
 import urllib.parse
 from dataclasses import dataclass, field
@@ -14,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar, override
 
-from pydantic import BaseModel, ConfigDict, JsonValue, StrictInt, StrictStr, ValidationError
+from pydantic import JsonValue, StrictInt, StrictStr, ValidationError
 
 from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
 from shared_utilities.image_drift.indexer import (
@@ -22,8 +24,36 @@ from shared_utilities.image_drift.indexer import (
     ProjectAssetCatalog,
 )
 from shared_utilities.image_drift.metrics import compute_drift
+from shared_utilities.image_drift.server_models import (
+    BackupResponse,
+    CatalogResponse,
+    DecomposedResponse,
+    DiffQuery,
+    DriftResponse,
+    EstateProjectResponse,
+    EstateResponse,
+    Export3DRequest,
+    HotspotResponse,
+    JobRunResponseItem,
+    JobsHistoryResponse,
+    OpticalPresetResponseItem,
+    PresetsListResponse,
+    ProductionCutResponse,
+    ProjectBrandAssets,
+    ProjectQuery,
+    ProjectsResponse,
+    ReferenceResponse,
+    RunJobRequest,
+    SavePresetRequest,
+    SnapshotStepResponse,
+    StatusResponse,
+    VariationRunResponse,
+)
 from shared_utilities.image_drift.snapshots import SnapshotManager
 from shared_utilities.typed_json import decode, decode_json
+from shared_utilities.workspace.engine import load_managed_specs
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,104 +79,6 @@ class _FeedbackRequest:
     prompt: StrictStr = ""
 
 
-@dataclass(frozen=True, slots=True)
-class _DiffQuery:
-    ref: tuple[StrictStr, ...] = ()
-    cand: tuple[StrictStr, ...] = ()
-
-
-logger = logging.getLogger(__name__)
-
-
-class _Response(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
-
-
-class ReferenceResponse(_Response):
-    sequence_number: int
-    filename: str
-    description: str
-    url: str
-
-
-class ProductionCutResponse(_Response):
-    cut_type: str
-    filename: str
-    size_bytes: int
-    width: int | None
-    height: int | None
-    format: str
-    purpose: str
-    description: str
-    url: str
-
-
-class SnapshotStepResponse(_Response):
-    step_idx: int
-    step_name: str
-    timestamp: str
-    svg_url: str | None
-    png_url: str | None
-    metrics: dict[str, JsonValue]
-    notes: str
-
-
-class VariationRunResponse(_Response):
-    run_id: str
-    project: str
-    steps: list[SnapshotStepResponse]
-
-
-class CatalogResponse(_Response):
-    """One project's assets as `/api/projects` serves them, with media URLs."""
-
-    name: str
-    master_svg: str | None
-    master_png: str | None
-    references: list[ReferenceResponse]
-    production_cuts: list[ProductionCutResponse]
-    variation_runs: list[VariationRunResponse]
-
-
-class ProjectsResponse(_Response):
-    """`/api/projects`: every indexed project's catalog."""
-
-    projects: list[CatalogResponse]
-
-
-class HotspotResponse(_Response):
-    rank: int
-    x0: int
-    y0: int
-    x1: int
-    y1: int
-    error_pct: float
-    dominant_mode: str
-    summary: str
-
-
-class DecomposedResponse(_Response):
-    luminance_rmse_pct: float
-    chrominance_rmse_pct: float
-    color_to_geometry_ratio: float
-    edge_correlation: float
-    boundary_dilation_bias: float
-    hotspots: list[HotspotResponse]
-    recommendations: list[str]
-
-
-class DriftResponse(_Response):
-    """`/api/drift`'s comparison of a candidate against its reference."""
-
-    rmse_pct: float
-    ssim: float
-    psnr_db: float
-    diff_heatmap_data: str
-    ref_size_bytes: int
-    cand_size_bytes: int
-    decomposed: DecomposedResponse | None
-
-
 class StudioRequestHandler(BaseHTTPRequestHandler):
     """HTTP request handler routing REST API calls and static file delivery."""
 
@@ -155,11 +87,31 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
     variations_root: ClassVar[Path]
     templates_dir: ClassVar[Path]
     feedback_file: ClassVar[Path]
+    environment: ClassVar[str] = "PROD"
+    is_preview: ClassVar[bool] = False
+    server_port: ClassVar[int] = 8080
+
+    @property
+    def env_name(self) -> str:
+        if isinstance(self.server, StudioServer):
+            return self.server.environment
+        return self.environment
+
+    @property
+    def env_port(self) -> int:
+        if isinstance(self.server, StudioServer):
+            return self.server.server_port
+        return self.server_port
+
+    @property
+    def env_is_preview(self) -> bool:
+        if isinstance(self.server, StudioServer):
+            return self.server.is_preview
+        return self.is_preview
 
     @override
     def log_message(self, format: str, *args: object) -> None:
         """Suppress standard HTTP server access logging to keep terminal output clean."""
-        # Can be overridden or enabled with verbose flags if desired
 
     def _send_json(self, data: JsonValue, status: int = 200) -> None:
         payload = json.dumps(data, indent=2).encode("utf-8")
@@ -208,6 +160,34 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 return candidate
 
         return None
+
+    def _find_project_brand_assets(self, project_name: str) -> ProjectBrandAssets:
+        proj_dir = self.assets_root / project_name
+        if not proj_dir.is_dir():
+            return ProjectBrandAssets(logo_url=None, banner_url=None)
+        logo_url: str | None = None
+        banner_url: str | None = None
+        dirs_to_check = [proj_dir]
+        cuts_sub = proj_dir / "production-cuts"
+        if cuts_sub.is_dir():
+            dirs_to_check.append(cuts_sub)
+
+        for d in dirs_to_check:
+            for f in sorted(d.iterdir()):
+                if not f.is_file() or f.name.startswith("."):
+                    continue
+                name_lower = f.name.lower()
+                rel_url = f"/media/assets/{f.relative_to(self.assets_root).as_posix()}"
+                if logo_url is None and (
+                    "logo" in name_lower
+                    or "icon" in name_lower
+                    or "avatar" in name_lower
+                    or name_lower.endswith(".svg")
+                ):
+                    logo_url = rel_url
+                elif banner_url is None and ("banner" in name_lower or "og" in name_lower):
+                    banner_url = rel_url
+        return ProjectBrandAssets(logo_url=logo_url, banner_url=banner_url)
 
     def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> CatalogResponse:
         """Convert a ProjectAssetCatalog into its API response, with media URLs."""
@@ -322,6 +302,100 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        # 5b. REST API: /api/estate
+        if path == "/api/estate":
+            specs = load_managed_specs()
+            estate_items: list[EstateProjectResponse] = []
+            for s in specs:
+                assets = self._find_project_brand_assets(s.name)
+                estate_items.append(
+                    EstateProjectResponse(
+                        name=s.name,
+                        repo=s.repo,
+                        description=s.description,
+                        domain=s.domain,
+                        stack=s.stack,
+                        enabled=s.enabled,
+                        logo_url=assets.logo_url,
+                        banner_url=assets.banner_url,
+                    )
+                )
+            self._send_json(EstateResponse(projects=estate_items).model_dump(mode="json"))
+            return
+
+        # 5c. REST API: /api/status
+        if path == "/api/status":
+            from shared_utilities.db.connection import default_db_path
+
+            self._send_json(
+                StatusResponse(
+                    environment=self.env_name,
+                    port=self.env_port,
+                    is_preview=self.env_is_preview,
+                    db_path=str(default_db_path()),
+                ).model_dump(mode="json")
+            )
+            return
+
+        # 5d. REST API: /api/jobs
+        if path == "/api/jobs":
+            from shared_utilities.db.connection import get_db_connection
+            from shared_utilities.db.jobs_repo import get_recent_job_runs
+
+            conn = get_db_connection()
+            runs = get_recent_job_runs(conn, limit=25)
+            conn.close()
+            self._send_json(
+                JobsHistoryResponse(
+                    runs=[
+                        JobRunResponseItem(
+                            id=r.id,
+                            job_name=r.job_name,
+                            trigger=r.trigger,
+                            environment=r.environment,
+                            started_at=r.started_at,
+                            finished_at=r.finished_at,
+                            status=r.status,
+                            exit_code=r.exit_code,
+                            output=r.output,
+                        )
+                        for r in runs
+                    ]
+                ).model_dump(mode="json")
+            )
+            return
+
+        # 5e. REST API: /api/presets
+        if path == "/api/presets":
+            from shared_utilities.db.connection import get_db_connection
+            from shared_utilities.db.presets_repo import get_presets_for_project
+
+            query_obj = decode(ProjectQuery, urllib.parse.parse_qs(parsed_url.query))
+            proj = str(query_obj.project[0]) if query_obj.project else "rig"
+            conn = get_db_connection()
+            presets = get_presets_for_project(conn, proj)
+            conn.close()
+            self._send_json(
+                PresetsListResponse(
+                    presets=[
+                        OpticalPresetResponseItem(
+                            id=p.id,
+                            name=p.name,
+                            project=p.project,
+                            ior=p.ior,
+                            dispersion=p.dispersion,
+                            roughness=p.roughness,
+                            thickness=p.thickness,
+                            distortion=p.distortion,
+                            caustic_color=p.caustic_color,
+                            created_at=p.created_at,
+                        )
+                        for p in presets
+                    ]
+                ).model_dump(mode="json")
+            )
+            return
+
         # 6. REST API: /api/project/<name>
         if path.startswith("/api/project/"):
             project_name = path[len("/api/project/") :]
@@ -332,7 +406,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         # 7. REST API: /api/diff
         if path == "/api/diff":
-            query = decode(_DiffQuery, urllib.parse.parse_qs(parsed_url.query))
+            query = decode(DiffQuery, urllib.parse.parse_qs(parsed_url.query))
             ref_raw = query.ref[0] if query.ref else None
             cand_raw = query.cand[0] if query.cand else None
 
@@ -538,6 +612,125 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": f"Failed to record feedback: {exc}"}, status=500)
             return
 
+        # 3. Export 3D render cut (logo or banner)
+        if path == "/api/export-3d-render":
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_length).decode("utf-8")
+                req = decode_json(Export3DRequest, body)
+                raw_b64 = req.image_base64
+                if "," in raw_b64:
+                    raw_b64 = raw_b64.split(",", 1)[1]
+                img_bytes = base64.b64decode(raw_b64)
+
+                proj_dir = self.assets_root / req.project
+                proj_dir.mkdir(parents=True, exist_ok=True)
+                filename = f"{req.project}-logo.png" if req.cut_type == "logo" else f"{req.project}-banner.png"
+                target_path = proj_dir / filename
+                target_path.write_bytes(img_bytes)
+
+                personal_assets = Path(f"/Users/ryankelly/code/personal/{req.project}/assets")
+                if personal_assets.parent.exists():
+                    personal_assets.mkdir(parents=True, exist_ok=True)
+                    (personal_assets / filename).write_bytes(img_bytes)
+
+                self._send_json({"status": "ok", "filename": filename, "path": str(target_path)})
+            except Exception as exc:
+                logger.error("Export 3D render failed", exc_info=True)
+                self._send_json({"error": f"Failed to export 3D render: {exc}"}, status=500)
+            return
+
+        # 4. Trigger on-demand periodic jobs
+        if path == "/api/jobs/run":
+            from shared_utilities.db.connection import get_db_connection
+            from shared_utilities.db.jobs_repo import record_job_run, update_job_run
+
+            trigger = "tick"
+            job_name = "periodic-tick"
+            content_len = int(self.headers.get("Content-Length", 0))
+            if content_len > 0:
+                try:
+                    body = self.rfile.read(content_len).decode("utf-8")
+                    job_req = decode_json(RunJobRequest, body)
+                    trigger = str(job_req.trigger)
+                    job_name = str(job_req.job_name)
+                except (ValidationError, ValueError):
+                    pass
+
+            started_at = datetime.now(UTC).isoformat()
+            conn = get_db_connection()
+            run_id = record_job_run(
+                conn=conn,
+                job_name=job_name,
+                trigger=trigger,
+                environment=self.env_name,
+                started_at=started_at,
+                status="running",
+            )
+            conn.close()
+
+            cmd = [sys.executable, "-m", "desktop_manager.cli", "jobs", "run", "--trigger", trigger]
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            finished_at = datetime.now(UTC).isoformat()
+            status = "success" if proc.returncode == 0 else "failed"
+            output = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
+
+            conn = get_db_connection()
+            update_job_run(conn, run_id, finished_at, status, proc.returncode, output)
+            conn.close()
+
+            self._send_json(
+                {
+                    "status": status,
+                    "run_id": run_id,
+                    "exit_code": proc.returncode,
+                    "output": output,
+                }
+            )
+            return
+
+        # 5. On-demand SQLite database backup
+        if path == "/api/db/backup":
+            from shared_utilities.db.backup import backup_database
+
+            try:
+                backup_file = backup_database()
+                self._send_json(BackupResponse(status="ok", backup_file=str(backup_file)).model_dump(mode="json"))
+            except Exception as exc:
+                logger.error("DB backup failed", exc_info=True)
+                self._send_json({"error": f"Database backup failed: {exc}"}, status=500)
+            return
+
+        # 6. Save Optical Preset
+        if path == "/api/presets":
+            from shared_utilities.db.connection import get_db_connection
+            from shared_utilities.db.presets_repo import save_optical_preset
+
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len).decode("utf-8")
+                preset_req = decode_json(SavePresetRequest, body)
+                conn = get_db_connection()
+                created_at = datetime.now(UTC).isoformat()
+                preset_id = save_optical_preset(
+                    conn=conn,
+                    name=preset_req.name,
+                    project=preset_req.project,
+                    ior=preset_req.ior,
+                    dispersion=preset_req.dispersion,
+                    roughness=preset_req.roughness,
+                    thickness=preset_req.thickness,
+                    distortion=preset_req.distortion,
+                    caustic_color=preset_req.caustic_color,
+                    created_at=created_at,
+                )
+                conn.close()
+                self._send_json({"status": "ok", "id": preset_id, "name": preset_req.name})
+            except Exception as exc:
+                logger.error("Failed to save optical preset", exc_info=True)
+                self._send_json({"error": f"Failed to save preset: {exc}"}, status=500)
+            return
+
         self.send_error(404, f"Endpoint not found: {path}")
 
 
@@ -548,10 +741,12 @@ class StudioServer(ThreadingHTTPServer):
         self,
         host: str = "127.0.0.1",
         port: int = 8080,
+        is_preview: bool = False,
         assets_root: Path | None = None,
         variations_root: Path | None = None,
         templates_dir: Path | None = None,
         feedback_file: Path | None = None,
+        db_path: Path | None = None,
     ) -> None:
         # Determine defaults relative to project structure
         module_dir = Path(__file__).parent
@@ -561,11 +756,24 @@ class StudioServer(ThreadingHTTPServer):
         self.variations_root: Path = variations_root or (pkg_root / "temp" / "variations")
         self.templates_dir: Path = templates_dir or (module_dir / "templates")
         self.feedback_file: Path = feedback_file or (pkg_root / "temp" / "agent_feedback.md")
+        self.is_preview: bool = is_preview
+        self.environment: str = "PREVIEW" if is_preview else "PROD"
+        self.server_port: int = port
+
+        # Initialize and migrate SQLite database
+        from shared_utilities.db import get_db_connection, run_migrations
+
+        conn = get_db_connection(db_path)
+        run_migrations(conn)
+        conn.close()
 
         # Configure RequestHandler class variables
         StudioRequestHandler.assets_root = self.assets_root
         StudioRequestHandler.variations_root = self.variations_root
         StudioRequestHandler.templates_dir = self.templates_dir
         StudioRequestHandler.feedback_file = self.feedback_file
+        StudioRequestHandler.environment = self.environment
+        StudioRequestHandler.is_preview = self.is_preview
+        StudioRequestHandler.server_port = self.server_port
 
         super().__init__((host, port), StudioRequestHandler)

@@ -62,7 +62,15 @@ class InstallError(Exception):
 
 
 def base_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    env_local = os.environ.get("LOCALAPPDATA")
+    if env_local:
+        return Path(env_local) / "shared-utilities"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "shared-utilities"
+    if sys.platform != "win32":
+        xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        return Path(xdg) / "shared-utilities"
+    base = str(Path.home() / "AppData" / "Local")
     return Path(base) / "shared-utilities"
 
 
@@ -209,8 +217,11 @@ def check(copy: Path, runner: Runner = run) -> list[str]:
     commands: list[list[str]] = [
         [desktop_manager, "--help"],
         [desktop_manager, "chrome-tabs", "--help"],
-        [python, "-c", "import desktop_manager.chrome.scheduled, desktop_manager.windows_workspace"],
     ]
+    if sys.platform == "win32":
+        commands.append([python, "-c", "import desktop_manager.chrome.scheduled, desktop_manager.windows_workspace"])
+    else:
+        commands.append([python, "-c", "import shared_utilities.image_drift.server"])
     plan = copy / PLAN_RELATIVE
     if plan.is_file():
         commands.append([desktop_manager, "workspace", "validate-plan", "--config", str(plan)])

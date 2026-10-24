@@ -230,6 +230,14 @@
       "description": "Typed evidence and trusted baseline comparison protocol.",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#"
+    },
+    {
+      "name": "lab",
+      "repo": "git@github.com:rtkelly13/lab.git",
+      "description": "Archived web experiments playground. Active experiments now live directly in rig.",
+      "domain": "Web Experiments (Archived)",
+      "stack": "Next.js / React",
+      "enabled": false
     }
   ]
 }

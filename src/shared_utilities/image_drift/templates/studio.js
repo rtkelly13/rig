@@ -1,37 +1,86 @@
 /**
- * Asset Studio // Frontend Controller
+ * Rig Control Plane & Visual Studio // Frontend Controller
  * Built on @rtkelly13/design-system Midnight Brutalist Tokens
  */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 (function () {
   'use strict';
 
   // Application State
   const state = {
+    activeTab: 'workbench', // 'estate' | 'optical' | 'workbench'
     projects: [],
+    estateProjects: [],
     currentProject: null,
     currentReference: null,
     currentCandidate: null,
-    currentMode: 'side-by-side', // 'side-by-side' | 'split-slider' | 'diff-heatmap'
-    zoom: 2, // 1, 2, 4, 8
+    currentMode: 'side-by-side',
+    zoom: 2,
     metrics: {
       ssim: null,
       psnr: null,
       rmse: null,
       cand_size: null,
     },
+    // 3D Optical Parameters
+    optical: {
+      ior: 1.54,
+      dispersion: 0.08,
+      roughness: 0.02,
+      thickness: 1.6,
+      attenuationColor: '#00F5FF',
+      autoRotate: true,
+      selectedProject: 'rig',
+    },
   };
 
   // DOM Elements
   const dom = {
+    // Top Tabs
+    envBadge: document.getElementById('env-badge'),
+    tabBtnEstate: document.getElementById('tab-btn-estate'),
+    tabBtnOptical: document.getElementById('tab-btn-optical'),
+    tabBtnWorkbench: document.getElementById('tab-btn-workbench'),
+    viewEstate: document.getElementById('view-estate'),
+    viewOptical: document.getElementById('view-optical'),
+    viewWorkbench: document.getElementById('view-workbench'),
+    workbenchControlsGroup: document.getElementById('workbench-controls-group'),
+    studioStatus: document.getElementById('studio-status'),
+
+    // Estate View
+    estateGrid: document.getElementById('estate-grid'),
+    estateRepoCount: document.getElementById('estate-repo-count'),
+    btnRefreshEstate: document.getElementById('btn-refresh-estate'),
+    btnRunPeriodic: document.getElementById('btn-run-periodic'),
+    btnBackupDb: document.getElementById('btn-backup-db'),
+    jobRunsList: document.getElementById('job-runs-list'),
+
+    // 3D Optical Studio
+    opticalCanvas: document.getElementById('optical-canvas'),
+    opticalProjectSelect: document.getElementById('optical-project-select'),
+    sliderOpticalIor: document.getElementById('slider-optical-ior'),
+    sliderOpticalDispersion: document.getElementById('slider-optical-dispersion'),
+    sliderOpticalRoughness: document.getElementById('slider-optical-roughness'),
+    sliderOpticalThickness: document.getElementById('slider-optical-thickness'),
+    chkOpticalAutorotate: document.getElementById('chk-optical-autorotate'),
+    valOpticalIor: document.getElementById('val-optical-ior'),
+    valOpticalDispersion: document.getElementById('val-optical-dispersion'),
+    valOpticalRoughness: document.getElementById('val-optical-roughness'),
+    valOpticalThickness: document.getElementById('val-optical-thickness'),
+    swatches: document.querySelectorAll('.optical-swatch'),
+    btnExportLogo: document.getElementById('btn-export-logo'),
+    btnExportBanner: document.getElementById('btn-export-banner'),
+
+    // Workbench Elements
     projectSelect: document.getElementById('project-select'),
     modeSideBySide: document.getElementById('mode-side-by-side'),
     modeSplitSlider: document.getElementById('mode-split-slider'),
     modeDiffHeatmap: document.getElementById('mode-diff-heatmap'),
     zoomButtons: document.querySelectorAll('.zoom-btn'),
     btnQuickSnapshot: document.getElementById('btn-quick-snapshot'),
-    studioStatus: document.getElementById('studio-status'),
-
     referenceList: document.getElementById('reference-list'),
     cutsList: document.getElementById('cuts-list'),
     variationsTree: document.getElementById('variations-tree'),
@@ -68,21 +117,12 @@
     sliderClipOverlay: document.getElementById('slider-clip-overlay'),
     sliderImgReference: document.getElementById('slider-img-reference'),
     sliderImgCandidate: document.getElementById('slider-img-candidate'),
-
     diffHeatmapContainer: document.getElementById('diff-heatmap-container'),
   };
 
   // -------------------------------------------------------------------------
   // Helpers
   // -------------------------------------------------------------------------
-  function formatBytes(bytes) {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  }
-
   function setStatus(msg, isError = false) {
     if (!dom.studioStatus) return;
     dom.studioStatus.textContent = msg;
@@ -97,7 +137,406 @@
   }
 
   // -------------------------------------------------------------------------
-  // API Calls
+  // Navigation Tab Switching
+  // -------------------------------------------------------------------------
+  function switchTab(tab) {
+    state.activeTab = tab;
+    [dom.tabBtnEstate, dom.tabBtnOptical, dom.tabBtnWorkbench].forEach((b) => b?.classList.remove('ds-btn-active'));
+    [dom.viewEstate, dom.viewOptical, dom.viewWorkbench].forEach((v) => v?.classList.remove('active'));
+
+    if (tab === 'estate') {
+      dom.tabBtnEstate?.classList.add('ds-btn-active');
+      dom.viewEstate?.classList.add('active');
+      if (dom.workbenchControlsGroup) dom.workbenchControlsGroup.style.display = 'none';
+      fetchEstate();
+      fetchJobsHistory();
+    } else if (tab === 'optical') {
+      dom.tabBtnOptical?.classList.add('ds-btn-active');
+      dom.viewOptical?.classList.add('active');
+      if (dom.workbenchControlsGroup) dom.workbenchControlsGroup.style.display = 'none';
+      initOpticalStudio();
+      resizeOpticalCanvas();
+    } else {
+      dom.tabBtnWorkbench?.classList.add('ds-btn-active');
+      dom.viewWorkbench?.classList.add('active');
+      if (dom.workbenchControlsGroup) dom.workbenchControlsGroup.style.display = 'flex';
+      applyZoom();
+    }
+  }
+
+  dom.tabBtnEstate?.addEventListener('click', () => switchTab('estate'));
+  dom.tabBtnOptical?.addEventListener('click', () => switchTab('optical'));
+  dom.tabBtnWorkbench?.addEventListener('click', () => switchTab('workbench'));
+  dom.btnRefreshEstate?.addEventListener('click', () => fetchEstate());
+
+  // -------------------------------------------------------------------------
+  // Estate Repositories View
+  // -------------------------------------------------------------------------
+  async function fetchEstate() {
+    try {
+      const res = await fetch('/api/estate');
+      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
+      const data = await res.json();
+      state.estateProjects = data.projects || [];
+      renderEstateGrid();
+      populateOpticalProjects();
+    } catch (err) {
+      console.error('Failed to load estate repositories:', err);
+      setStatus(`[ ERR: ${err.message} ]`, true);
+    }
+  }
+
+  function renderEstateGrid() {
+    if (!dom.estateGrid) return;
+    dom.estateGrid.innerHTML = '';
+    const active = state.estateProjects.filter((p) => p.enabled !== false);
+    if (dom.estateRepoCount) {
+      dom.estateRepoCount.textContent = `${active.length} active repositories in personal virtual monorepo`;
+    }
+
+    state.estateProjects.forEach((proj) => {
+      const card = document.createElement('div');
+      card.className = 'estate-card';
+
+      const gitHubUrl = proj.repo.replace('git@github.com:', 'https://github.com/').replace(/\.git$/, '');
+      const bannerHtml = proj.banner_url
+        ? `<div class="estate-card-banner" style="background-image: url('${proj.banner_url}');"></div>`
+        : '';
+      const logoHtml = proj.logo_url
+        ? `<img src="${proj.logo_url}" alt="${proj.name}" class="estate-card-logo" onerror="this.style.display='none'">`
+        : '<div class="estate-card-logo" style="display:flex;align-items:center;justify-content:center;color:var(--ds-accent-primary,#22d3ee);font-weight:700;font-size:12px;">//</div>';
+
+      card.innerHTML = `
+        ${bannerHtml}
+        <div class="estate-card-top">
+          <div class="estate-card-title-group">
+            ${logoHtml}
+            <div>
+              <a href="${gitHubUrl}" target="_blank" rel="noopener" class="estate-card-name">${proj.name}</a>
+              <div class="estate-card-domain">[ ${proj.domain || 'Infrastructure'} ]</div>
+            </div>
+          </div>
+          <span class="estate-badge">${proj.stack || 'General'}</span>
+        </div>
+        <div class="estate-card-desc">${proj.description || 'Estate repository.'}</div>
+        <div class="estate-card-bottom">
+          <span style="color: ${proj.enabled === false ? 'var(--ds-text-muted)' : 'var(--ds-intent-success, #39ff14)'};">
+            ${proj.enabled === false ? '● Archive' : '● Managed'}
+          </span>
+          <button class="ds-btn ds-btn-sm btn-open-optical" data-project="${proj.name}">[ 💎 3D Studio ]</button>
+        </div>
+      `;
+
+      card.querySelector('.btn-open-optical')?.addEventListener('click', () => {
+        state.optical.selectedProject = proj.name;
+        if (dom.opticalProjectSelect) dom.opticalProjectSelect.value = proj.name;
+        switchTab('optical');
+      });
+
+      dom.estateGrid.appendChild(card);
+    });
+  }
+
+  function populateOpticalProjects() {
+    if (!dom.opticalProjectSelect) return;
+    dom.opticalProjectSelect.innerHTML = '';
+    state.estateProjects.forEach((proj) => {
+      const opt = document.createElement('option');
+      opt.value = proj.name;
+      opt.textContent = `[ ${proj.name} ]`;
+      if (proj.name === state.optical.selectedProject) opt.selected = true;
+      dom.opticalProjectSelect.appendChild(opt);
+    });
+  }
+
+  dom.opticalProjectSelect?.addEventListener('change', (e) => {
+    state.optical.selectedProject = e.target.value;
+  });
+
+  // -------------------------------------------------------------------------
+  // Server Status & Shared SQLite Jobs
+  // -------------------------------------------------------------------------
+  async function fetchStatus() {
+    try {
+      const res = await fetch('/api/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (dom.envBadge) {
+        dom.envBadge.textContent = `[ ${data.environment} :${data.port} ]`;
+        dom.envBadge.style.borderColor = data.is_preview ? '#f955a4' : '#22d3ee';
+        dom.envBadge.style.color = data.is_preview ? '#f955a4' : '#22d3ee';
+      }
+    } catch {
+      // Ignore background status failure
+    }
+  }
+
+  async function fetchJobsHistory() {
+    if (!dom.jobRunsList) return;
+    try {
+      const res = await fetch('/api/jobs');
+      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
+      const data = await res.json();
+      const runs = data.runs || [];
+
+      dom.jobRunsList.innerHTML = '';
+      if (runs.length === 0) {
+        dom.jobRunsList.innerHTML = '<div class="empty-hint">No jobs executed yet. Trigger periodic tasks on-demand above.</div>';
+        return;
+      }
+
+      runs.forEach((r) => {
+        const item = document.createElement('div');
+        item.style.cssText = 'background: var(--ds-surface-raised, #141428); border-left: 3px solid #22d3ee; padding: 6px 12px; font-family: var(--ds-font-mono, monospace); font-size: 11px; display: flex; justify-content: space-between; align-items: center;';
+        if (r.status === 'failed') item.style.borderLeftColor = 'var(--ds-intent-danger, #f955a4)';
+        else if (r.status === 'success') item.style.borderLeftColor = 'var(--ds-intent-success, #39ff14)';
+
+        const timeStr = r.started_at ? new Date(r.started_at).toLocaleTimeString() : '-';
+        item.innerHTML = `
+          <div>
+            <strong>${r.job_name}</strong>
+            <span style="color: var(--ds-text-muted); margin-left: 8px;">[ ${r.trigger} · ${r.environment} ]</span>
+          </div>
+          <div>
+            <span style="color: ${r.status === 'success' ? '#39ff14' : r.status === 'failed' ? '#f955a4' : '#facc15'}; margin-right: 12px;">● ${r.status.toUpperCase()}</span>
+            <span style="color: var(--ds-text-muted);">${timeStr}</span>
+          </div>
+        `;
+        dom.jobRunsList.appendChild(item);
+      });
+    } catch (err) {
+      console.error('Failed to load jobs history:', err);
+    }
+  }
+
+  dom.btnRunPeriodic?.addEventListener('click', async () => {
+    setStatus('[ TRIGGERING PERIODIC TASKS ON DEMAND... ]');
+    try {
+      const res = await fetch('/api/jobs/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trigger: 'tick', job_name: 'periodic-tick' }),
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        setStatus('[ PERIODIC TASKS COMPLETED SUCCESSFULLY ]');
+      } else {
+        setStatus(`[ PERIODIC TASK FAILED: code ${data.exit_code} ]`, true);
+      }
+      fetchJobsHistory();
+    } catch (err) {
+      setStatus(`[ ERR: ${err.message} ]`, true);
+    }
+  });
+
+  dom.btnBackupDb?.addEventListener('click', async () => {
+    setStatus('[ CREATING SQLITE DATABASE BACKUP... ]');
+    try {
+      const res = await fetch('/api/db/backup', { method: 'POST' });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        const fname = data.backup_file.split('/').pop();
+        setStatus(`[ DB BACKUP SAVED: ${fname} ]`);
+      } else {
+        setStatus('[ BACKUP FAILED ]', true);
+      }
+    } catch (err) {
+      setStatus(`[ ERR: ${err.message} ]`, true);
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 3D Optical Studio Engine (Three.js WebGL)
+  // -------------------------------------------------------------------------
+  let opticalScene, opticalCamera, opticalRenderer, opticalControls, opticalPrismMesh, opticalMaterial;
+  let isOpticalInitialized = false;
+
+  function initOpticalStudio() {
+    if (isOpticalInitialized || !dom.opticalCanvas) return;
+    isOpticalInitialized = true;
+
+    opticalScene = new THREE.Scene();
+    opticalScene.background = new THREE.Color('#07090E');
+
+    const width = dom.opticalCanvas.parentElement.clientWidth || 800;
+    const height = dom.opticalCanvas.parentElement.clientHeight || 600;
+
+    opticalCamera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+    opticalCamera.position.set(0, 0, 5.5);
+
+    opticalRenderer = new THREE.WebGLRenderer({
+      canvas: dom.opticalCanvas,
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
+    opticalRenderer.setSize(width, height);
+    opticalRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    opticalControls = new OrbitControls(opticalCamera, opticalRenderer.domElement);
+    opticalControls.enableDamping = true;
+    opticalControls.dampingFactor = 0.05;
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    opticalScene.add(ambientLight);
+
+    const pointLight1 = new THREE.PointLight(0xffffff, 2.0);
+    pointLight1.position.set(10, 10, 10);
+    opticalScene.add(pointLight1);
+
+    const pointLight2 = new THREE.PointLight(0x00f5ff, 1.2);
+    pointLight2.position.set(-10, -5, -5);
+    opticalScene.add(pointLight2);
+
+    const laserBeam = new THREE.DirectionalLight(0xffffff, 2.5);
+    laserBeam.position.set(-6, 2, 2);
+    opticalScene.add(laserBeam);
+
+    // Incident Beam Cylinder
+    const beamGeo = new THREE.CylinderGeometry(0.04, 0.04, 5, 16);
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+    beamMesh.position.set(-3.5, 0.5, 0);
+    beamMesh.rotation.z = -Math.PI / 2;
+    opticalScene.add(beamMesh);
+
+    // Optical Prism (Triangular Cylinder: 3 radial segments)
+    const prismGeo = new THREE.CylinderGeometry(2.0, 2.0, 1.2, 3);
+
+    opticalMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      transmission: 1.0,
+      opacity: 1.0,
+      transparent: true,
+      roughness: state.optical.roughness,
+      ior: state.optical.ior,
+      thickness: state.optical.thickness,
+      dispersion: state.optical.dispersion,
+      attenuationColor: new THREE.Color(state.optical.attenuationColor),
+      attenuationDistance: 0.7,
+      side: THREE.DoubleSide,
+    });
+
+    opticalPrismMesh = new THREE.Mesh(prismGeo, opticalMaterial);
+    opticalPrismMesh.rotation.y = Math.PI / 4;
+    opticalScene.add(opticalPrismMesh);
+
+    // Animation Loop
+    let clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      if (state.optical.autoRotate && opticalPrismMesh) {
+        opticalPrismMesh.rotation.y += delta * 0.4;
+        opticalPrismMesh.rotation.x = Math.sin(Date.now() * 0.001) * 0.15;
+      }
+      opticalControls.update();
+      opticalRenderer.render(opticalScene, opticalCamera);
+    }
+    animate();
+
+    window.addEventListener('resize', resizeOpticalCanvas);
+  }
+
+  function resizeOpticalCanvas() {
+    if (!opticalRenderer || !opticalCamera || !dom.opticalCanvas) return;
+    const parent = dom.opticalCanvas.parentElement;
+    if (!parent) return;
+    const width = parent.clientWidth;
+    const height = parent.clientHeight;
+    opticalCamera.aspect = width / height;
+    opticalCamera.updateProjectionMatrix();
+    opticalRenderer.setSize(width, height);
+  }
+
+  // Optical Sliders Binding
+  dom.sliderOpticalIor?.addEventListener('input', (e) => {
+    const val = parseFloat(e.target.value);
+    state.optical.ior = val;
+    if (dom.valOpticalIor) dom.valOpticalIor.textContent = val.toFixed(2);
+    if (opticalMaterial) opticalMaterial.ior = val;
+  });
+
+  dom.sliderOpticalDispersion?.addEventListener('input', (e) => {
+    const val = parseFloat(e.target.value);
+    state.optical.dispersion = val;
+    if (dom.valOpticalDispersion) dom.valOpticalDispersion.textContent = val.toFixed(3);
+    if (opticalMaterial) opticalMaterial.dispersion = val;
+  });
+
+  dom.sliderOpticalRoughness?.addEventListener('input', (e) => {
+    const val = parseFloat(e.target.value);
+    state.optical.roughness = val;
+    if (dom.valOpticalRoughness) dom.valOpticalRoughness.textContent = val.toFixed(3);
+    if (opticalMaterial) opticalMaterial.roughness = val;
+  });
+
+  dom.sliderOpticalThickness?.addEventListener('input', (e) => {
+    const val = parseFloat(e.target.value);
+    state.optical.thickness = val;
+    if (dom.valOpticalThickness) dom.valOpticalThickness.textContent = val.toFixed(1);
+    if (opticalMaterial) opticalMaterial.thickness = val;
+  });
+
+  dom.chkOpticalAutorotate?.addEventListener('change', (e) => {
+    state.optical.autoRotate = e.target.checked;
+  });
+
+  dom.swatches.forEach((swatch) => {
+    swatch.addEventListener('click', () => {
+      dom.swatches.forEach((s) => s.classList.remove('active'));
+      swatch.classList.add('active');
+      const color = swatch.dataset.color || '#00F5FF';
+      state.optical.attenuationColor = color;
+      if (opticalMaterial) opticalMaterial.attenuationColor = new THREE.Color(color);
+    });
+  });
+
+  // Export 3D Render
+  async function export3DRender(cutType, width, height) {
+    if (!opticalRenderer || !opticalScene || !opticalCamera) return;
+    const project = state.optical.selectedProject || 'rig';
+
+    setStatus(`[ EXPORTING ${cutType.toUpperCase()} (${width}×${height}) FOR ${project}... ]`);
+
+    // Temporarily resize renderer to high-res target
+    opticalCamera.aspect = width / height;
+    opticalCamera.updateProjectionMatrix();
+    opticalRenderer.setSize(width, height, false);
+    opticalRenderer.render(opticalScene, opticalCamera);
+
+    const dataUrl = opticalRenderer.domElement.toDataURL('image/png');
+
+    // Restore viewport size
+    resizeOpticalCanvas();
+
+    try {
+      const res = await fetch('/api/export-3d-render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project: project,
+          cut_type: cutType,
+          image_base64: dataUrl,
+        }),
+      });
+
+      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
+      const result = await res.json();
+      setStatus(`[ SAVED: assets/${project}/${result.filename} ]`);
+      // Refresh project list in workbench
+      fetchProjects();
+    } catch (err) {
+      console.error('Export failed:', err);
+      setStatus(`[ ERR: ${err.message} ]`, true);
+    }
+  }
+
+  dom.btnExportLogo?.addEventListener('click', () => export3DRender('logo', 1024, 1024));
+  dom.btnExportBanner?.addEventListener('click', () => export3DRender('banner', 1376, 768));
+
+  // -------------------------------------------------------------------------
+  // Workbench API Calls
   // -------------------------------------------------------------------------
   async function fetchProjects() {
     try {
@@ -107,7 +546,6 @@
       state.projects = data.projects || [];
       populateProjectSelect();
       if (state.projects.length > 0) {
-        // Check URL param or default to first project
         const urlParams = new URLSearchParams(window.location.search);
         const requestedProj = urlParams.get('project');
         const initialProj = state.projects.find((p) => p.name === requestedProj) || state.projects[0];
@@ -136,8 +574,6 @@
     state.currentProject = proj;
     dom.projectSelect.value = projectName;
 
-    // Pick default reference (last in sequence or first)
-    // Pick default reference (prioritize original concept / sequence 1)
     if (proj.references && proj.references.length > 0) {
       const primary = proj.references.find((r) => r.sequence_number === 1) || proj.references[0];
       state.currentReference = primary;
@@ -145,7 +581,6 @@
       state.currentReference = null;
     }
 
-    // Pick default candidate (master SVG or first production cut)
     if (proj.master_svg) {
       state.currentCandidate = {
         filename: proj.master_svg.split('/').pop(),
@@ -199,19 +634,10 @@
     } else {
       proj.production_cuts.forEach((cut) => {
         const li = document.createElement('li');
-        const isSel = state.currentCandidate && state.currentCandidate.filename === cut.filename;
-        li.className = 'asset-tree-item' + (isSel ? ' selected' : '');
-        const dimTag = (cut.width && cut.height) ? `[ ${cut.width}×${cut.height} ]` : (cut.cut_type ? `[ ${cut.cut_type} ]` : '');
-        const purposeTag = cut.purpose ? `<span class="cut-purpose">${cut.purpose}</span>` : '';
+        li.className = 'asset-tree-item' + (state.currentCandidate && state.currentCandidate.filename === cut.filename ? ' selected' : '');
         li.innerHTML = `
-          <div class="cut-info-row">
-            <span class="asset-name" title="${cut.description || cut.filename}">${cut.filename}</span>
-            <span class="cut-dims">${dimTag}</span>
-          </div>
-          <div class="cut-meta-row">
-            ${purposeTag}
-            <span class="asset-size">${formatBytes(cut.size_bytes)}</span>
-          </div>
+          <span class="asset-name">${cut.filename}</span>
+          <span class="asset-size">${cut.format.toUpperCase()}</span>
         `;
         li.addEventListener('click', () => {
           state.currentCandidate = cut;
@@ -223,311 +649,161 @@
       });
     }
 
-    // 3. Variations Tree
+    // 3. Variations Runs & Snapshots
     dom.variationsTree.innerHTML = '';
     if (!proj.variation_runs || proj.variation_runs.length === 0) {
-      dom.variationsTree.innerHTML = '<div class="empty-hint">No variation runs captured yet.</div>';
+      dom.variationsTree.innerHTML = '<div class="empty-hint">No variations or snapshots</div>';
     } else {
       proj.variation_runs.forEach((run) => {
-        const runBox = document.createElement('div');
-        runBox.className = 'variation-run-box';
-        runBox.innerHTML = `<div class="run-header">[ RUN: ${run.run_id} ]</div>`;
-        const stepsList = document.createElement('ul');
-        stepsList.className = 'asset-tree-list';
+        const runBlock = document.createElement('div');
+        runBlock.className = 'variation-run-block';
+        runBlock.innerHTML = `<div class="run-header">[ RUN: ${run.run_id} ]</div>`;
+
+        const stepList = document.createElement('ul');
+        stepList.className = 'asset-tree-list';
 
         run.steps.forEach((step) => {
           const li = document.createElement('li');
-          const stepCandUrl = step.svg_url || step.png_url;
-          const isSel = state.currentCandidate && state.currentCandidate.url === stepCandUrl;
-          li.className = 'asset-tree-item' + (isSel ? ' selected' : '');
+          li.className = 'asset-tree-item' + (state.currentCandidate && state.currentCandidate.filename === (step.png_url || step.svg_url) ? ' selected' : '');
           li.innerHTML = `
-            <span class="asset-name">${step.step_idx}. ${step.step_name}</span>
-            <span class="asset-size">${step.metrics?.ssim ? 'SSIM ' + step.metrics.ssim : ''}</span>
+            <span class="asset-name">#${step.step_idx} ${step.step_name}</span>
           `;
           li.addEventListener('click', () => {
             state.currentCandidate = {
-              filename: `${step.step_name} (${run.run_id})`,
-              url: stepCandUrl,
-              cut_type: 'variation_step',
+              filename: `${run.run_id}_step_${step.step_idx}`,
+              url: step.png_url || step.svg_url,
+              cut_type: 'snapshot_step',
             };
             renderSidebar();
             updateViewports();
             computeDiff();
           });
-          stepsList.appendChild(li);
+          stepList.appendChild(li);
         });
 
-        runBox.appendChild(stepsList);
-        dom.variationsTree.appendChild(runBox);
+        runBlock.appendChild(stepList);
+        dom.variationsTree.appendChild(runBlock);
       });
     }
   }
 
   // -------------------------------------------------------------------------
-  // Viewports & Transforms
+  // Viewports & Diff Calculation
   // -------------------------------------------------------------------------
   function updateViewports() {
     const ref = state.currentReference;
     const cand = state.currentCandidate;
 
-    // Names in Top Strip
-    dom.metricRefName.textContent = ref ? ref.filename : 'None';
-    dom.metricCandName.textContent = cand ? cand.filename : 'None';
+    dom.metricRefName.textContent = ref ? ref.filename : '-';
+    dom.metricCandName.textContent = cand ? cand.filename : '-';
 
-    // Panel Headers
-    dom.panelRefInfo.textContent = ref ? `[ Seq ${ref.sequence_number} ]` : '';
-    dom.panelCandInfo.textContent = cand ? `[ ${cand.cut_type || 'cut'} ]` : '';
-
-    // Images
-    if (ref && ref.url) {
+    if (ref) {
       dom.imgReference.src = ref.url;
       dom.sliderImgReference.src = ref.url;
+      dom.panelRefInfo.textContent = ref.description || ref.filename;
     } else {
       dom.imgReference.src = '';
       dom.sliderImgReference.src = '';
+      dom.panelRefInfo.textContent = 'None';
     }
 
-    if (cand && cand.url) {
+    if (cand) {
       dom.imgCandidate.src = cand.url;
       dom.sliderImgCandidate.src = cand.url;
+      dom.panelCandInfo.textContent = cand.purpose || cand.filename;
     } else {
       dom.imgCandidate.src = '';
       dom.sliderImgCandidate.src = '';
+      dom.panelCandInfo.textContent = 'None';
     }
-
-    applyZoom();
   }
 
-  const BASE_DIM = 450;
-
-  function centerContainer(container) {
-    if (!container) return;
-    container.scrollLeft = Math.max(0, (container.scrollWidth - container.clientWidth) / 2);
-    container.scrollTop = Math.max(0, (container.scrollHeight - container.clientHeight) / 2);
-  }
-
-  function applyZoom() {
-    const scale = state.zoom;
-    const targetPx = Math.round(BASE_DIM * scale);
-    const images = [dom.imgReference, dom.imgCandidate, dom.imgHeatmap, dom.sliderImgReference, dom.sliderImgCandidate];
-    images.forEach((img) => {
-      if (img) {
-        img.style.width = `${targetPx}px`;
-        img.style.height = `${targetPx}px`;
-        img.style.transform = 'none';
-      }
-    });
-
-    requestAnimationFrame(() => {
-      centerContainer(dom.containerReference);
-      centerContainer(dom.containerCandidate);
-      centerContainer(dom.containerHeatmap);
-    });
-  }
-
-  // -------------------------------------------------------------------------
-  // Drift & Diff Calculation
-  // -------------------------------------------------------------------------
   async function computeDiff() {
     const ref = state.currentReference;
     const cand = state.currentCandidate;
+    if (!ref || !cand) return;
 
-    if (!ref || !cand || !ref.url || !cand.url) {
-      dom.metricSsim.textContent = '-';
-      dom.metricPsnr.textContent = '-';
-      dom.metricRmse.textContent = '-';
-      dom.metricSize.textContent = '-';
-      return;
-    }
-
-    dom.metricSsim.textContent = '...';
-    dom.metricPsnr.textContent = '...';
-    dom.metricRmse.textContent = '...';
-
+    setStatus('[ CALCULATING DRIFT... ]');
     try {
-      const query = new URLSearchParams({
-        ref: ref.url,
-        cand: cand.url,
-      });
-
-      const res = await fetch(`/api/diff?${query.toString()}`);
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || `HTTP ${res.status}`);
-      }
-
+      const url = `/api/diff?ref=${encodeURIComponent(ref.url)}&cand=${encodeURIComponent(cand.url)}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
       const data = await res.json();
-      state.metrics = {
-        ssim: data.ssim,
-        psnr: data.psnr_db,
-        rmse: data.rmse_pct,
-        cand_size: data.cand_size_bytes,
-        decomposed: data.decomposed,
-      };
 
-      dom.metricSsim.textContent = data.ssim !== undefined ? data.ssim : '-';
-      dom.metricPsnr.textContent = data.psnr_db !== undefined ? `${data.psnr_db} dB` : '-';
-      dom.metricRmse.textContent = data.rmse_pct !== undefined ? `${data.rmse_pct}%` : '-';
-      dom.metricSize.textContent = data.cand_size_bytes ? formatBytes(data.cand_size_bytes) : '-';
+      state.metrics = data;
+      dom.metricSsim.textContent = (data.ssim * 100).toFixed(2) + '%';
+      dom.metricPsnr.textContent = data.psnr_db.toFixed(1) + ' dB';
+      dom.metricRmse.textContent = data.rmse_pct.toFixed(2) + '%';
+      dom.imgHeatmap.src = data.diff_heatmap_data || '';
 
       if (data.decomposed) {
-        const d = data.decomposed;
-        if (dom.metricLum) dom.metricLum.textContent = d.luminance_rmse_pct !== undefined ? `${d.luminance_rmse_pct}%` : '-';
-        if (dom.metricChrom) dom.metricChrom.textContent = d.chrominance_rmse_pct !== undefined ? `${d.chrominance_rmse_pct}%` : '-';
-        if (dom.metricEdge) dom.metricEdge.textContent = d.edge_correlation !== undefined ? `${d.edge_correlation}%` : '-';
-        if (dom.metricBias) {
-          const biasSign = d.boundary_dilation_bias > 0 ? '+' : '';
-          dom.metricBias.textContent = d.boundary_dilation_bias !== undefined ? `${biasSign}${d.boundary_dilation_bias}` : '-';
-        }
-        renderDiagnostics(d);
-      } else {
-        if (dom.metricLum) dom.metricLum.textContent = '-';
-        if (dom.metricChrom) dom.metricChrom.textContent = '-';
-        if (dom.metricEdge) dom.metricEdge.textContent = '-';
-        if (dom.metricBias) dom.metricBias.textContent = '-';
+        dom.metricLum.textContent = data.decomposed.luminance_rmse_pct.toFixed(1) + '%';
+        dom.metricChrom.textContent = data.decomposed.chrominance_rmse_pct.toFixed(1) + '%';
+        dom.metricEdge.textContent = data.decomposed.edge_correlation.toFixed(1);
+        dom.metricBias.textContent = data.decomposed.boundary_dilation_bias.toFixed(3);
       }
-
-      if (data.diff_heatmap_data) {
-        dom.imgHeatmap.src = data.diff_heatmap_data;
-      }
+      setStatus('[ METRICS_SYNCHRONIZED ]');
     } catch (err) {
-      console.warn('Drift calculation error:', err);
-      dom.metricSsim.textContent = 'N/A';
-      dom.metricPsnr.textContent = 'N/A';
-      dom.metricRmse.textContent = 'N/A';
-      if (dom.metricLum) dom.metricLum.textContent = 'N/A';
-      if (dom.metricChrom) dom.metricChrom.textContent = 'N/A';
-      if (dom.metricEdge) dom.metricEdge.textContent = 'N/A';
-      if (dom.metricBias) dom.metricBias.textContent = 'N/A';
+      console.error('Diff error:', err);
+      setStatus(`[ DRIFT_ERR: ${err.message} ]`, true);
     }
   }
 
-  function renderDiagnostics(d) {
-    if (!dom.diagnosticsDrawer) return;
-    if (dom.diagnosticsMode) {
-      let modeText = 'BALANCED';
-      if (d.color_to_geometry_ratio > 1.8) {
-        modeText = 'CHROMATIC_DRIFT';
-      } else if (d.luminance_rmse_pct > 1.8 * d.chrominance_rmse_pct) {
-        modeText = 'GEOMETRIC_DISPLACEMENT';
-      }
-      dom.diagnosticsMode.textContent = modeText;
-    }
-    if (dom.diagnosticsHotspotsList) {
-      if (!d.hotspots || d.hotspots.length === 0) {
-        dom.diagnosticsHotspotsList.innerHTML = '<div class="empty-hint">No significant localized hotspots detected.</div>';
-      } else {
-        dom.diagnosticsHotspotsList.innerHTML = d.hotspots.map((h) => {
-          const modeClass = h.dominant_mode && h.dominant_mode.includes('GEOMETRY') ? 'mode-geometry' : 'mode-color';
-          return `
-            <div class="hotspot-entry ${modeClass}">
-              <strong>#${h.rank} [X:${h.x0}..${h.x1}, Y:${h.y0}..${h.y1}]</strong> — ${h.error_pct}% (${h.dominant_mode}): ${h.summary}
-            </div>
-          `;
-        }).join('');
-      }
-    }
-    if (dom.diagnosticsRecsList) {
-      if (!d.recommendations || d.recommendations.length === 0) {
-        dom.diagnosticsRecsList.innerHTML = '<li>Fidelity targets satisfied across all physical channels.</li>';
-      } else {
-        dom.diagnosticsRecsList.innerHTML = d.recommendations.map(r => `<li>${r}</li>`).join('');
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Synchronized Scrolling / Panning
-  // -------------------------------------------------------------------------
-  let isSyncing = false;
-  function handleSyncScroll(source, target) {
-    if (isSyncing) return;
-    isSyncing = true;
-    if (target) {
-      target.scrollLeft = source.scrollLeft;
-      target.scrollTop = source.scrollTop;
-    }
-    requestAnimationFrame(() => {
-      isSyncing = false;
+  function applyZoom() {
+    const stages = document.querySelectorAll('.pan-zoom-stage');
+    stages.forEach((stage) => {
+      stage.style.transform = `scale(${state.zoom})`;
     });
   }
 
-  dom.containerReference.addEventListener('scroll', () => {
-    handleSyncScroll(dom.containerReference, dom.containerCandidate);
-  });
-
-  dom.containerCandidate.addEventListener('scroll', () => {
-    handleSyncScroll(dom.containerCandidate, dom.containerReference);
-  });
-
-  // -------------------------------------------------------------------------
-  // View Modes (Side-by-Side, Split Slider, Diff Heatmap, Diagnostics)
-  // -------------------------------------------------------------------------
-  function setViewMode(mode) {
-    state.currentMode = mode;
-
-    dom.modeSideBySide.classList.toggle('ds-btn-active', mode === 'side-by-side');
-    dom.modeSplitSlider.classList.toggle('ds-btn-active', mode === 'split-slider');
-    dom.modeDiffHeatmap.classList.toggle('ds-btn-active', mode === 'diff-heatmap');
-    if (dom.modeDiagnostics) {
-      dom.modeDiagnostics.classList.toggle('ds-btn-active', mode === 'diagnostics');
+  // View Mode Toggles
+  dom.modeSideBySide?.addEventListener('click', () => setWorkbenchMode('side-by-side'));
+  dom.modeSplitSlider?.addEventListener('click', () => setWorkbenchMode('split-slider'));
+  dom.modeDiffHeatmap?.addEventListener('click', () => setWorkbenchMode('diff-heatmap'));
+  dom.modeDiagnostics?.addEventListener('click', () => {
+    if (dom.diagnosticsDrawer) {
+      dom.diagnosticsDrawer.style.display = dom.diagnosticsDrawer.style.display === 'none' ? 'block' : 'none';
     }
+  });
 
-    const panelRef = dom.viewport.querySelector('.panel-reference');
-    const panelCand = dom.viewport.querySelector('.panel-candidate');
+  function setWorkbenchMode(mode) {
+    state.currentMode = mode;
+    [dom.modeSideBySide, dom.modeSplitSlider, dom.modeDiffHeatmap].forEach((btn) => btn?.classList.remove('ds-btn-active'));
+
+    const sidePanel = document.getElementById('view-side-by-side');
+    const sliderPanel = document.getElementById('view-split-slider');
+    const heatmapPanel = document.getElementById('view-diff-heatmap');
+
+    if (sidePanel) sidePanel.style.display = 'none';
+    if (sliderPanel) sliderPanel.style.display = 'none';
+    if (heatmapPanel) heatmapPanel.style.display = 'none';
 
     if (mode === 'side-by-side') {
-      panelRef.style.display = 'flex';
-      panelCand.style.display = 'flex';
-      dom.splitSliderContainer.style.display = 'none';
-      dom.diffHeatmapContainer.style.display = 'none';
-      if (dom.diagnosticsDrawer) dom.diagnosticsDrawer.style.display = 'none';
+      dom.modeSideBySide?.classList.add('ds-btn-active');
+      if (sidePanel) sidePanel.style.display = 'flex';
     } else if (mode === 'split-slider') {
-      panelRef.style.display = 'none';
-      panelCand.style.display = 'none';
-      dom.splitSliderContainer.style.display = 'flex';
-      dom.diffHeatmapContainer.style.display = 'none';
-      if (dom.diagnosticsDrawer) dom.diagnosticsDrawer.style.display = 'none';
+      dom.modeSplitSlider?.classList.add('ds-btn-active');
+      if (sliderPanel) sliderPanel.style.display = 'block';
     } else if (mode === 'diff-heatmap') {
-      panelRef.style.display = 'none';
-      panelCand.style.display = 'none';
-      dom.splitSliderContainer.style.display = 'none';
-      dom.diffHeatmapContainer.style.display = 'flex';
-      if (dom.diagnosticsDrawer) dom.diagnosticsDrawer.style.display = 'none';
-    } else if (mode === 'diagnostics') {
-      panelRef.style.display = 'flex';
-      panelCand.style.display = 'flex';
-      dom.splitSliderContainer.style.display = 'none';
-      dom.diffHeatmapContainer.style.display = 'none';
-      if (dom.diagnosticsDrawer) dom.diagnosticsDrawer.style.display = 'block';
+      dom.modeDiffHeatmap?.classList.add('ds-btn-active');
+      if (heatmapPanel) heatmapPanel.style.display = 'block';
     }
   }
 
-  dom.modeSideBySide.addEventListener('click', () => setViewMode('side-by-side'));
-  dom.modeSplitSlider.addEventListener('click', () => setViewMode('split-slider'));
-  dom.modeDiffHeatmap.addEventListener('click', () => setViewMode('diff-heatmap'));
-  if (dom.modeDiagnostics) {
-    dom.modeDiagnostics.addEventListener('click', () => {
-      const newMode = state.currentMode === 'diagnostics' ? 'side-by-side' : 'diagnostics';
-      setViewMode(newMode);
-    });
-  }
-
-  // -------------------------------------------------------------------------
   // Split Slider Drag Interaction
-  // -------------------------------------------------------------------------
   let isDraggingSlider = false;
 
   function updateSliderPosition(clientX) {
+    if (!dom.splitSliderContainer) return;
     const rect = dom.splitSliderContainer.getBoundingClientRect();
     const x = clientX - rect.left;
     const pct = Math.max(0, Math.min(100, (x / rect.width) * 100));
 
-    dom.sliderDivider.style.left = `${pct}%`;
-    dom.sliderClipOverlay.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+    if (dom.sliderDivider) dom.sliderDivider.style.left = `${pct}%`;
+    if (dom.sliderClipOverlay) dom.sliderClipOverlay.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
   }
 
-  dom.splitSliderContainer.addEventListener('mousedown', (e) => {
+  dom.splitSliderContainer?.addEventListener('mousedown', (e) => {
     isDraggingSlider = true;
     updateSliderPosition(e.clientX);
   });
@@ -541,8 +817,7 @@
     isDraggingSlider = false;
   });
 
-  // Touch events for split slider
-  dom.splitSliderContainer.addEventListener('touchstart', (e) => {
+  dom.splitSliderContainer?.addEventListener('touchstart', (e) => {
     if (e.touches.length > 0) {
       isDraggingSlider = true;
       updateSliderPosition(e.touches[0].clientX);
@@ -559,9 +834,7 @@
     isDraggingSlider = false;
   });
 
-  // -------------------------------------------------------------------------
   // Zoom Buttons
-  // -------------------------------------------------------------------------
   dom.zoomButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       dom.zoomButtons.forEach((b) => b.classList.remove('ds-btn-active'));
@@ -571,13 +844,12 @@
     });
   });
 
+  dom.projectSelect?.addEventListener('change', (e) => {
+    selectProject(e.target.value);
+  });
 
-  // -------------------------------------------------------------------------
-  // Quick Snapshot Action
-  // -------------------------------------------------------------------------
-  dom.btnQuickSnapshot.addEventListener('click', async () => {
+  dom.btnQuickSnapshot?.addEventListener('click', async () => {
     if (!state.currentProject) return;
-
     const stepName = window.prompt(
       `Capture snapshot step for [${state.currentProject.name}]:`,
       'manual-checkpoint'
@@ -586,9 +858,8 @@
 
     const payload = {
       project: state.currentProject.name,
-      run_id: 'studio-run',
-      step_idx: 1,
-      step_name: stepName.toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
+      step_name: stepName,
+      svg_content: null,
       notes: `Captured via Asset Studio UI against ${state.currentReference ? state.currentReference.filename : 'baseline'}`,
       metrics: state.metrics,
     };
@@ -600,34 +871,19 @@
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setStatus(`[ SNAPSHOT_CAPTURED: ${payload.step_name} ]`);
-      // Reload project details to refresh variations sidebar
-      const projRes = await fetch(`/api/project/${state.currentProject.name}`);
-      if (projRes.ok) {
-        const updatedProj = await projRes.json();
-        // Update local object in projects array
-        const idx = state.projects.findIndex((p) => p.name === updatedProj.name);
-        if (idx !== -1) state.projects[idx] = updatedProj;
-        state.currentProject = updatedProj;
-        renderSidebar();
-      }
+      setStatus(`[ SNAPSHOT CAPTURED: ${stepName} ]`);
+      fetchProjects();
     } catch (err) {
-      console.error('Snapshot capture error:', err);
+      console.error('Failed to capture snapshot:', err);
       setStatus(`[ ERR: ${err.message} ]`, true);
     }
   });
 
-  // -------------------------------------------------------------------------
-  // Project Select Change Event
-  // -------------------------------------------------------------------------
-  dom.projectSelect.addEventListener('change', (e) => {
-    selectProject(e.target.value);
-  });
-
-  // -------------------------------------------------------------------------
   // Initialization
-  // -------------------------------------------------------------------------
   document.addEventListener('DOMContentLoaded', () => {
+    fetchStatus();
+    fetchEstate();
+    fetchJobsHistory();
     fetchProjects();
   });
 })();
