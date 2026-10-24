@@ -605,6 +605,21 @@
           ]
         }
       }
+    },
+    "vercel": {
+      "name": "Vercel",
+      "slug": "vercel",
+      "install_url": "https://github.com/apps/vercel/installations/new",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true
+        },
+        "rtkelly13": {
+          "required": true,
+          "all_repos": true
+        }
+      }
     }
   }
 }

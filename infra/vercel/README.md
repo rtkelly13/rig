@@ -117,7 +117,7 @@ The env values in the registry today are public URLs.
 - **`ryankelly.dev` must already be in the Vercel account** that owns the token.
   Subdomains of a domain Vercel controls need no DNS work; if the apex is hosted
   elsewhere, add the CNAME Vercel shows for each subdomain afterwards.
-- **The `preview` branch must exist** in `rtkelly13/design-system` and have deployed
+- **The `preview` branch must exist** in `rtkelly-labs/design-system` and have deployed
   once, or `preview.design-system.ryankelly.dev` has nothing to resolve to:
   `git switch -c preview main && git push -u origin preview`.
 - **`blog-storybook` needs one dashboard toggle** Pulumi cannot set: "Include source
