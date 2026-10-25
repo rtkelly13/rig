@@ -133,6 +133,8 @@ def _render_json_config(system: str, data: dict[str, object], policy: Policy) ->
             _merge_unique(allow, [_claude_rule(prefix) for prefix in _rules_for(policy, CommandRisk.SAFE)])
             _merge_unique(deny, [_claude_rule(prefix) for prefix in _rules_for(policy, CommandRisk.DENIED)])
         else:
+            allow[:] = _migrate_antigravity_rules(allow)
+            deny[:] = _migrate_antigravity_rules(deny)
             _merge_unique(allow, _antigravity_rules(policy, CommandRisk.SAFE))
             _merge_unique(deny, _antigravity_rules(policy, CommandRisk.DENIED))
         return rendered
@@ -212,15 +214,30 @@ def _opencode_rule(prefix: CommandPrefix) -> str:
     return f"{command} *" if prefix.wildcard else command
 
 
+def _migrate_antigravity_rules(rules: list[object]) -> list[object]:
+    """Rewrite legacy ``unsandboxed(...)`` rules as ``command(...)``, deduplicated.
+
+    Antigravity deprecated ``unsandboxed`` and now reports every rule written in it
+    as invalid when it loads the settings file. Rules that already migrated are kept
+    once, so a second sync is idempotent and cannot grow the list.
+    """
+    migrated: list[object] = []
+    seen: set[str] = set()
+    for rule in rules:
+        if isinstance(rule, str):
+            if rule.startswith("unsandboxed(") and rule.endswith(")"):
+                inner = rule[len("unsandboxed(") : -1]
+                rule = f"command({inner})"
+            if rule not in seen:
+                seen.add(rule)
+                migrated.append(rule)
+        else:
+            migrated.append(rule)
+    return migrated
+
+
 def _antigravity_rules(policy: Policy, risk: CommandRisk) -> list[str]:
-    rules: list[str] = []
-    network_prefixes = {("git", "push"), ("git", "fetch"), ("git", "ls-remote")}
-    for prefix in _rules_for(policy, risk):
-        cmd = " ".join(prefix.tokens)
-        rules.append(f"command({cmd})")
-        if prefix.tokens in network_prefixes or risk is CommandRisk.DENIED:
-            rules.append(f"unsandboxed({cmd})")
-    return rules
+    return [f"command({' '.join(prefix.tokens)})" for prefix in _rules_for(policy, risk)]
 
 
 def _codex_rule(prefix: CommandPrefix, decision: str, rationale: str) -> str:

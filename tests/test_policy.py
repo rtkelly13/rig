@@ -10,6 +10,7 @@ from shared_utilities.policy.engine import audit_project_commands, check_command
 from shared_utilities.policy.models import CommandRisk, ProjectionStatus
 from shared_utilities.policy.projections import project_native_permissions
 from shared_utilities.policy.runner import parse_direct_command, run_policy_command
+from shared_utilities.typed_json import decode, decode_json
 
 
 @pytest.mark.ci
@@ -164,11 +165,9 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
     assert '"theme": "dark"' in antigravity.read_text(encoding="utf-8")
     assert "command(custom)" in antigravity.read_text(encoding="utf-8")
     assert "command(git push)" in antigravity.read_text(encoding="utf-8")
-    assert "unsandboxed(git push)" in antigravity.read_text(encoding="utf-8")
     assert "command(git fetch)" in antigravity.read_text(encoding="utf-8")
-    assert "unsandboxed(git fetch)" in antigravity.read_text(encoding="utf-8")
     assert "command(git reset --hard)" in antigravity.read_text(encoding="utf-8")
-    assert "unsandboxed(git reset --hard)" in antigravity.read_text(encoding="utf-8")
+    assert "unsandboxed" not in antigravity.read_text(encoding="utf-8")
 
     second = project_native_permissions(load_policy(), home=home)
 
@@ -178,6 +177,43 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
         ProjectionStatus.UNCHANGED,
         ProjectionStatus.UNCHANGED,
     ]
+
+
+@pytest.mark.ci
+def test_antigravity_projection_migrates_legacy_unsandboxed_rules(tmp_path: Path):
+    home = tmp_path / "home"
+    antigravity = home / ".gemini" / "antigravity-cli" / "settings.json"
+    antigravity.parent.mkdir(parents=True)
+    antigravity.write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "allow": ["command(custom)", "unsandboxed(dotnet)", "unsandboxed(git push)"],
+                    "deny": ["unsandboxed(git reset --hard)"],
+                }
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    results = project_native_permissions(load_policy(), systems=["antigravity"], home=home)
+
+    assert results[0].status is ProjectionStatus.APPLIED
+    content = antigravity.read_text(encoding="utf-8")
+    assert "unsandboxed" not in content
+    assert "command(dotnet)" in content
+    assert "command(git push)" in content
+    assert "command(git reset --hard)" in content
+
+    settings = decode_json(dict[str, object], content)
+    permissions = decode(dict[str, object], settings.get("permissions"))
+    allow = decode(list[object], permissions.get("allow"))
+    deny = decode(list[object], permissions.get("deny"))
+    assert allow.count("command(git push)") == 1
+    assert allow.count("command(dotnet)") == 1
+    assert "command(custom)" in allow
+    assert deny.count("command(git reset --hard)") == 1
 
 
 @pytest.mark.ci

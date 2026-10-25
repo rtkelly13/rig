@@ -11,7 +11,7 @@ Apply non-destructive union merges when configuring AI coding tools:
 - `~/.claude/settings.json`: Merges missing safe commands into `permissions.allow` without modifying personal preferences or keys.
 - `~/.claude/settings.json` `hooks.SessionEnd`: Adds the session-ledger hook (below) unless a `SessionEnd` hook already runs a script named `session-ledger.mjs`; other hooks are kept.
 - `~/.config/opencode/opencode.json`: Merges granular `permission.bash` rules while preserving existing keys.
-- `~/.gemini/antigravity-cli/settings.json`: Merges missing safe commands into `permissions.allow` (including `unsandboxed` for network actions like `git push`) and denied commands into `permissions.deny`.
+- `~/.gemini/antigravity-cli/settings.json`: Merges missing safe commands into `permissions.allow` and denied commands into `permissions.deny`, using `command(...)` rules only. Antigravity deprecated the `unsandboxed(...)` form and reports it as invalid on load, so existing rules are rewritten to `command(...)` and deduplicated during sync.
 - `~/.agent-browser-profiles/`: Provisions isolated `dev` and `personal` browser data directories with shell environment helpers.
 
 Run `uv run workspace policy sync --dry-run` to preview projections. The generated files are
