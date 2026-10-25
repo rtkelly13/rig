@@ -36,7 +36,7 @@
       "icon": "globe"
     },
     "mermaid-toolkit": {
-      "path": "~/code/personal/mermaid-toolkit",
+      "path": "~/code/rtkelly-labs/mermaid-toolkit",
       "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "hide",
       "base_ref": "main",
