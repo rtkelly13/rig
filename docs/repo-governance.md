@@ -157,9 +157,10 @@ those say. Listing a repo is a deliberate act; second-guessing it would make
 the config a suggestion.
 
 This exists because a clone of someone else's repo is indistinguishable from
-your own on disk. `personal/tailwind-nextjs-starter-blog` has `timlrx/...` as
-its origin, and before this filter a cleanup dry run happily proposed deleting
-30+ branches on that third party's repository.
+your own on disk. A clone of `tailwind-nextjs-starter-blog` (now in
+`~/code/external/reference/`) has `timlrx/...` as its origin, and before this
+filter a cleanup dry run happily proposed deleting 30+ branches on that third
+party's repository.
 
 An explicit single path is **not** filtered — naming a repo on the command line
 is itself explicit. Mutating commands carry their own guards regardless.

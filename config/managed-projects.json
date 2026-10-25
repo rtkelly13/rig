@@ -253,13 +253,6 @@
       "enabled": false
     },
     {
-      "name": "tailwind-nextjs-starter-blog",
-      "repo": "git@github.com:timlrx/tailwind-nextjs-starter-blog.git",
-      "description": "Upstream Next.js and Tailwind CSS blogging starter reference repository.",
-      "domain": "Reference Architecture",
-      "stack": "Next.js / React"
-    },
-    {
       "name": "MySQLEFConcurrencyBug",
       "repo": "git@github.com:rtkelly13/MySQLEFConcurrencyBug.git",
       "description": "Reproduction repository for a MySQL EF concurrency issue.",
@@ -343,14 +336,6 @@
       "orca": {
         "group": "rtkelly-labs"
       }
-    },
-    {
-      "name": "lab",
-      "repo": "git@github.com:rtkelly13/lab.git",
-      "description": "Archived web experiments playground. Active experiments now live directly in rig.",
-      "domain": "Web Experiments (Archived)",
-      "stack": "Next.js / React",
-      "enabled": false
     }
   ]
 }
