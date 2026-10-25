@@ -193,7 +193,8 @@
         "Parquet.SourceGenerator",
         "Parquet.TypeProvider",
         "Diffra",
-        "Iceberg.NET"
+        "Iceberg.NET",
+        "mermaid-toolkit"
       ]
     }
   },
@@ -617,7 +618,10 @@
         },
         "rtkelly13": {
           "required": true,
-          "all_repos": true
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault"
+          ]
         }
       }
     }

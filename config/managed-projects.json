@@ -32,7 +32,7 @@
     },
     {
       "name": "mermaid-toolkit",
-      "repo": "git@github.com:rtkelly13/mermaid-toolkit.git",
+      "repo": "git@github.com:rtkelly-labs/mermaid-toolkit.git",
       "description": "Mermaid diagram theme engine and ASCII rendering tools (@rtkelly/mermaid-toolkit).",
       "domain": "Visualization & Diagram Tooling",
       "stack": "Node / TypeScript",

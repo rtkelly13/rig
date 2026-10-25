@@ -115,9 +115,9 @@ def test_shipped_config_github_apps():
     vault_apps = cfg.apps_for_repo("obsidian-vault", "rtkelly13")
     assert len(vault_apps) == 0
 
-    # apps_for_repo should include blog for review apps
+    # apps_for_repo should include blog for review apps, and Vercel, which deploys it
     blog_apps = cfg.apps_for_repo("blog", "rtkelly13")
-    assert len(blog_apps) == 5
+    assert len(blog_apps) == 6
 
 
 @pytest.mark.ci
