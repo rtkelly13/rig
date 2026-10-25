@@ -52,6 +52,12 @@ STANDARD_LABEL_TAXONOMY: list[StandardLabel] = [
     StandardLabel(
         name="breaking-change", color="b60205", description="Backwards-incompatible API or behavioral change"
     ),
+    # Merge gate: a repo whose `regression` status runs the full suite only once a PR carries this.
+    StandardLabel(
+        name="ready-to-merge",
+        color="0e8a16",
+        description="Ready to merge: runs the full regression suite (required status: regression)",
+    ),
 ]
 
 

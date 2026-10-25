@@ -40,7 +40,9 @@ REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],
     "rtkelly13/Parquet.TypeProvider": ["build", "pr-title"],
     # rtkelly-labs organization mappings
-    "rtkelly-labs/design-system": ["ci"],
+    # `ci` is the smoke suite on every push; `regression` is the full one, a commit status that
+    # `regression.yml` holds at pending until the PR is labelled `ready-to-merge`.
+    "rtkelly-labs/design-system": ["ci", "regression"],
     "rtkelly-labs/Parquet.SourceGenerator": ["build", "pr-title"],
     "rtkelly-labs/Parquet.TypeProvider": ["build", "pr-title"],
     "rtkelly-labs/mermaid-toolkit": ["pr-checks"],

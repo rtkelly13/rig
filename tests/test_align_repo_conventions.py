@@ -910,6 +910,44 @@ class TestDiscoverPrCheckNames:
         assert discover_pr_check_names(repo) == {"1": "ci.yml :: 1", "ci": "ci.yml :: verify"}
 
     @pytest.mark.ci
+    def test_a_declared_status_context_counts_as_a_check(self, tmp_path):
+        """A gate held at pending is a commit status, not a job; `STATUS_CONTEXT` names it."""
+        repo = self._write(
+            tmp_path,
+            "regression.yml",
+            """
+            on:
+              pull_request:
+                types: [opened, synchronize, labeled]
+            env:
+              STATUS_CONTEXT: regression
+            jobs:
+              gate:
+                name: gate
+            """,
+        )
+        assert discover_pr_check_names(repo) == {
+            "gate": "regression.yml :: gate",
+            "regression": "regression.yml :: status",
+        }
+
+    @pytest.mark.ci
+    def test_a_status_context_outside_a_pull_request_workflow_is_ignored(self, tmp_path):
+        repo = self._write(
+            tmp_path,
+            "nightly.yml",
+            """
+            on: [push]
+            env:
+              STATUS_CONTEXT: regression
+            jobs:
+              run:
+                name: run
+            """,
+        )
+        assert discover_pr_check_names(repo) == {}
+
+    @pytest.mark.ci
     def test_workflows_without_a_pull_request_trigger_are_ignored(self, tmp_path):
         """A job that never runs on a PR can never satisfy a required check on one."""
         repo = self._write(

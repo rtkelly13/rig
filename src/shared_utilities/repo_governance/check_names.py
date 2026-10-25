@@ -48,6 +48,7 @@ PREFERRED_CHECK_NAMES: dict[str, str] = {
     "e2e": "End-to-end tests through the real interface",
     "visual": "Visual regression / screenshot comparison",
     "smoke": "Post-deploy sanity check against a running deployment",
+    "regression": "Full suite before merge — a commit status, pending until the PR is labelled ready-to-merge",
     "bench": "Performance benchmarks",
     "benchmark": "Performance benchmarks (common alias for bench)",
     "coverage": "Coverage thresholds and reporting",
@@ -148,11 +149,20 @@ class _Job:
 
 
 @dataclass(frozen=True, slots=True)
+class _Env:
+    # The convention for a check that is a commit status rather than a job: the workflow names the
+    # context it posts in a top-level `STATUS_CONTEXT`. A ruleset matches statuses and check runs on
+    # the same string, but only a job's name can be read off the YAML, so the status declares its own.
+    STATUS_CONTEXT: Lenient[str] = None
+
+
+@dataclass(frozen=True, slots=True)
 class _Workflow:
     """The parts of a workflow file the check-name lint reads."""
 
     on: Triggers = ()
     jobs: Lenient[dict[KeyText, Lenient[_Job]]] = None
+    env: Lenient[_Env] = None
 
 
 def _load_workflow(path: pathlib.Path) -> _Workflow | None:
@@ -174,6 +184,10 @@ def discover_pr_check_names(repo_path: pathlib.Path) -> dict[str, str]:
     The check name GitHub shows — and that a ruleset matches on — is a job's `name:`, falling
     back to its job id. Only workflows triggered by `pull_request` are considered, because a
     job that never runs on a PR can never satisfy a required check on one.
+
+    A workflow's `env.STATUS_CONTEXT` counts too, as "workflow file :: status": a commit status it
+    posts, such as design-system's `regression`, which stays pending until a PR is labelled
+    `ready-to-merge`. That gate cannot be a job, because a job skipped by its `if:` reports Success.
     """
     found: dict[str, str] = {}
     workflows_dir = repo_path / ".github" / "workflows"
@@ -188,5 +202,8 @@ def discover_pr_check_names(repo_path: pathlib.Path) -> dict[str, str]:
         for job_id, job in workflow.jobs.items():
             name = job.name if job is not None and job.name is not None else job_id
             found.setdefault(name, f"{path.name} :: {job_id}")
+
+        if workflow.env is not None and workflow.env.STATUS_CONTEXT:
+            found.setdefault(workflow.env.STATUS_CONTEXT, f"{path.name} :: status")
 
     return found
