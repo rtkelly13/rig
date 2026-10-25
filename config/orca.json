@@ -18,7 +18,7 @@
       "icon": "terminal"
     },
     "design-system": {
-      "path": "~/code/personal/design-system",
+      "path": "~/code/rtkelly-labs/design-system",
       "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "show",
       "base_ref": "main",
