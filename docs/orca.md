@@ -1,0 +1,126 @@
+# Orca
+
+Orca (`/Applications/Orca.app`, CLI `orca`) runs the agent terminals and worktrees for the
+personal estate. `config/orca.json` declares how it should be set up; `workspace orca
+doctor` checks the install against it, and `workspace orca sync` remediates and applies
+per-repo configuration.
+
+```bash
+uv run workspace orca doctor          # table; exits 1 on any failure
+uv run workspace orca doctor --json
+
+uv run workspace orca sync            # dry-run: preview changes against Orca
+uv run workspace orca sync --apply    # apply planned changes
+uv run workspace orca sync --apply --repo rig  # target a specific repo
+```
+
+## What `config/orca.json` declares
+
+| Key | Meaning |
+|---|---|
+| `agent_args` | Extra arguments Orca adds when it launches each agent (`agentDefaultArgs`). `""` means none. Agents left out are not checked. |
+| `workspace_dir` | Where Orca creates its worktrees (`~` is expanded). |
+| `repos.<name>.path` | Optional filesystem path to repo (defaults to `<estate_root>/<name>`). |
+| `repos.<name>.setup` | The setup script each new Orca worktree should run. The repo's committed `orca.yaml` should declare it (see below). |
+| `repos.<name>.archive` | The archive script, run when a worktree is archived; same rule as `setup`. |
+| `repos.<name>.external_worktree_visibility` | `show`, `hide` or `inherit`: whether worktrees Orca did not create appear in the sidebar. |
+| `repos.<name>.base_ref` | Default base ref for future worktrees (e.g. `main`). |
+| `repos.<name>.worktree_base_path` | Orca's per-repo Worktree Location. Relative paths resolve from the repo root; `""` means the global workspace folder. |
+| `repos.<name>.color` | Hex badge color (e.g. `#6366f1`). |
+| `repos.<name>.icon` | Lucide icon name (e.g. `terminal`, `palette`), emoji (`emoji:🛠️`), or image URL. |
+
+Repo names are Orca display names, which match the `managed-projects.json` names. The
+doctor also warns about any managed project cloned under the estate root but not
+registered in Orca.
+
+Current policy: Claude launches **without** `--dangerously-skip-permissions`; OpenCode
+launches with `--auto`; Antigravity (`agy`) with `--dangerously-skip-permissions`.
+
+## Where the doctor reads from
+
+- **Settings**: the newest `profile-state.db.backup.*.db` in Orca's profile folder
+  (`~/Library/Application Support/orca/profiles/local-default` on macOS; override with
+  `ORCA_PROFILE_DIR`). Orca holds the live `profile-state.db` open and rewrites it, so the
+  doctor never opens it. It reports the backup's age and warns past 24 hours.
+- **Repos**: `orca repo list --json`, which is safe while Orca runs.
+
+## Worktrees under each repo's `temp/`
+
+Every managed repo gitignores `temp/`, and `worktree_base_path: "temp"` makes Orca create new
+worktrees there instead of under `workspace_dir`. Orca's "nest workspaces" setting (on here)
+still adds the repo's folder name, so a new rig worktree lands at
+`~/code/personal/rig/temp/rig/<name>`; with nesting off it is `temp/<name>`. That setting is
+global and only changes in Orca's Settings. Existing worktrees stay where they are.
+
+## Setup and archive scripts belong in `orca.yaml`
+
+Orca reads `orca.yaml` from the root of each new worktree:
+
+```yaml
+scripts:
+  setup: |
+    set -e
+    mkdir -p temp
+    [ -e TODO.md ] || printf '# TODO: %s\n\n- [ ] Local tasks and notes (gitignored)\n' "$(git branch --show-current)" > TODO.md
+    uv sync && pnpm install
+```
+
+Each managed repo's setup starts with `set -e`, so the first failure fails the setup,
+then the same two lines: they create the gitignored `temp/`
+scratch folder and a gitignored `TODO.md` naming the branch, then install dependencies.
+
+Orca also keeps its own local script per repo, in its per-repo settings.
+`commandSourcePolicy` chooses between them, and when it is unset **any local script wins and
+`orca.yaml` is ignored**. So the doctor reports a script as:
+
+| Status | Meaning |
+|---|---|
+| OK | `orca.yaml` declares it and Orca uses it |
+| WARN | it runs, but only from Orca's local settings, or a local copy overrides `orca.yaml` |
+| FAIL | a new worktree would run something else, or nothing |
+
+Because `orca.yaml` is read from the worktree, it takes effect once it is committed on the
+base branch. The doctor reads `orca.yaml` from the repo's checkout at its registered path, so a
+file there that is not yet committed reads OK while new worktrees will not get it. `sync` never writes repo files and never copies scripts from
+`config/orca.json` into Orca; add `orca.yaml` to a repo through a PR.
+
+## Fixing what it finds: `sync`
+
+`workspace orca sync` plans changes and makes them with `--apply`. It sends only the fields
+that differ:
+
+1. **Unregistered repos**: `orca repo add --path <path>`. Run `sync` again for their settings.
+2. **External worktrees and base ref**: `orca repo set` and `orca repo set-base-ref`.
+3. **Badge colour, icon and worktree location**: no CLI command exists, so these use `repo.update`, the call
+   Orca's own CLI makes over the running app's socket, authenticated with the token in
+   `orca-runtime.json`. It is not a documented interface. It needs Orca running; when the
+   socket refuses or is unreachable the row is an error, not a silent success.
+4. **Local scripts shadowing `orca.yaml`**: cleared through `repo.update`, and
+   `commandSourcePolicy` set to `shared-only`. Orca replaces `hookSettings` whole, so the
+   other hook settings are read first and sent back unchanged. A local script with no
+   `orca.yaml` equivalent is never cleared; that row is `manual`.
+5. **Scripts `orca.yaml` lacks**: `manual`, with the script to commit.
+6. **Agent arguments and workspace folder**: change these in Orca's Settings.
+
+## Restoring agent sessions into Orca
+
+Open a session as a terminal tab in the worktree it belongs to:
+
+```bash
+orca terminal create --worktree path:<dir> --title "<name>" --command "<resume command>"
+```
+
+The command is typed as given, so it bypasses `agentDefaultArgs`.
+
+| Agent | Resume command | Folder-scoped? |
+|---|---|---|
+| Claude | `claude --resume <id>` | Apparently not: `--resume <id> --fork-session` from another folder loaded the session and saved under the new folder (Claude Code 2.1.310); plain `--resume` should match. Claude memory is per repo, so copy notes when moving sessions out of `~/code/personal`. |
+| Antigravity | `agy --conversation <uuid> --dangerously-skip-permissions` | No. The conversation still records its old folder, so tell it where it now is. |
+| OpenCode | `opencode --auto -s <id>` | **Yes.** `-s` creates an empty session when the id is not in the current folder's project, so launch from the original folder or start fresh with a recap. |
+
+`desktop-manager claude-sessions list --json` lists recent Claude sessions with where each
+was last working. Warp's history of agent launches and their folders is in the `commands`
+table of `warp.sqlite` under `~/Library/Group Containers/*.dev.warp/`.
+
+A first launch in a new folder stops at the agent's "trust this folder" prompt; answer it
+in the tab.

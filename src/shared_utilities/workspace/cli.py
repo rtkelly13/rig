@@ -29,6 +29,7 @@ from shared_utilities.workspace.engine import (
     sync_estate_code_workspace,
     sync_estate_router,
 )
+from shared_utilities.workspace.orca_cli import orca_cli
 from shared_utilities.workspace.packages_cli import packages_cli
 from shared_utilities.workspace.repo_resolver import check_estate_repos
 
@@ -43,6 +44,7 @@ app.add_typer(policy_cli, name="policy")
 app.add_typer(ci_cli, name="ci")
 app.add_typer(packages_cli, name="packages")
 app.add_typer(packages_cli, name="artifacts")
+app.add_typer(orca_cli, name="orca")
 gitignore_app = typer.Typer(
     name="gitignore",
     help="Audit and synchronize common .gitignore rules across estate repositories.",

@@ -1,0 +1,57 @@
+{
+  "agent_args": {
+    "claude": "",
+    "claude-agent-teams": "",
+    "openclaude": "",
+    "opencode": "--auto",
+    "antigravity": "--dangerously-skip-permissions"
+  },
+  "workspace_dir": "~/orca/workspaces",
+  "repos": {
+    "rig": {
+      "path": "~/code/personal/rig",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\nuv sync && pnpm install",
+      "external_worktree_visibility": "show",
+      "base_ref": "main",
+      "worktree_base_path": "temp",
+      "color": "#6366f1",
+      "icon": "terminal"
+    },
+    "design-system": {
+      "path": "~/code/rtkelly-labs/design-system",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
+      "external_worktree_visibility": "show",
+      "base_ref": "main",
+      "worktree_base_path": "temp",
+      "color": "#ec4899",
+      "icon": "palette"
+    },
+    "blog": {
+      "path": "~/code/personal/blog",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
+      "external_worktree_visibility": "hide",
+      "base_ref": "main",
+      "worktree_base_path": "temp",
+      "color": "#14b8a6",
+      "icon": "globe"
+    },
+    "mermaid-toolkit": {
+      "path": "~/code/rtkelly-labs/mermaid-toolkit",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
+      "external_worktree_visibility": "hide",
+      "base_ref": "main",
+      "worktree_base_path": "temp",
+      "color": "#f97316",
+      "icon": "layout"
+    },
+    "blobflags": {
+      "path": "~/code/personal/blobflags",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ndotnet tool restore\ndotnet restore blobflags.slnx\n(cd src/BlobFlags.Client && npm ci)",
+      "external_worktree_visibility": "hide",
+      "base_ref": "main",
+      "worktree_base_path": "temp",
+      "color": "#8b5cf6",
+      "icon": "flag"
+    }
+  }
+}
