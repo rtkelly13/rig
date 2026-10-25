@@ -34,6 +34,8 @@ from shared_utilities.repo_governance.github_rulesets import (
     AlignResult,
     BranchProtectionResult,
     RepoSettingsResult,
+    align_github_ruleset,
+    ruleset_drift,
 )
 from shared_utilities.repo_governance.gitignore_manager import GitignoreInspection
 from shared_utilities.repo_governance.repo_discovery import OwnerInspection, RepoFound
@@ -1224,6 +1226,58 @@ class TestRulesetPayloadDeclaresEveryPullRequestParameter:
         assert rule["parameters"]["required_status_checks"] == [
             {"context": c} for c in REPO_REQUIRED_CHECKS_MAP["rtkelly13/design-system"]
         ]
+
+
+class TestRulesetDrift:
+    """An active ruleset is compared with the declared one, not assumed current because it exists."""
+
+    REPO = "rtkelly-labs/design-system"
+
+    def _live(self, drop: str | None = None, extra_approval: bool = False) -> str:
+        payload = build_ruleset_payload(self.REPO)
+        rules = [r for r in payload["rules"] if r["type"] != drop]
+        for r in rules:
+            if r["type"] == "pull_request":
+                r["parameters"]["require_extra_approval_for_unattributed_changes"] = extra_approval
+                # GitHub returns parameters the payload never sets; they must not read as drift.
+                r["parameters"]["allowed_merge_methods"] = ["squash"]
+            if r["type"] == "required_status_checks":
+                for check in r["parameters"]["required_status_checks"]:
+                    check["integration_id"] = 15368
+        return json.dumps({"id": 1, "name": "Main Branch Governance Ruleset", "rules": rules})
+
+    @pytest.mark.ci
+    def test_a_ruleset_matching_the_declaration_has_no_drift(self):
+        assert ruleset_drift(self.REPO, self._live()) == []
+
+    @pytest.mark.ci
+    def test_a_missing_rule_and_a_changed_parameter_are_both_drift(self):
+        drift = ruleset_drift(self.REPO, self._live(drop="required_status_checks", extra_approval=True))
+        assert "missing rule required_status_checks" in drift
+        assert any(line.startswith("pull_request:") for line in drift)
+
+    @pytest.mark.ci
+    def test_align_updates_an_active_ruleset_that_drifted(self):
+        listing = MagicMock(
+            stdout=json.dumps([{"id": 7, "name": "Main Branch Governance Ruleset", "enforcement": "active"}])
+        )
+        detail = MagicMock(stdout=self._live(drop="required_linear_history"))
+        with patch("subprocess.run", side_effect=[listing, detail]):
+            res = align_github_ruleset(self.REPO, dry_run=True)
+        assert res.status == "dry_run"
+        assert res.action == "PUT"
+        assert res.drift == ("missing rule required_linear_history",)
+
+    @pytest.mark.ci
+    def test_align_leaves_an_active_ruleset_that_matches(self):
+        listing = MagicMock(
+            stdout=json.dumps([{"id": 7, "name": "Main Branch Governance Ruleset", "enforcement": "active"}])
+        )
+        detail = MagicMock(stdout=self._live())
+        with patch("subprocess.run", side_effect=[listing, detail]) as run:
+            res = align_github_ruleset(self.REPO)
+        assert res.status == "already_active"
+        assert run.call_count == 2
 
 
 # ---------------------------------------------------------------------------

@@ -319,6 +319,7 @@ def enforce(
     table.add_column("Pinned SHAs", style="bold")
 
     private_manual_links: dict[str, str] = {}
+    ruleset_drift: dict[str, tuple[str, ...]] = {}
 
     for target in targets:
         exist_res = inspect_repo_exists(target)
@@ -397,6 +398,8 @@ def enforce(
 
         if prot_res.url is not None:
             private_manual_links[repo_name] = prot_res.url
+        if ruleset_res.drift:
+            ruleset_drift[repo_name] = ruleset_res.drift
 
         table.add_row(
             target.name,
@@ -413,6 +416,10 @@ def enforce(
         )
 
     console.print(table)
+    for repo_name, drift in ruleset_drift.items():
+        console.print(f"\n[bold yellow]Ruleset drift on {repo_name} (dry run — would update):[/bold yellow]")
+        for line in drift:
+            console.print(f"   - {line}", style="yellow", markup=False, highlight=False)
     console.print("\n[bold green]✓ Conventions Enforcement Complete![/bold green]")
 
     if private_manual_links:

@@ -135,6 +135,8 @@ class AlignResult:
     url: str | None = None
     action: str | None = None
     ruleset: str | None = None
+    # Where a live ruleset differs from the declared one: what the update would change.
+    drift: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +173,80 @@ class _Ruleset:
     name: str | None = None
     enforcement: str | None = None
     id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _StatusCheck:
+    context: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _RuleParameters:
+    """The rule parameters `build_ruleset_payload` declares. GitHub returns more; those are ignored."""
+
+    required_status_checks: list[_StatusCheck] | None = None
+    strict_required_status_checks_policy: bool | None = None
+    required_approving_review_count: int | None = None
+    dismiss_stale_reviews_on_push: bool | None = None
+    require_code_owner_review: bool | None = None
+    require_last_push_approval: bool | None = None
+    required_review_thread_resolution: bool | None = None
+    require_extra_approval_for_unattributed_changes: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    type: str = ""
+    parameters: _RuleParameters | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RulesetRules:
+    rules: list[_Rule] = field(default_factory=list[_Rule])
+
+
+def _ruleset_shape(ruleset: _RulesetRules) -> dict[str, str]:
+    """{rule type: what it declares}, comparable between the payload and what GitHub holds."""
+    shape: dict[str, str] = {}
+    for rule in ruleset.rules:
+        params = rule.parameters
+        if params is None:
+            shape[rule.type] = ""
+            continue
+        checks = sorted(c.context for c in params.required_status_checks or [])
+        shape[rule.type] = repr(
+            (
+                checks,
+                params.strict_required_status_checks_policy,
+                params.required_approving_review_count,
+                params.dismiss_stale_reviews_on_push,
+                params.require_code_owner_review,
+                params.require_last_push_approval,
+                params.required_review_thread_resolution,
+                params.require_extra_approval_for_unattributed_changes,
+            )
+        )
+    return shape
+
+
+def ruleset_drift(repo_name: str, live_json: str) -> list[str]:
+    """What the live ruleset lacks or holds differently from `build_ruleset_payload`, one line each.
+
+    Existence was all `align_github_ruleset` used to check, so a ruleset created once never took a
+    later change: design-system's ran for months with no required checks at all, and with an
+    extra-approval rule that made its owner's own PRs unmergeable.
+    """
+    declared = _ruleset_shape(decode_json(_RulesetRules, json.dumps(build_ruleset_payload(repo_name))))
+    live = _ruleset_shape(decode_json(_RulesetRules, live_json))
+    drift: list[str] = []
+    for rule_type, want in declared.items():
+        have = live.get(rule_type)
+        if have is None:
+            drift.append(f"missing rule {rule_type}")
+        elif have != want:
+            drift.append(f"{rule_type}: live {have} != declared {want}")
+    drift.extend(f"undeclared rule {rule_type}" for rule_type in live if rule_type not in declared)
+    return drift
 
 
 def build_ruleset_payload(repo_name: str) -> JsonObject:
@@ -422,22 +498,28 @@ def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
 
 
 def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
-    """Applies or updates Main Branch Governance Ruleset via gh api."""
+    """Applies the Main Branch Governance Ruleset, or updates it where it has drifted from the declared one."""
     existing = inspect_github_ruleset(repo_name)
-    if existing.status == "ACTIVE":
-        return AlignResult(status="already_active")
     if existing.status == "N/A (Private Repo)":
         return AlignResult(status="skipped (private repo restriction)")
 
     cmd_type = "POST"
     api_endpoint = f"repos/{repo_name}/rulesets"
     ruleset_id = existing.id
+    drift: list[str] = []
     if ruleset_id:
         cmd_type = "PUT"
         api_endpoint = f"repos/{repo_name}/rulesets/{ruleset_id}"
+        try:
+            live = subprocess.run(["gh", "api", api_endpoint], capture_output=True, text=True, check=True)
+        except subprocess.CalledProcessError as e:
+            return AlignResult(status="error", error=stderr_text(e).strip())
+        drift = ruleset_drift(repo_name, live.stdout)
+        if not drift:
+            return AlignResult(status="already_active")
 
     if dry_run:
-        return AlignResult(status="dry_run", action=cmd_type)
+        return AlignResult(status="dry_run", action=cmd_type, drift=tuple(drift))
 
     try:
         subprocess.run(
