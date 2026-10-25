@@ -17,9 +17,11 @@ Apply non-destructive union merges when configuring AI coding tools:
 Run `uv run workspace policy sync --dry-run` to preview projections. The generated files are
 adapters for each harness; `config/cli-allowlists.json` remains the source of truth.
 
-For agent execution, use `uv run workspace policy exec -- uv run pytest` (with command arguments
-before the `--` separator). The wrapper executes direct argv only. Local and external commands
-need `--approve`; denied commands cannot be overridden by this wrapper.
+Nothing is installed into a harness's runtime. `workspace policy exec` and the
+`estate-guard` plugin were both removed: each re-implemented a decision the harness
+already makes, and the plugin broke silently when OpenCode moved from its v1 to its v2
+plugin API. Harnesses enforce the projected rules themselves — see
+[ADR 0021](0021-projections-not-runtime-interposition.md).
 
 ### Session-end ledger
 

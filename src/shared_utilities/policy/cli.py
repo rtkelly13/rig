@@ -9,9 +9,8 @@ from rich.console import Console
 from rich.table import Table
 
 from shared_utilities.policy.engine import audit_project_commands, check_command, load_policy, summarize_history
-from shared_utilities.policy.models import CommandRisk, ProjectionStatus
+from shared_utilities.policy.models import ProjectionStatus
 from shared_utilities.policy.projections import project_native_permissions
-from shared_utilities.policy.runner import parse_direct_command, run_policy_command
 
 policy_cli = typer.Typer(name="policy", help="Audit and manage estate-wide CLI allowlists.", no_args_is_help=True)
 console = Console()
@@ -40,28 +39,6 @@ def check(command: str = typer.Argument(..., help="Command string to classify.")
     console.print(f"{risk.value}: {command}")
     if risk.value == "denied":
         raise typer.Exit(code=1)
-
-
-@policy_cli.command("exec")
-def exec_command(
-    command: list[str] = typer.Argument(..., metavar="COMMAND"),
-    approve: bool = typer.Option(False, "--approve", help="Approve local or external policy tiers."),
-    cwd: Path = typer.Option(Path.cwd(), "--cwd", help="Working directory for the direct subprocess."),
-) -> None:
-    """Execute one policy-approved command without a shell."""
-    try:
-        parsed = parse_direct_command(command)
-        risk = check_command(" ".join(parsed), load_policy())
-        if risk is CommandRisk.DENIED:
-            console.print("[red]Denied by estate policy.[/red]")
-            raise typer.Exit(code=1)
-        if risk is not CommandRisk.SAFE and not approve:
-            console.print(f"[yellow]{risk.value.title()} command requires --approve.[/yellow]")
-            raise typer.Exit(code=2)
-        raise typer.Exit(run_policy_command(parsed, approve=approve, cwd=cwd))
-    except (OSError, PermissionError, ValueError) as exc:
-        console.print(f"[red]Cannot execute command:[/red] {exc}")
-        raise typer.Exit(code=2) from exc
 
 
 @policy_cli.command("audit")

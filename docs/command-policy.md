@@ -6,12 +6,14 @@ projection of it.
 - **Source of truth**: [`config/cli-allowlists.json`](../config/cli-allowlists.json)
 - **Classifier**: [`src/shared_utilities/policy/engine.py`](../src/shared_utilities/policy/engine.py)
 - **Projections**: [`src/shared_utilities/policy/projections.py`](../src/shared_utilities/policy/projections.py)
-- **Runtime guard**: [`plugins/opencode/estate-guard.ts`](../plugins/opencode/estate-guard.ts)
 
 Nothing here is hand-authored per harness. A rule added to the JSON reaches Claude
 Code, Antigravity, OpenCode and Codex the next time `workspace policy sync` runs.
 Hand-adding rules to `~/.config/opencode/opencode.jsonc` is how the policy drifted
 before; those strays were folded back in by #193.
+
+There is no runtime hook in any harness. See
+[ADR 0021](adr/0021-projections-not-runtime-interposition.md) for why.
 
 ## Commands
 
@@ -19,7 +21,6 @@ before; those strays were folded back in by #193.
 uv run workspace policy check -- "<command>"   # classify one command
 uv run workspace policy sync                   # project into every harness config
 uv run workspace policy sync --dry-run         # show the diff without writing
-uv run workspace policy exec -- <command>      # run it, refused unless allowed
 ```
 
 ## Risk tiers
@@ -84,16 +85,19 @@ Everything that mutates stays unlisted, so the harness prompts:
 | `git -C *`, `pnpm --filter/-F/--dir/-C` | Directory-escape flags. Set the working directory (`Cwd`) and run the command directly. |
 | `gh auth refresh/logout/token*`, `gh repo delete*` | Credential and repository destruction. |
 
-## Runtime guard: no chaining
+## Chaining and substitution
 
-`estate-guard.ts` runs before the `shell` tool executes, on top of the projections.
-It refuses two things the projections cannot express:
+Agents run **one command per call**. That is a rule about how commands are written,
+not something we enforce by interposing on execution: every harness that matters now
+parses a command into its constituent parts and evaluates each one before running
+anything. OpenCode, for example, scans the command with a shell parser and asserts
+permission against every parsed command, denying the call if **any** part is denied.
+So `git status && rm -rf ~` is not classified by its first token — the `rm -rf` tail
+matches the `deny` rule and the whole call is blocked, `--auto` or not.
 
-1. **Chaining and substitution** — `;`, `&&`, `||`, `$(...)`, backticks, newlines.
-   A chain is classified by its first token, so `git status && rm -rf ~` would be
-   auto-approved as `safe`. Agents run one command per call instead.
-2. **Hard-denied prefixes** — the `denied` tier above, enforced even under
-   `opencode --auto`, which otherwise auto-approves anything not explicitly denied.
+Keeping the rule matters for a different reason: a chain hides intent from a reviewer,
+defeats prefix-shaped approvals, and turns one unreadable call into five effects. It is
+written into `AGENTS.md` and the skills for that reason.
 
 Because `--auto` auto-approves the `ask` tier, `denied` is the only tier that still
 stops an agent. That is the trade: fewer interruptions, at the cost of the prompt

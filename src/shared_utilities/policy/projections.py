@@ -44,36 +44,15 @@ class NativeProjection:
                 return _apply_codex(self.path, policy, dry_run)
             data = _load_json(self.path)
             rendered = _render_json_config(self.system, data, policy)
-            plugin_changed = False
-            if self.system == "opencode":
-                plugin_changed = _sync_opencode_plugin(self.path.parent, dry_run)
-            if rendered == data and not plugin_changed:
+            if rendered == data:
                 return ProjectionResult(self.system, self.path, ProjectionStatus.UNCHANGED, "Already up to date.")
             if dry_run:
                 return ProjectionResult(self.system, self.path, ProjectionStatus.DRY_RUN, "Would update native rules.")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(rendered, indent=2) + "\n", encoding="utf-8")
-            if self.system == "opencode":
-                _sync_opencode_plugin(self.path.parent, dry_run=False)
             return ProjectionResult(self.system, self.path, ProjectionStatus.APPLIED, "Updated native rules.")
         except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
             return ProjectionResult(self.system, self.path, ProjectionStatus.FAILED, str(exc))
-
-
-def _sync_opencode_plugin(config_dir: Path, dry_run: bool) -> bool:
-    """Ensure the lightweight estate guard plugin is deployed to opencode plugins directory."""
-    plugin_source = Path(__file__).resolve().parents[3] / "plugins" / "opencode" / "estate-guard.ts"
-    if not plugin_source.is_file():
-        return False
-    target_plugin = config_dir / "plugins" / "estate-guard.ts"
-    source_content = plugin_source.read_text(encoding="utf-8")
-    existing_content = target_plugin.read_text(encoding="utf-8") if target_plugin.is_file() else None
-    if existing_content == source_content:
-        return False
-    if not dry_run:
-        target_plugin.parent.mkdir(parents=True, exist_ok=True)
-        target_plugin.write_text(source_content, encoding="utf-8")
-    return True
 
 
 def get_native_projection(system: str, home: Path | None = None) -> NativeProjection:

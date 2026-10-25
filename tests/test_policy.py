@@ -2,14 +2,12 @@
 
 import json
 from pathlib import Path
-from subprocess import CompletedProcess
 
 import pytest
 
 from shared_utilities.policy.engine import audit_project_commands, check_command, load_policy, summarize_history
 from shared_utilities.policy.models import CommandRisk, ProjectionStatus
 from shared_utilities.policy.projections import project_native_permissions
-from shared_utilities.policy.runner import parse_direct_command, run_policy_command
 from shared_utilities.typed_json import decode, decode_json
 
 
@@ -151,15 +149,7 @@ def test_native_projections_preserve_user_configuration_and_are_idempotent(tmp_p
     assert '"external_directory"' in opencode_content
     assert '"~/code/**": "allow"' in opencode_content
     assert '"uv run pytest *": "allow"' in opencode_content
-    plugin = opencode.parent / "plugins" / "estate-guard.ts"
-    assert plugin.is_file()
-    plugin_content = plugin.read_text(encoding="utf-8")
-    # The installed plugin must use the OpenCode 2 plugin API. V1 exports a named
-    # factory returning string-keyed hooks, which OpenCode 2 refuses to load.
-    assert "export default Plugin.define({" in plugin_content
-    assert 'id: "estate-guard"' in plugin_content
-    assert 'ctx.tool.hook("execute.before"' in plugin_content
-    assert '"tool.execute.before"' not in plugin_content
+    assert not (opencode.parent / "plugins" / "estate-guard.ts").exists()
     assert 'pattern=["custom"]' in codex.read_text(encoding="utf-8")
     assert "BEGIN shared-utilities policy" in codex.read_text(encoding="utf-8")
     assert '"theme": "dark"' in antigravity.read_text(encoding="utf-8")
@@ -261,32 +251,3 @@ def test_read_only_families_stay_safe_after_hardening():
     assert check_command("agent-browser run open https://example.com", policy) is CommandRisk.SAFE
     assert check_command("agent-browser run click @e1", policy) is CommandRisk.SAFE
     assert check_command("agent-browser run snapshot -i", policy) is CommandRisk.SAFE
-
-
-@pytest.mark.ci
-def test_direct_command_parser_rejects_shell_composition():
-    with pytest.raises(ValueError, match="shell operators"):
-        parse_direct_command(["uv", "run", "pytest", "&&", "git", "push"])
-    with pytest.raises(ValueError, match="shell operators"):
-        parse_direct_command(["uv", "run", "pytest", "$(touch", "marker)"])
-
-
-@pytest.mark.ci
-def test_policy_runner_requires_approval_and_uses_argv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    calls: list[tuple[list[str], Path | None, bool]] = []
-
-    def fake_run(command: list[str], *, cwd: Path | None, check: bool, shell: bool) -> CompletedProcess[str]:
-        calls.append((command, cwd, shell))
-        return CompletedProcess(command, 7)
-
-    monkeypatch.setattr("shared_utilities.policy.runner.subprocess.run", fake_run)
-
-    with pytest.raises(PermissionError, match="require --approve"):
-        run_policy_command(["uv", "run", "ruff", "format"], cwd=tmp_path)
-    with pytest.raises(PermissionError, match="denied"):
-        run_policy_command(["git", "reset", "--hard", "HEAD"], approve=True, cwd=tmp_path)
-
-    result = run_policy_command(["uv", "run", "pytest", "tests"], cwd=tmp_path)
-
-    assert result == 7
-    assert calls == [(["uv", "run", "pytest", "tests"], tmp_path, False)]
