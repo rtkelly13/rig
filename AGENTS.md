@@ -194,7 +194,7 @@ pulumi preview
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction
   - [Skills catalog](docs/skills-catalog.md) — Curated skill families and overlap decisions
-  - [CLI allowlists](config/cli-allowlists.json) — Estate-wide command policy
+  - [Command policy](docs/command-policy.md) — risk tiers, what is auto-approved, and the harness projection boundary ([source of truth](config/cli-allowlists.json))
 
 
 ## 🛑 Repository Conventions & Workflow Policy
