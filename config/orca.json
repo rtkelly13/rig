@@ -10,7 +10,7 @@
   "repos": {
     "rig": {
       "path": "~/code/personal/rig",
-      "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\nuv sync && pnpm install",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\nuv sync && pnpm install",
       "external_worktree_visibility": "show",
       "base_ref": "main",
       "worktree_base_path": "temp",
@@ -19,7 +19,7 @@
     },
     "design-system": {
       "path": "~/code/rtkelly-labs/design-system",
-      "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "show",
       "base_ref": "main",
       "worktree_base_path": "temp",
@@ -28,7 +28,7 @@
     },
     "blog": {
       "path": "~/code/personal/blog",
-      "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "hide",
       "base_ref": "main",
       "worktree_base_path": "temp",
@@ -37,7 +37,7 @@
     },
     "mermaid-toolkit": {
       "path": "~/code/rtkelly-labs/mermaid-toolkit",
-      "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "hide",
       "base_ref": "main",
       "worktree_base_path": "temp",
@@ -46,7 +46,7 @@
     },
     "blobflags": {
       "path": "~/code/personal/blobflags",
-      "setup": "mkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ndotnet tool restore && dotnet restore blobflags.slnx\n(cd src/BlobFlags.Client && npm ci)",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ndotnet tool restore\ndotnet restore blobflags.slnx\n(cd src/BlobFlags.Client && npm ci)",
       "external_worktree_visibility": "hide",
       "base_ref": "main",
       "worktree_base_path": "temp",

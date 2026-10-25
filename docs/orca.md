@@ -59,12 +59,14 @@ Orca reads `orca.yaml` from the root of each new worktree:
 ```yaml
 scripts:
   setup: |
+    set -e
     mkdir -p temp
     [ -e TODO.md ] || printf '# TODO: %s\n\n- [ ] Local tasks and notes (gitignored)\n' "$(git branch --show-current)" > TODO.md
     uv sync && pnpm install
 ```
 
-Each managed repo's setup starts with the same two lines: they create the gitignored `temp/`
+Each managed repo's setup starts with `set -e`, so the first failure fails the setup,
+then the same two lines: they create the gitignored `temp/`
 scratch folder and a gitignored `TODO.md` naming the branch, then install dependencies.
 
 Orca also keeps its own local script per repo, in its per-repo settings.
