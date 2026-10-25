@@ -42,7 +42,7 @@ from rich.console import Console
 from rich.table import Table
 
 from shared_utilities.estate import apps as apps_mod
-from shared_utilities.estate import apps_windows, discovery, locate, shelve_cli, tiers_cli, volume_report
+from shared_utilities.estate import apps_windows, discovery, locate, orca_cli, shelve_cli, tiers_cli, volume_report
 from shared_utilities.estate import downloads as downloads_mod
 from shared_utilities.estate import reclaim as reclaim_mod
 from shared_utilities.estate import risk as risk_mod
@@ -695,6 +695,7 @@ def downloads_command(
 
 _ = app.command(name="prune-caches")(tiers_cli.prune_caches)
 _ = app.command(name="decisions")(tiers_cli.decisions)
+_ = app.command(name="orca")(orca_cli.orca_layout)
 
 
 @app.command()

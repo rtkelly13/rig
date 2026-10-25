@@ -5,7 +5,10 @@
       "repo": "git@github.com:rtkelly13/blog.git",
       "description": "Personal blog (ryankelly.dev), technical articles, interactive talks, and content platform.",
       "domain": "Web & Content Platform",
-      "stack": "Next.js / TypeScript"
+      "stack": "Next.js / TypeScript",
+      "orca": {
+        "group": "personal/knowledge"
+      }
     },
     {
       "name": "design-system",
@@ -21,14 +24,20 @@
           "workflow": "publish-package.yml",
           "auth": "oidc"
         }
-      ]
+      ],
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     },
     {
       "name": "rig",
       "repo": "git@github.com:rtkelly13/rig.git",
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
       "domain": "Developer Tooling & Estate Governance",
-      "stack": "Python / uv"
+      "stack": "Python / uv",
+      "orca": {
+        "group": ""
+      }
     },
     {
       "name": "mermaid-toolkit",
@@ -44,14 +53,20 @@
           "workflow": "release.yml",
           "auth": "token"
         }
-      ]
+      ],
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     },
     {
       "name": "obsidian-vault",
       "repo": "git@github.com:rtkelly13/obsidian-vault.git",
       "description": "Primary Obsidian vault repository for personal knowledge management.",
       "domain": "Knowledge Management",
-      "stack": "Markdown / Obsidian"
+      "stack": "Markdown / Obsidian",
+      "orca": {
+        "group": "personal/knowledge"
+      }
     },
     {
       "name": "the-vault-system",
@@ -88,7 +103,10 @@
           "workflow": "release.yml",
           "auth": "oidc"
         }
-      ]
+      ],
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     },
     {
       "name": "Parquet.TypeProvider",
@@ -104,14 +122,20 @@
           "workflow": "release.yml",
           "auth": "oidc"
         }
-      ]
+      ],
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     },
     {
       "name": "ProceduralGeneration3DMazes",
       "repo": "git@github.com:rtkelly13/ProceduralGeneration3DMazes.git",
       "description": "Procedural 3D maze generation system built with Godot 4 and C#.",
       "domain": "Game Development & Procedural Algorithms",
-      "stack": "Godot 4 / C#"
+      "stack": "Godot 4 / C#",
+      "orca": {
+        "group": "personal/apps"
+      }
     },
     {
       "name": "Resultful",
@@ -127,7 +151,10 @@
           "workflow": "ci.yml",
           "auth": "token"
         }
-      ]
+      ],
+      "orca": {
+        "group": "Resultful"
+      }
     },
     {
       "name": "FluentAssertions.Resultful",
@@ -164,28 +191,50 @@
           "workflow": "ci.yml",
           "auth": "token"
         }
-      ]
+      ],
+      "orca": {
+        "group": "Resultful"
+      }
     },
     {
       "name": "blobflags",
       "repo": "git@github.com:rtkelly13/blobflags.git",
       "description": "Self-hosted feature flagging system backed by blob storage.",
       "domain": "Infrastructure & Feature Flagging",
-      "stack": ".NET 10 / C#"
+      "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "personal/tooling"
+      }
     },
     {
       "name": "ynab-budget-companion",
       "repo": "git@github.com:rtkelly13/ynab-budget-companion.git",
       "description": "Local personal budget companion with FastAPI backend and React frontend.",
       "domain": "Personal Finance & Full-Stack Application",
-      "stack": "FastAPI / React"
+      "stack": "FastAPI / React",
+      "orca": {
+        "group": "personal/apps"
+      }
+    },
+    {
+      "name": "personal-ops",
+      "repo": "git@github.com:rtkelly13/personal-ops.git",
+      "description": "Personal life operations, health, fitness, money, and lifestyle automation tooling.",
+      "domain": "Personal Operations & Automation",
+      "stack": "Python / uv",
+      "orca": {
+        "group": "personal/apps"
+      }
     },
     {
       "name": "docs",
       "repo": "git@github.com:rtkelly13/docs.git",
       "description": "Multi-project Parquet documentation portal and API reference catalog.",
       "domain": "Documentation Portals",
-      "stack": "Docusaurus / Node"
+      "stack": "Docusaurus / Node",
+      "orca": {
+        "group": "personal/knowledge"
+      }
     },
     {
       "name": "notes-old-clone",
@@ -280,14 +329,20 @@
           "workflow": "release.yml",
           "auth": "oidc"
         }
-      ]
+      ],
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     },
     {
       "name": "Diffra",
       "repo": "git@github.com:rtkelly-labs/Diffra.git",
       "description": "Typed evidence and trusted baseline comparison protocol.",
       "domain": "Developer Tooling & Quality",
-      "stack": ".NET 10 / C#"
+      "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     },
     {
       "name": "lab",

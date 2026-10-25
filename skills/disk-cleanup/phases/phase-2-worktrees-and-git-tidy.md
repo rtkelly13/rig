@@ -65,7 +65,7 @@ Each entry carries one command. `unpushed-worktree` points at the `estate shelve
 
 ## 4. Worktrees `tidy` Refuses: Shelve Them
 
-`tidy` never removes a worktree with uncommitted changes or local-only commits. On a busy estate those refusals pile up into most of the reclaimable space: 59 of 299 worktrees, over 120 GB, the first time this was measured. `estate shelve` pushes what exists only locally to `shelved/<user>/<name>` as one `TEMP-SHELVED:` commit. It checks origin holds that commit, then removes the worktree. Design: [`docs/estate.md`](../../../docs/estate.md#shelving-what-tidy-refuses-made-safe-to-remove).
+`tidy` never removes a worktree with uncommitted changes or local-only commits. On a busy estate those refusals pile up into most of the reclaimable space: 59 of 299 worktrees, over 120 GB, the first time this was measured. `estate shelve` pushes what exists only locally to `shelved/<user>/<name>` as one `TEMP-SHELVED:` commit. It checks origin holds that commit, then removes the worktree. Design: [`docs/estate/shelving.md`](../../../docs/estate/shelving.md).
 
 ```bash
 # 1. Dry run across the estate: what resolves, what needs a decision
@@ -103,4 +103,4 @@ Put the per-worktree list in front of the user for a discard, archive or keep ch
 > [!CAUTION]
 > **Windows leaves a junction skeleton.** `git worktree remove` does not delete pnpm's `node_modules` junctions. The directory survives as thousands of links in empty dirs. `shelve` sweeps it with `sweep_link_skeleton`, which never follows a link and stops if any regular file remains. Plain `git worktree remove` and `tidy` do not sweep it yet.
 
-Lessons and open gaps from the first real run: [`docs/estate.md`](../../../docs/estate.md#lessons-from-the-first-real-run).
+Lessons and open gaps from the first real run: [`docs/estate/lessons.md`](../../../docs/estate/lessons.md).

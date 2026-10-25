@@ -1,0 +1,54 @@
+# Orca's sidebar
+
+**Up:** [`estate`](../estate.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
+
+`estate orca`: Orca's projects and groups, managed from `config/managed-projects.json`.
+
+`config/managed-projects.json` is the one place that says how the personal
+estate is organised. Orca shows it. Each project that belongs in Orca carries
+its group:
+
+```json
+{ "name": "blobflags", "repo": "git@github.com:rtkelly13/blobflags.git", "orca": { "group": "personal/tooling" } }
+```
+
+The group is a `/`-joined path of Orca group names from the top. Top-level
+groups are Orca's folder-scan groups (`personal`, `rtkelly-labs`, `Resultful`),
+and subgroups such as `personal/tooling` are made by hand in the sidebar.
+`"group": ""` means the top level, in no group (`rig`, where most experiments
+start). A project without `orca` is not meant to be in Orca (reference clones,
+disabled entries).
+
+`estate orca` compares that with Orca. `--apply` closes what it can:
+
+| kind | means | `--apply` |
+|---|---|---|
+| `unregistered` | declared and cloned, not in Orca | registers it, then moves it |
+| `wrong-group` | in Orca under another group, or none | moves it |
+| `missing-group` | a declared group Orca does not have | creates it, parents first |
+| `undeclared` | in Orca, but its entry has no `orca.group` | nothing: add one |
+| `unmanaged` | an estate repo in Orca that managed-projects.json does not list | nothing: add it, or remove it from Orca |
+| `stale` | registered, but the folder is gone | nothing |
+| `no-clone` | declared, but not cloned where its top group's folder says | nothing: `git clone`, then run again |
+
+Top-level projects move last, so they land at the bottom of the top level.
+Only `rtkelly13`, `rtkelly-labs` and `Resultful` repos count. Work repos keep
+their hand-made Orca groups, and the audit never mentions them.
+
+**It talks to the running Orca app, not its CLI or its files.** The `orca` CLI
+can register a repo, but it cannot list groups or move a project into one, and
+`orca repo add` leaves a project in no group. The app's runtime API, which the
+CLI and Orca's mobile app both use, has all of it: `repo.list`, `repo.add`,
+`projectGroup.list`, `projectGroup.create` and `projectGroup.moveProject`.
+
+- `estate/orca_runtime.py` reads `orca-runtime.json` from Orca's user-data
+  folder (`--orca-data` overrides it) for the socket and auth token.
+- Each request is one JSON line over that socket, as in stablyai/orca
+  `src/cli/runtime/transport.ts`.
+- Orca makes the change and saves it. Nothing here writes to Orca's
+  `profile-state.db`.
+
+Those methods are Orca internals, not a published API. If a release changes
+them, the command fails with exit code 2 rather than guessing. When that
+happens, read the matching tag of the Orca source:
+`git clone https://github.com/stablyai/orca ~/code/external/orca`.
