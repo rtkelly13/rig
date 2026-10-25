@@ -1,7 +1,7 @@
 """Changing Orca's per-repo settings.
 
-Visibility and base ref go through the documented `orca repo` CLI. Badge colour and icon have
-no CLI command, so they go through `repo.update`, the call Orca's own CLI makes over the
+Visibility and base ref go through the documented `orca repo` CLI. Badge colour, icon and worktree
+location have no CLI command, so they go through `repo.update`, the call Orca's own CLI makes over the
 running app's local socket, authenticated with the token in `orca-runtime.json`. That call is
 not a documented interface and only works while Orca is running; callers report it as failed
 rather than falling back.
@@ -94,6 +94,8 @@ class RepoRpcUpdates:
     badge_color: Annotated[str | None, Field(alias="badgeColor")] = None
     repo_icon: Annotated[_RepoIconPayload | None, Field(alias="repoIcon")] = None
     hook_settings: Annotated[HookSettings | None, Field(alias="hookSettings")] = None
+    # Relative paths resolve from the repo root. "" is sent as-is and Orca stores it as unset.
+    worktree_base_path: Annotated[str | None, Field(alias="worktreeBasePath")] = None
 
 
 @dataclass(slots=True, frozen=True)

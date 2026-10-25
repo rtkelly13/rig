@@ -100,6 +100,7 @@ class RepoPolicy:
     archive: str | None = None
     external_worktree_visibility: Visibility | None = None
     base_ref: str | None = None
+    worktree_base_path: str | None = None
     color: str | None = None
     icon: str | None = None
 
@@ -144,6 +145,7 @@ class OrcaRepo:
     hook_settings: Annotated[HookSettings | None, Field(alias="hookSettings")] = None
     external_worktree_visibility: Annotated[str | None, Field(alias="externalWorktreeVisibility")] = None
     worktree_base_ref: Annotated[str | None, Field(alias="worktreeBaseRef")] = None
+    worktree_base_path: Annotated[str | None, Field(alias="worktreeBasePath")] = None
     badge_color: Annotated[str | None, Field(alias="badgeColor")] = None
     repo_icon: Annotated[OrcaRepoIcon | None, Field(alias="repoIcon")] = None
 
@@ -453,6 +455,20 @@ def _repo_policy_findings(name: str, repo: OrcaRepo, want: RepoPolicy) -> list[O
                 "" if ok else f"orca repo set-base-ref --repo path:{Path(repo.path).as_posix()} --ref {want.base_ref}",
             )
         )
+    if want.worktree_base_path is not None:
+        have = (repo.worktree_base_path or "").strip()
+        ok = have == want.worktree_base_path.strip()
+        findings.append(
+            OrcaFinding(
+                f"repo {name}",
+                "worktree location",
+                Status.OK if ok else Status.FAIL,
+                (have or "(global workspace folder)") + ("" if ok else f", want {want.worktree_base_path}"),
+                ""
+                if ok
+                else f"run `workspace orca sync --apply` to set the worktree location to {want.worktree_base_path}",
+            )
+        )
     if want.color is not None:
         ok = repo.color.lower() == want.color.lower()
         findings.append(
@@ -500,7 +516,7 @@ class _FieldDiff:
     new_value: str
 
 
-_SOCKET_FAILURE = "Orca's socket refused or was unreachable; colour, icon and local scripts need Orca running"
+_SOCKET_FAILURE = "Orca's socket refused or was unreachable; these settings need Orca running"
 
 
 def sync_repos(
@@ -625,16 +641,25 @@ def _sync_cli_fields(ctx: _SyncContext, want: RepoPolicy) -> list[SyncAction]:
 
 
 def _sync_badge(ctx: _SyncContext, want: RepoPolicy) -> list[SyncAction]:
-    """Badge colour and icon, which only `repo.update` can set; one call carrying just the changed fields."""
+    """Fields only `repo.update` can set (colour, icon, worktree location), in one call carrying just the changes."""
     color = want.color if want.color is not None and ctx.repo.color.lower() != want.color.lower() else None
     icon = want.icon if want.icon is not None and not icon_matches(want.icon, ctx.repo) else None
+    have_base = (ctx.repo.worktree_base_path or "").strip()
+    want_base = want.worktree_base_path.strip() if want.worktree_base_path is not None else None
+    base_path = want_base if want_base is not None and want_base != have_base else None
     diffs: list[_FieldDiff] = []
     if color is not None:
         diffs.append(_FieldDiff("badge color", ctx.repo.color or "(none)", color))
     if icon is not None:
         diffs.append(_FieldDiff("icon", ctx.repo.icon_identifier or "(none)", icon))
+    if base_path is not None:
+        diffs.append(_FieldDiff("worktree location", have_base or "(global)", base_path or "(global)"))
     if not diffs:
         return []
-    updates = RepoRpcUpdates(badge_color=color, repo_icon=build_repo_icon_payload(icon) if icon else None)
+    updates = RepoRpcUpdates(
+        badge_color=color,
+        repo_icon=build_repo_icon_payload(icon) if icon else None,
+        worktree_base_path=base_path,
+    )
     ok = ctx.apply and update_repo(ctx.repo.path, updates, auth_token=ctx.auth_token, rpc=ctx.rpc)
     return [ctx.outcome(diff, ok, _SOCKET_FAILURE) for diff in diffs]

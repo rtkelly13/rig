@@ -25,6 +25,7 @@ uv run workspace orca sync --apply --repo rig  # target a specific repo
 | `repos.<name>.archive` | The archive script, run when a worktree is archived; same rule as `setup`. |
 | `repos.<name>.external_worktree_visibility` | `show`, `hide` or `inherit`: whether worktrees Orca did not create appear in the sidebar. |
 | `repos.<name>.base_ref` | Default base ref for future worktrees (e.g. `main`). |
+| `repos.<name>.worktree_base_path` | Orca's per-repo Worktree Location. Relative paths resolve from the repo root; `""` means the global workspace folder. |
 | `repos.<name>.color` | Hex badge color (e.g. `#6366f1`). |
 | `repos.<name>.icon` | Lucide icon name (e.g. `terminal`, `palette`), emoji (`emoji:🛠️`), or image URL. |
 
@@ -43,6 +44,14 @@ launches with `--auto`; Antigravity (`agy`) with `--dangerously-skip-permissions
   doctor never opens it. It reports the backup's age and warns past 24 hours.
 - **Repos**: `orca repo list --json`, which is safe while Orca runs.
 
+## Worktrees under each repo's `temp/`
+
+Every managed repo gitignores `temp/`, and `worktree_base_path: "temp"` makes Orca create new
+worktrees there instead of under `workspace_dir`. Orca's "nest workspaces" setting (on here)
+still adds the repo's folder name, so a new rig worktree lands at
+`~/code/personal/rig/temp/rig/<name>`; with nesting off it is `temp/<name>`. That setting is
+global and only changes in Orca's Settings. Existing worktrees stay where they are.
+
 ## Setup and archive scripts belong in `orca.yaml`
 
 Orca reads `orca.yaml` from the root of each new worktree:
@@ -50,8 +59,13 @@ Orca reads `orca.yaml` from the root of each new worktree:
 ```yaml
 scripts:
   setup: |
+    mkdir -p temp
+    [ -e TODO.md ] || printf '# TODO: %s\n\n- [ ] Local tasks and notes (gitignored)\n' "$(git branch --show-current)" > TODO.md
     uv sync && pnpm install
 ```
+
+Each managed repo's setup starts with the same two lines: they create the gitignored `temp/`
+scratch folder and a gitignored `TODO.md` naming the branch, then install dependencies.
 
 Orca also keeps its own local script per repo, in its per-repo settings.
 `commandSourcePolicy` chooses between them, and when it is unset **any local script wins and
@@ -75,7 +89,7 @@ that differ:
 
 1. **Unregistered repos**: `orca repo add --path <path>`. Run `sync` again for their settings.
 2. **External worktrees and base ref**: `orca repo set` and `orca repo set-base-ref`.
-3. **Badge colour and icon**: no CLI command exists, so these use `repo.update`, the call
+3. **Badge colour, icon and worktree location**: no CLI command exists, so these use `repo.update`, the call
    Orca's own CLI makes over the running app's socket, authenticated with the token in
    `orca-runtime.json`. It is not a documented interface. It needs Orca running; when the
    socket refuses or is unreachable the row is an error, not a silent success.

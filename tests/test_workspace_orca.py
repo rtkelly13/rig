@@ -493,3 +493,31 @@ def test_sync_cli_dry_run(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatc
     assert actions[0].repo == "rig"
     assert actions[0].field == "setup script"
     assert not actions[0].applied
+
+
+def test_worktree_location_is_checked_and_synced(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(worktree_base_path="temp")})
+    snapshot = OrcaSnapshot(settings=None, repos=(_hooked_repo(repo_path, {}),))
+
+    (finding,) = [
+        f for f in diagnose(policy, snapshot, estate_root=tmp_path, now=NOW) if f.check == "worktree location"
+    ]
+    assert finding.status is Status.FAIL
+
+    requests: list[RpcRequest] = []
+    actions = sync_repos(policy, snapshot, estate_root=tmp_path, apply=True, run=_no_cli, rpc=_recording_rpc(requests))
+    (request,) = requests
+    assert request.params.updates.worktree_base_path == "temp"
+    assert (request.params.updates.badge_color, request.params.updates.hook_settings) == (None, None)
+    assert [(a.field, a.applied) for a in actions] == [("worktree location", True)]
+
+
+def test_matching_worktree_location_needs_no_update(tmp_path: pathlib.Path) -> None:
+    repo_path = tmp_path / "rig"
+    repo_path.mkdir()
+    raw: dict[str, object] = {"path": str(repo_path), "displayName": "rig", "worktreeBasePath": "temp"}
+    policy = OrcaPolicy(repos={"rig": RepoPolicy(worktree_base_path="temp")})
+    snapshot = OrcaSnapshot(settings=None, repos=(decode_repo(raw),))
+    assert sync_repos(policy, snapshot, estate_root=tmp_path, run=_no_cli) == []
