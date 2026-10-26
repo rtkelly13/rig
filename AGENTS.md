@@ -195,6 +195,7 @@ pulumi preview
 - **Git Strategy**: [`docs/git/README.md`](docs/git/README.md) — stacking, splitting, landing, conflicts, worktrees
 - **Observability**: `docs/observability.md`
 - **Filesystem & Script Governance (ls-lint)**: [`docs/filesystem-and-filename-governance.md`](docs/filesystem-and-filename-governance.md) — closed allowlists, script language containment, and directory casing
+- **Open Source Project Expectations**: [`docs/open-source-project-expectations.md`](docs/open-source-project-expectations.md) — **authoritative hub** for establishing, governing, and maintaining open-source repositories
 - **The Vault System Context**: `docs/the-vault-system.md`
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction

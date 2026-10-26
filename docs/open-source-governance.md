@@ -1,5 +1,8 @@
 # Open Source Governance & Triage Architecture
 
+> [!TIP]
+> For the estate-wide hub specification, foundational repository conventions, and complete bootstrap checklist, see [**Open Source Project Expectations**](./open-source-project-expectations.md).
+
 This document describes the design, operational workflows, and CLI shape for managing **Public Open Source Software (OSS)** repositories across the personal project estate.
 
 ---

@@ -1,5 +1,8 @@
 # Filesystem, Filename & Script Language Governance (`ls-lint`)
 
+> [!TIP]
+> This guide is part of the estate governance architecture. For the foundational repository conventions, CI gate patterns, and the full project checklist, see the central hub: [**Open Source Project Expectations**](./open-source-project-expectations.md).
+
 This document defines the architecture, policies, and expanded capabilities of filesystem, directory, and filename governance across the estate. It details how [`ls-lint`](https://ls-lint.org/) is integrated into `repo-governance` to enforce naming conventions, closed file-extension allowlists, and repository language purity.
 
 ---

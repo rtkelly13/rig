@@ -1,5 +1,8 @@
 # Repo Governance
 
+> [!TIP]
+> For the estate-wide hub specification covering foundational repository conventions, script containment, and merge queue invariants, see [**Open Source Project Expectations**](./open-source-project-expectations.md).
+
 `repo-governance` (`src/shared_utilities/repo_governance/`) audits and enforces conventions across
 the personal repositories. This document holds the long-form reasoning behind the parts that have
 already gone wrong once; the code carries short pointers back here.
