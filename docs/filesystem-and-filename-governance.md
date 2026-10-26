@@ -27,7 +27,40 @@ We adopt [`ls-lint`](https://ls-lint.org/) (`@ls-lint/ls-lint` on npm, `ls-lint/
 
 ---
 
-## 3. Spectrum of Capabilities & Estate Applications
+## 3. Official Rule Engine & Configuration Syntax
+
+Based on the official `ls-lint` specification, the engine exposes a rich set of built-in casing rules, presence assertions, and regex operators:
+
+### Built-in Casing Rules
+| Rule | Pattern Example | Description |
+| :--- | :--- | :--- |
+| `kebab-case` | `user-profile.ts` | Lowercase words separated by hyphens |
+| `camelCase` | `userProfile.ts` | Lowercase first word, capitalized subsequent words |
+| `PascalCase` | `UserProfile.tsx` | All words capitalized with no separator |
+| `snake_case` | `user_profile.py` | Lowercase words separated by underscores |
+| `pointcase` (`point.case`) | `user.profile.spec.ts` | Lowercase words separated by periods |
+| `lowercase` | `readme.txt` | Lowercase letters with no restriction on symbols |
+| `UPPERCASE` | `LICENSE` | Capital letters with no restriction on symbols |
+
+### Custom Regex & Advanced Operators
+- **Implicit Anchors**: Any pattern provided as `regex:<pattern>` is automatically anchored from start to end as `^{pattern}$`.
+- **Alternation (`|`)**: Combine multiple rules or regexes (e.g. `kebab-case | camelCase` or `regex:^[0-9]+$ | kebab-case`).
+- **Regex Negation (`regex:!<pattern>`)**: Enforces that a filename must **not** match a given regex.
+- **Dynamic Directory Substitutions (`${0}`, `${1}`)**: References parent directory names dynamically. For example, in component libraries:
+  ```yaml
+  ls:
+    components/*:
+      .tsx: regex:${0}   # Enforces components/Button/Button.tsx
+      .test.tsx: regex:${0} # Enforces components/Button/Button.test.tsx
+  ```
+- **File Presence Assertions**:
+  - `exists:0`: Strictly prohibits matching files (used for `.*: exists:0` allowlists or targeted bans like `.sh: exists:0`).
+  - `exists:1`: Enforces that a file with the given extension/pattern must exist.
+- **Directory Validation (`.dir`)**: Placed within any directory block to validate the casing of child directories themselves.
+
+---
+
+## 4. Spectrum of Capabilities & Estate Applications
 
 Beyond banning `.sh` and `.ps1` scripts, `ls-lint` serves multiple high-value governance utilities across our repositories:
 
@@ -111,7 +144,7 @@ Prevent sensitive files and system detritus from being checked in, even if `.git
 
 ---
 
-## 4. Central Policy Integration in `repo-governance`
+## 5. Central Policy Integration in `repo-governance`
 
 Rather than manually authoring `.ls-lint.yml` across dozens of estate repositories, configuration is generated and kept synchronized centrally by `repo-governance`.
 
@@ -151,7 +184,31 @@ All repository agent prompts (`AGENTS.md`) encode the invariant:
 
 ---
 
-## 5. Local Execution & CI Gating
+## 6. CLI Runtime Options & Monorepo Inheritance
+
+`ls-lint` provides powerful runtime flags for debugging, reporting, and monorepo configuration layering:
+
+### Command Line Flags
+| Flag | Description | Typical Use Case |
+| :--- | :--- | :--- |
+| `--config <path>` | Specify custom configuration file path. Can be repeated. | Merging global estate configs with per-package overrides |
+| `--debug` | Output detailed trace of all matched files, directories, and rules. | Investigating regex edge cases and ignore boundaries |
+| `--warn` | Log lint violations as warnings and exit with code `0`. | Non-blocking telemetry or staged repo migration rollouts |
+| `--error-output-format [text\|json]` | Format error outputs as raw text or structured JSON. | CI annotations, status webhooks, or custom lint parsers |
+| `--workdir <dir>` | Changes the root directory before running the check. | Monorepo package execution (`-workdir packages/foo`) |
+
+### Multi-Config Merging (Monorepos & Workspace Packages)
+`ls-lint` allows repeating `--config` to inherit and override configurations:
+```bash
+ls-lint --config .ls-lint.base.yml --config packages/web/.ls-lint.yml
+```
+When multiple configs are supplied:
+1. `ls:` rule maps are shallow-merged (package-level rules override base keys).
+2. `ignore:` lists are concatenated, deduplicated, and sorted.
+
+---
+
+## 7. Local Execution & CI Gating
 
 ### Local Usage
 Run `ls-lint` directly from the repository root:
@@ -174,7 +231,7 @@ Every managed repository includes the lightweight `ls-lint` step in its primary 
 
 ---
 
-## 6. Operational Gotchas & Best Practices
+## 8. Operational Gotchas & Best Practices
 
 1. **Working Directory & Relative Ignore Paths**:
    When invoking `ls-lint` via CLI or actions, always execute with `cwd` set to the repository root. Setting `-workdir <path>` can prevent relative ignore patterns (like `scripts/download-snapshots.sh`) from matching correctly.
