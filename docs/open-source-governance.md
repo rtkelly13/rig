@@ -97,11 +97,15 @@ Instead of unstructured freeform markdown, public repositories use schema-valida
   - Directs general questions to GitHub Discussions or documentation.
 
 ### 2. Pull Request Template (`.github/PULL_REQUEST_TEMPLATE.md`)
-- Checklist:
-  - Linked GitHub issue (`Fixes #...`).
-  - Unit / integration test coverage added or updated.
-  - Documentation updated.
-  - Breaking changes highlighted.
+- **Summary & Rationale**: Context and technical intent.
+- **Linked Issues**: Closing keywords (`Resolves #...`, `Fixes #...`).
+- **Type of Change**: Aligns with Semantic Versioning (`type: bug`, `type: feature`, `breaking-change`, `type: docs`, `type: maintenance`).
+- **Breaking Change Impact**: Detailed migration instructions when breaking changes are introduced.
+- **AI Utilisation Disclosure**: Transparent attribution and certification of compliance with project quality/licensing rules.
+- **Verification Checklist**: Linear history rebase on `origin/main`, test coverage, CI gate agreement, and documentation parity.
+
+> [!TIP]
+> For the comprehensive architectural specification, field validations, and intake lifecycle, see [**Open Source Project Expectations (Section 8)**](./open-source-project-expectations.md#8-structured-issue-forms--pull-request-templates) and tracking issue [#367](https://github.com/rtkelly13/rig/issues/367).
 
 ### 3. Community Health & Governance Files
 - **`CONTRIBUTING.md`**: Outlines local development setup (`uv`, `pnpm`, `dotnet`), code style rules, testing instructions, linear history policy, and squash-merge conventions.

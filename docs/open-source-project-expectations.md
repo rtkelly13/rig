@@ -15,9 +15,10 @@ It captures the hard-won architectural patterns, failure modes, tooling invarian
 5. [CI/CD Quality Gates & Pipeline Architecture](#5-cicd-quality-gates--pipeline-architecture)
 6. [Automated Code Review & PR Defense](#6-automated-code-review--pr-defense)
 7. [Community Health, Contributor Guides & Code of Conduct](#7-community-health-contributor-guides--code-of-conduct)
-8. [Statement of AI Utilisation Across Estate Projects](#8-statement-of-ai-utilisation-across-estate-projects)
-9. [Estate-Wide Governance CLI & Alignment Workflows](#9-estate-wide-governance-cli--alignment-workflows)
-10. [Repository Bootstrap & Verification Checklist](#10-repository-bootstrap--verification-checklist)
+8. [Structured Issue Forms & Pull Request Templates](#8-structured-issue-forms--pull-request-templates)
+9. [Statement of AI Utilisation Across Estate Projects](#9-statement-of-ai-utilisation-across-estate-projects)
+10. [Estate-Wide Governance CLI & Alignment Workflows](#10-estate-wide-governance-cli--alignment-workflows)
+11. [Repository Bootstrap & Verification Checklist](#11-repository-bootstrap--verification-checklist)
 
 ---
 
@@ -335,13 +336,6 @@ All estate projects adopt the **Contributor Covenant v2.1**:
   // Copyright (c) 2026 Ryan Kelly
   ```
 
-### Structured Issue Forms & PR Templates
-Unstructured issues create triage churn. All repositories deploy schema-validated GitHub Issue Forms:
-- `.github/ISSUE_TEMPLATE/bug_report.yml`: Mandates repro steps, environment specs, and minimal reproducible samples.
-- `.github/ISSUE_TEMPLATE/feature_request.yml`: Clarifies problem statement and API design.
-- `.github/ISSUE_TEMPLATE/config.yml`: Disables blank issue creation.
-- `.github/PULL_REQUEST_TEMPLATE.md`: Standard checklist for issue linkage, test coverage, and breaking changes.
-
 ### Label Taxonomy Parity
 Standardized across all estate repositories via `repo-governance sync-labels`:
 - **Type**: `type: bug`, `type: feature`, `type: performance`, `type: docs`, `type: maintenance`
@@ -351,7 +345,105 @@ Standardized across all estate repositories via `repo-governance sync-labels`:
 
 ---
 
-## 8. Statement of AI Utilisation Across Estate Projects
+## 8. Structured Issue Forms & Pull Request Templates
+
+Issue intake and pull request reviews represent the primary operational boundary between repository maintainers, external contributors, and automated tooling. Unstructured markdown templates fail at scale: contributors delete headers, omit system architectures, skip reproduction steps, or open empty issues.
+
+To ensure consistent data capture and zero-friction triage, all public estate repositories implement schema-validated **GitHub Issue Forms** (`.github/ISSUE_TEMPLATE/*.yml`) and a unified **Pull Request Template** (`.github/PULL_REQUEST_TEMPLATE.md`).
+
+> [!TIP]
+> Ongoing estate-wide expansion, dynamic parameter rendering, and template enhancements are tracked in issue [#367](https://github.com/rtkelly13/rig/issues/367).
+
+### Architecture of Intake: Why Issue Forms Over Markdown
+1. **Field-Level Validation**: Mandatory fields (such as reproduction steps and operating system) enforce completeness before an issue can be submitted (`validations: required: true`), preventing weeks of triage ping-pong.
+2. **Deterministic Label Routing**: Forms automatically assign category labels (`labels: ["type: bug"]`, `labels: ["type: feature"]`) upon submission, enabling immediate routing in `repo-governance issue-triage`.
+3. **Structured Form Controls**: Dropdowns (for supported operating systems and runtimes) eliminate ambiguous user entries, while rendered code blocks (`render: shell`, `render: json`) preserve formatting and stack traces.
+4. **Blank Issue Elimination (`config.yml`)**: Blank issues are hard-disabled (`blank_issues_enabled: false`). General Q&A is routed to GitHub Discussions, while vulnerability reports are routed to GitHub Private Security Advisories.
+
+### The Canonical Issue Form Suite
+
+```mermaid
+flowchart TD
+    User([Contributor opens issue]) --> Choice{Select Template}
+    Choice -->|Defect / Bug| Bug["bug_report.yml<br/>(repro steps, env dropdown, minimal sample)"]
+    Choice -->|Feature Idea| Feat["feature_request.yml<br/>(problem statement, API design, alternatives)"]
+    Choice -->|Doc Inaccuracy| Doc["documentation.yml<br/>(page URL, doc gap, suggested edit)"]
+    Choice -->|Question / Support| Disc["config.yml -> Discussions<br/>(Blank issues disabled)"]
+    Choice -->|Security Exploit| Sec["config.yml -> Advisory<br/>(Private disclosure)"]
+
+    style Bug fill:#ffebee,stroke:#c62828
+    style Feat fill:#e1f5fe,stroke:#0288d1
+    style Doc fill:#f3e5f5,stroke:#7b1fa2
+    style Disc fill:#e8f5e9,stroke:#388e3c
+    style Sec fill:#fff3e0,stroke:#f57c00
+```
+
+1. **`bug_report.yml` (Defect Reporting)**:
+   - **Bug Description**: Concise statement of expected vs. actual behavior.
+   - **Steps To Reproduce**: Required sequential list of reproduction steps.
+   - **Minimal Reproducible Sample**: Rendered code/config fence providing a self-contained reproduction.
+   - **Operating System Dropdown**: Closed selection (`macOS`, `Linux (Ubuntu / Debian)`, `Windows 11 / 10`, `Other`).
+   - **Runtime & Toolchain Versions**: Capture of exact runtime versions (`Python 3.13`, `.NET 10`, `Node 22`).
+   - **Relevant Log Output**: Formatted console output or stack traces.
+2. **`feature_request.yml` (Enhancement Requests)**:
+   - **Problem Statement**: Clear definition of the limitation or user friction ("Is your feature related to a problem?").
+   - **Proposed Solution / API**: Proposed CLI syntax, C# interface, TypeScript types, or behavior.
+   - **Alternatives Considered**: Exploration of alternative designs or workarounds.
+   - **Contribution Willingness**: Opt-in checkbox indicating if the requester is willing to submit a PR.
+3. **`documentation.yml` (Documentation Gaps & Fixes)**:
+   - **Affected Documentation**: URL or relative file path to the affected guide.
+   - **Description of Gap**: Inaccuracies, missing code samples, or stale version numbers.
+   - **Suggested Correction**: Concrete markdown replacement.
+4. **`config.yml` (Intake Guardrails)**:
+   - Enforces `blank_issues_enabled: false`.
+   - Contact links redirecting support requests to GitHub Discussions and vulnerabilities to Private Security Advisories.
+
+---
+
+### The Pull Request Template Architecture (`PULL_REQUEST_TEMPLATE.md`)
+
+The pull request template serves as an objective contract and verification checklist between the author, the maintainer, and automated review bots (e.g. CodeRabbit).
+
+Every pull request across the estate must satisfy this structured schema:
+
+```markdown
+## Summary
+<!-- Briefly describe the changes introduced in this PR and their rationale. -->
+
+## Linked Issues
+<!-- Link relevant issues for automatic closing (e.g. Closes #123, Fixes #456). -->
+- Resolves: 
+
+## Type of Change
+- [ ] `type: bug` (non-breaking bugfix)
+- [ ] `type: feature` (non-breaking enhancement)
+- [ ] `breaking-change` (fix or feature that breaks existing behavior or API)
+- [ ] `type: docs` (documentation only)
+- [ ] `type: maintenance` (refactor, dependency updates, CI improvements)
+
+## Breaking Change Impact & Migration (if applicable)
+<!-- If breaking-change is selected above, describe the impact and migration path. -->
+
+## AI Utilisation Disclosure (if applicable)
+<!-- If a substantial portion of this PR was generated with AI assistance, disclose it here. -->
+- [ ] AI-assisted contribution (disclosed with relevant git trailers or notes).
+
+## Verification Checklist
+- [ ] My branch is rebased onto latest `main` with a clean linear history.
+- [ ] Unit and/or integration tests have been added or updated.
+- [ ] All required CI checks pass (`ci` / `test` / `lint`).
+- [ ] Relevant documentation has been updated.
+```
+
+#### Key Review Invariants
+- **Automated Issue Auto-Close**: Every PR addressing an open issue must include `Resolves: #<id>` or `Fixes: #<id>`. GitHub automatically closes the issue upon squash-merge into `main`.
+- **Breaking Change Gate**: If `breaking-change` is checked, the author must explicitly provide backwards-compatibility analysis and migration instructions. Unexplained breaking changes are rejected.
+- **AI Transparency Check**: Authors disclosing AI assistance confirm compliance with comprehension, license purity, and testing invariants.
+- **Pre-Merge Rebase**: Enforces that the branch is rebased onto latest `main` prior to final merge, ensuring a linear history and avoiding merge queue conflicts.
+
+---
+
+## 9. Statement of AI Utilisation Across Estate Projects
 
 Across our personal (`rtkelly13/*`) and organization (`rtkelly-labs/*`) repositories, we actively embrace generative AI and autonomous coding agents (including Claude, Gemini, Antigravity, GitHub Copilot, and Cursor) to accelerate development, explore architectural alternatives, and automate routine hygiene.
 
@@ -397,7 +489,7 @@ Repositories enrolled in the `public_open_source` profile automatically deploy t
 
 ---
 
-## 9. Estate-Wide Governance CLI & Alignment Workflows
+## 10. Estate-Wide Governance CLI & Alignment Workflows
 
 All governance rules are declared centrally in [`config/repo_policies.json`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/config/repo_policies.json) and enforced via the `repo-governance` CLI in `rig`.
 
@@ -421,7 +513,7 @@ uv run repo-governance pr-triage --all
 
 ---
 
-## 10. Repository Bootstrap & Verification Checklist
+## 11. Repository Bootstrap & Verification Checklist
 
 When establishing a new open-source repository or auditing an existing project, verify against this checklist:
 
