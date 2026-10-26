@@ -3,6 +3,10 @@ from __future__ import annotations
 import pathlib
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from rig.repo_governance.policy_config import PolicyConfig
 
 from rig.typed_json import decode_json
 
@@ -304,3 +308,100 @@ def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResu
         todo_file.write_text(initial_content, encoding="utf-8")
 
     return HygieneResult(status="aligned", file=str(todo_file))
+
+
+def inspect_ls_lint(
+    repo_path: pathlib.Path,
+    config: PolicyConfig | None = None,
+) -> HygieneResult:
+    """Inspects if .ls-lint.yml exists and enforces banned script rules."""
+    ls_lint_file = repo_path / ".ls-lint.yml"
+    if not ls_lint_file.exists():
+        return HygieneResult(status="MISSING", is_aligned=False)
+
+    content = ls_lint_file.read_text(encoding="utf-8")
+    if ".sh: exists:0" not in content or ".ps1: exists:0" not in content:
+        return HygieneResult(status="INCOMPLETE_RULES", is_aligned=False, file=str(ls_lint_file))
+
+    if config is not None:
+        rules = config.script_ban(repo_path.name)
+        if rules.enabled:
+            for exc in rules.allowed_exceptions:
+                if exc not in content:
+                    return HygieneResult(
+                        status="MISSING_EXCEPTIONS",
+                        is_aligned=False,
+                        file=str(ls_lint_file),
+                        reason=f"Missing allowed exception: {exc}",
+                    )
+
+    return HygieneResult(status="CONFIGURED", is_aligned=True, file=str(ls_lint_file))
+
+
+def render_ls_lint_config(
+    allowed_exceptions: tuple[str, ...] = (),
+) -> str:
+    """Generates standard .ls-lint.yml content."""
+    lines = [
+        "# .ls-lint.yml",
+        "# Estate-wide ban on shell (.sh, .bash, .zsh) and PowerShell (.ps1, .psm1) scripts.",
+        "# Exceptions must be explicitly listed in the `ignore:` section below.",
+        "",
+        "ls:",
+        "  .sh: exists:0",
+        "  .bash: exists:0",
+        "  .zsh: exists:0",
+        "  .ps1: exists:0",
+        "  .psm1: exists:0",
+        '  "**":',
+        "    .sh: exists:0",
+        "    .bash: exists:0",
+        "    .zsh: exists:0",
+        "    .ps1: exists:0",
+        "    .psm1: exists:0",
+        "",
+        "ignore:",
+        "  - .git",
+        "  - .venv",
+        '  - "**/.venv"',
+        "  - node_modules",
+        '  - "**/node_modules"',
+        "  - temp",
+        "  - .temp",
+        '  - "**/temp"',
+        "  - .worktrees",
+        "  - bin",
+        "  - obj",
+        "  - dist",
+        "  - build",
+    ]
+    if allowed_exceptions:
+        lines.append("  # Explicit repository exceptions:")
+        for exc in allowed_exceptions:
+            lines.append(f"  - {exc}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def align_ls_lint(
+    repo_path: pathlib.Path,
+    dry_run: bool = False,
+    config: PolicyConfig | None = None,
+) -> HygieneResult:
+    """Ensures .ls-lint.yml exists and declares the banned script rules."""
+    current = inspect_ls_lint(repo_path, config=config)
+    if current.is_aligned:
+        return HygieneResult(status="already_configured", file=current.file)
+
+    allowed_exceptions: tuple[str, ...] = ()
+    if config is not None:
+        rules = config.script_ban(repo_path.name)
+        if rules.enabled:
+            allowed_exceptions = rules.allowed_exceptions
+
+    content = render_ls_lint_config(allowed_exceptions=allowed_exceptions)
+    ls_lint_file = repo_path / ".ls-lint.yml"
+    if not dry_run:
+        ls_lint_file.write_text(content, encoding="utf-8")
+
+    return HygieneResult(status="aligned", file=str(ls_lint_file))

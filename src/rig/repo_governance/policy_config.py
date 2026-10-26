@@ -46,6 +46,7 @@ __all__ = [
     "PolicyConfig",
     "PolicyFile",
     "RepoSelectionRules",
+    "ScriptBanRules",
     "VercelGatingRules",
     "config_path",
     "load_policy_config",
@@ -79,12 +80,7 @@ def _is_gitignore_token_satisfied(token: str, lines: set[str]) -> bool:
     # Slashes and glob permutations (e.g. "bin/" matches "bin", "/bin/", "**/bin", "**/bin/")
     stripped = token.strip("/")
     if stripped:
-        candidates = {
-            token,
-            stripped,
-            f"{stripped}/",
-            f"/{stripped}",
-            f"/{stripped}/",
+        candidates = {token, stripped, f"{stripped}/", f"/{stripped}", f"/{stripped}/"} | {
             f"**/{stripped}",
             f"**/{stripped}/",
             f"*/{stripped}",
@@ -93,27 +89,16 @@ def _is_gitignore_token_satisfied(token: str, lines: set[str]) -> bool:
         if any(c in lines for c in candidates):
             return True
 
-    # Synonyms for temp directories:
     if stripped in {"temp", ".temp"}:
-        temp_synonyms = {"temp", "temp/", "/temp", "/temp/", ".temp", ".temp/", "/.temp", "/.temp/"}
-        if any(t in lines for t in temp_synonyms):
-            return True
-
-    # Synonyms for todo tracking:
+        return any(t in lines for t in ("temp", "temp/", "/temp", "/temp/", ".temp", ".temp/", "/.temp", "/.temp/"))
     if token in {"TODO.md", "todo.md"} and "[Tt][Oo][Dd][Oo].md" in lines:
         return True
-
-    # Synonyms for .NET build outputs:
     if stripped == "bin" and any(t in lines for t in ("[Bb]in", "[Bb]in/", "**/bin", "**/bin/", "/bin/")):
         return True
     if stripped == "obj" and any(t in lines for t in ("[Oo]bj", "[Oo]bj/", "**/obj", "**/obj/", "/obj/")):
         return True
-
-    # Synonyms for OS metadata:
     if token == ".DS_Store" and any(t in lines for t in (".DS_Store", ".DS_Store*", "**/.DS_Store", "*/.DS_Store")):
         return True
-
-    # Synonyms for node_modules:
     if stripped == "node_modules" and any(
         t in lines for t in ("node_modules", "node_modules/", "/node_modules", "/node_modules/", "**/node_modules")
     ):
@@ -314,6 +299,15 @@ class AgentsMdRules:
 
 
 @dataclass(frozen=True)
+class ScriptBanRules:
+    """Rules and exceptions for the estate-wide ban on shell and PowerShell scripts."""
+
+    enabled: bool = True
+    banned_extensions: tuple[str, ...] = (".sh", ".bash", ".zsh", ".ps1", ".psm1")
+    allowed_exceptions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class VercelGatingRules:
     """Account facts for the Vercel deployment-creation audit.
 
@@ -445,6 +439,7 @@ class PolicyLayer:
     agents_md_hygiene: AgentsMdRules | None = None
     vercel: VercelGatingRules | None = None
     pages: PagesPolicy | None = None
+    script_ban: ScriptBanRules | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -739,6 +734,10 @@ class PolicyConfig:
     def pages(self, repo: str) -> PagesPolicy:
         """Return the GitHub Pages policy for *repo*."""
         return self._resolve(repo, lambda layer: layer.pages) or PagesPolicy()
+
+    def script_ban(self, repo: str) -> ScriptBanRules:
+        """Return the script ban rules and exceptions for *repo*."""
+        return self._resolve(repo, lambda layer: layer.script_ban) or ScriptBanRules()
 
     def has_policy(self, repo: str, policy: str) -> bool:
         """Return True if *repo*'s profile declares *policy* in its policies list."""

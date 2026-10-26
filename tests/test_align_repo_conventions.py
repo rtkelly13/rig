@@ -339,6 +339,10 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
             "rig.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value=HygieneResult(status="PINNED", is_aligned=True),
         ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_ls_lint",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
     ):
         result = runner.invoke(app, ["status", str(tmp_path)])
         assert result.exit_code == 0
@@ -429,6 +433,10 @@ def test_audit_command_success(tmp_path: pathlib.Path):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value=HygieneResult(status="PINNED", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_ls_lint",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
     ):
         result = runner.invoke(app, ["audit", str(tmp_path)])
@@ -528,6 +536,10 @@ def test_status_command_base_branch_drift(tmp_path: pathlib.Path):
             "rig.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value=HygieneResult(status="PINNED", is_aligned=True),
         ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_ls_lint",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
     ):
         result = runner.invoke(app, ["status", str(tmp_path)], env={"COLUMNS": "200"})
         assert result.exit_code == 0
@@ -584,6 +596,10 @@ def test_audit_command_failure_base_branch_drift(tmp_path: pathlib.Path):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value=HygieneResult(status="PINNED", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_ls_lint",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
     ):
         result = runner.invoke(app, ["audit", str(tmp_path)])

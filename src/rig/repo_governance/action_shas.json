@@ -82,5 +82,9 @@
   "oven-sh/setup-bun@v1": [
     "0c5077e51419868618aeaa5fe8019c62421857d6",
     "v2.2.0"
+  ],
+  "ls-lint/action@v2": [
+    "a87c5eb4fb26d7af1bd0adba203dd1e76f7e94eb",
+    "v2.3.2"
   ]
 }

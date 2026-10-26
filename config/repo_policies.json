@@ -50,6 +50,17 @@
       }
     ],
     "languages": [],
+    "script_ban": {
+      "enabled": true,
+      "banned_extensions": [
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".ps1",
+        ".psm1"
+      ],
+      "allowed_exceptions": []
+    },
     "repo_settings": {
       "delete_branch_on_merge": true,
       "allow_squash_merge": true,
@@ -199,6 +210,30 @@
     }
   },
   "repo_overrides": {
+    "rig": {
+      "script_ban": {
+        "allowed_exceptions": [
+          "config/obs/install.sh",
+          "desktop-manager/register-workspace-restore-task.ps1",
+          "mcp_server_wrapper.sh"
+        ]
+      }
+    },
+    "blog": {
+      "script_ban": {
+        "allowed_exceptions": [
+          "scripts/download-snapshots.sh"
+        ]
+      }
+    },
+    "ProceduralGeneration3DMazes": {
+      "script_ban": {
+        "allowed_exceptions": [
+          ".github/actions/export-web/scripts/**",
+          ".github/scripts/**"
+        ]
+      }
+    },
     "Resultful": {
       "expected_owner": "Resultful",
       "allowed_owners": [

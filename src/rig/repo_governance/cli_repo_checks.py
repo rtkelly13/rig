@@ -39,10 +39,12 @@ from rig.repo_governance.repo_discovery import (
 from rig.repo_governance.repo_hygiene import (
     align_agents_md,
     align_git_hooks,
+    align_ls_lint,
     align_npmrc,
     align_pinned_shas,
     align_todo_md,
     inspect_agents_md,
+    inspect_ls_lint,
     inspect_npmrc,
     inspect_pinned_shas,
     inspect_todo_md,
@@ -77,6 +79,7 @@ def status(
     table.add_column("NPMRC Status", style="bold")
     table.add_column("AGENTS.md", style="bold")
     table.add_column("Pinned SHAs", style="bold")
+    table.add_column("ls-lint", style="bold")
     table.add_column("Overall Alignment", style="bold", no_wrap=True)
 
     for target in targets:
@@ -85,6 +88,7 @@ def status(
             table.add_row(
                 target.name,
                 exist_res.repo_name or "N/A",
+                "-",
                 "-",
                 "-",
                 "-",
@@ -106,6 +110,7 @@ def status(
         gitignore_res = inspect_gitignore(target)
         todo_res = inspect_todo_md(target)
         pinned_res = inspect_pinned_shas(target)
+        ls_lint_res = inspect_ls_lint(target, config=cfg)
 
         owner_str = (
             f"[green]✓ {owner_res.actual_owner}[/green]"
@@ -135,6 +140,9 @@ def status(
         pinned_str = (
             f"[green]{pinned_res.status}[/green]" if pinned_res.is_aligned else f"[red]{pinned_res.status}[/red]"
         )
+        ls_lint_str = (
+            f"[green]{ls_lint_res.status}[/green]" if ls_lint_res.is_aligned else f"[red]{ls_lint_res.status}[/red]"
+        )
 
         is_fully_aligned = (
             owner_res.is_aligned
@@ -145,6 +153,7 @@ def status(
             and gitignore_res.is_aligned
             and todo_res.is_aligned
             and pinned_res.is_aligned
+            and ls_lint_res.is_aligned
         )
         overall_str = (
             "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
@@ -160,6 +169,7 @@ def status(
             npmrc_str,
             agents_str,
             pinned_str,
+            ls_lint_str,
             overall_str,
         )
 
@@ -204,6 +214,7 @@ def audit(
         todo_res = inspect_todo_md(target)
 
         pinned_res = inspect_pinned_shas(target)
+        ls_lint_res = inspect_ls_lint(target, config=cfg)
         names_res = inspect_check_names(target, repo_name)
 
         is_fully_aligned = (
@@ -215,6 +226,7 @@ def audit(
             and gitignore_res.is_aligned
             and todo_res.is_aligned
             and pinned_res.is_aligned
+            and ls_lint_res.is_aligned
             and names_res.is_aligned
         )
 
@@ -258,6 +270,8 @@ def audit(
                 console.print(f"   - TODO.md status: {todo_res.status}")
             if not pinned_res.is_aligned:
                 console.print(f"   - Workflow Pinned SHAs status: {pinned_res.status}")
+            if not ls_lint_res.is_aligned:
+                console.print(f"   - .ls-lint.yml status: {ls_lint_res.status}")
             if not names_res.is_aligned:
                 console.print(f"   - Required check(s) no pull_request job declares: {list(names_res.missing)}")
                 console.print(
@@ -317,6 +331,7 @@ def enforce(
     table.add_column("TODO.md File", style="bold")
     table.add_column("Pre-Push Hook", style="bold")
     table.add_column("Pinned SHAs", style="bold")
+    table.add_column("ls-lint Config", style="bold")
 
     private_manual_links: dict[str, str] = {}
     ruleset_drift: dict[str, tuple[str, ...]] = {}
@@ -327,6 +342,7 @@ def enforce(
             table.add_row(
                 target.name,
                 exist_res.repo_name or "N/A",
+                "skipped",
                 "skipped",
                 "skipped",
                 "skipped",
@@ -395,6 +411,7 @@ def enforce(
         todo_res = align_todo_md(target, dry_run=dry_run)
         hook_res = align_git_hooks(target, dry_run=dry_run)
         pinned_res = align_pinned_shas(target, dry_run=dry_run)
+        ls_lint_res = align_ls_lint(target, dry_run=dry_run, config=cfg)
 
         if prot_res.url is not None:
             private_manual_links[repo_name] = prot_res.url
@@ -413,6 +430,7 @@ def enforce(
             todo_res.status,
             hook_res.status,
             pinned_res.status,
+            ls_lint_res.status,
         )
 
     console.print(table)

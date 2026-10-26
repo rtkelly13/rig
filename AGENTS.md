@@ -28,6 +28,9 @@ uv run ruff format src/
 uv run basedpyright
 uv run ty check src packages/type-ratchet/src
 
+# File extension & filesystem lint (bans .sh and .ps1)
+pnpm dlx @ls-lint/ls-lint
+
 # Preview gallery styles (Tailwind 4, CSS-first config - no tailwind.config.js).
 # The compiled CSS is committed because the Python CLI inlines it and must work
 # without Node; rebuild it after touching templates or styles/gallery.src.css.
