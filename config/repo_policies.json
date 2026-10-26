@@ -266,6 +266,11 @@
         "uv.lock",
         "Pipfile"
       ],
+      "script_extensions": [
+        ".py",
+        ".pyi"
+      ],
+      "banned_script_extensions": [],
       "gitignore_entries": [
         {
           "name": "python_bytecode",
@@ -358,6 +363,13 @@
         "*.vbproj",
         "Directory.Build.props"
       ],
+      "script_extensions": [
+        ".cs",
+        ".fsx"
+      ],
+      "banned_script_extensions": [
+        ".py"
+      ],
       "gitignore_entries": [
         {
           "name": "dotnet_build",
@@ -421,6 +433,15 @@
         "yarn.lock",
         "package-lock.json"
       ],
+      "script_extensions": [
+        ".ts",
+        ".js",
+        ".mjs",
+        ".cjs"
+      ],
+      "banned_script_extensions": [
+        ".py"
+      ],
       "gitignore_entries": [
         {
           "name": "node_dependencies",
@@ -480,6 +501,14 @@
       "detect_files": [
         "project.godot"
       ],
+      "script_extensions": [
+        ".cs",
+        ".gd",
+        ".cs.uid"
+      ],
+      "banned_script_extensions": [
+        ".py"
+      ],
       "gitignore_entries": [
         {
           "name": "godot_cache",
@@ -515,6 +544,12 @@
       "detect_files": [
         "Cargo.toml",
         "Cargo.lock"
+      ],
+      "script_extensions": [
+        ".rs"
+      ],
+      "banned_script_extensions": [
+        ".py"
       ],
       "gitignore_entries": [
         {

@@ -1,21 +1,8 @@
 """Load and resolve `config/repo_policies.json`.
 
-Governance rules live in that file, not in Python. A rule expressed as data can
-be read, diffed and changed without touching the enforcement code — and the
-same file already declares which repos belong to which profile, so keeping the
-rules beside it means one place to look.
-
-Resolution is three layers: `defaults` applies to every repo, a profile may
-override any key wholesale, and `repo_overrides` beats both. There is no deep
-merge — a profile that declares `gitignore_entries` replaces the default list
-rather than appending to it. Deep merge reads as convenient until you need to
-*remove* an inherited entry and find you cannot.
-
-A repo not listed in any profile still gets `defaults`. That is deliberate:
-governance should apply to a new repo before someone remembers to register it.
-
-The file is decoded once, at load, into the `PolicyFile` dataclasses below;
-nothing past `PolicyConfig.parse` reads it by string key.
+Governance rules live in that file, not in Python. Resolution is three layers:
+`defaults` applies to every repo, a profile may override any key wholesale,
+and `repo_overrides` beats both (no deep merge).
 """
 
 from __future__ import annotations
@@ -33,7 +20,7 @@ from pydantic import BeforeValidator, TypeAdapter
 
 from rig.typed_json import load_json
 
-__all__ = [
+__all__ = (
     "AgentsMdRules",
     "BranchCleanupRules",
     "EnvironmentPolicy",
@@ -45,69 +32,58 @@ __all__ = [
     "PagesPolicy",
     "PolicyConfig",
     "PolicyFile",
+    "RepoScriptRules",
     "RepoSelectionRules",
     "ScriptBanRules",
     "VercelGatingRules",
     "config_path",
     "load_policy_config",
     "should_manage_repo",
-]
+)
 
 _CONFIG_RELATIVE = pathlib.Path("config") / "repo_policies.json"
 _log = logging.getLogger(__name__)
 
 
 def config_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
-    """Return the policy config path.
-
-    Prefers *explicit*, then `config/repo_policies.json` relative to the
-    working directory, then the copy shipped in this repo — so the CLI works
-    from any directory without `--config`.
-    """
+    """Return policy config path (explicit, cwd relative, or repo copy)."""
     if explicit:
         return pathlib.Path(explicit)
-    cwd_candidate = pathlib.Path.cwd() / _CONFIG_RELATIVE
-    if cwd_candidate.is_file():
-        return cwd_candidate
-    return pathlib.Path(__file__).parents[3] / _CONFIG_RELATIVE
+    cwd = pathlib.Path.cwd() / _CONFIG_RELATIVE
+    return cwd if cwd.is_file() else pathlib.Path(__file__).parents[3] / _CONFIG_RELATIVE
 
 
 def _is_gitignore_token_satisfied(token: str, lines: set[str]) -> bool:
     """Checks if a gitignore token is satisfied by existing lines in gitignore."""
     if token in lines:
         return True
-
-    # Slashes and glob permutations (e.g. "bin/" matches "bin", "/bin/", "**/bin", "**/bin/")
     stripped = token.strip("/")
     if stripped:
-        candidates = {token, stripped, f"{stripped}/", f"/{stripped}", f"/{stripped}/"} | {
+        candidates = {
+            token,
+            stripped,
+            f"{stripped}/",
+            f"/{stripped}",
+            f"/{stripped}/",
             f"**/{stripped}",
             f"**/{stripped}/",
-            f"*/{stripped}",
-            f"*/{stripped}/",
         }
         if any(c in lines for c in candidates):
             return True
-
-    if stripped in {"temp", ".temp"}:
-        return any(t in lines for t in ("temp", "temp/", "/temp", "/temp/", ".temp", ".temp/", "/.temp", "/.temp/"))
+    synonyms = {
+        "temp": {"temp", "temp/", "/temp", "/temp/", ".temp", ".temp/", "/.temp", "/.temp/"},
+        ".temp": {"temp", "temp/", "/temp", "/temp/", ".temp", ".temp/", "/.temp", "/.temp/"},
+        "bin": {"[Bb]in", "[Bb]in/", "**/bin", "**/bin/", "/bin/"},
+        "obj": {"[Oo]bj", "[Oo]bj/", "**/obj", "**/obj/", "/obj/"},
+        "venv": {".venv", ".venv/", "venv", "venv/", "env", "env/", "ENV", "ENV/"},
+        ".venv": {".venv", ".venv/", "venv", "venv/", "env", "env/", "ENV", "ENV/"},
+        "node_modules": {"node_modules", "node_modules/", "/node_modules", "/node_modules/", "**/node_modules"},
+    }
+    if stripped in synonyms and any(t in lines for t in synonyms[stripped]):
+        return True
     if token in {"TODO.md", "todo.md"} and "[Tt][Oo][Dd][Oo].md" in lines:
         return True
-    if stripped == "bin" and any(t in lines for t in ("[Bb]in", "[Bb]in/", "**/bin", "**/bin/", "/bin/")):
-        return True
-    if stripped == "obj" and any(t in lines for t in ("[Oo]bj", "[Oo]bj/", "**/obj", "**/obj/", "/obj/")):
-        return True
-    if token == ".DS_Store" and any(t in lines for t in (".DS_Store", ".DS_Store*", "**/.DS_Store", "*/.DS_Store")):
-        return True
-    if stripped == "node_modules" and any(
-        t in lines for t in ("node_modules", "node_modules/", "/node_modules", "/node_modules/", "**/node_modules")
-    ):
-        return True
-
-    # Synonyms for Python virtual environments:
-    return stripped in {"venv", ".venv"} and any(
-        t in lines for t in (".venv", ".venv/", "venv", "venv/", "env", "env/", "ENV", "ENV/")
-    )
+    return token == ".DS_Store" and any(t in lines for t in (".DS_Store", ".DS_Store*", "**/.DS_Store", "*/.DS_Store"))
 
 
 type MatchMode = Literal["any", "all"]
@@ -115,16 +91,7 @@ type MatchMode = Literal["any", "all"]
 
 @dataclass(frozen=True)
 class GitignoreEntry:
-    """One required `.gitignore` rule or rule group.
-
-    ``write`` is what gets appended when the entry is missing; ``satisfied_by``
-    is what counts as already present.
-
-    When ``match_mode`` is ``"any"`` (default), having any accepted spelling in
-    ``satisfied_by`` marks the entire entry as satisfied.
-    When ``match_mode`` is ``"all"``, every line in ``write`` is checked individually;
-    only the missing lines are reported and appended.
-    """
+    """One required `.gitignore` rule or rule group."""
 
     name: str
     comment: str
@@ -194,6 +161,8 @@ class LanguagePreset:
     aliases: tuple[str, ...] = ()
     detect_files: tuple[str, ...] = ()
     gitignore_entries: tuple[GitignoreEntry, ...] = ()
+    script_extensions: tuple[str, ...] = ()
+    banned_script_extensions: tuple[str, ...] = ()
 
     def matches_file(self, filename: str) -> bool:
         """Return True if filename matches any pattern in detect_files."""
@@ -208,6 +177,8 @@ class LanguagePresetSpec:
     aliases: tuple[str, ...] = ()
     detect_files: tuple[str, ...] = ()
     gitignore_entries: tuple[GitignoreEntrySpec, ...] = ()
+    script_extensions: tuple[str, ...] = ()
+    banned_script_extensions: tuple[str, ...] = ()
 
     def to_preset(self, preset_id: str) -> LanguagePreset:
         return LanguagePreset(
@@ -216,6 +187,8 @@ class LanguagePresetSpec:
             aliases=tuple(a.lower() for a in self.aliases),
             detect_files=self.detect_files,
             gitignore_entries=tuple(e.to_entry() for e in self.gitignore_entries),
+            script_extensions=self.script_extensions,
+            banned_script_extensions=self.banned_script_extensions,
         )
 
 
@@ -266,14 +239,7 @@ class EnvironmentSpec:
 
 @dataclass(frozen=True)
 class RepoSelectionRules:
-    """Whether governance should touch a repo at all.
-
-    A checkout of code you did not write is indistinguishable from your own on
-    disk, so an ``--all`` sweep will happily audit, and offer to mutate, a repo
-    you merely cloned. Selection is the gate that stops that: opt out of forks
-    and of anything you cannot push to, and require an explicit entry in a
-    profile to opt one back in.
-    """
+    """Whether governance should touch a repo at all (opt out of forks/unowned)."""
 
     manage_forks: bool = False
     require_push_access: bool = True
@@ -281,17 +247,9 @@ class RepoSelectionRules:
 
 @dataclass(frozen=True)
 class AgentsMdRules:
-    """Budgets and shape requirements for `AGENTS.md` and the docs tree.
-
-    Only the machine-decidable half of `docs/agent-consistency.md`. The rules
-    that need judgement — whether an instruction belongs in the root file,
-    whether it is vague, whether two contradict — are reported to an agent
-    instead; `docs/agents-md-governance.md` records why.
-    """
+    """Budgets and shape requirements for `AGENTS.md` and the docs tree."""
 
     max_lines: int = 120
-    #: ``symlink`` | ``absent`` | ``any``. A copy drifts from its source, so the
-    #: estate default is a symlink or nothing at all.
     claude_md: Literal["symlink", "absent", "any"] = "any"
     require: tuple[str, ...] = ("description", "package_manager", "commands")
     check_paths: bool = True
@@ -305,16 +263,21 @@ class ScriptBanRules:
     enabled: bool = True
     banned_extensions: tuple[str, ...] = (".sh", ".bash", ".zsh", ".ps1", ".psm1")
     allowed_exceptions: tuple[str, ...] = ()
+    allowed_script_extensions: tuple[str, ...] = ()
+    banned_script_extensions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RepoScriptRules:
+    """Resolved script rules for a repository."""
+
+    allowed_extensions: tuple[str, ...] = ()
+    banned_extensions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class VercelGatingRules:
-    """Account facts for the Vercel deployment-creation audit.
-
-    The audit itself is driven by the Vercel API, not the config — but the team id
-    is an account fact that should be written down in one place rather than
-    exported into the environment of whoever remembers it.
-    """
+    """Account facts for the Vercel deployment-creation audit."""
 
     team_id: str = ""
     window_days: int = 3
@@ -738,6 +701,42 @@ class PolicyConfig:
     def script_ban(self, repo: str) -> ScriptBanRules:
         """Return the script ban rules and exceptions for *repo*."""
         return self._resolve(repo, lambda layer: layer.script_ban) or ScriptBanRules()
+
+    def script_rules_for_repo(
+        self,
+        repo: str,
+        repo_path: pathlib.Path | None = None,
+    ) -> RepoScriptRules:
+        """Return resolved script rules for repo based on resolved languages."""
+        base_ban = self.script_ban(repo)
+        if base_ban.allowed_script_extensions or base_ban.banned_script_extensions:
+            return RepoScriptRules(
+                allowed_extensions=base_ban.allowed_script_extensions,
+                banned_extensions=base_ban.banned_script_extensions,
+            )
+        langs = self.resolve_languages(repo, repo_path=repo_path)
+        presets = self.language_presets()
+        allowed: list[str] = []
+        banned: list[str] = []
+        has_python = False
+        for lang in langs:
+            norm = self.normalize_language(lang)
+            if norm == "python":
+                has_python = True
+            preset = presets.get(norm)
+            if preset:
+                for ext in preset.script_extensions:
+                    if ext not in allowed:
+                        allowed.append(ext)
+                for ext in preset.banned_script_extensions:
+                    if ext not in banned:
+                        banned.append(ext)
+        if has_python and ".py" in banned:
+            banned.remove(".py")
+        return RepoScriptRules(
+            allowed_extensions=tuple(allowed),
+            banned_extensions=tuple(banned),
+        )
 
     def has_policy(self, repo: str, policy: str) -> bool:
         """Return True if *repo*'s profile declares *policy* in its policies list."""

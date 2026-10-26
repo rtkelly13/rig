@@ -51,3 +51,15 @@ def test_render_ls_lint_config_with_exceptions():
     assert ".sh: exists:0" in content
     assert ".ps1: exists:0" in content
     assert "scripts/test.sh" in content
+
+
+@pytest.mark.ci
+def test_render_ls_lint_config_with_script_rules():
+    content = render_ls_lint_config(
+        allowed_script_extensions=(".cs",),
+        banned_script_extensions=(".py",),
+    )
+    assert "scripts:" in content
+    assert '".cs": regex:.*' in content or ".cs: regex:.*" in content
+    assert '".py": exists:0' in content or ".py: exists:0" in content
+    assert ".*: exists:0" in content

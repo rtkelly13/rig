@@ -14,6 +14,40 @@ ls:
     .zsh: exists:0
     .ps1: exists:0
     .psm1: exists:0
+  scripts:
+    .dir: regex:.*
+    .md: regex:.*
+    .json: regex:.*
+    .yml: regex:.*
+    .yaml: regex:.*
+    .toml: regex:.*
+    .xml: regex:.*
+    .sql: regex:.*
+    .txt: regex:.*
+    .py: regex:.*
+    .pyi: regex:.*
+    .ts: regex:.*
+    .js: regex:.*
+    .mjs: regex:.*
+    .cjs: regex:.*
+    .*: exists:0
+  "scripts/**":
+    .dir: regex:.*
+    .md: regex:.*
+    .json: regex:.*
+    .yml: regex:.*
+    .yaml: regex:.*
+    .toml: regex:.*
+    .xml: regex:.*
+    .sql: regex:.*
+    .txt: regex:.*
+    .py: regex:.*
+    .pyi: regex:.*
+    .ts: regex:.*
+    .js: regex:.*
+    .mjs: regex:.*
+    .cjs: regex:.*
+    .*: exists:0
 
 ignore:
   - .git
@@ -25,6 +59,10 @@ ignore:
   - .temp
   - "**/temp"
   - .worktrees
+  - bin
+  - obj
+  - dist
+  - build
   # Explicit repository exceptions:
   - config/obs/install.sh
   - desktop-manager/register-workspace-restore-task.ps1

@@ -20,6 +20,9 @@ EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Polic
 6. **Gitignored Local TODO File**: A root `TODO.md` file MUST exist for local task tracking and be gitignored.
 7. **Auto-Merge Enabled**: PRs may enable auto-merge (squash) so they merge automatically once required checks pass.
 8. **Pinned Action SHAs**: All GitHub Actions workflows MUST use 40-character commit SHAs instead of mutable tags.
+9. **Script Language Policy**: Automation scripts in `scripts/` MUST use the repository's approved
+   language stack (e.g., C# `.cs` for .NET, TypeScript/JavaScript for Node, Python `.py` for Python).
+   Alien scripting runtimes (e.g., `.py` in C# repos, `.sh`/`.ps1` everywhere) are prohibited.
 """
 
 #: The heading that marks the governance-owned conventions block.
@@ -310,6 +313,19 @@ def align_todo_md(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResu
     return HygieneResult(status="aligned", file=str(todo_file))
 
 
+COMMON_SCRIPT_SUPPORT_EXTENSIONS = (
+    ".dir",
+    ".md",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".xml",
+    ".sql",
+    ".txt",
+)
+
+
 def inspect_ls_lint(
     repo_path: pathlib.Path,
     config: PolicyConfig | None = None,
@@ -334,12 +350,41 @@ def inspect_ls_lint(
                         file=str(ls_lint_file),
                         reason=f"Missing allowed exception: {exc}",
                     )
+        script_rules = config.script_rules_for_repo(repo_path.name, repo_path=repo_path)
+        if script_rules.allowed_extensions or script_rules.banned_extensions:
+            if "scripts:" not in content:
+                return HygieneResult(
+                    status="MISSING_SCRIPTS_RULES",
+                    is_aligned=False,
+                    file=str(ls_lint_file),
+                    reason="Missing scripts folder language rules",
+                )
+            for b_ext in script_rules.banned_extensions:
+                clean_b = b_ext if b_ext.startswith(".") else f".{b_ext}"
+                if f"{clean_b}: exists:0" not in content:
+                    return HygieneResult(
+                        status="MISSING_BANNED_EXTENSION",
+                        is_aligned=False,
+                        file=str(ls_lint_file),
+                        reason=f"Missing banned script extension: {clean_b}",
+                    )
+            for a_ext in script_rules.allowed_extensions:
+                clean_a = a_ext if a_ext.startswith(".") else f".{a_ext}"
+                if f"{clean_a}: regex:.*" not in content:
+                    return HygieneResult(
+                        status="MISSING_ALLOWED_EXTENSION",
+                        is_aligned=False,
+                        file=str(ls_lint_file),
+                        reason=f"Missing allowed script extension: {clean_a}",
+                    )
 
     return HygieneResult(status="CONFIGURED", is_aligned=True, file=str(ls_lint_file))
 
 
 def render_ls_lint_config(
     allowed_exceptions: tuple[str, ...] = (),
+    allowed_script_extensions: tuple[str, ...] = (),
+    banned_script_extensions: tuple[str, ...] = (),
 ) -> str:
     """Generates standard .ls-lint.yml content."""
     lines = [
@@ -359,22 +404,40 @@ def render_ls_lint_config(
         "    .zsh: exists:0",
         "    .ps1: exists:0",
         "    .psm1: exists:0",
-        "",
-        "ignore:",
-        "  - .git",
-        "  - .venv",
-        '  - "**/.venv"',
-        "  - node_modules",
-        '  - "**/node_modules"',
-        "  - temp",
-        "  - .temp",
-        '  - "**/temp"',
-        "  - .worktrees",
-        "  - bin",
-        "  - obj",
-        "  - dist",
-        "  - build",
     ]
+    if allowed_script_extensions or banned_script_extensions:
+        for scope in ("scripts", '"scripts/**"'):
+            lines.append(f"  {scope}:")
+            for ext in COMMON_SCRIPT_SUPPORT_EXTENSIONS:
+                lines.append(f"    {ext}: regex:.*")
+            for ext in allowed_script_extensions:
+                clean_ext = ext if ext.startswith(".") else f".{ext}"
+                if clean_ext not in COMMON_SCRIPT_SUPPORT_EXTENSIONS:
+                    lines.append(f"    {clean_ext}: regex:.*")
+            for ext in banned_script_extensions:
+                clean_ext = ext if ext.startswith(".") else f".{ext}"
+                lines.append(f"    {clean_ext}: exists:0")
+            lines.append("    .*: exists:0")
+
+    lines.extend(
+        [
+            "",
+            "ignore:",
+            "  - .git",
+            "  - .venv",
+            '  - "**/.venv"',
+            "  - node_modules",
+            '  - "**/node_modules"',
+            "  - temp",
+            "  - .temp",
+            '  - "**/temp"',
+            "  - .worktrees",
+            "  - bin",
+            "  - obj",
+            "  - dist",
+            "  - build",
+        ]
+    )
     if allowed_exceptions:
         lines.append("  # Explicit repository exceptions:")
         for exc in allowed_exceptions:
@@ -394,12 +457,21 @@ def align_ls_lint(
         return HygieneResult(status="already_configured", file=current.file)
 
     allowed_exceptions: tuple[str, ...] = ()
+    allowed_script_extensions: tuple[str, ...] = ()
+    banned_script_extensions: tuple[str, ...] = ()
     if config is not None:
         rules = config.script_ban(repo_path.name)
         if rules.enabled:
             allowed_exceptions = rules.allowed_exceptions
+        script_rules = config.script_rules_for_repo(repo_path.name, repo_path=repo_path)
+        allowed_script_extensions = script_rules.allowed_extensions
+        banned_script_extensions = script_rules.banned_extensions
 
-    content = render_ls_lint_config(allowed_exceptions=allowed_exceptions)
+    content = render_ls_lint_config(
+        allowed_exceptions=allowed_exceptions,
+        allowed_script_extensions=allowed_script_extensions,
+        banned_script_extensions=banned_script_extensions,
+    )
     ls_lint_file = repo_path / ".ls-lint.yml"
     if not dry_run:
         ls_lint_file.write_text(content, encoding="utf-8")
