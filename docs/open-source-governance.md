@@ -103,10 +103,11 @@ Instead of unstructured freeform markdown, public repositories use schema-valida
   - Documentation updated.
   - Breaking changes highlighted.
 
-### 3. Community Health Files
+### 3. Community Health & Governance Files
 - **`CONTRIBUTING.md`**: Outlines local development setup (`uv`, `pnpm`, `dotnet`), code style rules, testing instructions, linear history policy, and squash-merge conventions.
-- **`CODE_OF_CONDUCT.md`**: Contributor Covenant v2.1 with reporting email (`ryan@...`).
+- **`CODE_OF_CONDUCT.md`**: Contributor Covenant v2.1 with reporting email (`ryan@ryankelly.dev`).
 - **`SECURITY.md`**: Coordinated vulnerability disclosure policy.
+- **`AI_POLICY.md`**: Generative AI utilization and contributor transparency policy, mandating 100% human accountability for merged code.
 
 ### Usage
 ```bash

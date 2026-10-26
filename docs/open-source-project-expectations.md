@@ -14,9 +14,10 @@ It captures the hard-won architectural patterns, failure modes, tooling invarian
 4. [Git Strategy, Branching & Merge Automation](#4-git-strategy-branching--merge-automation)
 5. [CI/CD Quality Gates & Pipeline Architecture](#5-cicd-quality-gates--pipeline-architecture)
 6. [Automated Code Review & PR Defense](#6-automated-code-review--pr-defense)
-7. [Community Health, Licensing & Contributor Onboarding](#7-community-health-licensing--contributor-onboarding)
-8. [Estate-Wide Governance CLI & Alignment Workflows](#8-estate-wide-governance-cli--alignment-workflows)
-9. [Repository Bootstrap & Verification Checklist](#9-repository-bootstrap--verification-checklist)
+7. [Community Health, Contributor Guides & Code of Conduct](#7-community-health-contributor-guides--code-of-conduct)
+8. [Statement of AI Utilisation Across Estate Projects](#8-statement-of-ai-utilisation-across-estate-projects)
+9. [Estate-Wide Governance CLI & Alignment Workflows](#9-estate-wide-governance-cli--alignment-workflows)
+10. [Repository Bootstrap & Verification Checklist](#10-repository-bootstrap--verification-checklist)
 
 ---
 
@@ -296,15 +297,39 @@ flowchart LR
 
 ---
 
-## 7. Community Health, Licensing & Contributor Onboarding
+## 7. Community Health, Contributor Guides & Code of Conduct
 
 > [!NOTE]
 > Operational triage workflows, label sync, and template generators are covered in [**Open Source Governance & Triage Architecture**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/open-source-governance.md).
 
+Open-source projects must provide clear, welcoming, and rigorous guidance for contributors while protecting community well-being and project integrity.
+
+### Comprehensive Contributor Guides (`CONTRIBUTING.md`)
+Every managed repository includes a canonical `CONTRIBUTING.md` defining:
+1. **Toolchain Purity & Setup**: Native installation commands (`uv sync` for Python, `pnpm install` for Node, `dotnet restore` for .NET) without requiring foreign runtimes.
+2. **Branch Naming Conventions**: Standard branch prefixes:
+   - `feat/<feature-name>` — New features or functional additions.
+   - `fix/<bug-description>` — Bug fixes and regression repairs.
+   - `docs/<doc-update>` — Documentation and specifications.
+   - `chore/<maintenance-task>` — Tooling, dependencies, and hygiene.
+3. **Linear Rebase Requirement**: Contributors must rebase their branches on `origin/main` before requesting review (`git fetch origin && git rebase origin/main`). Merge commits are rejected.
+4. **Local Verification Standard**: Exact commands to run lint, formatting, type checking, and test suites locally before pushing.
+
+### Contributor Covenant Code of Conduct (`CODE_OF_CONDUCT.md`)
+All estate projects adopt the **Contributor Covenant v2.1**:
+- **Pledge**: Creating an inclusive, accessible, and harassment-free community for everyone regardless of background, identity, or experience level.
+- **Standards of Behavior**: Fostering empathy, constructive feedback, graceful apologies, and respect for differing viewpoints.
+- **Enforcement & Reporting**: Clear reporting instructions directed to maintainer email (`ryan@ryankelly.dev`). All reports are reviewed confidentially, and community leaders have the responsibility to edit, reject, or remove contributions not aligned with the Code of Conduct.
+
+### Coordinated Security Disclosure (`SECURITY.md`)
+- Public issue trackers must **never** be used for suspected security vulnerabilities or zero-day exploits.
+- Security disclosures must be submitted via **GitHub Private Vulnerability Reporting** or directly via email.
+- The maintainer commits to acknowledging vulnerability reports within 48 hours and issuing timely fixes.
+
 ### Canonical Licensing & SPDX Headers
 - Every repository root includes a standard OSI-approved `LICENSE` (MIT default, or Apache-2.0 / BSD-3 where indicated).
 - Copyright notices specify `Ryan Kelly` (or authorized organization) with active year ranges.
-- Source files carry standard SPDX headers:
+- Source files carry standard SPDX headers in their file headers:
   ```csharp
   // SPDX-License-Identifier: MIT
   // Copyright (c) 2026 Ryan Kelly
@@ -326,7 +351,53 @@ Standardized across all estate repositories via `repo-governance sync-labels`:
 
 ---
 
-## 8. Estate-Wide Governance CLI & Alignment Workflows
+## 8. Statement of AI Utilisation Across Estate Projects
+
+Across our personal (`rtkelly13/*`) and organization (`rtkelly-labs/*`) repositories, we actively embrace generative AI and autonomous coding agents (including Claude, Gemini, Antigravity, GitHub Copilot, and Cursor) to accelerate development, explore architectural alternatives, and automate routine hygiene.
+
+To balance rapid AI-assisted development with open-source rigor and trust, all repositories follow our codified AI policy (instantiated via `AI_POLICY.md` and repository README badges):
+
+### 🔑 The Core Principle: 100% Human Accountability
+**The human contributor or maintainer is 100% accountable for all submitted and merged work.**
+- AI tools are powerful assistants, but an AI model cannot be named as the sole author or bear legal, moral, or architectural responsibility for a pull request.
+- Every pull request, commit, and architectural decision is reviewed, understood, and defended by a human maintainer before entering `main`.
+
+### Permitted vs. Prohibited AI Use
+| Category | Practice | Policy |
+| :--- | :--- | :---: |
+| **Permitted** | Drafting implementations, algorithms, and refactorings | ✅ Welcomed |
+| **Permitted** | Generating boilerplate, test suites, and mock datasets | ✅ Welcomed |
+| **Permitted** | Researching API specifications, type signatures, and standards | ✅ Welcomed |
+| **Permitted** | Polishing documentation, README guides, and XML doc comments | ✅ Welcomed |
+| **Prohibited** | Autonomous bot PRs submitted without human review | ❌ Strictly Banned |
+| **Prohibited** | Submitting unreviewed code ("AI slop") not understood by author | ❌ Strictly Banned |
+| **Prohibited** | Introducing hallucinated packages, APIs, or foreign scripting runtimes | ❌ Strictly Banned |
+| **Prohibited** | Ingesting copyrighted or copyleft code that breaches project licensing | ❌ Strictly Banned |
+
+### Rigorous Quality Gates for AI-Generated Code
+AI-generated code is not granted shortcuts; it is held to identical or higher standards than traditional code:
+1. **Zero Type Soup**: In Python, code must strictly pass `basedpyright` with banned `Any`, no untyped dictionaries, and strict ratchet enforcement. In TypeScript, strict type safety without `any`. In C#, nullable reference types enabled and strict warning-as-error compilation.
+2. **Deterministic Test Coverage**: All generated behaviors must be verified with comprehensive unit and integration tests across all supported runtimes.
+3. **Filesystem Integrity**: Agents must adhere to the ecosystem script containment rules (no rogue `.py` or `.sh` dropped into .NET or Node projects).
+
+### External Contributor Guidance
+External community contributors are enthusiastically invited to use AI tools when contributing to our projects, subject to three conditions:
+1. **Comprehension**: The contributor must personally understand and be able to explain the logic and trade-offs of the submitted code during PR review.
+2. **Licensing Safety**: The contributor certifies that AI-generated code does not incorporate proprietary, confidential, or copyleft-licensed source code that conflicts with the repository's open-source license.
+3. **Transparency**: If a substantial portion of a contribution was generated by AI, contributors are encouraged to disclose it in the PR description or include standard git trailers:
+   ```text
+   Co-authored-by: AI Assistant <noreply@anthropic.com>
+   Assisted-by: Google Antigravity <noreply@google.com>
+   ```
+
+### Estate-Wide AI Policy Alignment (`AI_POLICY.md`)
+Repositories enrolled in the `public_open_source` profile automatically deploy the canonical [`AI_POLICY.md`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/src/rig/repo_governance/templates/AI_POLICY.md.jinja) and display the AI-assisted badge:
+
+[![AI Assisted](https://img.shields.io/badge/development-AI%20assisted-792ee5.svg?logo=openai&logoColor=white)](AI_POLICY.md)
+
+---
+
+## 9. Estate-Wide Governance CLI & Alignment Workflows
 
 All governance rules are declared centrally in [`config/repo_policies.json`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/config/repo_policies.json) and enforced via the `repo-governance` CLI in `rig`.
 
@@ -337,7 +408,7 @@ uv run repo-governance status
 # Check specific repository alignment
 uv run repo-governance status /path/to/repo
 
-# Automatically align repository (syncs templates, .ls-lint.yml, .gitignore, workflows)
+# Automatically align repository (syncs templates, .ls-lint.yml, .gitignore, workflows, AI_POLICY)
 uv run repo-governance align /path/to/repo --apply
 
 # Verify check names across all estate repos
@@ -350,7 +421,7 @@ uv run repo-governance pr-triage --all
 
 ---
 
-## 9. Repository Bootstrap & Verification Checklist
+## 10. Repository Bootstrap & Verification Checklist
 
 When establishing a new open-source repository or auditing an existing project, verify against this checklist:
 
@@ -386,12 +457,15 @@ When establishing a new open-source repository or auditing an existing project, 
 - [ ] Socket Security app installed and active on repository
 - [ ] Codecov or test coverage gate active (if applicable)
 
-### 5. Community & Licensing
+### 5. Community, Licensing & AI Governance
 - [ ] Standard `LICENSE` file present at root (MIT default)
 - [ ] Source files contain standard SPDX headers
+- [ ] `CONTRIBUTING.md` present with toolchain, rebase, and test guidelines
+- [ ] `CODE_OF_CONDUCT.md` present (Contributor Covenant v2.1 with reporting email)
+- [ ] `SECURITY.md` present with private reporting instructions
+- [ ] `AI_POLICY.md` present with transparency and human accountability statement
 - [ ] `.github/ISSUE_TEMPLATE/` contains `bug_report.yml`, `feature_request.yml`, `config.yml`
 - [ ] `.github/PULL_REQUEST_TEMPLATE.md` present
-- [ ] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` present
 - [ ] Labels aligned with standard estate taxonomy via `repo-governance sync-labels`
 ```
 
