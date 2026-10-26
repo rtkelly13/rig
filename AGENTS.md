@@ -194,6 +194,7 @@ pulumi preview
 - **Runtime copies for scheduled tasks**: [`docs/runtime.md`](docs/runtime.md) — `desktop-manager runtime install/status/rollback`; what Chrome Tabs and Workspace Restore run from
 - **Git Strategy**: [`docs/git/README.md`](docs/git/README.md) — stacking, splitting, landing, conflicts, worktrees
 - **Observability**: `docs/observability.md`
+- **Filesystem & Script Governance (ls-lint)**: [`docs/filesystem-and-filename-governance.md`](docs/filesystem-and-filename-governance.md) — closed allowlists, script language containment, and directory casing
 - **The Vault System Context**: `docs/the-vault-system.md`
 - **Skills**:
   - [defuddle](skills/defuddle/SKILL.md) — Web content extraction

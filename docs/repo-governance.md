@@ -395,5 +395,17 @@ If an app is missing from an account, `repo-governance apps` emits the exact ins
 For the full architectural analysis, candidate comparison matrix, and four-phase adoption path, see:
 👉 [**Open Source Code Review Tooling: Analysis, Selection Matrix & Adoption Path**](./code-review-tooling-adoption.md)
 
+## Filesystem, Filename & Script Language Governance (`ls-lint`)
+
+Estate convention rule 9 establishes a strict script language policy: automation scripts in `scripts/` must use the repository's approved language stack (e.g., C# `.cs` for .NET, TypeScript/JavaScript for Node, Python `.py` for Python), while alien scripting runtimes and legacy shell scripts (`.sh`, `.ps1`) are strictly barred.
+
+This policy is governed centrally through `repo_policies.json` and enforced via `.ls-lint.yml`:
+- `repo_policies.json` maps `language_presets` to `script_extensions` and `banned_script_extensions`.
+- `repo_hygiene.py` dynamically renders scoped `.ls-lint.yml` rules with closed allowlists (`.*: exists:0`).
+- Local hygiene (`pnpm dlx @ls-lint/ls-lint`) and CI workflows (`ls-lint/action`) gate any PR introducing alien scripts.
+
+For the comprehensive guide covering the full spectrum of filesystem linting capabilities (anti-root-pollution, ADR naming, test suite structures, brand asset isolation, and directory casing), see:
+👉 [**Filesystem, Filename & Script Language Governance (`ls-lint`)**](./filesystem-and-filename-governance.md)
+
 
 
