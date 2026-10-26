@@ -250,6 +250,34 @@
       "required_checks": [
         "ci"
       ]
+    },
+    "Parquet.TypeProvider": {
+      "script_ban": {
+        "allowed_exceptions": [
+          "scripts/generate_test_data.py"
+        ]
+      }
+    },
+    "Parquet.SourceGenerator": {
+      "script_ban": {
+        "allowed_exceptions": [
+          "scripts/generate_test_data.py"
+        ]
+      }
+    },
+    "Iceberg.NET": {
+      "script_ban": {
+        "banned_extensions": [
+          ".ps1",
+          ".psm1"
+        ],
+        "allowed_script_extensions": [
+          ".cs",
+          ".py",
+          ".sh"
+        ],
+        "allowed_exceptions": []
+      }
     }
   },
   "language_presets": {

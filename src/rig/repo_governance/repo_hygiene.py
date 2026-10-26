@@ -336,8 +336,14 @@ def inspect_ls_lint(
         return HygieneResult(status="MISSING", is_aligned=False)
 
     content = ls_lint_file.read_text(encoding="utf-8")
-    if ".sh: exists:0" not in content or ".ps1: exists:0" not in content:
-        return HygieneResult(status="INCOMPLETE_RULES", is_aligned=False, file=str(ls_lint_file))
+    expected_banned = (".sh", ".ps1")
+    if config is not None:
+        rules = config.script_ban(repo_path.name)
+        if rules.enabled:
+            expected_banned = tuple(ext for ext in (".sh", ".ps1") if ext in rules.banned_extensions)
+    for ext in expected_banned:
+        if f"{ext}: exists:0" not in content:
+            return HygieneResult(status="INCOMPLETE_RULES", is_aligned=False, file=str(ls_lint_file))
 
     if config is not None:
         rules = config.script_ban(repo_path.name)
