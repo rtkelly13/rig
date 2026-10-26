@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from shared_utilities.obsidian.utils import (
+from rig.obsidian.utils import (
     clean_url,
     clean_ws,
     get_vault_urls,

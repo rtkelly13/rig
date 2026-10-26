@@ -14,8 +14,8 @@ from desktop_manager.chrome.group_run import run_group_plan
 from desktop_manager.chrome.grouping import GroupPlan
 from desktop_manager.chrome.presence import Block
 from desktop_manager.chrome.tabs import ChromeWindow
-from shared_utilities import tracing
-from shared_utilities.tracing import AttributeValue
+from rig import tracing
+from rig.tracing import AttributeValue
 
 if TYPE_CHECKING:
     from desktop_manager.chrome.presence import InputWatch

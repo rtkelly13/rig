@@ -2,8 +2,8 @@
 
 import pytest
 
-from shared_utilities.devenv.engine.context import Platform, StepContext
-from shared_utilities.devenv.engine.registry import Step, StepRegistry
+from rig.devenv.engine.context import Platform, StepContext
+from rig.devenv.engine.registry import Step, StepRegistry
 
 
 @pytest.mark.ci

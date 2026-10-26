@@ -8,9 +8,9 @@ from collections.abc import Callable, Sequence
 
 import pytest
 
-from shared_utilities.estate import caches
-from shared_utilities.estate.caches import Pruned, Status
-from shared_utilities.estate.disksize import footprint
+from rig.estate import caches
+from rig.estate.caches import Pruned, Status
+from rig.estate.disksize import footprint
 
 pytestmark = pytest.mark.ci
 

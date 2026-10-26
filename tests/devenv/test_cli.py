@@ -3,7 +3,7 @@
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.devenv.cli import app
+from rig.devenv.cli import app
 
 runner = CliRunner()
 

@@ -6,15 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift.benchmarks import (
+from rig.image_drift.benchmarks import (
     ARCHETYPES,
     BenchmarkArchetype,
     generate_benchmark_assets,
 )
-from shared_utilities.image_drift.bidirectional import (
+from rig.image_drift.bidirectional import (
     run_bidirectional_verification,
 )
-from shared_utilities.image_drift.imaging import chromium_available
+from rig.image_drift.imaging import chromium_available
 
 pytestmark = pytest.mark.ci
 

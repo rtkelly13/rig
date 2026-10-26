@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.devenv.config.models import GitIdentity
-from shared_utilities.devenv.steps.git import apply_conditional_git_includes
-from shared_utilities.devenv.steps.runtimes import detect_required_python_version
+from rig.devenv.config.models import GitIdentity
+from rig.devenv.steps.git import apply_conditional_git_includes
+from rig.devenv.steps.runtimes import detect_required_python_version
 
 
 @pytest.mark.ci

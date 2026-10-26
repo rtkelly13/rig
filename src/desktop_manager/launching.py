@@ -23,7 +23,7 @@ from desktop_manager.terminal_init import (
     terminal_command_initializer_for_entry,
     terminal_command_name,
 )
-from shared_utilities import tracing
+from rig import tracing
 
 
 class ProcessHandle(Protocol):

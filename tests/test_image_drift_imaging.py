@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from shared_utilities.image_drift.geometry import CropBox
-from shared_utilities.image_drift.imaging import (
+from rig.image_drift.geometry import CropBox
+from rig.image_drift.imaging import (
     NORMALISED_SIZE,
     Panel,
     comparison_sheet,

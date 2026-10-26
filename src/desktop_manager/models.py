@@ -10,7 +10,7 @@ from typing import Annotated
 
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, WrapValidator
 
-from shared_utilities.typed_json import Lenient, WrapHandler, is_list, is_object, try_decode
+from rig.typed_json import Lenient, WrapHandler, is_list, is_object, try_decode
 
 WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")

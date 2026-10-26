@@ -5,16 +5,16 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.fs_links import is_link
-from shared_utilities.skills.engine import (
+from rig.fs_links import is_link
+from rig.skills.engine import (
     audit_skill_symlinks,
     discover_all_skills,
     get_system_directory,
     prune_broken_skill_symlinks,
     sync_skill_symlinks,
 )
-from shared_utilities.skills.models import CliSystem
-from shared_utilities.workspace.cli import app
+from rig.skills.models import CliSystem
+from rig.workspace.cli import app
 from tests.links import dangling_dir_link, dir_link
 
 runner = CliRunner()
@@ -84,7 +84,7 @@ def test_estate_allowlist_is_applied_by_default(tmp_path: Path):
     allowlist = tmp_path / "skills-allowlist.json"
     allowlist.write_text('["kept"]', encoding="utf-8")
 
-    from shared_utilities.skills import engine
+    from rig.skills import engine
 
     discovered = discover_all_skills(
         search_paths=[sources_dir],
@@ -204,7 +204,7 @@ def test_workspace_skills_cli():
 
 @pytest.mark.ci
 def test_extract_vendor_skills(tmp_path: Path):
-    from shared_utilities.skills.vendor import UpstreamVendor, extract_vendor_skills
+    from rig.skills.vendor import UpstreamVendor, extract_vendor_skills
 
     fake_repo = tmp_path / "mock-repo"
     skill1 = fake_repo / "skills" / "awesome-skill"
@@ -226,7 +226,7 @@ def test_extract_vendor_skills(tmp_path: Path):
 
 @pytest.mark.ci
 def test_upstream_vendor_filter_rules():
-    from shared_utilities.skills.vendor import UpstreamVendor
+    from rig.skills.vendor import UpstreamVendor
 
     # Wildcard vendor
     v_all = UpstreamVendor(name="v1", url="http://example.com", include=("*",))
@@ -257,7 +257,7 @@ def test_upstream_vendor_filter_rules():
 
 @pytest.mark.ci
 def test_extract_vendor_skills_with_filtering_and_cleanup(tmp_path: Path):
-    from shared_utilities.skills.vendor import UpstreamVendor, extract_vendor_skills
+    from rig.skills.vendor import UpstreamVendor, extract_vendor_skills
 
     fake_repo = tmp_path / "mock-repo"
     # Create 3 skills in repo
@@ -290,7 +290,7 @@ def test_vendor_config_schema_validation(tmp_path: Path):
 
     from pydantic import ValidationError
 
-    from shared_utilities.skills.vendor import load_upstream_vendors
+    from rig.skills.vendor import load_upstream_vendors
 
     cfg_file = tmp_path / "upstream-skills.json"
 
@@ -324,7 +324,7 @@ def test_vendor_config_schema_validation(tmp_path: Path):
 
 @pytest.mark.ci
 def test_upstream_vendor_allowlist_field():
-    from shared_utilities.skills.vendor import UpstreamVendor
+    from rig.skills.vendor import UpstreamVendor
 
     # 1. Vendor using allowlist
     v_allow = UpstreamVendor(
@@ -353,12 +353,12 @@ def test_upstream_vendor_allowlist_field():
 def test_estate_allowlist_loading_and_filtering(tmp_path: Path):
     import json
 
-    from shared_utilities.skills.engine import (
+    from rig.skills.engine import (
         audit_skill_symlinks,
         discover_all_skills,
         load_estate_allowlist,
     )
-    from shared_utilities.skills.models import CliSystem
+    from rig.skills.models import CliSystem
 
     # 1. Setup mock skills
     sources_dir = tmp_path / "skills"
@@ -401,14 +401,14 @@ def test_estate_allowlist_loading_and_filtering(tmp_path: Path):
 
 @pytest.mark.ci
 def test_disabled_skills_loading_saving_and_filtering(tmp_path: Path):
-    from shared_utilities.skills.engine import (
+    from rig.skills.engine import (
         disable_skills,
         discover_all_skills,
         enable_skills,
         load_disabled_skills,
         sync_skill_symlinks,
     )
-    from shared_utilities.skills.models import CliSystem
+    from rig.skills.models import CliSystem
 
     sources_dir = tmp_path / "skills"
     for name in ["alpha", "beta", "gamma"]:
@@ -477,7 +477,7 @@ def test_disabled_skills_loading_saving_and_filtering(tmp_path: Path):
 
 @pytest.mark.ci
 def test_skill_activation_overlay_is_reversible_and_idempotent(tmp_path: Path):
-    from shared_utilities.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
+    from rig.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
 
     sources_dir = tmp_path / "skills"
     for name in ["curated", "hidden"]:
@@ -501,7 +501,7 @@ def test_skill_activation_overlay_is_reversible_and_idempotent(tmp_path: Path):
 
 @pytest.mark.ci
 def test_deactivating_one_system_keeps_other_system_overlay_state(tmp_path: Path):
-    from shared_utilities.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
+    from rig.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
 
     sources_dir = tmp_path / "skills"
     skill = sources_dir / "hidden"
@@ -523,7 +523,7 @@ def test_deactivating_one_system_keeps_other_system_overlay_state(tmp_path: Path
 
 @pytest.mark.ci
 def test_skill_activation_rejects_unknown_names(tmp_path: Path):
-    from shared_utilities.skills.engine import activate_skills
+    from rig.skills.engine import activate_skills
 
     with pytest.raises(ValueError, match="Unknown skill"):
         activate_skills(["missing"], systems=[CliSystem.OPENCODE], home=tmp_path / "home", search_paths=[tmp_path])
@@ -533,7 +533,7 @@ def test_skill_activation_rejects_unknown_names(tmp_path: Path):
 def test_cli_declarative_disabled_skills_verification(tmp_path: Path, monkeypatch):
     import json
 
-    from shared_utilities.skills import engine
+    from rig.skills import engine
 
     mock_disabled = tmp_path / "disabled-skills.json"
     mock_disabled.write_text(json.dumps(["test-disabled-one", "test-disabled-two"]), encoding="utf-8")

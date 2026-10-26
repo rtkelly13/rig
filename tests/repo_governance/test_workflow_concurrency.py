@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from shared_utilities.repo_governance.workflow_concurrency import (
+from rig.repo_governance.workflow_concurrency import (
     inspect_workflow_concurrency,
 )
 

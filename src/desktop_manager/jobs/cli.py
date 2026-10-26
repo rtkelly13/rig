@@ -26,7 +26,7 @@ from desktop_manager.jobs.state import (
     read_run,
     read_state,
 )
-from shared_utilities.platforms import Platform, requires
+from rig.platforms import Platform, requires
 
 jobs_app = typer.Typer(
     name="jobs",

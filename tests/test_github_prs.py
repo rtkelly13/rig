@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from shared_utilities import github_prs
-from shared_utilities.github_prs import (
+from rig import github_prs
+from rig.github_prs import (
     Chain,
     OpenPr,
     PrDetails,

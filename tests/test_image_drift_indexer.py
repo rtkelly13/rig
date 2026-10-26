@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift.indexer import (
+from rig.image_drift.indexer import (
     AssetIndexer,
     ProjectAssetCatalog,
     parse_snapshot_filename,

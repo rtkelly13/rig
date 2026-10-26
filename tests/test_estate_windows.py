@@ -7,9 +7,9 @@ import pathlib
 
 import pytest
 
-from shared_utilities.estate import apps_windows, disksize, volume
-from shared_utilities.estate.apps_windows import UninstallEntry
-from shared_utilities.estate.volume import Folder, Hog
+from rig.estate import apps_windows, disksize, volume
+from rig.estate.apps_windows import UninstallEntry
+from rig.estate.volume import Folder, Hog
 
 GB = 1024**3
 

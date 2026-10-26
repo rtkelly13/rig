@@ -4,9 +4,9 @@ from dataclasses import dataclass
 
 import pytest
 
-from shared_utilities.repo_governance.workflow_yaml import KeyText, Triggers, workflow_keys
-from shared_utilities.typed_json import decode
-from shared_utilities.typed_yaml import load_yaml
+from rig.repo_governance.workflow_yaml import KeyText, Triggers, workflow_keys
+from rig.typed_json import decode
+from rig.typed_yaml import load_yaml
 
 pytestmark = pytest.mark.ci
 

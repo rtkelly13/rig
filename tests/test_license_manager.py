@@ -3,7 +3,7 @@
 import datetime
 from pathlib import Path
 
-from shared_utilities.repo_governance.license_manager import (
+from rig.repo_governance.license_manager import (
     align_license,
     audit_spdx_headers,
     detect_license_type,

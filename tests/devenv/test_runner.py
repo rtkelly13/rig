@@ -2,9 +2,9 @@
 
 import pytest
 
-from shared_utilities.devenv.engine.context import StepContext
-from shared_utilities.devenv.engine.registry import Step
-from shared_utilities.devenv.engine.runner import execute_step, should_execute_step
+from rig.devenv.engine.context import StepContext
+from rig.devenv.engine.registry import Step
+from rig.devenv.engine.runner import execute_step, should_execute_step
 
 
 @pytest.mark.ci

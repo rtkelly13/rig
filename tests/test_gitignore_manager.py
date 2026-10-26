@@ -4,13 +4,13 @@ import pathlib
 
 import pytest
 
-from shared_utilities.repo_governance.gitignore_manager import (
+from rig.repo_governance.gitignore_manager import (
     align_gitignore,
     audit_estate_gitignores,
     inspect_gitignore,
     sync_estate_gitignores,
 )
-from shared_utilities.repo_governance.policy_config import (
+from rig.repo_governance.policy_config import (
     GitignoreEntry,
     PolicyConfig,
 )
@@ -225,7 +225,7 @@ def test_estate_batch_audit_and_sync(tmp_path: pathlib.Path):
 
 @pytest.mark.ci
 def test_gitignore_token_satisfaction_permutations():
-    from shared_utilities.repo_governance.policy_config import _is_gitignore_token_satisfied
+    from rig.repo_governance.policy_config import _is_gitignore_token_satisfied
 
     # Trailing/leading slash permutations
     assert _is_gitignore_token_satisfied("bin/", {"bin"})

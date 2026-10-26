@@ -17,7 +17,7 @@ from desktop_manager.chrome.pr_prune import (
 )
 from desktop_manager.chrome.render import render_plan
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
-from shared_utilities.github_prs import OpenPr, PrRef, PrState, RepoChain, Resolution, build_chains
+from rig.github_prs import OpenPr, PrRef, PrState, RepoChain, Resolution, build_chains
 
 pytestmark = pytest.mark.ci
 

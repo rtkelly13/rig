@@ -74,7 +74,7 @@ def _start_tracing(log: TextIO) -> threading.Timer | None:
     """Trace this run, prune old trace files once a day, and arm the pre-kill flush. Never raises."""
     with suppress(Exception):
         from desktop_manager.chrome import traces
-        from shared_utilities import tracing
+        from rig import tracing
 
         tracing.init_tracing("chrome-tabs")
         traces.start()
@@ -90,7 +90,7 @@ def _start_tracing(log: TextIO) -> threading.Timer | None:
 
 def _stop_tracing() -> None:
     with suppress(Exception):
-        from shared_utilities import tracing
+        from rig import tracing
 
         tracing.shutdown_tracing()
 

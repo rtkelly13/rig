@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from shared_utilities.repo_governance.oss_templates import (
+from rig.repo_governance.oss_templates import (
     TEMPLATE_MAPPINGS,
     inspect_oss_templates,
     sync_oss_templates,

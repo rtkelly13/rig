@@ -32,7 +32,7 @@ uv run ty check src packages/type-ratchet/src
 # The compiled CSS is committed because the Python CLI inlines it and must work
 # without Node; rebuild it after touching templates or styles/gallery.src.css.
 pnpm install
-pnpm css:build      # -> src/shared_utilities/image_drift/templates/gallery.css
+pnpm css:build      # -> src/rig/image_drift/templates/gallery.css
 pnpm css:check      # fails if the committed CSS is stale
 pnpm css:watch
 
@@ -67,7 +67,7 @@ Test isolation guards (autouse, so new tests get them for free):
 
 Windows-safe tests (the `test-windows` job catches these, but write them right first time):
 
-- **Links**: create directory links with `tests/links.py` `dir_link`. It makes a junction, which needs no privilege. Use `file_symlink_or_skip` when a test truly needs a file symlink. Never call `os.symlink` directly: without Developer Mode it fails with WinError 1314. Product code goes through `shared_utilities.fs_links` for the same reason.
+- **Links**: create directory links with `tests/links.py` `dir_link`. It makes a junction, which needs no privilege. Use `file_symlink_or_skip` when a test truly needs a file symlink. Never call `os.symlink` directly: without Developer Mode it fails with WinError 1314. Product code goes through `rig.fs_links` for the same reason.
 - **Encoding**: always pass `encoding="utf-8"` to `read_text`, `write_text` and `open`. The Windows default is cp1252.
 - **Paths in output**: render paths with `.as_posix()` wherever a report, snapshot or assertion compares text. Otherwise Windows prints backslashes.
 - **Line endings**: when a test hashes a checked-in file, give that file type `-text` in `.gitattributes`, as `*.svg` has. Otherwise CRLF conversion on checkout changes the digest.
@@ -135,7 +135,7 @@ profile-to-site mapping, session naming conventions, and startup pattern.
 ```
 src/
   desktop_manager/       # Windows workspace management (pyvda, win32 APIs)
-  shared_utilities/
+  rig/
     agent_browser/       # agent-browser CLI: setup, launcher, named profiles
 tests/
   desktop_manager/       # Unit and integration tests
@@ -216,7 +216,7 @@ pulumi preview
 - **Production Cuts Folder Isolation**: All exported production raster cuts (avatars, icons, 1000px/2000px renders, favicons) and their governing `production-cuts.csv` manifest must live inside `assets/<project>/production-cuts/`. Loose cut files must not pollute the project root.
 - **Rogue File Exclusion**: Any file present in `production-cuts/` that is not explicitly declared in `production-cuts.csv` is untracked noise, ignored by the catalog indexer, and excluded from distribution.
 - **Dual Co-Refinement & Diagnostics**: Vector simplification must be guided by decomposed visual drift diagnostics (`image-reconcile diagnose` / Asset Studio `[ DIAGNOSTICS ]`), attributing differences orthogonally between Luminance (geometry/edges) and Chrominance (palette/tint).
-- **The Traced Master Is Authoritative**: `src/shared_utilities/image_drift/builder_assets/<project>/master.svg` is the source of truth; `assets/<project>/<project>.svg` is build output kept byte-identical by test. The master may **only** be changed by `image-reconcile promote`, which requires the candidate to beat the incumbent on score.
+- **The Traced Master Is Authoritative**: `src/rig/image_drift/builder_assets/<project>/master.svg` is the source of truth; `assets/<project>/<project>.svg` is build output kept byte-identical by test. The master may **only** be changed by `image-reconcile promote`, which requires the candidate to beat the incumbent on score.
 - **Variants Never Fall Back Silently**: A builder asked for an undeclared variant raises `UnknownVariantError`. A silent fallback to the default ships a wrong drawing that looks like a right one.
 
 See [`docs/brand-assets.md`](docs/brand-assets.md) and [ADR 0018](docs/adr/0018-brand-asset-governance.md) for the full model.

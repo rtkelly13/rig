@@ -6,15 +6,15 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.devenv.cli import app
-from shared_utilities.devenv.doctor.core import run_doctor
-from shared_utilities.devenv.steps.ai_tools.claude_code import (
+from rig.devenv.cli import app
+from rig.devenv.doctor.core import run_doctor
+from rig.devenv.steps.ai_tools.claude_code import (
     get_claude_settings_path,
     load_settings,
     merge_claude_settings,
     setup_claude_code,
 )
-from shared_utilities.devenv.steps.ai_tools.session_ledger import (
+from rig.devenv.steps.ai_tools.session_ledger import (
     SESSION_LEDGER_SOURCE,
     SESSION_LEDGER_TIMEOUT_SECONDS,
     LedgerHookState,
@@ -200,7 +200,7 @@ def test_cli_claude_command_installs_the_hook(home: Path):
 
 @pytest.mark.ci
 def test_doctor_flags_a_missing_hook(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
-    monkeypatch.setattr("shared_utilities.devenv.steps.git.get_git_config_val", lambda _key: "x")
+    monkeypatch.setattr("rig.devenv.steps.git.get_git_config_val", lambda _key: "x")
     monkeypatch.setenv("COLUMNS", "200")
 
     run_doctor()

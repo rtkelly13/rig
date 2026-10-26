@@ -9,7 +9,7 @@ import datetime as dt
 from collections.abc import Sequence
 
 from desktop_manager.work.model import BranchRef, Checkout, PrInfo, SessionFacts, WorkItem, WorkReport
-from shared_utilities.typed_json import JsonObject, JsonValue
+from rig.typed_json import JsonObject, JsonValue
 
 SCHEMA_VERSION = 1
 

@@ -31,7 +31,7 @@ def web_main(
         return
 
     effective_port = 8081 if (preview and port == 8080) else port
-    from shared_utilities.image_drift.server import StudioServer
+    from rig.image_drift.server import StudioServer
 
     server = StudioServer(host=host, port=effective_port, is_preview=preview)
     url = f"http://{host}:{effective_port}"
@@ -75,7 +75,7 @@ def web_uninstall_cmd(
 @web_app.command(name="backup")
 def web_backup_cmd() -> None:
     """Perform an immediate SQLite database backup into backups/."""
-    from shared_utilities.db.backup import backup_database
+    from rig.db.backup import backup_database
 
     backup_path = backup_database()
     console.print(f"[bold green]Database backup created:[/bold green] {backup_path}")
@@ -84,7 +84,7 @@ def web_backup_cmd() -> None:
 @web_app.command(name="migrate")
 def web_migrate_cmd() -> None:
     """Run pending SQLite schema migrations."""
-    from shared_utilities.db import default_db_path, get_db_connection, run_migrations
+    from rig.db import default_db_path, get_db_connection, run_migrations
 
     conn = get_db_connection()
     try:
@@ -97,7 +97,7 @@ def web_migrate_cmd() -> None:
 @web_app.command(name="db-status")
 def web_db_status_cmd() -> None:
     """Display current SQLite schema version and applied migration history."""
-    from shared_utilities.db import (
+    from rig.db import (
         current_schema_version,
         default_db_path,
         get_applied_migrations,

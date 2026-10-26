@@ -26,7 +26,7 @@ from desktop_manager.work.model import (
     WorkReport,
     WorkState,
 )
-from shared_utilities.github_prs import GhResult
+from rig.github_prs import GhResult
 
 pytestmark = pytest.mark.ci
 

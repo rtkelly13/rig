@@ -10,10 +10,10 @@ import pytest
 from pydantic import Field, TypeAdapter
 from typer.testing import CliRunner
 
-from shared_utilities.estate import orca
-from shared_utilities.estate.cli import app
-from shared_utilities.estate.orca import Declared, Kind
-from shared_utilities.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
+from rig.estate import orca
+from rig.estate.cli import app
+from rig.estate.orca import Declared, Kind
+from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
 
 pytestmark = pytest.mark.ci
 

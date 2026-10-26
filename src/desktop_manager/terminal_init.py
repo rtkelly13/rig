@@ -19,7 +19,7 @@ from desktop_manager.models import (
     LaunchEntry,
     WorkspacePlan,
 )
-from shared_utilities import tracing
+from rig import tracing
 
 
 @dataclass(frozen=True, slots=True)

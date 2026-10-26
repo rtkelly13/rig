@@ -14,9 +14,9 @@ import json
 
 import pytest
 
-from shared_utilities.repo_governance import vercel_gating
-from shared_utilities.repo_governance.policy_config import PolicyConfig, config_path
-from shared_utilities.repo_governance.vercel_gating import (
+from rig.repo_governance import vercel_gating
+from rig.repo_governance.policy_config import PolicyConfig, config_path
+from rig.repo_governance.vercel_gating import (
     CreatedDeployment,
     ProjectFacts,
     plan_project_findings,

@@ -9,8 +9,8 @@ import time
 import pytest
 
 from desktop_manager.jobs.registry import Cadence, Environment, default_jobs
-from shared_utilities.estate import trim
-from shared_utilities.estate.disksize import measure
+from rig.estate import trim
+from rig.estate.disksize import measure
 
 DAY = 86400.0
 

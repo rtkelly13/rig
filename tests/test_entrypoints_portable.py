@@ -13,7 +13,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from shared_utilities.platform_table import (
+from rig.platform_table import (
     END_MARKER,
     REGENERATE_COMMAND,
     REPO_ROOT,
@@ -27,7 +27,7 @@ from shared_utilities.platform_table import (
     splice_readme,
     walk_commands,
 )
-from shared_utilities.platforms import Platform
+from rig.platforms import Platform
 
 ENTRY_POINTS = load_entry_points()
 TYPER_ENTRY_POINTS = [entry for entry in ENTRY_POINTS if entry.function == "main"]
@@ -82,7 +82,7 @@ def test_help_script_runs_on_linux(monkeypatch, capsys):
 
 
 def test_agent_script_runs_on_linux(monkeypatch, capsys):
-    from shared_utilities.agent_launcher.cli import agent_main
+    from rig.agent_launcher.cli import agent_main
 
     monkeypatch.setattr("sys.platform", "linux")
     exit_code = agent_main(["-h"])

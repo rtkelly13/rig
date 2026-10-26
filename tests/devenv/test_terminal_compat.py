@@ -10,7 +10,7 @@ import pytest
 from rich import box
 from rich.table import Table
 
-from shared_utilities.devenv import ui
+from rig.devenv import ui
 
 
 def _force_legacy_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

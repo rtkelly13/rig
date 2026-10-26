@@ -2,7 +2,7 @@
 
 import datetime
 
-from shared_utilities.repo_governance.issue_triage import (
+from rig.repo_governance.issue_triage import (
     IssueItem,
     TriageBucket,
     build_triage_dashboard,

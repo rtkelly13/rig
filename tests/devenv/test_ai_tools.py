@@ -4,19 +4,19 @@ import json
 
 import pytest
 
-from shared_utilities.devenv.steps.ai_tools.claude_code import (
+from rig.devenv.steps.ai_tools.claude_code import (
     BASELINE_MCP_SERVERS,
     BASELINE_PERMISSIONS_ALLOW,
     SettingsMerge,
     load_settings,
     merge_claude_settings,
 )
-from shared_utilities.devenv.steps.ai_tools.estate_rules import (
+from rig.devenv.steps.ai_tools.estate_rules import (
     BEGIN,
     END,
     merge_estate_rules,
 )
-from shared_utilities.devenv.steps.ai_tools.opencode import (
+from rig.devenv.steps.ai_tools.opencode import (
     merge_dicts_non_destructive,
 )
 

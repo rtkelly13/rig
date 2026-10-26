@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
 
-from shared_utilities.repo_governance.align_repo_conventions import app
-from shared_utilities.repo_governance.pages_manager import PagesInspection, align_pages, inspect_pages
-from shared_utilities.repo_governance.policy_config import PagesPolicy
+from rig.repo_governance.align_repo_conventions import app
+from rig.repo_governance.pages_manager import PagesInspection, align_pages, inspect_pages
+from rig.repo_governance.policy_config import PagesPolicy
 
 
 def test_inspect_pages_enabled_and_aligned():
@@ -95,7 +95,7 @@ def test_align_pages_dry_run_when_disabled():
     )
 
     with patch(
-        "shared_utilities.repo_governance.pages_manager.inspect_pages",
+        "rig.repo_governance.pages_manager.inspect_pages",
         return_value=PagesInspection(
             enabled=False,
             cname=None,
@@ -127,7 +127,7 @@ def test_align_pages_execute_flow():
 
     with (
         patch(
-            "shared_utilities.repo_governance.pages_manager.inspect_pages",
+            "rig.repo_governance.pages_manager.inspect_pages",
             return_value=PagesInspection(
                 enabled=False,
                 cname=None,
@@ -152,10 +152,10 @@ def test_cli_pages_command():
     runner = CliRunner()
     with (
         patch(
-            "shared_utilities.repo_governance.cli_sync.get_gh_repo_name",
+            "rig.repo_governance.cli_sync.get_gh_repo_name",
             return_value="rtkelly13/docs",
         ),
-        patch("shared_utilities.repo_governance.cli_sync.inspect_pages") as mock_inspect,
+        patch("rig.repo_governance.cli_sync.inspect_pages") as mock_inspect,
     ):
         mock_inspect.return_value = PagesInspection(
             enabled=True,

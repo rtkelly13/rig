@@ -13,7 +13,7 @@ from desktop_manager.models import (
     LaunchEntry,
     RestoreRunLogger,
 )
-from shared_utilities import tracing
+from rig import tracing
 
 #: A restore phase taking longer than this is logged as slow when it ends.
 SLOW_STEP_SECONDS = 15.0

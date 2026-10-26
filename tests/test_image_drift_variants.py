@@ -13,13 +13,13 @@ from typing import Any
 
 import pytest
 
-from shared_utilities.image_drift import (
+from rig.image_drift import (
     cli_base,
     diamond_parquet_builder,
     labs_builder,
     rhombille_builder,
 )
-from shared_utilities.image_drift.variants import UnknownVariantError, Variant, resolve_variant
+from rig.image_drift.variants import UnknownVariantError, Variant, resolve_variant
 
 pytestmark = pytest.mark.ci
 

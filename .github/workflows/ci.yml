@@ -103,7 +103,7 @@ jobs:
       - name: Generate Sticky Coverage Comment Markdown
         if: github.event_name == 'pull_request'
         run: |
-          uv run python src/shared_utilities/repo_governance/generate_coverage_comment.py coverage.json coverage_summary.md
+          uv run python src/rig/repo_governance/generate_coverage_comment.py coverage.json coverage_summary.md
 
       - name: Post/Update Sticky Coverage Comment on PR
         uses: marocchino/sticky-pull-request-comment@v2

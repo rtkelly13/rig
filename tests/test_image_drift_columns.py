@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from shared_utilities.image_drift.hex_geometry import Point, distance
-from shared_utilities.image_drift.imaging import chromium_available, load_normalised, render_svg
-from shared_utilities.image_drift.svg_builder import (
+from rig.image_drift.hex_geometry import Point, distance
+from rig.image_drift.imaging import chromium_available, load_normalised, render_svg
+from rig.image_drift.svg_builder import (
     COLUMN_BOX,
     COLUMN_COUNT,
     COLUMN_FOOTER_GAP,
@@ -219,7 +219,7 @@ def test_graph_survives_a_one_colour_threshold(tmp_path: Path) -> None:
     what a one-colour reproduction does."""
     from PIL import ImageOps
 
-    from shared_utilities.image_drift.imaging import load_normalised, render_svg
+    from rig.image_drift.imaging import load_normalised, render_svg
 
     svg = tmp_path / "logo.svg"
     build_svg_logo(svg)

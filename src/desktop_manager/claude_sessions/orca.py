@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from pydantic import StrictStr
 
 from desktop_manager.work.git_facts import default_code_root
-from shared_utilities.typed_json import Lenient, try_decode_json
+from rig.typed_json import Lenient, try_decode_json
 
 
 @dataclass(frozen=True, slots=True)

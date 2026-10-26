@@ -3,7 +3,7 @@ import pathlib
 
 import pytest
 
-from shared_utilities.repo_governance.generate_coverage_comment import generate_comment
+from rig.repo_governance.generate_coverage_comment import generate_comment
 
 pytestmark = pytest.mark.ci
 

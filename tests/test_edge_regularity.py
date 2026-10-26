@@ -12,15 +12,15 @@ import re
 
 import pytest
 
-from shared_utilities.image_drift import cli_base
-from shared_utilities.image_drift.edge_regularity import (
+from rig.image_drift import cli_base
+from rig.image_drift.edge_regularity import (
     ISOMETRIC_AXES,
     analyze_edges,
     has_curves,
     parse_subpaths,
     regularize_svg,
 )
-from shared_utilities.image_drift.hex_geometry import Point
+from rig.image_drift.hex_geometry import Point
 
 pytestmark = pytest.mark.ci
 

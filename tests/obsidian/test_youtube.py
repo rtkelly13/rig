@@ -2,8 +2,8 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from shared_utilities.obsidian.cli import app
-from shared_utilities.obsidian.commands.youtube import (
+from rig.obsidian.cli import app
+from rig.obsidian.commands.youtube import (
     determine_action,
     determine_action_with_reason,
     find_vault_indexed_video_ids,
@@ -202,7 +202,7 @@ def test_determine_action():
 
 
 def test_build_video_index_content():
-    from shared_utilities.obsidian.commands.youtube.promote import IndexedVideo, build_video_index_content
+    from rig.obsidian.commands.youtube.promote import IndexedVideo, build_video_index_content
 
     videos = [
         IndexedVideo(

@@ -8,7 +8,7 @@ from typing import Annotated
 from pydantic import BeforeValidator, Field
 
 from desktop_manager.models import Rect
-from shared_utilities.typed_json import decode, try_decode
+from rig.typed_json import decode, try_decode
 
 _EDGE_COUNT = 4
 

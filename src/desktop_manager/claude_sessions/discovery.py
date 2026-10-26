@@ -42,7 +42,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StrictInt, StrictStr
 
 from desktop_manager.claude_sessions.orca import OrcaFolders
-from shared_utilities.typed_json import Lenient, try_decode_json
+from rig.typed_json import Lenient, try_decode_json
 
 ExitKind = Literal["crashed", "exited"]
 #: How the conversation's last turn ended.

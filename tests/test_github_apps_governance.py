@@ -6,16 +6,16 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.repo_governance.align_repo_conventions import app
-from shared_utilities.repo_governance.github_apps_manager import (
+from rig.repo_governance.align_repo_conventions import app
+from rig.repo_governance.github_apps_manager import (
     Installation,
     Outcome,
     SyncResult,
     audit_account_apps,
     sync_account_app_repos,
 )
-from shared_utilities.repo_governance.policy_config import PolicyConfig, load_policy_config
-from shared_utilities.repo_governance.review_tool_configs import (
+from rig.repo_governance.policy_config import PolicyConfig, load_policy_config
+from rig.repo_governance.review_tool_configs import (
     ConfigChange,
     align_coderabbit_config,
     align_review_configs,
@@ -28,7 +28,7 @@ runner = CliRunner()
 
 @pytest.fixture(autouse=True)
 def _no_github_enumeration():
-    with patch("shared_utilities.repo_governance.repo_discovery.discover_org_repos", return_value=[]):
+    with patch("rig.repo_governance.repo_discovery.discover_org_repos", return_value=[]):
         yield
 
 
@@ -122,7 +122,7 @@ def test_shipped_config_github_apps():
 
 @pytest.mark.ci
 def test_audit_account_apps_missing(apps_policy: PolicyConfig):
-    with patch("shared_utilities.repo_governance.github_apps_manager.fetch_org_installations", return_value=[]):
+    with patch("rig.repo_governance.github_apps_manager.fetch_org_installations", return_value=[]):
         results = audit_account_apps("rtkelly-labs", config=apps_policy)
         assert len(results) == 2
 
@@ -142,11 +142,11 @@ def test_audit_account_apps_installed_selected(apps_policy: PolicyConfig):
     mock_installs = [Installation(id=12345, app_slug="chatgpt-codex-connector", repository_selection="selected")]
     with (
         patch(
-            "shared_utilities.repo_governance.github_apps_manager.fetch_org_installations",
+            "rig.repo_governance.github_apps_manager.fetch_org_installations",
             return_value=mock_installs,
         ),
         patch(
-            "shared_utilities.repo_governance.github_apps_manager.fetch_installation_repos",
+            "rig.repo_governance.github_apps_manager.fetch_installation_repos",
             return_value=["design-system"],
         ),
     ):
@@ -162,16 +162,16 @@ def test_sync_account_app_repos_adds_missing(apps_policy: PolicyConfig):
     mock_installs = [Installation(id=12345, app_slug="chatgpt-codex-connector", repository_selection="selected")]
     with (
         patch(
-            "shared_utilities.repo_governance.github_apps_manager.fetch_org_installations",
+            "rig.repo_governance.github_apps_manager.fetch_org_installations",
             return_value=mock_installs,
         ),
         patch(
-            "shared_utilities.repo_governance.github_apps_manager.fetch_installation_repos",
+            "rig.repo_governance.github_apps_manager.fetch_installation_repos",
             return_value=["design-system"],
         ),
-        patch("shared_utilities.repo_governance.github_apps_manager.get_repo_id", return_value=987654),
+        patch("rig.repo_governance.github_apps_manager.get_repo_id", return_value=987654),
         patch(
-            "shared_utilities.repo_governance.github_apps_manager.add_repo_to_installation",
+            "rig.repo_governance.github_apps_manager.add_repo_to_installation",
             return_value=Outcome(True, "added"),
         ),
     ):
@@ -208,9 +208,9 @@ def test_cli_apps_command(apps_policy: PolicyConfig):
         Installation(id=67890, app_slug="coderabbitai", repository_selection="all"),
     ]
     with (
-        patch("shared_utilities.repo_governance.github_apps_manager.load_policy_config", return_value=apps_policy),
+        patch("rig.repo_governance.github_apps_manager.load_policy_config", return_value=apps_policy),
         patch(
-            "shared_utilities.repo_governance.github_apps_manager.fetch_org_installations",
+            "rig.repo_governance.github_apps_manager.fetch_org_installations",
             return_value=mock_installs,
         ),
     ):
@@ -315,7 +315,7 @@ def _fake_gh(responses: dict[str, object]):
 
 @pytest.mark.ci
 def test_fetch_installations_uses_user_endpoint_for_personal_account():
-    from shared_utilities.repo_governance.github_apps_manager import fetch_org_installations
+    from rig.repo_governance.github_apps_manager import fetch_org_installations
 
     responses = {
         "users/rtkelly13": {"login": "rtkelly13", "type": "User"},
@@ -337,7 +337,7 @@ def test_fetch_installations_uses_user_endpoint_for_personal_account():
 def test_fetch_installations_reports_lookup_failure():
     import subprocess
 
-    from shared_utilities.repo_governance.github_apps_manager import GitHubLookupError, fetch_org_installations
+    from rig.repo_governance.github_apps_manager import GitHubLookupError, fetch_org_installations
 
     err = subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 404")
     with patch("subprocess.run", side_effect=_fake_gh({"users/x": err})), pytest.raises(GitHubLookupError):
@@ -346,10 +346,10 @@ def test_fetch_installations_reports_lookup_failure():
 
 @pytest.mark.ci
 def test_apps_command_exits_nonzero_on_lookup_failure():
-    from shared_utilities.repo_governance.github_apps_manager import GitHubLookupError
+    from rig.repo_governance.github_apps_manager import GitHubLookupError
 
     with patch(
-        "shared_utilities.repo_governance.github_apps_manager.fetch_org_installations",
+        "rig.repo_governance.github_apps_manager.fetch_org_installations",
         side_effect=GitHubLookupError("boom"),
     ):
         res = runner.invoke(app, ["apps", "--org", "rtkelly-labs"])
@@ -360,7 +360,7 @@ def test_apps_command_exits_nonzero_on_lookup_failure():
 @pytest.mark.ci
 def test_apps_enforce_fails_when_sync_fails(tmp_path: pathlib.Path):
     inst = [Installation(id=1, app_slug="chatgpt-codex-connector", repository_selection="selected")]
-    base = "shared_utilities.repo_governance.github_apps_manager"
+    base = "rig.repo_governance.github_apps_manager"
     with (
         patch(f"{base}.fetch_org_installations", return_value=inst),
         patch(f"{base}.fetch_installation_repos", return_value=[]),
@@ -373,7 +373,7 @@ def test_apps_enforce_fails_when_sync_fails(tmp_path: pathlib.Path):
 
 @pytest.mark.ci
 def test_qodana_workflow_uses_supported_input_and_requires_workflow(tmp_path: pathlib.Path):
-    from shared_utilities.repo_governance.review_tool_configs import DEFAULT_QODANA_WORKFLOW_DOTNET
+    from rig.repo_governance.review_tool_configs import DEFAULT_QODANA_WORKFLOW_DOTNET
 
     assert "linter:" not in DEFAULT_QODANA_WORKFLOW_DOTNET
     assert "args: --linter" in DEFAULT_QODANA_WORKFLOW_DOTNET
@@ -381,7 +381,7 @@ def test_qodana_workflow_uses_supported_input_and_requires_workflow(tmp_path: pa
     (tmp_path / "src" / "deep" / "er").mkdir(parents=True)
     (tmp_path / "src" / "deep" / "er" / "X.csproj").write_text("<Project/>")
     (tmp_path / "qodana.yaml").write_text("version: '1.0'\n")
-    from shared_utilities.repo_governance.review_tool_configs import inspect_qodana_config
+    from rig.repo_governance.review_tool_configs import inspect_qodana_config
 
     assert inspect_qodana_config(tmp_path).is_aligned is False
     wf = tmp_path / ".github" / "workflows"
@@ -419,12 +419,12 @@ def test_all_repos_policy_enumerates_github_repos_then_applies_disallow():
         }
     )
     inst = [Installation(id=1, app_slug="coderabbitai", repository_selection="selected")]
-    base = "shared_utilities.repo_governance.github_apps_manager"
+    base = "rig.repo_governance.github_apps_manager"
     with (
         patch(f"{base}.fetch_org_installations", return_value=inst),
         patch(f"{base}.fetch_installation_repos", return_value=[]),
         patch(
-            "shared_utilities.repo_governance.repo_discovery.discover_org_repos",
+            "rig.repo_governance.repo_discovery.discover_org_repos",
             return_value=["acct/one", "acct/skip", "other/x"],
         ),
     ):
@@ -446,7 +446,7 @@ _ACME = {"login": "acme", "type": "Organization"}
 )
 def test_fetch_installations_rejects_a_misshapen_answer(account: object, pages: object):
     """A misshapen answer is a lookup failure, never a silently shorter list or a wrong endpoint."""
-    from shared_utilities.repo_governance.github_apps_manager import GitHubLookupError, fetch_org_installations
+    from rig.repo_governance.github_apps_manager import GitHubLookupError, fetch_org_installations
 
     responses = {"users/acme": account, "orgs/acme/installations": pages, "user/installations": pages}
     with patch("subprocess.run", side_effect=_fake_gh(responses)), pytest.raises(GitHubLookupError, match="unexpected"):
@@ -470,7 +470,7 @@ def test_installation_without_a_selection_counts_as_selected():
     ],
 )
 def test_suppressor_detection_needs_a_literal_false(tmp_path: pathlib.Path, text: str, disabled: bool):
-    from shared_utilities.repo_governance.review_tool_configs import _coderabbit_auto_review_disabled
+    from rig.repo_governance.review_tool_configs import _coderabbit_auto_review_disabled
 
     config = tmp_path / ".coderabbit.yaml"
     config.write_text(text, encoding="utf-8")

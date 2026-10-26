@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.devenv.config.loader import (
+from rig.devenv.config.loader import (
     load_all_builtin_tools,
     load_tools_from_file,
     load_user_config,
     save_user_config,
 )
-from shared_utilities.devenv.config.models import (
+from rig.devenv.config.models import (
     DevenvConfig,
     GitIdentity,
     ToolDefinition,
@@ -103,7 +103,7 @@ def test_load_tools_rejects_a_misshapen_catalog(tmp_path: Path, catalog: object)
 @pytest.mark.ci
 def test_load_and_save_user_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake_config_path = tmp_path / "devenv" / "config.json"
-    monkeypatch.setattr("shared_utilities.devenv.config.loader.CONFIG_PATH", fake_config_path)
+    monkeypatch.setattr("rig.devenv.config.loader.CONFIG_PATH", fake_config_path)
 
     # Missing file returns default config
     cfg = load_user_config()

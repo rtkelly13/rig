@@ -27,20 +27,20 @@ jobs:
 
       - name: Check & Update Action SHA Map
         run: |
-          uv run python -m shared_utilities.repo_governance.action_sha_updater
+          uv run python -m rig.repo_governance.action_sha_updater
 
       - name: Check for JSON map changes and create PR in shared-utilities
         id: cpr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! git diff --quiet src/shared_utilities/repo_governance/action_shas.json; then
+          if ! git diff --quiet src/rig/repo_governance/action_shas.json; then
             echo "Changes detected in action_shas.json"
             branch="fix/update-action-shas-$(date +%Y%m%d)"
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git checkout -b "$branch"
-            git add src/shared_utilities/repo_governance/action_shas.json
+            git add src/rig/repo_governance/action_shas.json
             git commit -m "fix(governance): update GitHub Action SHA pins map"
             git push origin "$branch"
             gh pr create --title "fix(governance): update GitHub Action SHA pins map" \
@@ -71,4 +71,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          uv run python -m shared_utilities.repo_governance.align_repo_conventions enforce --all
+          uv run python -m rig.repo_governance.align_repo_conventions enforce --all

@@ -24,7 +24,7 @@ from typer.testing import CliRunner
 
 from desktop_manager.chrome import traces
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
-from shared_utilities import tracing
+from rig import tracing
 
 pytestmark = pytest.mark.ci
 
@@ -859,7 +859,7 @@ class TestOrganiseFlow:
     def test_github_lookups_parent_under_resolve_across_the_thread_pool(
         self, chrome: type[_FakeUia], isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from shared_utilities import github_prs
+        from rig import github_prs
 
         monkeypatch.setattr(github_prs, "run_gh", lambda query: github_prs.GhResult(1, "", "HTTP 502"))
 

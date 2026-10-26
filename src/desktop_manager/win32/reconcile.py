@@ -11,7 +11,7 @@ from desktop_manager.desktop_reconcile import (
     plan_virtual_desktops,
 )
 from desktop_manager.win32 import desktops
-from shared_utilities import tracing
+from rig import tracing
 
 _SCOPE = "desktop_manager.win32"
 

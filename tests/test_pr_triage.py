@@ -2,7 +2,7 @@
 
 import datetime
 
-from shared_utilities.repo_governance.pr_triage import (
+from rig.repo_governance.pr_triage import (
     PRBucket,
     PRItem,
     build_pr_triage_dashboard,

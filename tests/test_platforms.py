@@ -8,8 +8,8 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from shared_utilities import platforms
-from shared_utilities.platforms import Platform, platform_label, requires, supported_platforms
+from rig import platforms
+from rig.platforms import Platform, platform_label, requires, supported_platforms
 
 
 @pytest.mark.parametrize(
@@ -22,7 +22,7 @@ def test_detection_reads_sys_platform(monkeypatch, value, expected):
 
 
 def test_devenv_reuses_the_shared_detection():
-    from shared_utilities.devenv.engine import context
+    from rig.devenv.engine import context
 
     assert context.Platform is Platform
     assert context.get_current_platform is platforms.get_current_platform

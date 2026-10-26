@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.obsidian import orphan_manager
-from shared_utilities.obsidian.cli import app
+from rig.obsidian import orphan_manager
+from rig.obsidian.cli import app
 
 
 def test_native_obsidian_cli_results_are_filtered_and_preferred(

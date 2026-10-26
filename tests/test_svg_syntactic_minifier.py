@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from shared_utilities.image_drift.simplifier.syntactic import (
+from rig.image_drift.simplifier.syntactic import (
     calculate_viewbox_precision,
     run_scour_pass,
     run_svgo_pass,

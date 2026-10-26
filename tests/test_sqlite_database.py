@@ -6,15 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.db.backup import backup_database
-from shared_utilities.db.connection import get_db_connection
-from shared_utilities.db.jobs_repo import get_recent_job_runs, record_job_run, update_job_run
-from shared_utilities.db.migrations import (
+from rig.db.backup import backup_database
+from rig.db.connection import get_db_connection
+from rig.db.jobs_repo import get_recent_job_runs, record_job_run, update_job_run
+from rig.db.migrations import (
     current_schema_version,
     get_applied_migrations,
     run_migrations,
 )
-from shared_utilities.db.presets_repo import get_presets_for_project, save_optical_preset
+from rig.db.presets_repo import get_presets_for_project, save_optical_preset
 
 pytestmark = pytest.mark.ci
 

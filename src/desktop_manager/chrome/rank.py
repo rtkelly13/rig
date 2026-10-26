@@ -42,7 +42,7 @@ from functools import partial
 from desktop_manager.chrome.pr_prune import pr_ref_from_title
 from desktop_manager.chrome.site_rules import identify, is_call
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
-from shared_utilities.github_prs import PrDetails, PrRef, PrState, Resolution
+from rig.github_prs import PrDetails, PrRef, PrState, Resolution
 
 OVERSIZED_LINES = 800
 

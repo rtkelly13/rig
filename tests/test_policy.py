@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.policy.engine import audit_project_commands, check_command, load_policy, summarize_history
-from shared_utilities.policy.models import CommandRisk, ProjectionStatus
-from shared_utilities.policy.projections import project_native_permissions
-from shared_utilities.typed_json import decode, decode_json
+from rig.policy.engine import audit_project_commands, check_command, load_policy, summarize_history
+from rig.policy.models import CommandRisk, ProjectionStatus
+from rig.policy.projections import project_native_permissions
+from rig.typed_json import decode, decode_json
 
 
 @pytest.mark.ci

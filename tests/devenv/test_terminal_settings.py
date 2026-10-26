@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.devenv.engine.context import Platform, StepContext
-from shared_utilities.devenv.steps import terminal
+from rig.devenv.engine.context import Platform, StepContext
+from rig.devenv.steps import terminal
 
 
 @pytest.fixture

@@ -15,7 +15,7 @@ from desktop_manager.windows_workspace import (
     create_restore_run_logger,
     restore_workspace_with_options,
 )
-from shared_utilities import tracing
+from rig import tracing
 
 
 def _spans(trace_dir: Path) -> list[dict[str, Any]]:

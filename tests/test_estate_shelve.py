@@ -11,8 +11,8 @@ from collections.abc import Mapping
 
 import pytest
 
-from shared_utilities.estate import shelf_store, shelve
-from shared_utilities.estate.checks import Worktree, list_worktrees
+from rig.estate import shelf_store, shelve
+from rig.estate.checks import Worktree, list_worktrees
 
 NOW = dt.datetime(2026, 10, 9, 12, 0, tzinfo=dt.UTC)
 NO_IDLE = shelve.Options(idle=dt.timedelta(0))

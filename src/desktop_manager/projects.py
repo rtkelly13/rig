@@ -26,8 +26,8 @@ from pathlib import Path
 from pydantic import StrictBool, StrictStr
 
 from desktop_manager.models import JsonValue
-from shared_utilities import tracing
-from shared_utilities.typed_json import load_json, try_decode
+from rig import tracing
+from rig.typed_json import load_json, try_decode
 
 # ---------------------------------------------------------------------------
 # Path helpers

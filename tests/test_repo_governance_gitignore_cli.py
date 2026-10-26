@@ -6,7 +6,7 @@ import pathlib
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.repo_governance.align_repo_conventions import app
+from rig.repo_governance.align_repo_conventions import app
 
 runner = CliRunner()
 

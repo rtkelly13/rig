@@ -7,7 +7,7 @@ import pathlib
 
 import pytest
 
-from shared_utilities.estate import apps, downloads
+from rig.estate import apps, downloads
 from tests.links import dangling_dir_link
 
 

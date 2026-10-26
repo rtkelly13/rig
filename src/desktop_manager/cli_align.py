@@ -11,7 +11,7 @@ from pathlib import Path
 import typer
 
 from desktop_manager.cli_common import config_option, console, console_safe_text
-from shared_utilities.platforms import Platform, requires
+from rig.platforms import Platform, requires
 
 ALIGN_LOG_FILE_NAME = "align.log"
 # Some window moves failed (logged in align.log); everything else was applied.

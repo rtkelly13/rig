@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
-from shared_utilities.image_drift import cli
-from shared_utilities.image_drift.bidirectional import (
+from rig.image_drift import cli
+from rig.image_drift.bidirectional import (
     BidirectionalVerificationReport,
     CycleVerificationResult,
     ForwardVerificationResult,
@@ -17,7 +17,7 @@ from shared_utilities.image_drift.bidirectional import (
     compute_edge_correlation,
     run_bidirectional_verification,
 )
-from shared_utilities.image_drift.imaging import chromium_available
+from rig.image_drift.imaging import chromium_available
 
 pytestmark = pytest.mark.ci
 runner = CliRunner()

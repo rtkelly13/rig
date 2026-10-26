@@ -13,14 +13,14 @@ import pathlib
 
 import pytest
 
-from shared_utilities.repo_governance import branch_cleanup
-from shared_utilities.repo_governance.branch_cleanup import (
+from rig.repo_governance import branch_cleanup
+from rig.repo_governance.branch_cleanup import (
     BranchVerdict,
     CleanupPlan,
     can_prune,
     classify_branches,
 )
-from shared_utilities.repo_governance.policy_config import (
+from rig.repo_governance.policy_config import (
     BranchCleanupRules,
     GitignoreEntrySpec,
     PolicyConfig,

@@ -6,8 +6,8 @@ import pathlib
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.workspace.cli import app
-from shared_utilities.workspace.engine import (
+from rig.workspace.cli import app
+from rig.workspace.engine import (
     PROJECTS_TABLE_END_MARKER,
     PROJECTS_TABLE_START_MARKER,
     audit_estate,
@@ -16,7 +16,7 @@ from shared_utilities.workspace.engine import (
     sync_estate_code_workspace,
     sync_estate_router,
 )
-from shared_utilities.workspace.models import (
+from rig.workspace.models import (
     EstateItem,
     EstateItemKind,
     ManagedRepoSpec,

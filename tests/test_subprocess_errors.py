@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from shared_utilities.subprocess_errors import stderr_text, stdout_text
+from rig.subprocess_errors import stderr_text, stdout_text
 
 pytestmark = pytest.mark.ci
 

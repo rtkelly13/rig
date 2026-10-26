@@ -59,8 +59,8 @@ def test_shim_forwards_every_argument_to_the_snapshot():
     assert shim == '@echo off\r\n"C:\\x y\\Scripts\\desktop-manager.exe" chrome-tabs %*\r\n'
 
 
-def test_checkout_is_the_nearest_shared_utilities_project(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "shared-utilities"\n', encoding="utf-8")
+def test_checkout_is_the_nearest_rig_project(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "rig"\n', encoding="utf-8")
     nested = tmp_path / "src" / "desktop_manager" / "chrome"
     nested.mkdir(parents=True)
     (tmp_path / "src" / "pyproject.toml").write_text('[project]\nname = "other"\n', encoding="utf-8")

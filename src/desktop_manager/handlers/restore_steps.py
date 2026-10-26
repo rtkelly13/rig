@@ -12,7 +12,7 @@ from desktop_manager.models import DesktopPlan, LaunchEntry, RestoreRunLogger, W
 from desktop_manager.queries.workspace_queries import WorkspaceQueries
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution
 from desktop_manager.win32.errors import WIN32_OPTIONAL_ERRORS
-from shared_utilities import tracing
+from rig import tracing
 
 if TYPE_CHECKING:
     from desktop_manager.restore_fallbacks import RestoreFailureFallbacks

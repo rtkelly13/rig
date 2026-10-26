@@ -39,7 +39,7 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
-from shared_utilities.typed_json import Lenient, decode, is_object, load_json, try_decode
+from rig.typed_json import Lenient, decode, is_object, load_json, try_decode
 
 
 def default_plan_path() -> Path:

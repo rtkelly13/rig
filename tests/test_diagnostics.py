@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from shared_utilities.image_drift.diagnostics import (
+from rig.image_drift.diagnostics import (
     analyze_decomposed_drift,
     compute_boundary_bias,
     generate_reasoning_guidance,

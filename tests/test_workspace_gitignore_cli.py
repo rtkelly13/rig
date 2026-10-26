@@ -6,7 +6,7 @@ import pathlib
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.workspace.cli import app
+from rig.workspace.cli import app
 
 runner = CliRunner()
 

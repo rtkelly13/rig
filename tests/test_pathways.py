@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift import cli_base, labs_parametric
-from shared_utilities.image_drift.edge_regularity import DEFAULT_AXES, analyze_edges
-from shared_utilities.image_drift.pathways import (
+from rig.image_drift import cli_base, labs_parametric
+from rig.image_drift.edge_regularity import DEFAULT_AXES, analyze_edges
+from rig.image_drift.pathways import (
     FIT_FIELDS,
     PATHWAYS,
     PathwayContext,

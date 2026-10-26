@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from pydantic import StrictStr
 
-from shared_utilities.typed_json import decode, try_decode
+from rig.typed_json import decode, try_decode
 
 _MAX_TITLES_PER_QUERY = 500
 

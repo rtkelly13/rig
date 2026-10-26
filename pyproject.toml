@@ -1,7 +1,7 @@
 [project]
-name = "shared-utilities"
+name = "rig"
 version = "0.1.0"
-description = "Shared development utilities — desktop workspace management and general tooling"
+description = "Personal developer rig — multi-agent launcher, estate governance, desktop IaC, and tooling cockpit"
 readme = "README.md"
 authors = [
     { name = "Ryan Kelly", email = "94ryan.kelly@gmail.com" }
@@ -34,20 +34,20 @@ dependencies = [
 ]
 
 [project.scripts]
-rig = "desktop_manager.cli:main"
+rig = "rig.rig_cli:main"
 desktop-manager = "desktop_manager.cli:main"
-estate = "shared_utilities.estate.cli:main"
+estate = "rig.estate.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
-agent = "shared_utilities.agent_launcher.cli:agent_main"
-agent-browser = "shared_utilities.agent_browser.cli:main"
-image-reconcile = "shared_utilities.image_drift.cli:main"
-vault = "shared_utilities.obsidian.cli:main"
-md-lint = "shared_utilities.obsidian.cli:md_lint_entry"
-repo-governance = "shared_utilities.repo_governance.align_repo_conventions:main"
-workspace = "shared_utilities.workspace.cli:main"
-devenv = "shared_utilities.devenv.cli:main"
-latex = "shared_utilities.latex_builder.cli:main"
+agent = "rig.agent_launcher.cli:agent_main"
+agent-browser = "rig.agent_browser.cli:main"
+image-reconcile = "rig.image_drift.cli:main"
+vault = "rig.obsidian.cli:main"
+md-lint = "rig.obsidian.cli:md_lint_entry"
+repo-governance = "rig.repo_governance.align_repo_conventions:main"
+workspace = "rig.workspace.cli:main"
+devenv = "rig.devenv.cli:main"
+latex = "rig.latex_builder.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -66,7 +66,7 @@ members = ["packages/type-ratchet"]
 type-ratchet = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/desktop_manager", "src/repo_health", "src/shared_utilities"]
+packages = ["src/desktop_manager", "src/repo_health", "src/rig", "src/shared_utilities"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages/type-ratchet/tests"]
@@ -141,7 +141,7 @@ ignore = [
 "src/desktop_manager/chrome/window_info.py" = ["TID251"]
 "src/desktop_manager/processes.py" = ["TID251"]
 "src/desktop_manager/projects.py" = ["TID251"]
-"src/shared_utilities/fs_links.py" = ["TID251"]
+"src/rig/fs_links.py" = ["TID251"]
 "src/desktop_manager/terminal_init.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -235,8 +235,8 @@ paths = ["src", "packages/type-ratchet/src"]
 hint = "Remove them. See docs/python-types.md for the replacements."
 pyright-pragma-allow = []
 boundary-modules = [
-    "src/shared_utilities/typed_json.py",
-    "src/shared_utilities/typed_yaml.py",
+    "src/rig/typed_json.py",
+    "src/rig/typed_yaml.py",
     "packages/type-ratchet/src/type_ratchet/config.py",
 ]
 str-key-receivers = ["self.headers"]
@@ -247,15 +247,15 @@ loose-dict-allow = [
     "src/desktop_manager/claude_sessions/plan.py",
     "src/desktop_manager/models.py",
     "src/desktop_manager/work/serialize.py",
-    "src/shared_utilities/agent_browser/prefs.py",
-    "src/shared_utilities/devenv/steps/ai_tools/claude_code.py",
-    "src/shared_utilities/devenv/steps/ai_tools/obsidian_plugins.py",
-    "src/shared_utilities/devenv/steps/ai_tools/opencode.py",
-    "src/shared_utilities/devenv/steps/ai_tools/session_ledger.py",
-    "src/shared_utilities/devenv/steps/terminal.py",
-    "src/shared_utilities/estate/discovery.py",
-    "src/shared_utilities/policy/projections.py",
-    "src/shared_utilities/repo_governance/github_rulesets.py",
-    "src/shared_utilities/repo_governance/gitignore_manager.py",
-    "src/shared_utilities/tracing.py",
+    "src/rig/agent_browser/prefs.py",
+    "src/rig/devenv/steps/ai_tools/claude_code.py",
+    "src/rig/devenv/steps/ai_tools/obsidian_plugins.py",
+    "src/rig/devenv/steps/ai_tools/opencode.py",
+    "src/rig/devenv/steps/ai_tools/session_ledger.py",
+    "src/rig/devenv/steps/terminal.py",
+    "src/rig/estate/discovery.py",
+    "src/rig/policy/projections.py",
+    "src/rig/repo_governance/github_rulesets.py",
+    "src/rig/repo_governance/gitignore_manager.py",
+    "src/rig/tracing.py",
 ]

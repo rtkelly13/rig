@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from shared_utilities.obsidian.link_manager import (
+from rig.obsidian.link_manager import (
     find_broken_links,
     find_unlinked_mentions,
     resolve_link_target,

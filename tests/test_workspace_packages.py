@@ -13,11 +13,11 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.typed_json import decode_json
-from shared_utilities.workspace import packages_cli
-from shared_utilities.workspace.cli import app
-from shared_utilities.workspace.package_sources import LiveFetcher, parse_npm_provenance, parse_npm_trust
-from shared_utilities.workspace.packages import (
+from rig.typed_json import decode_json
+from rig.workspace import packages_cli
+from rig.workspace.cli import app
+from rig.workspace.package_sources import LiveFetcher, parse_npm_provenance, parse_npm_trust
+from rig.workspace.packages import (
     Finding,
     ManifestFields,
     PackageBinding,

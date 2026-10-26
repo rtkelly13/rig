@@ -11,7 +11,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from shared_utilities.obsidian.cli import app
+from rig.obsidian.cli import app
 
 
 def _note(path: Path, body: str) -> None:

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shared_utilities.devenv.steps.ai_tools.obsidian_plugins import (
+from rig.devenv.steps.ai_tools.obsidian_plugins import (
     PluginSpec,
     enable_core_plugins,
     enable_plugin,
@@ -135,7 +135,7 @@ def test_plugin_urls_must_be_https_from_a_known_host():
     A hostile or corrupted registry entry must not be able to make the installer
     read a local path or fetch from an arbitrary host.
     """
-    from shared_utilities.devenv.steps.ai_tools.obsidian_plugins import _check_url
+    from rig.devenv.steps.ai_tools.obsidian_plugins import _check_url
 
     ok = "https://raw.githubusercontent.com/obsidianmd/obsidian-releases/master/community-plugins.json"
     assert _check_url(ok) == ok
@@ -188,7 +188,7 @@ def test_install_plugin_skips_a_misshapen_release(tmp_path: Path, release: objec
     """A release the API answers in an unexpected shape is reported and skipped, not half-installed."""
     spec = PluginSpec(id="dataview", repo="blacksmithgu/obsidian-dataview", name="Dataview")
     with patch(
-        "shared_utilities.devenv.steps.ai_tools.obsidian_plugins._get",
+        "rig.devenv.steps.ai_tools.obsidian_plugins._get",
         return_value=json.dumps(release).encode(),
     ):
         assert install_plugin(tmp_path, spec) is None

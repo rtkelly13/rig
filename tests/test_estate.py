@@ -9,8 +9,8 @@ import subprocess
 
 import pytest
 
-from shared_utilities.estate import discovery, risk
-from shared_utilities.estate.checks import (
+from rig.estate import discovery, risk
+from rig.estate.checks import (
     Finding,
     Severity,
     check_branches,
@@ -21,8 +21,8 @@ from shared_utilities.estate.checks import (
     parse_branches,
     parse_worktrees,
 )
-from shared_utilities.estate.cleanup import Outcome, clean_repo
-from shared_utilities.estate.reclaim import human, scan_repo
+from rig.estate.cleanup import Outcome, clean_repo
+from rig.estate.reclaim import human, scan_repo
 
 
 def _git(args: list[str], cwd: pathlib.Path) -> None:
@@ -407,7 +407,7 @@ def test_a_sibling_worktree_is_not_a_clone(tmp_path: pathlib.Path, repo: pathlib
 
 def test_a_worktree_outside_the_clone_does_not_crash_rendering(repo: pathlib.Path, tmp_path: pathlib.Path) -> None:
     """`relative_to` raises on exactly the case `worktree-off-convention` reports."""
-    from shared_utilities.estate.locate import short as _short
+    from rig.estate.locate import short as _short
 
     outside = tmp_path / "elsewhere"
     _git(["worktree", "add", "-q", "-b", "spike", str(outside)], repo)

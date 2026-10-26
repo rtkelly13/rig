@@ -120,34 +120,6 @@ regenerate it with `uv run python -m shared_utilities.platform_table --write`.
 | `desktop-manager workspace sync-desktops` | Windows |
 | `desktop-manager workspace test-item` | Windows |
 | `desktop-manager workspace wire-machine` | Windows |
-| `rig chrome-tabs group` | Windows |
-| `rig chrome-tabs install` | Windows |
-| `rig chrome-tabs list` | Windows |
-| `rig chrome-tabs organise` | Windows |
-| `rig chrome-tabs prune` | Windows |
-| `rig chrome-tabs rank` | Windows |
-| `rig chrome-tabs saved-groups` | Windows |
-| `rig chrome-tabs uninstall` | Windows |
-| `rig claude-sessions place` | Windows |
-| `rig claude-sessions terminals` | Windows |
-| `rig jobs install` | Windows |
-| `rig jobs uninstall` | Windows |
-| `rig workspace align` | Windows |
-| `rig workspace audit` | Windows |
-| `rig workspace detect-app` | Windows |
-| `rig workspace ensure-desktops` | Windows |
-| `rig workspace export-plan` | Windows |
-| `rig workspace guard` | Windows |
-| `rig workspace install-guard` | Windows |
-| `rig workspace install-startup` | Windows |
-| `rig workspace launch-file` | Windows |
-| `rig workspace name-desktops` | Windows |
-| `rig workspace restart-app` | Windows |
-| `rig workspace restore` | Windows |
-| `rig workspace status` | Windows |
-| `rig workspace sync-desktops` | Windows |
-| `rig workspace test-item` | Windows |
-| `rig workspace wire-machine` | Windows |
 
 <!-- platform-table:end -->
 

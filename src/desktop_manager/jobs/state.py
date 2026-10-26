@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import StrictBool, StrictFloat, StrictInt, StrictStr
 
 from desktop_manager.jobs.registry import DAILY_HOURS, Cadence, Job
-from shared_utilities.typed_json import Lenient, try_decode_json
+from rig.typed_json import Lenient, try_decode_json
 
 STATE_NAME = "state.json"
 LOCK_NAME = "run.lock"

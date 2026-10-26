@@ -4,10 +4,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from shared_utilities.obsidian.orphan_manager import (
+from rig.obsidian.orphan_manager import (
     _get_all_references as get_all_references,
 )
-from shared_utilities.obsidian.orphan_manager import (
+from rig.obsidian.orphan_manager import (
     find_orphans,
     get_all_md_files,
     get_native_orphans,
@@ -53,7 +53,7 @@ def test_get_all_references(mock_vault):
     assert "Resources/Books" in refs
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_find_orphans(mock_native, mock_vault):
     mock_native.return_value = []  # Force fallback to regex/obsidiantools
 
@@ -83,8 +83,8 @@ def test_link_orphan_to_parent(mock_vault):
     assert "[[" + orphan + "]]" in content
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_root_hub(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []
@@ -111,7 +111,7 @@ def test_run_root_hub(mock_native, mock_vault_path, mock_vault):
 # ── find_orphans: native CLI path ─────────────────────────────────────────────
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_find_orphans_prefers_native_results(mock_native, mock_vault):
     mock_native.return_value = [
         "Resources/Orphan.md",
@@ -124,7 +124,7 @@ def test_find_orphans_prefers_native_results(mock_native, mock_vault):
     assert orphans == ["Areas/Career.md", "Resources/Orphan.md"]
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_find_orphans_custom_exclude_patterns(mock_native, mock_vault):
     mock_native.return_value = []
 
@@ -216,8 +216,8 @@ def test_get_native_orphans_missing_binary(mock_run):
 # ── run_list_orphans ──────────────────────────────────────────────────────────
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_list_orphans_logs_each_orphan(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []
@@ -230,8 +230,8 @@ def test_run_list_orphans_logs_each_orphan(mock_native, mock_vault_path, mock_va
     assert logs == result
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_list_orphans_without_log(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []
@@ -241,8 +241,8 @@ def test_run_list_orphans_without_log(mock_native, mock_vault_path, mock_vault):
     assert "Resources/Orphan.md" in result
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_list_orphans_compare_renders_cross_check(mock_native, mock_vault_path, mock_vault, capsys):
     mock_vault_path.return_value = mock_vault
     # First call inside find_orphans returns nothing (forces regex scan);
@@ -264,8 +264,8 @@ def test_run_list_orphans_compare_renders_cross_check(mock_native, mock_vault_pa
     assert "Resources/Orphan.md" in result
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_list_orphans_compare_without_log(mock_native, mock_vault_path, mock_vault, capsys):
     mock_vault_path.return_value = mock_vault
     mock_native.side_effect = [[], []]
@@ -279,8 +279,8 @@ def test_run_list_orphans_compare_without_log(mock_native, mock_vault_path, mock
 # ── run_link_orphans ──────────────────────────────────────────────────────────
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_link_orphans_links_and_counts(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []
@@ -295,8 +295,8 @@ def test_run_link_orphans_links_and_counts(mock_native, mock_vault_path, mock_va
     assert "[[Resources/Orphan.md]]" in (mock_vault / "Resources.md").read_text(encoding="utf-8")
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_link_orphans_without_log_still_counts(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []
@@ -312,8 +312,8 @@ def test_run_link_orphans_without_log_still_counts(mock_native, mock_vault_path,
 # ── run_root_hub ──────────────────────────────────────────────────────────────
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_root_hub_logs_links_and_is_idempotent(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []
@@ -331,8 +331,8 @@ def test_run_root_hub_logs_links_and_is_idempotent(mock_native, mock_vault_path,
     assert second.links_added == 0
 
 
-@patch("shared_utilities.obsidian.orphan_manager.get_vault_path")
-@patch("shared_utilities.obsidian.orphan_manager.get_native_orphans")
+@patch("rig.obsidian.orphan_manager.get_vault_path")
+@patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_run_root_hub_with_existing_home(mock_native, mock_vault_path, mock_vault):
     mock_vault_path.return_value = mock_vault
     mock_native.return_value = []

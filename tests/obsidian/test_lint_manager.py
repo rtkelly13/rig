@@ -3,14 +3,14 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from shared_utilities.obsidian.lint_manager import VaultLinter, run_vault_lint
-from shared_utilities.obsidian.lint_rules import (
+from rig.obsidian.lint_manager import VaultLinter, run_vault_lint
+from rig.obsidian.lint_rules import (
     FilenameIssue,
     MetadataReport,
     filename_issue_specs,
     windows_portability_issue_reason,
 )
-from shared_utilities.obsidian.utils import suggest_clean_filename_stem
+from rig.obsidian.utils import suggest_clean_filename_stem
 
 needs_colon_filenames = pytest.mark.skipif(
     sys.platform == "win32",
@@ -1278,7 +1278,7 @@ def test_find_duplicates_keeps_social_when_link_check_fails(tmp_path, monkeypatc
     def boom(_path):
         raise OSError("cannot re-read")
 
-    monkeypatch.setattr("shared_utilities.obsidian.lint_duplicates._load_frontmatter", boom)
+    monkeypatch.setattr("rig.obsidian.lint_duplicates._load_frontmatter", boom)
 
     dupes = VaultLinter(vault).find_duplicates()
 
@@ -1322,7 +1322,7 @@ def test_every_type_used_in_the_vault_is_known_to_the_linter():
     `daily` alone covers 493 notes; omitting it made TVS005 fire on more valid
     notes than invalid ones, which trains the reader to ignore the rule.
     """
-    from shared_utilities.obsidian.lint_manager import VaultLinter
+    from rig.obsidian.lint_manager import VaultLinter
 
     observed_in_vault = {
         "resource",
@@ -1345,7 +1345,7 @@ def test_every_type_used_in_the_vault_is_known_to_the_linter():
 
 def test_types_without_a_source_do_not_require_one():
     """`note`, `daily` and the OKF types are written or generated, not captured."""
-    from shared_utilities.obsidian.lint_manager import VaultLinter
+    from rig.obsidian.lint_manager import VaultLinter
 
     for note_type in ("note", "daily", "Repository", "Reference"):
         assert "source" not in VaultLinter.TYPE_REQUIREMENTS[note_type]

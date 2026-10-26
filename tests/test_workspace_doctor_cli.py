@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from typer.testing import CliRunner
 
-from shared_utilities.workspace.cli import app
-from shared_utilities.workspace.repo_resolver import RepoFolderCheck
+from rig.workspace.cli import app
+from rig.workspace.repo_resolver import RepoFolderCheck
 
 runner = CliRunner()
 
@@ -55,7 +55,7 @@ def test_workspace_doctor_with_checks(tmp_path: Path) -> None:
     ]
 
     with patch(
-        "shared_utilities.workspace.cli.check_estate_repos",
+        "rig.workspace.cli.check_estate_repos",
         return_value=mock_checks,
     ):
         # Default non-strict run

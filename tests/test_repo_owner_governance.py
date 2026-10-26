@@ -8,21 +8,21 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.repo_governance.align_repo_conventions import (
+from rig.repo_governance.align_repo_conventions import (
     app,
     inspect_repo_owner,
 )
-from shared_utilities.repo_governance.github_rulesets import (
+from rig.repo_governance.github_rulesets import (
     BranchProtectionResult,
     CheckNamesResult,
     RepoSettingsResult,
 )
-from shared_utilities.repo_governance.gitignore_manager import GitignoreInspection
-from shared_utilities.repo_governance.policy_config import PolicyConfig
-from shared_utilities.repo_governance.repo_discovery import RepoFound
-from shared_utilities.repo_governance.repo_hygiene import HygieneResult
-from shared_utilities.workspace.engine import audit_estate, normalize_git_url
-from shared_utilities.workspace.models import EstateItemKind, ManagedRepoSpec
+from rig.repo_governance.gitignore_manager import GitignoreInspection
+from rig.repo_governance.policy_config import PolicyConfig
+from rig.repo_governance.repo_discovery import RepoFound
+from rig.repo_governance.repo_hygiene import HygieneResult
+from rig.workspace.engine import audit_estate, normalize_git_url
+from rig.workspace.models import EstateItemKind, ManagedRepoSpec
 
 runner = CliRunner()
 
@@ -126,46 +126,46 @@ def test_audit_fails_on_owner_drift(tmp_path: pathlib.Path, mock_policy: PolicyC
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
+            "rig.repo_governance.cli_repo_checks.resolve_target_directories",
             return_value=[tmp_path],
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
+            "rig.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value=RepoFound(status="EXISTS", message="", repo_name="wrong-org/blog"),
         ),
-        patch("shared_utilities.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
+        patch("rig.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_settings",
+            "rig.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value=RepoSettingsResult(is_aligned=True),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_branch_protection",
+            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_npmrc",
+            "rig.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_agents_md",
+            "rig.repo_governance.cli_repo_checks.inspect_agents_md",
             return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_gitignore",
+            "rig.repo_governance.cli_repo_checks.inspect_gitignore",
             return_value=GitignoreInspection(
                 languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
             ),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_todo_md",
+            "rig.repo_governance.cli_repo_checks.inspect_todo_md",
             return_value=HygieneResult(status="PRESENT", is_aligned=True),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_pinned_shas",
+            "rig.repo_governance.cli_repo_checks.inspect_pinned_shas",
             return_value=HygieneResult(status="PINNED", is_aligned=True),
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_check_names",
+            "rig.repo_governance.cli_repo_checks.inspect_check_names",
             return_value=CheckNamesResult(
                 status="ALIGNED", required=(), declared={}, missing=(), warnings={}, registered=True, is_aligned=True
             ),
@@ -182,16 +182,16 @@ def test_enforce_blocks_mutation_on_owner_drift(tmp_path: pathlib.Path, mock_pol
     (tmp_path / ".git").mkdir()
     with (
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.resolve_target_directories",
+            "rig.repo_governance.cli_repo_checks.resolve_target_directories",
             return_value=[tmp_path],
         ),
         patch(
-            "shared_utilities.repo_governance.cli_repo_checks.inspect_repo_exists",
+            "rig.repo_governance.cli_repo_checks.inspect_repo_exists",
             return_value=RepoFound(status="EXISTS", message="", repo_name="unauthorized-owner/blog"),
         ),
-        patch("shared_utilities.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
-        patch("shared_utilities.repo_governance.cli_repo_checks.align_github_repo_settings") as mock_settings,
-        patch("shared_utilities.repo_governance.cli_repo_checks.align_branch_protection") as mock_prot,
+        patch("rig.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
+        patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings") as mock_settings,
+        patch("rig.repo_governance.cli_repo_checks.align_branch_protection") as mock_prot,
     ):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
         mock_settings.assert_not_called()
@@ -226,7 +226,7 @@ def test_workspace_audit_detects_remote_mismatch(tmp_path: pathlib.Path):
     ]
 
     with patch(
-        "shared_utilities.workspace.engine.get_git_remote_url",
+        "rig.workspace.engine.get_git_remote_url",
         return_value="git@github.com:wrong-owner/blog.git",
     ):
         audit = audit_estate(estate_dir, specs=specs)

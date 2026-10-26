@@ -38,8 +38,8 @@ from desktop_manager.claude_sessions.plan import (
     plan_to_json,
     stale_slots,
 )
-from shared_utilities.platforms import Platform, requires
-from shared_utilities.typed_json import load_json
+from rig.platforms import Platform, requires
+from rig.typed_json import load_json
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

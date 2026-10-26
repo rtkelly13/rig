@@ -60,9 +60,9 @@ from desktop_manager.chrome.unattended import (
     group_until_left_alone,
     skip_if_live,
 )
-from shared_utilities import tracing
-from shared_utilities.github_prs import GhResult, GhRunner, Resolution
-from shared_utilities.platforms import Platform, requires
+from rig import tracing
+from rig.github_prs import GhResult, GhRunner, Resolution
+from rig.platforms import Platform, requires
 
 if TYPE_CHECKING:
     pass
@@ -173,7 +173,7 @@ _GithubOpt = Annotated[
 
 def _resolve(windows: Sequence[ChromeWindow], github: bool) -> Resolution:
     from desktop_manager.chrome.pr_prune import pr_tabs
-    from shared_utilities.github_prs import resolve
+    from rig.github_prs import resolve
 
     if not github:
         return Resolution({}, [])
@@ -197,7 +197,7 @@ def _traced_gh(context: contextvars.Context) -> GhRunner:
 
 
 def _gh_query(query: str) -> GhResult:
-    from shared_utilities.github_prs import run_gh
+    from rig.github_prs import run_gh
 
     match = _GH_REPO.search(query)
     attrs = {

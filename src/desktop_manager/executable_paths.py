@@ -8,8 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from shared_utilities import tracing
-from shared_utilities.typed_json import JsonValue, try_decode_json
+from rig import tracing
+from rig.typed_json import JsonValue, try_decode_json
 
 _APPX_MIN_PATH_PARTS = 2
 

@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from shared_utilities.image_drift import diamond_parquet_builder
-from shared_utilities.image_drift.imaging import chromium_available, render_svg
-from shared_utilities.image_drift.metrics import compute_drift
+from rig.image_drift import diamond_parquet_builder
+from rig.image_drift.imaging import chromium_available, render_svg
+from rig.image_drift.metrics import compute_drift
 
 pytestmark = pytest.mark.ci
 

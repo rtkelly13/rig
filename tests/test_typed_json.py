@@ -8,8 +8,8 @@ import pytest
 import yaml
 from pydantic import StrictInt, StrictStr, ValidationError
 
-from shared_utilities.typed_json import Lenient, decode, decode_json, load_json, try_decode, try_decode_json
-from shared_utilities.typed_yaml import decode_yaml, load_yaml, try_decode_yaml
+from rig.typed_json import Lenient, decode, decode_json, load_json, try_decode, try_decode_json
+from rig.typed_yaml import decode_yaml, load_yaml, try_decode_yaml
 
 
 @dataclass(frozen=True, slots=True)

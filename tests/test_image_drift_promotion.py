@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from shared_utilities.image_drift.metrics import CandidateScore, DriftResult
-from shared_utilities.image_drift.promotion import evaluate_promotion
+from rig.image_drift.metrics import CandidateScore, DriftResult
+from rig.image_drift.promotion import evaluate_promotion
 
 pytestmark = pytest.mark.ci
 

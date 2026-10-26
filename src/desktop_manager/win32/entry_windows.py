@@ -8,7 +8,7 @@ from desktop_manager.models import LaunchEntry, PlacementOutcome, PlacementSpec,
 from desktop_manager.placement import placement_rect_for, rect_similarity
 from desktop_manager.win32 import desktops, geometry, inventory
 from desktop_manager.win32.errors import PYVDA_ERRORS
-from shared_utilities import tracing
+from rig import tracing
 
 _SCOPE = "desktop_manager.win32"
 

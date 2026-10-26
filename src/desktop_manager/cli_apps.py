@@ -13,7 +13,7 @@ from desktop_manager.cli_common import (
     console_safe_text,
     virtual_desktop_event_callback,
 )
-from shared_utilities.platforms import Platform, requires
+from rig.platforms import Platform, requires
 
 
 @requires(Platform.WINDOWS)
@@ -142,7 +142,7 @@ def launch_file(
         launch_entry,
         load_plan_context,
     )
-    from shared_utilities.typed_json import load_json
+    from rig.typed_json import load_json
 
     raw = load_json(entry_file.read_text(encoding="utf-8"))
     entry = LaunchEntry.from_dict(raw)

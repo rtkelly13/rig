@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
-from shared_utilities.image_drift import cli, cli_base
-from shared_utilities.image_drift.refine_engine import (
+from rig.image_drift import cli, cli_base
+from rig.image_drift.refine_engine import (
     GridPoint,
     LogoRefinementEngine,
     compute_deterministic_metrics,

@@ -23,7 +23,7 @@ from functools import partial
 from pathlib import Path
 
 from desktop_manager.work.model import BranchRef, Checkout, RepoFacts
-from shared_utilities.estate import checks, discovery
+from rig.estate import checks, discovery
 
 DEFAULT_WORKERS = 16
 #: Bound on the commits-on-no-remote listing. A clone with no remote would otherwise list its whole history.

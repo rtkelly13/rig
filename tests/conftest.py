@@ -46,7 +46,7 @@ def isolate_trace_output(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyte
     Flushes before the env var is restored, so nothing buffered during the test
     reaches the real trace files at interpreter exit.
     """
-    from shared_utilities import tracing
+    from rig import tracing
 
     trace_dir = tmp_path_factory.mktemp("traces")
     monkeypatch.setenv("SHARED_UTILITIES_TRACE_DIR", str(trace_dir))
@@ -94,6 +94,6 @@ def pytest_collection_modifyitems(config, items) -> None:
 @pytest.fixture
 def as_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pass ``@requires(Platform.WINDOWS)`` gates for CLI tests whose Windows calls are faked."""
-    from shared_utilities.platforms import Platform
+    from rig.platforms import Platform
 
-    monkeypatch.setattr("shared_utilities.platforms.get_current_platform", lambda: Platform.WINDOWS)
+    monkeypatch.setattr("rig.platforms.get_current_platform", lambda: Platform.WINDOWS)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.agent_launcher.cli import (
+from rig.agent_launcher.cli import (
     AgentConfig,
     AgentDefaults,
     ClaudeCodeDefaults,
@@ -16,13 +16,13 @@ from shared_utilities.agent_launcher.cli import (
     resolve_agent_command,
     windows_to_wsl_path,
 )
-from shared_utilities.devenv.steps.ai_tools.agent_launcher_setup import (
+from rig.devenv.steps.ai_tools.agent_launcher_setup import (
     generate_ps1_content,
     generate_sh_content,
     get_estate_root,
     install_agent_launcher,
 )
-from shared_utilities.devenv.steps.ai_tools.agent_shortcut import (
+from rig.devenv.steps.ai_tools.agent_shortcut import (
     BEGIN_MARKER,
     END_MARKER,
     LEGACY_BEGIN_MARKER,
@@ -330,11 +330,11 @@ def test_main_invalid_args(capsys: pytest.CaptureFixture[str]):
 def test_shim_generation(tmp_path: Path):
     proj = tmp_path / "personal" / "shared-utilities"
     ps1 = generate_ps1_content(proj)
-    assert f'uv run --no-sync --project "{proj}" python -m shared_utilities.agent_launcher @args' in ps1
+    assert f'uv run --no-sync --project "{proj}" python -m rig.agent_launcher @args' in ps1
     assert "exit $LASTEXITCODE" in ps1
 
     sh = generate_sh_content(proj)
-    assert f'exec uv run --no-sync --project "{proj.as_posix()}" python -m shared_utilities.agent_launcher "$@"' in sh
+    assert f'exec uv run --no-sync --project "{proj.as_posix()}" python -m rig.agent_launcher "$@"' in sh
 
 
 @pytest.mark.ci

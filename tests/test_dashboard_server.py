@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from shared_utilities.image_drift.server import StudioServer
+from rig.image_drift.server import StudioServer
 
 pytestmark = pytest.mark.ci
 

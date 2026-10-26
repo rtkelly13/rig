@@ -29,8 +29,8 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
-from shared_utilities import tracing
-from shared_utilities.github_prs import PrRef, PrState, RepoChain, Resolution
+from rig import tracing
+from rig.github_prs import PrRef, PrState, RepoChain, Resolution
 
 CloseKind = Literal["merged", "closed", "duplicate", "stack", "queue"]
 ReportKind = Literal["unknown", "protected"]

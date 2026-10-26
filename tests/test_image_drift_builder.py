@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift.geometry import CropBox
-from shared_utilities.image_drift.hex_geometry import (
+from rig.image_drift.geometry import CropBox
+from rig.image_drift.hex_geometry import (
     FRAME_NODE,
     FRAME_RADIUS,
     HEX_CENTER,
@@ -39,7 +39,7 @@ from shared_utilities.image_drift.hex_geometry import (
     socket_dome_path,
     touches_hexagon,
 )
-from shared_utilities.image_drift.rhombille_builder import (
+from rig.image_drift.rhombille_builder import (
     DEFAULT_VARIANT,
     EMBLEMS,
     FEATURE_REGIONS,
@@ -51,7 +51,7 @@ from shared_utilities.image_drift.rhombille_builder import (
     glyph_paths,
     resolve_emblem_center,
 )
-from shared_utilities.image_drift.svg_builder import (
+from rig.image_drift.svg_builder import (
     CANVAS,
     CARD_INSET,
     FRAME_LINE_WIDTH,
@@ -61,7 +61,7 @@ from shared_utilities.image_drift.svg_builder import (
     FeatureRegion,
     variant_style,
 )
-from shared_utilities.image_drift.variants import UnknownVariantError
+from rig.image_drift.variants import UnknownVariantError
 
 pytestmark = pytest.mark.ci
 

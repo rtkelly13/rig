@@ -235,9 +235,9 @@ def current_environment() -> Environment:
     from desktop_manager import runtime
     from desktop_manager.models import MACHINE_WORKSPACE_PATH
     from desktop_manager.plan import LOG_DIR_ENV, default_plan_path
-    from shared_utilities.estate.decisions import default_feed_path
-    from shared_utilities.repo_governance.repo_discovery import personal_repos_dir
-    from shared_utilities.tracing import TRACE_HOME_ENV
+    from rig.estate.decisions import default_feed_path
+    from rig.repo_governance.repo_discovery import personal_repos_dir
+    from rig.tracing import TRACE_HOME_ENV
 
     personal_root = personal_repos_dir()
     if runtime.running_copy(__file__):

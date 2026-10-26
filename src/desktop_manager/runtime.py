@@ -34,7 +34,7 @@ from pathlib import Path
 
 from pydantic import StrictStr
 
-from shared_utilities.typed_json import decode_json
+from rig.typed_json import decode_json
 
 SHORT_SHA = 12
 LINK_NAME = "current"
@@ -221,7 +221,7 @@ def check(copy: Path, runner: Runner = run) -> list[str]:
     if sys.platform == "win32":
         commands.append([python, "-c", "import desktop_manager.chrome.scheduled, desktop_manager.windows_workspace"])
     else:
-        commands.append([python, "-c", "import shared_utilities.image_drift.server"])
+        commands.append([python, "-c", "import rig.image_drift.server"])
     plan = copy / PLAN_RELATIVE
     if plan.is_file():
         commands.append([desktop_manager, "workspace", "validate-plan", "--config", str(plan)])

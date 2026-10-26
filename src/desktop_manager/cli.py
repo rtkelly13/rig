@@ -39,8 +39,8 @@ from desktop_manager.models import DesktopPlan, RestoreRunLogger, WorkspacePlan
 from desktop_manager.runtime_cli import runtime_app
 from desktop_manager.web_cli import web_app
 from desktop_manager.work.cli import work_app
-from shared_utilities import tracing
-from shared_utilities.platforms import Platform, requires
+from rig import tracing
+from rig.platforms import Platform, requires
 
 app = typer.Typer(name="desktop-manager", no_args_is_help=True, add_completion=False)
 workspace_app = typer.Typer(name="workspace", no_args_is_help=True, help="Windows workspace management commands.")

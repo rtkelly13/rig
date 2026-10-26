@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import StrictStr
 
-from shared_utilities.typed_json import try_decode_json
+from rig.typed_json import try_decode_json
 
 if TYPE_CHECKING:
     from desktop_manager.models import WorkspacePlan

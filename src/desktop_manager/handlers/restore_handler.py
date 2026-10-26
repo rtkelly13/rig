@@ -9,7 +9,7 @@ from desktop_manager.queries.workspace_queries import WorkspaceQueries
 from desktop_manager.restore_models import PlannedDesktopExecution, RestoreExecutionPlan
 from desktop_manager.restore_planner import resolve_target_desktop_index
 from desktop_manager.restore_timing import SLOW_DESKTOP_SECONDS, StepTimer
-from shared_utilities import tracing
+from rig import tracing
 
 if TYPE_CHECKING:
     from desktop_manager.restore_fallbacks import RestoreFailureFallbacks

@@ -71,8 +71,10 @@ def find_checkout(start: Path) -> Path | None:
     """The shared-utilities checkout containing `start`, or None when running from an installed copy."""
     for directory in (start, *start.parents):
         pyproject = directory / "pyproject.toml"
-        if pyproject.is_file() and 'name = "shared-utilities"' in pyproject.read_text(encoding="utf-8"):
-            return directory
+        if pyproject.is_file():
+            text = pyproject.read_text(encoding="utf-8")
+            if 'name = "rig"' in text or 'name = "shared-utilities"' in text:
+                return directory
     return None
 
 

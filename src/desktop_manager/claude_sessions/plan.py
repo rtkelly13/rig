@@ -31,7 +31,7 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError
 
 from desktop_manager.claude_sessions.discovery import SessionRecord
 from desktop_manager.claude_sessions.terminal import TerminalTab, TerminalWindow
-from shared_utilities.typed_json import decode
+from rig.typed_json import decode
 
 ShellKind = Literal["powershell", "cmd", "posix"]
 

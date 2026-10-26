@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.devenv.engine.context import StepContext, get_current_platform
-from shared_utilities.devenv.steps import github_cli
-from shared_utilities.devenv.steps.github_cli import OVERLAY_SOURCE, OverlayState, load_overlay, overlay_state
+from rig.devenv.engine.context import StepContext, get_current_platform
+from rig.devenv.steps import github_cli
+from rig.devenv.steps.github_cli import OVERLAY_SOURCE, OverlayState, load_overlay, overlay_state
 
 
 @pytest.fixture

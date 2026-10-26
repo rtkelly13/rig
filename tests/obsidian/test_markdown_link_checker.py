@@ -3,7 +3,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from shared_utilities.obsidian.markdown_link_checker import check_markdown_links
+from rig.obsidian.markdown_link_checker import check_markdown_links
 
 
 def _copy_fixture_docs(tmp_path: Path) -> Path:

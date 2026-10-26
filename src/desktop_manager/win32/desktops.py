@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from desktop_manager import win32
 from desktop_manager.win32 import dlls
 from desktop_manager.win32.errors import PYVDA_ERRORS, pyvda_errors
-from shared_utilities import tracing
+from rig import tracing
 
 _SCOPE = "desktop_manager.win32"
 

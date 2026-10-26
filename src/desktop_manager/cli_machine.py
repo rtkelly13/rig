@@ -11,8 +11,8 @@ from pathlib import Path
 import typer
 
 from desktop_manager.cli_common import config_option, console, console_safe_text, virtual_desktop_event_callback
-from shared_utilities import tracing
-from shared_utilities.platforms import Platform, requires
+from rig import tracing
+from rig.platforms import Platform, requires
 
 
 @requires(Platform.WINDOWS)

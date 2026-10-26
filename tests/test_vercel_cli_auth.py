@@ -2,8 +2,8 @@ import pathlib
 
 import pytest
 
-from shared_utilities.repo_governance import vercel_gating
-from shared_utilities.repo_governance.vercel_gating import CliAuth, token_is_live
+from rig.repo_governance import vercel_gating
+from rig.repo_governance.vercel_gating import CliAuth, token_is_live
 
 pytestmark = pytest.mark.ci
 

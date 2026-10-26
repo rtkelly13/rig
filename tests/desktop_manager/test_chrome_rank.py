@@ -8,7 +8,7 @@ from desktop_manager.chrome.rank import OVERSIZED_LINES, RankedTab, plan_memory,
 from desktop_manager.chrome.render import render_memory_plan
 from desktop_manager.chrome.site_rules import identify, is_call
 from desktop_manager.chrome.tabs import parse_tab_name
-from shared_utilities.github_prs import PrDetails, PrRef, PrState, Resolution
+from rig.github_prs import PrDetails, PrRef, PrState, Resolution
 from tests.desktop_manager.test_chrome_pr_prune import REPO, Browser, pr_title
 
 pytestmark = pytest.mark.ci

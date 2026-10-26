@@ -12,7 +12,7 @@ from rich.markup import escape
 from desktop_manager.chrome.pr_prune import PlacedTab
 from desktop_manager.chrome.tabs import ChromeWindow
 from desktop_manager.chrome.traces import SCOPE
-from shared_utilities import tracing
+from rig import tracing
 
 if TYPE_CHECKING:
     from desktop_manager.chrome.uia import ChromeUia

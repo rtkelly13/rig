@@ -1,7 +1,7 @@
 /* Tailwind source for the image-drift preview gallery.
  *
  * Build with `pnpm css:build`, which compiles to
- * src/shared_utilities/image_drift/templates/gallery.css. That output is
+ * src/rig/image_drift/templates/gallery.css. That output is
  * committed, because the Python CLI inlines it into a self-contained
  * preview.html and must work without Node installed.
  *
@@ -19,7 +19,7 @@
 /* Automatic content detection skips files it cannot classify, so point it at
  * the Jinja templates explicitly. Without this the utility classes used in the
  * markup are never emitted. */
-@source "../src/shared_utilities/image_drift/templates/**/*.jinja";
+@source "../src/rig/image_drift/templates/**/*.jinja";
 
 /* `_badge_class()` picks `badge-good`/`badge-warn`/`badge-bad` at runtime and
  * passes the result to the template as `badge_class`, so those names appear

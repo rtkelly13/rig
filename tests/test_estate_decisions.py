@@ -11,11 +11,11 @@ from typer.testing import CliRunner
 
 from desktop_manager.jobs import state
 from desktop_manager.jobs.registry import Environment, default_jobs
-from shared_utilities.estate import decisions
-from shared_utilities.estate.cli import app
-from shared_utilities.estate.decisions import Decision, Kind
-from shared_utilities.estate.disksize import footprint
-from shared_utilities.estate.prs import PullRequest
+from rig.estate import decisions
+from rig.estate.cli import app
+from rig.estate.decisions import Decision, Kind
+from rig.estate.disksize import footprint
+from rig.estate.prs import PullRequest
 
 pytestmark = pytest.mark.ci
 

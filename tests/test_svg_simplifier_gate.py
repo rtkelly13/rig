@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from shared_utilities.image_drift.metrics import DriftResult
-from shared_utilities.image_drift.simplifier import pipeline
-from shared_utilities.image_drift.simplifier.pipeline import (
+from rig.image_drift.metrics import DriftResult
+from rig.image_drift.simplifier import pipeline
+from rig.image_drift.simplifier.pipeline import (
     DriftGateNotMetError,
     optimize_svg_with_drift_gate,
 )

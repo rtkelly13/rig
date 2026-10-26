@@ -13,10 +13,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from typer.testing import CliRunner
 
-from shared_utilities.typed_json import decode_json
-from shared_utilities.workspace import orca_cli
-from shared_utilities.workspace.cli import app
-from shared_utilities.workspace.orca import (
+from rig.typed_json import decode_json
+from rig.workspace import orca_cli
+from rig.workspace.cli import app
+from rig.workspace.orca import (
     OrcaPolicy,
     OrcaRepo,
     OrcaRepoIcon,
@@ -36,8 +36,8 @@ from shared_utilities.workspace.orca import (
     read_settings_copy,
     sync_repos,
 )
-from shared_utilities.workspace.orca_hooks import Scripts
-from shared_utilities.workspace.packages import Status
+from rig.workspace.orca_hooks import Scripts
+from rig.workspace.packages import Status
 
 pytestmark = pytest.mark.ci
 

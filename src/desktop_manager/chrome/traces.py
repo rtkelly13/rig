@@ -33,7 +33,7 @@ from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from desktop_manager.chrome.install_location import install_root
 from desktop_manager.models import JsonObject, JsonValue
-from shared_utilities.typed_json import Lenient, decode, load_json, try_decode
+from rig.typed_json import Lenient, decode, load_json, try_decode
 
 SCOPE = "desktop_manager.chrome"
 RUN_SPAN = "chrome_tabs.organise"
@@ -50,7 +50,7 @@ def traces_dir() -> Path:
 
 def start(directory: Path | None = None) -> None:
     """Send this process's spans to the organise traces directory, flushed on a timer."""
-    from shared_utilities import tracing
+    from rig import tracing
 
     tracing.set_trace_dir(directory or traces_dir())
     tracing.flush_periodically(FLUSH_INTERVAL_S)

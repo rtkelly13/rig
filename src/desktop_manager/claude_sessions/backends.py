@@ -28,7 +28,7 @@ from desktop_manager.claude_sessions.outcomes import FreshOutcome, Outcome
 from desktop_manager.claude_sessions.plan import ShellKind, Slot, resume_command
 from desktop_manager.claude_sessions.startup import FreshTarget
 from desktop_manager.claude_sessions.terminal import TerminalWindow
-from shared_utilities.platforms import Platform, get_current_platform
+from rig.platforms import Platform, get_current_platform
 
 if TYPE_CHECKING:
     from desktop_manager.claude_sessions.wt_uia import WindowsTerminalUia

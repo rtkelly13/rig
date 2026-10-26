@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from shared_utilities.image_drift.simplifier.geometric import (
+from rig.image_drift.simplifier.geometric import (
     simplify_path_geometry,
 )
 

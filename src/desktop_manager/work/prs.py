@@ -24,8 +24,8 @@ from typing import Annotated
 from pydantic import Field
 
 from desktop_manager.work.model import BranchKey, PrInfo, PrLookup, PrStatus
-from shared_utilities.github_prs import GhRunner, run_gh
-from shared_utilities.typed_json import try_decode_json
+from rig.github_prs import GhRunner, run_gh
+from rig.typed_json import try_decode_json
 
 CACHE_FILE = Path.home() / ".work-items-prs.json"
 DEFAULT_TTL = dt.timedelta(minutes=10)

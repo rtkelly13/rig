@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from shared_utilities.estate.ci_telemetry import (
+from rig.estate.ci_telemetry import (
     RawJobRecord,
     RawRunRecord,
     infer_runner_os,

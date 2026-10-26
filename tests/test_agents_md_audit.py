@@ -7,7 +7,7 @@ import json
 import pathlib
 import subprocess
 
-from shared_utilities.repo_governance.agents_md_audit import (
+from rig.repo_governance.agents_md_audit import (
     WAIVER_FILENAME,
     Severity,
     Waiver,
@@ -18,7 +18,7 @@ from shared_utilities.repo_governance.agents_md_audit import (
     collect_metrics,
     strip_code,
 )
-from shared_utilities.repo_governance.policy_config import AgentsMdRules
+from rig.repo_governance.policy_config import AgentsMdRules
 from tests.links import file_symlink_or_skip
 
 GOOD_ROOT = """# thing

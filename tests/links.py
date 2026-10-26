@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.fs_links import link_directory
+from rig.fs_links import link_directory
 
 _PRIVILEGE_NOT_HELD = 1314
 

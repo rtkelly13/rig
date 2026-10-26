@@ -6,7 +6,7 @@ import pathlib
 
 import pytest
 
-from shared_utilities.repo_governance.policy_template_engine import (
+from rig.repo_governance.policy_template_engine import (
     RepoMetadata,
     apply_ai_policy,
     apply_security_policy,

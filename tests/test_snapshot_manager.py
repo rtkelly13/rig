@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_utilities.image_drift.snapshots import SnapshotManager
+from rig.image_drift.snapshots import SnapshotManager
 
 pytestmark = pytest.mark.ci
 

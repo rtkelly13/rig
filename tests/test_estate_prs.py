@@ -7,8 +7,8 @@ from collections.abc import Iterator
 
 import pytest
 
-from shared_utilities.estate import prs
-from shared_utilities.estate.prs import PullRequest, RepoSlug
+from rig.estate import prs
+from rig.estate.prs import PullRequest, RepoSlug
 
 pytestmark = pytest.mark.ci
 

@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import json
 
-from shared_utilities.repo_governance.policy_config import EnvironmentPolicy, PolicyConfig, config_path
-from shared_utilities.repo_governance.release_environments import (
+from rig.repo_governance.policy_config import EnvironmentPolicy, PolicyConfig, config_path
+from rig.repo_governance.release_environments import (
     Action,
     CurrentEnvironment,
     plan_environment_actions,

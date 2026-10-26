@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-_app = typer.Typer(add_completion=False)
+app = typer.Typer(add_completion=False)
 _console = Console()
 
 
@@ -84,7 +84,7 @@ def _quality_results(root: Path) -> list[_Result]:
     return results
 
 
-@_app.command()
+@app.command()
 def status(
     tests: bool = typer.Option(False, "--tests", "-t", help="Also run the test suite."),
     ci_only: bool = typer.Option(False, "--ci", help="Run only tests marked @pytest.mark.ci."),
@@ -120,4 +120,4 @@ def status(
 
 
 def main() -> None:
-    _app()
+    app()

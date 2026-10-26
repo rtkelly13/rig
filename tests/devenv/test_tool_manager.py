@@ -4,9 +4,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from shared_utilities.devenv.config.models import ToolDefinition, ToolInstallSpec
-from shared_utilities.devenv.engine.context import Platform
-from shared_utilities.devenv.tool_manager import ToolManager
+from rig.devenv.config.models import ToolDefinition, ToolInstallSpec
+from rig.devenv.engine.context import Platform
+from rig.devenv.tool_manager import ToolManager
 
 
 @pytest.mark.ci

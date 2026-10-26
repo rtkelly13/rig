@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from shared_utilities.devenv.config.models import SkillPluginSource
-from shared_utilities.devenv.steps.ai_tools.skills import (
+from rig.devenv.config.models import SkillPluginSource
+from rig.devenv.steps.ai_tools.skills import (
     SkillManifest,
     discover_skills,
     get_registered_plugins,
@@ -62,7 +62,7 @@ def test_legacy_discovery_uses_canonical_parser(tmp_path: Path):
 @pytest.mark.ci
 def test_plugin_source_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake_config_path = tmp_path / "devenv" / "config.json"
-    monkeypatch.setattr("shared_utilities.devenv.config.loader.CONFIG_PATH", fake_config_path)
+    monkeypatch.setattr("rig.devenv.config.loader.CONFIG_PATH", fake_config_path)
 
     register_plugin_source("my-plugin", "https://github.com/example/skills.git")
 

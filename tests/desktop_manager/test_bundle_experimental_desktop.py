@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from desktop_manager.windows_workspace import load_plan
-from shared_utilities.devenv.config.loader import load_all_builtin_tools
+from rig.devenv.config.loader import load_all_builtin_tools
 
 pytestmark = pytest.mark.ci
 
