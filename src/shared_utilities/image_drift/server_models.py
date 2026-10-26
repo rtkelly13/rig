@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar
 
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from shared_utilities.typed_json import JsonValue
 
@@ -50,6 +50,43 @@ class SavePresetRequest:
     thickness: float
     distortion: float
     caustic_color: StrictStr
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRequest:
+    project: StrictStr | None = None
+    run_id: StrictStr | None = None
+    step_idx: StrictInt = 1
+    step_name: StrictStr = "checkpoint"
+    svg_content: StrictStr | None = None
+    metrics: dict[str, JsonValue] = field(default_factory=dict[str, JsonValue])
+    notes: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackRequest:
+    project: StrictStr = "unknown-project"
+    reference: StrictStr = ""
+    candidate: StrictStr = ""
+    region: StrictStr = "Overall"
+    issue: StrictStr = "General"
+    verdict: StrictStr = "NEEDS_ITERATION"
+    notes: StrictStr = ""
+    prompt: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeTimestamps:
+    overall: float
+    css: float
+
+
+class MtimeResponse(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    mtime: float
+    css_mtime: float
+    is_preview: bool
 
 
 class ResponseModel(BaseModel):

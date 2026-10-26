@@ -594,6 +594,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     }
 
     renderSidebar();
+    if (dom.imgHeatmap) {
+      dom.imgHeatmap.removeAttribute('src');
+      dom.imgHeatmap.style.display = 'none';
+    }
     updateViewports();
     computeDiff();
   }
@@ -699,21 +703,29 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
     if (ref) {
       dom.imgReference.src = ref.url;
+      dom.imgReference.style.display = 'block';
       dom.sliderImgReference.src = ref.url;
+      dom.sliderImgReference.style.display = 'block';
       dom.panelRefInfo.textContent = ref.description || ref.filename;
     } else {
-      dom.imgReference.src = '';
-      dom.sliderImgReference.src = '';
+      dom.imgReference.removeAttribute('src');
+      dom.imgReference.style.display = 'none';
+      dom.sliderImgReference.removeAttribute('src');
+      dom.sliderImgReference.style.display = 'none';
       dom.panelRefInfo.textContent = 'None';
     }
 
     if (cand) {
       dom.imgCandidate.src = cand.url;
+      dom.imgCandidate.style.display = 'block';
       dom.sliderImgCandidate.src = cand.url;
+      dom.sliderImgCandidate.style.display = 'block';
       dom.panelCandInfo.textContent = cand.purpose || cand.filename;
     } else {
-      dom.imgCandidate.src = '';
-      dom.sliderImgCandidate.src = '';
+      dom.imgCandidate.removeAttribute('src');
+      dom.imgCandidate.style.display = 'none';
+      dom.sliderImgCandidate.removeAttribute('src');
+      dom.sliderImgCandidate.style.display = 'none';
       dom.panelCandInfo.textContent = 'None';
     }
   }
@@ -734,7 +746,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
       dom.metricSsim.textContent = (data.ssim * 100).toFixed(2) + '%';
       dom.metricPsnr.textContent = data.psnr_db.toFixed(1) + ' dB';
       dom.metricRmse.textContent = data.rmse_pct.toFixed(2) + '%';
-      dom.imgHeatmap.src = data.diff_heatmap_data || '';
+      if (data.diff_heatmap_data) {
+        dom.imgHeatmap.src = data.diff_heatmap_data;
+        dom.imgHeatmap.style.display = 'block';
+      } else {
+        dom.imgHeatmap.removeAttribute('src');
+        dom.imgHeatmap.style.display = 'none';
+      }
 
       if (data.decomposed) {
         dom.metricLum.textContent = data.decomposed.luminance_rmse_pct.toFixed(1) + '%';
@@ -879,11 +897,66 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     }
   });
 
+  // -------------------------------------------------------------------------
+  // Live Reload Polling (5s interval, pauses when tab is backgrounded)
+  // -------------------------------------------------------------------------
+  let lastMtime = null;
+  let lastCssMtime = null;
+
+  function reloadStylesheets() {
+    const links = document.querySelectorAll('link[rel="stylesheet"]');
+    links.forEach((link) => {
+      const url = new URL(link.href, window.location.origin);
+      url.searchParams.set('v', String(Date.now()));
+      link.href = url.toString();
+    });
+    console.log('[LIVE_RELOAD] Hot-swapped CSS stylesheets without page reload');
+  }
+
+  async function checkLiveReload() {
+    if (document.visibilityState !== 'visible') return;
+    try {
+      const res = await fetch('/api/dev/mtime');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (lastMtime === null) {
+        lastMtime = data.mtime;
+        lastCssMtime = data.css_mtime;
+      } else if (data.mtime > lastMtime) {
+        const isCssOnly = data.css_mtime > (lastCssMtime || 0) && data.mtime === data.css_mtime;
+        lastMtime = data.mtime;
+        lastCssMtime = data.css_mtime;
+        if (isCssOnly) {
+          reloadStylesheets();
+        } else {
+          console.log('[LIVE_RELOAD] Templates/scripts modified on disk; reloading page...');
+          window.location.reload();
+        }
+      }
+    } catch {
+      // Server temporarily unreachable; ignore
+    }
+  }
+
+  setInterval(checkLiveReload, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkLiveReload();
+    }
+  });
+
   // Initialization
-  document.addEventListener('DOMContentLoaded', () => {
+  function init() {
     fetchStatus();
     fetchEstate();
     fetchJobsHistory();
     fetchProjects();
-  });
+    checkLiveReload();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 })();

@@ -225,3 +225,17 @@ def test_api_feedback_endpoint(running_server) -> None:
     assert "Center Crossover" in content
     assert "NEEDS_ITERATION" in content
     assert "Please adjust the svg stops..." in content
+
+
+def test_api_dev_mtime_endpoint(running_server) -> None:
+    base_url, _env = running_server
+    req = urllib.request.Request(f"{base_url}/api/dev/mtime")
+    res = urllib.request.urlopen(req)
+    assert res.status == 200
+    data = json.loads(res.read().decode("utf-8"))
+    assert "mtime" in data
+    assert isinstance(data["mtime"], float)
+    assert data["mtime"] > 0
+    assert "css_mtime" in data
+    assert isinstance(data["css_mtime"], float)
+    assert "is_preview" in data

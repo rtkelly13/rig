@@ -10,13 +10,12 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar, override
 
-from pydantic import JsonValue, StrictInt, StrictStr, ValidationError
+from pydantic import JsonValue, ValidationError
 
 from shared_utilities.image_drift.diagnostics import analyze_decomposed_drift
 from shared_utilities.image_drift.indexer import (
@@ -27,15 +26,18 @@ from shared_utilities.image_drift.metrics import compute_drift
 from shared_utilities.image_drift.server_models import (
     BackupResponse,
     CatalogResponse,
+    ChangeTimestamps,
     DecomposedResponse,
     DiffQuery,
     DriftResponse,
     EstateProjectResponse,
     EstateResponse,
     Export3DRequest,
+    FeedbackRequest,
     HotspotResponse,
     JobRunResponseItem,
     JobsHistoryResponse,
+    MtimeResponse,
     OpticalPresetResponseItem,
     PresetsListResponse,
     ProductionCutResponse,
@@ -45,6 +47,7 @@ from shared_utilities.image_drift.server_models import (
     ReferenceResponse,
     RunJobRequest,
     SavePresetRequest,
+    SnapshotRequest,
     SnapshotStepResponse,
     StatusResponse,
     VariationRunResponse,
@@ -54,29 +57,6 @@ from shared_utilities.typed_json import decode, decode_json
 from shared_utilities.workspace.engine import load_managed_specs
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True, slots=True)
-class _SnapshotRequest:
-    project: StrictStr | None = None
-    run_id: StrictStr | None = None
-    step_idx: StrictInt = 1
-    step_name: StrictStr = "checkpoint"
-    svg_content: StrictStr | None = None
-    metrics: dict[str, JsonValue] = field(default_factory=dict[str, JsonValue])
-    notes: StrictStr = ""
-
-
-@dataclass(frozen=True, slots=True)
-class _FeedbackRequest:
-    project: StrictStr = "unknown-project"
-    reference: StrictStr = ""
-    candidate: StrictStr = ""
-    region: StrictStr = "Overall"
-    issue: StrictStr = "General"
-    verdict: StrictStr = "NEEDS_ITERATION"
-    notes: StrictStr = ""
-    prompt: StrictStr = ""
 
 
 class StudioRequestHandler(BaseHTTPRequestHandler):
@@ -135,6 +115,28 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
         self.end_headers()
         self.wfile.write(content)
+
+    def _compute_change_timestamps(self) -> ChangeTimestamps:
+        """Compute latest overall and CSS mtime across bounded critical frontend files."""
+        overall: float = 0.0
+        css: float = 0.0
+        targets = (
+            self.templates_dir / "index.html",
+            self.templates_dir / "studio.js",
+            self.templates_dir / "studio.css",
+            self.templates_dir / "design_system" / "theme.css",
+            self.templates_dir / "design_system" / "styles.css",
+            self.templates_dir / "gallery.css",
+        )
+        for target in targets:
+            try:
+                m = target.stat().st_mtime
+                overall = max(overall, m)
+                if target.suffix == ".css":
+                    css = max(css, m)
+            except OSError:
+                continue
+        return ChangeTimestamps(overall=overall, css=css)
 
     def _resolve_asset_path(self, raw_path: str) -> Path | None:
         """Resolve a media/assets or media/variations URL or relative path to a real path."""
@@ -396,6 +398,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        # 5f. REST API: /api/dev/mtime (live reload polling)
+        if path == "/api/dev/mtime":
+            ts = self._compute_change_timestamps()
+            self._send_json(
+                MtimeResponse(
+                    mtime=ts.overall,
+                    css_mtime=ts.css,
+                    is_preview=self.env_is_preview,
+                ).model_dump(mode="json")
+            )
+            return
+
         # 6. REST API: /api/project/<name>
         if path.startswith("/api/project/"):
             project_name = path[len("/api/project/") :]
@@ -525,7 +539,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8")
-                snapshot = decode_json(_SnapshotRequest, body)
+                snapshot = decode_json(SnapshotRequest, body)
                 project = snapshot.project
                 run_id = snapshot.run_id
 
@@ -568,7 +582,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8")
-                feedback = decode_json(_FeedbackRequest, body)
+                feedback = decode_json(FeedbackRequest, body)
                 project = feedback.project
                 reference = feedback.reference
                 candidate = feedback.candidate
