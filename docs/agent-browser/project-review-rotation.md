@@ -4,6 +4,8 @@ Manage native ChatGPT **Projects** as a consistent group, with independent
 instructions, repository scope, memory and scheduled task for each managed
 project. The target is [config/chatgpt-projects.json](../../config/chatgpt-projects.json).
 It is desired state, not proof that a provider resource has been applied.
+Analysis instructions now live in [per-schedule policies](../project-reviews/README.md)
+on main; saved tasks/Project review contexts hold only a [bootstrap](../project-reviews/bootstrap.md).
 
 The [review-group layout](five-review-groups.md) defines four active reviews
 on a staggered five-week rotation, with a quiet week in the former Resultful slot. Consult the linked issue index for the latest
@@ -61,7 +63,7 @@ change; Resultful's source quality remains unassessed until its combined review.
 ### Plan
 
 1. Read the target JSON, common [context template](project-context-template.md)
-   and [report contract](weekly-project-review-prompt.md).
+   and [report contract](../project-reviews/contract.md).
 2. Inventory native Projects, instructions and task associations through the
    signed-in UI. Match stable observed identities before names, since names can
    change. Inspect the complete project list where available; state any coverage
@@ -161,8 +163,8 @@ stop on concurrent edits. In order:
 
 1. Reuse/rename/create native project identities, preserving existing chats and
    sources. Do not recreate a project merely to rename it.
-2. Render the managed context block with that group's exact sources, focus and
-   memory issue. Preserve human text outside the markers. Reject duplicate or
+2. Render the stable bootstrap with that group's key, policy path and fixed
+   memory issue. Fetch repository scope/focus from main; do not inline a second copy. Preserve human text outside the markers. Reject duplicate or
    missing ambiguous markers rather than overwriting unrelated instructions.
 3. Start or identify the dedicated review chat **inside** that native Project.
    Test available tools and use the current project's instruction context.
@@ -189,7 +191,8 @@ Use fresh observations after reload, independently of action responses.
 For each target field report **verified**, **different** or **unverified**:
 
 - Stable project identity and saved name.
-- Exact rendered managed instructions, including repository and issue scope.
+- Exact saved bootstrap key/paths/fixed issue; fetched main policy commit,
+  repository scope and shared-contract reads.
 - Preserved c11n instructions and name; preserved all existing project identities,
   chats, source context and memory settings, including the adopted Design System.
 - Task identity/title, full prompt, recurrence, timezone, enabled state, next run,

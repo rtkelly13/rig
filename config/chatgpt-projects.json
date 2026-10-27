@@ -1,22 +1,14 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "group_name": "personal-project-reviews",
   "transport": "agent-browser-ui",
-  "context_template": "docs/agent-browser/project-context-template.md",
-  "report_template": "docs/agent-browser/weekly-project-review-prompt.md",
+  "context_template": "docs/project-reviews/bootstrap.md",
+  "report_template": "docs/project-reviews/contract.md",
   "memory_index": "https://github.com/rtkelly13/rig/issues/375",
   "projects": [
     {
       "key": "data",
       "name": "Data",
-      "repositories": [
-        "rtkelly-labs/Parquet.SourceGenerator",
-        "rtkelly-labs/Iceberg.NET",
-        "rtkelly-labs/Parquet.TypeProvider",
-        "rtkelly-labs/parquet-dotnet",
-        "rtkelly-labs/Arrow.SourceGenerator"
-      ],
-      "focus": "Parquet/Arrow/Iceberg correctness and interoperability, source generation, resource safety and release evidence.",
       "native_project": {
         "observed_identifier": "project:g-p-6ab1add6646c81918b6c824ef6ad99f4",
         "name": "Data"
@@ -32,15 +24,12 @@
         "conversation_binding": "6ae064f7-000c-83ed-b630-fa910a11ea1a"
       },
       "management": "manage",
-      "memory_issue": "https://github.com/rtkelly13/rig/issues/376"
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/376",
+      "policy_path": "docs/project-reviews/data.md"
     },
     {
       "key": "diffra",
       "name": "Diffra",
-      "repositories": [
-        "rtkelly-labs/Diffra"
-      ],
-      "focus": "Evidence protocol, baseline trust, stacked integration and release readiness.",
       "native_project": {
         "observed_identifier": "project:g-p-6ab78ae2cd548191b0e59bb270191923",
         "name": "Diffra (Artifact Driven Baselines)"
@@ -56,22 +45,12 @@
         "conversation_binding": "6ae06692-9af0-83ed-92e3-da966390f1f2"
       },
       "management": "manage",
-      "memory_issue": "https://github.com/rtkelly13/rig/issues/363"
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/363",
+      "policy_path": "docs/project-reviews/diffra.md"
     },
     {
       "key": "tooling-design",
       "name": "Developer Tooling & Design",
-      "repositories": [
-        "rtkelly-labs/design-system",
-        "rtkelly-labs/mermaid-toolkit",
-        "rtkelly-labs/.github",
-        "rtkelly13/rig",
-        "rtkelly13/github-agentic-workflow-experimentation",
-        "rtkelly13/blobflags",
-        "Resultful/Resultful",
-        "Resultful/FluentAssertions.Resultful"
-      ],
-      "focus": "Design consistency and accessibility, developer experience, tooling reliability, CI/security governance and highest-value actionable improvements. Resultful: result semantics, API compatibility, packaging and FluentAssertions integration. Read historical Resultful memory #377 before assessment; publish combined reports only to #379. Establish a baseline when unassessed; thereafter deepen Resultful on material changes or at least once every three group occurrences (about fifteen weeks). Track its last assessment and next due review in group memory; do not repeat an unchanged audit.",
       "native_project": {
         "observed_identifier": "project:g-p-6ab037c333f0819183a152d8ac3eb387",
         "name": "Design System"
@@ -88,24 +67,11 @@
       },
       "management": "manage",
       "memory_issue": "https://github.com/rtkelly13/rig/issues/379",
-      "historical_memory_issues": [
-        "https://github.com/rtkelly13/rig/issues/377"
-      ]
+      "policy_path": "docs/project-reviews/tooling-design.md"
     },
     {
       "key": "personal",
       "name": "Personal",
-      "repositories": [
-        "rtkelly13/blog",
-        "rtkelly13/ynab-budget-companion",
-        "rtkelly13/docs",
-        "rtkelly13/ProceduralGeneration3DMazes",
-        "rtkelly13/hearth",
-        "rtkelly13/obsidian-vault",
-        "rtkelly13/MySQLEFConcurrencyBug",
-        "rtkelly13/AWSBatch-MapReduce"
-      ],
-      "focus": "Personal application and infrastructure software/configuration health, maintainability, CI, deployment and practical next actions; avoid unrelated personal records and financial transactions.",
       "native_project": {
         "observed_identifier": "project:g-p-6ae061cdd35081918948d29f8b75d6b7",
         "name": "Personal"
@@ -121,7 +87,8 @@
         "conversation_binding": "6ae067ef-7fd8-83ed-9e7c-a4f3a051b7de"
       },
       "management": "manage",
-      "memory_issue": "https://github.com/rtkelly13/rig/issues/378"
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/378",
+      "policy_path": "docs/project-reviews/personal.md"
     }
   ],
   "preserve": [
@@ -165,5 +132,11 @@
       "automation_id": "6ae067af518c81919e3342c4485fdfc2",
       "policy": "keep_paused_reviewed_by_tooling_design"
     }
-  ]
+  ],
+  "policy_source": {
+    "repository": "rtkelly13/rig",
+    "ref": "main",
+    "contract_path": "docs/project-reviews/contract.md",
+    "fetch": "authenticated_github_resolve_once_then_fetch_by_commit"
+  }
 }

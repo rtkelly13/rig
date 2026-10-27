@@ -1,4 +1,9 @@
-# Weekly project review prompt
+# Weekly project review prompt — legacy full-baseline example
+
+Active tasks now load [per-schedule policy files](../project-reviews/README.md)
+and the [shared continuation contract](../project-reviews/contract.md) from main
+on every run. The detailed format below is historical reference for a justified
+broad baseline; it must not force every category to be re-audited on each run.
 
 Use with the [ChatGPT Work task workflow](chatgpt-work-tasks.md). This is a
 template, not an enabled schedule. Replace every `<placeholder>` with an agreed

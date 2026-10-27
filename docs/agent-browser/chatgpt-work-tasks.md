@@ -195,7 +195,7 @@ Each description holds active state and links its latest memory/report comment.
 The index has no shared schedule; new project contexts and schedules require
 their own saved settings and verification. Rig and these issues are private.
 
-Follow the [common report contract](weekly-project-review-prompt.md): release
+Follow the [current report contract](../project-reviews/contract.md): release
 progress, measured CI/test quality, security/resource safety, API/architecture,
 issue/PR blockers, prioritised agent-ready work, evidence/limitations and
 publication outcome. Keep analysis completeness separate from release readiness:
@@ -297,3 +297,19 @@ challenge, close only that automation session. Open the same dedicated developer
 profile as an ordinary browser, let the user finish sign-in/challenges, and use
 native browser controls as the fallback. Preserve daily Chrome sessions and
 credentials. The recovery performed on 2026-10-27 used this approach.
+
+## Current policy authority
+
+Active schedules now use [one policy file per schedule](../project-reviews/README.md)
+and a shared [continuation/publication contract](../project-reviews/contract.md).
+The [saved bootstrap](../project-reviews/bootstrap.md) resolves main on every run,
+fetches both files at one policy commit through authenticated GitHub tools, and
+records that commit. Rig is private; an unauthenticated raw URL is not a fallback.
+Unavailable/conflicting policy blocks the run rather than using old chat copies.
+
+The issue is state: coverage per repository/topic, stable finding lifecycle,
+newer partial-report evidence and the bounded next-investigation queue. The files
+are policy: scope, triggers, selection, report shape and publication rules. Codex
+changes policy through rig PRs; the next run consumes merged changes without a
+ChatGPT prompt edit. Paths/keys/fixed issue destinations or schedule changes still
+require deliberate bootstrap/binding reconciliation.

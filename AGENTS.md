@@ -188,6 +188,7 @@ pulumi preview
 - **Agent Consistency**: `docs/agent-consistency.md`
 - **Bootable Install Media (Windows)**: [`docs/bootable-usb-windows.md`](docs/bootable-usb-windows.md) — rewriting Ubuntu LTS install sticks
 - **Browser Automation (agent-browser CLI)**: [`docs/agent-browser/README.md`](docs/agent-browser/README.md)
+- **ChatGPT Work review policies (cloud)**: [`docs/project-reviews/README.md`](docs/project-reviews/README.md) — one editable policy per active schedule plus a shared continuation contract, fetched from main on every run. Change analysis policy here through PRs; retain saved bootstrap paths/keys/fixed issue boundaries and native cadence unless deliberately reconciling them.
 - **Browser Preferences**: [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md)
 - **Context Management**: `docs/context-management.md`
 - **Windows Workspace (desktop-manager)**: [`docs/desktop-manager/README.md`](docs/desktop-manager/README.md) — plans, restore, feature flags, startup task, display guard
