@@ -5,8 +5,8 @@ instructions, repository scope, memory and scheduled task for each managed
 project. The target is [config/chatgpt-projects.json](../../config/chatgpt-projects.json).
 It is desired state, not proof that a provider resource has been applied.
 
-The [five-group layout](five-review-groups.md) defines five independent reviews
-on a staggered five-week rotation. Consult the linked issue index for the latest
+The [review-group layout](five-review-groups.md) defines four active reviews
+on a staggered five-week rotation, with a quiet week in the former Resultful slot. Consult the linked issue index for the latest
 applied audit; target configuration alone is not provider verification.
 
 ## Target layout
@@ -15,27 +15,46 @@ applied audit; target configuration alone is not provider verification.
 | --- | --- | --- | --- |
 | Data | Manage; rename the existing Source Generators identity | Parquet, Arrow, Iceberg, TypeProvider and the parquet-dotnet fork | [#376](https://github.com/rtkelly13/rig/issues/376) |
 | Diffra (Artifact Driven Baselines) | Manage existing identity | rtkelly-labs/Diffra | [#363](https://github.com/rtkelly13/rig/issues/363) |
-| Resultful | Manage distinct project | Resultful/Resultful and Resultful/FluentAssertions.Resultful | [#377](https://github.com/rtkelly13/rig/issues/377) |
+| Resultful | Retain Project/instructions/chats; independent task paused | Reviewed within Tooling & Design | [Historical #377](https://github.com/rtkelly13/rig/issues/377), reports [#379](https://github.com/rtkelly13/rig/issues/379) |
 | Personal | Manage distinct project | Eight personal application/infrastructure repositories | [#378](https://github.com/rtkelly13/rig/issues/378) |
 | c11n (configuration) | Preserve name, instructions, sources and tasks | Existing context | Unchanged |
-| Design System | Manage tooling/design context; preserve identity, name, chats and sources | design-system, mermaid-toolkit, rig, workflow experiments, blobflags and org governance | [#379](https://github.com/rtkelly13/rig/issues/379) |
+| Design System | Manage tooling/design context; preserve identity, name, chats and sources | design-system, mermaid-toolkit, rig, workflow experiments, blobflags, org governance and both Resultful repositories | [#379](https://github.com/rtkelly13/rig/issues/379) |
 
 The [index #375](https://github.com/rtkelly13/rig/issues/375) links memories; it
 has no shared review task. Rig is private. The full 155-repository access
 inventory remains in gitignored local notes. Work/collaborator access is not
 adoption scope. Archived the-vault-system is excluded from scheduled review.
 
-The target uses five tasks, each recurring every five weeks on Monday at 02:00
-Europe/London. First starts are Data 2 November 2026, Diffra 9 November, Resultful
-16 November, Tooling & Design 23 November and Personal 30 November. Together they
-produce one session per week, with at most one per date. Each task retains its
-own DTSTART: `INTERVAL=5` without staggered starts would synchronise them.
-A twelve-cycle projection found at least 167 hours between starts, including
-London daylight-saving changes. Spacing does not reserve five-hour or weekly
-allowance. Verify provider settings and enabled state after reconciliation.
+The target uses four active tasks, each every five weeks on Monday at 02:00
+Europe/London: Data starts 2 November 2026, Diffra 9 November, Tooling & Design
+23 November and Personal 30 November. The former Resultful slot on 16 November
+is quiet. This gives four sessions per five-week cycle, at most one per week,
+with one active task slot free. Keep existing DTSTARTs and `INTERVAL=5`; do not
+synchronise or compress the remaining schedules. Model allowance remains shared.
 Each run checks changes and critical blockers, then investigates the most useful
 changed, unverified or overdue area. Quiet projects get a short no-change update,
 not a repeated full audit. Separate projects/tasks still share plan allowance.
+
+Resultful consolidation keeps its native Project, original instructions and chats,
+its permanent #377 history, and its paused task record. The tooling task and
+Project context include both Resultful repositories and read #377 as history;
+new combined reports go only to #379. Establish a baseline when unassessed, then
+deepen Resultful on material changes or at least every third tooling occurrence
+(about fifteen weeks), recording last assessment and next due review in #379.
+The earlier five-task setup/publication audits below are historical evidence;
+the JSON and layout above define the current four-task target.
+
+### Applied Resultful consolidation — 2026-10-27
+
+The independent Resultful task was paused without deletion. A fresh Scheduled
+view showed four active and four paused task records. The combined tooling
+Project settings were saved, reopened and compared exactly with the rendered
+eight-repository context. A fresh saved-task editor independently confirmed all
+eight repositories, #377 historical reads/#379 publication, the baseline and
+three-occurrence policy, the original report/retry contract and generic marker,
+and absence of a temporary test ID. The other three active schedules retain
+their original five-week starts. No review run was triggered for this scope-only
+change; Resultful's source quality remains unassessed until its combined review.
 
 ## Plan → apply → audit
 
@@ -57,12 +76,12 @@ not a repeated full audit. Separate projects/tasks still share plan allowance.
    inspect it before proposing creation. Never infer that the Platform Projects
    API or Agents API automations expose this ChatGPT account.
 
-For this change, the native rename plan preserves Source Generators' original
+In the original setup, the native rename plan preserved Source Generators' original
 identity as Data. The empty Data project created during setup was repurposed as
 Personal. Resultful is new. Diffra, c11n and Design System keep their identities.
 No project deletion, chat movement or source removal is part of the plan.
 
-### Initial four-group audit, 2026-10-27 (superseded by five-group target)
+### Historical monthly four-group audit, 2026-10-27
 
 The four managed instruction copies were read back exactly in native Project
 settings. c11n/Design System names, instructions and memory/Library settings were

@@ -59,31 +59,6 @@
       "memory_issue": "https://github.com/rtkelly13/rig/issues/363"
     },
     {
-      "key": "resultful",
-      "name": "Resultful",
-      "repositories": [
-        "Resultful/Resultful",
-        "Resultful/FluentAssertions.Resultful"
-      ],
-      "focus": "Result semantics, API design, compatibility, FluentAssertions integration and package quality.",
-      "native_project": {
-        "observed_identifier": "project:g-p-6ae0633e7d888191b65e593517389f61",
-        "name": "Resultful"
-      },
-      "task": {
-        "title": "Resultful deep project review",
-        "destination": "continue_project_review_chat",
-        "enabled": true,
-        "timezone": "Europe/London",
-        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
-        "dtstart": "20261116T020000",
-        "observed_identifier": "6ae067af518c81919e3342c4485fdfc2",
-        "conversation_binding": "6ae0676e-6d9c-83ed-afa4-1456e71a4433"
-      },
-      "management": "manage",
-      "memory_issue": "https://github.com/rtkelly13/rig/issues/377"
-    },
-    {
       "key": "tooling-design",
       "name": "Developer Tooling & Design",
       "repositories": [
@@ -92,9 +67,11 @@
         "rtkelly-labs/.github",
         "rtkelly13/rig",
         "rtkelly13/github-agentic-workflow-experimentation",
-        "rtkelly13/blobflags"
+        "rtkelly13/blobflags",
+        "Resultful/Resultful",
+        "Resultful/FluentAssertions.Resultful"
       ],
-      "focus": "Design consistency and accessibility, developer experience, tooling reliability, CI/security governance and highest-value actionable improvements.",
+      "focus": "Design consistency and accessibility, developer experience, tooling reliability, CI/security governance and highest-value actionable improvements. Resultful: result semantics, API compatibility, packaging and FluentAssertions integration. Read historical Resultful memory #377 before assessment; publish combined reports only to #379. Establish a baseline when unassessed; thereafter deepen Resultful on material changes or at least once every three group occurrences (about fifteen weeks). Track its last assessment and next due review in group memory; do not repeat an unchanged audit.",
       "native_project": {
         "observed_identifier": "project:g-p-6ab037c333f0819183a152d8ac3eb387",
         "name": "Design System"
@@ -110,7 +87,10 @@
         "conversation_binding": "6ae07667-8f88-83eb-83a2-c6f4ab3ffa2f"
       },
       "management": "manage",
-      "memory_issue": "https://github.com/rtkelly13/rig/issues/379"
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/379",
+      "historical_memory_issues": [
+        "https://github.com/rtkelly13/rig/issues/377"
+      ]
     },
     {
       "key": "personal",
@@ -149,6 +129,13 @@
       "observed_identifier": "project:g-p-6abc0381be6c8191828534c658dcc9e7",
       "name": "c11n (configuration)",
       "policy": "preserve_name_instructions_sources_and_tasks"
+    },
+    {
+      "observed_identifier": "project:g-p-6ae0633e7d888191b65e593517389f61",
+      "name": "Resultful",
+      "policy": "preserve_name_instructions_sources_and_chats",
+      "scheduled_review_group": "tooling-design",
+      "historical_memory_issue": "https://github.com/rtkelly13/rig/issues/377"
     }
   ],
   "excluded_repositories": [
@@ -172,6 +159,11 @@
       "title": "Diffra 0.1 Progress",
       "automation_id": "6abac8a3e0d08191979ff979fe56f6a0",
       "policy": "reuse_or_pause_only_after_diffra_replacement_verified"
+    },
+    {
+      "title": "Resultful deep project review",
+      "automation_id": "6ae067af518c81919e3342c4485fdfc2",
+      "policy": "keep_paused_reviewed_by_tooling_design"
     }
   ]
 }
