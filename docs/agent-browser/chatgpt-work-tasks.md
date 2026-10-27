@@ -280,3 +280,20 @@ When the user no longer needs the window, close only this workflow's session:
 
 Leave it open during a login handoff. Never use `close --all` here; unrelated
 agent-browser sessions may be active.
+
+## Manual verification of unattended publication
+
+A native **Run now** execution uses the saved task prompt. Before testing, add a
+temporary block with an explicit operator request ID and the exact allowed issue
+writes. Reuse that ID across retries. Let the administration turn finish, invoke
+Run now, and inspect the resulting task output and GitHub comment plus marked
+body independently. A run without an ID must withhold publication under the
+report contract. Remove the temporary block after the test, preserving the
+permanent review prompt, recurrence, timezone, enabled state and destination.
+Do not leave a test ID in the recurring prompt or reuse it for future occurrences.
+
+If the dedicated agent-browser session repeatedly presents a non-working
+challenge, close only that automation session. Open the same dedicated developer
+profile as an ordinary browser, let the user finish sign-in/challenges, and use
+native browser controls as the fallback. Preserve daily Chrome sessions and
+credentials. The recovery performed on 2026-10-27 used this approach.

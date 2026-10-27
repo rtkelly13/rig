@@ -77,3 +77,18 @@ without losing human notes or previous complete-report pointers. Record the run
 and resulting issue links. A successful one-off comment alone does not establish
 that full publication path. The workflow PR must also pass CI and land through
 the repository's normal PR process.
+
+## Applied audit — 2026-10-27
+
+All five recurring tasks are enabled, the three legacy tasks remain paused,
+and the exact five-week recurrences/start dates/timezone were read back through
+native Automations tools. A fresh Scheduled UI showed all five active. All five
+Project contexts match their rendered repository scopes; c11n is unchanged.
+The fifth retains the existing Design System identity and its review chat.
+
+The scheduled worker's native Run now verification published a
+[partial report](https://github.com/rtkelly13/rig/issues/379#issuecomment-6447519232)
+and updated #379's managed description. Independent GitHub readback confirmed
+both writes, one report marker, preserved outside text, labels and open state.
+This proves that publication path for the tested worker; full group assessments
+and future calendar delivery remain work for the scheduled rotations.

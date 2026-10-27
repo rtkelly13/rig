@@ -90,13 +90,50 @@ The four existing task IDs were updated to the staggered five-week cadence and
 read back through native Automations tools. Personal's saved task prompt now has
 eight repositories, with tooling removed.
 
-A fifth task was created in the retained Design System review chat as a one-time
-publication verification. The UI later showed it completed, but no report or
-body update appeared in #379. That is an unverified publication attempt, not a
-successful end-to-end test. Inspect the actual run outcome, restore this same
-task to the target recurring cadence, and repeat publication verification before
-claiming the full setup complete. The issue index records subsequent audit
-results. Do not infer five active recurring schedules from five task records.
+The fifth task was restored in place to its permanent five-week recurrence with
+the original conversation binding and durable six-repository prompt. Fresh
+Scheduled UI independently showed five enabled reviews and all three legacy
+reviews paused. The provider still omits direct project-binding fields; the
+conversation is listed inside the retained Design System Project. The list's
+short cadence label displayed “Daily” for these custom schedules, so verify the
+full saved RRULE and DTSTART rather than treating that label as the recurrence.
+
+Publication verification exposed a useful distinction: the first one-time run
+returned `no_update`, null result and unknown delivery; a later native Run now
+performed a partial review but correctly withheld publication because no manual
+request ID had been supplied. For a manual verification, supply a fixed operator
+request ID in the saved prompt before triggering Run now. Preserve that key on
+retries; remove only that temporary verification block afterward. Wait for the
+administrative chat to finish before triggering a run in the same conversation.
+Check the actual report/description writes; a completed review in Scheduled does
+not prove GitHub publication. The memory index records the publication outcome.
+
+The developer browser later encountered a challenge that a manual click did not
+resolve. Disconnecting agent-browser and opening the same dedicated profile as
+an ordinary browser let the user sign in. Native CUA controls then completed the
+schedule reconciliation. Keep the explicit developer profile, do not attach to
+daily Chrome, and let the user complete challenges/sign-in. No credential export
+or broad cookie clearing is needed for this fallback.
+
+### Publication outcome, 2026-10-27
+
+Native Run now executed the saved fifth task with the explicit verification ID
+`tooling-design:publication-verification:2026-10-27-v2`. Its unattended worker
+published [one partial review comment](https://github.com/rtkelly13/rig/issues/379#issuecomment-6447519232)
+and updated the marked issue description. Independent GitHub readback verified
+one matching report marker, the description's attempt link, unchanged text
+outside the markers, unchanged labels and open state. The latest-complete group
+report remains none: this was a partial evidence review, not an assessment of
+all six repositories. It executed no source tests and made no source changes.
+This verifies the manually triggered scheduled worker's publication path; it
+does not establish delivery of every future calendar occurrence or every group.
+
+The temporary test block was removed after verification. Native readback
+confirmed the test request ID is absent, while the durable context, six-repository
+scope, generic marker, enabled state, conversation and recurrence remain intact. Keep the report
+and its occurrence ID in history; future runs use their own original occurrence
+keys. Do not replace the report with a setup audit or relabel partial analysis
+as a complete review.
 
 ### Apply
 
