@@ -115,7 +115,7 @@
     {
       "title": "Parquet 0.1 Progress",
       "automation_id": "6ab915df086c8191a5ee88f247b53247",
-      "policy": "pause_only_after_data_replacement_verified"
+      "policy": "keep_paused"
     },
     {
       "title": "Arrow 0.1 Progress",
@@ -125,7 +125,7 @@
     {
       "title": "Diffra 0.1 Progress",
       "automation_id": "6abac8a3e0d08191979ff979fe56f6a0",
-      "policy": "reuse_or_pause_only_after_diffra_replacement_verified"
+      "policy": "keep_paused"
     },
     {
       "title": "Resultful deep project review",

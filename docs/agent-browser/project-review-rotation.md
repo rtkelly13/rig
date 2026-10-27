@@ -38,8 +38,8 @@ changed, unverified or overdue area. Quiet projects get a short no-change update
 not a repeated full audit. Separate projects/tasks still share plan allowance.
 
 Resultful consolidation keeps its native Project, original instructions and chats,
-its permanent #377 history, and its paused task record. The tooling task and
-Project context include both Resultful repositories and read #377 as history;
+its permanent #377 history, and its paused task record. The tooling policy includes both Resultful repositories and reads #377 as history;
+the task and Project bootstrap fetch that policy every run.
 new combined reports go only to #379. Establish a baseline when unassessed, then
 deepen Resultful on material changes or at least every third tooling occurrence
 (about fifteen weeks), recording last assessment and next due review in #379.
@@ -62,8 +62,8 @@ change; Resultful's source quality remains unassessed until its combined review.
 
 ### Plan
 
-1. Read the target JSON, common [context template](project-context-template.md)
-   and [report contract](../project-reviews/contract.md).
+1. Read the target JSON, common [context template](project-context-template.md),
+   all referenced schedule policies and [report contract](../project-reviews/contract.md).
 2. Inventory native Projects, instructions and task associations through the
    signed-in UI. Match stable observed identities before names, since names can
    change. Inspect the complete project list where available; state any coverage
@@ -101,7 +101,7 @@ verified and the two old weekly tasks paused, Personal was created successfully.
 Treat five as an observed account cap, not a universal plan guarantee. It is
 separate from the shared five-hour/weekly usage allowance.
 
-### Five-group reconciliation, 2026-10-27
+### Historical five-group reconciliation, 2026-10-27
 
 All five managed contexts were reloaded and compared exactly with the rendered
 template; c11n remained unchanged. All six retained Default memory and Enabled
@@ -182,7 +182,7 @@ No pruning of unlisted projects/tasks is authorised by this target.
 
 The managed group task may review several related repositories, but it must not
 adopt another group merely because GitHub tools can see it. Keep c11n in the preserve set throughout reconciliation. Design System is
-adopted for the fifth group: change only its managed instruction block and task,
+the retained identity for the active tooling group: change only its managed instruction block and task,
 preserving its name, identity, chats and sources.
 
 ### Audit

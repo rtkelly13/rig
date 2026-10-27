@@ -5,6 +5,11 @@ UI. Publish project reviews to GitHub so local agents can read them without
 access to the scheduling chat. This is a docs-guided workflow: the operator or
 agent follows the steps, observes the UI, and verifies the result of each change.
 
+Current managed reviews use the [binding manifest](../../config/chatgpt-projects.json),
+[live-policy bootstrap](../project-reviews/bootstrap.md) and
+[per-schedule policies](../project-reviews/README.md). The older inline weekly
+prompt is historical reference, not the creation template.
+
 ## Sources and boundaries
 
 Reviewed 2026-10-26:
@@ -110,9 +115,11 @@ Resolve the following from its current settings or the user's request:
 | Access | Cloud environment, connected tools and repository permissions |
 | Publication | Fixed destination issue URL, managed-summary markers, GitHub write access |
 
-Preserve the existing script and instructions when adding report publication.
-For a new task, adapt the [weekly review prompt](weekly-project-review-prompt.md)
-and replace every placeholder before submitting it. Missing required settings
+For these managed reviews, render the [live-policy bootstrap](../project-reviews/bootstrap.md)
+from the manifest, preserving unrelated human instructions outside its markers.
+Repository scope and analysis rules live only in the main policy files; do not
+copy the legacy full-audit prompt into new tasks. For other existing schedules,
+preserve their established script/instructions when only adding publication. Missing required settings
 need user input; they are not grounds to invent a cadence or destination.
 
 1. Test the analysis and publication once in a normal cloud chat with the same
@@ -182,41 +189,43 @@ The user selected rig as the destination, then chose fixed issues rather than
 weekly file/PR publication. Each schedule has its own issue, so reports cannot
 replace another project's latest summary:
 
-| Existing schedule | Source project | Fixed reporting issue |
-| --- | --- | --- |
-| Diffra 0.1 Progress | `rtkelly-labs/Diffra` | [rig #363](https://github.com/rtkelly13/rig/issues/363) |
-| Parquet 0.1 Progress | `rtkelly-labs/Parquet.SourceGenerator` | [rig #364](https://github.com/rtkelly13/rig/issues/364) |
-| Arrow 0.1 Progress | `rtkelly-labs/Arrow.SourceGenerator` | [rig #365](https://github.com/rtkelly13/rig/issues/365) |
+| Active group | Fixed reporting issue |
+| --- | --- |
+| Data | [rig #376](https://github.com/rtkelly13/rig/issues/376) |
+| Diffra | [rig #363](https://github.com/rtkelly13/rig/issues/363) |
+| Developer Tooling & Design, including Resultful | [rig #379](https://github.com/rtkelly13/rig/issues/379) |
+| Personal | [rig #378](https://github.com/rtkelly13/rig/issues/378) |
 
-All nine rtkelly-labs repositories now have distinct permanent memory issues;
-see the [independent project guide](project-review-rotation.md) and
-[index #375](https://github.com/rtkelly13/rig/issues/375) for the full bindings.
-Each description holds active state and links its latest memory/report comment.
-The index has no shared schedule; new project contexts and schedules require
-their own saved settings and verification. Rig and these issues are private.
+The [group guide](project-review-rotation.md) and
+[index #375](https://github.com/rtkelly13/rig/issues/375) link retained per-repository
+trackers and Resultful #377 as historical read sources. Parquet #364 and Arrow
+#365 are not current publication destinations; their legacy tasks remain paused.
+The four canonical memories, retained trackers and index remain open/permanent.
+The index has no shared review schedule. Rig and these issues are private.
 
 Follow the [current report contract](../project-reviews/contract.md): release
-progress, measured CI/test quality, security/resource safety, API/architecture,
-issue/PR blockers, prioritised agent-ready work, evidence/limitations and
-publication outcome. Keep analysis completeness separate from release readiness:
+qualified work selection, coverage/finding continuation, truthful evidence and
+publication recovery. Review release, CI/test, security or API topics as justified
+by the selected scope rather than repeating a full checklist. Keep analysis completeness separate from release readiness:
 a complete report can conclude that a release is blocked.
 
 For a new schedule, create or choose its fixed issue once, include exactly one
 `<!-- rig-review-summary:start -->` / `<!-- rig-review-summary:end -->` pair in
 its body, and substitute its actual URL and task slug into the prompt. Verify
-that issue creation succeeded before retrying after a timeout. Store public
-issue bindings here; cloud account/chat IDs and raw snapshots stay in `temp/`.
+that issue creation succeeded before retrying after a timeout. Store stable issue/task/Project bindings in the private
+manifest; raw account snapshots and credentials stay out of committed files.
 
 All reporting issues carry the **permanent** label: long-lived tracking issues
 kept open for recurring updates. Add it to each new reporting issue and preserve
 it on subsequent runs. This is a workflow convention, not a GitHub protection
-against closure. All nine project memory issues and the index carry the label.
+against closure. Preserve the label on canonical memories, retained trackers and the index.
 
 On every run:
 
-1. Read the fixed issue and previous complete report, including paginated
-   comments. Compare findings against fresh project evidence.
-2. Publish the full standardised Markdown report as a dated comment with a
+1. Fetch the policy and contract at one resolved main commit. Read the fixed
+   issue, relevant historical/complete reports and newer PARTIAL reports, with
+   paginated comments. Select qualified changed, unfinished, unassessed or due work.
+2. Publish a concise planned-scope report, or short no-change result, with a
    stable run marker. On retry, find that marker and reuse its comment, not an
    arbitrary last comment. Preserve all prior reports and human discussion.
 3. Update only the marked summary section of the issue body with the latest

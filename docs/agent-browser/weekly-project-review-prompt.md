@@ -6,9 +6,9 @@ on every run. The detailed format below is historical reference for a justified
 broad baseline; it must not force every category to be re-audited on each run.
 
 Use with the [ChatGPT Work task workflow](chatgpt-work-tasks.md). This is a
-template, not an enabled schedule. Replace every `<placeholder>` with an agreed
-value. For an existing task, retain its analysis instructions and add the output
-contract rather than replacing its established method.
+historical example, not a creation template or enabled schedule. New managed
+tasks use the live bootstrap; retain this example only for a justified broad
+baseline after applying the current policy and continuation rules.
 
 ## Task definition
 
