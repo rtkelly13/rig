@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "group_name": "personal-project-reviews",
+  "transport": "agent-browser-ui",
+  "context_template": "docs/agent-browser/project-context-template.md",
+  "report_template": "docs/agent-browser/weekly-project-review-prompt.md",
+  "memory_index": "https://github.com/rtkelly13/rig/issues/375",
+  "projects": [
+    {
+      "key": "data",
+      "name": "Data",
+      "repositories": [
+        "rtkelly-labs/Parquet.SourceGenerator",
+        "rtkelly-labs/Iceberg.NET",
+        "rtkelly-labs/Parquet.TypeProvider",
+        "rtkelly-labs/parquet-dotnet",
+        "rtkelly-labs/Arrow.SourceGenerator"
+      ],
+      "focus": "Parquet/Arrow/Iceberg correctness and interoperability, source generation, resource safety and release evidence.",
+      "native_project": {
+        "observed_identifier": "project:g-p-6ab1add6646c81918b6c824ef6ad99f4",
+        "name": "Data"
+      },
+      "task": {
+        "title": "Data deep project review",
+        "destination": "continue_project_review_chat",
+        "enabled": true,
+        "timezone": "Europe/London",
+        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261102T020000",
+        "observed_identifier": "6ae06524f40081918583082f9f4af9c4",
+        "conversation_binding": "6ae064f7-000c-83ed-b630-fa910a11ea1a"
+      },
+      "management": "manage",
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/376"
+    },
+    {
+      "key": "diffra",
+      "name": "Diffra",
+      "repositories": [
+        "rtkelly-labs/Diffra"
+      ],
+      "focus": "Evidence protocol, baseline trust, stacked integration and release readiness.",
+      "native_project": {
+        "observed_identifier": "project:g-p-6ab78ae2cd548191b0e59bb270191923",
+        "name": "Diffra (Artifact Driven Baselines)"
+      },
+      "task": {
+        "title": "Diffra deep project review",
+        "destination": "continue_project_review_chat",
+        "enabled": true,
+        "timezone": "Europe/London",
+        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261109T020000",
+        "observed_identifier": "6ae066c0c760819191c1b6c317e264c7",
+        "conversation_binding": "6ae06692-9af0-83ed-92e3-da966390f1f2"
+      },
+      "management": "manage",
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/363"
+    },
+    {
+      "key": "resultful",
+      "name": "Resultful",
+      "repositories": [
+        "Resultful/Resultful",
+        "Resultful/FluentAssertions.Resultful"
+      ],
+      "focus": "Result semantics, API design, compatibility, FluentAssertions integration and package quality.",
+      "native_project": {
+        "observed_identifier": "project:g-p-6ae0633e7d888191b65e593517389f61",
+        "name": "Resultful"
+      },
+      "task": {
+        "title": "Resultful deep project review",
+        "destination": "continue_project_review_chat",
+        "enabled": true,
+        "timezone": "Europe/London",
+        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261116T020000",
+        "observed_identifier": "6ae067af518c81919e3342c4485fdfc2",
+        "conversation_binding": "6ae0676e-6d9c-83ed-afa4-1456e71a4433"
+      },
+      "management": "manage",
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/377"
+    },
+    {
+      "key": "tooling-design",
+      "name": "Developer Tooling & Design",
+      "repositories": [
+        "rtkelly-labs/design-system",
+        "rtkelly-labs/mermaid-toolkit",
+        "rtkelly-labs/.github",
+        "rtkelly13/rig",
+        "rtkelly13/github-agentic-workflow-experimentation",
+        "rtkelly13/blobflags"
+      ],
+      "focus": "Design consistency and accessibility, developer experience, tooling reliability, CI/security governance and highest-value actionable improvements.",
+      "native_project": {
+        "observed_identifier": "project:g-p-6ab037c333f0819183a152d8ac3eb387",
+        "name": "Design System"
+      },
+      "task": {
+        "title": "Developer Tooling & Design deep project review",
+        "destination": "continue_project_review_chat",
+        "enabled": true,
+        "timezone": "Europe/London",
+        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261123T020000",
+        "observed_identifier": "6ae076b428648191ab85f87a0915976a",
+        "conversation_binding": "6ae07667-8f88-83eb-83a2-c6f4ab3ffa2f"
+      },
+      "management": "manage",
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/379"
+    },
+    {
+      "key": "personal",
+      "name": "Personal",
+      "repositories": [
+        "rtkelly13/blog",
+        "rtkelly13/ynab-budget-companion",
+        "rtkelly13/docs",
+        "rtkelly13/ProceduralGeneration3DMazes",
+        "rtkelly13/hearth",
+        "rtkelly13/obsidian-vault",
+        "rtkelly13/MySQLEFConcurrencyBug",
+        "rtkelly13/AWSBatch-MapReduce"
+      ],
+      "focus": "Personal application and infrastructure software/configuration health, maintainability, CI, deployment and practical next actions; avoid unrelated personal records and financial transactions.",
+      "native_project": {
+        "observed_identifier": "project:g-p-6ae061cdd35081918948d29f8b75d6b7",
+        "name": "Personal"
+      },
+      "task": {
+        "title": "Personal deep project review",
+        "destination": "continue_project_review_chat",
+        "enabled": true,
+        "timezone": "Europe/London",
+        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261130T020000",
+        "observed_identifier": "6ae069da2d188191949429c6359fe9e8",
+        "conversation_binding": "6ae067ef-7fd8-83ed-9e7c-a4f3a051b7de"
+      },
+      "management": "manage",
+      "memory_issue": "https://github.com/rtkelly13/rig/issues/378"
+    }
+  ],
+  "preserve": [
+    {
+      "observed_identifier": "project:g-p-6abc0381be6c8191828534c658dcc9e7",
+      "name": "c11n (configuration)",
+      "policy": "preserve_name_instructions_sources_and_tasks"
+    }
+  ],
+  "excluded_repositories": [
+    {
+      "repository": "rtkelly13/the-vault-system",
+      "reason": "archived"
+    }
+  ],
+  "legacy_tasks": [
+    {
+      "title": "Parquet 0.1 Progress",
+      "automation_id": "6ab915df086c8191a5ee88f247b53247",
+      "policy": "pause_only_after_data_replacement_verified"
+    },
+    {
+      "title": "Arrow 0.1 Progress",
+      "automation_id": "6abac99aed848191ad5beba4d36cc2e1",
+      "policy": "keep_paused"
+    },
+    {
+      "title": "Diffra 0.1 Progress",
+      "automation_id": "6abac8a3e0d08191979ff979fe56f6a0",
+      "policy": "reuse_or_pause_only_after_diffra_replacement_verified"
+    }
+  ]
+}

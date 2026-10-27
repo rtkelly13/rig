@@ -8,6 +8,7 @@ discoverable from `agent-browser --help` or `agent-browser config show`.
 | Profile | Use for |
 |:--------|:--------|
 | **dev** (default) | GitHub, localhost, personal projects, self-hosted tools, dev dashboards |
+| **dev**, explicitly selected | ChatGPT Work scheduled development tasks; use `~/.agent-browser-profiles/dev`, never daily Chrome or auto-connect ([workflow](chatgpt-work-tasks.md)) |
 | **personal** | Banking, finance, shopping, streaming, Google/email, anything requiring personal accounts |
 
 When in doubt: if it involves a personal account that has nothing to do with

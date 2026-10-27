@@ -118,6 +118,12 @@ Run `agent-browser setup` once per machine to provision the env vars.
 See [`docs/agent-browser/preferences.md`](docs/agent-browser/preferences.md) for
 profile-to-site mapping, session naming conventions, and startup pattern.
 
+For ChatGPT Work cloud schedules, follow
+[`docs/agent-browser/chatgpt-work-tasks.md`](docs/agent-browser/chatgpt-work-tasks.md).
+Use the explicit dedicated **dev** profile, distinct from normal Chrome sessions;
+do not auto-connect or import daily Chrome authentication. The guide covers task
+inspection, creation, updates, pause/resume, and GitHub report publication.
+
 ## Web Research Guidance
 
 - Read local code and docs first.

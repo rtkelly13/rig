@@ -13,6 +13,10 @@ automating personal projects, development workflows, and personal services.
 |:------|:------------|
 | [connect.md](connect.md) | Choosing a connection approach — dedicated profile vs auto-connect vs debug-port |
 | [preferences.md](preferences.md) | Profile-to-site mapping, session naming, startup pattern |
+| [chatgpt-work-tasks.md](chatgpt-work-tasks.md) | Manage ChatGPT Work cloud schedules in the dedicated dev browser; publish and read fixed GitHub review issues |
+| [weekly-project-review-prompt.md](weekly-project-review-prompt.md) | Adapt the existing analysis method into a scheduled project review with a standard report and fixed-issue publication contract |
+| [project-review-rotation.md](project-review-rotation.md) | Native project groups, target-state plan/apply/audit, active memory and provider verification |
+| [five-review-groups.md](five-review-groups.md) | Five-group scope with one weekly review on a staggered five-week rotation |
 
 ---
 
