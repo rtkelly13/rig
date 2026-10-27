@@ -217,11 +217,11 @@
       }
     },
     {
-      "name": "personal-ops",
-      "repo": "git@github.com:rtkelly13/personal-ops.git",
-      "description": "Personal life operations, health, fitness, money, and lifestyle automation tooling.",
+      "name": "hearth",
+      "repo": "git@github.com:rtkelly13/hearth.git",
+      "description": "Personal life systems: health, fitness, money and lifestyle automation. The home counterpart to rig.",
       "domain": "Personal Operations & Automation",
-      "stack": "Python / uv",
+      "stack": "Python / uv, React / pnpm",
       "orca": {
         "group": "personal/apps"
       }
