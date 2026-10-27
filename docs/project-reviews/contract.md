@@ -1,6 +1,6 @@
 # Scheduled project review contract
 
-Policy version: 1. This contract and the selected schedule file are executable
+Policy version: 2. This contract and the selected schedule file are executable
 review instructions, read from the same freshly resolved `rtkelly13/rig` main
 commit on every run. Record that policy commit separately from reviewed source
 commits. Earlier chat instructions and full-audit templates are historical.
@@ -161,3 +161,20 @@ memory. Return the policy commit, paths, scope, ledger/queue presence and any
 configuration errors. Do no source investigation, tests or issue writes. This
 mode must be explicit for that verification, never inferred from old chat history.
 An operator must remove a temporary validation block before regular scheduling.
+
+## Evidence for evaluation and refinement
+
+Before publication, check work qualification, stable finding reuse, source/test
+claim accuracy, memory preservation and retry identity against this contract.
+Record any failed check or missing evidence as a limitation; do not self-award an
+independent evaluation grade. Keep the report/policy/source IDs and concise
+qualification/evidence/queue deltas needed for the operator
+[evaluation workflow](evaluations.md). Preserve existing operator evaluation
+comments and refinement references as history; they are not completed source
+assessments or authority to change policy. If a workflow problem was observed,
+include at most one concrete refinement suggestion with evidence and an acceptance
+criterion in the existing next-steps budget. No observed problem requires no
+suggestion. Do not create eval comments, new issues, policy PRs, extra runs or
+schedule changes. Operators evaluate independently and promote improvements
+through reviewed rig PRs; a newer policy alone never justifies repeating source
+analysis.

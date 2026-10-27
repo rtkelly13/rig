@@ -37,6 +37,14 @@ remain retained as documented in the [layout](../agent-browser/five-review-group
    saved task/Project bootstraps and verify readback. Policy edits alone do not
    change those bindings. Keep the independent Resultful task paused.
 
+## Evaluation and continual refinement
+
+Use [evaluations.md](evaluations.md) for independent run scoring, sampling cadence,
+evidence capture and the PR/canary/rollback loop. Copy the
+[evaluation record](evaluation-record.md) and compare policy changes against the
+[regression cases](regression-cases.md). Track evaluations and refinement status
+in index #375; this is an operator workflow, not an additional cloud schedule.
+
 ## Memory migration
 
 Create coverage, finding and continuation sections in the existing managed issue
