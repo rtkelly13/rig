@@ -30,6 +30,23 @@ disabled entries).
 | `unmanaged` | an estate repo in Orca that managed-projects.json does not list | nothing: add it, or remove it from Orca |
 | `stale` | registered, but the folder is gone | nothing |
 | `no-clone` | declared, but not cloned where its top group's folder says | nothing: `git clone`, then run again |
+| `archived` | in Orca, but its repo is archived | removes it from Orca, unless a process is working in it |
+| `archived-clone` | an archived repo is still cloned locally | nothing: delete the clone once nothing exists only there |
+
+**Archived repos never belong in Orca.** Each run asks GitHub, in one GraphQL
+query, which of the listed and registered estate repos are archived. An entry can
+also say `"archived": true`; the run keeps that entry even when it's disabled, so
+a clone or registration left behind is still reported. An archived repo is never
+reported as `unregistered` or `no-clone`. When GitHub can't be asked, the run
+says so and only `"archived": true` counts.
+
+Removing a project from Orca (`repo.rm`) only unregisters it and stops its
+terminals; Orca deletes no files. `--apply` still skips any archived project a
+process is working in (`lsof -d cwd`). Deleting an archived clone is left to a
+human, because it can hold the only copy of uncommitted work or commits no
+remote has; `estate risk` shows what. A **deleted** repo (GitHub returns nothing)
+is not archived, and its clone may be the only copy anywhere, so nothing here
+touches it.
 
 Top-level projects move last, so they land at the bottom of the top level.
 Only `rtkelly13`, `rtkelly-labs` and `Resultful` repos count. Work repos keep
@@ -39,7 +56,7 @@ their hand-made Orca groups, and the audit never mentions them.
 can register a repo, but it cannot list groups or move a project into one, and
 `orca repo add` leaves a project in no group. The app's runtime API, which the
 CLI and Orca's mobile app both use, has all of it: `repo.list`, `repo.add`,
-`projectGroup.list`, `projectGroup.create` and `projectGroup.moveProject`.
+`projectGroup.list`, `projectGroup.create`, `projectGroup.moveProject` and `repo.rm`.
 
 - `estate/orca_runtime.py` reads `orca-runtime.json` from Orca's user-data
   folder (`--orca-data` overrides it) for the socket and auth token.

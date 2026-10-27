@@ -16,6 +16,12 @@ group. A project without the field is not meant to be in Orca.
 | `unmanaged` | in Orca, owned by an estate account, not in managed-projects | nothing: a config fix |
 | `stale` | in Orca, but its folder is gone | nothing |
 | `no-clone` | declared, but neither in Orca nor cloned where its group expects | nothing |
+| `archived` | in Orca, but its repo is archived | removes it, unless a process works in it |
+| `archived-clone` | an archived repo still cloned locally | nothing: delete it once nothing is only there |
+
+An archived repo is finished, so it never belongs in Orca, and it is never reported
+as unregistered or missing a clone. GitHub is asked which repos are archived
+(`github_archived`); when it cannot be asked, only `"archived": true` counts.
 
 Only the personal estate counts (`ESTATE_OWNERS`). Work repos keep their
 hand-made Orca layout, and the audit never reports them.
@@ -27,6 +33,9 @@ Orca's state is read, and changed, through the running app's runtime API
 from __future__ import annotations
 
 import pathlib
+import shutil
+import subprocess
+import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -48,10 +57,12 @@ class Kind(StrEnum):
     UNMANAGED = "unmanaged"
     STALE = "stale"
     NO_CLONE = "no-clone"
+    ARCHIVED = "archived"
+    ARCHIVED_CLONE = "archived-clone"
 
 
 #: The kinds `--apply` can close by itself.
-APPLIABLE = frozenset({Kind.UNREGISTERED, Kind.WRONG_GROUP, Kind.MISSING_GROUP})
+APPLIABLE = frozenset({Kind.UNREGISTERED, Kind.WRONG_GROUP, Kind.MISSING_GROUP, Kind.ARCHIVED})
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +92,7 @@ class _Entry:
     name: str
     repo: str
     enabled: bool = True
+    archived: bool = False
     orca: _Placement | None = None
 
 
@@ -98,17 +110,22 @@ class Declared:
     #: `owner/name` as written in the repo URL.
     slug: str
     group: str | None
+    #: Marked `"archived": true`; GitHub's own archive flag is checked separately.
+    archived: bool = False
 
 
 def load_declared(config: pathlib.Path) -> list[Declared]:
-    """The enabled GitHub projects in *config*. A malformed file raises `ValueError`."""
+    """The enabled GitHub projects in *config*, plus any marked archived. A malformed file raises `ValueError`.
+
+    Archived entries are kept even when disabled, so a clone or registration left behind is still reported.
+    """
     managed = decode_json(_Managed, config.read_text(encoding="utf-8"))
     declared: list[Declared] = []
     for entry in managed.projects:
         slug = repo_slug(entry.repo)
-        if entry.enabled and slug is not None:
+        if (entry.enabled or entry.archived) and slug is not None:
             group = entry.orca.group.strip("/") if entry.orca else None
-            declared.append(Declared(entry.name, entry.repo, slug, group))
+            declared.append(Declared(entry.name, entry.repo, slug, group, archived=entry.archived))
     return declared
 
 
@@ -218,6 +235,21 @@ class _Audit:
         shown = path.as_posix() if isinstance(path, pathlib.Path) else path
         self.findings.append(Finding(kind.value, repo, shown, reason, action, command))
 
+    def retired(self, project: Declared, found: Registration | None) -> None:
+        """An archived project: out of Orca, and its clone flagged for cleanup."""
+        if found is not None:
+            self.add(
+                Kind.ARCHIVED,
+                project.name,
+                found.path,
+                f"in Orca, but {project.slug} is archived",
+                "remove it from Orca",
+                "estate orca --apply",
+            )
+        clone = found.path if found is not None else expected_clone(project, self.groups, self.code_root)
+        if self.exists(clone):
+            self.findings.append(_archived_clone(project.name, clone, project.slug))
+
     def declared(self, project: Declared, found: Registration | None) -> None:
         group = project.group
         if group is None:
@@ -276,23 +308,52 @@ class _Audit:
             )
 
 
+def _archived_clone(repo: str, path: pathlib.Path, slug: str) -> Finding:
+    return Finding(
+        Kind.ARCHIVED_CLONE.value,
+        repo,
+        path.as_posix(),
+        f"{slug} is archived, but still cloned here",
+        "delete the clone once nothing exists only there (estate risk shows what does)",
+        "",
+    )
+
+
 def audit(
     declared: Iterable[Declared],
     state: Snapshot,
     *,
     code_root: pathlib.Path = DEFAULT_CODE_ROOT,
     exists: Callable[[pathlib.Path], bool] = pathlib.Path.is_dir,
+    archived: frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Every difference between the declared layout and Orca, in managed-projects order."""
+    """Every difference between the declared layout and Orca, in managed-projects order.
+
+    *archived* is the lowercase `owner/name` of each repo GitHub reports archived.
+    """
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
     run = _Audit(state.groups, code_root, exists)
     known: set[str] = set()
     for project in declared:
         slug = project.slug.lower()
         known.add(slug)
-        run.declared(project, by_slug.get(slug))
+        if project.archived or slug in archived:
+            run.retired(project, by_slug.get(slug))
+        else:
+            run.declared(project, by_slug.get(slug))
     for slug, found in sorted(by_slug.items()):
-        if slug not in known and slug.split("/", maxsplit=1)[0] in ESTATE_OWNERS:
+        if slug not in known and slug in archived:
+            run.add(
+                Kind.ARCHIVED,
+                found.name,
+                found.path,
+                f"in Orca, but {slug} is archived",
+                "remove it from Orca",
+                "estate orca --apply",
+            )
+            if exists(found.path):
+                run.findings.append(_archived_clone(found.name, found.path, slug))
+        elif slug not in known and slug.split("/", maxsplit=1)[0] in ESTATE_OWNERS:
             run.add(
                 Kind.UNMANAGED,
                 found.name,
@@ -329,27 +390,56 @@ def apply(
     code_root: pathlib.Path = DEFAULT_CODE_ROOT,
     exists: Callable[[pathlib.Path], bool] = pathlib.Path.is_dir,
     log: Callable[[str], None] = lambda _line: None,
-) -> None:
-    """Register, create groups and move projects until Orca matches what can be matched.
+    archived: frozenset[str] = frozenset(),
+    in_use: Callable[[pathlib.Path], bool | None] | None = None,
+) -> list[Finding]:
+    """Register, create groups, move projects and drop archived ones until Orca matches what can be matched.
 
     Top-level projects move last, so each lands at the bottom of the top level.
-    Config fixes (`undeclared`, `unmanaged`), stale registrations and missing
+    An archived project is removed from Orca (which only unregisters it; no file
+    is touched), except while a process is working in it. Config fixes
+    (`undeclared`, `unmanaged`), stale registrations, missing clones and archived
     clones are left for a human.
+
+    Returns the `archived-clone` findings for repos it unregistered that no entry
+    lists: once out of Orca, nothing else would remember their clones.
     """
+    busy = in_use or working_in
+    carried: list[Finding] = []
     projects = list(declared)
     state = snapshot(runtime)
-    for finding in audit(projects, state, code_root=code_root, exists=exists):
+    by_path = {r.path.as_posix(): r for r in state.registrations}
+    for finding in audit(projects, state, code_root=code_root, exists=exists, archived=archived):
         if finding.kind == Kind.UNREGISTERED:
             _ = runtime.add_repo(pathlib.Path(finding.path))
             log(f"registered {finding.repo}")
+        elif finding.kind == Kind.ARCHIVED:
+            found = by_path.get(finding.path)
+            if found is None:
+                continue
+            activity = busy(found.path)
+            if activity is None:
+                log(f"left {finding.repo} in Orca: could not check whether a process is working in {finding.path}")
+                continue
+            if activity:
+                log(f"left {finding.repo} in Orca: a process is working in {finding.path}")
+                continue
+            runtime.remove_repo(found.id)
+            log(f"removed archived {finding.repo} from Orca")
+            if found.slug not in {p.slug.lower() for p in projects} and exists(found.path):
+                carried.append(_archived_clone(finding.repo, found.path, found.slug or finding.repo))
 
     state = snapshot(runtime)
     groups = state.groups
-    for group in sorted({p.group for p in projects if p.group}, key=lambda g: g.count("/")):
+    for group in sorted(
+        {p.group for p in projects if p.group and not p.archived and p.slug.lower() not in archived},
+        key=lambda g: g.count("/"),
+    ):
         groups = _ensure_group(runtime, groups, group, log)
 
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
-    placed = [p for p in projects if p.group is not None and p.slug.lower() in by_slug]
+    live = [p for p in projects if not p.archived and p.slug.lower() not in archived]
+    placed = [p for p in live if p.group is not None and p.slug.lower() in by_slug]
     for project in sorted(placed, key=lambda p: p.group == ""):
         found = by_slug[project.slug.lower()]
         target = project.group or ""
@@ -357,3 +447,28 @@ def apply(
             continue
         _ = runtime.move_repo(found.id, groups.id_of(target) if target else None)
         log(f"moved {project.name} to {target or 'the top level'}")
+    return carried
+
+
+def working_in(path: pathlib.Path) -> bool | None:
+    """Whether any process's working directory is *path* or below it; None when that cannot be checked.
+
+    None (no `lsof`, Windows, a failure or timeout) is not "idle": removal stops the
+    project's terminals, so the caller must treat an unchecked project as in use.
+    """
+    lsof = shutil.which("lsof")
+    if lsof is None or sys.platform == "win32":
+        return None
+    try:
+        done = subprocess.run([lsof, "-n", "-d", "cwd", "-Fn"], capture_output=True, text=True, check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0 and not done.stdout:
+        return None
+    target = path.resolve()
+    for line in done.stdout.splitlines():
+        if line.startswith("n/"):
+            cwd = pathlib.Path(line[1:])
+            if cwd == target or target in cwd.parents:
+                return True
+    return False

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Annotated
@@ -76,6 +77,10 @@ class FakeOrca:
             }
             self.groups.append(group)
             return {"group": group}
+        if method == "repo.rm":
+            repo_id = str(params["repo"]).removeprefix("id:")
+            self.repos[:] = [r for r in self.repos if r["id"] != repo_id]
+            return {"removed": True}
         if method == "projectGroup.moveProject":
             repo_id = str(params["repo"]).removeprefix("id:")
             moved = next(r for r in self.repos if r["id"] == repo_id)
@@ -367,3 +372,92 @@ def test_the_command_exits_2_when_orca_is_not_running(tmp_path: pathlib.Path) ->
     result = CliRunner().invoke(app, ["orca", "--config", str(config), "--orca-data", str(tmp_path / "no-orca")])
 
     assert result.exit_code == 2
+
+
+# ---------------------------------------------------------------- archived repos
+
+
+ICEBERG_ARCHIVED = frozenset({"rtkelly-labs/iceberg.net"})
+
+
+def test_an_archived_repo_is_never_placed_only_flagged_for_removal(code: pathlib.Path, fake: FakeOrca) -> None:
+    archived = frozenset({"rtkelly-labs/iceberg.net", "rtkelly-labs/diffra"})
+    findings = orca.audit(LAYOUT, orca.snapshot(fake.runtime()), code_root=code, archived=archived)
+    kinds = _kinds(findings)
+    assert (Kind.ARCHIVED.value, "Iceberg.NET") in kinds
+    assert (Kind.ARCHIVED_CLONE.value, "Iceberg.NET") in kinds
+    assert (Kind.ARCHIVED_CLONE.value, "Diffra") in kinds
+    assert not [k for k in kinds if k[1] in {"Iceberg.NET", "Diffra"} and k[0] not in {"archived", "archived-clone"}], (
+        "an archived repo is never asked to be registered, moved or cloned"
+    )
+
+
+def test_apply_removes_an_archived_registration_but_never_touches_its_clone(code: pathlib.Path, fake: FakeOrca) -> None:
+    orca.apply(fake.runtime(), LAYOUT, code_root=code, archived=ICEBERG_ARCHIVED, in_use=lambda _path: False)
+    assert ("repo.rm", {"repo": "id:r-Iceberg.NET"}) in fake.calls
+    assert not any(r["id"] == "r-Iceberg.NET" for r in fake.repos)
+    assert (code / "rtkelly-labs" / "Iceberg.NET").is_dir()
+
+
+def test_apply_leaves_an_archived_repo_a_process_is_working_in(code: pathlib.Path, fake: FakeOrca) -> None:
+    lines: list[str] = []
+    orca.apply(
+        fake.runtime(), LAYOUT, code_root=code, archived=ICEBERG_ARCHIVED, in_use=lambda _path: True, log=lines.append
+    )
+    assert not any(method == "repo.rm" for method, _ in fake.calls)
+    assert any("a process is working in" in line for line in lines)
+
+
+def test_archived_in_the_registry_counts_without_asking_github(code: pathlib.Path, fake: FakeOrca) -> None:
+    layout = [*LAYOUT[:2], Declared("Iceberg.NET", "x", "rtkelly-labs/Iceberg.NET", "rtkelly-labs", archived=True)]
+    findings = orca.audit(layout, orca.snapshot(fake.runtime()), code_root=code)
+    assert (Kind.ARCHIVED.value, "Iceberg.NET") in _kinds(findings)
+
+
+def test_an_unlisted_archived_estate_repo_is_archived_not_unmanaged(code: pathlib.Path, fake: FakeOrca) -> None:
+    findings = orca.audit(LAYOUT[:2], orca.snapshot(fake.runtime()), code_root=code, archived=ICEBERG_ARCHIVED)
+    assert (Kind.ARCHIVED.value, "Iceberg.NET") in _kinds(findings)
+    assert (Kind.UNMANAGED.value, "Iceberg.NET") not in _kinds(findings)
+
+
+def test_load_declared_keeps_disabled_archived_entries(tmp_path: pathlib.Path) -> None:
+    config = tmp_path / "managed-projects.json"
+    projects = [
+        {"name": "old", "repo": "git@github.com:rtkelly13/old.git", "enabled": False, "archived": True},
+        {"name": "gone", "repo": "git@github.com:rtkelly13/gone.git", "enabled": False},
+    ]
+    _ = config.write_text(json.dumps({"projects": projects}), encoding="utf-8")
+    assert [(d.name, d.archived) for d in orca.load_declared(config)] == [("old", True)]
+
+
+# ---------------------------------------------------------------- review findings on #349
+
+
+def test_apply_leaves_an_archived_repo_when_activity_cannot_be_checked(code: pathlib.Path, fake: FakeOrca) -> None:
+    """Removal stops the project's terminals, so "could not check" must not count as idle."""
+    lines: list[str] = []
+    _ = orca.apply(
+        fake.runtime(), LAYOUT, code_root=code, archived=ICEBERG_ARCHIVED, in_use=lambda _path: None, log=lines.append
+    )
+    assert not any(method == "repo.rm" for method, _ in fake.calls)
+    assert any("could not check" in line for line in lines)
+
+
+def test_working_in_cannot_tell_without_lsof(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    def no_lsof(name: str) -> str | None:
+        assert name == "lsof"
+        return None
+
+    monkeypatch.setattr(shutil, "which", no_lsof)
+    assert orca.working_in(tmp_path) is None
+
+
+def test_an_unlisted_archived_repos_clone_is_still_reported_after_removal(code: pathlib.Path, fake: FakeOrca) -> None:
+    layout = LAYOUT[:2]  # Iceberg.NET is registered and cloned, but listed nowhere
+    before = orca.audit(layout, orca.snapshot(fake.runtime()), code_root=code, archived=ICEBERG_ARCHIVED)
+    assert (Kind.ARCHIVED_CLONE.value, "Iceberg.NET") in _kinds(before)
+
+    carried = orca.apply(fake.runtime(), layout, code_root=code, archived=ICEBERG_ARCHIVED, in_use=lambda _path: False)
+    after = orca.audit(layout, orca.snapshot(fake.runtime()), code_root=code, archived=ICEBERG_ARCHIVED)
+    assert (Kind.ARCHIVED_CLONE.value, "Iceberg.NET") not in _kinds(after), "nothing left in Orca to find it by"
+    assert _kinds(carried) == [(Kind.ARCHIVED_CLONE.value, "Iceberg.NET")]

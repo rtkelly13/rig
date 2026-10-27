@@ -71,9 +71,11 @@
     {
       "name": "the-vault-system",
       "repo": "git@github.com:rtkelly13/the-vault-system.git",
-      "description": "Interactive vault workflows, triage, graph maintenance, search, and sync.",
+      "description": "Interactive vault workflows, triage, graph maintenance, search, and sync. Archived on GitHub.",
       "domain": "Knowledge Management & Workflow Automation",
-      "stack": "TypeScript / Node"
+      "stack": "TypeScript / Node",
+      "enabled": false,
+      "archived": true
     },
     {
       "name": "Parquet.SourceGenerator",

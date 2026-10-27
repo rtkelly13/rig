@@ -130,6 +130,11 @@ class _Groups:
 
 
 @dataclass(frozen=True, slots=True)
+class _Removed:
+    removed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class _OneRepo:
     repo: Repo
 
@@ -224,6 +229,10 @@ class OrcaRuntime:
 
     def create_group(self, name: str, parent_id: str | None) -> Group:
         return self.call(_OneGroup, "projectGroup.create", {"name": name, "parentGroupId": parent_id}).group
+
+    def remove_repo(self, repo_id: str) -> None:
+        """Unregister a project. Orca stops its terminals and deletes no files."""
+        _ = self.call(_Removed, "repo.rm", {"repo": f"id:{repo_id}"})
 
     def move_repo(self, repo_id: str, group_id: str | None) -> Repo:
         """Move a project into a group, or to the top level for None. It lands last in its new place."""

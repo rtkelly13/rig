@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.table import Table
 
 from rig.estate import orca
+from rig.estate.github_archived import archived_slugs
 from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
 from rig.workspace.engine import config_file_path
 
@@ -40,6 +41,16 @@ def _print(findings: list[orca.Finding]) -> None:
     console.print(table)
 
 
+def _archived(declared: list[orca.Declared], state: orca.Snapshot) -> frozenset[str]:
+    """Which declared or registered estate repos GitHub reports archived; warns when it cannot be asked."""
+    registered = [r.slug for r in state.registrations if r.slug and r.slug.split("/")[0] in orca.ESTATE_OWNERS]
+    found = archived_slugs([p.slug for p in declared] + registered)
+    if found is None:
+        err.print('[yellow]GitHub could not be asked which repos are archived; only "archived": true counts[/yellow]')
+        return frozenset()
+    return found
+
+
 def orca_layout(
     config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json"),
     code_root: str | None = typer.Option(None, "--code-root", help="Folder holding the group folders (default ~/code)"),
@@ -61,9 +72,18 @@ def orca_layout(
     try:
         declared = orca.load_declared(config_file_path(config))
         runtime = OrcaRuntime.connect(pathlib.Path(user_data).expanduser() if user_data else None)
+        archived = _archived(declared, orca.snapshot(runtime))
+        carried: list[orca.Finding] = []
         if apply:
-            orca.apply(runtime, declared, code_root=root, log=lambda line: err.print(f"[green]{line}[/green]"))
-        findings = orca.audit(declared, orca.snapshot(runtime), code_root=root)
+            carried = orca.apply(
+                runtime,
+                declared,
+                code_root=root,
+                log=lambda line: err.print(f"[green]{line}[/green]"),
+                archived=archived,
+            )
+        findings = orca.audit(declared, orca.snapshot(runtime), code_root=root, archived=archived)
+        findings += [c for c in carried if c not in findings]
     except (OSError, ValueError, OrcaUnavailableError) as e:
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from e
