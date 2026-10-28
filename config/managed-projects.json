@@ -64,6 +64,7 @@
       "description": "Primary Obsidian vault repository for personal knowledge management.",
       "domain": "Knowledge Management",
       "stack": "Markdown / Obsidian",
+      "skip_lfs": true,
       "orca": {
         "group": "personal/knowledge"
       }

@@ -144,6 +144,68 @@ def test_clone_project_runs_git_clone_and_links(monkeypatch, tmp_path: Path) -> 
     assert cloned.link_path == tmp_path / "projects" / "tooling"
 
 
+def test_clone_project_with_skip_lfs_writes_skip_filters_into_the_clone(monkeypatch, tmp_path: Path) -> None:
+    peer_dir = tmp_path / "personal"
+    peer_dir.mkdir()
+    called: list[list[str]] = []
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        called.append(command)
+        Path(command[-1]).mkdir(parents=True)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: peer_dir)
+    monkeypatch.setattr("desktop_manager.projects.subprocess.run", fake_run)
+
+    clone_project("git@github.com:example/vault.git", link=False, skip_lfs=True)
+
+    assert called == [
+        [
+            "git",
+            "clone",
+            "-c",
+            "filter.lfs.smudge=git-lfs smudge --skip -- %f",
+            "-c",
+            "filter.lfs.process=git-lfs filter-process --skip",
+            "git@github.com:example/vault.git",
+            str(peer_dir / "vault"),
+        ]
+    ]
+
+
+def test_sync_managed_projects_sets_lfs_skip_on_existing_clone(monkeypatch, tmp_path: Path) -> None:
+    repo = tmp_path / "vault"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setattr(
+        "desktop_manager.projects.load_managed_projects",
+        lambda _config=None: [ManagedProject(name="vault", repo="git@github.com:example/vault.git", skip_lfs=True)],
+    )
+    monkeypatch.setattr("desktop_manager.projects.collect_linked_projects", lambda: [])
+    monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: tmp_path)
+    monkeypatch.setattr("desktop_manager.projects.get_projects_dir", lambda: tmp_path / "projects")
+
+    first = sync_managed_projects(link_missing=False)
+    second = sync_managed_projects(link_missing=False)
+
+    assert first == ["set LFS skip-smudge on vault"]
+    assert second == []
+    smudge = subprocess.run(
+        ["git", "-C", str(repo), "config", "--local", "--get", "filter.lfs.smudge"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert smudge.stdout.strip() == "git-lfs smudge --skip -- %f"
+
+
+def test_load_managed_projects_reads_skip_lfs(tmp_path: Path) -> None:
+    config_path = tmp_path / "managed-projects.json"
+    config_path.write_text('{"projects":[{"name":"vault","repo":"r","skip_lfs":true}]}', encoding="utf-8")
+
+    assert load_managed_projects(config_path)[0].skip_lfs is True
+
+
 def test_load_managed_projects_reads_config(tmp_path: Path) -> None:
     config_path = tmp_path / "managed-projects.json"
     config_path.write_text(
@@ -201,7 +263,9 @@ def test_sync_managed_projects_clones_and_links_missing_repo(monkeypatch, tmp_pa
     monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: peer_dir)
     monkeypatch.setattr("desktop_manager.projects.get_projects_dir", lambda: projects_dir)
 
-    def fake_clone(repo: str, *, name: str | None = None, branch: str | None = None, link: bool = True):
+    def fake_clone(
+        repo: str, *, name: str | None = None, branch: str | None = None, link: bool = True, skip_lfs: bool = False
+    ):
         repo_path = peer_dir / (name or "obsidian-vault")
         repo_path.mkdir(parents=True)
         (repo_path / ".git").mkdir()

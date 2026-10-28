@@ -29,6 +29,13 @@ from desktop_manager.models import JsonValue
 from rig import tracing
 from rig.typed_json import load_json, try_decode
 
+#: Repo-local LFS filters that check out pointer files instead of fetching content.
+#: ``.git/config`` is shared by every worktree, so setting them once covers them all.
+LFS_SKIP_FILTERS = {
+    "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
+    "filter.lfs.process": "git-lfs filter-process --skip",
+}
+
 # ---------------------------------------------------------------------------
 # Path helpers
 # ---------------------------------------------------------------------------
@@ -177,6 +184,7 @@ class ManagedProject:
     enabled: bool = True
     clone: bool = True
     link: bool = True
+    skip_lfs: bool = False
 
 
 @dataclass
@@ -204,6 +212,7 @@ class _ManagedProjectEntry:
     enabled: StrictBool = True
     clone: StrictBool = True
     link: StrictBool = True
+    skip_lfs: StrictBool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +255,7 @@ def load_managed_projects(config_path: Path | None = None) -> list[ManagedProjec
                 enabled=entry.enabled,
                 clone=entry.clone,
                 link=entry.link,
+                skip_lfs=entry.skip_lfs,
             )
         )
     return projects
@@ -297,10 +307,14 @@ def sync_managed_projects(
         project = status.project
         if not status.is_cloned:
             if clone_missing and project.clone:
-                clone_project(project.repo, name=project.name, branch=project.branch, link=False)
+                clone_project(
+                    project.repo, name=project.name, branch=project.branch, link=False, skip_lfs=project.skip_lfs
+                )
                 actions.append(f"cloned {project.name} -> {status.local_path}")
             else:
                 actions.append(f"missing local clone for {project.name}")
+        elif project.skip_lfs and ensure_lfs_skip(status.local_path):
+            actions.append(f"set LFS skip-smudge on {project.name}")
 
         if link_missing and project.link:
             if not status.link_path.exists() and status.local_path.exists() and (status.local_path / ".git").exists():
@@ -465,8 +479,14 @@ def clone_project(
     name: str | None = None,
     branch: str | None = None,
     link: bool = True,
+    skip_lfs: bool = False,
 ) -> ClonedProject:
-    """Clone a repository into the peer dir and optionally link it into ``projects/``."""
+    """Clone a repository into the peer dir and optionally link it into ``projects/``.
+
+    With *skip_lfs*, LFS content is left as pointer files. ``git clone -c`` writes the
+    filters into the new repo's config before the first checkout, so the clone and every
+    worktree later added to it skip the download.
+    """
     repo_name = name or infer_repo_name(repo_url)
     target_path = get_peer_dir() / repo_name
     if target_path.exists():
@@ -474,6 +494,9 @@ def clone_project(
         raise FileExistsError(msg)
 
     command = ["git", "clone"]
+    if skip_lfs:
+        for key, value in LFS_SKIP_FILTERS.items():
+            command.extend(["-c", f"{key}={value}"])
     if branch:
         command.extend(["--branch", branch])
     command.extend([repo_url, str(target_path)])
@@ -497,6 +520,17 @@ def clone_project(
 
     link_path = link_project(target_path, name=repo_name) if link else None
     return ClonedProject(target_path, link_path)
+
+
+def ensure_lfs_skip(repo_path: Path) -> bool:
+    """Set the LFS skip filters in an existing clone's config; return True if anything changed."""
+    changed = False
+    for key, value in LFS_SKIP_FILTERS.items():
+        current = tracing.run(["git", "-C", str(repo_path), "config", "--local", "--get", key], capture_output=True)
+        if current.stdout.strip() != value:
+            tracing.run(["git", "-C", str(repo_path), "config", "--local", key, value], check=True, capture_output=True)
+            changed = True
+    return changed
 
 
 def _cleanup_failed_clone(target_path: Path) -> None:
