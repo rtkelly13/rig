@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from rig.typed_json import Lenient, decode_json, try_decode_json
+from rig.workspace.layout import project_dir
 
 Registry = Literal["npm", "nuget"]
 AuthMode = Literal["oidc", "token"]
@@ -577,7 +578,7 @@ def track_package(
 
     manifest_text: str | None = None
     if estate_root is not None:
-        local_file = estate_root / binding.project / spec.manifest
+        local_file = project_dir(estate_root, binding.project, binding.repo) / spec.manifest
         if local_file.is_file():
             try:
                 manifest_text = local_file.read_text(encoding="utf-8")
@@ -593,7 +594,9 @@ def track_package(
         local_version = fields.version
         if local_version is None and spec.registry == "nuget":
             if estate_root is not None:
-                props_file = (estate_root / binding.project / "Directory.Build.props").resolve()
+                props_file = (
+                    project_dir(estate_root, binding.project, binding.repo) / "Directory.Build.props"
+                ).resolve()
                 if props_file.is_file():
                     try:
                         pfields = manifest_fields(spec.registry, props_file.read_text(encoding="utf-8"))

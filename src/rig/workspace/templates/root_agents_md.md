@@ -11,6 +11,8 @@ and coding standards live in each child repository's localized `AGENTS.md`.
   reside in `shared-utilities`. Use `uv run workspace <command>` for estate management.
 - **Invariants**: Nothing exists in `/Users/ryankelly/code/personal/` without the `workspace` CLI
   managing it.
+- **Org Folders**: Repos owned by the `rtkelly-labs` and `Resultful` GitHub orgs live beside this
+  folder in `../rtkelly-labs/` and `../Resultful/`; the table below links to them there.
 - **Python Execution**: Always use `uv run` or `uv`. Never run bare `python` or `python3`.
 - **Git Conventions**: Linear history with PR squash-and-merge; never commit directly to primary branches.
 

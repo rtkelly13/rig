@@ -32,6 +32,15 @@ As the estate expands, several coordination challenges emerge:
 4. **Single Source of Truth**:
    Configuration under `config/managed-projects.json` (and `config/repo_policies.json`) serves as the authoritative registry of known estate repositories, their purposes, and estate-level policies.
 
+5. **Org Folders (amendment, 2026-10)**:
+   Repos owned by one of the estate's own GitHub orgs live in a sibling folder named for the org
+   (`~/code/rtkelly-labs/<name>`, `~/code/Resultful/<name>`), so the folder tree mirrors GitHub
+   ownership. Repos owned by `rtkelly13`, and anything else (forks, reference clones), stay in
+   `personal/`. The org list and the path rule live in `src/shared_utilities/workspace/layout.py`;
+   `audit`, `sync`, `doctor`, `packages audit` and the governance `--all` sweeps all resolve paths
+   through it. `personal/AGENTS.md` and `personal.code-workspace` link into the org folders with
+   `../<org>/<name>` paths.
+
 ## Consequences
 - The `personal` directory functions as an intentional, disciplined virtual monorepo for both developers and AI agents without complex symlink indirection.
 - Guarantees zero unmanaged drift or clutter in `/Users/ryankelly/code/personal/`.

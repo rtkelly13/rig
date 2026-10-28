@@ -542,8 +542,8 @@ def test_track_package_unpublished() -> None:
 
 
 def test_track_package_reads_local_estate_file_first(tmp_path: pathlib.Path) -> None:
-    pkg_dir = tmp_path / "design-system"
-    pkg_dir.mkdir()
+    pkg_dir = tmp_path / "rtkelly-labs" / "design-system"
+    pkg_dir.mkdir(parents=True)
     (pkg_dir / "package.json").write_text(json.dumps({"name": "@s/pkg", "version": "0.16.0"}), encoding="utf-8")
     # The remote fetcher has 0.12.0
     fetcher = _npm_fetcher(
@@ -551,13 +551,13 @@ def test_track_package_reads_local_estate_file_first(tmp_path: pathlib.Path) -> 
         release=Release("0.12.0", published=NOW),
     )
     binding = PackageBinding("design-system", "git@github.com:rtkelly-labs/design-system.git", NPM)
-    record = track_package(binding, fetcher, estate_root=tmp_path)
+    record = track_package(binding, fetcher, estate_root=tmp_path / "personal")
     assert record.local_version == "0.16.0"
     assert record.status == PackageSyncStatus.UNRELEASED
 
 
 def test_track_package_reads_local_nuget_directory_build_props(tmp_path: pathlib.Path) -> None:
-    pkg_dir = tmp_path / "Resultful"
+    pkg_dir = tmp_path / "Resultful" / "Resultful"
     src_dir = pkg_dir / "Resultful"
     src_dir.mkdir(parents=True)
     (src_dir / "Resultful.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"></Project>', encoding="utf-8")
@@ -574,13 +574,13 @@ def test_track_package_reads_local_nuget_directory_build_props(tmp_path: pathlib
         "git@github.com:Resultful/Resultful.git",
         PackageSpec("nuget", "Resultful", "Resultful/Resultful.csproj", "Publish.yml", "token"),
     )
-    record = track_package(binding, fetcher, estate_root=tmp_path)
+    record = track_package(binding, fetcher, estate_root=tmp_path / "personal")
     assert record.local_version == "1.2.3"
     assert record.status == PackageSyncStatus.UNRELEASED
 
 
 def test_track_package_nuget_defaults_to_1_0_0_when_no_version_tag(tmp_path: pathlib.Path) -> None:
-    pkg_dir = tmp_path / "Resultful"
+    pkg_dir = tmp_path / "Resultful" / "Resultful"
     src_dir = pkg_dir / "Resultful"
     src_dir.mkdir(parents=True)
     (src_dir / "Resultful.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"></Project>', encoding="utf-8")
@@ -593,7 +593,7 @@ def test_track_package_nuget_defaults_to_1_0_0_when_no_version_tag(tmp_path: pat
         "git@github.com:Resultful/Resultful.git",
         PackageSpec("nuget", "Resultful", "Resultful/Resultful.csproj", "Publish.yml", "token"),
     )
-    record = track_package(binding, fetcher, estate_root=tmp_path)
+    record = track_package(binding, fetcher, estate_root=tmp_path / "personal")
     assert record.local_version == "1.0.0"
     assert record.status == PackageSyncStatus.UNRELEASED
 

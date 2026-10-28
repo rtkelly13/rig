@@ -17,6 +17,7 @@ from rig.repo_governance.policy_config import (
 )
 from rig.subprocess_errors import stderr_text
 from rig.typed_json import try_decode_json
+from rig.workspace.layout import repo_parent_dirs
 
 #: Where sibling personal repos live. Derived from this checkout rather than
 #: hardcoded: this repo is cloned at ``<code root>/personal/shared-utilities``,
@@ -31,6 +32,15 @@ def personal_repos_dir() -> pathlib.Path:
     if override:
         return pathlib.Path(override).expanduser()
     return pathlib.Path(__file__).resolve().parents[3].parent
+
+
+def estate_clones() -> list[pathlib.Path]:
+    """Git clones in the personal repos dir and the org folders beside it."""
+    clones: list[pathlib.Path] = []
+    for parent in repo_parent_dirs(personal_repos_dir()):
+        if parent.is_dir():
+            clones.extend(child for child in sorted(parent.iterdir()) if child.is_dir() and (child / ".git").exists())
+    return clones
 
 
 def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
@@ -254,15 +264,12 @@ def discover_org_repos(org: str) -> list[str]:
             repos.append(f"{org}/{r}" if "/" not in r else r)
 
         # Also inspect local estate
-        base_dir = personal_repos_dir()
-        if base_dir.exists() and base_dir.is_dir():
-            for child in sorted(base_dir.iterdir()):
-                if child.is_dir() and (child / ".git").exists():
-                    expected = cfg.expected_owner(child.name)
-                    if (expected and expected.lower() == org.lower()) or cfg.is_repo_in_org(child.name, org):
-                        gh_name = get_gh_repo_name(child) or f"{org}/{child.name}"
-                        if gh_name not in repos:
-                            repos.append(gh_name)
+        for child in estate_clones():
+            expected = cfg.expected_owner(child.name)
+            if (expected and expected.lower() == org.lower()) or cfg.is_repo_in_org(child.name, org):
+                gh_name = get_gh_repo_name(child) or f"{org}/{child.name}"
+                if gh_name not in repos:
+                    repos.append(gh_name)
 
     return repos
 
@@ -284,25 +291,21 @@ def resolve_target_directories(
     cfg = load_policy_config()
 
     if all_repos or (org and not path):
-        base_dir = personal_repos_dir()
-        if base_dir.exists() and base_dir.is_dir():
-            for child in sorted(base_dir.iterdir()):
-                if not (child.is_dir() and (child / ".git").exists()):
+        for child in estate_clones():
+            if org:
+                gh_name = get_gh_repo_name(child)
+                expected = cfg.expected_owner(child.name)
+                in_org = (
+                    (gh_name and gh_name.lower().startswith(f"{org.lower()}/"))
+                    or (expected and expected.lower() == org.lower())
+                    or cfg.is_repo_in_org(child.name, org)
+                )
+                if not in_org:
                     continue
-                if org:
-                    gh_name = get_gh_repo_name(child)
-                    expected = cfg.expected_owner(child.name)
-                    in_org = (
-                        (gh_name and gh_name.lower().startswith(f"{org.lower()}/"))
-                        or (expected and expected.lower() == org.lower())
-                        or cfg.is_repo_in_org(child.name, org)
-                    )
-                    if not in_org:
-                        continue
 
-                if filter_unmanaged and not is_managed_repo(child).managed:
-                    continue
-                targets.append(child)
+            if filter_unmanaged and not is_managed_repo(child).managed:
+                continue
+            targets.append(child)
         return targets
 
     if path:

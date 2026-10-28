@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pydantic import StrictBool, StrictStr
 
 from rig.typed_json import JsonValue, load_json, try_decode
+from rig.workspace.layout import project_dir, project_relpath
 from rig.workspace.models import (
     EstateItem,
     EstateItemKind,
@@ -305,11 +306,22 @@ def audit_estate(
                 )
             )
 
-    # Check for missing managed repos
+    # Org-owned repos live in sibling org folders; anything not found is missing
     for spec in managed_specs:
         if spec.enabled and spec.name not in discovered_names:
-            expected_path = estate_dir / spec.name
-            if not expected_path.exists():
+            expected_path = project_dir(estate_dir, spec.name, spec.repo)
+            if expected_path.parent != estate_dir and (expected_path / ".git").is_dir():
+                result.managed_repos.append(
+                    EstateItem(
+                        name=spec.name,
+                        path=expected_path,
+                        kind=EstateItemKind.MANAGED_REPO,
+                        is_dir=True,
+                        remote_url=get_git_remote_url(expected_path),
+                        detail=f"Registered managed repository ({expected_path.parent.name} org folder)",
+                    )
+                )
+            elif not expected_path.exists():
                 result.missing_managed_repos.append(spec)
 
     return result
@@ -359,8 +371,10 @@ def render_managed_projects_table(specs: list[ManagedRepoSpec]) -> str:
         domain = spec.domain or "General"
         stack = spec.stack or "-"
         desc = spec.description or "-"
-        guide = f"[{spec.name}/AGENTS.md](./{spec.name}/AGENTS.md)"
-        lines.append(f"| [`{spec.name}`](./{spec.name}) | {domain} | {stack} | {desc} | {guide} |")
+        rel = project_relpath(spec.name, spec.repo)
+        link = rel if rel.startswith("../") else f"./{rel}"
+        guide = f"[{rel}/AGENTS.md]({link}/AGENTS.md)"
+        lines.append(f"| [`{spec.name}`]({link}) | {domain} | {stack} | {desc} | {guide} |")
     return "\n".join(lines)
 
 
@@ -423,9 +437,8 @@ def sync_estate_code_workspace(
     for spec in sorted(specs, key=lambda s: s.name.lower()):
         if not spec.enabled:
             continue
-        target_path = estate_dir / spec.name
-        if target_path.exists():
-            folders.append({"name": spec.name, "path": spec.name})
+        if project_dir(estate_dir, spec.name, spec.repo).exists():
+            folders.append({"name": spec.name, "path": project_relpath(spec.name, spec.repo)})
 
     existing_settings: dict[str, JsonValue] = {}
     if workspace_file.is_file():

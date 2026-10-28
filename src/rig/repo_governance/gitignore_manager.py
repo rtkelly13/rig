@@ -18,6 +18,7 @@ from rig.repo_governance.policy_config import (
     load_policy_config,
 )
 from rig.typed_json import JsonObject, JsonValue, decode_json
+from rig.workspace.layout import repo_parent_dirs
 
 __all__ = [
     "GitignoreAlignment",
@@ -201,22 +202,12 @@ def align_gitignore(
 
 def _discover_repos(estate_root: pathlib.Path, repos: Sequence[str] | None = None) -> list[pathlib.Path]:
     """Discovers git repository roots within the estate directory."""
+    parents = [parent for parent in repo_parent_dirs(estate_root) if parent.is_dir()]
     if repos:
-        targets: list[pathlib.Path] = []
-        for name in repos:
-            candidate = estate_root / name
-            if candidate.is_dir() and (candidate / ".git").exists():
-                targets.append(candidate)
-        return sorted(targets)
-
-    found: list[pathlib.Path] = []
-    if not estate_root.is_dir():
-        return found
-
-    for child in estate_root.iterdir():
-        if child.is_dir() and (child / ".git").exists():
-            found.append(child)
-    return sorted(found)
+        candidates = [parent / name for name in repos for parent in parents]
+    else:
+        candidates = [child for parent in parents for child in parent.iterdir()]
+    return sorted(child for child in candidates if child.is_dir() and (child / ".git").exists())
 
 
 def audit_estate_gitignores(

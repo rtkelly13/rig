@@ -452,18 +452,20 @@ def check_repo_folder(
 def check_estate_repos(
     estate_root: Path,
     *,
+    extra_roots: Sequence[Path] = (),
     runner: GhRunner = run_gh,
     cache_file: Path | None = None,
     force_refresh: bool = False,
 ) -> list[RepoFolderCheck]:
-    """Scans and checks all repository clones under estate_root in a single batch."""
+    """Scans and checks all repository clones under estate_root (and extra_roots) in a single batch."""
     if not estate_root.is_dir():
         return []
 
     repos: list[EstateRepoItem] = []
     slugs_to_resolve: list[RepoSlug] = []
+    children = [child for root in (estate_root, *extra_roots) if root.is_dir() for child in root.iterdir()]
 
-    for item in sorted(estate_root.iterdir(), key=lambda p: p.name.lower()):
+    for item in sorted(children, key=lambda p: p.name.lower()):
         if not item.is_dir() or not (item / ".git").exists():
             continue
         identity = get_repo_root_and_origin(item)
