@@ -231,12 +231,12 @@
     },
     {
       "name": "docs",
-      "repo": "git@github.com:rtkelly13/docs.git",
+      "repo": "git@github.com:rtkelly-labs/docs.git",
       "description": "Multi-project Parquet documentation portal and API reference catalog.",
       "domain": "Documentation Portals",
       "stack": "Docusaurus / Node",
       "orca": {
-        "group": "personal/knowledge"
+        "group": "rtkelly-labs"
       }
     },
     {
