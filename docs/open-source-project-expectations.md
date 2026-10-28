@@ -354,6 +354,10 @@ To ensure consistent data capture and zero-friction triage, all public estate re
 > [!TIP]
 > Ongoing estate-wide expansion, dynamic parameter rendering, and template enhancements are tracked in issue [#367](https://github.com/rtkelly13/rig/issues/367).
 
+The other side of intake is filing well on projects we depend on: see
+[Minimal Reproductions for Upstream Issues](minimal-reproductions.md) for building the smallest
+failing program and preparing reports for projects that refuse AI-written ones.
+
 ### Architecture of Intake: Why Issue Forms Over Markdown
 1. **Field-Level Validation**: Mandatory fields (such as reproduction steps and operating system) enforce completeness before an issue can be submitted (`validations: required: true`), preventing weeks of triage ping-pong.
 2. **Deterministic Label Routing**: Forms automatically assign category labels (`labels: ["type: bug"]`, `labels: ["type: feature"]`) upon submission, enabling immediate routing in `repo-governance issue-triage`.
