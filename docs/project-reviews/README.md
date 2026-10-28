@@ -13,6 +13,12 @@ current GitHub content every time.
 | Developer Tooling & Design, including Resultful | [tooling-design.md](tooling-design.md) | [#379](https://github.com/rtkelly13/rig/issues/379) |
 | Personal | [personal.md](personal.md) | [#378](https://github.com/rtkelly13/rig/issues/378) |
 
+Each group runs once every week at 02:00 Europe/London: Data Monday, Diffra
+Tuesday, Tooling & Design Thursday, Personal Friday. Exact starts and RRULEs live
+in the manifest; see the [weekly layout](../agent-browser/five-review-groups.md).
+The native scheduler must be reconciled when timing changes; policy edits alone
+do not reschedule a task.
+
 Each policy imports [contract.md](contract.md). The contract defines continuation,
 coverage, finding identities, delta selection and publication. Policy text lives
 here; changing analysis state lives in the issue description and dated reports.

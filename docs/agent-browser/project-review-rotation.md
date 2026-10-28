@@ -8,7 +8,7 @@ Analysis instructions now live in [per-schedule policies](../project-reviews/REA
 on main; saved tasks/Project review contexts hold only a [bootstrap](../project-reviews/bootstrap.md).
 
 The [review-group layout](five-review-groups.md) defines four active reviews
-on a staggered five-week rotation, with a quiet week in the former Resultful slot. Consult the linked issue index for the latest
+once per group each week, staggered across Monday/Tuesday/Thursday/Friday. Consult the linked issue index for the latest
 applied audit; target configuration alone is not provider verification.
 
 ## Target layout
@@ -27,12 +27,12 @@ has no shared review task. Rig is private. The full 155-repository access
 inventory remains in gitignored local notes. Work/collaborator access is not
 adoption scope. Archived the-vault-system is excluded from scheduled review.
 
-The target uses four active tasks, each every five weeks on Monday at 02:00
-Europe/London: Data starts 2 November 2026, Diffra 9 November, Tooling & Design
-23 November and Personal 30 November. The former Resultful slot on 16 November
-is quiet. This gives four sessions per five-week cycle, at most one per week,
-with one active task slot free. Keep existing DTSTARTs and `INTERVAL=5`; do not
-synchronise or compress the remaining schedules. Model allowance remains shared.
+The target uses four active weekly tasks at 02:00 Europe/London: Data Monday
+(first 2 November 2026), Diffra Tuesday (3 November), Tooling & Design Thursday
+(29 October) and Personal Friday (30 October). Each group runs every week, for
+four sessions per week, at least 24 hours apart. Use `INTERVAL=1` and each group's
+own `BYDAY`; retain its ID and continuation chat. One observed active-task slot
+remains free. Model allowance remains shared with other usage.
 Each run checks changes and critical blockers, then investigates the most useful
 changed, unverified or overdue area. Quiet projects get a short no-change update,
 not a repeated full audit. Separate projects/tasks still share plan allowance.
@@ -40,13 +40,13 @@ not a repeated full audit. Separate projects/tasks still share plan allowance.
 Resultful consolidation keeps its native Project, original instructions and chats,
 its permanent #377 history, and its paused task record. The tooling policy includes both Resultful repositories and reads #377 as history;
 the task and Project bootstrap fetch that policy every run.
-new combined reports go only to #379. Establish a baseline when unassessed, then
-deepen Resultful on material changes or at least every third tooling occurrence
-(about fifteen weeks), recording last assessment and next due review in #379.
-The earlier five-task setup/publication audits below are historical evidence;
+New combined reports go only to #379. Establish a baseline when unassessed, then
+deepen Resultful on material changes or when fifteen calendar weeks have elapsed
+since the last deep assessment, recording last assessment and next due review in #379.
+The earlier five-week/five-task setup and publication audits below are historical evidence;
 the JSON and layout above define the current four-task target.
 
-### Applied Resultful consolidation — 2026-10-27
+### Historical Resultful consolidation — 2026-10-27
 
 The independent Resultful task was paused without deletion. A fresh Scheduled
 view showed four active and four paused task records. The combined tooling

@@ -18,7 +18,7 @@
         "destination": "continue_project_review_chat",
         "enabled": true,
         "timezone": "Europe/London",
-        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "rrule": "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
         "dtstart": "20261102T020000",
         "observed_identifier": "6ae06524f40081918583082f9f4af9c4",
         "conversation_binding": "6ae064f7-000c-83ed-b630-fa910a11ea1a"
@@ -39,8 +39,8 @@
         "destination": "continue_project_review_chat",
         "enabled": true,
         "timezone": "Europe/London",
-        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
-        "dtstart": "20261109T020000",
+        "rrule": "FREQ=WEEKLY;INTERVAL=1;BYDAY=TU;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261103T020000",
         "observed_identifier": "6ae066c0c760819191c1b6c317e264c7",
         "conversation_binding": "6ae06692-9af0-83ed-92e3-da966390f1f2"
       },
@@ -60,8 +60,8 @@
         "destination": "continue_project_review_chat",
         "enabled": true,
         "timezone": "Europe/London",
-        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
-        "dtstart": "20261123T020000",
+        "rrule": "FREQ=WEEKLY;INTERVAL=1;BYDAY=TH;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261029T020000",
         "observed_identifier": "6ae076b428648191ab85f87a0915976a",
         "conversation_binding": "6ae07667-8f88-83eb-83a2-c6f4ab3ffa2f"
       },
@@ -81,8 +81,8 @@
         "destination": "continue_project_review_chat",
         "enabled": true,
         "timezone": "Europe/London",
-        "rrule": "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
-        "dtstart": "20261130T020000",
+        "rrule": "FREQ=WEEKLY;INTERVAL=1;BYDAY=FR;BYHOUR=2;BYMINUTE=0;BYSECOND=0",
+        "dtstart": "20261030T020000",
         "observed_identifier": "6ae069da2d188191949429c6359fe9e8",
         "conversation_binding": "6ae067ef-7fd8-83ed-9e7c-a4f3a051b7de"
       },

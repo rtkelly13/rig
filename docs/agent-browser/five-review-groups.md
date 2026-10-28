@@ -18,25 +18,26 @@ personal/tooling names are under rtkelly13. All 22 active owned repositories are
 covered exactly once. Archived the-vault-system and work/collaborator repositories
 remain excluded. c11n is retained without adding a managed review task.
 
-## Four reviews per five-week cycle
+## One review per group each week
 
-Keep the existing five-week recurrences and remaining DTSTARTs at 02:00
-Europe/London. Pausing Resultful leaves its old slot quiet; do not compress or
-resynchronise the other schedules.
+Each of the four groups runs **weekly**, staggered across Monday, Tuesday,
+Thursday and Friday at 02:00 Europe/London. This replaces the historical
+five-week rotation; there is no quiet-week slot or five-week wait per group.
 
-| First cycle | Review |
-| --- | --- |
-| 2 November 2026 | Data |
-| 9 November 2026 | Diffra |
-| 16 November 2026 | Quiet week; Resultful's independent task is paused |
-| 23 November 2026 | Developer Tooling & Design, including Resultful |
-| 30 November 2026 | Personal apps and infrastructure |
+| Group | Weekly day | First run under this cadence |
+| --- | --- | --- |
+| Data | Monday | 2 November 2026, 02:00 |
+| Diffra | Tuesday | 3 November 2026, 02:00 |
+| Developer Tooling & Design, including Resultful | Thursday | 29 October 2026, 02:00 |
+| Personal apps and infrastructure | Friday | 30 October 2026, 02:00 |
 
-Each active task uses `FREQ=WEEKLY;INTERVAL=5;BYDAY=MO;BYHOUR=2;BYMINUTE=0;BYSECOND=0`
-with its own DTSTART. Four sessions occur per five-week cycle, at most one in a
-week. Each group runs every five weeks. This uses four of the account's observed
-five active task slots and leaves one free. Five-hour and shared weekly model
-allowance remain separate; spacing does not reserve usage.
+Each task uses `FREQ=WEEKLY;INTERVAL=1`, its own `BYDAY` (MO/TU/TH/FR), and
+`BYHOUR=2;BYMINUTE=0;BYSECOND=0`. Preserve its identity, continuation chat, prompt
+and fixed issue. Resultful and the three legacy tasks stay paused. There are
+four review sessions each week, one per group, at least 24 hours apart. This
+uses four of the account's observed five active task slots and leaves one free.
+The five-hour and weekly model allowance remain shared with other usage;
+spacing runs does not reserve allowance or guarantee completion.
 
 ## Resultful within the tooling group
 
@@ -46,7 +47,9 @@ Keep #377 open and permanent as historical memory and a forwarding pointer.
 Do not create a new task or delete its native Project/history.
 
 Establish a Resultful baseline when unassessed. Thereafter deepen it on material
-changes, or at least once every three group occurrences (about fifteen weeks).
+changes, or when fifteen calendar weeks have elapsed since its last deep
+assessment. Increasing the group frequency must not shorten that deeper-review
+interval. The initial unassessed baseline is eligible on the first Tooling run.
 Track last assessment and next due review in #379. Focus on result semantics,
 public API compatibility, packaging and FluentAssertions integration. Quiet
 periods need no repeated full audit; uninspected areas keep their old freshness.

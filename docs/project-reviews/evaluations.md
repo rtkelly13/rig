@@ -13,7 +13,9 @@ Evaluate each group's first calendar run, every FAILED/PARTIAL publication or
 suspected boundary violation, and the first run affected by a policy change.
 After that, review a batch after four new regular run attempts across the groups,
 or at the next operator maintenance session once eight weeks have elapsed,
-whichever comes first. Count attempts, including failures, rather than only
+whichever comes first. With four weekly groups, four attempts will normally
+accumulate within a week; each group's first run is still evaluated individually.
+Count attempts, including failures, rather than only
 successful reports. This is an operator reminder, not an installed timer. Record
 the next due date and last evaluated run IDs in [index #375](https://github.com/rtkelly13/rig/issues/375).
 If no new attempts occurred, record that fact without manufacturing a quality eval.
