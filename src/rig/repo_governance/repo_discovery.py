@@ -31,13 +31,33 @@ def personal_repos_dir() -> pathlib.Path:
     override = os.environ.get(_PERSONAL_DIR_ENV)
     if override:
         return pathlib.Path(override).expanduser()
-    checkout = pathlib.Path(__file__).resolve().parents[3]
+    return estate_dir_for(pathlib.Path(__file__).resolve().parents[3])
+
+
+def estate_dir_for(checkout: pathlib.Path) -> pathlib.Path:
+    """The personal repos dir for a rig *checkout*, which may be a linked worktree anywhere on disk."""
+    # A linked worktree (Orca keeps them outside the estate) names its main clone in `.git`; the
+    # estate is wherever that clone lives, not wherever the worktree happens to sit.
+    clone = _main_clone(checkout)
     # A worktree in <clone>/temp/ sits deeper than the clone, so its parent is not the estate. The
     # code root is the ancestor holding both AGENTS.md and personal/.
-    for ancestor in checkout.parents:
+    for ancestor in clone.parents:
         if (ancestor / "AGENTS.md").is_file() and (ancestor / "personal").is_dir():
             return ancestor / "personal"
-    return checkout.parent
+    return clone.parent
+
+
+def _main_clone(checkout: pathlib.Path) -> pathlib.Path:
+    """The clone a linked worktree belongs to, or *checkout* itself when it is the clone."""
+    git = checkout / ".git"
+    if not git.is_file():
+        return checkout
+    pointer = git.read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip()
+    gitdir = pathlib.Path(pointer)
+    # <clone>/.git/worktrees/<name>
+    if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+        return gitdir.parent.parent.parent
+    return checkout
 
 
 def estate_clones() -> list[pathlib.Path]:
