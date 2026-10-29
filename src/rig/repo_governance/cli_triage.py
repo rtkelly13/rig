@@ -7,11 +7,10 @@ import json
 import pathlib
 import subprocess
 import sys
-from dataclasses import dataclass, field
-from typing import Annotated
+from dataclasses import dataclass
 
 import typer
-from pydantic import Field, ValidationError
+from pydantic import ValidationError
 from rich.panel import Panel
 
 from rig.repo_governance.cli_common import console
@@ -36,6 +35,7 @@ from rig.repo_governance.repo_discovery import (
     get_gh_repo_name,
     resolve_target_directories,
 )
+from rig.repo_governance.review_threads import inspect_review_threads
 from rig.typed_json import load_json, try_decode_json
 
 app = typer.Typer()
@@ -246,61 +246,6 @@ class _GhPrViewNumber:
     number: int = 0
 
 
-@dataclass(frozen=True, slots=True)
-class _ThreadAuthor:
-    login: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class _ThreadCommentNode:
-    author: _ThreadAuthor | None = None
-    body: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class _ThreadComments:
-    nodes: list[_ThreadCommentNode] = field(default_factory=list)
-
-
-@dataclass(frozen=True, slots=True)
-class _PageInfo:
-    has_next_page: Annotated[bool, Field(alias="hasNextPage")] = False
-    end_cursor: Annotated[str | None, Field(alias="endCursor")] = None
-
-
-@dataclass(frozen=True, slots=True)
-class _ReviewThreadNode:
-    id: str = ""
-    is_resolved: Annotated[bool, Field(alias="isResolved")] = False
-    comments: _ThreadComments = field(default_factory=_ThreadComments)
-
-
-@dataclass(frozen=True, slots=True)
-class _ReviewThreads:
-    nodes: list[_ReviewThreadNode] = field(default_factory=list)
-    page_info: Annotated[_PageInfo, Field(alias="pageInfo")] = field(default_factory=_PageInfo)
-
-
-@dataclass(frozen=True, slots=True)
-class _GqlPullRequest:
-    review_threads: Annotated[_ReviewThreads, Field(alias="reviewThreads")] = field(default_factory=_ReviewThreads)
-
-
-@dataclass(frozen=True, slots=True)
-class _GqlRepository:
-    pull_request: Annotated[_GqlPullRequest | None, Field(alias="pullRequest")] = None
-
-
-@dataclass(frozen=True, slots=True)
-class _GqlData:
-    repository: _GqlRepository | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class _GqlResponse:
-    data: _GqlData | None = None
-
-
 @app.command()
 def verify_pr_checks(
     pr: str = typer.Argument(..., help="PR number or branch name"),
@@ -357,13 +302,7 @@ def verify_pr_checks(
             console.print(f"  • [yellow]{name}: {state}[/yellow]")
         sys.exit(1)
 
-    # Verify all conversation threads are resolved before merging
-    owner, repo_name_part = target_repo.split("/", 1) if "/" in target_repo else ("", target_repo)
-    if not owner:
-        console.print(f"[bold red]❌ Cannot verify conversation threads: invalid repo '{target_repo}'[/bold red]")
-        sys.exit(1)
-
-    # Resolve PR number if a branch name or URL was passed
+    # Resolve a branch name or URL before querying the review-thread connection.
     pr_number: int | None = int(pr) if pr.isdigit() else None
     if pr_number is None:
         view_res = subprocess.run(
@@ -371,105 +310,14 @@ def verify_pr_checks(
             capture_output=True,
             text=True,
         )
-        if view_res.returncode != 0:
-            console.print(
-                f"[bold red]❌ Failed to resolve PR '{pr}' in {target_repo}: {view_res.stderr.strip()}[/bold red]"
-            )
-            sys.exit(1)
-        parsed_view = try_decode_json(_GhPrViewNumber, view_res.stdout)
-        if not parsed_view or parsed_view.number <= 0:
-            console.print(f"[bold red]❌ Could not parse PR number for '{pr}' in {target_repo}[/bold red]")
+        parsed_view = try_decode_json(_GhPrViewNumber, view_res.stdout) if view_res.returncode == 0 else None
+        if parsed_view is None or parsed_view.number <= 0:
+            console.print(f"[bold red]Failed to resolve PR '{pr}' in {target_repo}[/bold red]")
             sys.exit(1)
         pr_number = parsed_view.number
-
-    gql_query = """
-    query($owner: String!, $repo: String!, $pr: Int!, $cursor: String) {
-      repository(owner: $owner, name: $repo) {
-        pullRequest(number: $pr) {
-          reviewThreads(first: 100, after: $cursor) {
-            pageInfo {
-              hasNextPage
-              endCursor
-            }
-            nodes {
-              id
-              isResolved
-              comments(first: 1) {
-                nodes {
-                  author { login }
-                  body
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    """
-    cursor: str | None = None
-    all_threads: list[_ReviewThreadNode] = []
-
-    while True:
-        cmd_args = [
-            "gh",
-            "api",
-            "graphql",
-            "-f",
-            f"query={gql_query}",
-            "-F",
-            f"owner={owner}",
-            "-F",
-            f"repo={repo_name_part}",
-            "-F",
-            f"pr={pr_number}",
-        ]
-        if cursor:
-            cmd_args.extend(["-F", f"cursor={cursor}"])
-
-        gql_res = subprocess.run(
-            cmd_args,
-            capture_output=True,
-            text=True,
-        )
-        if gql_res.returncode != 0:
-            console.print(
-                f"[bold red]❌ Failed to query review threads for PR {pr_number} in {target_repo}: "
-                f"{gql_res.stderr.strip()}[/bold red]"
-            )
-            sys.exit(1)
-
-        parsed_gql = try_decode_json(_GqlResponse, gql_res.stdout)
-        if (
-            not parsed_gql
-            or not parsed_gql.data
-            or not parsed_gql.data.repository
-            or not parsed_gql.data.repository.pull_request
-        ):
-            msg = (
-                f"[bold red]❌ Failed to parse review threads GraphQL response for "
-                f"PR {pr_number} in {target_repo}[/bold red]"
-            )
-            console.print(msg)
-            sys.exit(1)
-
-        threads_data = parsed_gql.data.repository.pull_request.review_threads
-        all_threads.extend(threads_data.nodes)
-
-        if not threads_data.page_info.has_next_page:
-            break
-        cursor = threads_data.page_info.end_cursor
-
-    unresolved = [t for t in all_threads if not t.is_resolved]
-    if unresolved:
-        msg = (
-            f"[bold red]❌ BLOCKED: PR {pr} in {target_repo} has "
-            f"{len(unresolved)} unresolved conversation thread(s)![/bold red]"
-        )
-        console.print(msg)
-        for t in unresolved:
-            author = t.comments.nodes[0].author.login if t.comments.nodes and t.comments.nodes[0].author else "unknown"
-            console.print(f"  • Thread {t.id} by @{author} is unresolved")
-        console.print("[dim]All conversation threads must be resolved before merging.[/dim]")
+    threads = inspect_review_threads(target_repo, pr_number)
+    if not threads.is_aligned:
+        console.print(f"BLOCKED: PR {pr} in {target_repo}: {threads.message}", markup=False)
         sys.exit(1)
 
     console.print(f"[bold green]✓ All hardcoded required status checks passed for PR {pr}![/bold green]")

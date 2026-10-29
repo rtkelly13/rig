@@ -27,6 +27,7 @@ from rig.typed_json import JsonObject, JsonValue, decode_json
 # `build` / `pr-title` means renaming its jobs and updating its entry *in the same change* — flipping
 # this map first brings the repo down until the workflows catch up.
 REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
+    "rtkelly13/rig": ["ci"],
     "rtkelly13/shared-utilities": ["ci"],
     "rtkelly13/design-system": ["ci"],
     "rtkelly13/blog": ["pr-checks"],
@@ -53,6 +54,16 @@ HARDCODED_REQUIRED_CHECKS: list[str] = [
     "Lint & Typecheck",
     "Tests & Coverage",
 ]
+
+
+RULESET_NAME = "Main Branch Governance Ruleset"
+
+
+def registered_required_checks(repo_name: str) -> list[str]:
+    """Return declared check names without borrowing another repository's checks."""
+    if repo_name in REPO_REQUIRED_CHECKS_MAP:
+        return REPO_REQUIRED_CHECKS_MAP[repo_name]
+    return list(load_policy_config().required_checks(repo_name) or ())
 
 
 def get_required_checks_for_repo(repo_name: str) -> list[str]:
@@ -120,6 +131,7 @@ class RulesetInspection:
     status: str
     is_aligned: bool
     id: int | None = None
+    drift: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +213,22 @@ class _Rule:
 
 
 @dataclass(frozen=True, slots=True)
+class _RefName:
+    include: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class _Conditions:
+    ref_name: _RefName = field(default_factory=_RefName)
+
+
+@dataclass(frozen=True, slots=True)
 class _RulesetRules:
+    enforcement: str | None = None
+    target: str | None = None
+    conditions: _Conditions | None = None
+    bypass_actors: list[object] = field(default_factory=list)
     rules: list[_Rule] = field(default_factory=list[_Rule])
 
 
@@ -236,9 +263,20 @@ def ruleset_drift(repo_name: str, live_json: str) -> list[str]:
     later change: design-system's ran for months with no required checks at all, and with an
     extra-approval rule that made its owner's own PRs unmergeable.
     """
-    declared = _ruleset_shape(decode_json(_RulesetRules, json.dumps(build_ruleset_payload(repo_name))))
-    live = _ruleset_shape(decode_json(_RulesetRules, live_json))
+    wanted = decode_json(_RulesetRules, json.dumps(build_ruleset_payload(repo_name)))
+    declared = _ruleset_shape(wanted)
+    detail = decode_json(_RulesetRules, live_json)
+    live = _ruleset_shape(detail)
     drift: list[str] = []
+    enforcement = detail.enforcement
+    if enforcement != "active":
+        drift.append(f"enforcement {enforcement or 'unknown'}")
+    if detail.target != wanted.target:
+        drift.append("ruleset must target branches")
+    if detail.conditions != wanted.conditions:
+        drift.append("branch conditions differ from declared coverage")
+    if detail.bypass_actors:
+        drift.append("bypass actors can skip required conversation resolution")
     for rule_type, want in declared.items():
         have = live.get(rule_type)
         if have is None:
@@ -251,11 +289,25 @@ def ruleset_drift(repo_name: str, live_json: str) -> list[str]:
 
 def build_ruleset_payload(repo_name: str) -> JsonObject:
     """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks."""
-    req_checks: list[JsonValue] = [{"context": c} for c in get_required_checks_for_repo(repo_name)]
+    req_checks: list[JsonValue] = [{"context": c} for c in registered_required_checks(repo_name)]
+    status_checks: list[JsonValue] = (
+        [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": True,
+                    "required_status_checks": req_checks,
+                },
+            }
+        ]
+        if req_checks
+        else []
+    )
     return {
-        "name": "Main Branch Governance Ruleset",
+        "name": RULESET_NAME,
         "target": "branch",
         "enforcement": "active",
+        "bypass_actors": [],
         "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
         "rules": [
             {"type": "deletion"},
@@ -275,13 +327,7 @@ def build_ruleset_payload(repo_name: str) -> JsonObject:
                     "require_extra_approval_for_unattributed_changes": False,
                 },
             },
-            {
-                "type": "required_status_checks",
-                "parameters": {
-                    "strict_required_status_checks_policy": True,
-                    "required_status_checks": req_checks,
-                },
-            },
+            *status_checks,
         ],
     }
 
@@ -365,7 +411,7 @@ def inspect_branch_protection(
         conversation_resolution = protection.required_conversation_resolution.enabled
         force_pushes_allowed = protection.allow_force_pushes.enabled
         actual_checks = protection.required_status_checks.contexts or []
-        expected_checks = get_required_checks_for_repo(repo_name)
+        expected_checks = registered_required_checks(repo_name)
         checks_enforced = set(expected_checks).issubset(set(actual_checks))
 
         is_aligned = (
@@ -403,7 +449,7 @@ def align_branch_protection(
     repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False
 ) -> AlignResult:
     """Applies branch protection payload (blocking direct pushes, enforcing linear history)."""
-    contexts: list[JsonValue] = list(get_required_checks_for_repo(repo_name))
+    contexts: list[JsonValue] = list(registered_required_checks(repo_name))
     payload: JsonObject = {
         "required_status_checks": {
             "strict": True,
@@ -451,11 +497,10 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesRe
     `warnings` is shape — a name that breaks the lexicon — and is advisory.
     See docs/repo-governance/required-checks.md.
     """
-    required = get_required_checks_for_repo(repo_name)
+    required = registered_required_checks(repo_name)
     declared = discover_pr_check_names(repo_path)
-    # An unregistered repo silently inherits this project's own check names, which fits only a repo
-    # shaped like this one. That fallback hid two broken repos; reported explicitly now.
-    registered = repo_name in REPO_REQUIRED_CHECKS_MAP
+    # Unregistered repositories require no check names until their workflows are registered.
+    registered = bool(required)
 
     if not declared:
         return CheckNamesResult(
@@ -484,16 +529,28 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesRe
 
 
 def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
-    """Inspects if Main Branch Governance Ruleset exists and is active on GitHub."""
+    """Read the managed ruleset and check its enforcement and declared rules."""
     try:
         res = subprocess.run(["gh", "api", f"repos/{repo_name}/rulesets"], capture_output=True, text=True, check=True)
-        for r in decode_json(list[_Ruleset], res.stdout):
-            if r.name == "Main Branch Governance Ruleset" and r.enforcement == "active":
-                return RulesetInspection(status="ACTIVE", is_aligned=True, id=r.id)
-        return RulesetInspection(status="MISSING", is_aligned=False)
+        named = [r for r in decode_json(list[_Ruleset], res.stdout) if r.name == RULESET_NAME and r.id is not None]
+        if not named:
+            return RulesetInspection(status="MISSING", is_aligned=False)
+        chosen = next((r for r in named if r.enforcement == "active"), named[0])
+        detail = subprocess.run(
+            ["gh", "api", f"repos/{repo_name}/rulesets/{chosen.id}"], capture_output=True, text=True, check=True
+        )
+        drift = tuple(ruleset_drift(repo_name, detail.stdout))
+        return RulesetInspection(
+            status=f"DRIFTED: {'; '.join(drift)}" if drift else "ACTIVE",
+            is_aligned=not drift,
+            id=chosen.id,
+            drift=drift,
+        )
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
             return RulesetInspection(status="N/A (Private Repo)", is_aligned=True)
+        return RulesetInspection(status="error", is_aligned=False)
+    except (OSError, ValidationError):
         return RulesetInspection(status="error", is_aligned=False)
 
 
@@ -503,20 +560,15 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
     if existing.status == "N/A (Private Repo)":
         return AlignResult(status="skipped (private repo restriction)")
 
-    cmd_type = "POST"
+    if existing.status == "error":
+        return AlignResult(status="error", error="could not read the existing rulesets")
+    if existing.is_aligned:
+        return AlignResult(status="already_active")
+    cmd_type = "PUT" if existing.id is not None else "POST"
     api_endpoint = f"repos/{repo_name}/rulesets"
-    ruleset_id = existing.id
-    drift: list[str] = []
-    if ruleset_id:
-        cmd_type = "PUT"
-        api_endpoint = f"repos/{repo_name}/rulesets/{ruleset_id}"
-        try:
-            live = subprocess.run(["gh", "api", api_endpoint], capture_output=True, text=True, check=True)
-        except subprocess.CalledProcessError as e:
-            return AlignResult(status="error", error=stderr_text(e).strip())
-        drift = ruleset_drift(repo_name, live.stdout)
-        if not drift:
-            return AlignResult(status="already_active")
+    if existing.id is not None:
+        api_endpoint += f"/{existing.id}"
+    drift = existing.drift
 
     if dry_run:
         return AlignResult(status="dry_run", action=cmd_type, drift=tuple(drift))
@@ -529,7 +581,7 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
             text=True,
             check=True,
         )
-        return AlignResult(status="success", ruleset="Main Branch Governance Ruleset")
+        return AlignResult(status="success", ruleset=RULESET_NAME)
     except subprocess.CalledProcessError as e:
         if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
             return AlignResult(status="skipped (private repo restriction)")

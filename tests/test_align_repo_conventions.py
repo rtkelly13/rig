@@ -34,6 +34,7 @@ from rig.repo_governance.github_rulesets import (
     AlignResult,
     BranchProtectionResult,
     RepoSettingsResult,
+    RulesetInspection,
     align_github_ruleset,
     ruleset_drift,
 )
@@ -298,7 +299,8 @@ def test_align_npmrc_creates_file(tmp_path: pathlib.Path):
     assert "@rtkelly13:registry=https://npm.pkg.github.com" in (tmp_path / ".npmrc").read_text(encoding="utf-8")
 
 
-def test_status_command_aligned(tmp_path: pathlib.Path):
+@pytest.mark.parametrize("ruleset_aligned", [True, False])
+def test_status_command_aligned(tmp_path: pathlib.Path, ruleset_aligned: bool):
     (tmp_path / ".git").mkdir()
     with (
         patch(
@@ -316,6 +318,12 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(
+                status="ACTIVE" if ruleset_aligned else "DRIFTED: review threads", is_aligned=ruleset_aligned, id=1
+            ),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",
@@ -347,7 +355,7 @@ def test_status_command_aligned(tmp_path: pathlib.Path):
         result = runner.invoke(app, ["status", str(tmp_path)])
         assert result.exit_code == 0
         assert "STATUS / PLAN" in result.output
-        assert "ALIGNED" in result.output
+        assert ("ALIGNED" if ruleset_aligned else "DRIFTED") in result.output
 
 
 def test_status_command_drifted(tmp_path: pathlib.Path):
@@ -368,6 +376,10 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",
@@ -393,7 +405,8 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
         assert "DRIFTED" in result.output
 
 
-def test_audit_command_success(tmp_path: pathlib.Path):
+@pytest.mark.parametrize("ruleset_aligned", [True, False])
+def test_audit_command_success(tmp_path: pathlib.Path, ruleset_aligned: bool):
     (tmp_path / ".git").mkdir()
     with (
         patch(
@@ -411,6 +424,12 @@ def test_audit_command_success(tmp_path: pathlib.Path):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(
+                status="ACTIVE" if ruleset_aligned else "DRIFTED: review threads", is_aligned=ruleset_aligned, id=1
+            ),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",
@@ -440,8 +459,8 @@ def test_audit_command_success(tmp_path: pathlib.Path):
         ),
     ):
         result = runner.invoke(app, ["audit", str(tmp_path)])
-        assert result.exit_code == 0
-        assert "FULLY COMPLIANT" in result.output
+        assert result.exit_code == (0 if ruleset_aligned else 1)
+        assert ("FULLY COMPLIANT" if ruleset_aligned else "GitHub Ruleset: DRIFTED") in result.output
 
 
 def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
@@ -515,6 +534,10 @@ def test_status_command_base_branch_drift(tmp_path: pathlib.Path):
             return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
+        ),
+        patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
@@ -541,7 +564,7 @@ def test_status_command_base_branch_drift(tmp_path: pathlib.Path):
             return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
         ),
     ):
-        result = runner.invoke(app, ["status", str(tmp_path)], env={"COLUMNS": "200"})
+        result = runner.invoke(app, ["status", str(tmp_path)], env={"COLUMNS": "260"})
         assert result.exit_code == 0
         assert "DRIFTED" in result.output
         assert "master" in result.output
@@ -574,6 +597,10 @@ def test_audit_command_failure_base_branch_drift(tmp_path: pathlib.Path):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",
@@ -1055,13 +1082,14 @@ class TestInspectCheckNames:
         assert res.is_aligned is True
 
     @pytest.mark.ci
-    def test_an_unregistered_repo_is_reported_as_inheriting_the_fallback(self, tmp_path):
+    def test_an_unregistered_repo_has_no_borrowed_checks(self, tmp_path):
         """How Resultful and Parquet.TypeProvider went unnoticed: they matched no key at all."""
         repo = self._repo(tmp_path, "build", "pr-title")
         res = inspect_check_names(repo, "owner/never-registered")
         assert res.registered is False
-        assert res.is_aligned is False
-        assert res.missing == ("Lint & Typecheck", "Tests & Coverage")
+        assert res.is_aligned is True
+        assert res.required == ()
+        assert res.missing == ()
 
 
 class TestRequiredChecksMapMatchesReality:
@@ -1118,7 +1146,7 @@ class TestEnforceRefusesStaleCheckNames:
             patch(
                 "rig.repo_governance.cli_repo_checks.align_branch_protection",
                 return_value=AlignResult(status="success"),
-            ),
+            ) as mock_protection,
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
             patch("rig.repo_governance.cli_repo_checks.align_agents_md"),
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
@@ -1129,6 +1157,7 @@ class TestEnforceRefusesStaleCheckNames:
             result = CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_not_called()
+        mock_protection.assert_not_called()
         assert "refusing to set required checks" in result.output
 
     @pytest.mark.ci
@@ -1149,7 +1178,7 @@ class TestEnforceRefusesStaleCheckNames:
             patch(
                 "rig.repo_governance.cli_repo_checks.align_branch_protection",
                 return_value=AlignResult(status="success"),
-            ),
+            ) as mock_protection,
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
             patch("rig.repo_governance.cli_repo_checks.align_agents_md"),
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
@@ -1160,6 +1189,7 @@ class TestEnforceRefusesStaleCheckNames:
             result = CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_not_called()
+        mock_protection.assert_not_called()
         output = " ".join(result.output.split())
         assert "refusing to set required checks" in output
         assert "no pull_request workflow" in output
@@ -1188,7 +1218,7 @@ class TestEnforceRefusesStaleCheckNames:
             patch(
                 "rig.repo_governance.cli_repo_checks.align_branch_protection",
                 return_value=AlignResult(status="success"),
-            ),
+            ) as mock_protection,
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
             patch("rig.repo_governance.cli_repo_checks.align_agents_md"),
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
@@ -1199,6 +1229,7 @@ class TestEnforceRefusesStaleCheckNames:
             CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_called_once()
+        mock_protection.assert_called_once()
 
 
 class TestRulesetPayloadDeclaresEveryPullRequestParameter:
@@ -1260,7 +1291,8 @@ class TestRulesetDrift:
             if r["type"] == "required_status_checks":
                 for check in r["parameters"]["required_status_checks"]:
                     check["integration_id"] = 15368
-        return json.dumps({"id": 1, "name": "Main Branch Governance Ruleset", "rules": rules})
+        payload["rules"] = rules
+        return json.dumps(payload)
 
     @pytest.mark.ci
     def test_a_ruleset_matching_the_declaration_has_no_drift(self):

@@ -16,6 +16,7 @@ from rig.repo_governance.github_rulesets import (
     BranchProtectionResult,
     CheckNamesResult,
     RepoSettingsResult,
+    RulesetInspection,
 )
 from rig.repo_governance.gitignore_manager import GitignoreInspection
 from rig.repo_governance.policy_config import PolicyConfig
@@ -141,6 +142,10 @@ def test_audit_fails_on_owner_drift(tmp_path: pathlib.Path, mock_policy: PolicyC
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
             return_value=BranchProtectionResult(is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",

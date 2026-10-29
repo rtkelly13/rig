@@ -23,6 +23,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from rig.repo_governance.github_rulesets import get_required_checks_for_repo
+from rig.repo_governance.review_threads import inspect_review_threads
 from rig.typed_json import try_decode_json
 
 
@@ -258,7 +259,10 @@ def update_behind_pr(pr: PRItem) -> PRActionResult:
 
 
 def merge_ready_pr(pr: PRItem) -> PRActionResult:
-    """Squash-merges a ready PR and deletes its branch."""
+    """Squash-merge after checking conversations, including on repos without native protection."""
+    threads = inspect_review_threads(pr.repo, pr.number)
+    if not threads.is_aligned:
+        return PRActionResult(ok=False, message=f"Blocked {pr.short_ref}: {threads.message}")
     cmd = [
         "gh",
         "pr",

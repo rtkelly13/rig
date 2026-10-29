@@ -46,7 +46,9 @@ matched no key at all and silently inherited the fallback names:
 | `rtkelly13/Parquet.TypeProvider` | *fallback* — `Lint & Typecheck`, `Tests & Coverage` | `build`, `pr-title` |
 
 `Resultful` was keyed under `Resultfinder/Resultful`, an owner that does not exist. Both were one
-`enforce --all` from being permanently unmergeable.
+`enforce --all` from being permanently unmergeable. Enforcement now uses only registered check names
+from the map or policy config, for both rulesets and branch protection. Unregistered repositories
+still require resolved review threads, with no invented CI requirements.
 
 ## Smoke on every push, full regression before merge
 

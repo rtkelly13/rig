@@ -20,7 +20,9 @@ from rig.repo_governance.github_rulesets import (
     align_github_ruleset,
     inspect_branch_protection,
     inspect_check_names,
+    inspect_github_ruleset,
     inspect_repo_settings,
+    registered_required_checks,
 )
 from rig.repo_governance.gitignore_manager import (
     align_gitignore,
@@ -76,6 +78,7 @@ def status(
     table.add_column("Base Branch", style="bold")
     table.add_column("Repo Settings", style="bold")
     table.add_column("Branch Protection", style="bold")
+    table.add_column("GitHub Ruleset", style="bold")
     table.add_column("NPMRC Status", style="bold")
     table.add_column("AGENTS.md", style="bold")
     table.add_column("Pinned SHAs", style="bold")
@@ -96,6 +99,7 @@ def status(
                 "-",
                 "-",
                 "-",
+                "-",
                 f"[dim]{exist_res.status}[/dim]",
             )
             continue
@@ -105,6 +109,7 @@ def status(
         expected_branch = cfg.expected_base_branch(target.name)
         repo_res = inspect_repo_settings(repo_name, expected_branch=expected_branch)
         prot_res = inspect_branch_protection(repo_name, branch=expected_branch, allow_force_pushes=allow_force_push)
+        ruleset_res = inspect_github_ruleset(repo_name)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
         gitignore_res = inspect_gitignore(target)
@@ -133,6 +138,12 @@ def status(
         else:
             prot_str = "[red]DRIFTED[/red]"
 
+        if "N/A" in ruleset_res.status:
+            ruleset_str = f"[yellow]{ruleset_res.status}[/yellow]"
+        elif ruleset_res.is_aligned:
+            ruleset_str = "[green]ACTIVE (+THREADS RESOLVED)[/green]"
+        else:
+            ruleset_str = f"[red]{ruleset_res.status}[/red]"
         npmrc_str = f"[green]{npmrc_res.status}[/green]" if npmrc_res.is_aligned else f"[red]{npmrc_res.status}[/red]"
         agents_str = (
             f"[green]{agents_res.status}[/green]" if agents_res.is_aligned else f"[red]{agents_res.status}[/red]"
@@ -148,6 +159,7 @@ def status(
             owner_res.is_aligned
             and repo_res.is_aligned
             and prot_res.is_aligned
+            and ruleset_res.is_aligned
             and npmrc_res.is_aligned
             and agents_res.is_aligned
             and gitignore_res.is_aligned
@@ -166,6 +178,7 @@ def status(
             base_branch_str,
             settings_str,
             prot_str,
+            ruleset_str,
             npmrc_str,
             agents_str,
             pinned_str,
@@ -208,6 +221,7 @@ def audit(
         expected_branch = cfg.expected_base_branch(target.name)
         repo_res = inspect_repo_settings(repo_name, expected_branch=expected_branch)
         prot_res = inspect_branch_protection(repo_name, branch=expected_branch, allow_force_pushes=allow_force_push)
+        ruleset_res = inspect_github_ruleset(repo_name)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
         gitignore_res = inspect_gitignore(target)
@@ -221,6 +235,7 @@ def audit(
             owner_res.is_aligned
             and repo_res.is_aligned
             and prot_res.is_aligned
+            and ruleset_res.is_aligned
             and npmrc_res.is_aligned
             and agents_res.is_aligned
             and gitignore_res.is_aligned
@@ -260,6 +275,8 @@ def audit(
                     reasons.append(f"allow_force_pushes != {allow_force_push}")
                 reason_str = f" ({', '.join(reasons)})" if reasons else ""
                 console.print(f"   - Branch protection on '{expected_branch}' not enforced{reason_str}")
+            if not ruleset_res.is_aligned:
+                console.print(f"   - GitHub Ruleset: {ruleset_res.status}")
             if not npmrc_res.is_aligned:
                 console.print(f"   - .npmrc status: {npmrc_res.status}")
             if not agents_res.is_aligned:
@@ -385,15 +402,15 @@ def enforce(
 
         expected_branch = cfg.expected_base_branch(target.name)
         repo_res = align_github_repo_settings(repo_name, expected_branch=expected_branch, dry_run=dry_run)
-        prot_res = align_branch_protection(
-            repo_name, branch=expected_branch, allow_force_pushes=allow_force_push, dry_run=dry_run
-        )
-
         # Refuse to push a required check no `pull_request` job declares — the one mutation here
         # with no local undo, since recovery means editing the ruleset in the GitHub UI. Everything
         # else on this row still runs. See docs/repo-governance/required-checks.md.
         names_res = inspect_check_names(target, repo_name)
-        if names_res.status == "no_pr_workflows" and names_res.required:
+        # A repo with no registered checks gets a ruleset without a status-checks rule, so there is
+        # nothing to verify against its workflows; it still gets the resolved-threads requirement.
+        if not registered_required_checks(repo_name):
+            ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
+        elif names_res.status == "no_pr_workflows" and names_res.required:
             console.print(
                 f"[bold red]✗ {repo_name}: refusing to set required checks {list(names_res.required)} — "
                 "no pull_request workflow exists to report them[/bold red]"
@@ -411,6 +428,12 @@ def enforce(
             ruleset_res = AlignResult(status="blocked_stale_check_names")
         else:
             ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
+        if ruleset_res.status.startswith("blocked_"):
+            prot_res = AlignResult(status=ruleset_res.status)
+        else:
+            prot_res = align_branch_protection(
+                repo_name, branch=expected_branch, allow_force_pushes=allow_force_push, dry_run=dry_run
+            )
         npmrc_res = align_npmrc(target, dry_run=dry_run)
         agents_res = align_agents_md(target, dry_run=dry_run)
         gitignore_res = align_gitignore(target, dry_run=dry_run)
@@ -612,11 +635,6 @@ def check_names(
         if res.missing:
             drifted.append(repo_name)
             console.print(f"[bold red]✗ {target.name} ({repo_name})[/bold red]")
-            if not res.registered:
-                console.print(
-                    "   [red]not in REPO_REQUIRED_CHECKS_MAP — the names below are an inherited "
-                    "default, not this repo's[/red]"
-                )
             for name in res.missing:
                 console.print(f"   [red]required check {name!r} is declared by no pull_request job[/red]")
             console.print(f"   [dim]declared: {sorted(res.declared)}[/dim]")

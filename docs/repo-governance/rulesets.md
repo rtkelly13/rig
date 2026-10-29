@@ -64,3 +64,43 @@ To apply only the ruleset, without the rest of `enforce` (repo settings, branch 
 uv run python -c "from rig.repo_governance.github_rulesets import align_github_ruleset as a; \
 print(a('<owner/repo>', dry_run=True))"   # then again without dry_run
 ```
+
+## Review threads must be resolved before merge
+
+The managed ruleset sets `required_review_thread_resolution: true` on its `pull_request` rule, so a
+PR cannot merge while any review conversation, human or bot, is unresolved. Branch protection sets
+the same thing as `required_conversation_resolution`.
+
+- **`status` checks it.** The GitHub Ruleset column reads the ruleset's own rules, not only whether it
+  exists. A ruleset that is disabled, has no `pull_request` rule, or no longer requires resolved
+  threads shows as `DRIFTED: …` and counts against overall alignment. Before this, a ruleset that
+  merely existed passed.
+- **`enforce` repairs it in place.** A drifted ruleset is updated by id with `PUT`, and that includes a
+  disabled one, which used to get a duplicate created alongside it. A missing ruleset is created.
+- **Unregistered repos still get it.** A repo with no registered required checks gets the ruleset
+  without a `required_status_checks` rule, instead of this project's own check names, which no job of
+  theirs reports and which would block every PR. So resolved threads can be required everywhere
+  without guessing at check names.
+- **Private repos on GitHub Free can't have it.** GitHub offers neither rulesets nor branch protection
+  there. An upgrade error is reported as `N/A (Private Repo)`. An empty ruleset list only means
+  `MISSING`; it does not establish the account's plan or whether creating a rule is supported.
+  The CLI preflight still works when native protection is unavailable.
+
+`status` and `audit` compare all declared rules, enforcement, branch coverage and bypass actors.
+A ruleset aimed at another branch or allowing actors to bypass it is drift too. `enforce` checks
+registered CI names before writing either a ruleset or branch protection.
+
+`repo-governance verify-pr-checks <number-or-branch-or-URL> --repo <owner/repo>` also reads every
+page of review threads. Unresolved human, bot and outdated threads block; missing data, GraphQL
+errors and broken pagination block as well. `pr-triage --merge-ready` uses the same check immediately
+before each merge, including on private repositories. This is a CLI safeguard; it cannot enforce
+merges through GitHub's UI when native branch protection is unavailable.
+
+General PR timeline comments have no resolved state and are outside GitHub's review-thread gate.
+Review findings that should block merging must be posted as review threads.
+
+The October 2026 rollout verified native conversation resolution on all 18 enabled, non-archived
+managed repositories, including private `rig`, `obsidian-vault` and `hearth`. This supersedes the
+private-repository exclusions recorded in the original rollout. The two demonstration repositories
+(`MySQLEFConcurrencyBug` and `AWSBatch-MapReduce`) received the missing rulesets too. Only the
+conversation rule was added to the vault and hearth; their workflows were not assigned CI check names.
