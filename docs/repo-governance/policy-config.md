@@ -46,10 +46,13 @@ are appended, so `enforce` is idempotent.
 | --- | --- | --- |
 | `manage_forks` | `false` | Forks are skipped. |
 | `require_push_access` | `true` | Repos you cannot push to are skipped. |
+| `exempt` | `false` | Set by a profile to opt its repos out entirely. |
 
 **A repo named in any profile's `repos` list is always managed**, whatever
 those say. Listing a repo is a deliberate act; second-guessing it would make
-the config a suggestion.
+the config a suggestion. The one exception is a profile that sets
+`repo_selection.exempt`: `demos_experiments` lists demos, bug reproductions and
+experiments so that leaving them ungoverned is recorded, not accidental.
 
 This exists because a clone of someone else's repo is indistinguishable from
 your own on disk. A clone of `tailwind-nextjs-starter-blog` (now in

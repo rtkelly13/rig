@@ -271,7 +271,7 @@ def audit(
                     reasons.append("required checks not enforced")
                 if not prot_res.conversation_resolution:
                     reasons.append("conversation resolution not enforced")
-                if prot_res.force_pushes_allowed != allow_force_push:
+                if not prot_res.force_pushes_ok:
                     reasons.append(f"allow_force_pushes != {allow_force_push}")
                 reason_str = f" ({', '.join(reasons)})" if reasons else ""
                 console.print(f"   - Branch protection on '{expected_branch}' not enforced{reason_str}")
@@ -303,6 +303,10 @@ def audit(
                 console.print(f"   [dim]· check name {name!r}: {'; '.join(warns)}[/dim]")
 
     console.print("\n" + "=" * 50)
+    if total_scanned == 0:
+        # `--org rtkelly-labs` once reported "All 0 repositories are fully compliant" with no clones present.
+        console.print("[bold red]AUDIT FAILED: no repositories found to audit.[/bold red]")
+        sys.exit(1)
     if drift_count == 0:
         console.print(
             f"[bold green]SUCCESS: All {total_scanned} repositories are fully compliant with conventions![/bold green]"

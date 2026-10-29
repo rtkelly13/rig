@@ -31,7 +31,13 @@ def personal_repos_dir() -> pathlib.Path:
     override = os.environ.get(_PERSONAL_DIR_ENV)
     if override:
         return pathlib.Path(override).expanduser()
-    return pathlib.Path(__file__).resolve().parents[3].parent
+    checkout = pathlib.Path(__file__).resolve().parents[3]
+    # A worktree in <clone>/temp/ sits deeper than the clone, so its parent is not the estate. The
+    # code root is the ancestor holding both AGENTS.md and personal/.
+    for ancestor in checkout.parents:
+        if (ancestor / "AGENTS.md").is_file() and (ancestor / "personal").is_dir():
+            return ancestor / "personal"
+    return checkout.parent
 
 
 def estate_clones() -> list[pathlib.Path]:

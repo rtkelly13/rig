@@ -16,7 +16,7 @@ from rig.repo_governance.align_repo_conventions import (
 )
 from rig.repo_governance.license_manager import align_license, inspect_license
 from rig.repo_governance.oss_templates import sync_oss_templates
-from rig.repo_governance.policy_config import ManageDecision, PolicyConfig, load_policy_config
+from rig.repo_governance.policy_config import ManageDecision, PolicyConfig, load_policy_config, should_manage_repo
 
 runner = CliRunner()
 
@@ -94,6 +94,23 @@ def test_shipped_config_rtkelly_labs_profile():
     assert cfg.has_policy(".github", "license")
     assert cfg.has_policy(".github", "community_templates")
     assert cfg.has_policy(".github", "security_policy")
+
+
+@pytest.mark.ci
+def test_shipped_config_demos_are_exempt_and_docs_is_governed():
+    cfg = load_policy_config()
+    for demo in ("MySQLEFConcurrencyBug", "AWSBatch-MapReduce"):
+        decision = should_manage_repo(
+            rules=cfg.repo_selection(demo), registered=cfg.is_registered(demo), is_fork=False, permission="ADMIN"
+        )
+        assert decision.managed is False
+        assert "exempt" in decision.reason
+    docs = should_manage_repo(
+        rules=cfg.repo_selection("docs"), registered=cfg.is_registered("docs"), is_fork=False, permission="ADMIN"
+    )
+    assert docs.managed is True
+    # docs' only pull_request job is `build`; the fallback names would make it unmergeable.
+    assert cfg.required_checks("docs") == ("build",)
 
 
 @pytest.mark.ci

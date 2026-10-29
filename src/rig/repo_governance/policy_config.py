@@ -239,10 +239,11 @@ class EnvironmentSpec:
 
 @dataclass(frozen=True)
 class RepoSelectionRules:
-    """Whether governance should touch a repo at all (opt out of forks/unowned)."""
+    """Whether governance should touch a repo at all (opt out of forks/unowned, or a whole profile via `exempt`)."""
 
     manage_forks: bool = False
     require_push_access: bool = True
+    exempt: bool = False
 
 
 @dataclass(frozen=True)
@@ -445,11 +446,12 @@ def should_manage_repo(
 ) -> ManageDecision:
     """Decide whether governance applies. Pure — all facts are supplied.
 
-    An explicit profile entry wins over every other rule: listing a repo is a
-    deliberate act, and second-guessing it would make the config a suggestion.
+    An explicit profile entry wins over every other rule, including one marking its repos exempt:
+    listing a repo is a deliberate act, and second-guessing it would make the config a suggestion.
     """
     if registered:
-        return ManageDecision(True)
+        reason = "exempt (its profile opts out of governance)" if rules.exempt else ""
+        return ManageDecision(not rules.exempt, reason)
     if is_fork and not rules.manage_forks:
         return ManageDecision(False, "fork (add it to a profile to manage it)")
     if rules.require_push_access and permission.upper() not in push_permissions:

@@ -36,6 +36,7 @@ from rig.repo_governance.github_rulesets import (
     RepoSettingsResult,
     RulesetInspection,
     align_github_ruleset,
+    registered_required_checks,
     ruleset_drift,
 )
 from rig.repo_governance.gitignore_manager import GitignoreInspection
@@ -236,6 +237,92 @@ def test_inspect_branch_protection_private_repo():
         assert res.is_aligned is True
         assert res.status == "N/A (Private Repo - Setup via Web UI)"
         assert res.url == "https://github.com/rtkelly13/shared-utilities/settings/branches"
+
+
+_NOT_PROTECTED = subprocess.CalledProcessError(1, ["gh"], stderr='{"message":"Branch not protected"} (HTTP 404)')
+
+
+def _protection_api(
+    rules: list[dict[str, object]],
+    classic: dict[str, object] | None = None,
+    pages: list[list[dict[str, object]]] | None = None,
+):
+    """Answers the rules endpoint with *rules* (or slurped *pages*) and the classic one with *classic*, or a 404."""
+
+    def side_effect(cmd: list[str], **kwargs: object) -> MagicMock:
+        if "/rules/branches/" in cmd[-1]:
+            return MagicMock(stdout=json.dumps(pages if pages is not None else [rules]))
+        if classic is None:
+            raise _NOT_PROTECTED
+        return MagicMock(stdout=json.dumps(classic))
+
+    return side_effect
+
+
+def _governance_rules(repo: str, *, thread_resolution: bool = True) -> list[dict[str, object]]:
+    checks = [{"context": c} for c in registered_required_checks(repo)]
+    return [
+        {"type": "required_linear_history"},
+        {"type": "pull_request", "parameters": {"required_review_thread_resolution": thread_resolution}},
+        {"type": "required_status_checks", "parameters": {"required_status_checks": checks}},
+    ]
+
+
+def test_inspect_branch_protection_ruleset_only_is_aligned():
+    """Parquet.TypeProvider and Diffra: no classic protection, everything enforced by the ruleset."""
+    repo = "rtkelly-labs/Diffra"
+    with patch("subprocess.run", side_effect=_protection_api(_governance_rules(repo))):
+        res = inspect_branch_protection(repo, "main")
+    assert res.is_aligned is True
+    assert res.conversation_resolution is True
+    assert res.force_pushes_ok is True
+
+
+def test_inspect_branch_protection_ruleset_without_thread_resolution_is_drift():
+    repo = "rtkelly-labs/Diffra"
+    with patch("subprocess.run", side_effect=_protection_api(_governance_rules(repo, thread_resolution=False))):
+        res = inspect_branch_protection(repo, "main")
+    assert res.is_aligned is False
+    assert res.conversation_resolution is False
+
+
+def test_inspect_branch_protection_rule_fills_a_classic_gap():
+    repo = "rtkelly13/design-system"
+    classic = {
+        "required_linear_history": {"enabled": True},
+        "required_pull_request_reviews": {},
+        "allow_force_pushes": {"enabled": True},
+        "required_conversation_resolution": {"enabled": False},
+        "required_status_checks": {"contexts": get_required_checks_for_repo(repo)},
+    }
+    rules = [{"type": "pull_request", "parameters": {"required_review_thread_resolution": True}}]
+    with patch("subprocess.run", side_effect=_protection_api(rules, classic)):
+        res = inspect_branch_protection(repo, "main")
+    assert res.is_aligned is True
+
+
+def test_inspect_branch_protection_combines_rules_from_every_ruleset():
+    """A second ruleset's pull_request rule applies too; reading only the first missed its thread requirement."""
+    repo = "rtkelly-labs/Diffra"
+    rules = _governance_rules(repo, thread_resolution=False)
+    rules.append({"type": "pull_request", "parameters": {"required_review_thread_resolution": True}})
+    with patch("subprocess.run", side_effect=_protection_api(rules)):
+        res = inspect_branch_protection(repo, "main")
+    assert res.conversation_resolution is True
+
+
+def test_inspect_branch_protection_reads_every_page_of_rules():
+    repo = "rtkelly-labs/Diffra"
+    first, *rest = _governance_rules(repo)
+    with patch("subprocess.run", side_effect=_protection_api([], pages=[[first], rest])):
+        res = inspect_branch_protection(repo, "main")
+    assert res.is_aligned is True
+
+
+def test_inspect_branch_protection_unprotected_public_repo_is_drift():
+    with patch("subprocess.run", side_effect=_protection_api([])):
+        res = inspect_branch_protection("rtkelly13/docs", "main")
+    assert res.is_aligned is False
 
 
 def test_align_github_repo_settings_execution():
@@ -719,7 +806,7 @@ def test_verify_pr_checks_all_passing():
         mock_run.side_effect = side_effect
         result = runner.invoke(app, ["verify-pr-checks", "123", "--repo", "rtkelly13/custom-unregistered"])
         assert result.exit_code == 0
-        assert "All hardcoded required status checks passed" in result.output
+        assert "every conversation thread is resolved" in result.output
 
 
 def test_verify_pr_checks_unreadable_output_exits_cleanly():
@@ -1429,3 +1516,11 @@ def test_verify_pr_checks_always_targets_the_resolved_repo():
     assert len(checks_calls) == 1
     cmd = checks_calls[0].args[0]
     assert cmd[cmd.index("--repo") + 1] == "rtkelly13/shared-utilities"
+
+
+def test_audit_with_no_repositories_fails():
+    """`--org rtkelly-labs` with no clones once printed "All 0 repositories are fully compliant"."""
+    with patch("rig.repo_governance.cli_repo_checks.resolve_target_directories", return_value=[]):
+        result = runner.invoke(app, ["audit", "--org", "rtkelly-labs"])
+    assert result.exit_code == 1
+    assert "no repositories found" in result.output

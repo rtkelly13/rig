@@ -320,7 +320,10 @@ def verify_pr_checks(
         console.print(f"BLOCKED: PR {pr} in {target_repo}: {threads.message}", markup=False)
         sys.exit(1)
 
-    console.print(f"[bold green]✓ All hardcoded required status checks passed for PR {pr}![/bold green]")
+    console.print(
+        f"[bold green]✓ All required status checks passed and every conversation thread "
+        f"is resolved for PR {pr}![/bold green]"
+    )
 
 
 @app.command()

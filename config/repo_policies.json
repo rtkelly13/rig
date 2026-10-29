@@ -152,6 +152,12 @@
     },
     "documentation_portal": {
       "description": "Public documentation portals deployed to GitHub Pages with custom domains.",
+      "expected_owner": "rtkelly-labs",
+      "allowed_owners": [
+        "rtkelly-labs"
+      ],
+      "copyright_holder": "rtkelly-labs",
+      "contact_email": "ryan@ryankelly.dev",
       "policies": [
         "squash_merge_only",
         "pinned_action_shas",
@@ -164,8 +170,21 @@
         "cname": "docs.ryankelly.dev",
         "https_enforced": true
       },
+      "required_checks": [
+        "build"
+      ],
       "repos": [
         "docs"
+      ]
+    },
+    "demos_experiments": {
+      "description": "Demos, bug reproductions and experiments. Tracked here so their exclusion is deliberate, but no conventions, branch protection or rulesets apply.",
+      "repo_selection": {
+        "exempt": true
+      },
+      "repos": [
+        "MySQLEFConcurrencyBug",
+        "AWSBatch-MapReduce"
       ]
     },
     "rtkelly_labs": {

@@ -104,3 +104,15 @@ managed repositories, including private `rig`, `obsidian-vault` and `hearth`. Th
 private-repository exclusions recorded in the original rollout. The two demonstration repositories
 (`MySQLEFConcurrencyBug` and `AWSBatch-MapReduce`) received the missing rulesets too. Only the
 conversation rule was added to the vault and hearth; their workflows were not assigned CI check names.
+
+## Branch protection counts rulesets too
+
+`inspect_branch_protection`, behind the Branch Protection column of `status` and `audit`, treats a
+requirement as enforced when either classic protection or an active ruleset carries it. It reads
+every page of the rules GitHub applies to the branch (`repos/<repo>/rules/branches/<branch>`)
+alongside `.../protection`, and combines rules of the same type from different rulesets, since all
+of them apply. Reading only the classic endpoint reported Parquet.TypeProvider and Diffra as
+missing conversation resolution while their rulesets enforced it.
+
+`allow_force_pushes` exists only in classic protection, so a branch protected by rulesets alone is
+not compared on it.
