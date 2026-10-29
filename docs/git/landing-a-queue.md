@@ -41,7 +41,7 @@ different string.
 
 The symptom is a PR that appears entirely green and still will not merge. The
 fix is to rebase so CI re-runs under current names. See
-[`repo-governance.md`](../repo-governance.md) for the naming rules themselves.
+[`repo-governance/required-checks.md`](../repo-governance/required-checks.md) for the naming rules themselves.
 
 ## The aggregate-gate trap
 

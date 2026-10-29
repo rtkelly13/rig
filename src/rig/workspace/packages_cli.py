@@ -158,7 +158,39 @@ def audit_command(
     json_output: bool = typer.Option(False, "--json", help="Output findings as JSON"),
     strict: bool = typer.Option(False, "--strict", help="Exit non-zero on any failing check"),
 ) -> None:
-    """Check each declared package's manifest, workflow, registry provenance and publish runs."""
+    """Check each declared package's manifest, workflow, registry provenance and publish runs.
+
+    Packages are the `packages` entries in config/managed-projects.json. Checks:
+
+    - repo: the declared repo redirects, so it was moved.
+    - manifest: its repository URL names another repo. Fails for npm, which
+      refuses the publish with a 422; warns for NuGet.
+    - version: warns when the manifest is ahead of the registry's latest.
+    - workflow: `auth: oidc` without `id-token: write`; warns on a token secret.
+    - login (NuGet): no job runs NuGet/login (naming any reusable workflow it
+      calls, whose file the policy must name instead), that job lacks
+      `id-token: write`, or its `user:` differs from `nuget_user`.
+    - environment (NuGet): the login job's `environment:` differs from the
+      declared `environment`.
+    - push (NuGet): warns when `nuget push` is missing, reads a secrets.NUGET_*
+      key, or lacks --skip-duplicate, so a rerun after a partial publish fails.
+    - trusted-publisher: warns when npm's latest was published with a token.
+    - provenance: the last publish recorded a different repo id or owner,
+      so the repo moved since the last publish.
+    - registry (NuGet): warns when the package does not exist (the first publish
+      needs a push-new policy) or every version is unlisted.
+    - owners (NuGet): warns when search owners lack `nuget_owner`. Search
+      reindexes only on a publish, so confirm on the package's Manage page.
+    - listed (NuGet): warns when the newest listed version is a CI build.
+    - vulnerabilities (NuGet): fails when the newest listed version has an advisory.
+    - deprecation (NuGet): warns when the newest listed version is deprecated.
+    - trust: --trust only. The npm trust config does not name the repo and workflow.
+    - policy (NuGet): not a check. The fields to enter on nuget.org, printed when
+      registry or provenance suggests the policy is missing, and always under --trust.
+    - runs: the latest completed publish runs failed.
+
+    See docs/packages.md for the publishing runbooks.
+    """
     cfg = pathlib.Path(config).resolve() if config else config_file_path()
     bindings = load_package_bindings(cfg)
     if project:

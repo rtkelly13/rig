@@ -271,7 +271,7 @@ def build_ruleset_payload(repo_name: str) -> JsonObject:
                     "required_review_thread_resolution": True,
                     # State every parameter: GitHub defaults anything omitted, so an undeclared one
                     # is reset on every `enforce`. This one made design-system#69 unmergeable by
-                    # anyone with all checks green — see docs/repo-governance.md.
+                    # anyone with all checks green — see docs/repo-governance/rulesets.md.
                     "require_extra_approval_for_unattributed_changes": False,
                 },
             },
@@ -449,7 +449,7 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesRe
 
     `missing` is drift — a required name no `pull_request` job declares — and is an error.
     `warnings` is shape — a name that breaks the lexicon — and is advisory.
-    See docs/repo-governance.md.
+    See docs/repo-governance/required-checks.md.
     """
     required = get_required_checks_for_repo(repo_name)
     declared = discover_pr_check_names(repo_path)

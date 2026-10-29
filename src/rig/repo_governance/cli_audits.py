@@ -163,7 +163,23 @@ def vercel_gating_command(
     """Audits that Vercel-linked repos do not *create* deployments for branch pushes.
 
     The Hobby quota is spent when a deployment is created, not when it builds, so
-    ``ignoreCommand`` skipping is not gating — see docs/repo-governance.md.
+    ``ignoreCommand`` skipping is not gating — see docs/repo-governance/vercel-gating.md.
+
+    Rules:
+
+    - creation-gate (error): the project creates deployments for every branch push
+      and the repo's vercel.json has no deny-all `git.deploymentEnabled` map.
+    - allowlist-has-no-deny-all (warn): a deploymentEnabled map without
+      `'**': false`, so unlisted branches still create. Vercel matches with
+      minimatch, so `'*': false` does not cover branches with a slash.
+    - budget-leak (error): deployments were observed being created off the
+      allowed refs in the window, whatever the flags say.
+    - production-stale (warn): the latest Ready production deployment does not
+      match origin/main.
+
+    Team id and window come from defaults.vercel in config/repo_policies.json.
+    The token is the Vercel CLI's own (run `vercel whoami` if it has expired);
+    VERCEL_TOKEN overrides it.
     """
     cfg = load_policy_config()
     if path and not pathlib.Path(path).expanduser().exists():
@@ -250,7 +266,14 @@ def gitignore_command(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Audit or synchronize common .gitignore rules across repositories."""
+    """Audit or synchronize common .gitignore rules across repositories.
+
+    The entries are `gitignore_entries` in config/repo_policies.json: by default
+    temp/ for scratch files and worktrees, and both TODO.md and todo.md, since
+    case-sensitive filesystems treat them as different files. Each entry's
+    `write` is appended when missing; any spelling in `satisfied_by` counts as
+    present, so --apply never adds a second spelling and is idempotent.
+    """
     targets = resolve_target_directories(path, all, org=org)
     if not targets:
         console.print("[bold red]❌ No target repositories found.[/bold red]")
@@ -326,7 +349,17 @@ def apps_command(
         help="Also audit/enforce code review tool configs (.coderabbit.yaml, codecov.yml)",
     ),
 ) -> None:
-    """Audits and governs GitHub Apps and PR reviewer integrations across organizations."""
+    """Audits and governs GitHub Apps and PR reviewer integrations across organizations.
+
+    Apps are declared under `github_apps` in config/repo_policies.json, per
+    account. `all_repos` means the policy-registered repos plus every repo GitHub
+    lists for the account, minus `disallow_repos`.
+
+    An app missing from an account cannot be installed by API: --audit prints its
+    install URL for a person to approve. Once installed, --enforce scopes the
+    missing repos into the installation. A failed GitHub lookup fails the command
+    rather than reporting the app as not installed.
+    """
     if not enforce:
         audit = True
 

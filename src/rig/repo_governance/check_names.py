@@ -8,7 +8,7 @@ ruleset, and nothing in GitHub connects the two halves. Two rules are enforced h
 2. **Shape** (a warning): check names are lowercase `snake_case` of at most two words, and
    preferably a word from `PREFERRED_CHECK_NAMES`.
 
-See `docs/repo-governance.md` for why, and for the incidents that prompted both.
+See `docs/repo-governance/required-checks.md` for why, and for the incidents that prompted both.
 """
 
 import difflib
@@ -30,7 +30,7 @@ MAX_CHECK_NAME_WORDS = 2
 
 # The shared lexicon: one canonical name per common developer task, so the same
 # job answers to the same string in every repo. Add to this rather than
-# inventing a synonym -- see docs/repo-governance.md.
+# inventing a synonym -- see docs/repo-governance/required-checks.md.
 PREFERRED_CHECK_NAMES: dict[str, str] = {
     # The aggregate gate. Depends on every other job and reports their verdict,
     # so it is the one name a ruleset should ever have to know.

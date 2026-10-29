@@ -49,5 +49,5 @@ As the estate expands, several coordination challenges emerge:
 ## References
 - [`docs/agent-consistency.md`](../agent-consistency.md)
 - [`docs/estate.md`](../estate.md)
-- [`docs/repo-governance.md`](../repo-governance.md)
+- [`docs/repo-governance/`](../repo-governance/README.md)
 - [`config/managed-projects.json`](../../config/managed-projects.json)

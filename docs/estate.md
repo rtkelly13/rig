@@ -1,6 +1,6 @@
 # `estate` — managing the code cloned on this machine
 
-**Siblings:** [`repo-governance.md`](./repo-governance.md) (GitHub-side settings) ·
+**Siblings:** [`repo-governance/`](./repo-governance/README.md) (GitHub-side settings) ·
 [`git/`](./git/) (the manual techniques this automates)
 
 Twenty-odd clones under one code root accumulate two things that pull in opposite

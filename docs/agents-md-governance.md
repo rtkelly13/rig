@@ -1,6 +1,6 @@
 # Governing `AGENTS.md` and the docs tree
 
-**Parent:** [`repo-governance.md`](./repo-governance.md) ·
+**Parent:** [`repo-governance/`](./repo-governance/README.md) ·
 **Rules:** [`agent-consistency.md`](./agent-consistency.md) ·
 **Status:** deterministic half implemented — `repo-governance agents-audit`
 

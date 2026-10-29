@@ -58,29 +58,7 @@ names the old owner, so every OIDC publish fails. npm reports it as a bare `E404
 that the package has stopped shipping. `@rtkelly13/design-system` sat at 0.12.0 for three weeks after the move to
 `rtkelly-labs` while `main` went to 0.16.0.
 
-## Checks
-
-| Check | Source | Fails when |
-| --- | --- | --- |
-| `repo` | `gh api repos/{slug}` | the declared repo redirects (it was moved; update `managed-projects.json`) |
-| `manifest` | manifest on the default branch | its repository URL names another repo. npm: **fail**, because npm verifies provenance against `repository.url` and refuses the publish with a 422. NuGet: warn |
-| `version` | manifest vs registry `latest` | warn when the manifest is ahead, with the age of the last publish |
-| `workflow` | the workflow file | `auth: oidc` without `id-token: write`. Warns on a token secret, and on `auth: token` |
-| `login` | NuGet: the job that runs `NuGet/login` | no such job (naming any reusable workflow it calls, whose file the policy must name instead), that job lacks `id-token: write`, or its `user:` differs from `nuget_user`. A `${{ secrets.X \|\| 'rtk_13' }}` fallback counts as `rtk_13`; a secret with no literal warns |
-| `environment` | NuGet: that job's `environment:` | it differs from the declared `environment` |
-| `push` | NuGet: the `nuget push` after the login | warns when missing, when the push reads a `secrets.NUGET_*` key, or without `--skip-duplicate`, so a rerun after a partial publish fails |
-| `trusted-publisher` | npm `versions[latest]._npmUser.trustedPublisher` | warn when `latest` was published by a token. The field is observed, not documented |
-| `provenance` | npm attestations, NuGet catalog `repository` | npm: `repository_owner_id` or `repository_id` differs from the live repo, meaning **the repo moved since the last publish**. NuGet: warn when the recorded URL names an old owner |
-| `registry` | NuGet flat container | warn when the package does not exist (404: the first publish needs a `push-new` policy) or every version is unlisted |
-| `owners` | NuGet search `owners` | warn when it lacks `nuget_owner` or an `owners` entry. Search reindexes on a publish, not on an owner change, so this is advisory: confirm on the package's Manage page |
-| `listed` | NuGet registration | warn when the newest listed version is a CI build (`cipr`, or `+` build metadata) |
-| `vulnerabilities` | NuGet registration | **fail** when the newest listed version carries an advisory |
-| `deprecation` | NuGet registration | warn when the newest listed version is deprecated |
-| `trust` | `npm trust list` (`--trust` only) | the trust config doesn't name the repo and workflow |
-| `policy` | NuGet, `manual` | not a check: the fields to enter at <https://www.nuget.org/account/trustedpublishing>, one per policy (packages sharing a repo, workflow and owner share one, with a package glob). Printed when `registry` or `provenance` suggests the policy is missing or stale, and for every policy under `--trust` |
-| `runs` | the workflow's completed runs | the latest completed runs failed (cancelled runs are skipped) |
-
-`--strict` exits 1 on any `fail`. `--json` prints the findings. `--project <name>` limits the run to one project.
+`uv run workspace packages audit --help` lists each check and when it fails.
 
 NuGet endpoints are resolved from the V3 service index (`https://api.nuget.org/v3/index.json`), all without auth.
 
@@ -121,6 +99,69 @@ npm can't rename or move a scoped package. Publish under the new name and deprec
 
 Don't hand-publish the real version in step 2. If you do, the step 4 rerun finds it already published and skips,
 the trust config waits for the next version bump (and may expire), and that version ships with no provenance.
+
+## Runbook: set up a new npm package
+
+The same bootstrap as a scope move, for a name that has never been published. `@rtkelly-labs/mermaid-toolkit`
+and `@rtkelly-labs/design-system` both went through it in October 2026.
+
+Before the first publish, the repository needs:
+
+- **The version only in `package.json`.** Nothing rewrites it at build or publish time. mermaid-toolkit's
+  `scripts/build.ts` set the version from a gitignored counter, so a fresh CI runner would have published
+  `0.0.1` whatever the manifest said.
+- **`repository.url` naming the publishing repo.** npm checks provenance against it and rejects a mismatch
+  with a 422.
+- **A publish workflow with `id-token: write`** that updates npm (`npm install -g npm@latest`; trusted
+  publishing needs ≥ 11.5, and Node 22 bundles an older one) and publishes with `npm publish --tag <tag>`. No
+  `NPM_TOKEN`.
+- **Prereleases on `next` (or `dev`), never `latest`.** Make the workflow fail if a version containing `-` is
+  sent to `latest`. A bare install resolves to `latest`, so install docs say `@next` until there's a stable
+  release.
+- **No `.npmrc` routing the package's scope elsewhere.** mermaid-toolkit had
+  `@rtkelly-labs:registry=https://npm.pkg.github.com`, which sends both the publish and every install to
+  GitHub Packages. The `@rtkelly13` line `enforce` writes is the only scope mapping intended.
+
+Then, in one sitting (the trust config lapses if no publish completes within about 2 days):
+
+1. `npm login`.
+2. Publish a placeholder from an empty directory: `name`, `"version": "0.0.0-bootstrap.0"`, `repository`,
+   `publishConfig.access: public`, then `npm publish --tag bootstrap`.
+3. `npm trust github <name> --repo <owner/repo> --file <workflow>.yml --allow-publish --yes`.
+4. Dispatch the publish workflow straight away, and check the version on the registry.
+
+### 2FA with a passkey
+
+Every publish and every `npm trust` call needs 2FA. A passkey approves in the browser instead of producing a
+code, and that changes how the commands can be run:
+
+- **In a normal terminal**, npm prints a link, waits while you approve, then carries on. This is the
+  simple path.
+- **Without a terminal** (Claude Code's `!`, CI, a pipe), npm prints the link and fails at once with `EOTP`,
+  because it has nothing to wait in. `--otp` doesn't help: it takes a 6-digit authenticator code, and a
+  passkey-only account has none. 1Password's `Npmjs` items hold no TOTP field.
+- **To run it from `!` anyway**, wrap each call in `script -q <log> npm …` so npm gets a pseudo-terminal and
+  waits. Open the link from the log as it appears (`!` shows output only when the command ends). This worked
+  for the October 2026 bootstrap.
+
+Adding a TOTP just for this isn't worth it. After the bootstrap, publishing runs in CI under OIDC with no
+2FA, and a TOTP stored in 1Password would sit in the same vault as the password.
+
+### Pitfalls
+
+- **The first publish takes `latest`, whatever `--tag` says.** Both October 2026 placeholders were published
+  with `--tag bootstrap` and still became `latest`, so a bare install fetched an empty package until a stable
+  version moved the tag. Deprecate the placeholder as soon as the real release is out
+  (`npm deprecate <name>@0.0.0-bootstrap.0 "placeholder; install @next"`, which needs 2FA), so a bare
+  install warns instead.
+- **A successful publish can take minutes to appear.** npm prints *"Your package is being processed and may
+  take a few minutes to become available"*, and until then reads return E404, even when authenticated.
+  Before deciding a publish failed, check the run log for `+ <name>@<version>` and the provenance line.
+- **`npm view <name>` reports E404 for a package that has only prereleases.** With no version it asks for
+  `<name>@*`, and `*` doesn't match prereleases. Ask for the version (`npm view <name>@0.0.0-bootstrap.0`)
+  or read `https://registry.npmjs.org/<name>` directly.
+- **pnpm in a clone nested inside another workspace** (a `temp/` clone inside rig) installs the outer
+  workspace and reports success with no `node_modules`. Use `pnpm install --ignore-workspace`.
 
 ## Runbook: after transferring a repository
 

@@ -314,7 +314,13 @@ def enforce(
         True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection"
     ),
 ):
-    """Enforces conventions on target repositories (mutates repo settings, .npmrc, AGENTS.md, TODO.md)."""
+    """Enforces conventions on target repositories (mutates repo settings, .npmrc, AGENTS.md, TODO.md).
+
+    The GitHub ruleset is compared rule by rule with the declared payload and
+    replaced on any drift. Run --dry-run first: it lists each drifted rule
+    before anything is overwritten. A required check that no workflow reports is
+    refused, because it would block every PR (see `check-names`).
+    """
     console.print(Panel.fit("[bold green]Repository Conventions: ENFORCE[/bold green]", border_style="green"))
     targets = resolve_target_directories(path, all, org=org)
     cfg = load_policy_config()
@@ -385,7 +391,7 @@ def enforce(
 
         # Refuse to push a required check no `pull_request` job declares — the one mutation here
         # with no local undo, since recovery means editing the ruleset in the GitHub UI. Everything
-        # else on this row still runs. See docs/repo-governance.md.
+        # else on this row still runs. See docs/repo-governance/required-checks.md.
         names_res = inspect_check_names(target, repo_name)
         if names_res.status == "no_pr_workflows" and names_res.required:
             console.print(
@@ -461,8 +467,24 @@ def prune_branches(
     """Deletes remote branches whose PR was merged. Dry run unless --apply.
 
     `delete_branch_on_merge` only covers branches merged while it is switched
-    on; this clears the tail left behind. Branches with no PR at all are
-    reported but never deleted — that is where unmerged work lives.
+    on; this clears the tail left behind.
+
+    Merged-ness comes from GitHub, not git: under squash merge a branch's commits
+    never become ancestors of main, so `git branch --merged` finds nothing. The
+    PR that merged a branch is the only reliable record that it landed.
+
+    Each branch gets one verdict:
+
+    - merged: a PR with this head ref merged. Deleted with --apply.
+    - open-pr: a PR with this head ref is still open. Never deleted; it also wins
+      over a merged PR when a branch was reused.
+    - no-pr: no PR ever referenced it. Reported, never deleted, because that is
+      where unmerged work lives.
+    - protected: named in `protected` or under a `protect_prefixes` prefix
+      (default dependabot/ and renovate/, since bots retire their own branches).
+
+    Two checkouts of one remote produce identical plans, so --all dedupes by
+    owner/name and reports the skip.
     """
     from rig.repo_governance.branch_cleanup import delete_remote_branch, plan_cleanup
 
@@ -552,6 +574,13 @@ def check_names(
     because enforcing it blocks every PR in that repo on a check which cannot report. Shape — a
     name that breaks the lexicon — warns, and fails only under `--strict`, so aligned repos can be
     held to the rule without the unaligned ones failing CI on day one.
+
+    Name checks in lowercase snake_case, at most two words, preferably from --lexicon.
+    A descriptive name has to change when the job changes, and branch protection
+    matches on the string. Add to the lexicon rather than inventing a synonym.
+
+    Renaming a job that is already required means updating REPO_REQUIRED_CHECKS_MAP
+    and re-running `enforce` in the same change, or the repo blocks until they agree.
     """
     if lexicon:
         table = Table(title="Preferred check names (lowercase snake_case, max 2 words)")
