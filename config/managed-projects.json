@@ -293,49 +293,119 @@
           "name": "Iceberg.Net.Core",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         },
         {
           "registry": "nuget",
           "name": "Iceberg.Net.Avro",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         },
         {
           "registry": "nuget",
           "name": "Iceberg.Net.Puffin",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         },
         {
           "registry": "nuget",
           "name": "Iceberg.Net.IO",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         },
         {
           "registry": "nuget",
           "name": "Iceberg.Net.Catalog",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         },
         {
           "registry": "nuget",
           "name": "Iceberg.Net.Data",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         },
         {
           "registry": "nuget",
           "name": "Iceberg.Net.Linq",
           "manifest": "src/Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "environment": "release",
+          "owners": [
+            "rtkelly-labs"
+          ],
+          "scopes": [
+            "push-new",
+            "push-version"
+          ]
         }
       ],
       "orca": {

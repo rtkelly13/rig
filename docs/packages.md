@@ -89,12 +89,14 @@ NuGet endpoints are resolved from the V3 service index (`https://api.nuget.org/v
 - **npm trust config.** It can be read and written with `npm trust` (npm ≥ 11.15), but every call needs a 2FA
   code, so `--trust` is opt-in and interactive. A trust config can be added only to a package that already exists.
 - **NuGet trusted publishing policies** have no API, read or write. Manage them at
-  <https://www.nuget.org/account/trustedpublishing>; `audit --trust` prints what to enter. Only the token exchange
+  <https://www.nuget.org/account/trustedpublishing>; `audit --trust` prints what to enter, and
+  [nuget-new-package.md](nuget-new-package.md) drives the page with `agent-browser`. Only the token exchange
   that `NuGet/login` performs is an API. Its key lasts one hour. A policy matches the repository owner and
   repository by name, case-insensitively, plus the workflow file name (the called file, for a reusable workflow)
-  and the environment if the policy sets one. A new policy is temporary: it must complete a publish within
-  **7 days** or be renewed. That first publish locks the owner and repository IDs, so after a transfer add a new
-  policy, publish, then delete the old one.
+  and the environment if the policy sets one. A policy for a **public** repo locks the owner and repository IDs
+  when it is created (seen in October 2026: `#<id>` shown straight after Create). For a private repo it stays
+  temporary until a publish completes, within **7 days**, or is renewed. Either way, after a transfer add a new
+  policy, publish, then delete the old one: the owner and repository of an existing policy can't be edited.
 - **Creating an npm org** is web-only. **Deprecating a NuGet package** is web-only unless nuget.org has enabled
   the deprecation API for your account. That API (`PUT /api/v2/package/{id}/deprecations`) is undocumented and
   returns 403 otherwise.
