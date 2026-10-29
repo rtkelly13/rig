@@ -9,6 +9,10 @@ Two fields are observed rather than documented, and are read as hints:
 - npm ``versions[v]._npmUser.trustedPublisher``: present on versions published
   through OIDC trusted publishing.
 - the NuGet catalog leaf's ``repository``: copied from the nuspec.
+
+NuGet resources are resolved from the V3 service index, as the protocol asks,
+rather than hardcoded. Search's ``owners`` is reindexed on a publish, not on an
+owner change, so it can lag the package's Manage page.
 """
 
 from __future__ import annotations
@@ -25,14 +29,13 @@ import httpx
 from pydantic import Field
 
 from rig.typed_json import Lenient, load_json, try_decode, try_decode_json
+from rig.workspace.package_versions import is_stable_version, version_key
 from rig.workspace.packages import (
     PackageSpec,
     Provenance,
     Release,
     RepoIdentity,
     TrustConfig,
-    is_stable_version,
-    version_key,
 )
 
 type NpmRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -210,12 +213,86 @@ def parse_npm_trust(text: str) -> list[TrustConfig]:
 # ---------------------------------------------------------------- NuGet
 
 
+NUGET_SERVICE_INDEX = "https://api.nuget.org/v3/index.json"
+_SEVERITY: tuple[str, ...] = ("low", "moderate", "high", "critical")
+
+
+@dataclass(slots=True, frozen=True)
+class _ServiceResource:
+    id: Annotated[str, Field(alias="@id")]
+    type: Annotated[str, Field(alias="@type")]
+
+
+@dataclass(slots=True, frozen=True)
+class _ServiceIndex:
+    resources: tuple[Lenient[_ServiceResource], ...] = ()
+
+    def find(self, kind: str) -> str | None:
+        """The first resource of exactly ``kind``; nuget.org lists each search host twice."""
+        return next((r.id for r in self.resources if r is not None and r.type == kind), None)
+
+
+@dataclass(slots=True, frozen=True)
+class _NugetEndpoints:
+    registrations: str
+    flat: str
+    search: str
+
+
+@dataclass(slots=True, frozen=True)
+class _FlatIndex:
+    """``{PackageBaseAddress}{id}/index.json``: every version, unlisted ones too; a 404 means no such package."""
+
+    versions: tuple[str, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _SearchHit:
+    id: str = ""
+    owners: Lenient[tuple[str, ...] | str] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _SearchResults:
+    data: tuple[Lenient[_SearchHit], ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class _AlternatePackage:
+    id: Lenient[str] = None
+
+
+@dataclass(slots=True, frozen=True)
+class _Deprecation:
+    reasons: Lenient[tuple[str, ...]] = None
+    message: Lenient[str] = None
+    alternate: Annotated[Lenient[_AlternatePackage], Field(alias="alternatePackage")] = None
+
+    def summary(self) -> str:
+        alternate = f"; use {self.alternate.id}" if self.alternate and self.alternate.id else ""
+        message = f" ({self.message})" if self.message else ""
+        return f"{', '.join(self.reasons or ()) or 'no reason given'}{message}{alternate}"
+
+
+@dataclass(slots=True, frozen=True)
+class _Vulnerability:
+    advisory_url: Annotated[Lenient[str], Field(alias="advisoryUrl")] = None
+    severity: Lenient[str] = None
+
+    def summary(self) -> str:
+        level = int(self.severity) if self.severity and self.severity.isdigit() else -1
+        name = _SEVERITY[level] if 0 <= level < len(_SEVERITY) else "unknown"
+        return f"{name} {self.advisory_url or ''}".strip()
+
+
 @dataclass(slots=True, frozen=True)
 class _CatalogSummary:
     id: Annotated[str, Field(alias="@id")]
     version: str
     listed: bool = True
     published: Lenient[datetime] = None
+    deprecation: Lenient[_Deprecation] = None
+    vulnerabilities: Lenient[tuple[Lenient[_Vulnerability], ...]] = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -267,6 +344,7 @@ class LiveFetcher:
     client: httpx.Client = field(default_factory=_client)
     run_npm: NpmRunner = _run_npm
     _releases: dict[PackageSpec, Release | None] = field(default_factory=_no_releases)
+    _nuget_endpoints: _NugetEndpoints | None = None
 
     def github_repo(self, slug: str, /) -> RepoIdentity | None:
         out = _gh([f"repos/{slug}", "--jq", "{full_name, id, owner_id: .owner.id}"])
@@ -331,10 +409,34 @@ class LiveFetcher:
             stable_published=(pkg.time or {}).get(stable_ver) if stable_ver else None,
         )
 
+    def _endpoints(self) -> _NugetEndpoints | None:
+        if self._nuget_endpoints is None:
+            index = try_decode(_ServiceIndex, self._get(NUGET_SERVICE_INDEX))
+            registrations = index.find("RegistrationsBaseUrl/3.6.0") if index else None
+            flat = index.find("PackageBaseAddress/3.0.0") if index else None
+            search = index.find("SearchQueryService/3.5.0") if index else None
+            if registrations and flat and search:
+                self._nuget_endpoints = _NugetEndpoints(registrations, flat, search)
+        return self._nuget_endpoints
+
+    def _nuget_owners(self, search: str, name: str) -> tuple[str, ...] | None:
+        url = f"{search}?q=packageid:{name}&prerelease=true&semVerLevel=2.0.0"
+        found = try_decode(_SearchResults, self._get(url))
+        hit = next((h for h in found.data if h and h.id.lower() == name.lower()), None) if found else None
+        if hit is None or hit.owners is None:
+            return None
+        return (hit.owners,) if isinstance(hit.owners, str) else hit.owners
+
     def _nuget(self, name: str) -> Release | None:
-        base = "https://api.nuget.org/v3/registration5-gz-semver2"
-        index = try_decode(_RegistrationIndex, self._get(f"{base}/{name.lower()}/index.json"))
-        if not index or not index.items:
+        endpoints = self._endpoints()
+        if endpoints is None:
+            return None
+        flat = try_decode(_FlatIndex, self._get(f"{endpoints.flat}{name.lower()}/index.json"))
+        if flat is None or not flat.versions:
+            return None
+        owners = self._nuget_owners(endpoints.search, name)
+        index = try_decode(_RegistrationIndex, self._get(f"{endpoints.registrations}{name.lower()}/index.json"))
+        if index is None:
             return None
 
         latest_entry: _CatalogSummary | None = None
@@ -357,7 +459,8 @@ class LiveFetcher:
                 break
 
         if latest_entry is None:
-            return None
+            # Every version is unlisted: the package exists, so a policy still has to cover it.
+            return Release(max(flat.versions, key=version_key), None, listed=False, owners=owners)
 
         leaf = try_decode(_CatalogLeaf, self._get(latest_entry.id))
         repo = leaf.repository if leaf else None
@@ -367,4 +470,7 @@ class LiveFetcher:
             source_repo_url=repo.url if repo else None,
             stable_version=stable_entry.version if stable_entry else None,
             stable_published=stable_entry.published if stable_entry else None,
+            owners=owners,
+            deprecation=latest_entry.deprecation.summary() if latest_entry.deprecation else None,
+            vulnerabilities=tuple(v.summary() for v in latest_entry.vulnerabilities or () if v is not None),
         )

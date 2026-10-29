@@ -17,6 +17,7 @@ from rig.typed_json import decode_json
 from rig.workspace import packages_cli
 from rig.workspace.cli import app
 from rig.workspace.package_sources import LiveFetcher, parse_npm_provenance, parse_npm_trust
+from rig.workspace.package_versions import is_ahead, is_stable_version
 from rig.workspace.packages import (
     Finding,
     ManifestFields,
@@ -32,8 +33,6 @@ from rig.workspace.packages import (
     audit_packages,
     consecutive_failures,
     format_relative_age,
-    is_ahead,
-    is_stable_version,
     load_package_bindings,
     manifest_fields,
     repo_slug,
@@ -354,17 +353,21 @@ def _nuget_fetcher(source: str | None) -> FakeFetcher:
     )
 
 
-def test_nuget_policy_is_always_manual() -> None:
+def test_nuget_policy_checklist_only_under_trust_when_nothing_drifted() -> None:
     found = _audit(NUGET, _nuget_fetcher("https://github.com/rtkelly-labs/design-system.git"))
     assert found["provenance"].status is Status.OK
-    assert found["trust"].status is Status.MANUAL
-    assert "owner rtkelly-labs" in found["trust"].detail
+    assert "policy" not in found
+    policy = _audit(NUGET, _nuget_fetcher("https://github.com/rtkelly-labs/design-system.git"), trust=True)["policy"]
+    assert policy.status is Status.MANUAL
+    assert "repository owner: rtkelly-labs" in policy.detail
 
 
 def test_nuget_release_recording_old_owner_warns_to_recreate_policy() -> None:
     found = _audit(NUGET, _nuget_fetcher("https://github.com/rtkelly13/design-system.git"))
     assert found["provenance"].status is Status.WARN
     assert "nuget.org/account/trustedpublishing" in found["provenance"].fix
+    assert "delete the old one" in found["provenance"].fix
+    assert "Pkg provenance drifted" in found["policy"].detail
 
 
 def test_nuget_stale_manifest_only_warns() -> None:
@@ -444,6 +447,30 @@ def _npm_routes(owner_id: str) -> dict[str, object]:
     }
 
 
+NUGET_REGISTRATIONS = "https://api.nuget.org/v3/registration5-gz-semver2/"
+NUGET_FLAT = "https://api.nuget.org/v3-flatcontainer/"
+NUGET_SEARCH = "https://azuresearch-usnc.nuget.org/query"
+
+
+def nuget_routes(name: str, versions: list[str], owners: list[str] | None = None) -> dict[str, object]:
+    """The service index, flat container and search routes every NuGet lookup starts with."""
+    resources = [
+        {"@id": "https://api.nuget.org/v3/registration5-semver1/", "@type": "RegistrationsBaseUrl"},
+        {"@id": NUGET_REGISTRATIONS, "@type": "RegistrationsBaseUrl/3.6.0"},
+        {"@id": NUGET_FLAT, "@type": "PackageBaseAddress/3.0.0"},
+        {"@id": NUGET_SEARCH, "@type": "SearchQueryService/3.5.0"},
+        {"@id": "https://azuresearch-ussc.nuget.org/query", "@type": "SearchQueryService/3.5.0"},
+    ]
+    routes: dict[str, object] = {
+        "https://api.nuget.org/v3/index.json": {"version": "3.0.0", "resources": resources},
+        f"{NUGET_FLAT}{name.lower()}/index.json": {"versions": versions},
+    }
+    if owners is not None:
+        search = f"{NUGET_SEARCH}?q=packageid:{name}&prerelease=true&semVerLevel=2.0.0"
+        routes[search] = {"totalHits": 1, "data": [{"id": name, "version": versions[-1], "owners": owners}]}
+    return routes
+
+
 def _transport(routes: dict[str, object]) -> httpx.MockTransport:
     def handle(request: httpx.Request) -> httpx.Response:
         body = routes.get(str(request.url))
@@ -479,6 +506,7 @@ def test_live_fetcher_follows_nuget_registration_pages_to_the_catalog() -> None:
             "items": [{"catalogEntry": entry}, {"catalogEntry": unlisted}],
         },
         leaf: {"repository": {"type": "git", "url": "https://github.com/rtkelly13/Parquet.SourceGenerator.git"}},
+        **nuget_routes("Pkg", ["0.0.3", "0.0.4"]),
     }
     release = LiveFetcher(client=httpx.Client(transport=_transport(routes))).registry_release(NUGET)
     assert release is not None
@@ -746,6 +774,7 @@ def test_live_fetcher_nuget_prerelease_and_stable_resolution() -> None:
             ]
         },
         f"{base}/1.0.0-rc2.json": {"repository": {"type": "git", "url": "https://github.com/org/repo.git"}},
+        **nuget_routes("Pkg", ["0.9.0", "1.0.0-rc1", "1.0.0-rc2"]),
     }
     fetcher = LiveFetcher(client=httpx.Client(transport=_transport(routes)))
     release = fetcher.registry_release(NUGET)

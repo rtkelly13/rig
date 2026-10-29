@@ -150,7 +150,10 @@ def audit_command(
     config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json registry file"),
     project: str | None = typer.Option(None, "--project", "-p", help="Only this project"),
     trust: bool = typer.Option(
-        False, "--trust", help="Also read npm trust configs (`npm trust list`; prompts for a 2FA code)"
+        False,
+        "--trust",
+        help="Also read npm trust configs (`npm trust list`; prompts for a 2FA code) "
+        "and print every NuGet policy's checklist, not only those that look missing or stale",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output findings as JSON"),
     strict: bool = typer.Option(False, "--strict", help="Exit non-zero on any failing check"),
@@ -185,6 +188,8 @@ def audit_command(
         console.print(table)
         if not trust and any(b.spec.registry == "npm" and b.spec.auth == "oidc" for b in bindings):
             console.print("[dim]npm trust configs not read; pass --trust (needs a 2FA code).[/dim]")
+        if not trust and any(b.spec.registry == "nuget" and b.spec.auth == "oidc" for b in bindings):
+            console.print("[dim]NuGet policies have no API; pass --trust to print every policy's checklist.[/dim]")
 
     if strict and failed:
         raise typer.Exit(code=1)

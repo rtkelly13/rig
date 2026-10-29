@@ -90,21 +90,33 @@
           "name": "Parquet.SourceGenerator",
           "manifest": "Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "owners": ["rtk_13", "rtkelly-labs"],
+          "scopes": ["push-new", "push-version"]
         },
         {
           "registry": "nuget",
           "name": "Parquet.SourceGenerator.Attributes",
           "manifest": "Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "owners": ["rtk_13", "rtkelly-labs"],
+          "scopes": ["push-new", "push-version"]
         },
         {
           "registry": "nuget",
           "name": "Parquet.SourceGenerator.Legacy",
           "manifest": "Directory.Build.props",
           "workflow": "release.yml",
-          "auth": "oidc"
+          "auth": "oidc",
+          "nuget_owner": "rtkelly-labs",
+          "nuget_user": "rtk_13",
+          "owners": ["rtk_13", "rtkelly-labs"],
+          "scopes": ["push-new", "push-version"]
         }
       ],
       "orca": {
