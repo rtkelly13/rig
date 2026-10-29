@@ -6,7 +6,7 @@ findings, defaults and config keys. These guides hold only what `--help` can't: 
 the parts that have already gone wrong once.
 
 For the estate-wide hub covering foundational repository conventions, script containment and merge-queue
-invariants, see [Open Source Project Expectations](../open-source-project-expectations.md).
+invariants, see [Open Source Project Expectations](../open-source/open-source-project-expectations.md).
 
 ## Typical flow
 
@@ -21,11 +21,12 @@ lists every command.
 | [rulesets.md](rulesets.md) | What the ruleset payload declares, and how `enforce` finds and repairs a live ruleset that has drifted |
 | [policy-config.md](policy-config.md) | `config/repo_policies.json`, which repos governance touches, and shared `.gitignore` entries |
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
+| [filesystem-and-filename-governance.md](filesystem-and-filename-governance.md) | ls-lint: closed allowlists, the script language policy, and directory casing |
 | [org-and-apps.md](org-and-apps.md) | The `rtkelly-labs` organisation, and the GitHub Apps installed across both accounts |
 
 Publishing packages to npm and NuGet, including setting up a new package, is in
-[../packages.md](../packages.md). `AGENTS.md` governance is in
-[../agents-md-governance.md](../agents-md-governance.md).
+[../packages.md](../packages/README.md). `AGENTS.md` governance is in
+[../agents-md-governance.md](../agents/agents-md-governance.md).
 
 ## Before changing a repo's rules
 

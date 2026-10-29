@@ -44,6 +44,6 @@ A third problem was latent and more serious: mirroring pruned by deleting *anyth
 ## References
 
 - [ADR 0016](0016-plugin-based-skills-vendoring-and-mirroring.md) — the mirroring model this amends
-- `docs/skills-catalog.md` — the tier policy and admission test
+- `docs/agents/skills-catalog.md` — the tier policy and admission test
 - `rtkelly13/shared-utilities#152`, `rtkelly13/obsidian-vault#11`
 - Vault ADR 0002 (*curation is a skill, not a package*) — why the `vault-*` skills moved to the vault they describe

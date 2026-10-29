@@ -1,0 +1,33 @@
+# Docs
+
+Each folder has a README saying what is in it and when to read each part. Command flags, defaults
+and findings are in each CLI's `--help`; these guides hold what `--help` can't.
+
+## By subject
+
+| Folder | Covers |
+|:-------|:-------|
+| [agents/](agents/README.md) | `AGENTS.md` rules and audit, the command policy, the skills catalog |
+| [repo-governance/](repo-governance/README.md) | GitHub-side conventions: required checks, rulesets, policy config, ls-lint, Vercel gating, org and apps |
+| [open-source/](open-source/README.md) | Running public repos: the expectations hub, OSS automation, review tooling, upstream bug reports |
+| [packages/](packages/README.md) | Publishing to npm and NuGet: package audit, trusted publishing, new-package runbooks |
+| [estate/](estate/README.md) | The clones on this machine: disk, worktrees, shelving, caches, Orca's sidebar |
+| [git/](git/README.md) | Stacking, splitting, landing and conflict techniques |
+| [desktop-manager/](desktop-manager/README.md) | Windows workspace restore, runtime copies, work items, Chrome tabs |
+| [agent-browser/](agent-browser/README.md) | Browser automation profiles, connection approaches, ChatGPT Work schedules |
+| [project-reviews/](project-reviews/README.md) | Live scheduled-review policies and their evaluation |
+| [brand-assets/](brand-assets/README.md) | **Authoritative** for brand asset layout, thresholds and the promotion gate |
+| [vault/](vault/README.md) | Maintaining the Obsidian vault with the `vault` CLI |
+| [adr/](adr/) | Architecture decision records |
+| [superpowers/plans/](superpowers/plans/README.md) | Implementation plans, kept as history |
+
+## Single guides
+
+| Guide | When to read |
+|:------|:-------------|
+| [development.md](development.md) | Before writing tests or touching CI: markers, Windows-safe test rules, every quality gate |
+| [python-types.md](python-types.md) | Before writing Python in `src/`: the banned shapes the type ratchet blocks and their replacements |
+| [observability.md](observability.md) | Adding or reading traces from the CLI tools |
+| [orca.md](orca.md) | `workspace orca doctor/sync`: agent launch flags, worktree folders and per-repo setup |
+| [obs-recording.md](obs-recording.md) | Recording a live talk with OBS |
+| [bootable-usb-windows.md](bootable-usb-windows.md) | Rewriting an Ubuntu LTS install stick from Windows |

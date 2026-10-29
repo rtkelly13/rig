@@ -1,8 +1,8 @@
-"""Audit `AGENTS.md` and the docs tree against `docs/agent-consistency.md`.
+"""Audit `AGENTS.md` and the docs tree against `docs/agents/agent-consistency.md`.
 
 Only the rules a machine can decide live here. Whether an instruction *belongs*
 in the root file, whether it is vague, and whether two instructions contradict
-each other are judgement calls — `docs/agents-md-governance.md` records why those
+each other are judgement calls — `docs/agents/agents-md-governance.md` records why those
 are reported to an agent rather than gated.
 
 Every finding carries a stable `check:path` key, and a repo may dismiss one by
@@ -39,6 +39,9 @@ GATING_CHECKS: tuple[str, ...] = (
     "path-liveness",
     "required-content",
     "generation-marker",
+    "docs-index",
+    "folder-index",
+    "docs-code-block",
 )
 
 REPORT_ONLY_CHECKS: tuple[str, ...] = (
@@ -321,6 +324,7 @@ def check_docs_orphans(repo_path: pathlib.Path, docs: Sequence[pathlib.Path]) ->
     for doc in docs:
         if doc.name == AGENTS_FILENAME or doc.resolve() in linked:
             continue
+        # A folder index that fails to link this doc is reported by `folder-index` instead.
         if doc.name.upper() == "README.MD" or (doc.parent / "README.md").is_file():
             continue
         out.append(
@@ -497,6 +501,157 @@ def collect_metrics(text: str) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------
+# docs indexes
+# ---------------------------------------------------------------------------
+
+
+def _linked_from(index: pathlib.Path) -> set[pathlib.Path]:
+    """Resolved targets of an index's relative links; a link to `dir/README.md` also counts as `dir`.
+
+    A folder with no README of its own (`superpowers/` holding only `plans/`) is a pass-through, so a
+    link to anything beneath it counts for it too.
+    """
+    try:
+        text = index.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    base = index.parent.resolve()
+    linked: set[pathlib.Path] = set()
+    for target in _relative_targets(text):
+        resolved = (index.parent / target).resolve()
+        linked.add(resolved)
+        start = resolved.parent
+        if resolved.name.upper() == "README.MD":
+            linked.add(start)
+            start = start.parent
+        for ancestor in (start, *start.parents):
+            if ancestor == base or not ancestor.is_relative_to(base) or (ancestor / "README.md").is_file():
+                break
+            linked.add(ancestor)
+    return linked
+
+
+def _index_entries(folder: pathlib.Path) -> list[pathlib.Path]:
+    """What a folder's index should link: its other markdown files and the subfolders holding any."""
+    entries = [p for p in folder.glob("*.md") if p.is_file() and p.name.upper() != "README.MD"]
+    entries.extend(d for d in folder.iterdir() if d.is_dir() and any(d.rglob("*.md")))
+    return sorted(entries)
+
+
+def check_docs_index(repo_path: pathlib.Path, rules: AgentsMdRules) -> list[Finding]:
+    """Require `docs/README.md` to index the top level of a docs tree past a minimum size.
+
+    The second hop of progressive disclosure: `AGENTS.md` points at the index, the index points at
+    one folder or doc per subject. Without it the root file has to list every doc itself, which is
+    how a root outgrows its budget.
+    """
+    docs_dir = repo_path / "docs"
+    if not docs_dir.is_dir() or sum(1 for _ in docs_dir.rglob("*.md")) < rules.docs_index_min_files:
+        return []
+    index = docs_dir / "README.md"
+    if not index.is_file():
+        return [
+            Finding(
+                check="docs-index",
+                severity=Severity.WARN,
+                path="docs/README.md",
+                message="No docs index. Add docs/README.md linking each top-level doc and folder.",
+            )
+        ]
+    linked = _linked_from(index)
+    return [
+        Finding(
+            check="docs-index",
+            severity=Severity.WARN,
+            path=entry.relative_to(repo_path).as_posix(),
+            message="Not linked from docs/README.md, so an agent reading the index won't find it.",
+        )
+        for entry in _index_entries(docs_dir)
+        if entry.resolve() not in linked
+    ]
+
+
+def check_folder_index(repo_path: pathlib.Path) -> list[Finding]:
+    """Require every folder under `docs/` to carry a `README.md` that links what it holds.
+
+    A folder is a subject. Its README is where an agent decides which file in it to load, so a file
+    the README does not name is unreachable however close it sits.
+    """
+    docs_dir = repo_path / "docs"
+    if not docs_dir.is_dir():
+        return []
+    out: list[Finding] = []
+    for folder in sorted(d for d in docs_dir.rglob("*") if d.is_dir() and any(d.glob("*.md"))):
+        rel = folder.relative_to(repo_path).as_posix()
+        index = folder / "README.md"
+        if not index.is_file():
+            out.append(
+                Finding(
+                    check="folder-index",
+                    severity=Severity.WARN,
+                    path=f"{rel}/README.md",
+                    message="This folder has no README.md to say what is in it and when to read each part.",
+                )
+            )
+            continue
+        linked = _linked_from(index)
+        out.extend(
+            Finding(
+                check="folder-index",
+                severity=Severity.WARN,
+                path=entry.relative_to(repo_path).as_posix(),
+                message=f"Not linked from {rel}/README.md.",
+            )
+            for entry in _index_entries(folder)
+            if entry.resolve() not in linked
+        )
+    return out
+
+
+_FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})\s*([\w+-]*)")
+# Diagrams are drawn, not copied from anywhere, so they have no source to link to.
+_DIAGRAM_LANGUAGES = frozenset({"mermaid"})
+
+
+def check_code_blocks(repo_path: pathlib.Path, docs: Sequence[pathlib.Path], rules: AgentsMdRules) -> list[Finding]:
+    """Report fenced blocks in `docs/` longer than `max_code_block_lines`.
+
+    A long block is source, config, a template or sample output copied into prose. The copy goes
+    stale while the original moves on, and it costs an agent the whole block to learn one point.
+    Link the file, the workflow or the command's `--help` instead.
+    """
+    out: list[Finding] = []
+    for doc in docs:
+        rel = doc.relative_to(repo_path).as_posix()
+        if not rel.startswith("docs/"):
+            continue
+        lines = doc.read_text(encoding="utf-8").splitlines()
+        i = 0
+        while i < len(lines):
+            m = _FENCE_OPEN.match(lines[i])
+            if not m:
+                i += 1
+                continue
+            fence, language = m.group(1), m.group(2).lower()
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].strip().startswith(fence)), len(lines))
+            length = end - i - 1
+            if length > rules.max_code_block_lines and language not in _DIAGRAM_LANGUAGES:
+                out.append(
+                    Finding(
+                        check="docs-code-block",
+                        severity=Severity.WARN,
+                        path=rel,
+                        message=(
+                            f"{length}-line code block at line {i + 1}. "
+                            "Link the source, config or `--help` instead of copying it."
+                        ),
+                    )
+                )
+            i = end + 1
+    return out
+
+
+# ---------------------------------------------------------------------------
 # orchestration
 # ---------------------------------------------------------------------------
 
@@ -538,6 +693,9 @@ def audit_repo(repo_path: pathlib.Path, rules: AgentsMdRules) -> AuditResult:
         *check_duplicate_headings(text),
         *check_pointers(repo_path, docs),
         *check_docs_orphans(repo_path, docs),
+        *check_docs_index(repo_path, rules),
+        *check_folder_index(repo_path),
+        *check_code_blocks(repo_path, docs, rules),
         *check_claude_md(repo_path, rules),
         *check_required_content(text, rules),
         *check_generation_markers(text),

@@ -1,8 +1,7 @@
 # Shared Utilities
 
-> **TVS lives in [the-vault-system](https://github.com/rtkelly13/the-vault-system)**
->
-> TVS-specific code, docs, tests, workflows, and automation should stay there and should not be reintroduced into this repository.
+> **`the-vault-system` is archived.** Its simplified remainder is the `vault` CLI here
+> (`src/rig/obsidian/`); see [docs/vault/](docs/vault/README.md).
 
 ## Purpose
 
@@ -79,7 +78,7 @@ uv run image-reconcile export-avatar -p rtkelly-labs
 uv run image-reconcile serve
 ```
 
-See [`docs/brand-assets.md`](docs/brand-assets.md) for the governing model, thresholds, and the
+See [`docs/brand-assets/README.md`](docs/brand-assets/README.md) for the governing model, thresholds, and the
 promotion gate that protects the traced masters.
 
 ## Platform Support

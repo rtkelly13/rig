@@ -17,10 +17,6 @@
       "destination_root": "."
     },
     {
-      "name": "the-vault-system",
-      "destination_root": "../the-vault-system"
-    },
-    {
       "name": "obsidian-vault",
       "destination_root": "../obsidian-vault"
     }

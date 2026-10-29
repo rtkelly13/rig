@@ -56,7 +56,7 @@ def agents_audit_command(
 ) -> None:
     """Audits AGENTS.md and the docs tree against the machine-decidable rules.
 
-    Only the deterministic half of `docs/agent-consistency.md` is gated here. Whether an
+    Only the deterministic half of `docs/agents/agent-consistency.md` is gated here. Whether an
     instruction belongs in the root file, whether it is vague, and whether two contradict each
     other need judgement — `--json` exists so an agent can pick those up with that document as
     its rubric.
@@ -86,11 +86,11 @@ def agents_audit_command(
             "results": [r.model_dump(mode="json") for r in results],
             "gating_checks": list(GATING_CHECKS),
             "report_only_checks": list(REPORT_ONLY_CHECKS),
-            "rubric": "docs/agent-consistency.md",
+            "rubric": "docs/agents/agent-consistency.md",
         }
         # Plain stdout, not `console.print_json` — Rich adds ANSI colour and
         # wrapping, which is the structured-output anti-pattern
-        # `docs/agent-consistency.md` § *Agent DX* warns about. This stream is
+        # `docs/agents/agent-consistency.md` § *Agent DX* warns about. This stream is
         # for a machine.
         typer.echo(json.dumps(payload, indent=2))
     else:

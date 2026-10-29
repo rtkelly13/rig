@@ -158,7 +158,7 @@ Tooling prerequisites:
 - [ ] Run the pipeline on `assets/rtkelly-labs/rtkelly-labs.svg`:
   - Measure initial size (11.4 KB) vs optimized size and SSIM.
 - [ ] Open Asset Studio and visually inspect before/after in side-by-side, split-slider, and diff-heatmap modes.
-- [ ] Document the simplification workflow in `docs/image-vectorization-harness.md`.
+- [ ] Document the simplification workflow in `docs/brand-assets/image-vectorization-harness.md`.
 - [ ] Commit: `docs: document SVG simplification pipeline and estate benchmark results`.
 
 ---

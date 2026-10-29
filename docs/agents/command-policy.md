@@ -3,9 +3,9 @@
 One policy decides what an AI agent may run on this machine, and every harness is a
 projection of it.
 
-- **Source of truth**: [`config/cli-allowlists.json`](../config/cli-allowlists.json)
-- **Classifier**: [`src/shared_utilities/policy/engine.py`](../src/shared_utilities/policy/engine.py)
-- **Projections**: [`src/shared_utilities/policy/projections.py`](../src/shared_utilities/policy/projections.py)
+- **Source of truth**: [`config/cli-allowlists.json`](../../config/cli-allowlists.json)
+- **Classifier**: [`src/shared_utilities/policy/engine.py`](../../src/rig/policy/engine.py)
+- **Projections**: [`src/shared_utilities/policy/projections.py`](../../src/rig/policy/projections.py)
 
 Nothing here is hand-authored per harness. A rule added to the JSON reaches Claude
 Code, Antigravity, OpenCode and Codex the next time `workspace policy sync` runs.
@@ -13,7 +13,7 @@ Hand-adding rules to `~/.config/opencode/opencode.jsonc` is how the policy drift
 before; those strays were folded back in by #193.
 
 There is no runtime hook in any harness. See
-[ADR 0021](adr/0021-projections-not-runtime-interposition.md) for why.
+[ADR 0021](../adr/0021-projections-not-runtime-interposition.md) for why.
 
 ## Commands
 

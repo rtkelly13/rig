@@ -247,3 +247,91 @@ def test_strip_code_leaves_real_links_alone() -> None:
     stripped = strip_code(text)
     assert "./docs/x.md" in stripped
     assert "./y.md" not in stripped
+
+
+def _write(path: pathlib.Path, text: str = "# doc\n") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_small_docs_tree_needs_no_index(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path, GOOD_ROOT + "\nSee [a](./docs/a.md).\n")
+    _write(repo / "docs" / "a.md")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any"))
+    assert [f for f in result.findings if f.check == "docs-index"] == []
+
+
+def test_docs_tree_past_the_threshold_needs_an_index(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path)
+    for name in "abc":
+        _write(repo / "docs" / f"{name}.md")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any", docs_index_min_files=3))
+    index = [f for f in result.findings if f.check == "docs-index"]
+    assert [f.path for f in index] == ["docs/README.md"]
+    assert all(f.severity is Severity.WARN for f in index)
+
+
+def test_docs_index_names_each_top_level_entry_it_misses(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path, GOOD_ROOT + "\nSee [docs](./docs/README.md).\n")
+    _write(repo / "docs" / "README.md", "# docs\n\n- [a](a.md)\n- [git](git/README.md)\n")
+    _write(repo / "docs" / "a.md")
+    _write(repo / "docs" / "missed.md")
+    _write(repo / "docs" / "git" / "README.md", "# git\n\n- [stacking](stacking.md)\n")
+    _write(repo / "docs" / "git" / "stacking.md")
+    _write(repo / "docs" / "estate" / "README.md", "# estate\n")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any", docs_index_min_files=3))
+    assert sorted(f.path for f in result.findings if f.check == "docs-index") == ["docs/estate", "docs/missed.md"]
+
+
+def test_folder_without_readme_and_readme_missing_a_sibling(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path)
+    _write(repo / "docs" / "plans" / "one.md")
+    _write(repo / "docs" / "git" / "README.md", "# git\n\n- [stacking](stacking.md)\n")
+    _write(repo / "docs" / "git" / "stacking.md")
+    _write(repo / "docs" / "git" / "worktrees.md")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any"))
+    assert sorted(f.path for f in result.findings if f.check == "folder-index") == [
+        "docs/git/worktrees.md",
+        "docs/plans/README.md",
+    ]
+
+
+def test_docs_index_link_through_a_folder_without_readme_counts_for_it(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path, GOOD_ROOT + "\nSee [docs](./docs/README.md).\n")
+    _write(repo / "docs" / "README.md", "# docs\n\n- [a](a.md)\n- [plans](superpowers/plans/README.md)\n")
+    _write(repo / "docs" / "a.md")
+    _write(repo / "docs" / "b.md")
+    _write(repo / "docs" / "superpowers" / "plans" / "README.md", "# plans\n\n- [one](one.md)\n")
+    _write(repo / "docs" / "superpowers" / "plans" / "one.md")
+    _write(repo / "docs" / "git" / "README.md", "# git\n\n- [stacking](stacking.md)\n")
+    _write(repo / "docs" / "git" / "stacking.md")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any", docs_index_min_files=3))
+    # `git` has its own README, so a link past it would not count; here it is simply not linked.
+    assert sorted(f.path for f in result.findings if f.check == "docs-index") == ["docs/b.md", "docs/git"]
+
+
+def test_every_finding_check_is_classified(tmp_path: pathlib.Path) -> None:
+    """An unclassified check gets no waiver stub and no place in `--json`'s gate list."""
+    from rig.repo_governance.agents_md_audit import GATING_CHECKS, REPORT_ONLY_CHECKS
+
+    repo = _repo(tmp_path)
+    for name in "abcdef":
+        _write(repo / "docs" / f"{name}.md")
+    _write(repo / "docs" / "plans" / "one.md")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any"))
+    checks = {f.check for f in result.findings}
+    assert {"docs-index", "folder-index"} <= checks
+    assert checks <= set(GATING_CHECKS) | set(REPORT_ONLY_CHECKS)
+
+
+def test_long_code_block_in_docs_is_reported_but_diagrams_are_not(tmp_path: pathlib.Path) -> None:
+    repo = _repo(tmp_path)
+    body = "\n".join(f"line {n}" for n in range(5))
+    long_body = "\n".join(f"line {n}" for n in range(25))
+    _write(repo / "docs" / "short.md", f"# s\n\n```bash\n{body}\n```\n")
+    _write(repo / "docs" / "long.md", f"# l\n\n```json\n{long_body}\n```\n")
+    _write(repo / "docs" / "diagram.md", f"# d\n\n```mermaid\n{long_body}\n```\n")
+    result = audit_repo(repo, AgentsMdRules(claude_md="any"))
+    blocks = [f for f in result.findings if f.check == "docs-code-block"]
+    assert [f.path for f in blocks] == ["docs/long.md"]
+    assert "25-line code block at line 3" in blocks[0].message

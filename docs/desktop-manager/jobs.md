@@ -28,7 +28,7 @@ Restore`, `Chrome Tabs Organise`, `Workspace Display Guard`):
 | `Tick` | every 15 minutes | `jobs` on the `tick` trigger |
 | `Display Guard` | at sign-in, for the whole session | `workspace guard` (see [startup-and-display-guard.md](startup-and-display-guard.md)) |
 
-Install from the [runtime copy](../runtime.md), so the tasks follow `current`
+Install from the [runtime copy](runtime.md), so the tasks follow `current`
 through later `runtime install` and `runtime rollback`:
 
 ```bash

@@ -18,7 +18,7 @@ Three safety layers, in order:
 3. `auto=False` rules only ever report.
 
 The rule table was derived from the user's Chrome history (2026-09-25); see
-docs/chrome-tabs-uia.md. GitHub PR pages are not keyed here - `pr_prune` owns them.
+docs/desktop-manager/chrome-tabs-uia.md. GitHub PR pages are not keyed here - `pr_prune` owns them.
 """
 
 from __future__ import annotations

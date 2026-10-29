@@ -56,5 +56,5 @@ record means nothing. A record whose `ended_at` is older than the transcript's l
 - Keeps unknown and external commands at the harness approval boundary rather than broadening the allowlist.
 
 ## References
-- [`src/shared_utilities/devenv/steps/ai_tools/claude_code.py`](../../src/shared_utilities/devenv/steps/ai_tools/claude_code.py)
-- [`src/shared_utilities/devenv/steps/ai_tools/session_ledger.py`](../../src/shared_utilities/devenv/steps/ai_tools/session_ledger.py)
+- [`src/shared_utilities/devenv/steps/ai_tools/claude_code.py`](../../src/rig/devenv/steps/ai_tools/claude_code.py)
+- [`src/shared_utilities/devenv/steps/ai_tools/session_ledger.py`](../../src/rig/devenv/steps/ai_tools/session_ledger.py)

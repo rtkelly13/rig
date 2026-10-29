@@ -25,6 +25,9 @@ uv run desktop-manager jobs install
 | [jobs.md](jobs.md) | The logon, every-15-minute and daily jobs, and the scheduled tasks that run them |
 | [startup-and-display-guard.md](startup-and-display-guard.md) | Restore at sign-in, and keeping windows in place across monitor drop-outs and sleep |
 | [design.md](design.md) | Why the plan is curated rather than inferred, and the current machine layout |
+| [runtime.md](runtime.md) | The pinned copy the scheduled tasks run from: install, status, rollback |
+| [work-items.md](work-items.md) | `work list`: branches, worktrees, PRs and Claude sessions joined per repo and branch, and its JSON schema |
+| [chrome-tabs-uia.md](chrome-tabs-uia.md) | `chrome-tabs list/prune`: reading and closing Chrome tabs through UI Automation |
 
 ## Where things live
 

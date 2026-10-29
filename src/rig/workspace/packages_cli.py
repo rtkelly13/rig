@@ -189,7 +189,7 @@ def audit_command(
       registry or provenance suggests the policy is missing, and always under --trust.
     - runs: the latest completed publish runs failed.
 
-    See docs/packages.md for the publishing runbooks.
+    See docs/packages/README.md for the publishing runbooks.
     """
     cfg = pathlib.Path(config).resolve() if config else config_file_path()
     bindings = load_package_bindings(cfg)

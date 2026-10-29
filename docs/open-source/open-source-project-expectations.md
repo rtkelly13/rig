@@ -43,7 +43,7 @@ AI coding assistants and external human contributors must operate within clear, 
 
 ## 2. The 9 Foundational Repository Conventions
 
-Every repository across the estate adheres strictly to the 9 Core Conventions codified in [`AGENTS.md`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/AGENTS.md):
+Every repository across the estate adheres strictly to the 9 Core Conventions codified in [`AGENTS.md`](../../AGENTS.md):
 
 | # | Convention | Implementation & Gate | Why It Exists |
 | :--- | :--- | :--- | :--- |
@@ -62,7 +62,7 @@ Every repository across the estate adheres strictly to the 9 Core Conventions co
 ## 3. Script Language Policy & Filesystem Governance (`ls-lint`)
 
 > [!IMPORTANT]
-> Comprehensive rule mechanics and multi-case rules are detailed in [**Filesystem & Filename Governance (`ls-lint`)**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/filesystem-and-filename-governance.md).
+> Comprehensive rule mechanics and multi-case rules are detailed in [**Filesystem & Filename Governance (`ls-lint`)**](../repo-governance/filesystem-and-filename-governance.md).
 
 ### The "Alien Scripting" Problem
 LLM agents frequently exhibit a strong bias toward generating quick `.py` or shell (`.sh`, `.ps1`) helper scripts to perform file operations, transformations, or data generation. In specialized ecosystems (such as .NET C# or TypeScript/React repos), this creates significant operational hazards:
@@ -121,7 +121,7 @@ When introducing filesystem or script constraints to legacy or active codebases:
 ## 4. Git Strategy, Branching & Merge Automation
 
 > [!NOTE]
-> Detailed stacking, worktrees, and conflict resolution patterns are in [**Git Strategy Guide**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/git/README.md).
+> Detailed stacking, worktrees, and conflict resolution patterns are in [**Git Strategy Guide**](../git/README.md).
 
 ### Linear History & Squash-and-Merge
 - All PRs are merged via **Squash and Merge**.
@@ -178,7 +178,7 @@ sequenceDiagram
 
 ### Branch Protection Rulesets & GitHub Parameter Defaults
 GitHub rulesets do not merge partial configurations; undeclared parameters are reset to GitHub defaults on update.
-- Every parameter accepted by the GitHub Ruleset API must be declared explicitly in automation payloads (see [`docs/repo-governance.md`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/repo-governance.md)).
+- Every parameter accepted by the GitHub Ruleset API must be declared explicitly in automation payloads (see [`docs/repo-governance.md`](../repo-governance/README.md)).
 - Specifically, `require_extra_approval_for_unattributed_changes` must be set to `false` when automated agents or co-authored commits are active; otherwise, PRs become unmergeable deadlocks.
 
 ---
@@ -212,30 +212,8 @@ flowchart TD
 ```
 
 #### Canonical Aggregate Job Implementation
-```yaml
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps: ...
-  test:
-    runs-on: ubuntu-latest
-    steps: ...
 
-  # Canonical Gatekeeper Check
-  ci:
-    name: ci
-    runs-on: ubuntu-latest
-    needs: [lint, test]
-    if: always()
-    steps:
-      - name: Evaluate pipeline results
-        run: |
-          if [[ "${{ needs.lint.result }}" != "success" || "${{ needs.test.result }}" != "success" ]]; then
-            echo "One or more required jobs failed."
-            exit 1
-          fi
-          echo "All required jobs succeeded."
-```
+Every other job is listed in the aggregate's `needs:`, and the aggregate runs with `if: always()` so a failed or skipped dependency fails it rather than skipping it. rig's own [`ci` job](../../.github/workflows/ci.yml) is a working example.
 
 ### Action SHA Pinning & Validation
 - **Supply Chain Security**: All third-party GitHub Actions must be pinned to 40-character commit SHAs, never mutable tags (e.g. `@v2`, `@v4`).
@@ -264,7 +242,7 @@ In multitargeted codebases (e.g. .NET running target frameworks `net8.0` and `ne
 ## 6. Automated Code Review & PR Defense
 
 > [!NOTE]
-> Review app capabilities, permission scoping, and comparative matrices are documented in [**Open Source Code Review Tooling Adoption**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/code-review-tooling-adoption.md).
+> Review app capabilities, permission scoping, and comparative matrices are documented in [**Open Source Code Review Tooling Adoption**](code-review-tooling-adoption.md).
 
 Every PR across the estate passes through a progressive, automated review pipeline:
 
@@ -301,7 +279,7 @@ flowchart LR
 ## 7. Community Health, Contributor Guides & Code of Conduct
 
 > [!NOTE]
-> Operational triage workflows, label sync, and template generators are covered in [**Open Source Governance & Triage Architecture**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/open-source-governance.md).
+> Operational triage workflows, label sync, and template generators are covered in [**Open Source Governance & Triage Architecture**](open-source-governance.md).
 
 Open-source projects must provide clear, welcoming, and rigorous guidance for contributors while protecting community well-being and project integrity.
 
@@ -410,34 +388,7 @@ The pull request template serves as an objective contract and verification check
 
 Every pull request across the estate must satisfy this structured schema:
 
-```markdown
-## Summary
-<!-- Briefly describe the changes introduced in this PR and their rationale. -->
-
-## Linked Issues
-<!-- Link relevant issues for automatic closing (e.g. Closes #123, Fixes #456). -->
-- Resolves: 
-
-## Type of Change
-- [ ] `type: bug` (non-breaking bugfix)
-- [ ] `type: feature` (non-breaking enhancement)
-- [ ] `breaking-change` (fix or feature that breaks existing behavior or API)
-- [ ] `type: docs` (documentation only)
-- [ ] `type: maintenance` (refactor, dependency updates, CI improvements)
-
-## Breaking Change Impact & Migration (if applicable)
-<!-- If breaking-change is selected above, describe the impact and migration path. -->
-
-## AI Utilisation Disclosure (if applicable)
-<!-- If a substantial portion of this PR was generated with AI assistance, disclose it here. -->
-- [ ] AI-assisted contribution (disclosed with relevant git trailers or notes).
-
-## Verification Checklist
-- [ ] My branch is rebased onto latest `main` with a clean linear history.
-- [ ] Unit and/or integration tests have been added or updated.
-- [ ] All required CI checks pass (`ci` / `test` / `lint`).
-- [ ] Relevant documentation has been updated.
-```
+The template is [`templates/oss/PULL_REQUEST_TEMPLATE.md.jinja`](../../src/rig/repo_governance/templates/oss/PULL_REQUEST_TEMPLATE.md.jinja), synced into each repo by `repo-governance sync-templates`. Its sections: summary, linked issues, type of change, breaking-change migration, AI disclosure, and a verification checklist (rebased, tests, checks green, docs updated).
 
 #### Key Review Invariants
 - **Automated Issue Auto-Close**: Every PR addressing an open issue must include `Resolves: #<id>` or `Fixes: #<id>`. GitHub automatically closes the issue upon squash-merge into `main`.
@@ -487,15 +438,15 @@ External community contributors are enthusiastically invited to use AI tools whe
    ```
 
 ### Estate-Wide AI Policy Alignment (`AI_POLICY.md`)
-Repositories enrolled in the `public_open_source` profile automatically deploy the canonical [`AI_POLICY.md`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/src/rig/repo_governance/templates/AI_POLICY.md.jinja) and display the AI-assisted badge:
+Repositories enrolled in the `public_open_source` profile automatically deploy the canonical [`AI_POLICY.md`](../../src/rig/repo_governance/templates/AI_POLICY.md.jinja) and display the AI-assisted badge:
 
-[![AI Assisted](https://img.shields.io/badge/development-AI%20assisted-792ee5.svg?logo=openai&logoColor=white)](AI_POLICY.md)
+[![AI Assisted](https://img.shields.io/badge/development-AI%20assisted-792ee5.svg?logo=openai&logoColor=white)](../AI_POLICY.md)
 
 ---
 
 ## 10. Estate-Wide Governance CLI & Alignment Workflows
 
-All governance rules are declared centrally in [`config/repo_policies.json`](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/config/repo_policies.json) and enforced via the `repo-governance` CLI in `rig`.
+All governance rules are declared centrally in [`config/repo_policies.json`](../../config/repo_policies.json) and enforced via the `repo-governance` CLI in `rig`.
 
 ```bash
 # Check estate health and convention alignment
@@ -521,7 +472,6 @@ uv run repo-governance pr-triage --all
 
 When establishing a new open-source repository or auditing an existing project, verify against this checklist:
 
-```markdown
 ### 1. Repository Settings & Branch Protection
 - [ ] Primary branch is `main`
 - [ ] Squash merge only enabled (`allow_squash_merge: true`, rebase/merge commits disabled)
@@ -563,15 +513,14 @@ When establishing a new open-source repository or auditing an existing project, 
 - [ ] `.github/ISSUE_TEMPLATE/` contains `bug_report.yml`, `feature_request.yml`, `config.yml`
 - [ ] `.github/PULL_REQUEST_TEMPLATE.md` present
 - [ ] Labels aligned with standard estate taxonomy via `repo-governance sync-labels`
-```
 
 ---
 
 ## Related Documentation
 
-- [**Filesystem & Filename Governance (`ls-lint`)**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/filesystem-and-filename-governance.md) — Directory casing rules, script containment, and exception allowlists.
-- [**Open Source Governance & Triage Architecture**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/open-source-governance.md) — Estate-wide issue forms, label synchronization, and triage automation.
-- [**Repo Governance & Invariant Enforcement**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/repo-governance.md) — Check name drift guards, ruleset API parameter defaults, and hygiene audits.
-- [**Code Review Tooling Adoption**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/code-review-tooling-adoption.md) — In-depth evaluation of CodeRabbit, Socket, CodeQL, and Codecov.
-- [**Git Strategy Guide**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/git/README.md) — Branching patterns, git worktrees, stacking, and merge mechanics.
-- [**Agent Directive & Workspace Rules (`AGENTS.md`)**](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/AGENTS.md) — Authoritative workspace rules and execution constraints.
+- [**Filesystem & Filename Governance (`ls-lint`)**](../repo-governance/filesystem-and-filename-governance.md) — Directory casing rules, script containment, and exception allowlists.
+- [**Open Source Governance & Triage Architecture**](open-source-governance.md) — Estate-wide issue forms, label synchronization, and triage automation.
+- [**Repo Governance & Invariant Enforcement**](../repo-governance/README.md) — Check name drift guards, ruleset API parameter defaults, and hygiene audits.
+- [**Code Review Tooling Adoption**](code-review-tooling-adoption.md) — In-depth evaluation of CodeRabbit, Socket, CodeQL, and Codecov.
+- [**Git Strategy Guide**](../git/README.md) — Branching patterns, git worktrees, stacking, and merge mechanics.
+- [**Agent Directive & Workspace Rules (`AGENTS.md`)**](../../AGENTS.md) — Authoritative workspace rules and execution constraints.

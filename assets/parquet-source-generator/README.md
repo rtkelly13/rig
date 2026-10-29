@@ -50,4 +50,4 @@ uv run image-reconcile export-avatar --project parquet-source-generator
 uv run image-reconcile compare --project parquet-source-generator --render
 ```
 
-See [`docs/brand-assets.md`](../../docs/brand-assets.md) for the governing model.
+See [`docs/brand-assets/README.md`](../../docs/brand-assets/README.md) for the governing model.

@@ -1,6 +1,6 @@
 # Internals
 
-**Up:** [`estate`](../estate.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Lessons](./lessons.md)
+**Up:** [`estate`](README.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Lessons](./lessons.md)
 
 How discovery, safety checks and the Windows code paths work. Read this before changing them.
 

@@ -1,6 +1,6 @@
 # Orca's sidebar
 
-**Up:** [`estate`](../estate.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
+**Up:** [`estate`](README.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
 
 `estate orca`: Orca's projects and groups, managed from `config/managed-projects.json`.
 

@@ -73,7 +73,7 @@
 - Modify: `src/shared_utilities/skills/cli.py`
 - Modify: `src/shared_utilities/skills/__init__.py`
 - Modify: `tests/test_skills_symlinks.py`
-- Modify: `docs/skills-catalog.md`
+- Modify: `docs/agents/skills-catalog.md`
 
 **Interfaces:**
 - `activate_skills(names, systems, home, all_skills, dry_run) -> dict[CliSystem, int]`

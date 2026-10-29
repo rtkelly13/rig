@@ -45,5 +45,5 @@ In an AI-augmented virtual monorepo estate, however:
 ## References
 
 - [ADR 0017: Virtual Monorepo Estate Management via `workspace` CLI](0017-virtual-monorepo-estate-workspace-cli.md)
-- [`docs/agent-consistency.md`](../agent-consistency.md)
+- [`docs/agents/agent-consistency.md`](../agents/agent-consistency.md)
 - [`config/managed-projects.json`](../../config/managed-projects.json)

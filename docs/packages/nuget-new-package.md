@@ -5,7 +5,7 @@ agent, with a person needed only to sign in once and to confirm a policy before 
 October 2026 first publishes of `Iceberg.Net.*` (seven packages, new policy) and Parquet.SourceGenerator
 `0.1.0-alpha.1` (existing policy, first publish since the repo moved to `rtkelly-labs`).
 
-[packages.md](packages.md) covers the audit and its checks, and the npm runbooks; this is the NuGet procedure.
+[packages.md](README.md) covers the audit and its checks, and the npm runbooks; this is the NuGet procedure.
 
 ## What is an API and what isn't
 
@@ -60,7 +60,7 @@ Iceberg.NET entries do: `nuget_owner` (the policy owner; an organisation such as
 ## 4. Create the policy in the browser
 
 nuget.org has no API for policies, so `agent-browser` drives the page. Use the **dev** profile (nuget.org is
-development tooling; see [agent-browser/preferences.md](agent-browser/preferences.md)) and one named session.
+development tooling; see [agent-browser/preferences.md](../agent-browser/preferences.md)) and one named session.
 agent-browser 0.31 takes commands directly (`agent-browser open …`); there is no `run` subcommand. In zsh, wrap it
 in a function rather than a string variable, which zsh does not word-split:
 

@@ -1,6 +1,6 @@
 # The decision feed
 
-**Up:** [`estate`](../estate.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Orca](./orca.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
+**Up:** [`estate`](README.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Orca](./orca.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
 
 `estate decisions`: what the cleanup jobs leave for a human, and the feed file the web console reads.
 

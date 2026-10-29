@@ -18,6 +18,7 @@ from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, TypeAdapter
 
+from rig.repo_governance.agents_md_rules import AgentsMdRules
 from rig.typed_json import load_json
 
 __all__ = (
@@ -244,17 +245,6 @@ class RepoSelectionRules:
     manage_forks: bool = False
     require_push_access: bool = True
     exempt: bool = False
-
-
-@dataclass(frozen=True)
-class AgentsMdRules:
-    """Budgets and shape requirements for `AGENTS.md` and the docs tree."""
-
-    max_lines: int = 120
-    claude_md: Literal["symlink", "absent", "any"] = "any"
-    require: tuple[str, ...] = ("description", "package_manager", "commands")
-    check_paths: bool = True
-    report_only: tuple[str, ...] = ("instruction-count", "forcing-language", "section-outlier")
 
 
 @dataclass(frozen=True)

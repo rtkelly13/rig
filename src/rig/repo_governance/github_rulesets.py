@@ -32,7 +32,6 @@ REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
     "rtkelly13/design-system": ["ci"],
     "rtkelly13/blog": ["pr-checks"],
     "rtkelly13/ynab-budget-companion": ["ci"],
-    "rtkelly13/the-vault-system": ["ci"],
     "rtkelly13/blobflags": ["build"],
     "Resultful/Resultful": ["build"],
     "Resultful/FluentAssertions.Resultful": ["build"],

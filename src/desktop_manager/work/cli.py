@@ -158,7 +158,7 @@ def list_command(
         bool, typer.Option("--all", help="Include quiet trunk items (clean default branch, no sessions).")
     ] = False,
     as_json: Annotated[
-        bool, typer.Option("--json", help="Machine-readable output (schema in docs/work-items.md).")
+        bool, typer.Option("--json", help="Machine-readable output (schema in desktop_manager/work/serialize.py).")
     ] = False,
     sessions: Annotated[bool, typer.Option("--sessions", help="List each item's sessions under it.")] = False,
     offline: Annotated[bool, typer.Option("--offline", help="Skip GitHub; PR columns read '-'.")] = False,

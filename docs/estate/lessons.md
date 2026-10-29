@@ -1,6 +1,6 @@
 # Lessons from the first real run
 
-**Up:** [`estate`](../estate.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Internals](./internals.md)
+**Up:** [`estate`](README.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Internals](./internals.md)
 
 What cleaning a real estate in October 2026 taught, and the gaps it left.
 

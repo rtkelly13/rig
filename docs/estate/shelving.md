@@ -1,6 +1,6 @@
 # Shelving
 
-**Up:** [`estate`](../estate.md) · [Worktrees](./worktrees.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
+**Up:** [`estate`](README.md) · [Worktrees](./worktrees.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
 
 `estate shelve`, `unshelve` and `shelved`: making the worktrees `tidy` refuses safe to remove.
 

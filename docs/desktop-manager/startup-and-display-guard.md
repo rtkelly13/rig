@@ -5,7 +5,7 @@ guard alongside the machine's other scheduled jobs, and removes the standalone
 tasks below so nothing restores twice. See [jobs.md](jobs.md).
 
 The standalone installers still register one task on its own. Install either from
-the installed [runtime copy](../runtime.md), so it follows `runtime install` and
+the installed [runtime copy](runtime.md), so it follows `runtime install` and
 `runtime rollback` rather than whatever the checkout holds:
 
 ```bash

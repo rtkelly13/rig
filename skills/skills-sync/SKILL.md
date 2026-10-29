@@ -17,7 +17,7 @@ mirrored globally via symlinks from `shared-utilities` while keeping version con
 > as an OpenKnowledge project under `.agents/skills/`, installed into **no** editor host. They cost
 > no session context and are read on demand with `mcp__open-knowledge__skills({})` then
 > `skills({ name })`. Do not re-add a domain family here to make one reachable — that reintroduces
-> the per-session cost this split exists to remove. See `docs/skills-catalog.md`.
+> the per-session cost this split exists to remove. See `docs/agents/skills-catalog.md`.
 
 The boundary: **if a skill is useful on a task in any repository, it belongs in the baseline; if it
 is useful only when a particular technology is in play, it belongs in the vault library.**

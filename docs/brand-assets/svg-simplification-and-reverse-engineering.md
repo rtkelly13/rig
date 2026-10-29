@@ -1,6 +1,6 @@
 # SVG Simplification Pipeline & Python Reverse-Engineering Guide
 
-> **Thresholds and asset layout are governed by [`brand-assets.md`](./brand-assets.md).**
+> **Thresholds and asset layout are governed by [`brand-assets.md`](./README.md).**
 > Where this document disagrees with it, that one is correct.
 
 An industrial-grade, multi-pass SVG simplification architecture and iterative reverse-engineering workflow for `shared_utilities.image_drift`.
@@ -12,7 +12,7 @@ An industrial-grade, multi-pass SVG simplification architecture and iterative re
 In high-assurance vector design, static hand-crafted or auto-traced SVGs are an anti-pattern: they accumulate point jitter, over-segmented Bézier curves, floating-point bloat, and unmaintainable hardcoded numbers.
 
 Instead, the personal estate operates on a **Code-First Vector Architecture**:
-1. **Programmatic Generation**: Assets are defined as parametric mathematical code in dedicated Python builder scripts (e.g. [`diamond_parquet_builder.py`](file:///Users/ryankelly/code/personal/shared-utilities/src/shared_utilities/image_drift/diamond_parquet_builder.py) and [`labs_builder.py`](file:///Users/ryankelly/code/personal/shared-utilities/src/shared_utilities/image_drift/labs_builder.py)).
+1. **Programmatic Generation**: Assets are defined as parametric mathematical code in dedicated Python builder scripts (e.g. [`diamond_parquet_builder.py`](../../src/rig/image_drift/diamond_parquet_builder.py) and [`labs_builder.py`](../../src/rig/image_drift/labs_builder.py)).
 2. **Multi-Pass Simplification**: Vector evolutions are scrubbed through a multi-tier pipeline combining geometric decimation (`shapely`), document scrubbing (`scour`), and AST minification (`svgo`).
 3. **Closed-Loop Drift Gating**: Playwright renders the vector at 1000×1000 px and enforces strict regression bounds ($\text{SSIM} \ge 0.995$, $\text{RMSE} \le 1.0\%$).
 4. **Iterative Reverse Engineering**: Clean geometric primitives and reduced node coordinates are reverse-engineered directly back into the `.py` builder file, making the refined asset reproducible in code.
@@ -70,7 +70,7 @@ flowchart TD
 - Prunes empty group wrappers (`<g></g>`) and collapses redundant transformation matrices.
 
 ### Pass 2: Geometric & Topological Decimation (`shapely` + Custom Curve Decimator)
-Operates at the path level via [`ast_parser.py`](file:///Users/ryankelly/code/personal/shared-utilities/src/shared_utilities/image_drift/simplifier/ast_parser.py) and [`geometric.py`](file:///Users/ryankelly/code/personal/shared-utilities/src/shared_utilities/image_drift/simplifier/geometric.py):
+Operates at the path level via [`ast_parser.py`](../../src/rig/image_drift/simplifier/ast_parser.py) and [`geometric.py`](../../src/rig/image_drift/simplifier/geometric.py):
 - **Contour Classification**: Partitions path data by `M/m` into independent `SubPath` instances, determining whether each contour is an open stroke line or a closed polygon ring.
 - **Polyline Decimation (Shapely)**:
   - Closed contours are mapped to `shapely.geometry.Polygon` (preserving internal cutout holes for compound paths) and simplified with Douglas-Peucker (`preserve_topology=True`).
@@ -270,33 +270,7 @@ Or evaluate a high-resolution canvas:
 uv run image-reconcile diagnose --project parquet-source-generator --size 1000
 ```
 
-Sample diagnostic report:
-```
-                        [ DECOMPOSED_DRIFT_DIAGNOSTICS ]                        
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Channel / Axis            ┃          Measurement ┃ Architectural Guidance    ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Total Pixel Drift         │           3.83% RMSE │ PSNR: 28.3 dB, SSIM:      │
-│                           │                      │ 96.70%                    │
-│ Luminance / Geometry      │                3.45% │ Measures edge contour and │
-│ Error (Y)                 │                      │ vertex shape displacement │
-│ Chrominance / Color Error │                1.93% │ Color/Geometry ratio:     │
-│ (CbCr)                    │                      │ 0.56x                     │
-│ Edge Field Correlation    │                81.6% │ Sobel gradient tangent    │
-│                           │                      │ alignment along contours  │
-│ Boundary Contour Bias     │ +0.02 (DILATION (+)) │ Feature thickness         │
-│                           │                      │ relative to raster        │
-└───────────────────────────┴──────────────────────┴───────────────────────────┘
-                          [ LOCALIZED_ERROR_HOTSPOTS ]                          
-┏━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Rank ┃ Coordinate Box (X,Y) ┃ Error ┃ Dominant Cause ┃ Localized Guidance    ┃
-┡━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━┩
-│  #1  │ X:[375..500],        │ 7.47% │ GEOMETRY_EDGE  │ Edge / contour        │
-│      │ Y:[250..375]         │       │                │ misalignment          │
-│  #2  │ X:[500..625],        │ 7.40% │ GEOMETRY_EDGE  │ Edge / contour        │
-│      │ Y:[500..625]         │       │                │ misalignment          │
-└──────┴──────────────────────┴───────┴────────────────┴───────────────────────┘
-```
+The report has two tables: whole-image drift (RMSE, PSNR, SSIM, luminance and chrominance error, edge correlation, contour bias) and the worst localised hotspots, each with its dominant cause. Run the command above to see one.
 
 You can also append `--decompose` (`-D`) to standard comparison:
 ```bash

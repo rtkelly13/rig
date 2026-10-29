@@ -1,6 +1,6 @@
 # Worktrees: trim, tidy and reclaim
 
-**Up:** [`estate`](../estate.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
+**Up:** [`estate`](README.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Orca](./orca.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
 
 Worktrees hold both kinds of file this tool keeps apart: work that exists only here, and build output that regenerates. These sections cover how each command decides which is which.
 

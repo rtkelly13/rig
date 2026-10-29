@@ -4,7 +4,12 @@ The authoritative description of how managed brand marks are stored, generated, 
 changed. Where another document states a threshold or a path that disagrees with this one,
 this one is correct.
 
-Decision record: [ADR 0018](./adr/0018-brand-asset-governance.md).
+Decision record: [ADR 0018](../adr/0018-brand-asset-governance.md).
+
+Deeper guides:
+
+- [image-vectorization-harness.md](image-vectorization-harness.md): raster-to-vector approaches and the drift comparison harness.
+- [svg-simplification-and-reverse-engineering.md](svg-simplification-and-reverse-engineering.md): the multi-pass simplifier, and rebuilding a mark as a Python builder.
 
 ---
 

@@ -1,6 +1,58 @@
-"""The `work list --json` schema. Consumers depend on it: add fields freely, rename or remove only with a version bump.
+r"""The `work list --json` schema. Consumers depend on it: add fields freely, rename or remove only with a version bump.
 
-See docs/work-items.md for the field-by-field description.
+Times are ISO 8601 with an offset, and `null` means unknown or not applicable. An annotated payload
+(jsonc; one item, every optional part present):
+
+    {
+      "schema_version": 1,
+      "generated_at": "2026-10-10T12:00:00+00:00",
+      "code_root": "C:\\code",
+      "warnings": ["owner/name: gh lookup failed (offline, unauthenticated or no access)"],
+      "items": [
+        {
+          "key": "sentric/data-platform:plat-3583-hub-fixes",  // "<repo>:<branch>", or "unattached"
+          "repo": "sentric/data-platform",       // clone path relative to code_root; null for unattached
+          "repo_path": "C:\\code\\sentric\\data-platform",
+          "branch": "plat-3583-hub-fixes",       // "(detached)" for a detached HEAD; null for unattached
+          "ticket": "PLAT-3583",                 // null when the branch names none
+          "is_trunk": false,
+          "state": "active",                     // active | merged | closed | stale | trunk | unattached
+          "reasons": ["draft PR #812", "1 running session"],
+          "last_activity": "2026-10-10T11:58:00+00:00",
+          "dirty": false,                        // any checkout dirty
+          "unpushed": 4,                         // = branch_ref.unpushed, 0 without a branch_ref
+          "checkouts": [
+            {"path": "C:\\code\\sentric\\data-platform\\.worktrees\\hub", "is_main_checkout": false, "dirty": false}
+          ],                                     // dirty is null when status was skipped or failed
+          "branch_ref": {                        // null when the branch has no local ref (or detached)
+            "upstream": "origin/plat-3583-hub-fixes",  // null without an upstream
+            "upstream_gone": false,
+            "ahead": 0,                          // null without an upstream, or when it is gone
+            "behind": 2,
+            "unpushed": 4,                       // commits reachable from the tip that are on no remote
+            "last_commit": "2026-10-10T10:00:00+01:00"
+          },
+          "pr": {"number": 812, "state": "draft", "url": "https://github.com/...", "updated_at": "..."},
+                                                 // state: open | draft | merged | closed; pr is null when none
+          "pr_lookup": "ok",                     // ok | skipped (trunk, detached, --offline, not asked) | unavailable
+          "sessions": [
+            {
+              "session_id": "0b1c...",
+              "title": "Fix hub partitions",
+              // state: live | waiting-on-user | died-mid-task | died-idle | ended-clean | cleared
+              "state": "waiting-on-user",
+              "last_activity": "2026-10-10T11:58:00+00:00",
+              "last_cwd": "C:\\code\\sentric\\data-platform\\.worktrees\\hub",
+              "start_cwd": "C:\\code\\sentric\\data-platform\\.worktrees\\hub",
+              "prompt_count": 14,
+              "pid": 12345                       // null unless running
+            }
+          ]                                      // newest first
+        }
+      ]
+    }
+
+docs/desktop-manager/work-items.md explains the states, tickets and filtering.
 """
 
 from __future__ import annotations

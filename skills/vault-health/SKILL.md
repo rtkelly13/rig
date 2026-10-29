@@ -5,11 +5,11 @@ description: Check and repair vault integrity - broken wikilinks, orphans, front
 
 # Health
 
-Maintenance lives in `shared-utilities` as the `vault` CLI (ADR 0013 in the vault repo;
-`the-vault-system` is retired). Run from there:
+Maintenance lives in `rig` as the `vault` CLI (ADR 0013 in the vault repo;
+`the-vault-system` is archived). Run from there:
 
 ```bash
-cd ~/code/personal/shared-utilities
+cd ~/code/personal/rig
 
 uv run vault paths                       # which vault is being maintained
 uv run vault graph lint                  # frontmatter, duplicates, filename rules

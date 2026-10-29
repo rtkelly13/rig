@@ -23,7 +23,7 @@ As the estate expands, several coordination challenges emerge:
    Because the workspace is opened directly from the `personal/` root directory, internal symlink machinery (such as linking siblings into `shared-utilities/projects/`) is unnecessary and omitted. Peer repositories remain standard sibling directories managed directly in place.
 
 3. **Root Orchestration Contract (`personal/AGENTS.md`)**:
-   Maintain a root `AGENTS.md` and symlinked `CLAUDE.md` in `/Users/ryankelly/code/personal/`, generated and synchronized by the `workspace` CLI. In accordance with the 200-instruction budget and progressive disclosure principles (`docs/agent-consistency.md`), this file serves as a high-level router:
+   Maintain a root `AGENTS.md` and symlinked `CLAUDE.md` in `/Users/ryankelly/code/personal/`, generated and synchronized by the `workspace` CLI. In accordance with the 200-instruction budget and progressive disclosure principles (`docs/agents/agent-consistency.md`), this file serves as a high-level router:
    - Identifies the folder as a virtual monorepo estate.
    - Explicitly designates `shared-utilities` as the source of estate tooling, CLI commands, and governance scripts.
    - Maps each peer repository to its primary domain, pointing agents directly to the localized `AGENTS.md` in each repo when working within that scope.
@@ -47,7 +47,7 @@ As the estate expands, several coordination challenges emerge:
 - Agents opening the `personal` workspace immediately receive structured, progressive context routing across all projects.
 
 ## References
-- [`docs/agent-consistency.md`](../agent-consistency.md)
-- [`docs/estate.md`](../estate.md)
+- [`docs/agents/agent-consistency.md`](../agents/agent-consistency.md)
+- [`docs/estate/README.md`](../estate/README.md)
 - [`docs/repo-governance/`](../repo-governance/README.md)
 - [`config/managed-projects.json`](../../config/managed-projects.json)

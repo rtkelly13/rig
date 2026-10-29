@@ -55,6 +55,12 @@ The root file's job is to answer "what is this and how do I run it", then point.
 instruction would be wasted tokens on a task that does not touch its domain, it is not root
 content.
 
+Inside `docs/`, group by subject. Each subject is a folder with a `README.md` that says what is
+in it and when to read each part, and `docs/README.md` links every folder and top-level guide. An
+agent then reads three small files (root, index, folder README) to reach any guide, instead of
+one long list. Command flags, defaults and findings belong in the CLI's `--help`, not in a guide, and
+source, config and sample output stay where they live: link them rather than pasting a long block.
+
 ### 7. Named Anti-Patterns
 
 The source guide calls these out explicitly; the last one is the easiest to commit by accident:

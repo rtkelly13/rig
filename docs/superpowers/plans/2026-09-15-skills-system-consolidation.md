@@ -55,7 +55,7 @@
 
 **Files:**
 - Modify: `config/upstream-skills.json` only if extraction can be reduced safely.
-- Create: `docs/skills-catalog.md`
+- Create: `docs/agents/skills-catalog.md`
 
 - [ ] Record family decisions and retained alternatives.
 - [ ] Run lint, type checking, focused tests, and the full CI-safe test suite where the environment permits.

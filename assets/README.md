@@ -32,7 +32,7 @@ assets/<project>/
 The **authoritative** master is not here — it lives with the code, at
 `src/shared_utilities/image_drift/builder_assets/<project>/master.svg`, because `build` writes
 the file above and a builder cannot read its master from its own output. A test keeps the two
-byte-identical. See [`docs/brand-assets.md`](../docs/brand-assets.md).
+byte-identical. See [`docs/brand-assets/README.md`](../docs/brand-assets/README.md).
 
 ### `production-cuts/`
 

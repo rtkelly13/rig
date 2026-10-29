@@ -90,5 +90,5 @@ uv run image-reconcile verify-bidirectional -p rtkelly-labs
 uv run image-reconcile explore -p rtkelly-labs --sweep r_outer=150,158,166
 ```
 
-See [`docs/brand-assets.md`](../../docs/brand-assets.md) for the governing model and
+See [`docs/brand-assets/README.md`](../../docs/brand-assets/README.md) for the governing model and
 [ADR 0018](../../docs/adr/0018-brand-asset-governance.md) for why it is shaped this way.

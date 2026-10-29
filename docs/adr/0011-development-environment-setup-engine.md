@@ -17,4 +17,4 @@ Implement a unified, cross-platform onboarding engine (`devenv`):
 - Exposes `uv run devenv setup`, `tools`, `runtimes`, `fonts`, `git`, `ai`, and `doctor`.
 
 ## References
-- [`src/shared_utilities/devenv`](../../src/shared_utilities/devenv)
+- [`src/shared_utilities/devenv`](../../src/rig/devenv)

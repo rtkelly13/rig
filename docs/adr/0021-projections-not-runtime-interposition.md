@@ -72,6 +72,6 @@ it, which was nothing. No skill, workflow, launcher, or scheduled task invoked
 
 - [ADR 0020: CLI as Projection and Validation Engine, Not JSON CRUD](0020-cli-projection-and-validation-engine-not-json-crud.md)
 - [ADR 0015: Non-Destructive AI Assistant Baseline Configuration](0015-non-destructive-ai-assistant-configuration.md)
-- [`docs/command-policy.md`](../command-policy.md)
+- [`docs/agents/command-policy.md`](../agents/command-policy.md)
 - [`config/cli-allowlists.json`](../../config/cli-allowlists.json)
 - OpenCode: `packages/core/src/tool/plugin/shell.ts`, `packages/core/src/permission.ts`

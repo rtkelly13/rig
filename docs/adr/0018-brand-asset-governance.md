@@ -55,11 +55,11 @@ bridge between them.**
   fidelity-preserving optimiser, and a favicon must deliberately render differently.
 - One more file per project to keep in sync (`master.svg` vs the committed asset), paid for by
   a byte-equality test rather than by discipline.
-- `docs/brand-assets.md` becomes the single authoritative source for thresholds and layout;
+- `docs/brand-assets/README.md` becomes the single authoritative source for thresholds and layout;
   `LOGO_REBASELINE_HANDOVER.md` is retired into it.
 
 ## References
-- [`docs/brand-assets.md`](../brand-assets.md)
-- [`src/shared_utilities/image_drift/promotion.py`](../../src/shared_utilities/image_drift/promotion.py)
-- [`src/shared_utilities/image_drift/labs_parametric.py`](../../src/shared_utilities/image_drift/labs_parametric.py)
+- [`docs/brand-assets/README.md`](../brand-assets/README.md)
+- [`src/shared_utilities/image_drift/promotion.py`](../../src/rig/image_drift/promotion.py)
+- [`src/shared_utilities/image_drift/labs_parametric.py`](../../src/rig/image_drift/labs_parametric.py)
 - [`tests/test_brand_asset_governance.py`](../../tests/test_brand_asset_governance.py)

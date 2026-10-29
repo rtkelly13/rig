@@ -220,37 +220,9 @@ uv run repo-governance pr-triage --all --merge-ready
 
 ## 8. Profile Integration in `repo_policies.json`
 
-Repository capabilities are declared via profiles in [`config/repo_policies.json`](file:///Users/ryankelly/code/personal/shared-utilities/config/repo_policies.json):
+Repository capabilities are declared via profiles in [`config/repo_policies.json`](../../config/repo_policies.json):
 
-```json
-{
-  "profiles": {
-    "public_open_source": {
-      "description": "Standard policies for public, community-facing open source repositories.",
-      "policies": [
-        "mit_license",
-        "issue_forms",
-        "pr_template",
-        "contributing_guide",
-        "code_of_conduct",
-        "standard_label_taxonomy",
-        "squash_merge_only",
-        "pinned_action_shas"
-      ],
-      "required_checks": ["ci"],
-      "repos": [
-        "design-system",
-        "mermaid-toolkit",
-        "Parquet.TypeProvider",
-        "Parquet.SourceGenerator",
-        "Resultful",
-        "blobflags",
-        "ProceduralGeneration3DMazes"
-      ]
-    }
-  }
-}
-```
+Each profile lists its `policies`, `required_checks` and `repos`; read the `profiles` block there for the current set.
 
 ---
 

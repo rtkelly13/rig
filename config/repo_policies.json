@@ -82,7 +82,7 @@
       ]
     },
     "agents_md_hygiene": {
-      "description": "Machine-decidable half of docs/agent-consistency.md. Judgement calls are reported, not gated \u2014 see docs/agents-md-governance.md.",
+      "description": "Machine-decidable half of docs/agents/agent-consistency.md. Judgement calls are reported, not gated \u2014 see docs/agents/agents-md-governance.md.",
       "max_lines": 120,
       "claude_md": "absent",
       "require": [
@@ -144,8 +144,6 @@
         "pr-title"
       ],
       "repos": [
-        "the-vault-system",
-        "the-vault-system-rewrite",
         "obsidian-vault",
         "rig"
       ]

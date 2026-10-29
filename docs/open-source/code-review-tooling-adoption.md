@@ -7,8 +7,8 @@ This document provides a comprehensive evaluation of automated code review, stat
 ## 1. Context & Operational Philosophy
 
 The virtual monorepo estate (`/Users/ryankelly/code/personal`) maintains multiple public open source projects across two primary GitHub namespaces:
-- **`rtkelly-labs`**: Public libraries and design systems ([`design-system`](file:///Users/ryankelly/code/personal/design-system), [`Parquet.SourceGenerator`](file:///Users/ryankelly/code/personal/Parquet.SourceGenerator), [`Parquet.TypeProvider`](file:///Users/ryankelly/code/personal/Parquet.TypeProvider)).
-- **`rtkelly13` & associated orgs**: Developer utilities, reference architectures, and packages ([`Resultful`](file:///Users/ryankelly/code/personal/Resultful), [`blog`](file:///Users/ryankelly/code/personal/blog), [`shared-utilities`](file:///Users/ryankelly/code/personal/shared-utilities)).
+- **`rtkelly-labs`**: Public libraries and design systems ([`design-system`](https://github.com/rtkelly-labs/design-system), [`Parquet.SourceGenerator`](https://github.com/rtkelly-labs/Parquet.SourceGenerator), [`Parquet.TypeProvider`](https://github.com/rtkelly-labs/Parquet.TypeProvider)).
+- **`rtkelly13` & associated orgs**: Developer utilities, reference architectures, and packages ([`Resultful`](https://github.com/Resultful/Resultful), [`blog`](https://github.com/rtkelly13/blog), [`shared-utilities`](https://github.com/rtkelly13/rig)).
 
 Across these repositories, the tech stack spans:
 - **C# / .NET 10** (Source generators, Roslyn analyzers, railway-oriented programming primitives)
@@ -93,52 +93,11 @@ Project governance in `shared-utilities` automates the adoption and maintenance 
 
 All third-party review integrations are declared under the `github_apps` schema:
 
-```json
-"github_apps": {
-  "coderabbitai": {
-    "name": "CodeRabbit AI Reviewer",
-    "slug": "coderabbitai",
-    "install_url": "https://github.com/apps/coderabbitai/installations/new",
-    "config_template": ".coderabbit.yaml",
-    "accounts": {
-      "rtkelly-labs": {
-        "required": true,
-        "all_repos": true,
-        "disallow_repos": [".github"]
-      }
-    }
-  },
-  "codecov": {
-    "name": "Codecov Coverage Reporter",
-    "slug": "codecov",
-    "install_url": "https://github.com/apps/codecov/installations/new",
-    "config_template": "codecov.yml",
-    "accounts": {
-      "rtkelly-labs": {
-        "required": true,
-        "all_repos": true,
-        "disallow_repos": [".github"]
-      }
-    }
-  },
-  "socket-security": {
-    "name": "Socket Supply Chain Security",
-    "slug": "socket-security",
-    "install_url": "https://github.com/apps/socket-security/installations/new",
-    "accounts": {
-      "rtkelly-labs": {
-        "required": true,
-        "all_repos": true,
-        "disallow_repos": [".github"]
-      }
-    }
-  }
-}
-```
+Each app names its install URL, an optional in-repo `config_template`, and per-account scoping (`required`, `all_repos`, `disallow_repos`); see `github_apps` in [`config/repo_policies.json`](../../config/repo_policies.json). `repo-governance apps --help` covers the audit and enforcement.
 
 ### 2. Standardized Status Check Names
 
-Branch protection rulesets require check names from the canonical lexicon in [`check_names.py`](file:///Users/ryankelly/code/personal/shared-utilities/src/shared_utilities/repo_governance/check_names.py):
+Branch protection rulesets require check names from the canonical lexicon in [`check_names.py`](../../src/rig/repo_governance/check_names.py):
 - `ci`: The umbrella PR aggregate check.
 - `security`: SAST (CodeQL) and dependency scans.
 - `coverage`: Codecov patch coverage gate.

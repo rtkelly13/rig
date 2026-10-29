@@ -87,36 +87,9 @@ GET /repos/{owner}/{repo}/pulls/{pull_number}/merge-async/{uuid}
 `status` is one of `pending`, `merged`, `enqueued`, `failed`. Poll until it
 leaves `pending`.
 
-## A helper that does not lie
+## Merging one PR without trusting `pending`
 
-```bash
-# merge-stacked OWNER/REPO PR_NUMBER [merge_method]
-merge-stacked() {
-  local repo="$1" pr="$2" method="${3:-squash}"
-  local resp uuid status
-
-  resp=$(gh api -X PUT "repos/$repo/pulls/$pr/merge-async" -f "merge_method=$method" 2>&1) || {
-    printf 'enqueue failed: %s\n' "$resp" >&2; return 1
-  }
-  status=$(jq -r '.status' <<<"$resp")
-  uuid=$(jq -r '.details.uuid // empty' <<<"$resp")
-
-  [ "$status" = "merged" ] && { echo "already merged"; return 0; }
-  [ -z "$uuid" ] && { printf 'no uuid in response: %s\n' "$resp" >&2; return 1; }
-
-  # `pending` means enqueued, not merged. The outcome only exists on the uuid.
-  for _ in $(seq 1 30); do
-    resp=$(gh api "repos/$repo/pulls/$pr/merge-async/$uuid" 2>/dev/null)
-    status=$(jq -r '.status' <<<"$resp")
-    case "$status" in
-      merged) echo "merged: $(jq -r '.details.sha' <<<"$resp")"; return 0 ;;
-      failed) printf 'failed: %s\n' "$(jq -r '.details.message' <<<"$resp")" >&2; return 1 ;;
-    esac
-    sleep 3
-  done
-  printf 'still %s after 90s — check the PR\n' "$status" >&2; return 1
-}
-```
+Enqueue with `PUT repos/{owner}/{repo}/pulls/{n}/merge-async`. A `pending` response means enqueued, not merged: the outcome exists only on the returned `details.uuid`. Poll `GET …/merge-async/{uuid}` until it reports `merged` (with the merge `sha`) or `failed` (with a message), and treat anything still pending after a minute or two as needing a look at the PR.
 
 ## Stacks retarget themselves, and then conflict
 

@@ -61,7 +61,7 @@ rollbacks move the task without registering it again:
 ```
 
 `jobs install` registers the Logon, Tick and Display Guard tasks that run every
-machine job (see [desktop-manager/jobs.md](desktop-manager/jobs.md)), and removes
+machine job (see [desktop-manager/jobs.md](jobs.md)), and removes
 the standalone tasks. The standalone installers still register one task each:
 
 ```bash

@@ -79,4 +79,4 @@ This policy is governed centrally through `repo_policies.json` and enforced via 
 - Local hygiene (`pnpm dlx @ls-lint/ls-lint`) and CI workflows (`ls-lint/action`) gate any PR introducing alien scripts.
 
 For the comprehensive guide covering the full spectrum of filesystem linting capabilities (anti-root-pollution, ADR naming, test suite structures, brand asset isolation, and directory casing), see:
-👉 [**Filesystem, Filename & Script Language Governance (`ls-lint`)**](../filesystem-and-filename-governance.md)
+👉 [**Filesystem, Filename & Script Language Governance (`ls-lint`)**](filesystem-and-filename-governance.md)

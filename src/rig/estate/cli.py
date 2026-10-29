@@ -25,7 +25,7 @@ Read-only by default throughout. `reclaim`, `trim`, `tidy`, `prune-caches` and `
 `reclaim` and `tidy` refuse a clone holding uncommitted or unpushed work unless
 `--force`, and `trim` refuses any directory git tracks or does not ignore.
 
-Per § *Agent DX* in `docs/agent-consistency.md`, `--json` writes the payload to
+Per § *Agent DX* in `docs/agents/agent-consistency.md`, `--json` writes the payload to
 stdout with no Rich formatting; progress narration goes to stderr.
 """
 

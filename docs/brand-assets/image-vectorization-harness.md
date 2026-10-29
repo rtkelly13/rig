@@ -1,6 +1,6 @@
 # Image Vectorization & Drift Comparison Harness
 
-> **Thresholds and asset layout are governed by [`brand-assets.md`](./brand-assets.md).**
+> **Thresholds and asset layout are governed by [`brand-assets.md`](./README.md).**
 > Where this document disagrees with it, that one is correct.
 
 Deterministic raster-to-vector extraction and visual regression testing tooling in `shared_utilities.image_drift`.

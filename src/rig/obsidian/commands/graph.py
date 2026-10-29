@@ -84,7 +84,20 @@ def graph_hubs(apply: bool = typer.Option(False, "--apply", help="Create or upda
 
 @graph_app.command("lint")
 def graph_lint(json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON")) -> None:
-    """Scan for duplicate URLs and other vault inconsistencies."""
+    """Scan for duplicate URLs and other vault inconsistencies.
+
+    Codes:
+
+    - TVS000-TVS004 (error): invalid frontmatter, missing type, missing or empty required
+      field or list
+    - TVS005 (warning): unknown note type
+    - TVS101-TVS108 (warning): filename is URL-shaped, non-ASCII, has mixed or repeated
+      separators, dots in the stem, a handle prefix, can be simplified, or is not portable to Windows
+    - TVS201 (error): duplicate note group
+
+    A note silences codes with `lint_ignore` (or `lint-ignore`) in its frontmatter: one
+    code, a list of codes, `TVS` for every TVS code, or `ALL`. Prefer fixing the note.
+    """
     from rig.obsidian.lint_manager import run_vault_lint
 
     config = Config()

@@ -28,4 +28,4 @@ across accounts, and an app can't be installed without a person approving it. So
 it, `apps --enforce` scopes the repos in.
 
 For the candidate comparison and adoption path, see
-[Open Source Code Review Tooling](../code-review-tooling-adoption.md).
+[Open Source Code Review Tooling](../open-source/code-review-tooling-adoption.md).

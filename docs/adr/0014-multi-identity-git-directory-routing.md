@@ -16,5 +16,5 @@ Git identity management in `steps/git.py` adopts native Git conditional director
 - Supports distinct GPG/SSH commit signing keys per identity.
 
 ## References
-- [`src/shared_utilities/devenv/steps/git.py`](../../src/shared_utilities/devenv/steps/git.py)
+- [`src/shared_utilities/devenv/steps/git.py`](../../src/rig/devenv/steps/git.py)
 - [Git Documentation — Conditional Includes](https://git-scm.com/docs/git-config#_conditional_includes)

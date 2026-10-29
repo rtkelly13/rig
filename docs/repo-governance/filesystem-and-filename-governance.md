@@ -1,7 +1,7 @@
 # Filesystem, Filename & Script Language Governance (`ls-lint`)
 
 > [!TIP]
-> This guide is part of the estate governance architecture. For the foundational repository conventions, CI gate patterns, and the full project checklist, see the central hub: [**Open Source Project Expectations**](./open-source-project-expectations.md).
+> This guide is part of the estate governance architecture. For the foundational repository conventions, CI gate patterns, and the full project checklist, see the central hub: [**Open Source Project Expectations**](../open-source/open-source-project-expectations.md).
 
 This document defines the architecture, policies, and expanded capabilities of filesystem, directory, and filename governance across the estate. It details how [`ls-lint`](https://ls-lint.org/) is integrated into `repo-governance` to enforce naming conventions, closed file-extension allowlists, and repository language purity.
 
@@ -128,7 +128,7 @@ In React and frontend codebases:
   Every ADR must conform to the 4-digit zero-padded index followed by a kebab-case slug (e.g. `0018-brand-asset-governance.md`).
 
 ### G. Brand Asset Governance & Production Cuts (`assets/`)
-In alignment with [ADR 0018](file:///Users/ryankelly/code/personal/rig/temp/rig/trevally/docs/adr/0018-brand-asset-governance.md):
+In alignment with [ADR 0018](../adr/0018-brand-asset-governance.md):
 - Enforce that vector masters are named `master.svg` or `<project>.svg`.
 - Enforce that production cuts manifests are strictly `production-cuts.csv`.
 - Disallow loose, untracked raster renders in project asset roots:
