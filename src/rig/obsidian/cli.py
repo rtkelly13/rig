@@ -13,7 +13,7 @@ import sys
 
 import typer
 
-from rig.obsidian.commands import graph_app, youtube_app
+from rig.obsidian.commands import graph_app
 
 app = typer.Typer(
     name="vault",
@@ -22,7 +22,6 @@ app = typer.Typer(
     rich_markup_mode="rich",
 )
 app.add_typer(graph_app, name="graph")
-app.add_typer(youtube_app, name="youtube")
 
 
 @app.command("paths")
