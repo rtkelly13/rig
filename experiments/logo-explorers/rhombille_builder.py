@@ -1,18 +1,18 @@
 """Hexagon-and-circuit logo builder: the rhombille approach.
 
-Preserved as a distinct builder rather than deleted. The adopted mark is the
-interlocking-columns design in `svg_builder.py`; this one is the earlier
+Unscored explorer, kept in `experiments/` rather than the package. The
+interlocking-columns design is in `svg_builder.py`; this one is the earlier
 direction -- a rhombille (or herringbone) tiling inside a glowing hexagon frame,
 with a seam-locked circuit network, a notched socket dot and etched emblems.
 
 Drive it through the CLI's builder-module hook, which is the supported way to run
 a structurally different mark:
 
-    uv run image-reconcile build -B src/rig/image_drift/rhombille_builder.py \\
+    PYTHONPATH=experiments/logo-explorers uv run image-reconcile build \\
+        -B experiments/logo-explorers/rhombille_builder.py \\
         --variant rhombille_reference --svg /tmp/hex.svg
-    uv run image-reconcile build-preview -B src/rig/image_drift/rhombille_builder.py
 
-Every geometry helper comes from `hex_geometry` and every gradient and glow
+Every geometry helper comes from `hex_shapes` and every gradient and glow
 definition from `svg_builder`, so fixes to the shared parts -- the arc-sweep convention, the
 global gradient units, off-clip culling -- apply here too rather than drifting.
 """
@@ -25,42 +25,38 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import svgwrite
-from svgwrite.container import Group
-
-from rig.image_drift.hex_geometry import (
+from hex_shapes import (
     FRAME_NODE,
     FRAME_RADIUS,
-    HEX_CENTER,
     WOOD_RADIUS,
     Box,
     Circuit,
     Node,
-    Point,
     distance,
     frame_outline_path,
     herringbone_planks,
-    hexagon_vertices,
     rhombille_faces,
     scaled_circuit_point,
     socket_dome_path,
 )
-from rig.image_drift.svg_builder import (
+from svg_builder import (
     BEVEL_COLOUR,
     CANVAS,
     CARD_FILL,
     DOT_NOTCH_WIDTH,
     FRAME_NODE_RADIUS,
     HEX_BASE_FILL,
-    NODE_RADIUS_SCALE,
     SEAM_COLOUR,
     SOCKET_HALO_WIDTH,
     TONES,
-    FeatureRegion,
     Tone,
     prepare_document,
     strip_unused_root_attributes,
-    variant_style,
 )
+from svgwrite.container import Group
+
+from rig.image_drift.builder_contract import NODE_RADIUS_SCALE, FeatureRegion, variant_style
+from rig.image_drift.hex_geometry import HEX_CENTER, Point, hexagon_vertices
 from rig.image_drift.variants import StyleOverrides, Variant, VariantRegistry, resolve_variant
 
 DEFAULT_VARIANT = "rhombille_reference"

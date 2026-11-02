@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from rig.image_drift import cli, cli_base, cli_gallery, metrics
-from rig.image_drift.svg_builder import FeatureRegion
+from rig.image_drift.builder_contract import FeatureRegion
 
 pytestmark = pytest.mark.ci
 

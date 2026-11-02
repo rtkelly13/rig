@@ -14,6 +14,7 @@ import typer
 from pydantic import ValidationError
 from rich.console import Console
 
+from rig.image_drift.builder_contract import FeatureRegion
 from rig.image_drift.geometry import CropBox
 from rig.image_drift.labs_builder import (
     DEFAULT_VARIANT as _DEFAULT_VARIANT_KEY,
@@ -26,11 +27,6 @@ from rig.image_drift.labs_builder import (
 )
 from rig.image_drift.labs_builder import (
     build_svg_logo as _default_build_svg_logo,
-)
-
-# FeatureRegion is the shared contract type — always imported from svg_builder.
-from rig.image_drift.svg_builder import (
-    FeatureRegion,
 )
 from rig.image_drift.variants import Variant, VariantRegistry
 from rig.typed_json import decode, decode_json

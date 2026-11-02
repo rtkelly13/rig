@@ -19,7 +19,7 @@ A brand master is either **traced** or **computed**, and the two are governed di
 
 | | Traced master | Parametric explorer |
 |---|---|---|
-| Example | `labs_builder` (rtkelly-labs), `diamond_parquet_builder` | `labs_parametric`, `rhombille_builder` |
+| Example | `labs_builder` (rtkelly-labs), `diamond_parquet_builder` | `labs_parametric` |
 | Source of truth | a committed SVG file | named parameters in Python |
 | Can be recomputed? | **no** | yes |
 | Registered in `cli.PROJECTS`? | yes | **no** |
@@ -29,6 +29,10 @@ A traced master is a one-way door: it is a trace of an approved reference raster
 can reconstruct it if a worse drawing overwrites it. So the only path from a computed
 candidate to a traced master runs through the promotion gate, and the explorer is deliberately
 left out of the project registry so no routine command can route to it.
+
+Explorers that nothing scores — no promote gate, pathway or test compares them against a
+reference — do not ship in the package. The rhombille hexagon and interlocking-columns marks
+live in [`experiments/logo-explorers/`](../experiments/logo-explorers/README.md).
 
 ### Layout
 

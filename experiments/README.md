@@ -9,6 +9,7 @@ This directory houses technical, visual, and architectural experiments directly 
 | Experiment | Focus & Technologies | Location / Launch |
 |---|---|---|
 | **3D Optical Prism & Dispersion** | Three.js WebGL physical transmission, Snell's law refraction, chromatic dispersion, and automated 1:1 / 16:9 asset snapshotting. | `uv run rig web` $\rightarrow$ `[ 💎 3D_PRISM ]` |
+| **Logo explorers** | Unscored rhombille-hexagon and interlocking-columns marks, moved out of `rig.image_drift`. Not type-checked, ratcheted or run in CI. | [`logo-explorers/`](logo-explorers/README.md) |
 | **Asset Drift Reconciler** | Deterministic vectorization, SSIM / PSNR / RMSE scoring, and decomposed luminance vs chrominance drift diagnostics. | `uv run image-reconcile serve` |
 
 ---

@@ -14,6 +14,7 @@ import pytest
 from typer.testing import CliRunner
 
 from rig.image_drift import cli, cli_base, cli_explore, labs_parametric
+from rig.image_drift.builder_contract import FeatureRegion
 from rig.image_drift.edge_regularity import DEFAULT_AXES, analyze_edges
 from rig.image_drift.metrics import CandidateScore, DriftResult
 from rig.image_drift.pathways import (
@@ -23,7 +24,6 @@ from rig.image_drift.pathways import (
     fit_parameters,
     trace_reference,
 )
-from rig.image_drift.svg_builder import FeatureRegion
 
 pytestmark = pytest.mark.ci
 

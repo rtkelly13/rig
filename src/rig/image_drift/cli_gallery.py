@@ -12,6 +12,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL.Image import Image as ImageType
 from rich.panel import Panel
 
+from rig.image_drift.builder_contract import variant_style
 from rig.image_drift.cli_base import (
     APPLE_TOUCH_SIZE,
     CHOICE_SIZES,
@@ -50,11 +51,6 @@ from rig.image_drift.metrics import (
     TIE_THRESHOLD_PCT,
     compute_drift,
     score_candidate,
-)
-
-# FeatureRegion is the shared contract type — always imported from svg_builder.
-from rig.image_drift.svg_builder import (
-    variant_style,
 )
 from rig.image_drift.variants import Variant
 

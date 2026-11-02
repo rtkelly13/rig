@@ -1,8 +1,7 @@
 """Tests for the rhombille (hexagon-and-circuit) builder and shared geometry.
 
-The adopted mark is the interlocking-columns design; see
-`test_image_drift_columns.py`. This module covers the preserved rhombille
-builder plus the geometry helpers both share.
+The interlocking-columns explorer is covered in `test_columns_builder.py`.
+This module covers the rhombille explorer plus the `hex_shapes` geometry.
 
 These lock the properties the reconciler depends on: byte-identical output,
 geometry that is actually on the shapes it claims to be on, a tiling that
@@ -18,15 +17,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-
-from rig.image_drift.geometry import CropBox
-from rig.image_drift.hex_geometry import (
+from hex_shapes import (
     FRAME_NODE,
     FRAME_RADIUS,
-    HEX_CENTER,
     MEASURED_FRAME_NODE,
     WOOD_RADIUS,
-    Point,
     _project_onto_segment,
     _rotate_about_centre,
     arc_center,
@@ -34,12 +29,11 @@ from rig.image_drift.hex_geometry import (
     frame_outline_path,
     herringbone_planks,
     hexagon_half_planes,
-    hexagon_vertices,
     rhombille_faces,
     socket_dome_path,
     touches_hexagon,
 )
-from rig.image_drift.rhombille_builder import (
+from rhombille_builder import (
     DEFAULT_VARIANT,
     EMBLEMS,
     FEATURE_REGIONS,
@@ -51,16 +45,15 @@ from rig.image_drift.rhombille_builder import (
     glyph_paths,
     resolve_emblem_center,
 )
-from rig.image_drift.svg_builder import (
+from svg_builder import (
     CANVAS,
     CARD_INSET,
-    FRAME_LINE_WIDTH,
     FRAME_NODE_RADIUS,
-    NOTCH_RING_RATIO,
     SOCKET_HALO_WIDTH,
-    FeatureRegion,
-    variant_style,
 )
+
+from rig.image_drift.builder_contract import FRAME_LINE_WIDTH, NOTCH_RING_RATIO, variant_style
+from rig.image_drift.hex_geometry import HEX_CENTER, Point, hexagon_vertices
 from rig.image_drift.variants import UnknownVariantError
 
 pytestmark = pytest.mark.ci
@@ -314,16 +307,6 @@ def test_socket_ring_clears_the_dot_and_its_halo() -> None:
     assert ring_inner_edge - halo_outer_edge >= 2.0
 
 
-def test_hexagon_is_regular_and_centred() -> None:
-    verts = hexagon_vertices(FRAME_RADIUS)
-    assert len(verts) == 6
-    for vertex in verts:
-        assert distance(vertex, HEX_CENTER) == pytest.approx(FRAME_RADIUS, abs=0.01)
-    # Pointy-top: first vertex sits directly above the centre.
-    assert verts[0].x == pytest.approx(HEX_CENTER.x)
-    assert verts[0].y < HEX_CENTER.y
-
-
 def test_wood_sits_inside_the_frame() -> None:
     assert WOOD_RADIUS < FRAME_RADIUS
 
@@ -474,24 +457,6 @@ def test_emblem_resolution_is_deterministic() -> None:
 def test_emblem_set_is_braces_and_angle_tag() -> None:
     """`int` was dropped by request; these two remain."""
     assert [emblem.text for emblem in EMBLEMS] == ["{}", "</>"]
-
-
-# ---------------------------------------------------------------------------
-# Feature regions
-# ---------------------------------------------------------------------------
-
-
-def test_feature_regions_default_to_a_shared_crop_box() -> None:
-    """Reference and target must crop the same place unless deliberately offset."""
-    region = FeatureRegion(key="k", label="l", x0=10, y0=20, x1=30, y1=40)
-    assert region.bbox == region.ref_bbox == CropBox(10, 20, 30, 40)
-    assert not region.has_ref_override
-
-
-def test_feature_region_reports_an_explicit_reference_override() -> None:
-    region = FeatureRegion(key="k", label="l", x0=10, y0=20, x1=30, y1=40, ref_x0=1, ref_y0=2, ref_x1=3, ref_y1=4)
-    assert region.ref_bbox == CropBox(1, 2, 3, 4)
-    assert region.has_ref_override
 
 
 # ---------------------------------------------------------------------------

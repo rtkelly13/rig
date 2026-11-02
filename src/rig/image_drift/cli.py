@@ -26,8 +26,6 @@ from rich.table import Table
 from rig.image_drift import cli_analysis, cli_explore, cli_gallery
 from rig.image_drift.cli_base import app, console
 
-# FeatureRegion is the shared contract type — always imported from svg_builder.
-
 if TYPE_CHECKING:
     pass
 

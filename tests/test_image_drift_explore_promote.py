@@ -14,8 +14,8 @@ import pytest
 from typer.testing import CliRunner
 
 from rig.image_drift import cli, cli_base, cli_explore, labs_builder
+from rig.image_drift.builder_contract import FeatureRegion
 from rig.image_drift.metrics import CandidateScore, DriftResult
-from rig.image_drift.svg_builder import FeatureRegion
 
 pytestmark = pytest.mark.ci
 

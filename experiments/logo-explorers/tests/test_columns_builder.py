@@ -1,4 +1,4 @@
-"""Tests for the adopted interlocking-columns mark.
+"""Tests for the interlocking-columns explorer.
 
 The specialisations exist for reasons that are easy to undo by accident, so each
 is pinned: the bond staggers progressively (alternating reads as an equaliser),
@@ -12,11 +12,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from hex_shapes import distance
 from PIL import Image
-
-from rig.image_drift.hex_geometry import Point, distance
-from rig.image_drift.imaging import chromium_available, load_normalised, render_svg
-from rig.image_drift.svg_builder import (
+from svg_builder import (
     COLUMN_BOX,
     COLUMN_COUNT,
     COLUMN_FOOTER_GAP,
@@ -33,6 +31,9 @@ from rig.image_drift.svg_builder import (
     fork_graph,
     parquet_blocks,
 )
+
+from rig.image_drift.hex_geometry import Point
+from rig.image_drift.imaging import chromium_available, load_normalised, render_svg
 
 pytestmark = pytest.mark.ci
 

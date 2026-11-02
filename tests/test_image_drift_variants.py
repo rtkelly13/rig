@@ -2,7 +2,8 @@
 
 Each builder previously handled an undeclared variant its own way: rhombille
 fell back to its default, diamond branched on one hardcoded key, and labs
-accepted the argument and discarded it. These tests pin all three to one rule.
+accepted the argument and discarded it. These tests pin the shipped builders to
+one rule; the rhombille explorer in `experiments/logo-explorers/` tests its own.
 """
 
 from __future__ import annotations
@@ -17,13 +18,12 @@ from rig.image_drift import (
     cli_base,
     diamond_parquet_builder,
     labs_builder,
-    rhombille_builder,
 )
 from rig.image_drift.variants import UnknownVariantError, Variant, resolve_variant
 
 pytestmark = pytest.mark.ci
 
-BUILDERS: list[ModuleType] = [labs_builder, diamond_parquet_builder, rhombille_builder]
+BUILDERS: list[ModuleType] = [labs_builder, diamond_parquet_builder]
 BUILDER_IDS = [m.__name__.rsplit(".", 1)[-1] for m in BUILDERS]
 
 

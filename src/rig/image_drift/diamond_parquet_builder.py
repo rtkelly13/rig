@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from rig.image_drift.svg_builder import FeatureRegion
+from rig.image_drift.builder_contract import FeatureRegion
 from rig.image_drift.variants import Variant, VariantRegistry, resolve_variant
 
 FEATURE_REGIONS: list[FeatureRegion] = [

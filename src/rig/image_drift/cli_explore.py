@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from rich.table import Table
 
+from rig.image_drift.builder_contract import FeatureRegion
 from rig.image_drift.cli_base import (
     DEFAULT_PROJECT,
     PROJECT_NAME,
@@ -34,11 +35,6 @@ from rig.image_drift.metrics import (
     DriftResult,
     compute_drift,
     score_candidate,
-)
-
-# FeatureRegion is the shared contract type — always imported from svg_builder.
-from rig.image_drift.svg_builder import (
-    FeatureRegion,
 )
 
 if TYPE_CHECKING:
