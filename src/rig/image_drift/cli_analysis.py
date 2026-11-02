@@ -11,7 +11,6 @@ from rich.table import Table
 
 from rig.image_drift.cli_base import (
     DEFAULT_PROJECT,
-    REPO_ROOT,
     app,
     console,
     feature_map,
@@ -412,19 +411,6 @@ def diagnose(
             temp_rendered_png.unlink()
 
 
-@app.command()
-def refine(
-    iterations: Annotated[
-        int, typer.Option("--iterations", "-i", help="Number of refinement optimization passes.")
-    ] = 3,
-) -> None:
-    """Run the deterministic refinement engine to iteratively optimize vector geometry and gradients."""
-    from rig.image_drift.refine_engine import LogoRefinementEngine
-
-    engine = LogoRefinementEngine(repo_root=REPO_ROOT)
-    engine.run_refinement(iterations=iterations)
-
-
 @app.command(name="export-avatar")
 def export_avatar(
     project: Annotated[
@@ -458,8 +444,5 @@ def export_avatar(
         export_diamond_cuts(output_dir=target_dir)
         console.print(f"[bold green]✓ Exported Parquet.SourceGenerator cuts to:[/] {target_dir.resolve()}")
     else:
-        from rig.image_drift.refine_engine import LogoRefinementEngine
-
-        engine = LogoRefinementEngine(repo_root=REPO_ROOT)
-        engine.export_production_avatar_cuts(output_dir=target_dir)
-        console.print(f"[bold green]✓ Exported rtkelly-labs cuts to:[/] {target_dir.resolve()}")
+        console.print(f"[bold red]Error:[/] no production-cuts exporter for project {cfg.name!r}.")
+        raise typer.Exit(code=1)

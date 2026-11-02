@@ -14,7 +14,7 @@ To prevent asset clashing and accidental overwrites between projects:
 | Directory | Project / Brand | Identity Description | Generator Engine |
 |---|---|---|---|
 | [`parquet-source-generator/`](./parquet-source-generator/) | [Parquet.SourceGenerator](file:///Users/ryankelly/code/personal/Parquet.SourceGenerator) | Isometric oak wood parquet diamond motif with a 3-branch Git fork triad (Electric Cyan, Neon Violet, Solar Amber). | `diamond_parquet_builder.py` |
-| [`rtkelly-labs/`](./rtkelly-labs/) | [rtkelly-labs GitHub Org](https://github.com/rtkelly-labs) | Interlocking isometric hexagonal prisms with continuous planar gradient transitions (Electric Cyan to Azure/Cobalt) and ambient occlusion shadows. | `labs_builder.py` & `refine_engine.py` |
+| [`rtkelly-labs/`](./rtkelly-labs/) | [rtkelly-labs GitHub Org](https://github.com/rtkelly-labs) | Interlocking isometric hexagonal prisms with continuous planar gradient transitions (Electric Cyan to Azure/Cobalt) and ambient occlusion shadows. | `labs_builder.py` |
 
 ## 3. Project Layout
 

@@ -62,11 +62,6 @@ result against that same reference, through the same scorer and feature regions 
 pathway. It reports fidelity (SSIM, composite drift) beside geometry (axis conformance, edge
 count, defects), so a raw trace competes with the governed master instead of grading itself.
 
-### Deterministic Refinement Engine
-```bash
-uv run image-reconcile refine --iterations 3
-```
-
 ### Export Avatar Cuts for GitHub Organization `rtkelly-labs`
 ```bash
 uv run image-reconcile export-avatar [--output-dir assets/rtkelly-labs/production-cuts/]
