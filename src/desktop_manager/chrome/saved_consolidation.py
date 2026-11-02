@@ -13,7 +13,7 @@ from desktop_manager.chrome.saved_groups import ConsolidationPlan, SavedGroup
 from desktop_manager.chrome.tabs import ChromeWindow
 
 if TYPE_CHECKING:
-    from desktop_manager.chrome.uia import ChromeUia
+    from desktop_manager.chrome.driver import ChromeDriver
 
 from desktop_manager.chrome.cli_common import (
     console,
@@ -46,14 +46,14 @@ class _Bar:
     groups: list[SavedGroup]
 
 
-def plan_saved_groups(uia: ChromeUia, windows: Sequence[ChromeWindow]) -> SavedGroupsPlan:
+def plan_saved_groups(driver: ChromeDriver, windows: Sequence[ChromeWindow]) -> SavedGroupsPlan:
     """The consolidation plan over every profile's fullest bookmarks bar, with the window showing it."""
     from desktop_manager.chrome.saved_groups import plan_consolidation, union_of_bars
 
     bars: dict[str, list[_Bar]] = {}
     for window in windows:
         bars.setdefault(window.profile_key, []).append(
-            _Bar(window.hwnd, uia.saved_groups(window.hwnd, window.profile_key))
+            _Bar(window.hwnd, driver.saved_groups(window.hwnd, window.profile_key))
         )
     fullest = {profile: max(seen, key=lambda bar: len(bar.groups)).hwnd for profile, seen in bars.items()}
     groups = [group for seen in bars.values() for group in union_of_bars(bar.groups for bar in seen)]
@@ -84,20 +84,22 @@ def set_pending_profiles(profiles: set[str]) -> None:
         marker.unlink(missing_ok=True)
 
 
-def consolidate_saved_groups(uia: ChromeUia, planned: SavedGroupsPlan) -> Consolidation:
+def consolidate_saved_groups(driver: ChromeDriver, planned: SavedGroupsPlan) -> Consolidation:
     """Delete the plan's closed duplicates one chip at a time (deleted, what failed).
 
     A title that fails is left for the next run; the other titles still go."""
     with keep_desktop():
-        return _consolidate_saved_group_steps(uia, planned.plan, planned.fullest)
+        return _consolidate_saved_group_steps(driver, planned.plan, planned.fullest)
 
 
-def _consolidate_saved_group_steps(uia: ChromeUia, plan: ConsolidationPlan, fullest: dict[str, int]) -> Consolidation:
+def _consolidate_saved_group_steps(
+    driver: ChromeDriver, plan: ConsolidationPlan, fullest: dict[str, int]
+) -> Consolidation:
     deleted = 0
     failed: list[str] = []
     for delete in plan.deletes:
         for _ in range(delete.count):
-            result = uia.delete_saved_group(fullest[delete.profile], delete.profile, delete.title)
+            result = driver.delete_saved_group(fullest[delete.profile], delete.profile, delete.title)
             if not result.deleted:
                 failed.append(f"{delete.title!r} [{delete.profile}]: {result.detail}")
                 console.print(f"  [yellow]kept[/yellow] {escape(delete.title)}: {escape(result.detail)}")

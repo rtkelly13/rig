@@ -12,7 +12,7 @@ from desktop_manager.chrome.grouping import GroupMove, GroupPlan, Ungroup
 from desktop_manager.chrome.tabs import ChromeWindow
 
 if TYPE_CHECKING:
-    from desktop_manager.chrome.uia import ChromeUia
+    from desktop_manager.chrome.driver import ChromeDriver
 
 from desktop_manager.chrome.cli_common import (
     keep_desktop,
@@ -64,31 +64,35 @@ def plan_grouping(
         return plan
 
 
-def run_group_plan(uia: ChromeUia, plan: GroupPlan, *, interrupted: Callable[[], str | None] | None = None) -> GroupRun:
+def run_group_plan(
+    driver: ChromeDriver, plan: GroupPlan, *, interrupted: Callable[[], str | None] | None = None
+) -> GroupRun:
     """Work through the plan: every ungroup first, then one window at a time (tabs moved,
     why it stopped). Windows on other desktops are brought here for the run.
 
     `interrupted` is asked before every step; a reason stops the run there."""
     with trace_span("group", **{"group.moves": len(plan.moves), "group.ungroups": len(plan.ungroups)}) as span:
         with keep_desktop():
-            ran = _run_group_steps(uia, plan, interrupted=interrupted)
+            ran = _run_group_steps(driver, plan, interrupted=interrupted)
         span.set(**{"group.moved": ran.moved, **({"group.stopped": ran.stopped} if ran.stopped else {})})
         return ran
 
 
-def _run_group_steps(uia: ChromeUia, plan: GroupPlan, *, interrupted: Callable[[], str | None] | None) -> GroupRun:
+def _run_group_steps(
+    driver: ChromeDriver, plan: GroupPlan, *, interrupted: Callable[[], str | None] | None
+) -> GroupRun:
     windows = {ungroup.tabs[0].window_hwnd for ungroup in plan.ungroups}
     windows |= {move.tab.window_hwnd for move in plan.moves} | {move.home_hwnd for move in plan.moves}
     with _on_this_desktop(windows):
         for number in plan.ungroup_window_numbers():
             ungroups = [ungroup for ungroup in plan.ungroups if ungroup.window_number == number]
-            error = _ungroup_window(uia, ungroups, interrupted=interrupted)
+            error = _ungroup_window(driver, ungroups, interrupted=interrupted)
             if error is not None:
                 return GroupRun(0, error)
         moved = 0
         for number in plan.window_numbers():
             moves = [move for move in plan.moves if move.window_number == number]
-            window = _group_window(uia, moves, interrupted=interrupted)
+            window = _group_window(driver, moves, interrupted=interrupted)
             moved += window.moved
             if window.stopped is not None:
                 return GroupRun(moved, window.stopped)
@@ -96,14 +100,14 @@ def _run_group_steps(uia: ChromeUia, plan: GroupPlan, *, interrupted: Callable[[
 
 
 def _desktop_note(hwnd: int) -> str:
+    from desktop_manager.chrome.backend import current_desktop, window_desktop
     from desktop_manager.chrome.presence import session_locked
-    from desktop_manager.win32.desktops import get_current_desktop_number, get_window_desktop_number
 
     with suppress(Exception):
         if session_locked():
             return " (the session is locked)"
     with suppress(Exception):
-        home, current = get_window_desktop_number(hwnd), get_current_desktop_number()
+        home, current = window_desktop(hwnd), current_desktop()
         if home is not None and home != current:
             return f" (it is on desktop {home}, this is desktop {current})"
     return ""
@@ -115,69 +119,63 @@ def _on_this_desktop(hwnds: set[int]) -> Generator[None]:
 
     Clicking into a window on another desktop would switch desktops; moving the
     window here does not."""
-    import win32gui
+    from desktop_manager.chrome.backend import current_desktop, move_window_to_desktop, window_desktop, window_exists
 
-    from desktop_manager.win32.desktops import (
-        get_current_desktop_number,
-        get_window_desktop_number,
-        move_window_to_desktop_number,
-    )
-
-    current = get_current_desktop_number()
+    current = current_desktop()
     brought: list[_Brought] = []
     try:
         if current is not None:
             for hwnd in sorted(hwnds):
-                home = get_window_desktop_number(hwnd)
+                home = window_desktop(hwnd)
                 if home is not None and home != current:
                     with suppress(Exception):
-                        move_window_to_desktop_number(hwnd, current)
+                        move_window_to_desktop(hwnd, current)
                         brought.append(_Brought(hwnd, home))
             # The move is asynchronous; a window still on its way refuses the foreground.
             deadline = time.perf_counter() + 2.0
             while brought and time.perf_counter() < deadline:
-                if all(get_window_desktop_number(each.hwnd) == current for each in brought):
+                if all(window_desktop(each.hwnd) == current for each in brought):
                     break
                 time.sleep(0.05)
         yield
     finally:
         for each in brought:
-            if win32gui.IsWindow(each.hwnd):
+            if window_exists(each.hwnd):
                 with suppress(Exception):
-                    move_window_to_desktop_number(each.hwnd, each.home)
+                    move_window_to_desktop(each.hwnd, each.home)
 
 
 def _ungroup_window(
-    uia: ChromeUia, ungroups: Sequence[Ungroup], *, interrupted: Callable[[], str | None] | None = None
+    driver: ChromeDriver, ungroups: Sequence[Ungroup], *, interrupted: Callable[[], str | None] | None = None
 ) -> str | None:
     attrs = {"window.number": ungroups[0].window_number, "group.ungroups": len(ungroups)}
     with trace_span("ungroup_window", **attrs) as span:
-        error = _ungroup_window_steps(uia, ungroups, interrupted=interrupted)
+        error = _ungroup_window_steps(driver, ungroups, interrupted=interrupted)
         if error is not None:
             span.set(**{"group.stopped": error})
         return error
 
 
 def _ungroup_window_steps(
-    uia: ChromeUia, ungroups: Sequence[Ungroup], *, interrupted: Callable[[], str | None] | None
+    driver: ChromeDriver, ungroups: Sequence[Ungroup], *, interrupted: Callable[[], str | None] | None
 ) -> str | None:
     first = ungroups[0]
     if interrupted is not None and (reason := interrupted()) is not None:
         return reason
-    with uia.foreground(first.tabs[0].window_hwnd) as arrived:
+    with driver.foreground(first.tabs[0].window_hwnd) as arrived:
         if not arrived:
             return f"window {first.window_number} would not come to the front{_desktop_note(first.tabs[0].window_hwnd)}"
         for ungroup in ungroups:
             if interrupted is not None and (reason := interrupted()) is not None:
                 return reason
-            result = uia.ungroup(ungroup.tabs[0], title=ungroup.group.title)
+            result = driver.ungroup(ungroup.tabs[0], title=ungroup.group.title)
             if not result.grouped:
                 return f"ungrouping duplicate {ungroup.group.title} in window {ungroup.window_number}: {result.detail}"
     return None
 
 
 def _group_window(
-    uia: ChromeUia, moves: Sequence[GroupMove], *, interrupted: Callable[[], str | None] | None = None
+    driver: ChromeDriver, moves: Sequence[GroupMove], *, interrupted: Callable[[], str | None] | None = None
 ) -> GroupRun:
     """Carry out one window's moves with the window in front: (tabs moved, why it stopped).
 
@@ -185,18 +183,18 @@ def _group_window(
     plan assumed."""
     attrs = {"window.number": moves[0].window_number, "window.profile": moves[0].profile, "group.moves": len(moves)}
     with trace_span("group_window", **attrs) as span:
-        ran = _group_window_steps(uia, moves, interrupted=interrupted)
+        ran = _group_window_steps(driver, moves, interrupted=interrupted)
         span.set(**{"group.moved": ran.moved, **({"group.stopped": ran.stopped} if ran.stopped else {})})
         return ran
 
 
 def _group_window_steps(
-    uia: ChromeUia, moves: Sequence[GroupMove], *, interrupted: Callable[[], str | None] | None
+    driver: ChromeDriver, moves: Sequence[GroupMove], *, interrupted: Callable[[], str | None] | None
 ) -> GroupRun:
     first = moves[0]
     if interrupted is not None and (reason := interrupted()) is not None:
         return GroupRun(0, reason)
-    with uia.foreground(first.tab.window_hwnd) as arrived:
+    with driver.foreground(first.tab.window_hwnd) as arrived:
         if not arrived:
             return GroupRun(
                 0, f"window {first.window_number} would not come to the front{_desktop_note(first.tab.window_hwnd)}"
@@ -207,11 +205,11 @@ def _group_window_steps(
             where = f"at {move.title} tab {move.tab.index + 1} in window {move.window_number}"
             tab = move.tab
             if move.new and move.crosses:
-                carried = uia.move_to_window(move.tab, move.home_hwnd)
+                carried = driver.move_to_window(move.tab, move.home_hwnd)
                 if carried.tab is None:
                     return GroupRun(done, f"{where}, moving it to window {move.home_number}: {carried.outcome.detail}")
                 tab = carried.tab
-            result = uia.group_tab(tab, title=move.title, new=move.new, home_hwnd=move.home_hwnd)
+            result = driver.group_tab(tab, title=move.title, new=move.new, home_hwnd=move.home_hwnd)
             if not result.grouped:
                 return GroupRun(done, f"{where}: {result.detail}")
     return GroupRun(len(moves))

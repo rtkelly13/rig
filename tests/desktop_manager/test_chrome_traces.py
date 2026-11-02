@@ -441,6 +441,9 @@ class _FakeUia:
     def list_windows(self) -> list[ChromeWindow]:
         return list(self.windows)
 
+    def foreground_window(self) -> int:
+        return 0
+
     @contextmanager
     def foreground(self, hwnd: int, *, timeout_seconds: float = 2.0) -> Iterator[bool]:
         yield True
@@ -500,7 +503,7 @@ class _InputFor:
 @pytest.fixture
 def chrome(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[_FakeUia]]:
     """Replace every Windows seam the organise flow touches."""
-    from desktop_manager.chrome import history, presence
+    from desktop_manager.chrome import backend, history, presence
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setitem(sys.modules, "desktop_manager.chrome.uia", types.SimpleNamespace(ChromeUia=_FakeUia))
@@ -512,6 +515,12 @@ def chrome(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[_Fa
         move_window_to_desktop_number=lambda hwnd, number: None,
     )
     monkeypatch.setitem(sys.modules, "desktop_manager.win32.desktops", desktops)
+    # The seam reports no desktops on macOS; fake it too so the flow is the same everywhere.
+    monkeypatch.setattr(backend, "current_desktop", lambda: desktop.current)
+    monkeypatch.setattr(backend, "go_to_desktop", desktop.go)
+    monkeypatch.setattr(backend, "window_desktop", lambda hwnd: 1)
+    monkeypatch.setattr(backend, "move_window_to_desktop", lambda hwnd, number: None)
+    monkeypatch.setattr(backend, "window_exists", lambda hwnd: True)
     monkeypatch.setattr(_FakeUia, "desktop", desktop, raising=False)
     monkeypatch.setitem(
         sys.modules, "win32gui", types.SimpleNamespace(GetForegroundWindow=lambda: 0, IsWindow=lambda hwnd: True)

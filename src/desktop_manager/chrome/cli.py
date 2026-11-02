@@ -123,10 +123,10 @@ def list_tabs(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
     """List every Chrome window's tabs on every desktop (flags: Selected Pinned Loaded Audible)."""
-    from desktop_manager.chrome.uia import ChromeUia
+    from desktop_manager.chrome.backend import get_driver
 
     started = time.perf_counter()
-    windows = filter_profile(ChromeUia().list_windows(), profile)
+    windows = filter_profile(get_driver().list_windows(), profile)
     elapsed = time.perf_counter() - started
 
     if as_json:
@@ -222,10 +222,10 @@ def rank(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
     """Rank every tab by keep priority, with the reasons: protected first, the first to close last."""
+    from desktop_manager.chrome.backend import get_driver
     from desktop_manager.chrome.rank import rank_tabs
-    from desktop_manager.chrome.uia import ChromeUia
 
-    windows = filter_profile(ChromeUia().list_windows(), profile)
+    windows = filter_profile(get_driver().list_windows(), profile)
     ranked = rank_tabs(windows, _resolve(windows, github))
     shown = ranked[-limit:] if limit else ranked
     if as_json:
@@ -281,13 +281,12 @@ def prune(
 
     Tabs close one window at a time in screen order, and each window's active tab
     is put back before the next window starts."""
+    from desktop_manager.chrome.backend import current_desktop, get_driver
     from desktop_manager.chrome.pr_prune import apply_plans
-    from desktop_manager.chrome.uia import ChromeUia
-    from desktop_manager.win32.desktops import get_current_desktop_number
 
     total_started = time.perf_counter()
-    uia = ChromeUia()
-    windows = list_profile_windows(uia, profile, phase="initial")
+    driver = get_driver()
+    windows = list_profile_windows(driver, profile, phase="initial")
     if unattended and not dry_run and skip_if_live(windows):
         return
     enumerated = time.perf_counter()
@@ -304,11 +303,9 @@ def prune(
     )
 
     if unattended:
-        import win32gui
-
         from desktop_manager.chrome.pr_prune import hold_unattended
 
-        runnable = hold_unattended(plans, foreground_hwnd=win32gui.GetForegroundWindow())
+        runnable = hold_unattended(plans, foreground_hwnd=driver.foreground_window())
         plans = [runnable]
         if runnable.held:
             console.print(f"[bold]Held back: active tab or foreground window ({len(runnable.held)})[/bold]")
@@ -319,9 +316,9 @@ def prune(
         console.print(f"[dim]{prefix}{timings}, total {planned - total_started:.2f}s[/dim]")
         return
 
-    order = [window.hwnd for window in screen_order(windows, current_desktop=get_current_desktop_number())]
+    order = [window.hwnd for window in screen_order(windows, current_desktop=current_desktop())]
     with keep_desktop():
-        applied = apply_plans(plans, windows, uia, order=order)
+        applied = apply_plans(plans, windows, driver, order=order)
     failures = _report_failed_closes(applied)
     closed = len(applied) - len(failures)
     per_close = sum(result.seconds for result in applied) / len(applied)
@@ -403,13 +400,12 @@ def group(
     mouse and keyboard alone until it finishes. A window on another desktop is
     brought onto this one while it is worked on, then sent back. Call tabs never move.
     """
-    from desktop_manager.chrome.uia import ChromeUia
-    from desktop_manager.win32.desktops import get_current_desktop_number
+    from desktop_manager.chrome.backend import current_desktop, get_driver
 
     started = time.perf_counter()
-    uia = ChromeUia()
-    windows = list_profile_windows(uia, profile, phase="initial")
-    current = get_current_desktop_number()
+    driver = get_driver()
+    windows = list_profile_windows(driver, profile, phase="initial")
+    current = current_desktop()
     plan = plan_grouping(screen_order(windows, current_desktop=current), current, min_size, this_desktop)
     print_lines(render_group_plan(plan))
     if dry_run or not plan.moves:
@@ -417,7 +413,7 @@ def group(
         console.print(f"[dim]{prefix}planned in {time.perf_counter() - started:.2f}s[/dim]")
         return
 
-    ran = run_group_plan(uia, plan)
+    ran = run_group_plan(driver, plan)
     moved, error = ran.moved, ran.stopped
     if error is not None:
         console.print(f"[red]Stopped[/red] {escape(error)}. {moved}/{len(plan.moves)} moved.")
@@ -445,18 +441,18 @@ def saved_groups(
     that only fit in the bar's overflow are not seen until deletes make room.
     Needs no focus and leaves the mouse alone.
     """
-    from desktop_manager.chrome.uia import ChromeUia
+    from desktop_manager.chrome.backend import get_driver
 
     started = time.perf_counter()
-    uia = ChromeUia()
-    planned = plan_saved_groups(uia, filter_profile(uia.list_windows(), profile))
+    driver = get_driver()
+    planned = plan_saved_groups(driver, filter_profile(driver.list_windows(), profile))
     plan = planned.plan
     print_lines(render_saved_groups(plan))
     if not consolidate or not plan.deletes:
         prefix = "" if consolidate else "Looked only: pass --consolidate to delete. "
         console.print(f"[dim]{prefix}read in {time.perf_counter() - started:.2f}s[/dim]")
         return
-    done = consolidate_saved_groups(uia, planned)
+    done = consolidate_saved_groups(driver, planned)
     deleted, error = done.deleted, done.stopped
     if error is not None:
         console.print(f"[red]Stopped[/red] {escape(error)}. {deleted}/{plan.total} deleted.")
@@ -577,26 +573,23 @@ def _organise(
 
     Tabs that would not close only warn (outcome `partial`); grouping or consolidating that stopped fails.
     """
+    from desktop_manager.chrome.backend import current_desktop, get_driver
     from desktop_manager.chrome.pr_prune import apply_plans
-    from desktop_manager.chrome.uia import ChromeUia
-    from desktop_manager.win32.desktops import get_current_desktop_number
 
     started = time.perf_counter()
     run_started = datetime.now().astimezone()
-    uia = ChromeUia()
-    windows = list_profile_windows(uia, profile, phase="initial")
+    driver = get_driver()
+    windows = list_profile_windows(driver, profile, phase="initial")
     if unattended and skip_if_live(windows, run):
         return False
     plans = _close_plans(windows, _resolve(windows, github), github=github, sites=sites, max_memory=None)
-    current = get_current_desktop_number()
+    current = current_desktop()
     ordered = screen_order(windows, current_desktop=current)
     number = {window.hwnd: n for n, window in enumerate(ordered, start=1)}
     if unattended:
-        import win32gui
-
         from desktop_manager.chrome.pr_prune import hold_unattended
 
-        runnable = hold_unattended(plans, foreground_hwnd=win32gui.GetForegroundWindow())
+        runnable = hold_unattended(plans, foreground_hwnd=driver.foreground_window())
         plans = [runnable]
         run.set(**{"tabs.held": len(runnable.held)})
         if runnable.held:
@@ -623,7 +616,7 @@ def _organise(
     with trace_span("close_tabs") as closing:
         order = [window.hwnd for window in ordered]
         with keep_desktop():
-            applied = apply_plans(plans, windows, uia, order=order, after_window=report_closes)
+            applied = apply_plans(plans, windows, driver, order=order, after_window=report_closes)
         failures = _report_failed_closes(applied)
         counts = {"tabs.closed": len(applied) - len(failures), "tabs.close_failed": len(failures)}
         closing.set(**counts)
@@ -631,7 +624,7 @@ def _organise(
 
     # Grouping reads the windows afresh: closes renumber tabs and can close whole windows.
     def read_windows(phase: str = "wait_check") -> list[ChromeWindow]:
-        return screen_order(list_profile_windows(uia, profile, phase=phase), current_desktop=current)
+        return screen_order(list_profile_windows(driver, profile, phase=phase), current_desktop=current)
 
     regrouped = read_windows("regroup")
     plan = plan_grouping(regrouped, current, min_size, this_desktop)
@@ -654,7 +647,7 @@ def _organise(
                 return plan_grouping(read_windows(phase), current, min_size, this_desktop, phase=phase)
 
             grouped = group_until_left_alone(
-                uia, plan, read_windows=read_windows, replan=replan, unattended=unattended, run_started=run_started
+                driver, plan, read_windows=read_windows, replan=replan, unattended=unattended, run_started=run_started
             )
     moved, stopped = grouped.moved, grouped.stopped
     if stopped is not None and grouped.by_input:
@@ -670,13 +663,13 @@ def _organise(
         run.set(**{"saved.consolidate": reason})
     if consolidate and (created or pending):
         with trace_span("consolidate_saved") as consolidating:
-            scanned = list_profile_windows(uia, profile, phase="consolidate")
+            scanned = list_profile_windows(driver, profile, phase="consolidate")
             # Marked first, so a run that raises part way is looked at again.
             unscanned = pending - {window.profile_key for window in scanned}
             set_pending_profiles(unscanned | {window.profile_key for window in scanned})
-            planned = plan_saved_groups(uia, scanned)
+            planned = plan_saved_groups(driver, scanned)
             saved = planned.plan
-            done = consolidate_saved_groups(uia, planned)
+            done = consolidate_saved_groups(driver, planned)
             deleted, unsaved = done.deleted, done.stopped
             # A profile that deleted or failed anything goes again: a delete can bring chips out of the overflow.
             set_pending_profiles(unscanned | {delete.profile for delete in saved.deletes})

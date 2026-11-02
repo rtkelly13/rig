@@ -15,7 +15,7 @@ from desktop_manager.chrome.traces import SCOPE
 from rig import tracing
 
 if TYPE_CHECKING:
-    from desktop_manager.chrome.uia import ChromeUia
+    from desktop_manager.chrome.driver import ChromeDriver
 
 
 console = Console(soft_wrap=True)
@@ -36,10 +36,10 @@ def filter_profile(windows: list[ChromeWindow], profile: str | None) -> list[Chr
     ]
 
 
-def list_profile_windows(uia: ChromeUia, profile: str | None, *, phase: str) -> list[ChromeWindow]:
+def list_profile_windows(driver: ChromeDriver, profile: str | None, *, phase: str) -> list[ChromeWindow]:
     """`list_windows` for `profile`, as one span."""
     with trace_span("read_windows", **{"read.phase": phase}) as span:
-        windows = filter_profile(uia.list_windows(), profile)
+        windows = filter_profile(driver.list_windows(), profile)
         span.set(**{"chrome.windows": len(windows), "chrome.tabs": sum(len(window.tabs) for window in windows)})
         return windows
 
@@ -64,14 +64,14 @@ def keep_desktop() -> Generator[None]:
 
     Bringing a window forward, or sending it back home while it has the focus, can
     take Windows to that window's desktop."""
-    from desktop_manager.win32.desktops import get_current_desktop_number, go_to_desktop_number
+    from desktop_manager.chrome.backend import current_desktop, go_to_desktop
 
-    start = get_current_desktop_number()
+    start = current_desktop()
     try:
         yield
     finally:
         with suppress(Exception):
-            now = get_current_desktop_number()
+            now = current_desktop()
             if start is not None and now is not None and now != start:
                 with trace_span("restore_desktop", **{"desktop.from": now, "desktop.to": start}):
-                    go_to_desktop_number(start)
+                    go_to_desktop(start)

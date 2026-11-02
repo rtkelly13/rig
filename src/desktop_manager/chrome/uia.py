@@ -56,6 +56,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from desktop_manager.chrome.driver import CloseOutcome, GroupOutcome, MoveOutcome, SavedDeleteOutcome
 from desktop_manager.chrome.input_windows import bring_forward, foreground_is, poll, press, take_foreground, type_text
 from desktop_manager.chrome.saved_groups import SavedGroup, parse_chip_name
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, parse_tab_name
@@ -78,36 +79,6 @@ _SAVED_CHIP_CLASS = "SavedTabGroupButton"
 _TABS_IN_GROUP_ITEM = "tabs in group"
 #: Chrome takes seconds to drop a deleted saved group's chip from the bar.
 _SAVED_DELETE_SECONDS = 15.0
-
-
-@dataclass(frozen=True)
-class CloseOutcome:
-    closed: bool
-    detail: str
-    seconds: float
-
-
-@dataclass(frozen=True)
-class GroupOutcome:
-    grouped: bool
-    detail: str
-    seconds: float
-
-
-@dataclass(frozen=True)
-class SavedDeleteOutcome:
-    deleted: bool
-    detail: str
-    #: The saved group's tab titles, as its menu listed them before the delete.
-    tabs: tuple[str, ...]
-    seconds: float
-
-
-@dataclass(frozen=True, slots=True)
-class MoveOutcome:
-    outcome: GroupOutcome
-    #: The tab as it now sits in the target window, with its new RuntimeId; None when it did not move.
-    tab: ChromeTab | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,6 +287,12 @@ class ChromeUia(UiaCore):
         return outcome(True, "deleted")
 
     # --- grouping (mouse and keyboard; foreground only) -------------------------------------------
+
+    def foreground_window(self) -> int:
+        """The foreground window's handle, whatever owns it."""
+        import win32gui
+
+        return win32gui.GetForegroundWindow()
 
     @contextmanager
     def foreground(self, hwnd: int, *, timeout_seconds: float = 2.0) -> Generator[bool]:

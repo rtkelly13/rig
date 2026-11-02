@@ -18,8 +18,8 @@ from rig import tracing
 from rig.tracing import AttributeValue
 
 if TYPE_CHECKING:
+    from desktop_manager.chrome.driver import ChromeDriver
     from desktop_manager.chrome.presence import InputWatch
-    from desktop_manager.chrome.uia import ChromeUia
 
 from desktop_manager.chrome.cli_common import (
     console,
@@ -209,7 +209,7 @@ class GroupingResult:
 
 
 def group_until_left_alone(
-    uia: ChromeUia,
+    driver: ChromeDriver,
     plan: GroupPlan,
     *,
     read_windows: Callable[[str], list[ChromeWindow]],
@@ -223,7 +223,7 @@ def group_until_left_alone(
     planned, moved, created, retries = len(plan.moves), 0, False, 0
     while True:
         stop = stop_on_input() if unattended else None
-        ran = run_group_plan(uia, plan, interrupted=stop)
+        ran = run_group_plan(driver, plan, interrupted=stop)
         moved += ran.moved
         created = created or (ran.moved > 0 and any(move.new for move in plan.moves))
         by_input = stop is not None and stop.fired
