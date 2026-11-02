@@ -25,7 +25,6 @@
       "domain": "Frontend & UI Design System",
       "stack": "React / TypeScript",
       "vercel": [
-        "design-system",
         "design-system-storybook"
       ],
       "ports": {
@@ -51,9 +50,6 @@
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
       "domain": "Developer Tooling & Estate Governance",
       "stack": "Python / uv",
-      "vercel": [
-        "shared-utilities"
-      ],
       "ports": {
         "start": 8090,
         "end": 8099
