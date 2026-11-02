@@ -21,7 +21,7 @@
     {
       "name": "design-system",
       "repo": "git@github.com:rtkelly-labs/design-system.git",
-      "description": "Foundational visual design system and component library (@rtkelly13/design-system).",
+      "description": "Foundational visual design system and component library (@rtkelly-labs/design-system).",
       "domain": "Frontend & UI Design System",
       "stack": "React / TypeScript",
       "vercel": [
@@ -35,7 +35,7 @@
       "packages": [
         {
           "registry": "npm",
-          "name": "@rtkelly13/design-system",
+          "name": "@rtkelly-labs/design-system",
           "manifest": "packages/design-system/package.json",
           "workflow": "publish-package.yml",
           "auth": "oidc"
