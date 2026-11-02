@@ -28,8 +28,8 @@ def set_git_config_val(key: str, val: str) -> None:
 
 
 def apply_conditional_git_includes(identities: list[GitIdentity], dry_run: bool = False) -> None:
-    """Configure conditional directory includes in ~/.gitconfig."""
-    if dry_run or not identities:
+    """Configure conditional directory includes in ~/.gitconfig; a dry run reports what it would write."""
+    if not identities:
         return
 
     home = Path.home()
@@ -47,7 +47,10 @@ def apply_conditional_git_includes(identities: list[GitIdentity], dry_run: bool 
         if ident.signing_key:
             profile_content += f"\tsigningkey = {ident.signing_key}\n"
 
-        profile_file.write_text(profile_content, encoding="utf-8")
+        if dry_run:
+            console.print(f"[dim]Dry run: would write {profile_file}[/dim]")
+        else:
+            profile_file.write_text(profile_content, encoding="utf-8")
 
         # Format match dir pattern (e.g. ~/code/personal/)
         match_dir = ident.match_directory.rstrip("/\\") + "/"
@@ -57,8 +60,10 @@ def apply_conditional_git_includes(identities: list[GitIdentity], dry_run: bool 
             if not updated_content.endswith("\n"):
                 updated_content += "\n"
             updated_content += f"\n# Managed identity: {ident.name} ({ident.id})\n{include_block}"
+            if dry_run:
+                console.print(f"[dim]Dry run: would route gitdir:{match_dir} to {profile_file} in ~/.gitconfig[/dim]")
 
-    if updated_content != existing_content:
+    if updated_content != existing_content and not dry_run:
         gitconfig_path.write_text(updated_content, encoding="utf-8")
         console.print("[bold green]✓ Configured conditional Git directory routing in ~/.gitconfig[/bold green]")
 
@@ -112,7 +117,10 @@ def run_git_setup(ctx: StepContext) -> None:
 
             new_ident = GitIdentity(id=ident_id, name=ident_name, email=ident_email, match_directory=match_dir)
             cfg.identities.append(new_ident)
-            save_user_config(cfg)
+            if ctx.dry_run:
+                console.print("[dim]Dry run: would save the identity to the devenv config[/dim]")
+            else:
+                save_user_config(cfg)
             apply_conditional_git_includes([new_ident], dry_run=ctx.dry_run)
 
     # SSH key verification
@@ -124,7 +132,9 @@ def run_git_setup(ctx: StepContext) -> None:
         console.print("[green]✓ SSH key found in ~/.ssh[/green]")
     else:
         console.print("[yellow]! No standard SSH key found in ~/.ssh[/yellow]")
-        if ctx.mode == "full" and Confirm.ask("Would you like to generate a new ed25519 SSH key?", default=True):
+        if ctx.dry_run:
+            console.print(f"[dim]Dry run: would offer to generate an ed25519 key at {id_ed25519}[/dim]")
+        elif ctx.mode == "full" and Confirm.ask("Would you like to generate a new ed25519 SSH key?", default=True):
             email = get_git_config_val("user.email") or "user@localhost"
             ssh_dir.mkdir(parents=True, exist_ok=True)
             key_path = str(id_ed25519)

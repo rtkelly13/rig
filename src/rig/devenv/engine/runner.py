@@ -55,7 +55,8 @@ def execute_step(step: Step, ctx: StepContext, total_steps: int) -> bool:
             return True
         except Exception as e:
             console.print(f"[bold red]✗ Step '{step.name}' failed: {e}[/bold red]")
-            if not Confirm.ask("[yellow]Continue with remaining steps?[/yellow]", default=True):
+            # Agent mode has no one to answer a prompt: record the failure and carry on.
+            if ctx.mode != "agent" and not Confirm.ask("[yellow]Continue with remaining steps?[/yellow]", default=True):
                 raise
             return False
     else:
