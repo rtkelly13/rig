@@ -1,6 +1,6 @@
 # Scheduled project review contract
 
-Policy version: 2. This contract and the selected schedule file are executable
+Policy version: 3. This contract and the selected schedule file are executable
 review instructions, read from the same freshly resolved `rtkelly13/rig` main
 commit on every run. Record that policy commit separately from reviewed source
 commits. Earlier chat instructions and full-audit templates are historical.
@@ -112,6 +112,42 @@ security/resource safety, API/compatibility/architecture, CI/test effectiveness,
 release evidence or developer experience only as relevant to the selected scope.
 Record actual executed checks separately from source-inspected test definitions
 and third-party CI results. Missing metrics are UNKNOWN, not zero or success.
+
+## Structural health lens
+
+Code structure is reviewed continually, as its own coverage topic per repository: `<repo>:structure`. It
+qualifies under the rules above in three cases:
+
+- **Baseline:** the topic is unassessed.
+- **Material structural change:** a new package, a large move or deletion, or a change to dependency, layering or
+  architecture configuration.
+- **Periodic revalidation:** due 84 days after the last structural assessment. Record the next due date.
+
+It does not silently displace other due work.
+
+**Measure deltas rather than re-describing the code.** For each metric, record the command and the source commit.
+Label it MEASURED when executed, SOURCE-INSPECTED when read but not executed, or UNKNOWN. Keep a compact snapshot
+in the coverage row, so the next assessment reports changes rather than absolutes.
+
+| Metric | How |
+| --- | --- |
+| Package-level import cycles and the smallest set of imports that removes them | Python: grimp `nominate_cycle_breakers`, or the repository's import-linter contracts. TypeScript: dependency-cruiser or madge. .NET: project-reference graph. |
+| Layer or contract violations | Against the repository's declared architecture or contracts, if it has one |
+| Primitives used outside their owning module | e.g. raw `subprocess`, `ctypes`, environment-path resolution, hand-rolled HTTP |
+| Repeated helper implementations | Same name and shape in several modules. Clone detection is report-only. |
+| Dead behaviour | Commands, endpoints, flags, config keys or modules with no production caller |
+| Test shape | Patch/mock sites per test; tests that cannot fail or that grep source; behaviour tests through public seams vs tests of internals |
+| Module size outliers | Against the repository's own threshold |
+
+**Findings.**
+
+- A metric that worsened between assessments is a finding, `<repo>:structure-<slug>`. An improvement updates the
+  coverage row and closes the matching finding if its condition is met.
+- Where the repository declares a target architecture or an improvement plan, judge against that and cite its
+  section or item ID. Don't invent a competing target, and don't re-report an item the plan already tracks;
+  report whether it moved.
+- Next steps from this lens are single-PR proposals, each with an acceptance criterion tied to a metric (for example,
+  "the acyclic contract's ignore list shrinks by two entries"). Workers still open no PRs or issues.
 
 ## Run identity and concise report
 

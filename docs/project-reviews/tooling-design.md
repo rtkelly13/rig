@@ -24,6 +24,25 @@ frequency, native identities, credentials or the allowed issue-write destination
 
 Design consistency and accessibility, developer experience, tooling reliability, CI/security governance and highest-value actionable improvements. Resultful: result semantics, API compatibility, packaging and FluentAssertions integration. Read historical Resultful memory #377 before assessment; publish combined reports only to #379. Establish a baseline when unassessed; thereafter deepen Resultful on material changes or when fifteen calendar weeks have elapsed since its last deep assessment. Track its last assessment and next due review in group memory; do not repeat an unchanged audit.
 
+## Structural health
+
+Apply the contract's structural health lens to every repository in this group.
+
+For `rtkelly13/rig`:
+
+- **Target:** judge against [docs/target-architecture.md](../target-architecture.md).
+- **Plan:** the improvement plan is [#411](https://github.com/rtkelly13/rig/issues/411), tracked in the
+  [rig simplification project](https://github.com/users/rtkelly13/projects/1). Reference plan item IDs (B3, D5,
+  G2 …) rather than re-deriving findings the plan already holds. Report which items moved.
+- **Snapshot metrics:**
+  - entries left in the import-linter `ignore_imports` lists;
+  - the raw-`subprocess` allowlist size;
+  - the test patching allowlist size;
+  - modules over the ratchet's `long-module` threshold.
+- **Baseline:** rig's first structural baseline qualifies immediately.
+
+The other repositories in this group follow the contract's 84-day cadence, independently of rig.
+
 ## Historical memory
 
 - https://github.com/rtkelly13/rig/issues/377 — read as historical evidence; publish only to the canonical issue above.
