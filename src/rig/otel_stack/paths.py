@@ -38,3 +38,20 @@ def log_path() -> pathlib.Path:
 
 def active_file(signal: str, data: pathlib.Path | None = None) -> pathlib.Path:
     return (data or data_dir()) / f"{signal}.jsonl"
+
+
+def clickhouse_home() -> pathlib.Path:
+    """Everything the on-demand ClickHouse pair writes: configs, pids, backfill state, and its data."""
+    return otel_home() / "clickhouse"
+
+
+def clickhouse_data() -> pathlib.Path:
+    return clickhouse_home() / "data"
+
+
+def clickhouse_log() -> pathlib.Path:
+    return base_dir() / "logs" / "clickhouse.log"
+
+
+def contrib_log() -> pathlib.Path:
+    return base_dir() / "logs" / "otelcol-contrib.log"

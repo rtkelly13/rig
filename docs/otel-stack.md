@@ -104,3 +104,66 @@ exporter retries for 30 s, queues at most 200 batches and then drops, so a dead
 dashboard never costs the files anything. A Docker collector that used to
 publish 4317/4318 moves to another host port (24317/24318 here) so the two never compete.
 
+## ClickHouse on demand
+
+```bash
+uv run otel-stack clickhouse up         # install if missing (pinned, verified), start both, wait until they answer
+uv run otel-stack clickhouse backfill   # load the recorded files; safe to rerun
+uv run otel-stack clickhouse query "SELECT ServiceName, count() FROM otel.otel_traces GROUP BY ServiceName"
+uv run otel-stack clickhouse status     # each process, its memory, rows and disk per table
+uv run otel-stack clickhouse down       # stop both and wait for them to exit; the data stays
+```
+
+This replaces #275's Docker stack with native binaries, so it needs no Docker.
+
+| | |
+|---|---|
+| ClickHouse | official `v26.8.23.6-lts` single binary, sha256 pinned in `otel_stack/pinned.py`; HTTP `127.0.0.1:18123`, native `127.0.0.1:19000`, user `default` from loopback only |
+| Collector | `otelcol-contrib` 0.162.0 (same release as core, sha256 pinned), OTLP HTTP `127.0.0.1:14318`, the `clickhouse` exporter into database `otel` |
+| Retention | the exporter creates every `otel` table with a **7-day TTL** |
+| Files | configs, pids and backfill state in `<rig data>/otel/clickhouse/`, data in its `data/`; logs in `<rig data>/logs/clickhouse.log` and `otelcol-contrib.log` |
+
+**Loading data.** Nothing streams into ClickHouse all day. `backfill` reads what
+the always-on collector and rig's tracer already recorded:
+
+- **Traces** from rig's day files and the collector's `traces*.jsonl`. Spans are
+  compared with `otel.otel_traces` by trace and span id, so a rerun, or the
+  collector renaming its file on rotation, never sends a span twice. Spans that
+  ended in the last 5 minutes wait for the next run, and a file is only marked
+  done once ClickHouse holds every span in it.
+- **Logs and metrics** from the collector's `logs*.jsonl` and `metrics*.jsonl`.
+  These have no identity to compare, so each file is tracked by inode and byte
+  offset. A rotated file keeps its inode, so nothing is resent. A rejection part
+  way through resumes from the last accepted line.
+
+**Idle cost.** Measured on an M-series Mac over two idle minutes after `up`:
+
+| | resident | CPU, 2 idle minutes |
+|---|---|---|
+| ClickHouse, these settings | 11 MB | 0.68 s |
+| ClickHouse, #275's low-memory settings alone | 30 MB | 6.24 s |
+| `otelcol-contrib` | 2 MB | 0.07 s |
+
+The difference is wake-ups, each found by sampling the idle server:
+
+- The system log tables are left **out** of the config, not marked `remove="1"`.
+  In a standalone config there is nothing for `remove` to remove, so the empty
+  section it leaves turns each log on with its defaults: nine tables and a
+  once-a-second collector.
+- The global sampling profiler is off.
+- Config polling is hourly instead of every 2 s.
+- The schedule pools have 1–2 threads instead of 16.
+- Asynchronous metrics refresh every 60 s.
+- The watchdog parent process is off (`CLICKHOUSE_WATCHDOG_ENABLE=0`), so there
+  is one process and its pid is the server's.
+
+Backfilling 20,000 spans (a 4 MB day file) took 3.8 s. A rerun took 0.24 s and
+sent nothing.
+
+**Windows.** ClickHouse publishes no native Windows build; it runs there only
+under WSL or Docker. `up` says so instead of half-starting. Nothing in this half
+is scheduled on any platform.
+
+**HyperDX** is left out: it needs Docker and MongoDB. Query with
+`otel-stack clickhouse query`, or point any ClickHouse client at
+`http://127.0.0.1:18123`.

@@ -1,4 +1,9 @@
-"""`otel-stack`: rig's always-on local OpenTelemetry collector, writing rotated files (7 days)."""
+"""`otel-stack`: rig's local OpenTelemetry collector (always on, rotated files).
+
+`otel-stack clickhouse` is the on-demand half (`cli_clickhouse`): ClickHouse and the
+contrib collector, started by `up` and stopped by `down`; nothing in the
+always-on half depends on it.
+"""
 
 from __future__ import annotations
 
@@ -8,13 +13,13 @@ import sys
 import typer
 from rich.console import Console
 
-from rig.otel_stack import collector, retention, runtime
+from rig.otel_stack import cli_clickhouse, collector, retention, runtime
 from rig.otel_stack.collector_config import GRPC_PORT, HTTP_PORT
 from rig.otel_stack.paths import config_path, data_dir, log_path
 
 app = typer.Typer(
     name="otel-stack",
-    help="Rig's local OpenTelemetry: an always-on collector writing rotated files (7 days).",
+    help="Rig's local OpenTelemetry: an always-on collector writing rotated files (7 days), and ClickHouse on demand.",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -24,6 +29,7 @@ forward_app = typer.Typer(
     help="Optionally also send everything to another OTLP/HTTP collector, such as a Docker one.", no_args_is_help=True
 )
 app.add_typer(collector_app, name="collector")
+app.add_typer(cli_clickhouse.app, name="clickhouse")
 collector_app.add_typer(service_app, name="service")
 collector_app.add_typer(forward_app, name="forward")
 console = Console()

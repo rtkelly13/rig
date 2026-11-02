@@ -104,6 +104,11 @@ def _traces_root() -> pathlib.Path:
     return pathlib.Path(override).expanduser() if override else _REPO_ROOT / "temp" / "traces" / "sdk"
 
 
+def checkout_traces_root() -> pathlib.Path:
+    """Where a tool run from this checkout writes by default: its gitignored `temp/traces/sdk`."""
+    return _REPO_ROOT / "temp" / "traces" / "sdk"
+
+
 def trace_file() -> pathlib.Path:
     """Return the NDJSON file this process appends to."""
     today = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d")
