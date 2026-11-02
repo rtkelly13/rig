@@ -5,6 +5,7 @@ import json
 import pytest
 
 from rig.devenv.steps.ai_tools.claude_code import (
+    BASELINE_ATTRIBUTION,
     BASELINE_MCP_SERVERS,
     BASELINE_PERMISSIONS_ALLOW,
     SettingsMerge,
@@ -85,6 +86,35 @@ def test_mcp_servers_added_when_absent():
     for name in BASELINE_MCP_SERVERS:
         assert name in settings["mcpServers"]
         assert any(f"mcpServers.{name}" in c for c in merge.changes)
+
+
+def test_attribution_added_when_absent():
+    """Baseline attribution settings are added to clear PR and commit trailers."""
+    merge = merge_claude_settings({})
+    settings = _written(merge)
+
+    assert settings["attribution"] == BASELINE_ATTRIBUTION
+    assert any("attribution.pr" in c for c in merge.changes)
+    assert any("attribution.commit" in c for c in merge.changes)
+    assert any("attribution.sessionUrl" in c for c in merge.changes)
+
+
+def test_existing_attribution_is_never_clobbered():
+    """Custom attribution settings survive the merge without being overwritten."""
+    existing = {
+        "attribution": {
+            "pr": "Custom PR footer",
+            "commit": "Assisted-by: Developer",
+            "sessionUrl": True,
+        }
+    }
+    merge = merge_claude_settings(existing)
+    settings = _written(merge)
+
+    assert settings["attribution"]["pr"] == "Custom PR footer"
+    assert settings["attribution"]["commit"] == "Assisted-by: Developer"
+    assert settings["attribution"]["sessionUrl"] is True
+    assert not any("attribution" in c for c in merge.changes)
 
 
 def test_existing_mcp_server_is_never_clobbered():

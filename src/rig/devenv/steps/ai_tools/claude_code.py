@@ -59,7 +59,7 @@ BASELINE_PERMISSIONS_ALLOW: list[str] = [
 ]
 
 BASELINE_PREFERENCES: dict[str, object] = {
-    "model": "opus[1m]",
+    "model": "opus-5.5",
     "effortLevel": "medium",
     "autoCompactEnabled": True,
     "autoCompactWindow": 200000,
@@ -68,6 +68,12 @@ BASELINE_PREFERENCES: dict[str, object] = {
 
 BASELINE_PERMISSION_PREFERENCES: dict[str, object] = {
     "defaultMode": "acceptEdits",
+}
+
+BASELINE_ATTRIBUTION: dict[str, object] = {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": False,
 }
 
 # MCP servers that need no credentials and no per-machine paths. Servers requiring
@@ -122,6 +128,7 @@ class _SettingsView:
 
     permissions: Lenient[dict[str, object]] = None
     mcp_servers: Annotated[Lenient[dict[str, object]], Field(alias="mcpServers")] = None
+    attribution: Lenient[dict[str, object]] = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -163,6 +170,15 @@ def merge_claude_settings(existing: dict[str, object], session_end_command: str 
         if key not in merged:
             merged[key] = val
             changes.append(f"+ {key}: {val!r}")
+
+    # attribution — clear automated footers/trailers while preserving custom text
+    attribution = view.attribution or {}
+    if BASELINE_ATTRIBUTION or attribution:
+        merged["attribution"] = attribution
+    for key, val in BASELINE_ATTRIBUTION.items():
+        if key not in attribution:
+            attribution[key] = val
+            changes.append(f"+ attribution.{key}: {val!r}")
 
     # mcpServers — union by server name. An existing server is never modified, even
     # if its definition differs from the baseline: ADR 0015 exists because clobbering
