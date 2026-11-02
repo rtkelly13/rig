@@ -12,7 +12,6 @@ it fans out over a thread pool; the parsers are pure.
 from __future__ import annotations
 
 import datetime as dt
-import os
 import re
 import subprocess
 import sys
@@ -42,18 +41,6 @@ _REF_FORMAT = _FIELD.join(
 )
 _TRACK_PART = re.compile(r"(ahead|behind) (\d+)")
 _GITHUB_URL = re.compile(r"github\.com[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
-
-
-def default_code_root() -> Path:
-    """The folder holding every clone: `CODE_ROOT`, else the first of `~/code` and `<drive>/code` that exists."""
-    configured = os.environ.get("CODE_ROOT")
-    if configured:
-        return Path(configured).expanduser()
-    home = Path.home()
-    for candidate in (home / "code", Path(home.anchor) / "code"):
-        if candidate.is_dir():
-            return candidate
-    return home / "code"
 
 
 def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:

@@ -30,6 +30,7 @@ dependencies = [
     "comtypes>=1.4.16; sys_platform == 'win32'",
     "pywin32>=311; sys_platform == 'win32'",
     "type-ratchet",
+    "platformdirs>=4.3",
 ]
 
 [project.scripts]

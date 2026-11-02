@@ -40,13 +40,13 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from rig import roots
 from rig.estate.orca_runtime import Group, OrcaRuntime, Remote, Repo
 from rig.typed_json import decode_json
 from rig.workspace.packages import repo_slug
 
 #: GitHub accounts whose repos make up the personal estate (lowercase).
 ESTATE_OWNERS = frozenset({"rtkelly13", "rtkelly-labs", "resultful"})
-DEFAULT_CODE_ROOT = pathlib.Path.home() / "code"
 
 
 class Kind(StrEnum):
@@ -323,7 +323,7 @@ def audit(
     declared: Iterable[Declared],
     state: Snapshot,
     *,
-    code_root: pathlib.Path = DEFAULT_CODE_ROOT,
+    code_root: pathlib.Path | None = None,
     exists: Callable[[pathlib.Path], bool] = pathlib.Path.is_dir,
     archived: frozenset[str] = frozenset(),
 ) -> list[Finding]:
@@ -332,7 +332,7 @@ def audit(
     *archived* is the lowercase `owner/name` of each repo GitHub reports archived.
     """
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
-    run = _Audit(state.groups, code_root, exists)
+    run = _Audit(state.groups, code_root or roots.code_root(), exists)
     known: set[str] = set()
     for project in declared:
         slug = project.slug.lower()
@@ -387,7 +387,7 @@ def apply(
     runtime: OrcaRuntime,
     declared: Iterable[Declared],
     *,
-    code_root: pathlib.Path = DEFAULT_CODE_ROOT,
+    code_root: pathlib.Path | None = None,
     exists: Callable[[pathlib.Path], bool] = pathlib.Path.is_dir,
     log: Callable[[str], None] = lambda _line: None,
     archived: frozenset[str] = frozenset(),

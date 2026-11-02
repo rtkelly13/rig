@@ -17,8 +17,8 @@ from rig.repo_governance.policy_config import (
     PolicyConfig,
     load_policy_config,
 )
+from rig.roots import repo_parent_dirs
 from rig.typed_json import JsonObject, JsonValue, decode_json
-from rig.workspace.layout import repo_parent_dirs
 
 __all__ = [
     "GitignoreAlignment",

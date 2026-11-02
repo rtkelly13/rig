@@ -48,7 +48,7 @@ def issue_triage_command(
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     label: str | None = typer.Option(None, "--label", "-l", help="Filter issues by label"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
     json_output: bool = typer.Option(False, "--json", help="Output triage findings as JSON"),
 ) -> None:
@@ -127,7 +127,7 @@ def pr_triage_command(
     repo: str | None = typer.Option(None, "--repo", "-r", help="Target GitHub repo (e.g. rtkelly13/design-system)"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
     update_behind: bool = typer.Option(False, "--update-behind", help="Update branch for PRs behind main"),
     merge_ready: bool = typer.Option(False, "--merge-ready", help="Squash and merge PRs that are ready"),

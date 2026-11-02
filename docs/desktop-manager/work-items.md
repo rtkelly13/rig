@@ -28,7 +28,7 @@ desktop-manager work list --repo data-platform --since 7d --sessions
 | `--no-status` | Skip `git status` for each checkout. Faster; `dirty` comes out `null`. |
 | `--stale-days N` | Days without activity before an item counts as `stale`. Default 14. |
 | `--session-days N` | How far back to read Claude transcripts. Default 30. |
-| `--root PATH` | The code root. Default: `CODE_ROOT`, else `~/code`, else `<drive>/code`. |
+| `--root PATH` | The code root. Default: `CODE_ROOT`, else the nearest ancestor of the rig checkout holding `AGENTS.md` and `personal/`, else `~/code`, else `<drive>/code` (`rig.roots`). |
 | `--timings` | Print seconds per phase, and the wall-clock total, to stderr. |
 
 The tool needs only git, `gh` and the files under `~/.claude`. It does not use the team workspace repo.

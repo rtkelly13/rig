@@ -1,7 +1,7 @@
 """Core engine for virtual monorepo estate auditing, inspection, and cleanup.
 
 Enforces the architectural invariant (ADR 0017) that nothing exists in the
-personal folder (/Users/ryankelly/code/personal/) without the CLI managing it.
+personal folder (``<code root>/personal``) without the CLI managing it.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from pydantic import StrictBool, StrictStr
 
+from rig import roots
 from rig.typed_json import JsonValue, load_json, try_decode
 from rig.workspace.layout import project_dir, project_relpath
 from rig.workspace.models import (
@@ -22,9 +23,6 @@ from rig.workspace.models import (
     ManagedRepoSpec,
     WorkspaceAuditResult,
 )
-
-DEFAULT_ESTATE_ROOT = pathlib.Path("/Users/ryankelly/code/personal")
-CONFIG_RELATIVE_PATH = pathlib.Path("config") / "managed-projects.json"
 
 PROJECTS_TABLE_START_MARKER = "<!-- MANAGED_PROJECTS_START -->"
 PROJECTS_TABLE_END_MARKER = "<!-- MANAGED_PROJECTS_END -->"
@@ -45,25 +43,17 @@ KNOWN_SYSTEM_ENTRIES = frozenset(
 
 
 def estate_root_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
-    """Returns the code estate root (defaults to personal folder)."""
+    """Returns the code estate root (defaults to the personal folder, see `rig.roots`)."""
     if explicit:
         return pathlib.Path(explicit).resolve()
-    # Check parent directory of shared-utilities if running in local clone
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
-    if repo_root.parent.exists() and (repo_root.parent / "shared-utilities").exists():
-        return repo_root.parent.resolve()
-    return DEFAULT_ESTATE_ROOT
+    return roots.personal_dir().resolve()
 
 
 def config_file_path(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
     """Locates managed-projects.json registry file."""
     if explicit:
         return pathlib.Path(explicit).resolve()
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
-    candidate = repo_root / CONFIG_RELATIVE_PATH
-    if candidate.is_file():
-        return candidate
-    return pathlib.Path.cwd() / CONFIG_RELATIVE_PATH
+    return roots.managed_projects_config()
 
 
 @dataclass(frozen=True, slots=True)

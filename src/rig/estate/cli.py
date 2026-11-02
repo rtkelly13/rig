@@ -41,6 +41,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from rig import roots
 from rig.estate import apps as apps_mod
 from rig.estate import apps_windows, discovery, locate, orca_cli, shelve_cli, tiers_cli, volume_report
 from rig.estate import downloads as downloads_mod
@@ -713,7 +714,7 @@ def volume(
         drive=drive,
         csv=pathlib.Path(csv) if csv else None,
         keep_csv=keep_csv,
-        code_root=pathlib.Path(code_root) if code_root else locate.code_root(None).parent,
+        code_root=pathlib.Path(code_root) if code_root else roots.code_root(),
         min_bytes=_parse_size(min_size),
         min_label=min_size,
         depth=depth,

@@ -34,6 +34,7 @@ from pathlib import Path
 
 from pydantic import StrictStr
 
+from rig.roots import app_data_dir
 from rig.typed_json import decode_json
 
 SHORT_SHA = 12
@@ -62,16 +63,7 @@ class InstallError(Exception):
 
 
 def base_dir() -> Path:
-    env_local = os.environ.get("LOCALAPPDATA")
-    if env_local:
-        return Path(env_local) / "shared-utilities"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "shared-utilities"
-    if sys.platform != "win32":
-        xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-        return Path(xdg) / "shared-utilities"
-    base = str(Path.home() / "AppData" / "Local")
-    return Path(base) / "shared-utilities"
+    return app_data_dir()
 
 
 def runtime_root() -> Path:

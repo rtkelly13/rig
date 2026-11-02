@@ -6,13 +6,13 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-from desktop_manager.runtime import base_dir
 from rig.db.connection import default_db_path
+from rig.roots import app_data_dir
 
 
 def default_backup_dir() -> Path:
     """Directory where rolling database backups are archived."""
-    return base_dir() / "backups"
+    return app_data_dir() / "backups"
 
 
 def backup_database(

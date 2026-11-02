@@ -11,11 +11,8 @@ from __future__ import annotations
 
 import pathlib
 
+from rig.roots import ORG_OWNERS
 from rig.workspace.repo_resolver import parse_github_owner_and_name
-
-#: GitHub orgs whose repos get a sibling folder of their own, spelled as the
-#: folder is named on disk.
-ORG_OWNERS: tuple[str, ...] = ("Resultful", "rtkelly-labs")
 
 _ORG_FOLDER_BY_OWNER = {org.lower(): org for org in ORG_OWNERS}
 
@@ -38,13 +35,3 @@ def project_dir(estate_dir: pathlib.Path, name: str, repo: str) -> pathlib.Path:
     """The directory a managed project is expected to be cloned into."""
     org = org_folder(repo)
     return estate_dir.parent / org / name if org else estate_dir / name
-
-
-def org_dirs(estate_dir: pathlib.Path) -> list[pathlib.Path]:
-    """The org folders next to the estate root, whether or not they exist yet."""
-    return [estate_dir.parent / org for org in ORG_OWNERS]
-
-
-def repo_parent_dirs(estate_dir: pathlib.Path) -> list[pathlib.Path]:
-    """Every folder whose children are estate clones: the root, then each org folder."""
-    return [estate_dir, *org_dirs(estate_dir)]

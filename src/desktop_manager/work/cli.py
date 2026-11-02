@@ -14,8 +14,9 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from desktop_manager.work import collect, git_facts, join, serialize
+from desktop_manager.work import collect, join, serialize
 from desktop_manager.work.model import PrLookup, PrStatus, SessionState, WorkItem, WorkReport, WorkState
+from rig import roots
 
 work_app = typer.Typer(
     name="work",
@@ -174,7 +175,7 @@ def list_command(
     """List work items: branches across the estate joined with PRs and Claude sessions."""
     now = dt.datetime.now(dt.UTC)
     options = collect.CollectOptions(
-        root=(root or git_facts.default_code_root()).expanduser().resolve(),
+        root=(root or roots.code_root()).expanduser().resolve(),
         session_window=dt.timedelta(days=session_days),
         stale_after=dt.timedelta(days=stale_days),
         offline=offline,

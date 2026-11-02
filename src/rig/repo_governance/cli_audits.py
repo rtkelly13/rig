@@ -45,9 +45,7 @@ app = typer.Typer()
 @app.command(name="agents-audit")
 def agents_audit_command(
     path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(
-        False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"
-    ),
+    all: bool = typer.Option(False, "--all", "-a", help="Audit all personal repositories under <code root>/personal"),
     json_output: bool = typer.Option(False, "--json", help="Emit findings as JSON for an agent to act on"),
     strict: bool = typer.Option(False, "--strict", help="Fail on warnings too, not only errors"),
     write_waivers: bool = typer.Option(
@@ -296,9 +294,7 @@ def vercel_gating_command(
 @app.command(name="gitignore")
 def gitignore_command(
     path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(
-        False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
-    ),
+    all: bool = typer.Option(False, "--all", "-a", help="Scan all personal repositories under <code root>/personal"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     language: str | None = typer.Option(
         None, "--language", "-l", help="Language preset(s) to enforce (e.g. 'python', 'dotnet', 'node')"

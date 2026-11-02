@@ -14,10 +14,10 @@ from pydantic import TypeAdapter
 from rich.console import Console
 from rich.table import Table
 
+from rig import roots
 from rig.estate import orca
 from rig.estate.github_archived import archived_slugs
 from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
-from rig.workspace.engine import config_file_path
 
 console = Console()
 err = Console(stderr=True)
@@ -68,9 +68,9 @@ def orca_layout(
     groups and moves projects through the running Orca app; what is left
     afterwards needs a config change or a clone.
     """
-    root = pathlib.Path(code_root).expanduser() if code_root else orca.DEFAULT_CODE_ROOT
+    root = pathlib.Path(code_root).expanduser() if code_root else roots.code_root()
     try:
-        declared = orca.load_declared(config_file_path(config))
+        declared = orca.load_declared(pathlib.Path(config).resolve() if config else roots.managed_projects_config())
         runtime = OrcaRuntime.connect(pathlib.Path(user_data).expanduser() if user_data else None)
         archived = _archived(declared, orca.snapshot(runtime))
         carried: list[orca.Finding] = []

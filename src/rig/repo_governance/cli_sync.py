@@ -52,7 +52,7 @@ def sync_labels_command(
     apply: bool = typer.Option(False, "--apply", help="Create and update labels on GitHub"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview label changes without applying"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
 ) -> None:
     """Audits and synchronizes the standard GitHub label taxonomy."""
@@ -112,7 +112,7 @@ def license_command(
     holder: str | None = typer.Option(None, "--holder", help="Expected copyright holder"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
 ) -> None:
     """Audits and enforces canonical open source licenses and SPDX headers."""
@@ -170,7 +170,7 @@ def sync_templates_command(
     email: str | None = typer.Option(None, "--email", help="Contact email for Code of Conduct"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
 ) -> None:
     """Audits and synchronizes GitHub Issue Forms, PR templates, and community health files."""
@@ -228,7 +228,7 @@ def environments_command(
     apply: bool = typer.Option(False, "--apply", help="Create/update declared environments on GitHub"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview environment changes without applying"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
 ) -> None:
     """Audits and synchronizes GitHub deployment environments declared in the profile.
@@ -291,7 +291,7 @@ def pages_command(
     apply: bool = typer.Option(False, "--apply", help="Enforce GitHub Pages configuration on GitHub"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview Pages changes without applying"),
     all: bool = typer.Option(
-        False, "--all", "-a", help="Run across all personal repositories under /Users/ryankelly/code/personal/"
+        False, "--all", "-a", help="Run across all personal repositories under <code root>/personal"
     ),
 ) -> None:
     """Audits and synchronizes GitHub Pages and custom domain configuration declared in the profile."""

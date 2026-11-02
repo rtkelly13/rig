@@ -55,9 +55,7 @@ app = typer.Typer()
 @app.command()
 def status(
     path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(
-        False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
-    ),
+    all: bool = typer.Option(False, "--all", "-a", help="Scan all personal repositories under <code root>/personal"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
 ):
     """Inspects convention status across target repositories without mutating settings."""
@@ -174,9 +172,7 @@ def status(
 @app.command()
 def audit(
     path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(
-        False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"
-    ),
+    all: bool = typer.Option(False, "--all", "-a", help="Audit all personal repositories under <code root>/personal"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
 ):
     """Audits repository conventions for CI compliance. Exits with 0 if compliant, 1 if drift detected."""
@@ -290,7 +286,7 @@ def enforce(
         False,
         "--all",
         "-a",
-        help="Enforce conventions across all personal repositories under /Users/ryankelly/code/personal/",
+        help="Enforce conventions across all personal repositories under <code root>/personal",
     ),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
@@ -526,9 +522,7 @@ def prune_branches(
 @app.command()
 def check_names(
     path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),
-    all: bool = typer.Option(
-        False, "--all", "-a", help="Check all personal repositories under /Users/ryankelly/code/personal/"
-    ),
+    all: bool = typer.Option(False, "--all", "-a", help="Check all personal repositories under <code root>/personal"),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     strict: bool = typer.Option(
         False, "--strict", help="Fail on badly-shaped names too, not just on names no job declares"

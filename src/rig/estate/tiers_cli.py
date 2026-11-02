@@ -76,11 +76,10 @@ def prune_caches(
 
 def default_roots() -> list[pathlib.Path]:
     """The personal code root and its org folders, plus the Sentric one, where this machine has them."""
-    from rig.repo_governance.align_repo_conventions import personal_repos_dir
-    from rig.workspace.layout import org_dirs
+    from rig import roots
 
-    personal = personal_repos_dir().resolve()
-    candidates = [*org_dirs(personal), SENTRIC_ROOT]
+    personal = roots.personal_dir().resolve()
+    candidates = [*roots.org_dirs(personal), SENTRIC_ROOT]
     return [personal, *(root for root in candidates if root.is_dir())]
 
 

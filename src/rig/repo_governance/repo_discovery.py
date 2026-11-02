@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import pathlib
 import subprocess
 from dataclasses import dataclass
@@ -8,6 +7,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field
 
+from rig import roots
 from rig.repo_governance.branch_cleanup import repo_identity
 from rig.repo_governance.policy_config import (
     ManageDecision,
@@ -17,33 +17,17 @@ from rig.repo_governance.policy_config import (
 )
 from rig.subprocess_errors import stderr_text
 from rig.typed_json import try_decode_json
-from rig.workspace.layout import repo_parent_dirs
-
-#: Where sibling personal repos live. Derived from this checkout rather than
-#: hardcoded: this repo is cloned at ``<code root>/personal/shared-utilities``,
-#: so its grandparent is the folder holding the rest. ``PERSONAL_REPOS_DIR``
-#: overrides for unusual layouts.
-_PERSONAL_DIR_ENV = "PERSONAL_REPOS_DIR"
 
 
 def personal_repos_dir() -> pathlib.Path:
-    """Return the directory holding the personal repos."""
-    override = os.environ.get(_PERSONAL_DIR_ENV)
-    if override:
-        return pathlib.Path(override).expanduser()
-    checkout = pathlib.Path(__file__).resolve().parents[3]
-    # A worktree in <clone>/temp/ sits deeper than the clone, so its parent is not the estate. The
-    # code root is the ancestor holding both AGENTS.md and personal/.
-    for ancestor in checkout.parents:
-        if (ancestor / "AGENTS.md").is_file() and (ancestor / "personal").is_dir():
-            return ancestor / "personal"
-    return checkout.parent
+    """Return the directory holding the personal repos (see `rig.roots`)."""
+    return roots.personal_dir()
 
 
 def estate_clones() -> list[pathlib.Path]:
     """Git clones in the personal repos dir and the org folders beside it."""
     clones: list[pathlib.Path] = []
-    for parent in repo_parent_dirs(personal_repos_dir()):
+    for parent in roots.repo_parent_dirs(personal_repos_dir()):
         if parent.is_dir():
             clones.extend(child for child in sorted(parent.iterdir()) if child.is_dir() and (child / ".git").exists())
     return clones

@@ -5,12 +5,12 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from desktop_manager.runtime import base_dir
+from rig.roots import app_data_dir
 
 
 def default_db_path() -> Path:
     """Location of the shared SQLite database accessed by both production and preview."""
-    return base_dir() / "rig.db"
+    return app_data_dir() / "rig.db"
 
 
 def get_db_connection(db_path: Path | None = None) -> sqlite3.Connection:

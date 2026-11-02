@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from pydantic import StrictStr
 
-from desktop_manager.work.git_facts import default_code_root
+from rig import roots
 from rig.typed_json import Lenient, try_decode_json
 
 
@@ -70,7 +70,7 @@ def load_orca_folders(config_path: Path | None = None, code_root: Path | None = 
     orca = config.tools.orca if config and config.tools else None
     if orca is None or not orca.repos:
         return OrcaFolders()
-    base = code_root or default_code_root()
+    base = code_root or roots.code_root()
     repos = tuple(base / key for key in orca.repos if _is_relative_inside(key))
     return OrcaFolders(roots=(*repos, default_worktree_root())) if repos else OrcaFolders()
 

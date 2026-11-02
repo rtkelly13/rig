@@ -13,6 +13,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from rig import roots
 from rig.devenv.ui import make_console, table_box
 from rig.policy.cli import policy_cli
 from rig.repo_governance.gitignore_manager import (
@@ -29,7 +30,6 @@ from rig.workspace.engine import (
     sync_estate_code_workspace,
     sync_estate_router,
 )
-from rig.workspace.layout import org_dirs
 from rig.workspace.orca_cli import orca_cli
 from rig.workspace.packages_cli import packages_cli
 from rig.workspace.repo_resolver import check_estate_repos
@@ -155,7 +155,7 @@ def doctor_command(
 ) -> None:
     """Diagnose repository folder names and remotes against canonical GitHub names."""
     estate_dir = estate_root_path(root)
-    checks = check_estate_repos(estate_dir, extra_roots=org_dirs(estate_dir), force_refresh=refresh_cache)
+    checks = check_estate_repos(estate_dir, extra_roots=roots.org_dirs(estate_dir), force_refresh=refresh_cache)
 
     has_issues = any(not c.is_match or not c.remote_matches_canonical for c in checks if c.status != "local_only")
 

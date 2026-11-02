@@ -12,20 +12,15 @@ import subprocess
 
 from rich.console import Console
 
+from rig import roots
 from rig.estate import discovery
 
 
 def code_root(explicit: str | None) -> pathlib.Path:
-    """Return the code root to scan.
-
-    Prefers an explicit path, then `PERSONAL_REPOS_DIR` via the governance
-    helper, so both tools agree on where the estate lives.
-    """
+    """Return the folder to scan: an explicit path, else the personal folder (`rig.roots`)."""
     if explicit:
         return pathlib.Path(explicit).expanduser().resolve()
-    from rig.repo_governance.align_repo_conventions import personal_repos_dir
-
-    return personal_repos_dir().resolve()
+    return roots.personal_dir().resolve()
 
 
 def ago(delta: dt.timedelta | None) -> str:
