@@ -65,7 +65,7 @@ def _score_svg(
     scratch.mkdir(parents=True, exist_ok=True)
     svg_path = scratch / f"{label}.svg"
     png_path = scratch / f"{label}.png"
-    svg_path.write_text(svg_text, encoding="utf-8")
+    svg_path.write_text(svg_text, encoding="utf-8", newline="\n")
     render_svg(svg_path, png_path)
     score = score_candidate(reference, png_path, feature_boxes(regions))
     drift = compute_drift(reference, png_path)
@@ -296,9 +296,9 @@ def promote(
 
     backup = (variations_dir / cfg.name / run_id / "incumbent-backup.svg").resolve()
     backup.parent.mkdir(parents=True, exist_ok=True)
-    backup.write_text(incumbent_svg, encoding="utf-8")
+    backup.write_text(incumbent_svg, encoding="utf-8", newline="\n")
 
-    master_file.write_text(candidate_svg, encoding="utf-8")
+    master_file.write_text(candidate_svg, encoding="utf-8", newline="\n")
     data = manifest()
     promoted = replace(
         data.variants[DEFAULT_VARIANT],
@@ -531,7 +531,7 @@ def pathways(
 
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"{cfg.name}-{key}.svg").write_text(svg_text, encoding="utf-8")
+            (out_dir / f"{cfg.name}-{key}.svg").write_text(svg_text, encoding="utf-8", newline="\n")
 
     console.print(table)
     if out_dir is not None:

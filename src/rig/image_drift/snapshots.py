@@ -44,7 +44,7 @@ class SnapshotManager:
         svg_path: Path | None = None
         if svg_content is not None:
             svg_path = run_dir / f"{prefix}.svg"
-            svg_path.write_text(svg_content, encoding="utf-8")
+            svg_path.write_text(svg_content, encoding="utf-8", newline="\n")
 
         png_path: Path | None = None
         if png_bytes is not None:

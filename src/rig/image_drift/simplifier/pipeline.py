@@ -125,7 +125,7 @@ def optimize_svg_with_drift_gate(
             )
 
             candidate_svg_path = tmp_path / f"candidate_{iteration}.svg"
-            candidate_svg_path.write_text(candidate_svg, encoding="utf-8")
+            candidate_svg_path.write_text(candidate_svg, encoding="utf-8", newline="\n")
             candidate_png = tmp_path / f"candidate_{iteration}.png"
             render_svg(candidate_svg_path, candidate_png, 1000, 1000)
 
@@ -162,7 +162,7 @@ def optimize_svg_with_drift_gate(
         )
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    out_file.write_text(best_candidate_svg, encoding="utf-8")
+    out_file.write_text(best_candidate_svg, encoding="utf-8", newline="\n")
 
     final_size = len(best_candidate_svg.encode("utf-8"))
     final_nodes = count_svg_path_nodes(best_candidate_svg)

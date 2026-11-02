@@ -57,4 +57,4 @@ def build_svg_logo(output_path: Path, variant: str | None = DEFAULT_VARIANT) -> 
     """Build the resolution-independent vector logo at the specified output path."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     svg_text = generate_svg(variant=variant)
-    output_path.write_text(svg_text, encoding="utf-8")
+    output_path.write_text(svg_text, encoding="utf-8", newline="\n")

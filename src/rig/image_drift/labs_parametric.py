@@ -322,4 +322,4 @@ def generate_svg(variant: str | None = DEFAULT_PRESET, params: IsoLoopParams | N
 def build_svg_logo(output_path: Path, variant: str | None = DEFAULT_PRESET) -> None:
     """Write a parametric candidate to `output_path`."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(generate_svg(variant), encoding="utf-8")
+    output_path.write_text(generate_svg(variant), encoding="utf-8", newline="\n")
