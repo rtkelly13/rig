@@ -2,8 +2,9 @@
 
 The planners are pure and the run loops (`pr_prune.apply_plans`, `group_run`,
 `saved_consolidation`) are shared. Each platform supplies one `ChromeDriver`
-that reads windows and carries out single, verified steps. `backend.get_driver`
-picks it. This module stays a leaf: no platform imports.
+that reads windows, carries out single, verified steps, and carries its
+platform's `Desktops`. `backend.get_driver` picks it. This module stays a leaf:
+no platform imports.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
+from desktop_manager.chrome.desktops import Desktops
 from desktop_manager.chrome.saved_groups import SavedGroup
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 
@@ -53,6 +55,11 @@ class ChromeDriver(Protocol):
     Every action re-finds its target and checks it before acting, and reports
     what happened rather than raising on a refusal.
     """
+
+    @property
+    def desktops(self) -> Desktops:
+        """The virtual desktops this platform's windows live on."""
+        ...
 
     def list_windows(self) -> list[ChromeWindow]:
         """Every Chrome browser window with its tabs, oldest first."""

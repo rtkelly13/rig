@@ -18,6 +18,7 @@ from desktop_manager.chrome.pr_prune import (
 from desktop_manager.chrome.render import render_plan
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 from rig.github_prs import OpenPr, PrRef, PrState, RepoChain, Resolution, build_chains
+from tests.desktop_manager.fake_chrome import FakeChrome
 
 pytestmark = pytest.mark.ci
 
@@ -333,55 +334,15 @@ def test_render_plan_groups_by_reason_in_a_fixed_order():
     ]
 
 
-@dataclass(frozen=True)
-class FakeOutcome:
-    closed: bool
-    detail: str
-    seconds: float
-
-
-@dataclass
-class FakeActions:
-    closed: list[ChromeTab] = field(default_factory=lambda: [])
-    restored: list[tuple[list[int], dict[int, ChromeTab] | None]] = field(default_factory=lambda: [])
-
-    def close_tab(self, tab: ChromeTab) -> FakeOutcome:
-        self.closed.append(tab)
-        return FakeOutcome(True, "closed", 0.1)
-
-    def restore_selection(
-        self, before: object, *, fallbacks: dict[int, ChromeTab] | None = None
-    ) -> dict[int, ChromeTab | None]:
-        self.restored.append(([w.hwnd for w in before], fallbacks))  # type: ignore[attr-defined]
-        return {}
-
-
 def test_apply_plan_closes_by_identity_then_restores_selection_once():
     browser = Browser()
     window = browser.window(tab(11), tab(12, selected=True), tab(3))
     plan = plan_prune(browser.windows, resolution({3: "MERGED", 11: "OPEN", 12: "OPEN"}, _stack_of_three()))
-    actions = FakeActions()
+    actions = FakeChrome()
     applied = apply_plan(plan, browser.windows, actions)
     assert [t.runtime_id for t in actions.closed] == [window.tabs[2].runtime_id, window.tabs[1].runtime_id]
     assert all(result.closed for result in applied)
     assert actions.restored == [([window.hwnd], {window.hwnd: window.tabs[0]})]
-
-
-@dataclass
-class LoggedActions:
-    """Records closes and restores in one log, to check what happens in which order."""
-
-    log: list[tuple[str, int, int]] = field(default_factory=lambda: [])
-
-    def close_tab(self, tab: ChromeTab) -> FakeOutcome:
-        self.log.append(("close", tab.window_hwnd, tab.index))
-        return FakeOutcome(True, "closed", 0.1)
-
-    def restore_selection(
-        self, before: object, *, fallbacks: dict[int, ChromeTab] | None = None
-    ) -> dict[int, ChromeTab | None]:
-        self.log.extend(("restore", w.hwnd, -1) for w in before)  # type: ignore[attr-defined]
-        return {}
 
 
 def test_apply_finishes_each_window_before_the_next_in_the_given_order():
@@ -392,7 +353,7 @@ def test_apply_finishes_each_window_before_the_next_in_the_given_order():
     plan = plan_prune(
         browser.windows, resolution({3: "MERGED", 4: "MERGED", 5: "MERGED", 11: "OPEN", 12: "OPEN", 13: "OPEN"})
     )
-    actions = LoggedActions()
+    actions = FakeChrome()
 
     def after(window: ChromeWindow, closes: list[AppliedClose]) -> None:
         actions.log.append(("after", window.hwnd, len(closes)))

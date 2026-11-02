@@ -8,7 +8,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from desktop_manager.chrome import backend
 from desktop_manager.chrome.driver import ChromeDriver
 from desktop_manager.chrome.drivers import macos, macos_actions, macos_jxa, macos_ui
 from desktop_manager.chrome.drivers.macos_ax import AccessibilityUnavailableError, AXNode
@@ -23,11 +22,9 @@ from rig.typed_json import decode
 pytestmark = pytest.mark.ci
 
 
-@pytest.fixture(autouse=True)
-def _no_virtual_desktops(monkeypatch):
-    """macOS has no addressable Spaces; the shared run loop must not reach the Windows desktop API."""
-    monkeypatch.setattr(backend, "current_desktop", lambda: None)
-    monkeypatch.setattr(backend, "window_desktop", lambda hwnd: None)
+def test_the_mac_driver_has_no_addressable_desktops():
+    """Spaces cannot be addressed, so the shared run loop never reaches the Windows desktop API."""
+    assert macos.ChromeMac().desktops.current() is None
 
 
 def tab(identity=701, hwnd=42, title="Source", **changes):

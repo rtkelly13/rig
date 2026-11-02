@@ -88,7 +88,7 @@ def consolidate_saved_groups(driver: ChromeDriver, planned: SavedGroupsPlan) -> 
     """Delete the plan's closed duplicates one chip at a time (deleted, what failed).
 
     A title that fails is left for the next run; the other titles still go."""
-    with keep_desktop():
+    with keep_desktop(driver.desktops):
         return _consolidate_saved_group_steps(driver, planned.plan, planned.fullest)
 
 

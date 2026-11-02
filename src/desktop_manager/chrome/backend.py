@@ -1,14 +1,16 @@
-"""Pick this platform's Chrome driver and virtual-desktop calls.
+"""Pick this platform's Chrome driver, and hand it to the chrome-tabs commands.
 
-On macOS the driver is `drivers.macos.ChromeMac`, and Spaces are not
-addressable, so the desktop calls report none and the run loops skip their
-desktop handling. Every other platform takes the Windows path. Each backend is
-imported lazily, so it is only loaded where it is used.
+On macOS the driver is `drivers.macos.ChromeMac`; every other platform takes the
+Windows path. Each backend is imported lazily, so it is only loaded where it is
+used. The `chrome-tabs` app keeps one `ChromeSession` on its Typer context, so a
+test (or any caller) passes its own driver with ``obj=ChromeSession(lambda: fake)``.
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from desktop_manager.chrome.driver import ChromeDriver
 
@@ -24,41 +26,16 @@ def get_driver() -> ChromeDriver:
     return ChromeUia()
 
 
-def current_desktop() -> int | None:
-    if sys.platform == "darwin":
-        return None
-    from desktop_manager.win32.desktops import get_current_desktop_number
+@dataclass(slots=True)
+class ChromeSession:
+    """One command's driver, made on first use: `traces` and `install` never make one."""
 
-    return get_current_desktop_number()
+    #: None makes this platform's driver; looked up when used, so the test guard on `get_driver` holds.
+    make: Callable[[], ChromeDriver] | None = None
+    _driver: ChromeDriver | None = field(default=None, init=False)
 
-
-def window_desktop(hwnd: int) -> int | None:
-    if sys.platform == "darwin":
-        return None
-    from desktop_manager.win32.desktops import get_window_desktop_number
-
-    return get_window_desktop_number(hwnd)
-
-
-def go_to_desktop(number: int) -> None:
-    if sys.platform == "darwin":
-        return
-    from desktop_manager.win32.desktops import go_to_desktop_number
-
-    go_to_desktop_number(number)
-
-
-def move_window_to_desktop(hwnd: int, number: int) -> None:
-    if sys.platform == "darwin":
-        return
-    from desktop_manager.win32.desktops import move_window_to_desktop_number
-
-    move_window_to_desktop_number(hwnd, number)
-
-
-def window_exists(hwnd: int) -> bool:
-    if sys.platform == "darwin":
-        return False
-    import win32gui
-
-    return bool(win32gui.IsWindow(hwnd))
+    @property
+    def driver(self) -> ChromeDriver:
+        if self._driver is None:
+            self._driver = (self.make or get_driver)()
+        return self._driver

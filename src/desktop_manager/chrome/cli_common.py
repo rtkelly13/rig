@@ -6,19 +6,27 @@ from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from typing import TYPE_CHECKING
 
+import typer
 from rich.console import Console
 from rich.markup import escape
 
+from desktop_manager.chrome.backend import ChromeSession
 from desktop_manager.chrome.pr_prune import PlacedTab
 from desktop_manager.chrome.tabs import ChromeWindow
 from desktop_manager.chrome.traces import SCOPE
 from rig import tracing
 
 if TYPE_CHECKING:
+    from desktop_manager.chrome.desktops import Desktops
     from desktop_manager.chrome.driver import ChromeDriver
 
 
 console = Console(soft_wrap=True)
+
+
+def command_driver(ctx: typer.Context) -> ChromeDriver:
+    """The command's driver: the `ChromeSession` a caller passed as the context's `obj`, else this platform's."""
+    return ctx.ensure_object(ChromeSession).driver
 
 
 def trace_span(name: str, **attrs: tracing.AttributeValue) -> AbstractContextManager[tracing.Span]:
@@ -59,19 +67,17 @@ def print_lines(lines: Sequence[str]) -> None:
 
 
 @contextmanager
-def keep_desktop() -> Generator[None]:
+def keep_desktop(desktops: Desktops) -> Generator[None]:
     """Put the user back on the virtual desktop they were on, if the steps inside moved them.
 
     Bringing a window forward, or sending it back home while it has the focus, can
     take Windows to that window's desktop."""
-    from desktop_manager.chrome.backend import current_desktop, go_to_desktop
-
-    start = current_desktop()
+    start = desktops.current()
     try:
         yield
     finally:
         with suppress(Exception):
-            now = current_desktop()
+            now = desktops.current()
             if start is not None and now is not None and now != start:
                 with trace_span("restore_desktop", **{"desktop.from": now, "desktop.to": start}):
-                    go_to_desktop(start)
+                    desktops.go_to(start)

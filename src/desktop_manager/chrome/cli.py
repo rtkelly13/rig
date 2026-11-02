@@ -16,6 +16,7 @@ import typer
 from rich.markup import escape
 
 from desktop_manager.chrome.cli_common import (
+    command_driver,
     console,
     filter_profile,
     keep_desktop,
@@ -65,7 +66,7 @@ from rig.github_prs import GhResult, GhRunner, Resolution
 from rig.platforms import Platform, requires
 
 if TYPE_CHECKING:
-    pass
+    from desktop_manager.chrome.driver import ChromeDriver
 
 chrome_tabs_app = typer.Typer(
     name="chrome-tabs",
@@ -118,15 +119,14 @@ def window_json(window: ChromeWindow, tabs: Sequence[ChromeTab]) -> dict[str, ob
 @chrome_tabs_app.command(name="list")
 @requires(Platform.WINDOWS, Platform.MACOS)
 def list_tabs(
+    ctx: typer.Context,
     profile: _ProfileOpt = None,
     prs_only: bool = typer.Option(False, "--prs-only", help="Only tabs showing a GitHub pull request."),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
     """List every Chrome window's tabs on every desktop (flags: Selected Pinned Loaded Audible)."""
-    from desktop_manager.chrome.backend import get_driver
-
     started = time.perf_counter()
-    windows = filter_profile(get_driver().list_windows(), profile)
+    windows = filter_profile(command_driver(ctx).list_windows(), profile)
     elapsed = time.perf_counter() - started
 
     if as_json:
@@ -216,16 +216,16 @@ def _gh_query(query: str) -> GhResult:
 @chrome_tabs_app.command(name="rank")
 @requires(Platform.WINDOWS, Platform.MACOS)
 def rank(
+    ctx: typer.Context,
     profile: _ProfileOpt = None,
     github: _GithubOpt = True,
     limit: int | None = typer.Option(None, "--limit", min=1, help="Only the N lowest-ranked tabs (the first to go)."),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
     """Rank every tab by keep priority, with the reasons: protected first, the first to close last."""
-    from desktop_manager.chrome.backend import get_driver
     from desktop_manager.chrome.rank import rank_tabs
 
-    windows = filter_profile(get_driver().list_windows(), profile)
+    windows = filter_profile(command_driver(ctx).list_windows(), profile)
     ranked = rank_tabs(windows, _resolve(windows, github))
     shown = ranked[-limit:] if limit else ranked
     if as_json:
@@ -257,6 +257,7 @@ def rank(
 @chrome_tabs_app.command(name="prune")
 @requires(Platform.WINDOWS, Platform.MACOS)
 def prune(
+    ctx: typer.Context,
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan grouped by reason; close nothing."),
     profile: _ProfileOpt = None,
     github: _GithubOpt = True,
@@ -281,11 +282,10 @@ def prune(
 
     Tabs close one window at a time in screen order, and each window's active tab
     is put back before the next window starts."""
-    from desktop_manager.chrome.backend import current_desktop, get_driver
     from desktop_manager.chrome.pr_prune import apply_plans
 
     total_started = time.perf_counter()
-    driver = get_driver()
+    driver = command_driver(ctx)
     windows = list_profile_windows(driver, profile, phase="initial")
     if unattended and not dry_run and skip_if_live(windows):
         return
@@ -316,8 +316,8 @@ def prune(
         console.print(f"[dim]{prefix}{timings}, total {planned - total_started:.2f}s[/dim]")
         return
 
-    order = [window.hwnd for window in screen_order(windows, current_desktop=current_desktop())]
-    with keep_desktop():
+    order = [window.hwnd for window in screen_order(windows, current_desktop=driver.desktops.current())]
+    with keep_desktop(driver.desktops):
         applied = apply_plans(plans, windows, driver, order=order)
     failures = _report_failed_closes(applied)
     closed = len(applied) - len(failures)
@@ -385,6 +385,7 @@ def _report_failed_closes(applied: Sequence[AppliedClose]) -> list[AppliedClose]
 @chrome_tabs_app.command(name="group")
 @requires(Platform.WINDOWS, Platform.MACOS)
 def group(
+    ctx: typer.Context,
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan; move nothing."),
     profile: _ProfileOpt = None,
     min_size: int = typer.Option(
@@ -400,12 +401,11 @@ def group(
     mouse and keyboard alone until it finishes. A window on another desktop is
     brought onto this one while it is worked on, then sent back. Call tabs never move.
     """
-    from desktop_manager.chrome.backend import current_desktop, get_driver
 
     started = time.perf_counter()
-    driver = get_driver()
+    driver = command_driver(ctx)
     windows = list_profile_windows(driver, profile, phase="initial")
-    current = current_desktop()
+    current = driver.desktops.current()
     plan = plan_grouping(screen_order(windows, current_desktop=current), current, min_size, this_desktop)
     print_lines(render_group_plan(plan))
     if dry_run or not plan.moves:
@@ -424,6 +424,7 @@ def group(
 @chrome_tabs_app.command(name="saved-groups")
 @requires(Platform.WINDOWS)
 def saved_groups(
+    ctx: typer.Context,
     consolidate: bool = typer.Option(
         False, "--consolidate", help="Delete the closed duplicates the plan lists; otherwise only look."
     ),
@@ -441,10 +442,8 @@ def saved_groups(
     that only fit in the bar's overflow are not seen until deletes make room.
     Needs no focus and leaves the mouse alone.
     """
-    from desktop_manager.chrome.backend import get_driver
-
     started = time.perf_counter()
-    driver = get_driver()
+    driver = command_driver(ctx)
     planned = plan_saved_groups(driver, filter_profile(driver.list_windows(), profile))
     plan = planned.plan
     print_lines(render_saved_groups(plan))
@@ -463,6 +462,7 @@ def saved_groups(
 @chrome_tabs_app.command(name="organise")
 @requires(Platform.WINDOWS, Platform.MACOS)
 def organise(
+    ctx: typer.Context,
     dry_run: bool = typer.Option(False, "--dry-run", help="Print both plans; change nothing."),
     profile: _ProfileOpt = None,
     github: _GithubOpt = True,
@@ -540,6 +540,7 @@ def organise(
     with tracing.span(RUN_SPAN, scope=SCOPE, **attrs) as run:
         failed = _organise(
             run,
+            command_driver(ctx),
             dry_run=dry_run,
             profile=profile,
             github=github,
@@ -557,6 +558,7 @@ def organise(
 
 def _organise(
     run: tracing.Span,
+    driver: ChromeDriver,
     *,
     dry_run: bool,
     profile: str | None,
@@ -573,17 +575,15 @@ def _organise(
 
     Tabs that would not close only warn (outcome `partial`); grouping or consolidating that stopped fails.
     """
-    from desktop_manager.chrome.backend import current_desktop, get_driver
     from desktop_manager.chrome.pr_prune import apply_plans
 
     started = time.perf_counter()
     run_started = datetime.now().astimezone()
-    driver = get_driver()
     windows = list_profile_windows(driver, profile, phase="initial")
     if unattended and skip_if_live(windows, run):
         return False
     plans = _close_plans(windows, _resolve(windows, github), github=github, sites=sites, max_memory=None)
-    current = current_desktop()
+    current = driver.desktops.current()
     ordered = screen_order(windows, current_desktop=current)
     number = {window.hwnd: n for n, window in enumerate(ordered, start=1)}
     if unattended:
@@ -615,7 +615,7 @@ def _organise(
 
     with trace_span("close_tabs") as closing:
         order = [window.hwnd for window in ordered]
-        with keep_desktop():
+        with keep_desktop(driver.desktops):
             applied = apply_plans(plans, windows, driver, order=order, after_window=report_closes)
         failures = _report_failed_closes(applied)
         counts = {"tabs.closed": len(applied) - len(failures), "tabs.close_failed": len(failures)}

@@ -13,6 +13,7 @@ from desktop_manager.chrome.tabs import ChromeWindow
 from rig.workspace.url_owners import UrlOwners
 
 if TYPE_CHECKING:
+    from desktop_manager.chrome.desktops import Desktops
     from desktop_manager.chrome.driver import ChromeDriver
 
 from desktop_manager.chrome.cli_common import (
@@ -79,7 +80,7 @@ def run_group_plan(
 
     `interrupted` is asked before every step; a reason stops the run there."""
     with trace_span("group", **{"group.moves": len(plan.moves), "group.ungroups": len(plan.ungroups)}) as span:
-        with keep_desktop():
+        with keep_desktop(driver.desktops):
             ran = _run_group_steps(driver, plan, interrupted=interrupted)
         span.set(**{"group.moved": ran.moved, **({"group.stopped": ran.stopped} if ran.stopped else {})})
         return ran
@@ -90,7 +91,7 @@ def _run_group_steps(
 ) -> GroupRun:
     windows = {ungroup.tabs[0].window_hwnd for ungroup in plan.ungroups}
     windows |= {move.tab.window_hwnd for move in plan.moves} | {move.home_hwnd for move in plan.moves}
-    with _on_this_desktop(windows):
+    with _on_this_desktop(driver.desktops, windows):
         for number in plan.ungroup_window_numbers():
             ungroups = [ungroup for ungroup in plan.ungroups if ungroup.window_number == number]
             error = _ungroup_window(driver, ungroups, interrupted=interrupted)
@@ -116,15 +117,14 @@ def _run_group_steps(
     return GroupRun(moved)
 
 
-def _desktop_note(hwnd: int) -> str:
-    from desktop_manager.chrome.backend import current_desktop, window_desktop
+def _desktop_note(desktops: Desktops, hwnd: int) -> str:
     from desktop_manager.chrome.presence import session_locked
 
     with suppress(Exception):
         if session_locked():
             return " (the session is locked)"
     with suppress(Exception):
-        home, current = window_desktop(hwnd), current_desktop()
+        home, current = desktops.of_window(hwnd), desktops.current()
         if home is not None and home != current:
             return f" (it is on desktop {home}, this is desktop {current})"
     return ""
@@ -142,35 +142,33 @@ def _url_owners() -> UrlOwners:
 
 
 @contextmanager
-def _on_this_desktop(hwnds: set[int]) -> Generator[None]:
+def _on_this_desktop(desktops: Desktops, hwnds: set[int]) -> Generator[None]:
     """Bring windows on other virtual desktops onto the current one, and send them back after.
 
     Clicking into a window on another desktop would switch desktops; moving the
     window here does not."""
-    from desktop_manager.chrome.backend import current_desktop, move_window_to_desktop, window_desktop, window_exists
-
-    current = current_desktop()
+    current = desktops.current()
     brought: list[_Brought] = []
     try:
         if current is not None:
             for hwnd in sorted(hwnds):
-                home = window_desktop(hwnd)
+                home = desktops.of_window(hwnd)
                 if home is not None and home != current:
                     with suppress(Exception):
-                        move_window_to_desktop(hwnd, current)
+                        desktops.move_window(hwnd, current)
                         brought.append(_Brought(hwnd, home))
             # The move is asynchronous; a window still on its way refuses the foreground.
             deadline = time.perf_counter() + 2.0
             while brought and time.perf_counter() < deadline:
-                if all(window_desktop(each.hwnd) == current for each in brought):
+                if all(desktops.of_window(each.hwnd) == current for each in brought):
                     break
                 time.sleep(0.05)
         yield
     finally:
         for each in brought:
-            if window_exists(each.hwnd):
+            if desktops.window_exists(each.hwnd):
                 with suppress(Exception):
-                    move_window_to_desktop(each.hwnd, each.home)
+                    desktops.move_window(each.hwnd, each.home)
 
 
 def _ungroup_window(
@@ -192,7 +190,8 @@ def _ungroup_window_steps(
         return reason
     with driver.foreground(first.tabs[0].window_hwnd) as arrived:
         if not arrived:
-            return f"window {first.window_number} would not come to the front{_desktop_note(first.tabs[0].window_hwnd)}"
+            note = _desktop_note(driver.desktops, first.tabs[0].window_hwnd)
+            return f"window {first.window_number} would not come to the front{note}"
         for ungroup in ungroups:
             if interrupted is not None and (reason := interrupted()) is not None:
                 return reason
@@ -224,9 +223,8 @@ def _group_window_steps(
         return GroupRun(0, reason)
     with driver.foreground(first.tab.window_hwnd) as arrived:
         if not arrived:
-            return GroupRun(
-                0, f"window {first.window_number} would not come to the front{_desktop_note(first.tab.window_hwnd)}"
-            )
+            note = _desktop_note(driver.desktops, first.tab.window_hwnd)
+            return GroupRun(0, f"window {first.window_number} would not come to the front{note}")
         for done, move in enumerate(moves):
             if interrupted is not None and (reason := interrupted()) is not None:
                 return GroupRun(done, reason)

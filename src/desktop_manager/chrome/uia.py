@@ -56,6 +56,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from desktop_manager.chrome.desktops import Desktops, WindowsDesktops
 from desktop_manager.chrome.driver import CloseOutcome, GroupOutcome, MoveOutcome, SavedDeleteOutcome
 from desktop_manager.chrome.input_windows import bring_forward, foreground_is, poll, press, take_foreground, type_text
 from desktop_manager.chrome.saved_groups import SavedGroup, parse_chip_name
@@ -89,6 +90,10 @@ class _SavedChip:
 
 class ChromeUia(UiaCore):
     """Chrome's tabs, groups and saved groups, driven through UIA. Windows only; construct once per command."""
+
+    @property
+    def desktops(self) -> Desktops:
+        return WindowsDesktops()
 
     # --- closing ---------------------------------------------------------------------------------
 

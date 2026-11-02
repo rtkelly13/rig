@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from desktop_manager.chrome.desktops import Desktops, NoDesktops
 from desktop_manager.chrome.driver import CloseOutcome, GroupOutcome, MoveOutcome, SavedDeleteOutcome
 from desktop_manager.chrome.drivers import macos_ax, macos_jxa
 from desktop_manager.chrome.drivers.macos_ax import AXNode
@@ -76,6 +77,10 @@ def _rect(raw: JxaWindow) -> WindowRect | None:
 
 class ChromeMac:
     """Chrome's windows and tabs on macOS. Construct once per command."""
+
+    @property
+    def desktops(self) -> Desktops:
+        return NoDesktops()
 
     def snapshot(self) -> Snapshot:
         return macos_jxa.snapshot()

@@ -9,7 +9,8 @@ from desktop_manager.chrome.pr_prune import apply_plans, plan_prune
 from desktop_manager.chrome.render import render_site_plan
 from desktop_manager.chrome.site_rules import identify
 from rig.github_prs import Resolution
-from tests.desktop_manager.test_chrome_pr_prune import SEP, Browser, FakeActions, pr_title
+from tests.desktop_manager.fake_chrome import FakeChrome
+from tests.desktop_manager.test_chrome_pr_prune import SEP, Browser, pr_title
 
 pytestmark = pytest.mark.ci
 
@@ -224,7 +225,7 @@ def test_both_plans_apply_in_one_pass_with_one_selection_restore() -> None:
     )
     pr_plan = plan_prune(browser.windows, Resolution({}, []))
     site_plan = plan_dedupe(browser.windows)
-    actions = FakeActions()
+    actions = FakeChrome()
     applied = apply_plans([pr_plan, site_plan], browser.windows, actions)
     assert [t.runtime_id for t in actions.closed] == [window.tabs[1].runtime_id]
     assert [a.planned.item.label for a in applied] == ["title:Merge Queue Handbook"]
