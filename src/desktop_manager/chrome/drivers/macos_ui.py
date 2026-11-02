@@ -18,6 +18,7 @@ from desktop_manager.chrome.drivers.macos_ax import AccessibilityUnavailableErro
 
 _CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
 _INVALID_UI_ELEMENT = -25202
+_CANNOT_COMPLETE = -25204
 _RIGHT_MOUSE = (3, 4)  # kCGEventRightMouseDown, kCGEventRightMouseUp
 _ESCAPE_KEY = 53
 _HID_EVENT_TAP = 0
@@ -125,6 +126,21 @@ class NativeUI(NativeAX):
         finally:
             self.release(app)
 
+    def frontmost(self, pid: int) -> bool:
+        """Whether this application is frontmost, asked of accessibility (which answers during a menu)."""
+        app = self.application(pid)
+        if not app:
+            return False
+        try:
+            return self.scalar(app, "AXFrontmost") is True
+        finally:
+            self.release(app)
+
+    def browser_windows(self, pid: int) -> tuple[AXNode, ...]:
+        """Chrome's windows, retained for actions; found even when Chrome is off the current Space."""
+        self.reset_budget()
+        return self.windows(pid)
+
     def _action(self, pointer: int, action: str) -> None:
         name = self.cf_string(action)
         try:
@@ -141,6 +157,25 @@ class NativeUI(NativeAX):
         if self.scalar(pointer, "AXEnabled") is not True:
             raise AccessibilityUnavailableError("AX control is not enabled")
         self._action(pointer, "AXPress")
+
+    def show_menu(self, node: AXNode) -> None:
+        """Open the element's context menu with no mouse.
+
+        A macOS context menu runs a modal loop, so the action does not return until
+        it times out: "cannot complete" is the expected reply, not a failure. The
+        caller confirms the menu by finding it in the tree.
+        """
+        pointer = self._handle(node)
+        name = self.cf_string("AXShowMenu")
+        try:
+            self.set_timeout(pointer, 0.5)
+            error = self.perform(pointer, name)
+            if error == _INVALID_UI_ELEMENT:
+                raise InvalidUIElementError(f"AX action AXShowMenu failed ({error})")
+            if error not in (0, _CANNOT_COMPLETE):
+                raise AccessibilityUnavailableError(f"AX action AXShowMenu failed ({error})")
+        finally:
+            self.release(name)
 
     def focused(self, node: AXNode) -> bool:
         return self.scalar(self._handle(node), "AXFocused") is True
@@ -256,20 +291,38 @@ class NativeUI(NativeAX):
         finally:
             self.release(event)
 
-    def capture_focus(self) -> Focus:
-        """Keep the previous application's actual focused window alive."""
+    def capture_focus(self, frontmost_pid: Callable[[], int | None]) -> Focus:
+        """Keep the previous application's actual focused window alive.
+
+        The system-wide query fails (-25204) when the focused app is slow to answer,
+        as Electron apps can be; AppKit's frontmost process is the fallback. A
+        window that will not say which window has focus is left unrestored.
+        """
+        app = self._focused_app(frontmost_pid)
+        self._owned.append(app)
+        try:
+            window = self.copy(app, "AXFocusedWindow")
+        except AccessibilityUnavailableError:
+            window = None
+        if window is not None:
+            self._owned.append(window)
+        return Focus(app, window)
+
+    def _focused_app(self, frontmost_pid: Callable[[], int | None]) -> int:
         system = self.system_wide()
         try:
             app = self.copy(system, "AXFocusedApplication")
-            if app is None:
-                raise AccessibilityUnavailableError("Cannot capture foreground application")
-            self._owned.append(app)
-            window = self.copy(app, "AXFocusedWindow")
-            if window is not None:
-                self._owned.append(window)
-            return Focus(app, window)
+        except AccessibilityUnavailableError:
+            app = None
         finally:
             self.release(system)
+        if app is not None:
+            return app
+        pid = frontmost_pid()
+        app = self.application(pid) if pid is not None else None
+        if not app:
+            raise AccessibilityUnavailableError("Cannot capture foreground application")
+        return app
 
     def restore_focus(self, focus: Focus) -> None:
         try:

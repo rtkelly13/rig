@@ -56,6 +56,7 @@ Each page goes one level deeper. Read the one for the command you are using.
 | [Tool caches](./caches.md) | changing what `prune-caches` touches, or a tool is `skipped` |
 | [Decision feed](./decisions.md) | reading `decisions.json`, or a worktree shows up as a decision |
 | [Orca](./orca.md) | adding a repo, or Orca's sidebar disagrees with `managed-projects.json` |
+| [Local port ranges](./ports.md) | a repo gains a local app, or picking a port for one |
 | [Internals](./internals.md) | changing discovery, the safety checks, or the Windows code paths |
 | [Lessons](./lessons.md) | running a big cleanup for real; the known gaps |
 

@@ -116,7 +116,7 @@ def window_json(window: ChromeWindow, tabs: Sequence[ChromeTab]) -> dict[str, ob
 
 
 @chrome_tabs_app.command(name="list")
-@requires(Platform.WINDOWS)
+@requires(Platform.WINDOWS, Platform.MACOS)
 def list_tabs(
     profile: _ProfileOpt = None,
     prs_only: bool = typer.Option(False, "--prs-only", help="Only tabs showing a GitHub pull request."),
@@ -214,7 +214,7 @@ def _gh_query(query: str) -> GhResult:
 
 
 @chrome_tabs_app.command(name="rank")
-@requires(Platform.WINDOWS)
+@requires(Platform.WINDOWS, Platform.MACOS)
 def rank(
     profile: _ProfileOpt = None,
     github: _GithubOpt = True,
@@ -255,7 +255,7 @@ def rank(
 
 
 @chrome_tabs_app.command(name="prune")
-@requires(Platform.WINDOWS)
+@requires(Platform.WINDOWS, Platform.MACOS)
 def prune(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan grouped by reason; close nothing."),
     profile: _ProfileOpt = None,
@@ -383,7 +383,7 @@ def _report_failed_closes(applied: Sequence[AppliedClose]) -> list[AppliedClose]
 
 
 @chrome_tabs_app.command(name="group")
-@requires(Platform.WINDOWS)
+@requires(Platform.WINDOWS, Platform.MACOS)
 def group(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan; move nothing."),
     profile: _ProfileOpt = None,
@@ -461,7 +461,7 @@ def saved_groups(
 
 
 @chrome_tabs_app.command(name="organise")
-@requires(Platform.WINDOWS)
+@requires(Platform.WINDOWS, Platform.MACOS)
 def organise(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print both plans; change nothing."),
     profile: _ProfileOpt = None,

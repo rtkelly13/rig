@@ -99,6 +99,14 @@ function run() {
 }
 """
 
+_FRONTMOST_SCRIPT = r"""
+ObjC.import('AppKit');
+function run() {
+    const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+    return JSON.stringify({pid: app ? Number(app.processIdentifier) : 0});
+}
+"""
+
 LOCAL_STATE = Path("Library/Application Support/Google/Chrome/Local State")
 
 
@@ -225,6 +233,17 @@ def _decode[T](kind: type[T], value: object, what: str) -> T:
 
 def snapshot() -> Snapshot:
     return _decode(Snapshot, run_jxa(SNAPSHOT_SCRIPT), "snapshot")
+
+
+@dataclass(frozen=True, slots=True)
+class _Frontmost:
+    pid: StrictInt
+
+
+def frontmost_pid() -> int | None:
+    """The frontmost application's process, from AppKit; None when there is none."""
+    pid = _decode(_Frontmost, run_jxa(_FRONTMOST_SCRIPT), "frontmost application").pid
+    return pid if pid > 0 else None
 
 
 def status(reply: object) -> str:

@@ -10,6 +10,7 @@ import pytest
 from desktop_manager.chrome.grouping import GroupPlan, Repo, SkippedWindow, plan_groups, repo_of, site_of
 from desktop_manager.chrome.render import render_group_plan
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup
+from rig.workspace.ports import PortClaim, PortRange
 
 pytestmark = pytest.mark.ci
 
@@ -21,8 +22,10 @@ def pr(number: int, repo: str = "sentricmusic/data-platform") -> str:
     return f"Some change by rtkelly13 {SEP} Pull Request #{number} {SEP} {repo}"
 
 
-def tab(title: str, *, group: TabGroup | None = None, pinned: bool = False) -> dict[str, object]:
-    return {"title": title, "group": group, "pinned": pinned}
+def tab(
+    title: str, *, group: TabGroup | None = None, pinned: bool = False, url: str | None = None
+) -> dict[str, object]:
+    return {"title": title, "group": group, "pinned": pinned, "url": url}
 
 
 def window(*specs: dict[str, object], desktop: int | None = 1, hwnd: int = 1000) -> ChromeWindow:
@@ -38,6 +41,7 @@ def window(*specs: dict[str, object], desktop: int | None = 1, hwnd: int = 1000)
             loaded=True,
             audible=False,
             group=spec["group"],  # type: ignore[arg-type]
+            url=spec["url"],  # type: ignore[arg-type]
         )
         for index, spec in enumerate(specs)
     )
@@ -387,3 +391,56 @@ def test_render_shows_ungroups_and_moves_to_other_windows():
         lines[3],
     ]
     assert lines[3].startswith("  to w2     data-platform")
+
+
+# --- URLs: GitHub pages and local apps -----------------------------------------------------------
+
+RIG_PORTS = (PortClaim("rig", "rtkelly13/rig", PortRange(8090, 8099)),)
+
+
+def test_local_app_on_a_claimed_port_joins_its_repo_group() -> None:
+    rig = TabGroup((42, 1, 1), "rig")
+    plan = plan_groups(
+        [
+            window(
+                tab(pr(1, "rtkelly13/rig"), group=rig),
+                tab("Rig / Triage", url="http://127.0.0.1:8094/triage/inbox"),
+                tab("Rig / Triage", url="http://localhost:8094/triage/issues/5"),
+            )
+        ],
+        current_desktop=1,
+        ports=RIG_PORTS,
+    )
+    assert moves(plan) == [(1, "rig", False), (2, "rig", False)]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:3000/a", "http://localhost/a", "https://example.com:8094/a"])
+def test_unclaimed_or_remote_ports_do_not_group(url: str) -> None:
+    plan = plan_groups([window(tab("App", url=url), tab("App", url=url))], current_desktop=1, ports=RIG_PORTS)
+    assert moves(plan) == []
+
+
+def test_github_url_names_the_repo_a_title_does_not() -> None:
+    plan = plan_groups(
+        [
+            window(
+                tab("General", url="https://github.com/rtkelly-labs/Iceberg.NET/settings"),
+                tab(pr(9, "rtkelly-labs/Iceberg.NET")),
+            )
+        ],
+        current_desktop=1,
+    )
+    assert [title for _, title, _ in moves(plan)] == ["Iceberg.NET", "Iceberg.NET"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/users/rtkelly13/projects/1/views/1",
+        "https://github.com/search?q=x",
+        "https://github.com/rtkelly13",
+    ],
+)
+def test_github_pages_without_a_repo_do_not_name_one(url: str) -> None:
+    plan = plan_groups([window(tab("Page", url=url), tab("Page", url=url))], current_desktop=1)
+    assert moves(plan) == []

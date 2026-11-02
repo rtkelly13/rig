@@ -97,7 +97,7 @@ class ChromeMac:
             if len(targets) != 1 or front is None:
                 yield False
                 return
-            cursor, focus = ui.cursor(), ui.capture_focus()
+            cursor, focus = ui.cursor(), ui.capture_focus(macos_jxa.frontmost_pid)
             try:
                 yield self.activate(hwnd, timeout_seconds)
             finally:

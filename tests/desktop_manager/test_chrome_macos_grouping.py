@@ -13,6 +13,7 @@ from desktop_manager.chrome.driver import ChromeDriver
 from desktop_manager.chrome.drivers import macos, macos_actions, macos_jxa, macos_ui
 from desktop_manager.chrome.drivers.macos_ax import AccessibilityUnavailableError, AXNode
 from desktop_manager.chrome.drivers.macos_jxa import ProfileInfo, Snapshot
+from desktop_manager.chrome.drivers.macos_read import walk
 from desktop_manager.chrome.drivers.macos_ui import Focus, ScreenPos
 from desktop_manager.chrome.group_run import GroupRun, run_group_plan
 from desktop_manager.chrome.grouping import plan_groups
@@ -239,14 +240,17 @@ class FakeUI:
             action()
         return self.model.tree()
 
-    def click_point(self, node):
-        if self.model.fail_point:
-            raise AccessibilityUnavailableError("A click would land on a different control")
-        self.model.logs.append(("point", node.role))
-        return (100, 200)
+    def frontmost(self, pid):
+        return self.model.front > 0
 
-    def right_click(self, point):
-        self.model.logs.append("right_click")
+    def browser_windows(self, pid):
+        return tuple(node for node in walk(self.application_tree(pid)) if node.role == "AXWindow")
+
+    def show_menu(self, node):
+        if self.model.fail_point:
+            raise AccessibilityUnavailableError("AX action AXShowMenu failed (-25205)")
+        self.model.logs.append(("menu", node.role))
+        self.model.logs.append("show_menu")
         self.model.phase = "bubble" if self.model.operation == "ungroup" else "tab"
 
     def press(self, node):
@@ -364,7 +368,7 @@ def test_ungroup_header_and_saved_confirmation(monkeypatch, saved):
     model.replace_tab(701, group=TabGroup((42, 900, -1), "Work"))
     result = model.driver.ungroup(model.windows[0].tabs[0], title="Work", timeout_seconds=0.01)
     assert result.grouped and model.windows[0].tabs[0].group is None
-    assert ("point", "AXTabGroup") in model.logs
+    assert ("menu", "AXTabGroup") in model.logs
     assert model.logs.count(("press", "Ungroup")) == (2 if saved else 1)
 
 
@@ -376,7 +380,7 @@ def test_protected_tabs_refuse_without_click(monkeypatch, changes):
     model = Model(monkeypatch)
     model.replace_tab(701, **changes)
     assert not model.group().grouped
-    assert "right_click" not in model.logs
+    assert "show_menu" not in model.logs
 
 
 @pytest.mark.parametrize("changes", [dict(profile_dir=None), dict(profile_scope="private"), dict(title="Home")])
@@ -384,7 +388,7 @@ def test_ambiguous_or_unknown_window_refuses_without_click(monkeypatch, changes)
     model = Model(monkeypatch)
     model.windows[0] = replace(model.windows[0], **changes)
     assert not model.group().grouped
-    assert "right_click" not in model.logs
+    assert "show_menu" not in model.logs
 
 
 @pytest.mark.parametrize(
@@ -396,7 +400,7 @@ def test_snapshot_tab_revalidated_before_click(monkeypatch, changes):
     before = model.windows[0].tabs[0]
     model.replace_tab(701, **changes)
     result = model.driver.group_tab(before, title="Work", new=True, timeout_seconds=0)
-    assert not result.grouped and "right_click" not in model.logs
+    assert not result.grouped and "show_menu" not in model.logs
 
 
 def test_duplicate_group_titles_refuse_before_menu(monkeypatch):
@@ -405,7 +409,7 @@ def test_duplicate_group_titles_refuse_before_menu(monkeypatch):
     other = tab(703, 42, "Other", selected=False, group=TabGroup((42, 902, -1), "Work"))
     model.windows[0] = replace(model.windows[0], tabs=(*model.windows[0].tabs, replace(other, index=1)))
     assert not model.group(new=False).grouped
-    assert "right_click" not in model.logs
+    assert "show_menu" not in model.logs
 
 
 def test_duplicate_menu_entry_escapes_and_restores_cursor(monkeypatch):
@@ -425,11 +429,11 @@ def test_multiple_menus_refuse_and_escape(monkeypatch):
     assert ("escape", 123) in model.logs
 
 
-def test_obscured_tab_has_no_right_click(monkeypatch):
+def test_menu_that_will_not_open_refuses(monkeypatch):
     model = Model(monkeypatch)
     model.fail_point = True
     assert not model.group().grouped
-    assert "right_click" not in model.logs
+    assert "show_menu" not in model.logs
 
 
 def test_editor_focus_loss_never_types(monkeypatch):
@@ -506,7 +510,11 @@ def test_target_members_revalidated_before_join_press(monkeypatch, home, change)
 
     model.change_before_press = alter_target
     result = model.group(new=False, home=home)
-    assert not result.grouped and "Target group members changed" in result.detail
+    if change in ("id", "url"):
+        # Invisible to accessibility while the menu holds Chrome; the arrival check refuses after the press.
+        assert not result.grouped and "Resulting group membership differs" in result.detail
+        return
+    assert not result.grouped and "Tab strip changed" in result.detail
     assert ("press", "Work") not in model.logs
     assert ("escape", 123) in model.logs
     current = next(item for win in model.windows for item in win.tabs if item.runtime_id == source.runtime_id)
@@ -526,7 +534,7 @@ def test_cross_profile_move_refuses(monkeypatch):
     model.windows[1] = replace(model.windows[1], profile_dir="Profile 5")
     carried = model.driver.move_to_window(model.windows[0].tabs[0], 43, timeout_seconds=0)
     result, moved = carried.outcome, carried.tab
-    assert not result.grouped and moved is None and "right_click" not in model.logs
+    assert not result.grouped and moved is None and "show_menu" not in model.logs
 
 
 def test_window_label_collision_refuses(monkeypatch):
@@ -821,3 +829,11 @@ def test_confirmed_ungroup_keeps_later_content_safety_and_membership_guards(monk
     ran = run_group_plan(model.driver, plan_groups(model.windows, current_desktop=None))
     assert ran.moved == 0 and ran.stopped is not None
     assert ("press", "Google") not in model.logs
+
+
+def test_arrival_waits_out_an_unsettled_read_instead_of_refusing(monkeypatch):
+    model = Model(monkeypatch)
+    source = model.windows[0].tabs[0]
+    unsettled = replace(model.windows[0], profile_scope="(unknown profile: window 42)")
+    monkeypatch.setattr(model.driver, "list_windows", lambda: [unsettled, *model.windows[1:]])
+    assert macos_actions._arrival(model.driver, source, 42, "Profile 4", None) is None

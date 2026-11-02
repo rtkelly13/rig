@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from desktop_manager.chrome.grouping import GroupMove, GroupPlan, Ungroup
 from desktop_manager.chrome.tabs import ChromeWindow
+from rig.workspace.ports import PortClaim
 
 if TYPE_CHECKING:
     from desktop_manager.chrome.driver import ChromeDriver
@@ -47,10 +48,16 @@ def plan_grouping(
         unkeyed: dict[str, set[str]] = {}
         for window in windows:
             titles = unkeyed.setdefault(window.profile_key, set())
-            titles.update(tab.title for tab in window.tabs if key_of(tab.title) is None)
+            # A tab with a URL names its own host; history is for titles alone.
+            titles.update(tab.title for tab in window.tabs if tab.url is None and key_of(tab.title) is None)
         hosts = {profile: hosts_by_title(profile, titles) for profile, titles in unkeyed.items() if profile}
         plan = plan_groups(
-            windows, current_desktop=current, min_size=min_size, all_desktops=not this_desktop, hosts=hosts
+            windows,
+            current_desktop=current,
+            min_size=min_size,
+            all_desktops=not this_desktop,
+            hosts=hosts,
+            ports=_port_claims(),
         )
         span.set(
             **{
@@ -121,6 +128,17 @@ def _desktop_note(hwnd: int) -> str:
         if home is not None and home != current:
             return f" (it is on desktop {home}, this is desktop {current})"
     return ""
+
+
+def _port_claims() -> list[PortClaim]:
+    """The projects' local port ranges; none when the registry is not beside this checkout."""
+    from rig.workspace.engine import config_file_path
+    from rig.workspace.ports import load_port_claims
+
+    try:
+        return load_port_claims(config_file_path())
+    except OSError:
+        return []
 
 
 @contextmanager

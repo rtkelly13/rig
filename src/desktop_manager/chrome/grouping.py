@@ -31,8 +31,13 @@ A tab's repo comes from its title alone, as GitHub writes it: `... · owner/repo
 on most pages (optionally `@sha`, or a trailing `· GitHub`), and
 `owner/repo: description` or `GitHub - owner/repo...` on a repo's home page.
 Sites come from the title shapes `site_rules` knows, the sites' own shells, and
-failing those the host history ties the title to (`hosts`), which is how a
-claude.ai artifact, titled with its own name alone, is found.
+failing those the tab's host: its URL's where the driver reports one (macOS),
+else the host history ties the title to (`hosts`), which is how a claude.ai
+artifact, titled with its own name alone, is found.
+
+A tab's URL can name its repo too: a `github.com/owner/repo/...` page whose
+title does not, and a local app on a port inside a project's claimed range
+(`rig.workspace.ports`), which groups with that project's GitHub tabs.
 """
 
 from __future__ import annotations
@@ -42,9 +47,11 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import override
+from urllib.parse import urlsplit
 
 from desktop_manager.chrome.site_rules import identify, is_call
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup
+from rig.workspace.ports import PortClaim, claim_for
 
 _NAME = r"[\w.-]+"
 _TRAILING_REPO = re.compile(rf" · (?P<owner>{_NAME})/(?P<repo>{_NAME})(?:@\w+)?(?: · GitHub)?$")
@@ -121,6 +128,69 @@ def site_of_host(host: str) -> str | None:
         if name == domain or name.endswith("." + domain):
             return site
     return None
+
+
+#: First path segments of github.com pages that are not `owner/repo`.
+_GITHUB_NON_OWNERS = frozenset(
+    {
+        "orgs",
+        "users",
+        "search",
+        "settings",
+        "notifications",
+        "pulls",
+        "issues",
+        "marketplace",
+        "sponsors",
+        "topics",
+        "login",
+        "new",
+        "organizations",
+        "apps",
+        "features",
+        "explore",
+        "codespaces",
+        "collections",
+        "trending",
+        "about",
+        "enterprise",
+        "dashboard",
+        "account",
+    }
+)
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def repo_of_url(url: str | None, ports: Sequence[PortClaim] = ()) -> Repo | None:
+    """The repo a tab's URL names: a GitHub repo page, or a local app on a project's claimed port."""
+    if url is None:
+        return None
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host in _LOCAL_HOSTS:
+        try:
+            port = parts.port
+        except ValueError:
+            return None
+        claim = claim_for(ports, port) if port is not None else None
+        if claim is None:
+            return None
+        owner, _, name = claim.slug.partition("/")
+        return Repo(owner, name)
+    if host in ("github.com", "www.github.com"):
+        segments = [segment for segment in parts.path.split("/") if segment]
+        if len(segments) >= 2 and segments[0].lower() not in _GITHUB_NON_OWNERS:
+            return Repo(segments[0], segments[1])
+    return None
+
+
+def tab_key(tab: ChromeTab, hosts: Mapping[str, str], ports: Sequence[PortClaim] = ()) -> str | None:
+    """The repo or site a tab groups under, from its title first and then its URL."""
+    repo = repo_of(tab.title) or repo_of_url(tab.url, ports)
+    if repo is not None:
+        return str(repo)
+    host = urlsplit(tab.url).hostname if tab.url else hosts.get(tab.title)
+    return site_of(tab.title, host)
 
 
 def key_of(title: str, host: str | None = None) -> str | None:
@@ -230,10 +300,12 @@ def plan_groups(
     min_size: int = 2,
     all_desktops: bool = True,
     hosts: Mapping[str, Mapping[str, str]] | None = None,
+    ports: Sequence[PortClaim] = (),
 ) -> GroupPlan:
     """Pass the windows in the order to work through them (screen order); ties go to the earlier.
 
-    `hosts` maps a profile key to the host history ties each title to (see `history`)."""
+    `hosts` maps a profile key to the host history ties each title to (see `history`);
+    `ports` are the projects' local port ranges."""
     moves: list[GroupMove] = []
     ungroups: list[Ungroup] = []
     skipped: list[SkippedWindow] = []
@@ -255,7 +327,7 @@ def plan_groups(
                 skipped.append(SkippedWindow(number, _profile(window), f"on {where}, not the current one"))
             else:
                 eligible.add(window.hwnd)
-        result = _plan_profile(profile_windows, eligible, min_size, (hosts or {}).get(profile_key, {}))
+        result = _plan_profile(profile_windows, eligible, min_size, (hosts or {}).get(profile_key, {}), ports)
         moves.extend(result.moves)
         ungroups.extend(result.ungroups)
         blocked.extend(result.blocked)
@@ -278,8 +350,9 @@ def _plan_profile(
     eligible: set[int],
     min_size: int,
     hosts: Mapping[str, str],
+    ports: Sequence[PortClaim],
 ) -> GroupPlan:
-    keys = _keys(profile_windows, hosts)
+    keys = _keys(profile_windows, hosts, ports)
     groups: dict[str, dict[tuple[int, ...], list[_Found]]] = defaultdict(dict)
     for numbered in profile_windows:
         number, window = numbered.number, numbered.window
@@ -322,11 +395,7 @@ def _plan_profile(
         else:
             home = ranked[0] if ranked else None
         duplicates = [members for members in ranked if members is not home]
-        if any(
-            key_of(found.tab.title, hosts.get(found.tab.title)) != spec.key
-            for members in duplicates
-            for found in members
-        ):
+        if any(tab_key(found.tab, hosts, ports) != spec.key for members in duplicates for found in members):
             blocked.append(
                 BlockedKey(profile, spec.title, f"{len(titled)} groups share its title, one holds other tabs")
             )
@@ -377,7 +446,9 @@ def _review_window(keys: Iterable[_Key], eligible: set[int]) -> _Found | None:
     return counts[best][0]
 
 
-def _keys(profile_windows: Sequence[_NumberedWindow], hosts: Mapping[str, str]) -> dict[str, _Key]:
+def _keys(
+    profile_windows: Sequence[_NumberedWindow], hosts: Mapping[str, str], ports: Sequence[PortClaim]
+) -> dict[str, _Key]:
     """Every repo and site among the profile's movable tabs, titled so no two share a title."""
     repos: dict[str, Repo] = {}
     keys: dict[str, _Key] = {}
@@ -386,8 +457,8 @@ def _keys(profile_windows: Sequence[_NumberedWindow], hosts: Mapping[str, str]) 
         for tab in window.tabs:
             if tab.pinned:
                 continue
-            repo = repo_of(tab.title)
-            key = str(repo) if repo is not None else site_of(tab.title, hosts.get(tab.title))
+            repo = repo_of(tab.title) or repo_of_url(tab.url, ports)
+            key = tab_key(tab, hosts, ports)
             if key is None:
                 continue
             if repo is not None:

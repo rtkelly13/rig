@@ -35,6 +35,10 @@
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
       "domain": "Developer Tooling & Estate Governance",
       "stack": "Python / uv",
+      "ports": {
+        "start": 8090,
+        "end": 8099
+      },
       "orca": {
         "group": ""
       }
