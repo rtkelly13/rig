@@ -291,7 +291,7 @@ rejects.
 | `build-preview` | Render every variant, score, emit a self-contained gallery. |
 | `build-benchmarks` / `verify-benchmarks` | Generate and verify the five geometric archetypes. |
 | `snapshot` | Capture a pipeline step into the variations tree. |
-| `serve` | Launch the Asset Studio workbench (default <http://127.0.0.1:8080>). |
+| `serve` | Launch the Asset Studio workbench (default <http://127.0.0.1:8092>). |
 
 ---
 

@@ -134,7 +134,7 @@ def serve_command(
             "-p",
             help="Port to bind the Asset Studio HTTP server to.",
         ),
-    ] = 8080,
+    ] = 8092,
     host: Annotated[
         str,
         typer.Option(

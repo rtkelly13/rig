@@ -92,7 +92,7 @@ Operates at the path level via [`ast_parser.py`](../../src/rig/image_drift/simpl
 - If $\text{SSIM} < 0.995$ or $\text{RMSE} > 1.0\%$, initiates adaptive binary search on tolerance ($\epsilon \leftarrow \epsilon / 2$) until the visual error budget is satisfied.
 
 ### Pass 5: Asset Studio Publishing
-- Automatically snapshots the optimized candidate into `temp/variations/<project>/` so it is instantly available for side-by-side, split-slider, and diff-heatmap inspection in the Asset Studio web workbench (`http://127.0.0.1:8080`).
+- Automatically snapshots the optimized candidate into `temp/variations/<project>/` so it is instantly available for side-by-side, split-slider, and diff-heatmap inspection in the Asset Studio web workbench (`http://127.0.0.1:8092`).
 
 ---
 
@@ -147,7 +147,7 @@ uv run image-reconcile simplify assets/rtkelly-labs/rtkelly-labs.svg --snapshot 
 ```
 
 ### Step 2: Inspect Visual Drift in Asset Studio
-1. Open the Asset Studio workbench: `http://127.0.0.1:8080`.
+1. Open the Asset Studio workbench: `http://127.0.0.1:8092`.
 2. Select your project in the header dropdown.
 3. In `[ VARIATIONS_&_SNAPSHOTS ]`, click the newly captured `svg-optimized` candidate.
 4. Toggle to `[ SPLIT_SLIDER ]` and drag the divider handle across complex curves and junctions.

@@ -69,7 +69,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
     feedback_file: ClassVar[Path]
     environment: ClassVar[str] = "PROD"
     is_preview: ClassVar[bool] = False
-    server_port: ClassVar[int] = 8080
+    server_port: ClassVar[int] = 8090
 
     @property
     def env_name(self) -> str:
@@ -754,7 +754,7 @@ class StudioServer(ThreadingHTTPServer):
     def __init__(
         self,
         host: str = "127.0.0.1",
-        port: int = 8080,
+        port: int = 8090,
         is_preview: bool = False,
         assets_root: Path | None = None,
         variations_root: Path | None = None,

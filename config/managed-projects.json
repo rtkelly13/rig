@@ -10,6 +10,10 @@
         "blog",
         "blog-storybook"
       ],
+      "ports": {
+        "start": 8110,
+        "end": 8119
+      },
       "orca": {
         "group": "personal/knowledge"
       }
@@ -24,6 +28,10 @@
         "design-system",
         "design-system-storybook"
       ],
+      "ports": {
+        "start": 8100,
+        "end": 8109
+      },
       "packages": [
         {
           "registry": "npm",
@@ -265,6 +273,10 @@
       "description": "Multi-project Parquet documentation portal and API reference catalog.",
       "domain": "Documentation Portals",
       "stack": "Docusaurus / Node",
+      "ports": {
+        "start": 8120,
+        "end": 8129
+      },
       "orca": {
         "group": "rtkelly-labs"
       }

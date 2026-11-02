@@ -47,9 +47,19 @@ for a different repo while old bookmarks may still point at it. Keep away from
 the ports every framework defaults to (3000, 5173, 8000, 8080): defaults are
 what collide.
 
-| project | ports |
-|---|---|
-| rig | 8090–8099 |
+A claim is only half the job: the repo's apps must then start inside it. Move an
+app off a default into the range; never stretch a range over a default. Until
+the app moves, its tabs stay ungrouped.
+
+| project | ports | in use |
+|---|---|---|
+| rig | 8090–8099 | 8090 web dashboard, 8091 its preview, 8092 Asset Studio (`image-reconcile serve`), 8094 triage |
+| design-system | 8100–8109 | 8100 Storybook, 8101 site dev, 8102 site start, 8103 Playwright Storybook, 8104 serve-deploy (rtkelly-labs/design-system#435) |
+| blog | 8110–8119 | 8110 `next dev`, 8111 Storybook, 8112 `next start` and Playwright, 8113 docker-compose (rtkelly13/blog#190) |
+| docs | 8120–8129 | 8120 `next dev`, 8121 `next start` (rtkelly-labs/docs#11) |
+
+Blog and design-system Storybooks both used 6006, and blog and docs both used
+3000, so those ports can name no repo and stay unclaimed.
 
 ## Vercel project names
 

@@ -21,16 +21,16 @@ web_app = typer.Typer(
 @web_app.callback()
 def web_main(
     ctx: typer.Context,
-    port: int = typer.Option(8080, "--port", "-p", help="Port to bind the web server to."),
+    port: int = typer.Option(8090, "--port", "-p", help="Port to bind the web server to."),
     host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host address to bind to."),
     open_browser: bool = typer.Option(True, "--open/--no-open", help="Open in browser on launch."),
-    preview: bool = typer.Option(False, "--preview", help="Run as preview environment (defaults to port 8081)."),
+    preview: bool = typer.Option(False, "--preview", help="Run as preview environment (defaults to port 8091)."),
 ) -> None:
     """Launch the persistent rig web dashboard & visual studio."""
     if ctx.invoked_subcommand is not None:
         return
 
-    effective_port = 8081 if (preview and port == 8080) else port
+    effective_port = 8091 if (preview and port == 8090) else port
     from rig.image_drift.server import StudioServer
 
     server = StudioServer(host=host, port=effective_port, is_preview=preview)
@@ -51,7 +51,7 @@ def web_main(
 
 @web_app.command(name="install")
 def web_install_cmd(
-    preview: bool = typer.Option(False, "--preview", help="Install preview background service on port 8081."),
+    preview: bool = typer.Option(False, "--preview", help="Install preview background service on port 8091."),
     port: int | None = typer.Option(None, "--port", "-p", help="Explicit port override."),
 ) -> None:
     """Register and start the web dashboard as a background service (macOS LaunchAgent or Windows Task)."""

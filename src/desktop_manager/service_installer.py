@@ -45,7 +45,7 @@ def _resolve_executable() -> Path:
 
 def install_web_service(preview: bool = False, port: int | None = None) -> str:
     """Register and start the web dashboard as a background persistent service."""
-    effective_port = port if port is not None else (8081 if preview else 8080)
+    effective_port = port if port is not None else (8091 if preview else 8090)
     executable = _resolve_executable()
     preview_arg = " --preview" if preview else ""
 
