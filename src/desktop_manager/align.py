@@ -23,8 +23,12 @@ from desktop_manager.display_guard import ShowState
 from desktop_manager.models import DesktopPlan, LaunchEntry, LiveWindow, PlacementSpec, Rect, WorkspacePlan
 from desktop_manager.placement import format_placement, normalized_placement_rect, rect_similarity
 from desktop_manager.restore_planner import resolve_target_desktop_index
-from desktop_manager.visualization import competing_sibling_titles, window_identity_match_score
-from desktop_manager.window_reuse import claim_reusable_window, reusable_window_match_score
+from desktop_manager.window_reuse import (
+    claim_reusable_window,
+    competing_sibling_titles,
+    reusable_window_match_score,
+    window_identity_match_score,
+)
 
 # Same tolerance restore uses to call a window "already placed" (window_matches_placement).
 PLACEMENT_SIMILARITY = 0.92

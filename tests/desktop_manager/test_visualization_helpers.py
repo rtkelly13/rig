@@ -1,4 +1,4 @@
-"""Unit tests for pure helper functions in desktop_manager.visualization.
+"""Unit tests for pure helper functions in desktop_manager.visualization and window_reuse.
 
 Covers branches in:
   - _chrome_hints_for_url: all URL pattern branches
@@ -10,11 +10,11 @@ Covers branches in:
 from __future__ import annotations
 
 from desktop_manager.models import LaunchEntry
-from desktop_manager.visualization import (
+from desktop_manager.visualization import truncate_text
+from desktop_manager.window_reuse import (
     _chrome_hints_for_url,
     _terminal_command_hint_score,
     expected_process_name,
-    truncate_text,
 )
 
 # ---------------------------------------------------------------------------

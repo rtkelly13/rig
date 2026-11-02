@@ -32,8 +32,7 @@ def refresh_desktop_execution_plan(
     queries: WorkspaceQueries,
     preserved_hwnds: set[int],
 ) -> None:
-    from desktop_manager.visualization import competing_sibling_titles
-    from desktop_manager.window_reuse import claim_reusable_window, describe_launch
+    from desktop_manager.window_reuse import claim_reusable_window, competing_sibling_titles, describe_launch
 
     substitutions = plan.substitutions()
     desktop_step.entry_steps = []

@@ -258,7 +258,7 @@ def restore_desktop_with_options(
         action = describe_launch(entry, substitutions)
         reusable_window = None
         if diff_existing and not close_existing:
-            from desktop_manager.visualization import competing_sibling_titles
+            from desktop_manager.window_reuse import competing_sibling_titles
 
             claim = claim_reusable_window(
                 entry,

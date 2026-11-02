@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
 
 from desktop_manager.models import (
     LaunchEntry,
     LiveWindow,
     PlacementSpec,
     RestoreRunLogger,
+    WindowSnapshot,
     WorkspacePlan,
 )
 from desktop_manager.placeholders import substitute_placeholders
@@ -95,8 +99,6 @@ def reusable_window_match_score(
     target_desktop_number: int | None = None,
     competing_titles: frozenset[str] = frozenset(),
 ) -> int:
-    from desktop_manager.visualization import window_identity_match_score
-
     score = window_identity_match_score(entry, window.title, window.process_name, substitutions, competing_titles)
     if score <= 0:
         return 0
@@ -333,3 +335,220 @@ def describe_launch(entry: LaunchEntry, substitutions: dict[str, str]) -> str:
     if cwd:
         return f"command `{entry.name}` -> {command} (cwd: {cwd})"
     return f"command `{entry.name}` -> {command}"
+
+
+def captured_window_match_score(
+    entry: LaunchEntry,
+    window: WindowSnapshot,
+    substitutions: dict[str, str],
+    competing_titles: frozenset[str] = frozenset(),
+) -> int:
+    score = window_identity_match_score(entry, window.title, window.process_name, substitutions, competing_titles)
+    if score <= 0:
+        return 0
+
+    if (
+        entry.placement is not None
+        and window.screen_number is not None
+        and entry.placement.screen == window.screen_number
+    ):
+        score += 80
+
+    if entry.placement is not None and window.inferred_placement is not None:
+        if entry.placement.to_dict() == window.inferred_placement.to_dict():
+            score += 120
+        elif normalized_placement_rect(entry.placement) == normalized_placement_rect(window.inferred_placement):
+            score += 80
+
+    return score
+
+
+def competing_sibling_titles(entries: Sequence[LaunchEntry], current: LaunchEntry) -> frozenset[str]:
+    """Casefolded window_titles of sibling entries, excluding the current entry's own title.
+
+    Used to stop a title-less (or differently-titled) entry from claiming a window that
+    plainly belongs to a sibling by title -- e.g. a VS Code "Workspace" entry grabbing a
+    "prs-to-review.md" window purely on a Code.exe process-name match.
+
+    Only siblings that could actually own the window count. A sibling running a
+    different process never can, and treating it as competition disqualifies
+    legitimate matches: on the Personal desktop the Warp entry's title
+    "shared-utilities" appears in the VS Code window title
+    "...design.md - shared-utilities - Visual Studio Code", which made the
+    title-less `VS Code (shared-utilities)` entry score 0 against its own window
+    and report as missing while sitting on screen 3.
+    """
+    own_title = (current.window_title or "").strip().casefold()
+    own_process = (current.window_process_name or "").strip().casefold()
+    result: set[str] = set()
+    for other in entries:
+        if other is current:
+            continue
+        other_process = (other.window_process_name or "").strip().casefold()
+        # Fall back to treating the sibling as competition when either process is
+        # unknown -- the guard should stay conservative when it cannot tell.
+        if own_process and other_process and own_process != other_process:
+            continue
+        title = (other.window_title or "").strip().casefold()
+        if title and title != own_title:
+            result.add(title)
+    return frozenset(result)
+
+
+def window_identity_match_score(
+    entry: LaunchEntry,
+    window_title_value: str,
+    window_process_name: str | None,
+    substitutions: dict[str, str],
+    competing_titles: frozenset[str] = frozenset(),
+) -> int:
+    score = 0
+    target_title = (entry.window_title or "").strip().casefold()
+    window_title = window_title_value.casefold()
+
+    declared_process = (entry.window_process_name or "").strip().casefold()
+    if declared_process and window_process_name and declared_process != window_process_name.casefold():
+        # An explicit `window_process_name` is the author asserting which process owns
+        # this window, so a mismatch disqualifies outright rather than merely losing
+        # points. Title evidence alone used to win: a title substring scores 150 while
+        # the process match below is only worth 100, so `Personal Warp`
+        # (window_title "shared-utilities", warp.exe) claimed the VS Code window titled
+        # "...- shared-utilities - Visual Studio Code" and left the real
+        # `VS Code (shared-utilities)` entry to launch a duplicate.
+        #
+        # Only the *declared* name gates. `expected_process_name` otherwise falls back
+        # to the launch path's basename, which is a guess -- a launcher that hands off
+        # to a differently-named process would be disqualified wrongly -- so that
+        # fallback stays advisory. A window whose own process is unknown also stays
+        # eligible; the guard should not punish a window it cannot identify.
+        return 0
+
+    if competing_titles and window_title:
+        matches_own = bool(target_title) and target_title in window_title
+        matches_competing = any(sibling in window_title for sibling in competing_titles)
+        if matches_competing and not matches_own:
+            return 0
+
+    chrome_hint_score = 0
+    if target_title:
+        if window_title == target_title:
+            score += 200
+        elif target_title in window_title:
+            score += 150
+
+    if _is_chrome_entry(entry, substitutions):
+        chrome_hint_score = _chrome_title_hint_score(entry, window_title, substitutions)
+        score += chrome_hint_score
+
+    process_target = expected_process_name(entry, substitutions)
+    process_matched = bool(process_target and window_process_name and process_target == window_process_name.casefold())
+    if process_matched:
+        score += 100
+
+    score += _terminal_command_hint_score(entry, window_title)
+
+    entry_name = entry.name.casefold()
+    if (
+        entry_name
+        and entry_name in window_title
+        and not (window_process_name and window_process_name.casefold() == "chrome.exe")
+    ):
+        score += 25
+
+    if _chrome_entry_requires_title_hint(entry, substitutions) and chrome_hint_score <= 0 and not target_title:
+        # The launch URL is the only strong identity signal for a Chrome entry, but
+        # titles drift as the window gets used: the Gmail window opened for
+        # `Admin Browser` reads "New Tab" once the tab is closed. Returning 0 there
+        # reports the window as missing even though it is sitting in its planned
+        # slot, and the next restore attempt launches a duplicate. Fall back to a
+        # deliberately weak score so placement and screen bonuses decide it; any
+        # sibling whose URL hint does match still scores 170+ and outranks this.
+        return 1 if process_matched else 0
+
+    return score
+
+
+def _terminal_command_hint_score(entry: LaunchEntry, window_title: str) -> int:
+    if entry.type != "terminal" or not entry.command:
+        return 0
+
+    command = entry.command.casefold()
+    if "copilot" in command:
+        return 180 if "copilot" in window_title else 0
+    if "claude" in command:
+        if "claude" in window_title:
+            return 180
+        if window_title.startswith("⠐ "):
+            return 160
+        return 0
+    if "opencode" in command:
+        if "opencode" in window_title:
+            return 180
+        if window_title.startswith("oc |"):
+            return 160
+    return 0
+
+
+def expected_process_name(entry: LaunchEntry, substitutions: dict[str, str]) -> str | None:
+    if entry.window_process_name:
+        return entry.window_process_name.casefold()
+    resolved_path = substitute_placeholders(entry.path, substitutions)
+    if resolved_path:
+        return Path(resolved_path).name.casefold()
+    return None
+
+
+def _is_chrome_entry(entry: LaunchEntry, substitutions: dict[str, str]) -> bool:
+    process_name = expected_process_name(entry, substitutions)
+    if process_name == "chrome.exe":
+        return True
+    resolved_path = substitute_placeholders(entry.path, substitutions)
+    return bool(resolved_path and resolved_path.casefold().endswith("chrome.exe"))
+
+
+def _chrome_entry_requires_title_hint(entry: LaunchEntry, substitutions: dict[str, str]) -> bool:
+    return bool(_chrome_title_hints(entry, substitutions))
+
+
+def _chrome_title_hint_score(entry: LaunchEntry, window_title: str, substitutions: dict[str, str]) -> int:
+    best_score = 0
+    for hint in _chrome_title_hints(entry, substitutions):
+        normalized = hint.casefold()
+        if not normalized:
+            continue
+        if window_title == normalized:
+            best_score = max(best_score, 220)
+        elif normalized in window_title:
+            best_score = max(best_score, 170)
+    return best_score
+
+
+def _chrome_title_hints(entry: LaunchEntry, substitutions: dict[str, str]) -> list[str]:
+    hints: list[str] = []
+    for raw_arg in entry.args:
+        resolved_arg = substitute_placeholders(raw_arg, substitutions)
+        if not resolved_arg or not resolved_arg.startswith(("http://", "https://")):
+            continue
+        hints.extend(_chrome_hints_for_url(resolved_arg))
+    return list(dict.fromkeys(hints))
+
+
+def _chrome_hints_for_url(url: str) -> list[str]:
+    parsed = urlparse(url)
+    host = parsed.netloc.casefold()
+    path = parsed.path.casefold()
+    if "meet.google.com" in host:
+        return ["google meet", "meet"]
+    if "calendar.google.com" in host:
+        return ["google calendar", "calendar"]
+    if "mail.google.com" in host or host == "gmail.com":
+        return ["gmail", "mail"]
+    if "docs.google.com" in host:
+        return ["google docs", "docs"]
+    if host:
+        labels = [part for part in host.split(".") if part not in {"www", "com"}]
+        hints = [" ".join(labels[:2]).strip(), labels[0]] if labels else []
+        if path and path != "/":
+            hints.append(path.strip("/").split("/")[0])
+        return [hint for hint in hints if hint]
+    return []

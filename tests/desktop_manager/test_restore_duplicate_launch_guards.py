@@ -19,7 +19,8 @@ from desktop_manager.models import (
 )
 from desktop_manager.restore_models import PlannedDesktopExecution
 from desktop_manager.restore_timing import entry_window_wait_grace_seconds
-from desktop_manager.visualization import competing_sibling_titles, entries_matched_on_planned_screen
+from desktop_manager.visualization import entries_matched_on_planned_screen
+from desktop_manager.window_reuse import competing_sibling_titles
 
 pytestmark = pytest.mark.ci
 

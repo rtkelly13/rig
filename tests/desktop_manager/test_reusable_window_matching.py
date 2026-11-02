@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from desktop_manager.visualization import competing_sibling_titles
-from desktop_manager.window_reuse import WindowMove, claim_reusable_window, move_existing_window_to_entry
+from desktop_manager.window_reuse import (
+    WindowMove,
+    claim_reusable_window,
+    competing_sibling_titles,
+    move_existing_window_to_entry,
+)
 from desktop_manager.windows_workspace import (
     LaunchEntry,
     LiveWindow,

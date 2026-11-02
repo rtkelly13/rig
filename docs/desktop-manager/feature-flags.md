@@ -24,7 +24,7 @@ with a `feature` name:
 ```
 
 - When a feature is off, its entries are disabled exactly as `disabled: true` would
-  disable them. Restore, placement, validation and the visualizer all skip them.
+  disable them. Restore, placement, validation and the workspace diff all skip them.
 - An entry with `disabled: true` stays disabled even when its feature is on. The
   per-entry switch wins.
 - Entries with no `feature` are unaffected.

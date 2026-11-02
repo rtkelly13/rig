@@ -8,7 +8,7 @@ import pytest
 from desktop_manager.models import ProcessDetails
 from desktop_manager.placeholders import substitute_placeholders
 from desktop_manager.plan import save_plan_bundle
-from desktop_manager.visualization import window_identity_match_score
+from desktop_manager.window_reuse import window_identity_match_score
 from desktop_manager.windows_workspace import (
     SAMPLE_PLAN_TEMPLATE_PATH,
     DesktopPlan,
@@ -27,7 +27,6 @@ from desktop_manager.windows_workspace import (
     load_sample_plan_template,
     parse_plan_json,
     rename_desktop,
-    render_planned_workspace_visualizer,
     render_workspace_diff,
     retire_switched_off_desktops,
     validate_plan,
@@ -1085,42 +1084,3 @@ def test_parse_plan_json_preserves_entry_summary():
     )
 
     assert plan.desktops[0].launch[0].summary == "Opens OpenCode in the repo root."
-
-
-def test_render_planned_workspace_visualizer_shows_terminal_and_chrome_summaries(monkeypatch):
-    plan = WorkspacePlan(
-        desktops=[
-            DesktopPlan(
-                name="Work",
-                launch=[
-                    LaunchEntry(
-                        name="Workspace Terminal 1",
-                        type="terminal",
-                        command="opencode",
-                        cwd="{workspace}",
-                        placement=PlacementSpec(screen=1, layout=PlacementLayout(mode="full", slot=1)),
-                    ),
-                    LaunchEntry(
-                        name="Chrome - Work Profile",
-                        type="app",
-                        path=r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                        args=["--profile-directory=Default"],
-                        placement=PlacementSpec(screen=2, layout=PlacementLayout(mode="full", slot=1)),
-                        window_process_name="chrome.exe",
-                    ),
-                ],
-            )
-        ]
-    )
-    monkeypatch.setattr(
-        "desktop_manager.win32.geometry.monitor_display_areas",
-        lambda: [
-            SimpleNamespace(screen_number=1, bounds=Rect(left=0, top=0, width=100, height=100)),
-            SimpleNamespace(screen_number=2, bounds=Rect(left=100, top=0, width=100, height=100)),
-        ],
-    )
-
-    output = render_planned_workspace_visualizer(plan)
-
-    assert "opens `opencode` in {workspace}" in output
-    assert "opens Chrome profile Default" in output

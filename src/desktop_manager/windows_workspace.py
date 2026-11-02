@@ -6,13 +6,13 @@ All implementation has been split into submodules:
   - win32/          : Win32 API wrappers
   - plan.py         : IO, templates
   - placeholders.py : placeholder substitution
-  - visualization.py: rendering, diff, scoring
+  - visualization.py: plan-vs-live workspace diff
   - restore.py          : orchestration, capture, status
   - workspace_restore.py: restore_workspace entry points
   - launching.py        : launching entries and tracking their processes
   - terminal_init.py    : one-off CLI self-updates before terminals launch
   - executable_paths.py : resolving executables (version wildcards, PATH, AppX)
-  - window_reuse.py     : matching, claiming and moving existing windows
+  - window_reuse.py     : scoring, matching, claiming and moving existing windows
   - restore_timing.py   : launch settle delays
   - restore_readiness.py: waiting for a launched entry to be ready
   - restore_fallbacks.py: missing-path and monitor-shortfall notes
@@ -48,7 +48,6 @@ from desktop_manager.models import (
     PLAN_VERSION,
     SAMPLE_PLAN_SCREEN_COUNT,
     SAMPLE_PLAN_TEMPLATE_PATH,
-    WINDOW_MARKER_BLOCKS,
     WINDOWS_TERMINAL_PROCESSES,
     DesktopPlan,
     DisplayArea,
@@ -116,13 +115,8 @@ from desktop_manager.restore import (
 )
 from desktop_manager.startup_task import STARTUP_TASK_NAME, render_startup_runner_script, render_startup_task_xml
 from desktop_manager.visualization import (
-    captured_window_match_score,
-    expected_process_name,
-    render_planned_workspace_visualizer,
     render_workspace_diff,
-    render_workspace_visualizer,
     truncate_text,
-    window_identity_match_score,
 )
 from desktop_manager.win32 import ensure_windows
 from desktop_manager.win32.desktops import (
@@ -186,12 +180,15 @@ from desktop_manager.win32.reconcile import (
 )
 from desktop_manager.window_reuse import (
     apply_second_pass_placements,
+    captured_window_match_score,
     describe_launch,
+    expected_process_name,
     is_entry_target_confirmed,
     is_window_target_confirmed,
     match_reusable_window,
     move_existing_window_to_entry,
     reusable_window_match_score,
+    window_identity_match_score,
     window_matches_placement,
 )
 from desktop_manager.workspace_restore import restore_workspace, restore_workspace_with_options
@@ -210,7 +207,6 @@ __all__ = [
     "PLAN_VERSION",
     "SAMPLE_PLAN_SCREEN_COUNT",
     "SAMPLE_PLAN_TEMPLATE_PATH",
-    "WINDOW_MARKER_BLOCKS",
     "WINDOWS_TERMINAL_PROCESSES",
     "DesktopPlan",
     "DisplayArea",
@@ -295,9 +291,7 @@ __all__ = [
     # visualization
     "captured_window_match_score",
     "expected_process_name",
-    "render_planned_workspace_visualizer",
     "render_workspace_diff",
-    "render_workspace_visualizer",
     "truncate_text",
     "window_identity_match_score",
     # win32

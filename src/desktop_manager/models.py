@@ -12,7 +12,6 @@ from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, WrapV
 
 from rig.typed_json import Lenient, WrapHandler, is_list, is_object, try_decode
 
-WINDOW_MARKER_BLOCKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
 PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 PLAN_VERSION = 1
