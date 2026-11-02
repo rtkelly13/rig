@@ -175,11 +175,22 @@ export function Detail({
         </span>
         <Badge accent={changed ? 'warning' : 'quiet'}>{reviewState(entry)}</Badge>
       </div>
-      <h2 id="selected-title">{item.title}</h2>
-      <div className="detail-links">
+      <h2 id="selected-title">
         <a href={githubUrl(item)} target="_blank" rel="noopener noreferrer">
-          Open on GitHub <Icon name="external" />
+          {item.title}
         </a>
+      </h2>
+      <div className="detail-links">
+        <Button
+          className="open-pr-button"
+          href={githubUrl(item)}
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="primary"
+          size="sm"
+        >
+          Open {item.kind === 'pr' ? 'PR' : 'issue'} on GitHub <Icon name="external" />
+        </Button>
         {item.kind === 'pr' ? (
           <a href={githubUrl(item, true)} target="_blank" rel="noopener noreferrer">
             Read diff <Icon name="external" />
@@ -207,12 +218,18 @@ export function Detail({
         <div>
           <dt>Waiting since</dt>
           <dd>
-            {new Date(item.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+            {new Date(item.created).toLocaleDateString(undefined, {
+              month: 'short',
+              day: 'numeric',
+            })}
             <small>{age(item.created)}</small>
           </dd>
         </div>
       </dl>
-      <section className={`review-callout ${changed ? 'review-changed' : ''}`} aria-label="Review state">
+      <section
+        className={`review-callout ${changed ? 'review-changed' : ''}`}
+        aria-label="Review state"
+      >
         <div className="callout-heading">
           <Icon name={open ? 'pull' : 'check'} />
           <h3>
@@ -263,7 +280,9 @@ export function Detail({
         ) : null}
       </section>
       <section className="decision-section" aria-labelledby="decision-heading">
-        <h3 id="decision-heading">{item.kind === 'pr' ? 'Record your decision' : 'Triage notes'}</h3>
+        <h3 id="decision-heading">
+          {item.kind === 'pr' ? 'Record your decision' : 'Triage notes'}
+        </h3>
         <TextArea
           id="triage-note"
           label="Review notes"
@@ -318,12 +337,17 @@ export function Detail({
             </Button>
           ) : null}
         </div>
-        <p className="field-note">These are local triage decisions. Post reviews and merge on GitHub.</p>
+        <p className="field-note">
+          These are local triage decisions. Post reviews and merge on GitHub.
+        </p>
       </section>
       <section className="activity-section" aria-labelledby="activity-heading">
         <div className="section-heading">
           <h3 id="activity-heading">Activity</h3>
-          <button className="text-button" onClick={() => updateQuery('activity', allActivity ? '' : 'all')}>
+          <button
+            className="text-button"
+            onClick={() => updateQuery('activity', allActivity ? '' : 'all')}
+          >
             {allActivity ? 'Hide bot activity' : 'Show bot activity'}
           </button>
         </div>
@@ -333,7 +357,9 @@ export function Detail({
           ))}
         </ol>
         {!events.length ? (
-          <p className="empty-message">No interactions yet. Your first decision will start this history.</p>
+          <p className="empty-message">
+            No interactions yet. Your first decision will start this history.
+          </p>
         ) : null}
       </section>
       <div className="detail-footer">

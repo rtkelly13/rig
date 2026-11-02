@@ -50,6 +50,8 @@ PRs sort by case-insensitive priority labels (`P0` through `P3`, optionally pref
 
 `web/` contains the React/TypeScript SPA. It uses published `@rtkelly-labs/design-system` 0.17.0 components (`Button`, `Badge`, `Input`, `TextArea`), semantic tokens, the Midnight/Sketch theme levels and self-hosted fonts. Existing studio JavaScript and Three.js load only when a studio/estate route is opened. This keeps the existing tools available without a second application or an iframe.
 
+The header’s **Tools** launcher opens an accessible modal for estate, studios and the reference library. The triage sidebar collapses to an icon rail. Drag the divider to resize the item list and reading pane; focus it and use Left/Right (2% steps), Home/End (22%/60%), or double-click to reset to 34%. Sidebar and divider preferences persist locally. On phones the split becomes a stacked layout. The selected title and primary **Open PR on GitHub** action open GitHub in a new tab. Both themes use the design system’s page surface for navigation and raised surface for the reading pane; the saved theme choice is retained.
+
 The catalogue records nine interface references across Gmail, GitHub, Graphite, GitKraken, GitLab, Octobox and Gitify, with official evidence links, pattern rationale and limits. Diagrams are original schematic studies rather than copied product screenshots. The durable source index lives in the vault, linked from the triage process; `web/referenceCatalog.ts` is the implementation's curated set.
 
 ```bash

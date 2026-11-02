@@ -96,6 +96,7 @@ def test_deep_links_filters_reload_and_history_are_one_document(browser_app: Bro
     expect(page.get_by_role("textbox", name="Search queue")).to_have_value("first")
     expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
     page.evaluate("window.rigDocumentSentinel = 43")
+    page.get_by_role("button", name="Rig tools", exact=True).click()
     page.get_by_role("link", name="Estate", exact=True).click()
     expect(page.get_by_role("heading", name="Estate Managed Repositories")).to_be_visible()
     assert page.evaluate("window.rigDocumentSentinel") == 43
@@ -159,3 +160,91 @@ def test_drafts_survive_navigation_keyboard_and_mobile_layout(browser_app: Brows
     page.get_by_role("link", name="UI references", exact=True).click()
     expect(page.get_by_role("heading", name="Triage interface catalogue")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_workspace_layout_controls_and_external_links(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
+    title = page.locator("#selected-title a")
+    expect(title).to_have_attribute("href", "https://github.com/owner/repo/pull/1")
+    expect(title).to_have_attribute("target", "_blank")
+    expect(page.get_by_role("link", name="Open PR on GitHub", exact=True)).to_have_attribute(
+        "href", "https://github.com/owner/repo/pull/1"
+    )
+    initial_width = page.locator(".detail-pane").bounding_box()
+    assert initial_width
+    page.get_by_role("button", name="Collapse sidebar", exact=True).click()
+    expect(page.get_by_role("button", name="Expand sidebar", exact=True)).to_have_attribute("aria-expanded", "false")
+    expanded_width = page.locator(".detail-pane").bounding_box()
+    assert expanded_width and expanded_width["width"] > initial_width["width"]
+    separator = page.get_by_role("separator", name="Resize item list")
+    separator.focus()
+    page.keyboard.press("Home")
+    expect(separator).to_have_attribute("aria-valuenow", "22")
+    wider = page.locator(".detail-pane").bounding_box()
+    assert wider and wider["width"] > expanded_width["width"]
+    handle = separator.bounding_box()
+    assert handle
+    page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + 30)
+    page.mouse.down()
+    page.mouse.move(handle["x"] + 100, handle["y"] + 30)
+    page.mouse.up()
+    width_after_drag = separator.get_attribute("aria-valuenow")
+    assert width_after_drag and int(width_after_drag) > 22
+    page.reload()
+    expect(separator).to_have_attribute("aria-valuenow", width_after_drag)
+    expect(page.get_by_role("button", name="Expand sidebar", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Rig tools", exact=True).click()
+    expect(page.get_by_role("dialog", name="Rig tools", exact=True)).to_be_visible()
+    page.keyboard.press("j")
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog", name="Rig tools", exact=True)).not_to_be_visible()
+    expect(page.get_by_role("button", name="Rig tools", exact=True)).to_be_focused()
+    for theme in ("midnight", "sketch"):
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        page.evaluate("""() => {
+            const probe = document.createElement('div');
+            probe.id = 'surface-probe';
+            probe.style.background = 'var(--ds-surface-raised)';
+            document.body.append(probe);
+        }""")
+        assert page.locator(".detail-pane").evaluate(
+            "element => getComputedStyle(element).backgroundColor"
+        ) == page.locator("#surface-probe").evaluate("element => getComputedStyle(element).backgroundColor")
+        page.locator("#surface-probe").evaluate("element => element.remove()")
+
+
+def test_collapsed_sidebar_labels_support_hover_focus_and_responsive_rail(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    inbox = page.get_by_role("navigation", name="Rig navigation").get_by_role("link", name="Inbox", exact=True)
+    tooltip = page.locator('[data-slot="tooltip"]')
+    page.get_by_role("button", name="Collapse sidebar", exact=True).click()
+    inbox.hover()
+    expect(tooltip).to_be_visible()
+    expect(tooltip).to_have_text("Inbox")
+    bounds = tooltip.bounding_box()
+    sidebar = page.locator(".app-sidebar").bounding_box()
+    assert bounds and sidebar and bounds["x"] >= sidebar["width"]
+    page.mouse.move(1200, 20)
+    expect(tooltip).not_to_be_visible()
+    inbox.focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(tooltip).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(tooltip).not_to_be_visible()
+    expect(inbox).to_be_focused()
+    page.get_by_role("button", name="Expand sidebar", exact=True).click()
+    inbox.hover()
+    expect(tooltip).to_have_count(0)
+    page.set_viewport_size({"width": 820, "height": 900})
+    inbox.focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(tooltip).to_be_visible()
+    expect(tooltip).to_have_text("Inbox")
+    inbox.click()
+    expect(page).to_have_url(url + "/triage/inbox")

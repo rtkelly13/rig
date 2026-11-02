@@ -150,7 +150,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--ds-border-default);
-  background: var(--ds-surface-sunken);
+  background: var(--ds-surface-base);
   overflow-y: auto;
 }
 .workspace-label {
@@ -1340,5 +1340,192 @@ button:disabled {
   [data-slot='button'],
   .head-commit button {
     min-height: 44px;
+  }
+}
+
+/* The page is paper; the reading pane is a panel above it. */
+.detail-pane {
+  background: var(--ds-surface-raised);
+}
+.detail-pane h2 a {
+  text-decoration: none;
+}
+.detail-pane h2 a:hover {
+  color: var(--ds-accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.detail-links {
+  align-items: center;
+}
+.detail-links .open-pr-button[data-slot='button'] {
+  color: var(--ds-text-inverse);
+  gap: 10px;
+}
+.detail-links .open-pr-button svg {
+  width: 15px;
+  height: 15px;
+}
+.sidebar-toggle,
+.tool-launcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 8px;
+  color: var(--ds-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+}
+.sidebar-toggle {
+  margin-left: 12px;
+  flex-shrink: 0;
+}
+.sidebar-toggle:hover,
+.tool-launcher:hover {
+  background: var(--ds-surface-raised);
+  border-color: var(--ds-border-default);
+}
+.app-brand {
+  width: calc(var(--app-sidebar) - 48px);
+  min-width: 44px;
+  padding-left: 12px;
+}
+.rig-tools-dialog {
+  margin: 80px 24px auto auto;
+  padding: 24px;
+  width: min(440px, calc(100vw - 32px));
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-surface-raised);
+  color: var(--ds-text-primary);
+  border-width: 2px;
+  box-shadow: var(--ds-elev-lg) var(--ds-shadow-color);
+}
+.rig-tools-dialog::backdrop {
+  background: var(--ds-surface-overlay);
+}
+.tools-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.tools-heading h2 {
+  font: 600 22px var(--ds-font-display);
+}
+.rig-tools-dialog nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rig-tools-dialog nav a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 8px;
+  border: 1px solid var(--ds-border-subtle);
+  text-decoration: none;
+}
+.rig-tools-dialog nav a:hover {
+  border-color: var(--ds-accent-primary);
+  color: var(--ds-accent-primary);
+}
+.column-resizer {
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--ds-surface-base);
+  border-inline: 1px solid var(--ds-border-subtle);
+  position: relative;
+}
+.column-resizer::after {
+  content: '';
+  position: absolute;
+  width: 2px;
+  height: 32px;
+  top: 45%;
+  left: 2px;
+  background: var(--ds-border-default);
+}
+.column-resizer:hover,
+.column-resizer:focus-visible {
+  background: var(--ds-accent-primary);
+}
+.queue-list {
+  border-right: 0;
+}
+@media (min-width: 681px) {
+  :root[data-sidebar='collapsed'] {
+    --app-sidebar: 64px;
+  }
+  [data-sidebar='collapsed'] .workspace-label,
+  [data-sidebar='collapsed'] .nav-section-label,
+  [data-sidebar='collapsed'] .nav-group-label,
+  [data-sidebar='collapsed'] .app-sidebar nav a > span,
+  [data-sidebar='collapsed'] .app-sidebar nav a > small,
+  [data-sidebar='collapsed'] .sidebar-footer {
+    display: none;
+  }
+  [data-sidebar='collapsed'] .app-brand {
+    width: 110px;
+    min-width: 110px;
+    padding-left: 12px;
+  }
+  [data-sidebar='collapsed'] .app-sidebar {
+    padding: 16px 6px;
+  }
+  [data-sidebar='collapsed'] .app-sidebar nav a {
+    justify-content: center;
+    padding: 14px 10px;
+  }
+  [data-sidebar='collapsed'] .app-breadcrumb {
+    margin-left: 16px;
+  }
+}
+@media (max-width: 680px) {
+  .sidebar-toggle,
+  .column-resizer,
+  .tool-launcher span {
+    display: none;
+  }
+  .app-brand {
+    width: auto;
+    padding-left: 16px;
+  }
+  .app-header-end {
+    gap: 8px;
+  }
+}
+
+@media (min-width: 681px) {
+  .page-heading {
+    padding: 16px 24px 12px;
+  }
+  .page-heading h1 {
+    font-size: 25px;
+  }
+  .page-heading p {
+    margin-top: 4px;
+  }
+  .readiness-strip {
+    padding-inline: 24px;
+  }
+  .readiness-strip button {
+    padding-block: 9px;
+  }
+  .queue-tools {
+    padding: 12px 24px 8px;
+  }
+  .queue-status {
+    padding: 0 24px 10px;
+  }
+}
+
+@media (min-width: 681px) {
+  .triage-page > .page-heading .eyebrow,
+  .triage-page > .page-heading p {
+    display: none;
   }
 }

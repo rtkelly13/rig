@@ -1,4 +1,5 @@
 export type IconName =
+  | 'menu'
   | 'pull'
   | 'issue'
   | 'queue'
@@ -12,6 +13,7 @@ export type IconName =
   | 'external'
   | 'copy';
 const paths: Record<IconName, string> = {
+  menu: 'M3 6h18M3 12h18M3 18h18',
   pull: 'M6 3v12m0-12a2 2 0 1 0 0 .1M6 15a2 2 0 1 0 0 .1M18 15a2 2 0 1 0 0 .1M18 15V8a3 3 0 0 0-3-3h-3m0 0 3-3m-3 3 3 3',
   issue: 'M12 8v5m0 3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
   queue: 'M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01',

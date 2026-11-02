@@ -1,5 +1,5 @@
 import { Badge, Button, Input } from '@rtkelly-labs/design-system';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { age, filterEntries, inView, isUnread, readiness, ref, reviewState, when } from './model';
 import type { Entry } from './model';
 import { itemUrl, navigate, updateQuery } from './router';
@@ -18,6 +18,24 @@ const titles: Record<QueueView, string> = {
   history: 'History',
 };
 export function Queue({ route, state }: { route: Route; state: QueueState }) {
+  const columns = useRef<HTMLDivElement>(null);
+  const [listWidth, setListWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('rig:queue-width'));
+      return Number.isFinite(saved) && saved >= 22 && saved <= 60 ? saved : 34;
+    } catch {
+      return 34;
+    }
+  });
+  const resize = (width: number) => {
+    const next = Math.max(22, Math.min(60, width));
+    setListWidth(next);
+    try {
+      localStorage.setItem('rig:queue-width', String(next));
+    } catch {
+      /* Storage may be disabled. */
+    }
+  };
   const view = route.page as QueueView;
   const selected = state.entries.find((entry) => ref(entry.item) === route.selected);
   const selectedKey = selected ? ref(selected.item) : '';
@@ -70,6 +88,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       if (
+        (target instanceof Element && target.closest('dialog')) ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
@@ -86,7 +105,8 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
       if (!['j', 'k'].includes(event.key) || !entries.length) return;
       event.preventDefault();
       const index = entries.findIndex((entry) => ref(entry.item) === route.selected);
-      const next = entries[Math.min(entries.length - 1, Math.max(0, index + (event.key === 'j' ? 1 : -1)))];
+      const next =
+        entries[Math.min(entries.length - 1, Math.max(0, index + (event.key === 'j' ? 1 : -1)))];
       if (next) select(next);
     };
     window.addEventListener('keydown', onKey);
@@ -140,7 +160,9 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           </button>
           <button
             className={route.query.get('read') === 'unread' ? 'selected' : ''}
-            onClick={() => updateQuery('read', route.query.get('read') === 'unread' ? '' : 'unread')}
+            onClick={() =>
+              updateQuery('read', route.query.get('read') === 'unread' ? '' : 'unread')
+            }
           >
             Unread <span>{activePrs.filter(isUnread).length}</span>
           </button>
@@ -200,7 +222,8 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
       </div>
       {state.error ? (
         <div role="alert" className="operation-message error-message">
-          <strong>Could not complete the operation.</strong> {state.error} Your saved history is retained.
+          <strong>Could not complete the operation.</strong> {state.error} Your saved history is
+          retained.
         </div>
       ) : null}
       {state.notice ? (
@@ -208,7 +231,11 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           {state.notice}
         </p>
       ) : null}
-      <div className="triage-columns">
+      <div
+        ref={columns}
+        className="triage-columns"
+        style={{ gridTemplateColumns: `minmax(240px, ${listWidth}%) 8px minmax(0, 1fr)` }}
+      >
         <div className="queue-list" aria-label="Triage queue" aria-busy={state.loading}>
           {state.loading ? (
             <div className="empty-state">Loading your saved queue…</div>
@@ -227,7 +254,11 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
                     className={`queue-row ${isUnread(entry) ? 'is-unread' : 'is-read'}`}
                   >
                     <span className="queue-rank">
-                      {isUnread(entry) ? <span className="unread-dot" aria-label="Unread" /> : index + 1}
+                      {isUnread(entry) ? (
+                        <span className="unread-dot" aria-label="Unread" />
+                      ) : (
+                        index + 1
+                      )}
                     </span>
                     <div className="queue-row-content">
                       <div className="queue-row-title">
@@ -283,6 +314,42 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             </div>
           ) : null}
         </div>
+        <div
+          className="column-resizer"
+          role="separator"
+          tabIndex={0}
+          aria-label="Resize item list"
+          aria-orientation="vertical"
+          aria-valuemin={22}
+          aria-valuemax={60}
+          aria-valuenow={Math.round(listWidth)}
+          onDoubleClick={() => resize(34)}
+          onKeyDown={(event) => {
+            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+              event.preventDefault();
+              resize(
+                event.key === 'Home'
+                  ? 22
+                  : event.key === 'End'
+                    ? 60
+                    : listWidth + (event.key === 'ArrowLeft' ? -2 : 2),
+              );
+            }
+          }}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            event.preventDefault();
+          }}
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            const bounds = columns.current?.getBoundingClientRect();
+            if (bounds) resize(((event.clientX - bounds.left) / bounds.width) * 100);
+          }}
+          onPointerUp={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId))
+              event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+        />
         {selected ? (
           <Detail
             key={ref(selected.item)}

@@ -1,6 +1,6 @@
-import { Badge, Button } from '@rtkelly-labs/design-system';
+import { Badge, Button, Tooltip } from '@rtkelly-labs/design-system';
 import { createRoot } from 'react-dom/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Queue } from './Queue';
@@ -33,12 +33,40 @@ function App() {
       return 'midnight';
     }
   });
+  const launcher = useRef<HTMLDialogElement>(null);
+  const [compactNavigation, setCompactNavigation] = useState(
+    () => window.matchMedia('(max-width: 900px)').matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 900px)');
+    const update = () => setCompactNavigation(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('rig:sidebar') === 'collapsed';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
+    try {
+      localStorage.setItem('rig:sidebar', collapsed ? 'collapsed' : 'expanded');
+    } catch {
+      /* Storage may be disabled. */
+    }
+  }, [collapsed]);
   const legacy = ['estate', 'studio', 'optical'].includes(route.page);
   useEffect(() => {
     const abort = new AbortController();
     void fetch('/api/status', { signal: abort.signal })
       .then((response) => response.json())
-      .then((data: { is_preview: boolean }) => setEnvironment(data.is_preview ? 'Preview' : 'Production'))
+      .then((data: { is_preview: boolean }) =>
+        setEnvironment(data.is_preview ? 'Preview' : 'Production'),
+      )
       .catch(() => {
         /* Keep local label. */
       });
@@ -66,7 +94,9 @@ function App() {
         .then(() => {
           if (!cancelled)
             window.dispatchEvent(
-              new CustomEvent('rig:view', { detail: route.page === 'studio' ? 'workbench' : route.page }),
+              new CustomEvent('rig:view', {
+                detail: route.page === 'studio' ? 'workbench' : route.page,
+              }),
             );
         })
         .catch((error: Error) => {
@@ -95,12 +125,32 @@ function App() {
       {count !== undefined ? <small>{count}</small> : null}
     </a>
   );
+  const sidebarNav = (
+    href: string,
+    label: string,
+    icon: IconName,
+    active: boolean,
+    count?: number,
+  ) => (
+    <Tooltip key={href} content={label} side="right" disabled={!collapsed && !compactNavigation}>
+      {nav(href, label, icon, active, count)}
+    </Tooltip>
+  );
   return (
     <>
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
       <header className="app-masthead">
+        <button
+          className="sidebar-toggle"
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!collapsed}
+          aria-controls="rig-sidebar"
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <Icon name="menu" />
+        </button>
         <a
           className="app-brand"
           aria-label="Rig inbox"
@@ -126,6 +176,14 @@ function App() {
           ) : null}
         </div>
         <div className="app-header-end">
+          <button
+            className="tool-launcher"
+            aria-label="Rig tools"
+            onClick={() => launcher.current?.showModal()}
+          >
+            <Icon name="grid" />
+            <span>Tools</span>
+          </button>
           <Badge accent="quiet">{environment}</Badge>
           <button
             className="text-button theme-toggle"
@@ -135,7 +193,7 @@ function App() {
           </button>
         </div>
       </header>
-      <aside className="app-sidebar">
+      <aside id="rig-sidebar" className="app-sidebar">
         <div className="workspace-label">
           <span className="workspace-avatar">RK</span>
           <div>
@@ -143,29 +201,99 @@ function App() {
           </div>
         </div>
         <nav aria-label="Rig navigation">
-          <div className="nav-section-label">Workspace</div>
-          {nav('/estate', 'Estate', 'grid', route.page === 'estate')}
           <div className="nav-group-label">
             <Icon name="queue" />
             Triage
           </div>
-          {nav('/triage/inbox', 'Inbox', 'queue', ['inbox', 'pulls'].includes(route.page), count('inbox'))}
-          {nav('/triage/issues', 'Issues', 'issue', route.page === 'issues', count('issues'))}
-          {nav('/triage/waiting', 'Waiting', 'history', route.page === 'waiting', count('waiting'))}
-          {nav('/triage/snoozed', 'Snoozed', 'history', route.page === 'snoozed', count('snoozed'))}
-          {nav('/triage/done', 'Done', 'check', ['done', 'history'].includes(route.page), count('done'))}
-          <div className="nav-section-label">Tools</div>
-          {nav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
-          {nav('/optical', 'Optical studio', 'grid', route.page === 'optical')}
+          {sidebarNav(
+            '/triage/inbox',
+            'Inbox',
+            'queue',
+            ['inbox', 'pulls'].includes(route.page),
+            count('inbox'),
+          )}
+          {sidebarNav(
+            '/triage/issues',
+            'Issues',
+            'issue',
+            route.page === 'issues',
+            count('issues'),
+          )}
+          {sidebarNav(
+            '/triage/waiting',
+            'Waiting',
+            'history',
+            route.page === 'waiting',
+            count('waiting'),
+          )}
+          {sidebarNav(
+            '/triage/snoozed',
+            'Snoozed',
+            'history',
+            route.page === 'snoozed',
+            count('snoozed'),
+          )}
+          {sidebarNav(
+            '/triage/done',
+            'Done',
+            'check',
+            ['done', 'history'].includes(route.page),
+            count('done'),
+          )}
           <div className="nav-section-label">Design library</div>
-          {nav('/triage/references', 'UI references', 'book', route.page === 'references')}
+          {sidebarNav('/triage/references', 'UI references', 'book', route.page === 'references')}
         </nav>
         <div className="sidebar-footer">
           <span className="status-dot status-0" />
           Local workspace<small>Decisions stay in rig.</small>
         </div>
       </aside>
-      <main id="main-content" className={`app-content ${legacy ? 'legacy-active' : ''}`} tabIndex={-1}>
+      <dialog
+        ref={launcher}
+        className="rig-tools-dialog"
+        aria-labelledby="tools-title"
+        onClick={(event) => {
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (
+            event.target === event.currentTarget &&
+            (event.clientX < bounds.left ||
+              event.clientX > bounds.right ||
+              event.clientY < bounds.top ||
+              event.clientY > bounds.bottom)
+          )
+            launcher.current?.close();
+        }}
+      >
+        <div className="tools-heading">
+          <h2 id="tools-title">Rig tools</h2>
+          <Button
+            className="quiet-button"
+            variant="inverse"
+            size="sm"
+            onClick={() => launcher.current?.close()}
+          >
+            Close
+          </Button>
+        </div>
+        <nav
+          aria-label="Rig tools"
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.closest('a'))
+              launcher.current?.close();
+          }}
+        >
+          {nav('/triage/inbox', 'Triage', 'queue', !legacy)}
+          {nav('/estate', 'Estate', 'grid', route.page === 'estate')}
+          {nav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
+          {nav('/optical', 'Optical studio', 'grid', route.page === 'optical')}
+          {nav('/triage/references', 'UI references', 'book', route.page === 'references')}
+        </nav>
+      </dialog>
+      <main
+        id="main-content"
+        className={`app-content ${legacy ? 'legacy-active' : ''}`}
+        tabIndex={-1}
+      >
         {legacy ? (
           legacyError ? (
             <div role="alert" className="operation-message error-message">
