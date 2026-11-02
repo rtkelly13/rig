@@ -161,6 +161,39 @@ def test_claude_suffix_variant_is_reported_while_exact_copies_close() -> None:
     assert [(r.kind, r.item.tab.title) for r in plan.reports] == [("variant", "Sentric Review Queue - Claude")]
 
 
+def test_same_title_on_different_urls_is_only_reported() -> None:
+    browser = Browser()
+    browser.window(
+        page("Rig / Triage", selected=True, url="http://127.0.0.1:8094/triage/issues/resultful/resultful/5"),
+        page("Rig / Triage", url="http://127.0.0.1:8094/triage/inbox/rtkelly13/rig/397"),
+    )
+    plan = plan_dedupe(browser.windows)
+    assert closed_titles(plan) == []
+    assert [r.kind for r in plan.reports] == ["other_page"]
+
+
+def test_query_and_fragment_do_not_split_a_duplicate() -> None:
+    browser = Browser()
+    browser.window(
+        page(
+            f"Pull requests {SEP} rtkelly13/rig",
+            selected=True,
+            url="https://github.com/rtkelly13/rig/pulls?q=is%3Aopen",
+        ),
+        page(f"Pull requests {SEP} rtkelly13/rig", url="https://github.com/rtkelly13/rig/pulls/#top"),
+    )
+    assert closed_titles(plan_dedupe(browser.windows)) == [f"Pull requests {SEP} rtkelly13/rig"]
+
+
+def test_one_unknown_url_leaves_the_title_to_decide() -> None:
+    browser = Browser()
+    browser.window(
+        page("Merge Queue Handbook", selected=True, url="https://example.com/a"),
+        page("Merge Queue Handbook"),
+    )
+    assert closed_titles(plan_dedupe(browser.windows)) == ["Merge Queue Handbook"]
+
+
 def test_pinned_audible_and_never_titles_are_not_closed() -> None:
     browser = Browser()
     browser.window(

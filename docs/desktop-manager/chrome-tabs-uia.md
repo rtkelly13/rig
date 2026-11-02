@@ -355,6 +355,11 @@ Safety layers, applied in order:
    *title variant of a kept tab* instead. The reason is that a cowork session,
    and a login redirect partway through, can both borrow an artifact's name.
 3. **Report-only rules** (`auto=False`): never closed, only listed.
+4. **Different URLs**: where the platform reports each tab's URL (macOS does;
+   UI Automation does not), a title match whose scheme, host or path differ is
+   listed under *same title, different URL* and never closed. The query and
+   fragment do not split a duplicate. If either URL is unknown, the title
+   decides, as before.
 
 | Rule | Title shape | Key |
 |---|---|---|

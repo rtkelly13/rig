@@ -155,6 +155,8 @@ class ChromeTab:
     alerts: tuple[str, ...] = ()
     memory_mb: float | None = None
     group: TabGroup | None = None
+    #: The page address, where the platform exposes one (macOS scripting). UI Automation does not: None.
+    url: str | None = None
 
 
 @dataclass(slots=True, frozen=True)

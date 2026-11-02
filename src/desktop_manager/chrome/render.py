@@ -34,6 +34,7 @@ _SITE_REPORT_HEADINGS: dict[SiteReportKind, str] = {
     "variant": "Report only: title variant of a kept tab (never closed)",
     "report_only": "Report only: same title, rule too weak to close on",
     "protected": "Report only: pinned or audible duplicate (never closed)",
+    "other_page": "Report only: same title, different URL (never closed)",
 }
 
 

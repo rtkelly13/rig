@@ -62,6 +62,7 @@ class Browser:
                     loaded=bool(spec.get("loaded", False)),
                     audible=bool(spec.get("audible", False)),
                     memory_mb=_memory(spec.get("mb")),
+                    url=str(spec["url"]) if "url" in spec else None,
                 )
             )
         window = ChromeWindow(

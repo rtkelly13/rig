@@ -9,6 +9,8 @@ closed:
 - tabs no rule keys (`site_rules.NEVER`: shells, sign-in pages, live calls...);
 - a title variant under an `exact_only` rule (`X - Claude` beside `X`) - reported;
 - any match of a report-only rule (one-word titles, Actions runs) - reported;
+- a title match whose known URLs name different pages (same title, other
+  document) - reported. Without a URL on both tabs, the title decides;
 - pinned and audible tabs - reported;
 - GitHub PR tabs, which `pr_prune` owns.
 """
@@ -19,6 +21,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import urlsplit
 
 from desktop_manager.chrome.pr_prune import activations, describe, keeper_preference, pr_ref_from_title
 from desktop_manager.chrome.site_rules import TabIdentity, identify
@@ -33,7 +36,7 @@ class _PageKey:
     key: str
 
 
-SiteReportKind = Literal["variant", "report_only", "protected"]
+SiteReportKind = Literal["variant", "report_only", "protected", "other_page"]
 
 
 @dataclass(frozen=True)
@@ -120,10 +123,28 @@ def plan_dedupe(windows: Sequence[ChromeWindow]) -> DedupePlan:
 
 def _decide(item: SiteTab, keeper: SiteTab, closes: list[SiteClose], reports: list[SiteReport]) -> None:
     where = describe(keeper)
-    if not item.identity.auto:
+    if not _same_page(item.tab.url, keeper.tab.url):
+        reports.append(SiteReport(item, "other_page", f"same title as tab {where}, different URL"))
+    elif not item.identity.auto:
         reports.append(SiteReport(item, "report_only", f"same {item.identity.site} key as tab {where}"))
     elif item.tab.pinned or item.tab.audible:
         guard = "pinned" if item.tab.pinned else "audible"
         reports.append(SiteReport(item, "protected", f"{guard}; would close as duplicate of tab {where}"))
     else:
         closes.append(SiteClose(item, f"duplicate of tab {where}", keeper=keeper.tab))
+
+
+def _same_page(url: str | None, other: str | None) -> bool:
+    """Whether two URLs can name one page: the same scheme, host and path.
+
+    The query and fragment are views of a page (a filter, an anchor), so they do
+    not split a duplicate. An unknown URL leaves the decision to the title.
+    """
+    if url is None or other is None:
+        return True
+    first, second = urlsplit(url), urlsplit(other)
+    return (first.scheme, first.netloc, first.path.rstrip("/")) == (
+        second.scheme,
+        second.netloc,
+        second.path.rstrip("/"),
+    )
