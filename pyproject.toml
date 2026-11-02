@@ -74,6 +74,7 @@ addopts = "-ra"
 markers = [
     "ci: no external dependencies — safe to run in CI",
     "windows: requires Windows OS with win32 APIs",
+    "macos: requires macOS with Chrome scripting and accessibility",
     "integration: requires live system state (open windows, virtual desktops)",
 ]
 

@@ -507,6 +507,8 @@ def chrome(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[_Fa
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setitem(sys.modules, "desktop_manager.chrome.uia", types.SimpleNamespace(ChromeUia=_FakeUia))
+    # The real driver for this platform must never be reached: on macOS it drives the live browser.
+    monkeypatch.setattr(backend, "get_driver", _FakeUia)
     desktop = _FakeDesktops()
     desktops = types.SimpleNamespace(
         get_current_desktop_number=lambda: desktop.current,

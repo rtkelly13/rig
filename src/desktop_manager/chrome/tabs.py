@@ -28,9 +28,12 @@ _MEMORY_SUFFIX = re.compile(
     r" [-\u2013] (?:High memory usage|Memory usage) [-\u2013] (?P<amount>[\d.,]+)\s?(?P<unit>[KMGT]?B)$"
 )
 _GROUP_SUFFIX = re.compile(r" [-\u2013] Part of (?:unnamed group|group .*)$")
+_PINNED_SUFFIXES = (" - Pinned", " \u2013 Pinned")
+#: macOS Chrome's Memory Saver label on a discarded tab.
+_INACTIVE_SUFFIX = re.compile(r" [-\u2013] Inactive tab [-\u2013] [\d.,]+\s?[KMGT]?B freed up$")
 #: A group header's accessible name: " group <title> – 3 tabs, •  <tab titles> – Expanded",
 #: or " unnamed group – ..." when the group has no title.
-_GROUP_HEADER = re.compile(r"^\s*(?:unnamed group|group (?P<title>.*?)) \u2013 \d+ tabs?\b")
+_GROUP_HEADER = re.compile(r"^\s*(?:unnamed group|group (?P<title>.*?)) \u2013 \d+ [Tt]abs?\b")
 _UNIT_MB = {"B": 1 / 1024**2, "KB": 1 / 1024, "MB": 1.0, "GB": 1024.0, "TB": 1024.0**2}
 
 #: Chrome's tab alert suffixes (`IDS_TAB_AX_LABEL_*_FORMAT`). Tabs with any of the
@@ -77,6 +80,8 @@ class TabName:
     alerts: tuple[str, ...]
     #: The renderer's memory footprint Chrome reports on a loaded tab; None when unloaded.
     memory_mb: float | None = None
+    #: Chrome labelled the tab pinned. Builds without the label never set this.
+    pinned: bool = False
 
     @property
     def audible(self) -> bool:
@@ -85,7 +90,7 @@ class TabName:
 
 def parse_tab_name(name: str) -> TabName:
     """Strip Chrome's memory and alert suffixes off a tab's accessible name."""
-    text = name.rstrip()
+    text = _INACTIVE_SUFFIX.sub("", name.rstrip())
     loaded = False
     memory_mb: float | None = None
     memory = _MEMORY_SUFFIX.search(text)
@@ -95,9 +100,15 @@ def parse_tab_name(name: str) -> TabName:
         text = text[: memory.start()]
 
     alerts: list[str] = []
+    pinned = False
     stripped = True
     while stripped:
         stripped = False
+        if text.endswith(_PINNED_SUFFIXES):
+            pinned = True
+            text = text[: -len(_PINNED_SUFFIXES[0])]
+            stripped = True
+            continue
         group = _GROUP_SUFFIX.search(text)
         if group is not None and not _ends_with_alert(text):
             text = text[: group.start()]
@@ -113,7 +124,7 @@ def parse_tab_name(name: str) -> TabName:
                     break
             if stripped:
                 break
-    return TabName(title=text, loaded=loaded, alerts=tuple(alerts), memory_mb=memory_mb)
+    return TabName(title=text, loaded=loaded, alerts=tuple(alerts), memory_mb=memory_mb, pinned=pinned)
 
 
 def _ends_with_alert(text: str) -> bool:
@@ -197,10 +208,13 @@ class ChromeWindow:
     rect: WindowRect | None = None
     #: Top-left corner of the monitor the window is on.
     monitor: ScreenPoint | None = None
+    #: Set by a driver that cannot tie this window to a known profile (or it is private), so
+    #: it is planned on its own instead of sharing one "(unknown profile)" scope with others.
+    profile_scope: str | None = None
 
     @property
     def profile_key(self) -> str:
-        return self.profile_dir or "(unknown profile)"
+        return self.profile_scope or self.profile_dir or "(unknown profile)"
 
     @property
     def selected_tab(self) -> ChromeTab | None:

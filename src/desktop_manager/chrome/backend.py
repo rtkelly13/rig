@@ -1,9 +1,9 @@
 """Pick this platform's Chrome driver and virtual-desktop calls.
 
-macOS has no virtual-desktop API here: Spaces are not addressable, so the
-desktop calls report none and the run loops skip their desktop handling. Every
-other platform takes the Windows path, imported lazily so it is only loaded
-where it is used.
+On macOS the driver is `drivers.macos.ChromeMac`, and Spaces are not
+addressable, so the desktop calls report none and the run loops skip their
+desktop handling. Every other platform takes the Windows path. Each backend is
+imported lazily, so it is only loaded where it is used.
 """
 
 from __future__ import annotations
@@ -15,6 +15,10 @@ from desktop_manager.chrome.driver import ChromeDriver
 
 def get_driver() -> ChromeDriver:
     """A new driver for this platform; construct one per command."""
+    if sys.platform == "darwin":
+        from desktop_manager.chrome.drivers.macos import ChromeMac
+
+        return ChromeMac()
     from desktop_manager.chrome.uia import ChromeUia
 
     return ChromeUia()

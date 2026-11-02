@@ -191,7 +191,7 @@ class UiaCore:
                     name=name,
                     title=parsed.title,
                     selected=self._is_selected(element),
-                    pinned=self._is_pinned(element, strip),
+                    pinned=parsed.pinned or self._is_pinned(element, strip),
                     loaded=parsed.loaded,
                     audible=parsed.audible,
                     alerts=parsed.alerts,

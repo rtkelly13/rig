@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from desktop_manager.chrome.grouping import GroupMove, GroupPlan, Ungroup
@@ -89,6 +89,16 @@ def _run_group_steps(
             error = _ungroup_window(driver, ungroups, interrupted=interrupted)
             if error is not None:
                 return GroupRun(0, error)
+        # A confirmed ungroup changes only these tabs' membership. Later steps
+        # check each tab against its record, so the record must say ungrouped.
+        ungrouped = {tab for ungroup in plan.ungroups for tab in ungroup.tabs}
+        plan = replace(
+            plan,
+            moves=tuple(
+                replace(move, tab=replace(move.tab, group=None)) if move.tab in ungrouped else move
+                for move in plan.moves
+            ),
+        )
         moved = 0
         for number in plan.window_numbers():
             moves = [move for move in plan.moves if move.window_number == number]
