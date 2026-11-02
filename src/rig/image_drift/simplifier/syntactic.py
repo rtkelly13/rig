@@ -1,9 +1,12 @@
-"""Syntactic SVG Minification & Multi-Tool Scrubbing (Scour + SVGO)."""
+"""Syntactic SVG minification: Scour scrubbing and viewBox-aware coordinate quantization.
+
+There is no SVGO pass. It ran through an unpinned ``npx -y svgo`` and silently returned its
+input when Node or the network was missing, so the same command gave different output on
+different machines (ADR 0009). Everything here is pure Python and deterministic.
+"""
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from dataclasses import dataclass
 from xml.dom import DOMException
 from xml.etree import ElementTree
@@ -77,29 +80,6 @@ def run_scour_pass(svg_text: str) -> str:
         return svg_text
 
 
-def run_svgo_pass(svg_text: str) -> str:
-    """Execute lossless AST minification and relative command delta folding via SVGO."""
-    npx_bin = shutil.which("npx")
-    if not npx_bin:
-        return svg_text
-
-    cmd = [npx_bin, "-y", "svgo", "--input", "-", "--output", "-"]
-    try:
-        proc = subprocess.run(
-            cmd,
-            input=svg_text,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            return proc.stdout.strip()
-    except (subprocess.SubprocessError, OSError):
-        pass
-
-    return svg_text
-
-
 def quantize_svg_coordinates(svg_text: str, precision: int | None = None) -> str:
     """Quantize path coordinates in SVG document to scale-appropriate decimal precision."""
     try:
@@ -125,7 +105,6 @@ def quantize_svg_coordinates(svg_text: str, precision: int | None = None) -> str
 
 def syntactic_minify_svg(
     svg_text: str,
-    use_svgo: bool = True,
     use_scour: bool = True,
     precision: int | None = None,
 ) -> str:
@@ -137,10 +116,4 @@ def syntactic_minify_svg(
         current = run_scour_pass(current)
 
     # 2. Scale-appropriate coordinate quantization
-    current = quantize_svg_coordinates(current, precision=precision)
-
-    # 3. SVGO production AST optimizer
-    if use_svgo:
-        current = run_svgo_pass(current)
-
-    return current
+    return quantize_svg_coordinates(current, precision=precision)

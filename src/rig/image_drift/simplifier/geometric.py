@@ -44,10 +44,43 @@ def is_cubic_near_linear(
     return d1 <= tolerance and d2 <= tolerance
 
 
-def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathCommand]:
-    """Simplify a single contiguous SubPath according to its geometric classification."""
+def _advance(cmd: PathCommand, pos: Point, start: Point) -> Point:
+    """The absolute current point after *cmd*, from *pos* and the subpath *start* (for Z)."""
+    c = cmd.command
+    args = cmd.args
+    relative = c.islower()
+    if c in ("Z", "z"):
+        return start
+    if c in ("H", "h") and args:
+        return Point(args[0] + (pos.x if relative else 0.0), pos.y)
+    if c in ("V", "v") and args:
+        return Point(pos.x, args[0] + (pos.y if relative else 0.0))
+    if len(args) >= 2:
+        x, y = args[-2], args[-1]
+        return Point(pos.x + x, pos.y + y) if relative else Point(x, y)
+    return pos
+
+
+def end_point(commands: Sequence[PathCommand], origin: Point) -> Point:
+    """The absolute current point after *commands*, starting at *origin*."""
+    pos = origin
+    start = origin
+    for cmd in commands:
+        pos = _advance(cmd, pos, start)
+        if cmd.command in ("M", "m"):
+            start = pos
+    return pos
+
+
+def simplify_subpath(subpath: SubPath, tolerance: float = 0.5, origin: Point | None = None) -> list[PathCommand]:
+    """Simplify a single contiguous SubPath according to its geometric classification.
+
+    *origin* is the absolute current point before the subpath, which a leading relative ``m``
+    and every later relative command are measured from.
+    """
     if not subpath.commands:
         return []
+    origin = origin or Point(0.0, 0.0)
 
     # Check if subpath is purely linear (M, L, H, V, Z)
     is_linear = all(cmd.command.upper() in ("M", "L", "H", "V", "Z") for cmd in subpath.commands)
@@ -55,8 +88,8 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
     if is_linear:
         # Extract 2D coordinate polyline
         coords: list[Sequence[float]] = []
-        curr_x = 0.0
-        curr_y = 0.0
+        curr_x = origin.x
+        curr_y = origin.y
 
         for cmd in subpath.commands:
             c = cmd.command
@@ -126,37 +159,38 @@ def simplify_subpath(subpath: SubPath, tolerance: float = 0.5) -> list[PathComma
                 line_cmds.append(PathCommand("L", [pt[0], pt[1]]))
             return line_cmds
 
-    # Path contains curves: apply curvature-aware knot decimation
+    # Path contains curves: apply curvature-aware knot decimation. Relative commands keep their
+    # relative form, but every test is made on absolute points.
     out_cmds: list[PathCommand] = []
-    curr_pos = Point(0.0, 0.0)
+    curr_pos = origin
+    start = origin
 
     for cmd in subpath.commands:
         c = cmd.command
-        if c == "M" and len(cmd.args) >= 2:
-            curr_pos = Point(cmd.args[0], cmd.args[1])
-            out_cmds.append(cmd)
-        elif c == "C" and len(cmd.args) >= 6:
-            p0 = curr_pos
-            p1 = Point(cmd.args[0], cmd.args[1])
-            p2 = Point(cmd.args[2], cmd.args[3])
-            p3 = Point(cmd.args[4], cmd.args[5])
+        relative = c.islower()
+        if c in ("C", "c") and len(cmd.args) >= 6:
+            base = curr_pos if relative else Point(0.0, 0.0)
+            p1 = Point(base.x + cmd.args[0], base.y + cmd.args[1])
+            p2 = Point(base.x + cmd.args[2], base.y + cmd.args[3])
+            p3 = Point(base.x + cmd.args[4], base.y + cmd.args[5])
 
-            if is_cubic_near_linear(p0, p1, p2, p3, tolerance):
+            if is_cubic_near_linear(curr_pos, p1, p2, p3, tolerance):
                 # Collapse flat curve to straight line
-                out_cmds.append(PathCommand("L", [p3.x, p3.y]))
+                out_cmds.append(PathCommand("l" if relative else "L", [cmd.args[4], cmd.args[5]]))
             else:
                 out_cmds.append(cmd)
             curr_pos = p3
-        elif c == "L" and len(cmd.args) >= 2:
-            target_pt = Point(cmd.args[0], cmd.args[1])
-            # Check if this line segment has zero length
+        elif c in ("L", "l") and len(cmd.args) >= 2:
+            target_pt = _advance(cmd, curr_pos, start)
+            # Drop zero-length segments
             if math.hypot(target_pt.x - curr_pos.x, target_pt.y - curr_pos.y) > tolerance * 0.1:
                 out_cmds.append(cmd)
                 curr_pos = target_pt
         else:
             out_cmds.append(cmd)
-            if len(cmd.args) >= 2:
-                curr_pos = Point(cmd.args[-2], cmd.args[-1])
+            curr_pos = _advance(cmd, curr_pos, start)
+            if c in ("M", "m"):
+                start = curr_pos
 
     return out_cmds
 
@@ -188,7 +222,9 @@ def simplify_path_geometry(d_string: str, tolerance: float = 0.5) -> str:
         return d_string
 
     out_commands: list[PathCommand] = []
+    pos = Point(0.0, 0.0)
     for sp in subpaths:
-        out_commands.extend(simplify_subpath(sp, tolerance=tolerance))
+        out_commands.extend(simplify_subpath(sp, tolerance=tolerance, origin=pos))
+        pos = end_point(sp.commands, pos)
 
     return serialize_path_d(out_commands)

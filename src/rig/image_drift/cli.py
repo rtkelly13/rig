@@ -290,7 +290,7 @@ def simplify_command(
     ] = Path("temp/variations"),
 ) -> None:
     """Multi-pass SVG simplification: geometric decimation, Scour scrubbing,
-    SVGO minification, and visual drift gating.
+    coordinate quantization, and visual drift gating.
     """
     from rig.image_drift.simplifier.pipeline import (
         DriftGateNotMetError,

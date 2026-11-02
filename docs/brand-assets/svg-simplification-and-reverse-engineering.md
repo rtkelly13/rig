@@ -13,14 +13,14 @@ In high-assurance vector design, static hand-crafted or auto-traced SVGs are an 
 
 Instead, the personal estate operates on a **Code-First Vector Architecture**:
 1. **Programmatic Generation**: Assets are defined as parametric mathematical code in dedicated Python builder scripts (e.g. [`diamond_parquet_builder.py`](../../src/rig/image_drift/diamond_parquet_builder.py) and [`labs_builder.py`](../../src/rig/image_drift/labs_builder.py)).
-2. **Multi-Pass Simplification**: Vector evolutions are scrubbed through a multi-tier pipeline combining geometric decimation (`shapely`), document scrubbing (`scour`), and AST minification (`svgo`).
+2. **Multi-Pass Simplification**: Vector evolutions are scrubbed through a multi-tier pipeline combining geometric decimation (`shapely`), document scrubbing (`scour`), and viewBox-aware coordinate quantization. Every pass is pure Python, so the same input gives the same output on every machine.
 3. **Closed-Loop Drift Gating**: Playwright renders the vector at 1000×1000 px and enforces strict regression bounds ($\text{SSIM} \ge 0.995$, $\text{RMSE} \le 1.0\%$).
 4. **Iterative Reverse Engineering**: Clean geometric primitives and reduced node coordinates are reverse-engineered directly back into the `.py` builder file, making the refined asset reproducible in code.
 
 ```mermaid
 flowchart LR
     A[".py Builder Script"] -->|Build SVG| B["Raw Canonical SVG"]
-    B -->|image-reconcile simplify| C["Multi-Pass Pipeline\n(shapely + scour + svgo)"]
+    B -->|image-reconcile simplify| C["Multi-Pass Pipeline\n(shapely + scour + quantize)"]
     C -->|Playwright + SSIM| D["Drift Gate\n(SSIM >= 0.995)"]
     D -->|Publish Candidate| E["Asset Studio\nWorkbench"]
     E -->|Extract Geometry| F["Reverse Engineer Clean Primitives"]
@@ -48,7 +48,7 @@ flowchart TD
         P2A --> P2D
     end
     
-    P2Details --> P3["Pass 3: Syntactic Minification (svgo + ViewBox Quantize)"]
+    P2Details --> P3["Pass 3: Syntactic Minification (ViewBox Quantize)"]
     P3 --> P4["Pass 4: Closed-Loop Drift Verification"]
     
     subgraph P4Details["Pass 4: Visual Regression Gating"]
@@ -80,11 +80,11 @@ Operates at the path level via [`ast_parser.py`](../../src/rig/image_drift/simpl
   - Prunes redundant collinear line segments sharing tangent direction.
   - Preserves true curves (`C`, `S`, `Q`, `A`) with their original control handles, guaranteeing that organic shapes and typography never suffer polygonal faceting.
 
-### Pass 3: Syntactic Minification & Coordinate Quantization (`svgo`)
+### Pass 3: Syntactic Minification & Coordinate Quantization
 - **ViewBox-Relative Precision**: Dynamically computes precision based on canvas extents:
   $$\text{precision} = \begin{cases} 3 & \text{if } \max(W, H) \le 32 \text{ px (micro-icons)} \\ 2 & \text{if } \max(W, H) \le 128 \text{ px (standard icons)} \\ 1 & \text{if } \max(W, H) > 128 \text{ px (production brand marks)} \end{cases}$$
 - **Delta Command Folding**: Evaluates the byte cost of absolute (`M/L/C`) vs relative (`m/l/c`) notation, selecting the shortest representation.
-- **SVGO Pass**: Runs non-interactive `npx -y svgo` for arc transformation, path merging, and attribute normalization.
+- **No SVGO pass.** It used to run an unpinned `npx -y svgo` and silently return its input when Node or the network was missing, so output varied by machine. It was removed rather than pinned.
 
 ### Pass 4: Closed-Loop Drift Verification
 - Renders pre- and post-optimization SVGs to high-resolution PNGs (1000×1000 px) using Chromium via Playwright.
@@ -290,7 +290,7 @@ uv run image-reconcile compare --project rtkelly-labs --decompose
    - If chrominance error dominates, adjust `<linearGradient>` stops, opacity, or hex values in the `.py` builder.
    - **Target**: Chrominance RMSE $\le 0.5\%$.
 3. **Phase 3: Syntactic & Structural Simplification**
-   - Run `image-reconcile simplify --snapshot` to run Scour + SVGO and verify with Playwright that SSIM remains $\ge 0.995$.
+   - Run `image-reconcile simplify --snapshot` to run Scour and quantization and verify with Playwright that SSIM remains $\ge 0.995$.
    - Reverse-engineer any simplified primitives back into the `.py` builder to keep code minimal and clean.
 
 ---

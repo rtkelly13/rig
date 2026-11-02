@@ -1,4 +1,4 @@
-"""Tests for Syntactic SVG Minifier (Scour, SVGO, Coordinate Quantization)."""
+"""Tests for Syntactic SVG Minifier (Scour, Coordinate Quantization)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import pytest
 from rig.image_drift.simplifier.syntactic import (
     calculate_viewbox_precision,
     run_scour_pass,
-    run_svgo_pass,
     syntactic_minify_svg,
 )
 
@@ -36,15 +35,20 @@ def test_scour_pass_strips_metadata_and_comments() -> None:
     assert "10" in scoured
 
 
-def test_svgo_pass_execution() -> None:
+def test_minify_runs_no_external_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The output depends only on the input: no Node, npx or network is consulted."""
     raw_svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
       <path d="M 0 0 L 100 0 L 100 100 L 0 100 Z" fill="#ffffff" />
     </svg>"""
-    svgo_out = run_svgo_pass(raw_svg)
-    assert "<svg" in svgo_out
-    assert "viewBox" in svgo_out
-    # SVGO should fold or minify the path
-    assert len(svgo_out) > 0
+    expected = syntactic_minify_svg(raw_svg)
+
+    def no_subprocess(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("minification must not shell out")
+
+    monkeypatch.setattr("subprocess.run", no_subprocess)
+    monkeypatch.setenv("PATH", "")
+
+    assert syntactic_minify_svg(raw_svg) == expected
 
 
 def test_full_syntactic_minify_pipeline() -> None:
@@ -54,7 +58,7 @@ def test_full_syntactic_minify_pipeline() -> None:
       <g id="empty-wrapper"></g>
       <path d="M 10.12345 20.67891 L 30.00000 40.50000 Z" fill="#22d3ee" />
     </svg>"""
-    minified = syntactic_minify_svg(raw_svg, use_svgo=True, use_scour=True)
+    minified = syntactic_minify_svg(raw_svg, use_scour=True)
     assert "Redundant Comment" not in minified
     assert "Description text" not in minified
     assert len(minified) < len(raw_svg)

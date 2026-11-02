@@ -21,7 +21,6 @@ from rig.image_drift.simplifier.report import (
 from rig.image_drift.simplifier.syntactic import (
     quantize_svg_coordinates,
     run_scour_pass,
-    run_svgo_pass,
     syntactic_minify_svg,
 )
 
@@ -37,7 +36,6 @@ __all__ = [
     "parse_path_d",
     "quantize_svg_coordinates",
     "run_scour_pass",
-    "run_svgo_pass",
     "serialize_path_d",
     "simplify_path_geometry",
     "simplify_svg_document",

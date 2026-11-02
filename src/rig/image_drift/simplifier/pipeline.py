@@ -22,7 +22,6 @@ from rig.image_drift.simplifier.svg_attrs import path_data
 from rig.image_drift.simplifier.syntactic import (
     quantize_svg_coordinates,
     run_scour_pass,
-    run_svgo_pass,
 )
 
 
@@ -51,7 +50,6 @@ def simplify_svg_document(
     tolerance: float = 0.5,
     use_geometric: bool = True,
     use_scour: bool = True,
-    use_svgo: bool = True,
     precision: int | None = None,
 ) -> str:
     """Execute multi-pass SVG simplification across geometric and syntactic tiers."""
@@ -77,13 +75,7 @@ def simplify_svg_document(
         current = run_scour_pass(current)
 
     # Pass 3: Viewbox-aware coordinate quantization
-    current = quantize_svg_coordinates(current, precision=precision)
-
-    # Pass 4: Production SVGO minification pass
-    if use_svgo:
-        current = run_svgo_pass(current)
-
-    return current
+    return quantize_svg_coordinates(current, precision=precision)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +94,6 @@ def optimize_svg_with_drift_gate(
     max_rmse: float = 1.0,
     max_iterations: int = 4,
     use_scour: bool = True,
-    use_svgo: bool = True,
     precision: int | None = None,
 ) -> GatedOutput:
     """Optimize an SVG with closed-loop visual regression gating via Playwright & SSIM."""
@@ -130,7 +121,6 @@ def optimize_svg_with_drift_gate(
                 tolerance=current_tolerance,
                 use_geometric=True,
                 use_scour=use_scour,
-                use_svgo=use_svgo,
                 precision=precision,
             )
 

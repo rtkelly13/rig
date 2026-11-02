@@ -33,7 +33,7 @@ def test_simplify_svg_document_reduces_nodes_and_bytes() -> None:
     initial_nodes = count_svg_path_nodes(svg)
     initial_bytes = len(svg.encode("utf-8"))
 
-    simplified = simplify_svg_document(svg, tolerance=1.0, use_geometric=True, use_scour=True, use_svgo=False)
+    simplified = simplify_svg_document(svg, tolerance=1.0, use_geometric=True, use_scour=True)
 
     final_nodes = count_svg_path_nodes(simplified)
     final_bytes = len(simplified.encode("utf-8"))
