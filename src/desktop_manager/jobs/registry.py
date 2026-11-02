@@ -163,6 +163,14 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             timeout_minutes=30,
         ),
         Job(
+            name="otel-collector",
+            description="Keep the local OTel collector listening on 127.0.0.1:4317/4318; prune its files past 7 days.",
+            argv=(env.script("otel-stack"), "collector", "ensure"),
+            triggers=both,
+            cadence=Cadence.EVERY_RUN,
+            timeout_minutes=5,
+        ),
+        Job(
             name="estate-prune-caches",
             description="Prune the uv, pnpm, NuGet http and Docker build caches, and Claude temp idle 7+ days.",
             argv=(env.script("estate"), "prune-caches", "--apply"),

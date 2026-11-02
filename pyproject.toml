@@ -36,6 +36,7 @@ dependencies = [
 rig = "rig.rig_cli:main"
 desktop-manager = "desktop_manager.cli:main"
 estate = "rig.estate.cli:main"
+otel-stack = "rig.otel_stack.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
 agent = "rig.agent_launcher.cli:agent_main"
