@@ -1,12 +1,13 @@
-import { Badge, Button, Input } from '@rtkelly-labs/design-system';
+import { Badge, Button } from '@rtkelly-labs/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { age, filterEntries, inView, isUnread, readiness, ref, reviewState, when } from './model';
+import { age, filterEntries, inView, isUnread, readiness, ref, reviewState } from './model';
 import type { Entry } from './model';
 import { itemUrl, navigate, updateQuery } from './router';
 import type { QueueView, Route } from './router';
 import type { QueueState } from './useQueue';
 import { Detail } from './Detail';
 import { Icon } from './Icon';
+import { QueueFilters } from './QueueFilters';
 
 const titles: Record<QueueView, string> = {
   inbox: 'Review inbox',
@@ -19,19 +20,30 @@ const titles: Record<QueueView, string> = {
 };
 export function Queue({ route, state }: { route: Route; state: QueueState }) {
   const columns = useRef<HTMLDivElement>(null);
-  const [listWidth, setListWidth] = useState(() => {
+  const [actualWidth, setActualWidth] = useState(320);
+  useEffect(() => {
+    const column = columns.current?.querySelector('.queue-column');
+    if (!column) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setActualWidth(Math.round(entry.contentRect.width));
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, []);
+  const [listWidth, setListWidth] = useState<number | null>(() => {
     try {
-      const saved = Number(localStorage.getItem('rig:queue-width'));
-      return Number.isFinite(saved) && saved >= 22 && saved <= 60 ? saved : 34;
+      const saved = Number(localStorage.getItem('rig:queue-width-px'));
+      return Number.isFinite(saved) && saved >= 260 && saved <= 560 ? saved : null;
     } catch {
-      return 34;
+      return null;
     }
   });
-  const resize = (width: number) => {
-    const next = Math.max(22, Math.min(60, width));
+  const resize = (width: number | null) => {
+    const next = width === null ? null : Math.max(260, Math.min(560, width));
     setListWidth(next);
     try {
-      localStorage.setItem('rig:queue-width', String(next));
+      if (next === null) localStorage.removeItem('rig:queue-width-px');
+      else localStorage.setItem('rig:queue-width-px', String(next));
     } catch {
       /* Storage may be disabled. */
     }
@@ -51,6 +63,13 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
   );
   const all = state.entries.filter((entry) => inView(entry, view));
   const repos = [...new Set(all.map((entry) => entry.item.repo))].sort();
+  const focused = Boolean(selected && route.query.get('layout') === 'focus');
+  const position = entries.findIndex((entry) => ref(entry.item) === selectedKey);
+  const queueUrl = `/triage/${view}${route.query.size ? `?${route.query}` : ''}`;
+  const move = (direction: number) => {
+    const next = entries[position + direction];
+    if (next) navigate(itemUrl(view, next.item.repo, next.item.number, route.query));
+  };
   const activePrs = state.entries.filter((entry) => inView(entry, 'inbox'));
   const { perform } = state;
 
@@ -88,7 +107,8 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       if (
-        (target instanceof Element && target.closest('dialog')) ||
+        (target instanceof Element &&
+          target.closest('dialog, [role="dialog"], [role="listbox"]')) ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
@@ -100,7 +120,9 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
         return;
       if (event.key === '/') {
         event.preventDefault();
-        document.getElementById('queue-search')?.focus();
+        if (window.matchMedia('(max-width: 900px)').matches && selected) navigate(queueUrl);
+        else if (focused) updateQuery('layout', '');
+        requestAnimationFrame(() => document.getElementById('queue-search')?.focus());
       }
       if (!['j', 'k'].includes(event.key) || !entries.length) return;
       event.preventDefault();
@@ -111,32 +133,72 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [entries, route.selected, select]);
+  }, [entries, route.selected, select, focused, selected, queueUrl]);
 
   return (
-    <section className="triage-page" aria-labelledby="queue-title">
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">Your development estate</span>
-          <h1 id="queue-title">
-            {titles[view]} <span>{all.length}</span>
-          </h1>
-          <p>
-            {view === 'pulls' || view === 'inbox'
-              ? 'New work and new changes that need your attention.'
-              : view === 'issues'
-                ? 'Find the next useful action across your repositories.'
-                : view === 'waiting'
-                  ? 'Decisions made. Select an item to watch, or refresh for updates.'
-                  : view === 'snoozed'
-                    ? 'Set aside until you explicitly resume it.'
-                    : 'Archived, merged and closed work. Your history stays intact.'}
-          </p>
-        </div>
+    <section
+      className={`triage-page ${selected ? 'has-selection' : ''}`}
+      data-layout={focused ? 'focus' : 'split'}
+      aria-labelledby="queue-title"
+    >
+      <div className="workspace-toolbar">
+        <h1 id="queue-title">
+          {titles[view]} <span>{all.length}</span>
+        </h1>
+        {selected ? (
+          <div className="reading-controls">
+            <Button
+              size="sm"
+              variant="inverse"
+              className="quiet-button back-to-queue"
+              href={queueUrl}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                navigate(queueUrl);
+              }}
+            >
+              <Icon name="queue" />
+              Back to inbox
+            </Button>
+            <span className="item-position">
+              {position >= 0 ? `${position + 1} of ${entries.length}` : 'Outside this view'}
+            </span>
+            <Button
+              size="sm"
+              variant="inverse"
+              className="quiet-button previous-item"
+              aria-label="Previous item"
+              disabled={position <= 0}
+              onClick={() => move(-1)}
+            >
+              <Icon name="arrow" />
+            </Button>
+            <Button
+              size="sm"
+              variant="inverse"
+              className="quiet-button"
+              aria-label="Next item"
+              disabled={!entries.length || position >= entries.length - 1}
+              onClick={() => move(1)}
+            >
+              <Icon name="arrow" />
+            </Button>
+            <Button
+              size="sm"
+              variant="inverse"
+              className="quiet-button layout-toggle"
+              aria-pressed={focused}
+              onClick={() => updateQuery('layout', focused ? '' : 'focus')}
+            >
+              {focused ? 'Split view' : 'Focus view'}
+            </Button>
+          </div>
+        ) : null}
         <Button
           size="sm"
           variant="inverse"
-          className="quiet-button refresh-button"
+          className="quiet-button workspace-refresh"
           pending={state.pending === '/refresh'}
           pendingLabel="Refreshing managed repositories"
           disabled={Boolean(state.pending && state.pending !== '/refresh')}
@@ -145,80 +207,6 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           <Icon name="refresh" />
           Refresh estate
         </Button>
-      </div>
-      {view === 'pulls' || view === 'inbox' ? (
-        <nav className="readiness-strip" aria-label="Filter by readiness">
-          <button
-            className={!route.query.get('status') && !route.query.get('read') ? 'selected' : ''}
-            onClick={() =>
-              navigate(
-                `${location.pathname}${route.query.get('repo') ? '?repo=' + encodeURIComponent(route.query.get('repo')!) : ''}`,
-              )
-            }
-          >
-            All inbox <span>{activePrs.length}</span>
-          </button>
-          <button
-            className={route.query.get('read') === 'unread' ? 'selected' : ''}
-            onClick={() =>
-              updateQuery('read', route.query.get('read') === 'unread' ? '' : 'unread')
-            }
-          >
-            Unread <span>{activePrs.filter(isUnread).length}</span>
-          </button>
-          {readiness.map((label, index) => (
-            <button
-              key={label}
-              className={route.query.get('status') === String(index) ? 'selected' : ''}
-              onClick={() => updateQuery('status', String(index))}
-            >
-              <span className={`status-dot status-${index}`} />
-              {label}
-              <span>{activePrs.filter((entry) => entry.item.readiness === index).length}</span>
-            </button>
-          ))}
-        </nav>
-      ) : null}
-      <div className="queue-tools">
-        <div className="search-field">
-          <Icon name="search" />
-          <Input
-            id="queue-search"
-            aria-label="Search queue"
-            placeholder="Search titles, repositories or #number…"
-            value={route.query.get('q') || ''}
-            onChange={(event) => updateQuery('q', event.target.value, true)}
-          />
-          <kbd>/</kbd>
-        </div>
-        <label className="select-field">
-          <span>Repository</span>
-          <select
-            aria-label="Repository"
-            value={route.query.get('repo') || ''}
-            onChange={(event) => updateQuery('repo', event.target.value)}
-          >
-            <option value="">All repositories</option>
-            {repos.map((repo) => (
-              <option key={repo}>{repo}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="queue-status">
-        <span>
-          {entries.length} {entries.length === 1 ? 'item' : 'items'}
-          {entries.length !== all.length ? ` of ${all.length}` : ''}
-          <span className="status-separator">/</span>Priority → readiness → size → age
-        </span>
-        <span>
-          {state.pending === '/watch'
-            ? 'Checking GitHub…'
-            : state.checked
-              ? `${state.checkedScope === 'estate' ? 'Estate refreshed' : 'Selected checked'} ${when(state.checked)}`
-              : 'Saved queue'}
-          <span className="keyboard-hint">j / k to navigate</span>
-        </span>
       </div>
       {state.error ? (
         <div role="alert" className="operation-message error-message">
@@ -234,85 +222,102 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
       <div
         ref={columns}
         className="triage-columns"
-        style={{ gridTemplateColumns: `minmax(240px, ${listWidth}%) 8px minmax(0, 1fr)` }}
+        style={
+          !focused && listWidth !== null
+            ? { gridTemplateColumns: `${listWidth}px 8px minmax(0, 1fr)` }
+            : undefined
+        }
       >
-        <div className="queue-list" aria-label="Triage queue" aria-busy={state.loading}>
-          {state.loading ? (
-            <div className="empty-state">Loading your saved queue…</div>
-          ) : (
-            <ol>
-              {entries.map((entry, index) => (
-                <li key={ref(entry.item)}>
-                  <a
-                    href={itemUrl(view, entry.item.repo, entry.item.number, route.query)}
-                    aria-current={route.selected === ref(entry.item) ? 'true' : undefined}
-                    onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      select(entry);
-                    }}
-                    className={`queue-row ${isUnread(entry) ? 'is-unread' : 'is-read'}`}
-                  >
-                    <span className="queue-rank">
-                      {isUnread(entry) ? (
-                        <span className="unread-dot" aria-label="Unread" />
-                      ) : (
-                        index + 1
-                      )}
-                    </span>
-                    <div className="queue-row-content">
-                      <div className="queue-row-title">
-                        <Icon name={entry.item.kind === 'pr' ? 'pull' : 'issue'} />
-                        <strong>{entry.item.title}</strong>
-                        {entry.item.priority < 4 ? (
-                          <Badge accent={entry.item.priority === 0 ? 'danger' : 'quiet'}>
-                            P{entry.item.priority}
-                          </Badge>
-                        ) : null}
+        <div className="queue-column">
+          <QueueFilters
+            route={route}
+            state={state}
+            repos={repos}
+            count={entries.length}
+            total={all.length}
+            readinessCounts={readiness.map(
+              (_, index) => activePrs.filter((entry) => entry.item.readiness === index).length,
+            )}
+          />
+          <div className="queue-list" aria-label="Triage queue" aria-busy={state.loading}>
+            {state.loading ? (
+              <div className="empty-state">Loading your saved queue…</div>
+            ) : (
+              <ol>
+                {entries.map((entry, index) => (
+                  <li key={ref(entry.item)}>
+                    <a
+                      href={itemUrl(view, entry.item.repo, entry.item.number, route.query)}
+                      aria-current={route.selected === ref(entry.item) ? 'true' : undefined}
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                          return;
+                        event.preventDefault();
+                        select(entry);
+                      }}
+                      className={`queue-row ${isUnread(entry) ? 'is-unread' : 'is-read'}`}
+                    >
+                      <span className="queue-rank">
+                        {isUnread(entry) ? (
+                          <span className="unread-dot" aria-label="Unread" />
+                        ) : (
+                          index + 1
+                        )}
+                      </span>
+                      <div className="queue-row-content">
+                        <div className="queue-row-title">
+                          <Icon name={entry.item.kind === 'pr' ? 'pull' : 'issue'} />
+                          <strong>{entry.item.title}</strong>
+                          {entry.item.priority < 4 ? (
+                            <Badge accent={entry.item.priority === 0 ? 'danger' : 'quiet'}>
+                              P{entry.item.priority}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <div className="queue-row-repo">
+                          {entry.item.repo}
+                          <span>#{entry.item.number}</span>
+                          <time dateTime={entry.item.created}>{age(entry.item.created)}</time>
+                        </div>
+                        <div className="queue-row-state">
+                          <span className={`status-dot status-${entry.item.readiness}`} />
+                          <span>
+                            {!['inbox', 'pulls', 'issues'].includes(view)
+                              ? reviewState(entry)
+                              : entry.item.kind === 'pr'
+                                ? readiness[entry.item.readiness]
+                                : reviewState(entry)}
+                          </span>
+                          {entry.item.kind === 'pr' ? (
+                            <span>{entry.item.lines.toLocaleString()} lines</span>
+                          ) : null}
+                          {entry.events.some((event) => event.action === 'note') ? (
+                            <span className="has-notes">Has notes</span>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="queue-row-repo">
-                        {entry.item.repo}
-                        <span>#{entry.item.number}</span>
-                        <time dateTime={entry.item.created}>{age(entry.item.created)}</time>
-                      </div>
-                      <div className="queue-row-state">
-                        <span className={`status-dot status-${entry.item.readiness}`} />
-                        <span>
-                          {!['inbox', 'pulls', 'issues'].includes(view)
-                            ? reviewState(entry)
-                            : entry.item.kind === 'pr'
-                              ? readiness[entry.item.readiness]
-                              : reviewState(entry)}
-                        </span>
-                        {entry.item.kind === 'pr' ? (
-                          <span>{entry.item.lines.toLocaleString()} lines</span>
-                        ) : null}
-                        {entry.events.some((event) => event.action === 'note') ? (
-                          <span className="has-notes">Has notes</span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </a>
-                </li>
-              ))}
-            </ol>
-          )}
-          {!state.loading && !entries.length ? (
-            <div className="empty-state">
-              <Icon name="queue" />
-              <h2>{all.length ? 'No matching items' : 'This queue is clear'}</h2>
-              <p>
-                {all.length
-                  ? 'Try a different search or repository filter.'
-                  : 'Refresh the estate to discover new work.'}
-              </p>
-              {all.length ? (
-                <button className="text-button" onClick={() => navigate(`/triage/${view}`)}>
-                  Clear filters
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {!state.loading && !entries.length ? (
+              <div className="empty-state">
+                <Icon name="queue" />
+                <h2>{all.length ? 'No matching items' : 'This queue is clear'}</h2>
+                <p>
+                  {all.length
+                    ? 'Try a different search or repository filter.'
+                    : 'Refresh the estate to discover new work.'}
+                </p>
+                {all.length ? (
+                  <button className="text-button" onClick={() => navigate(`/triage/${view}`)}>
+                    Clear filters
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
         <div
           className="column-resizer"
@@ -320,19 +325,21 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           tabIndex={0}
           aria-label="Resize item list"
           aria-orientation="vertical"
-          aria-valuemin={22}
-          aria-valuemax={60}
-          aria-valuenow={Math.round(listWidth)}
-          onDoubleClick={() => resize(34)}
+          aria-valuemin={260}
+          aria-valuemax={560}
+          aria-valuenow={actualWidth}
+          aria-valuetext={`${actualWidth} pixels`}
+          onDoubleClick={() => resize(null)}
           onKeyDown={(event) => {
             if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
               event.preventDefault();
               resize(
                 event.key === 'Home'
-                  ? 22
+                  ? 260
                   : event.key === 'End'
-                    ? 60
-                    : listWidth + (event.key === 'ArrowLeft' ? -2 : 2),
+                    ? 560
+                    : (columns.current?.querySelector('.queue-column')?.getBoundingClientRect()
+                        .width ?? 320) + (event.key === 'ArrowLeft' ? -20 : 20),
               );
             }
           }}
@@ -343,7 +350,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           onPointerMove={(event) => {
             if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
             const bounds = columns.current?.getBoundingClientRect();
-            if (bounds) resize(((event.clientX - bounds.left) / bounds.width) * 100);
+            if (bounds) resize(event.clientX - bounds.left);
           }}
           onPointerUp={(event) => {
             if (event.currentTarget.hasPointerCapture(event.pointerId))
@@ -360,7 +367,13 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
         ) : (
           <div className="detail-placeholder">
             <Icon name="pull" />
-            <h2>{route.selected ? 'Item not in the saved queue' : 'Choose your next review'}</h2>
+            <h2>
+              {state.loading
+                ? 'Loading saved item…'
+                : route.selected
+                  ? 'Item not in the saved queue'
+                  : 'Choose your next review'}
+            </h2>
             <p>
               {route.selected
                 ? 'Refresh the estate to fetch this item, or select another from the queue.'

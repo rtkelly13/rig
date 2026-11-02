@@ -20,6 +20,7 @@ from rig.image_drift.server import StudioServer
 from rig.triage import github, markdown, service, store
 from rig.triage.cli import app
 from rig.triage.models import Activity, Entry, Interaction, Item, rank
+from rig.typed_json import decode_json
 
 pytestmark = pytest.mark.ci
 
@@ -180,6 +181,7 @@ def test_paginated_github_and_registry(tmp_path: Path, monkeypatch: pytest.Monke
                                     {
                                         "number": n,
                                         "title": "PR",
+                                        "body": "## Reason\nKeep the workflow",
                                         "state": "OPEN",
                                         "createdAt": "2026-01-01T00:00:00Z",
                                         "updatedAt": "2026-01-02T00:00:00Z",
@@ -199,6 +201,7 @@ def test_paginated_github_and_registry(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(github, "run", run)
     result = github.fetch("owner/repo", "pr")
     assert [pr.number for pr in result] == [1, 2]
+    assert result[0].body == "## Reason\nKeep the workflow"
     assert result[0].priority == 1 and result[0].readiness == 0
     assert "--paginate" in calls[0] and "--slurp" in calls[0]
 
@@ -368,3 +371,37 @@ def test_spa_routes_serve_the_same_document(running: Running, path: str) -> None
     with pytest.raises(urllib.error.HTTPError) as error:
         urllib.request.urlopen(running.url + "/static/missing.js")
     assert error.value.code == 404
+
+
+def test_description_survives_observation_and_old_snapshots(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = json.dumps(
+        {
+            "number": 1,
+            "title": "PR",
+            "state": "OPEN",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-02T00:00:00Z",
+            "labels": [],
+            "body": "Fresh description",
+            "headRefOid": "a" * 40,
+        }
+    )
+    monkeypatch.setattr(github, "run", lambda _args: raw)
+    assert github.observe(item()).body == "Fresh description"
+    assert (
+        decode_json(
+            Item,
+            json.dumps(
+                {
+                    "repo": "owner/repo",
+                    "number": 1,
+                    "kind": "pr",
+                    "title": "Old snapshot",
+                    "state": "OPEN",
+                    "created": "2026-01-01T00:00:00Z",
+                    "updated": "2026-01-01T00:00:00Z",
+                }
+            ),
+        ).body
+        is None
+    )

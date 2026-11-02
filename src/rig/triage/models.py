@@ -37,6 +37,7 @@ class Item:
     readiness: int = 3
     lines: int = 0
     in_scope: bool = True
+    body: str | None = None
 
     @property
     def ref(self) -> str:

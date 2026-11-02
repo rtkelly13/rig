@@ -65,6 +65,7 @@ class Node:
     merge_state_status: Annotated[str, Field(alias="mergeStateStatus")] = "UNKNOWN"
     additions: int = 0
     deletions: int = 0
+    body: str | None = None
 
     def item(self, repo: str, kind: Kind) -> Item:
         priorities = [
@@ -88,6 +89,7 @@ class Node:
             min(priorities, default=4),
             readiness if kind == "pr" else 0,
             self.additions + self.deletions,
+            body=self.body,
         )
 
 
@@ -112,7 +114,7 @@ class Page:
     errors: list[object] = field(default_factory=list[object])
 
 
-COMMON_FIELDS = "number title state createdAt updatedAt labels(first:100) { nodes { name } }"
+COMMON_FIELDS = "number title body state createdAt updatedAt labels(first:100) { nodes { name } }"
 PR_FIELDS = "headRefOid isDraft mergeStateStatus additions deletions"
 
 
@@ -149,7 +151,7 @@ def fetch(repo: str, kind: Kind) -> list[Item]:
 def observe(item: Item) -> Item:
     """Explicit lookup distinguishes merged/closed from a missing open-list entry."""
     command = "pr" if item.kind == "pr" else "issue"
-    fields = "number,title,state,createdAt,updatedAt,labels"
+    fields = "number,title,body,state,createdAt,updatedAt,labels"
     if item.kind == "pr":
         fields += ",headRefOid,isDraft,mergeStateStatus,additions,deletions"
     raw = run([command, "view", str(item.number), "--repo", item.repo, "--json", fields])
@@ -171,6 +173,7 @@ class ViewNode:
     merge_state_status: Annotated[str, Field(alias="mergeStateStatus")] = "UNKNOWN"
     additions: int = 0
     deletions: int = 0
+    body: str | None = None
 
     def normalized(self) -> Node:
         return Node(
@@ -185,6 +188,7 @@ class ViewNode:
             self.merge_state_status,
             self.additions,
             self.deletions,
+            self.body,
         )
 
 

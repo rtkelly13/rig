@@ -16,6 +16,7 @@ import type { Action, Entry, Event } from './model';
 import type { QueueState } from './useQueue';
 import { Icon } from './Icon';
 import { updateQuery } from './router';
+import { MarkdownContent } from './MarkdownContent';
 
 const labels: Record<string, string> = {
   opened: 'Marked read',
@@ -67,7 +68,9 @@ function EventRow({ event }: { event: Event }) {
               <pre>{event.note}</pre>
             </details>
           ) : (
-            <p className="event-body">{event.note}</p>
+            <div className="event-body">
+              <MarkdownContent>{event.note}</MarkdownContent>
+            </div>
           )
         ) : null}
       </div>
@@ -109,6 +112,12 @@ export function Detail({
   const events = [...entry.events]
     .filter((event) => allActivity || !event.actor.includes('[bot]'))
     .sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
+  const conversation = events.filter(
+    (event) => event.action.startsWith('github:') || event.action === 'note',
+  );
+  const history = events.filter(
+    (event) => !event.action.startsWith('github:') && event.action !== 'note',
+  );
   const record = async (action: Action) => {
     setSavingAction(action);
     const saved = await state.perform(
@@ -226,57 +235,95 @@ export function Detail({
           </dd>
         </div>
       </dl>
-      <section
-        className={`review-callout ${changed ? 'review-changed' : ''}`}
-        aria-label="Review state"
-      >
-        <div className="callout-heading">
-          <Icon name={open ? 'pull' : 'check'} />
-          <h3>
-            {!open
-              ? reviewState(entry)
-              : changed
-                ? 'A new commit needs your review'
-                : discussion
-                  ? 'New discussion needs your attention'
-                  : decision
-                    ? 'Waiting for the next change'
-                    : item.kind === 'pr'
-                      ? 'Your review is next'
-                      : 'Ready for your triage'}
-          </h3>
+      {item.head ? (
+        <div className="head-commit">
+          <span>Head</span>
+          <code title={item.head}>{item.head.slice(0, 12)}</code>
+          <button
+            aria-label="Copy head SHA"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(item.head);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              } catch {
+                setCopied(false);
+              }
+            }}
+          >
+            <Icon name={copied ? 'check' : 'copy'} />
+            {copied ? 'Copied' : 'Copy'}
+          </button>
         </div>
-        <p>
-          {!open
-            ? 'Your notes and decisions remain in the history below.'
-            : changed
-              ? 'Your previous decision belongs to an older head. Review this commit before recording another decision.'
-              : discussion
-                ? 'A human reply arrived after your last decision. Read the conversation and decide what happens next.'
-                : decision
-                  ? 'Your decision is recorded for this head. Keep this item open while waiting for an update or merge.'
-                  : 'Read the changes and checks on GitHub, then record your decision here.'}
-        </p>
-        {item.head ? (
-          <div className="head-commit">
-            <span>Head</span>
-            <code title={item.head}>{item.head.slice(0, 12)}</code>
-            <button
-              aria-label="Copy head SHA"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(item.head);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
-                } catch {
-                  setCopied(false);
-                }
-              }}
-            >
-              <Icon name={copied ? 'check' : 'copy'} />
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
+      ) : null}
+      <section className="item-description" aria-labelledby="description-heading">
+        <h3 id="description-heading">Description</h3>
+        {item.body == null ? (
+          <p className="empty-message">
+            {state.pending === '/watch'
+              ? 'Loading the description from GitHub…'
+              : 'Description is not in the saved snapshot. Use Check GitHub to fetch it.'}
+          </p>
+        ) : item.body.trim() ? (
+          <MarkdownContent>{item.body}</MarkdownContent>
+        ) : (
+          <p className="empty-message">No description provided.</p>
+        )}
+      </section>
+
+      {changed || discussion || decision || !open ? (
+        <>
+          <section
+            className={`review-callout ${changed ? 'review-changed' : ''}`}
+            aria-label="Review state"
+          >
+            <div className="callout-heading">
+              <Icon name={open ? 'pull' : 'check'} />
+              <h3>
+                {!open
+                  ? reviewState(entry)
+                  : changed
+                    ? 'A new commit needs your review'
+                    : discussion
+                      ? 'New discussion needs your attention'
+                      : decision
+                        ? 'Waiting for the next change'
+                        : item.kind === 'pr'
+                          ? 'Your review is next'
+                          : 'Ready for your triage'}
+              </h3>
+            </div>
+            <p>
+              {!open
+                ? 'Your notes and decisions remain in the history below.'
+                : changed
+                  ? 'Your previous decision belongs to an older head. Review this commit before recording another decision.'
+                  : discussion
+                    ? 'A human reply arrived after your last decision. Read the conversation and decide what happens next.'
+                    : decision
+                      ? 'Your decision is recorded for this head. Keep this item open while waiting for an update or merge.'
+                      : 'Read the changes and checks on GitHub, then record your decision here.'}
+            </p>
+          </section>
+        </>
+      ) : null}
+      <section className="activity-section" aria-labelledby="activity-heading">
+        <div className="section-heading">
+          <h3 id="activity-heading">Conversation</h3>
+          <button
+            className="text-button"
+            onClick={() => updateQuery('activity', allActivity ? '' : 'all')}
+          >
+            {allActivity ? 'Hide bot activity' : 'Show bot activity'}
+          </button>
+        </div>
+        <ol className="activity-list">
+          {conversation.map((event) => (
+            <EventRow key={event.id} event={event} />
+          ))}
+        </ol>
+        {!conversation.length ? (
+          <p className="empty-message">No discussion yet. Notes and GitHub replies appear here.</p>
         ) : null}
       </section>
       <section className="decision-section" aria-labelledby="decision-heading">
@@ -341,27 +388,16 @@ export function Detail({
           These are local triage decisions. Post reviews and merge on GitHub.
         </p>
       </section>
-      <section className="activity-section" aria-labelledby="activity-heading">
-        <div className="section-heading">
-          <h3 id="activity-heading">Activity</h3>
-          <button
-            className="text-button"
-            onClick={() => updateQuery('activity', allActivity ? '' : 'all')}
-          >
-            {allActivity ? 'Hide bot activity' : 'Show bot activity'}
-          </button>
-        </div>
+      <details className="technical-history">
+        <summary>
+          Local triage history <span>{history.length}</span>
+        </summary>
         <ol className="activity-list">
-          {events.map((event) => (
+          {history.map((event) => (
             <EventRow key={event.id} event={event} />
           ))}
         </ol>
-        {!events.length ? (
-          <p className="empty-message">
-            No interactions yet. Your first decision will start this history.
-          </p>
-        ) : null}
-      </section>
+      </details>
       <div className="detail-footer">
         <span>Updated {when(item.updated)}</span>
         <Button

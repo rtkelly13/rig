@@ -46,9 +46,9 @@ function App() {
   }, []);
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return localStorage.getItem('rig:sidebar') === 'collapsed';
+      return localStorage.getItem('rig:sidebar') !== 'expanded';
     } catch {
-      return false;
+      return true;
     }
   });
   useEffect(() => {
@@ -193,7 +193,7 @@ function App() {
           </button>
         </div>
       </header>
-      <aside id="rig-sidebar" className="app-sidebar">
+      <aside id="rig-sidebar" className="app-sidebar" data-compact={collapsed || compactNavigation}>
         <div className="workspace-label">
           <span className="workspace-avatar">RK</span>
           <div>

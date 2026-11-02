@@ -12,6 +12,7 @@ export interface Item {
   readiness: number;
   lines: number;
   in_scope: boolean;
+  body: string | null;
 }
 export interface Event {
   id: number;

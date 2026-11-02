@@ -43,6 +43,8 @@ const assets = [
   ['@fontsource-variable/space-grotesk/LICENSE', 'display.LICENSE.txt'],
   ['@fontsource/ibm-plex-mono/LICENSE', 'mono.LICENSE.txt'],
   ['@rtkelly-labs/design-system/LICENSE', 'design-system.LICENSE.txt'],
+  ['react-markdown/license', 'react-markdown.LICENSE.txt'],
+  ['remark-gfm/license', 'remark-gfm.LICENSE.txt'],
 ];
 for (const [source, name] of assets)
   await copyFile(path.join(root, 'node_modules', source), path.join(output, name));

@@ -45,6 +45,10 @@ def browser_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bro
             1,
             0,
             6,
+            body=(
+                "## Why this change\n\nRestore the first workflow.\n\n"
+                "- Keep the context\n- Preserve drafts\n\n<script>window.injected = true</script>"
+            ),
         ),
         Item(
             "owner/repo",
@@ -89,7 +93,9 @@ def test_deep_links_filters_reload_and_history_are_one_document(browser_app: Bro
     assert page.evaluate("window.rigDocumentSentinel") == 42
     page.go_back()
     expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
-    expect(page.get_by_role("combobox", name="Repository", exact=True)).to_have_value("owner/repo")
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    expect(page.get_by_role("combobox", name="Repository", exact=True)).to_have_text("owner/repo")
+    page.keyboard.press("Escape")
     page.get_by_role("textbox", name="Search queue").fill("first")
     expect(page).to_have_url(url + "/triage/inbox/owner/repo/1?repo=owner%2Frepo&q=first")
     page.reload()
@@ -172,6 +178,7 @@ def test_workspace_layout_controls_and_external_links(browser_app: BrowserApp) -
     expect(page.get_by_role("link", name="Open PR on GitHub", exact=True)).to_have_attribute(
         "href", "https://github.com/owner/repo/pull/1"
     )
+    page.get_by_role("button", name="Expand sidebar", exact=True).click()
     initial_width = page.locator(".detail-pane").bounding_box()
     assert initial_width
     page.get_by_role("button", name="Collapse sidebar", exact=True).click()
@@ -181,7 +188,7 @@ def test_workspace_layout_controls_and_external_links(browser_app: BrowserApp) -
     separator = page.get_by_role("separator", name="Resize item list")
     separator.focus()
     page.keyboard.press("Home")
-    expect(separator).to_have_attribute("aria-valuenow", "22")
+    expect(separator).to_have_attribute("aria-valuenow", "260")
     wider = page.locator(".detail-pane").bounding_box()
     assert wider and wider["width"] > expanded_width["width"]
     handle = separator.bounding_box()
@@ -190,8 +197,9 @@ def test_workspace_layout_controls_and_external_links(browser_app: BrowserApp) -
     page.mouse.down()
     page.mouse.move(handle["x"] + 100, handle["y"] + 30)
     page.mouse.up()
+    expect(separator).not_to_have_attribute("aria-valuenow", "260")
     width_after_drag = separator.get_attribute("aria-valuenow")
-    assert width_after_drag and int(width_after_drag) > 22
+    assert width_after_drag and int(width_after_drag) > 260
     page.reload()
     expect(separator).to_have_attribute("aria-valuenow", width_after_drag)
     expect(page.get_by_role("button", name="Expand sidebar", exact=True)).to_be_visible()
@@ -221,6 +229,7 @@ def test_collapsed_sidebar_labels_support_hover_focus_and_responsive_rail(browse
     page.goto(url + "/triage/inbox/owner/repo/1")
     inbox = page.get_by_role("navigation", name="Rig navigation").get_by_role("link", name="Inbox", exact=True)
     tooltip = page.locator('[data-slot="tooltip"]')
+    page.get_by_role("button", name="Expand sidebar", exact=True).click()
     page.get_by_role("button", name="Collapse sidebar", exact=True).click()
     inbox.hover()
     expect(tooltip).to_be_visible()
@@ -241,6 +250,7 @@ def test_collapsed_sidebar_labels_support_hover_focus_and_responsive_rail(browse
     inbox.hover()
     expect(tooltip).to_have_count(0)
     page.set_viewport_size({"width": 820, "height": 900})
+    expect(page.locator(".app-sidebar")).to_have_attribute("data-compact", "true")
     inbox.focus()
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("Tab")
@@ -248,3 +258,141 @@ def test_collapsed_sidebar_labels_support_hover_focus_and_responsive_rail(browse
     expect(tooltip).to_have_text("Inbox")
     inbox.click()
     expect(page).to_have_url(url + "/triage/inbox")
+
+
+def test_review_workspace_ratios_focus_content_and_mobile_navigation(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.goto(url + "/triage/inbox/owner/repo/1?repo=owner%2Frepo")
+    expect(page.get_by_role("heading", name="Why this change")).to_be_visible()
+    assert page.evaluate("window.injected === undefined")
+    expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_visible()
+    for width, target in ((1280, 908), (1440, 1048), (1920, 1488)):
+        page.set_viewport_size({"width": width, "height": 1000})
+        pane = page.locator(".detail-pane").bounding_box()
+        assert pane and abs(pane["width"] - target) < 2
+        assert pane["y"] <= 112
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    notes = page.get_by_role("textbox", name="Review notes")
+    notes.fill("Keep this while focusing")
+    page.locator(".detail-pane").evaluate("element => element.scrollTop = 100")
+    page.get_by_role("button", name="Focus view", exact=True).click()
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1?repo=owner%2Frepo&layout=focus")
+    expect(page.locator(".queue-column")).not_to_be_visible()
+    assert page.locator(".detail-pane").evaluate("element => element.scrollTop") == 100
+    expect(notes).to_have_value("Keep this while focusing")
+    page.reload()
+    expect(page.locator(".queue-column")).not_to_be_visible()
+    expect(notes).to_have_value("Keep this while focusing")
+    page.get_by_role("button", name="Next item", exact=True).click()
+    expect(page.get_by_role("heading", name="<script> must stay text", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Previous item", exact=True).click()
+    expect(notes).to_have_value("Keep this while focusing")
+    page.get_by_role("button", name="Split view", exact=True).click()
+    expect(page.locator(".queue-column")).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(page.locator(".queue-column")).not_to_be_visible()
+    expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
+    assert page.locator(".detail-pane").bounding_box()["y"] <= 112
+    page.get_by_role("link", name="Back to inbox", exact=True).click()
+    expect(page.locator(".queue-column")).to_be_visible()
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    expect(page.get_by_role("combobox", name="Repository", exact=True)).to_have_text("owner/repo")
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_queue_filters_stay_compact_and_preserve_selection(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
+    column = page.locator(".queue-column").bounding_box()
+    listing = page.locator(".queue-list").bounding_box()
+    assert column and listing and listing["y"] - column["y"] <= 88
+    assert listing["height"] >= column["height"] * 0.8
+    trigger = page.get_by_role("button", name="Queue filters", exact=True)
+    trigger.click()
+    dialog = page.get_by_role("dialog", name="Queue filters", exact=True)
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("combobox", name="Repository", exact=True).click()
+    page.get_by_role("option", name="owner/repo", exact=True).click()
+    dialog.get_by_role("combobox", name="Readiness", exact=True).click()
+    page.get_by_role("option", name="Clean (1)", exact=True).click()
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1?repo=owner%2Frepo&status=0")
+    page.keyboard.press("j")
+    expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
+    dialog.get_by_role("button", name="Done", exact=True).click()
+    expect(dialog).not_to_be_visible()
+    expect(trigger).to_be_focused()
+    expect(page.locator(".filter-summary")).to_have_text("owner/repo, Clean")
+    page.reload()
+    expect(page.locator(".filter-summary")).to_have_text("owner/repo, Clean")
+    trigger.click()
+    expect(dialog.get_by_role("combobox", name="Readiness", exact=True)).to_have_text("Clean (1)")
+    dialog.get_by_role("checkbox", name="Unread only", exact=True).check()
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1?repo=owner%2Frepo&status=0&read=unread")
+    page.keyboard.press("Escape")
+    expect(trigger).to_be_focused()
+    page.get_by_role("button", name="Clear queue filters", exact=True).click()
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("link", name="Back to inbox", exact=True).click()
+    trigger.click()
+    expect(dialog).to_be_visible()
+    bounds = dialog.bounding_box()
+    assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 390
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_filter_selects_keep_the_parent_open_and_fit_both_themes(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Queue filters", exact=True)
+    repository = dialog.get_by_role("combobox", name="Repository", exact=True)
+    expect(repository).to_have_text("All repositories")
+    expect(dialog.get_by_role("combobox", name="Readiness", exact=True)).to_have_text("Any readiness")
+    repository.click()
+    expect(page.get_by_role("listbox", name="Repository", exact=True)).to_be_visible()
+    page.keyboard.press("j")
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("listbox", name="Repository", exact=True)).not_to_be_visible()
+    expect(dialog).to_be_visible()
+    expect(repository).to_be_focused()
+    repository.press("ArrowDown")
+    expect(page.get_by_role("listbox", name="Repository", exact=True)).to_be_visible()
+    expect(page.get_by_role("option", name="All repositories", exact=True)).to_be_focused()
+    page.keyboard.press("End")
+    expect(page.get_by_role("option", name="owner/repo", exact=True)).to_be_focused()
+    expect(page.get_by_role("option", name="owner/repo", exact=True)).to_have_attribute("data-highlighted", "")
+    page.keyboard.press("Enter")
+    expect(repository).to_have_text("owner/repo")
+    expect(dialog).to_be_visible()
+    repository.click()
+    page.get_by_role("option", name="All repositories", exact=True).click()
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/1")
+    for theme in ("midnight", "sketch"):
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        repository.click()
+        popup = page.locator('[data-slot="select-popup"]')
+        expect(popup).to_be_visible()
+        expected_background = page.evaluate("""() => {
+            const probe = document.createElement('div');
+            probe.style.backgroundColor = 'var(--ds-surface-raised)';
+            document.body.append(probe);
+            const value = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return value;
+        }""")
+        expect(popup).to_have_css("background-color", expected_background)
+        page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("link", name="Back to inbox", exact=True).click()
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    page.get_by_role("combobox", name="Repository", exact=True).click()
+    expect(page.locator('[data-slot="select-popup"]')).to_be_visible()
+    bounds = page.locator('[data-slot="select-popup"]').bounding_box()
+    assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 390
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
