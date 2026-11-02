@@ -283,9 +283,9 @@ def test_windows_that_create_groups_run_before_windows_that_only_join():
         ("believe.com \u2013 Calendar - Week of 28 September 2026", "Google"),
         ("Budget - Google Sheets", "Google"),
         ("worktrees - Google Search", "Google"),
-        ("Gemini", "Google"),
-        ("Draft the retro - Gemini", "Google"),
-        ("Cross-Language Profiling - Google Gemini", "Google"),
+        ("Gemini", "AI"),
+        ("Draft the retro - Gemini", "AI"),
+        ("Cross-Language Profiling - Google Gemini", "AI"),
         ("Q3 plan - Asana", "Asana"),
         ("\u25cf Q3 plan - Asana", "Asana"),
         ("Home - Asana", "Asana"),
@@ -313,7 +313,7 @@ def test_site_comes_from_the_title_and_calls_never_group(title: str, site: str |
         ("Rights App Merge Path", "www.claude.ai", "Claude"),
         ("Q3 roadmap", "app.asana.com", "Asana"),
         ("Budget", "docs.google.com", "Google"),
-        ("Draft the retro", "gemini.google.com", "Google"),
+        ("Draft the retro", "gemini.google.com", "AI"),
         ("Search", "www.google.com", "Google"),
         ("Some page", "notgoogle.com", None),
         ("Board", "sentric.youtrack.cloud", "YouTrack"),
@@ -449,9 +449,9 @@ def test_github_url_names_the_repo_a_title_does_not() -> None:
         "https://github.com/rtkelly13",
     ],
 )
-def test_github_pages_without_a_repo_do_not_name_one(url: str) -> None:
+def test_github_pages_without_a_repo_group_as_dev(url: str) -> None:
     plan = plan_groups([window(tab("Page", url=url), tab("Page", url=url))], current_desktop=1)
-    assert moves(plan) == []
+    assert [title for _, title, _ in moves(plan)] == ["Dev", "Dev"]
 
 
 @pytest.mark.parametrize(
@@ -477,3 +477,20 @@ def test_longest_declared_vercel_name_wins() -> None:
     assert DS_VERCEL.slug_for("https://design-system-storybook-abc.vercel.app/") == "rtkelly-labs/design-system"
     assert DS_VERCEL.slug_for("https://design-systemx.vercel.app/") is None
     assert DS_VERCEL.slug_for("https://ds-review-eta.vercel.app/") is None
+
+
+@pytest.mark.parametrize(
+    ("host", "site"),
+    [
+        ("www.npmjs.com", "Dev"),
+        ("docs.renovatebot.com", "Dev"),
+        ("vercel.com", "Dev"),
+        ("chatgpt.com", "AI"),
+        ("gemini.google.com", "AI"),
+        ("docs.google.com", "Google"),
+        ("www.plex.tv", None),
+        ("meet.google.com", None),
+    ],
+)
+def test_configured_site_groups_take_the_longest_domain(host: str, site: str | None) -> None:
+    assert site_of("Some page", host) == site

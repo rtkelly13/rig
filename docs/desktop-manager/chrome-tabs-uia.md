@@ -47,8 +47,13 @@ desktop-manager chrome-tabs uninstall
   home pages) is keyed by its repo, titled `owner/repo` when two owners share a
   repo name;
 - **sites**: `Google` (Gmail, Calendar, Docs, Sheets, Slides, Drive, Search),
-  `Asana`, `YouTrack` (`… : PLAT-123` and YouTrack pages) and `Claude`
-  (artifacts and the claude.ai shells).
+  `Asana`, `YouTrack` (`… : PLAT-123` and YouTrack pages), `Claude`
+  (artifacts and the claude.ai shells), `AI` (ChatGPT, OpenAI, Gemini,
+  opencode) and `Dev` (developer tools and docs: npm, NuGet, Vercel, Renovate
+  and the like, and GitHub pages that name no repo). Title shapes are rules in
+  code. Hosts are listed per group in `config/chrome-site-groups.json`: add a
+  domain there to put a site in a group. A host joins the group of the longest
+  domain it equals or ends with, so `gemini.google.com` is AI, not Google.
 
 UIA gives titles, not URLs, so a bare title such as a Claude artifact's name
 says nothing about its site. Titles that match no rule are looked up in the

@@ -33,7 +33,8 @@ on most pages (optionally `@sha`, or a trailing `· GitHub`), and
 Sites come from the title shapes `site_rules` knows, the sites' own shells, and
 failing those the tab's host: its URL's where the driver reports one (macOS),
 else the host history ties the title to (`hosts`), which is how a claude.ai
-artifact, titled with its own name alone, is found.
+artifact, titled with its own name alone, is found. Hosts map to sites through
+`config/chrome-site-groups.json` (`site_hosts`).
 
 A tab's URL can name its repo too: a `github.com/owner/repo/...` page whose
 title does not, or a local app or `*.vercel.app` deployment its project declares
@@ -49,6 +50,7 @@ from dataclasses import dataclass, field
 from typing import override
 from urllib.parse import urlsplit
 
+from desktop_manager.chrome.site_hosts import SiteHosts, default_site_hosts
 from desktop_manager.chrome.site_rules import identify, is_call
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup
 from rig.workspace.url_owners import UrlOwners
@@ -67,21 +69,11 @@ _SITE_OF_RULE = {
 }
 #: Titles `identify` leaves unkeyed (app shells, lists, searches) that still belong to a site.
 _SITE_TITLES: dict[str, re.Pattern[str]] = {
-    "Google": re.compile(
-        r" - Google (?:Search|Docs|Sheets|Slides|Forms|Drive)$"
-        r"| - (?:Gmail|Google Calendar|(?:Google )?Gemini)$|^(?:Google )?Gemini$"
-    ),
+    "Google": re.compile(r" - Google (?:Search|Docs|Sheets|Slides|Forms|Drive)$| - (?:Gmail|Google Calendar)$"),
+    "AI": re.compile(r"(?:^| - )(?:Google )?Gemini$|^ChatGPT$"),
     "Asana": re.compile(r"(?:^| - )Asana$"),
     "YouTrack": re.compile(r"\bYouTrack\b"),
     "Claude": re.compile(r"(?:^| - )Claude(?: Code)?$"),
-}
-#: Sites by the host history ties a title to, for titles that name no site.
-_SITE_HOSTS: dict[str, str] = {
-    "claude.ai": "Claude",
-    "google.com": "Google",
-    "app.asana.com": "Asana",
-    "youtrack.cloud": "YouTrack",
-    "myjetbrains.com": "YouTrack",
 }
 #: Hosts whose tabs may be a live call, whatever their title.
 _CALL_HOSTS = ("meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com", "whereby.com", "meet.jit.si")
@@ -120,14 +112,12 @@ def site_of(title: str, host: str | None = None) -> str | None:
     return site_of_host(host) if host is not None else None
 
 
-def site_of_host(host: str) -> str | None:
+def site_of_host(host: str, sites: SiteHosts | None = None) -> str | None:
+    """The site group a host belongs to, from `config/chrome-site-groups.json`; calls never group."""
     name = host.lower()
     if any(name == call or name.endswith("." + call) for call in _CALL_HOSTS):
         return None
-    for domain, site in _SITE_HOSTS.items():
-        if name == domain or name.endswith("." + domain):
-            return site
-    return None
+    return (sites or default_site_hosts()).site_for(name)
 
 
 #: First path segments of github.com pages that are not `owner/repo`.

@@ -27,10 +27,12 @@ from __future__ import annotations
 import time
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from desktop_manager.chrome.driver import CloseOutcome, GroupOutcome, MoveOutcome, SavedDeleteOutcome
 from desktop_manager.chrome.drivers import macos_ax, macos_jxa
+from desktop_manager.chrome.drivers.macos_ax import AXNode
 from desktop_manager.chrome.drivers.macos_jxa import (
     SELECT_ACTION,
     ChromeMacError,
@@ -56,6 +58,13 @@ from desktop_manager.chrome.saved_groups import SavedGroup
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, WindowRect
 
 _POLL_SECONDS = 0.05
+_READ_ATTEMPTS = 4
+
+
+@dataclass(frozen=True, slots=True)
+class _Read:
+    snapshot: Snapshot
+    ax_windows: tuple[AXNode, ...]
 
 
 def _rect(raw: JxaWindow) -> WindowRect | None:
@@ -119,18 +128,33 @@ class ChromeMac:
             raise ChromeMacError("Cannot identify Chrome's foreground window")
         return front.id
 
-    def list_windows(self) -> list[ChromeWindow]:
+    def _bracketed_read(self) -> _Read:
+        """A snapshot and the AX windows read while it held.
+
+        A second snapshot brackets the AX read: stable IDs and ordering let identical
+        titles map positionally without confusing two tabs. A live page (a PR, a
+        dashboard) can retitle mid-read, so an unsettled read is retried a few times
+        before the AX evidence is dropped and every tab is left protected."""
         current = self.snapshot()
+        for _ in range(_READ_ATTEMPTS):
+            if not current.windows:
+                return _Read(current, ())
+            try:
+                ax_windows = macos_ax.read_windows(current.pid)
+            except (OSError, macos_ax.AccessibilityUnavailableError):
+                return _Read(current, ())
+            after = self.snapshot()
+            if after == current:
+                return _Read(current, ax_windows)
+            current = after
+            time.sleep(_POLL_SECONDS)
+        return _Read(current, ())
+
+    def list_windows(self) -> list[ChromeWindow]:
+        read = self._bracketed_read()
+        current, ax_windows = read.snapshot, read.ax_windows
         if not current.windows:
             return []
-        try:
-            ax_windows = macos_ax.read_windows(current.pid)
-        except (OSError, macos_ax.AccessibilityUnavailableError):
-            ax_windows = ()
-        # A second snapshot brackets the AX read. Stable IDs and ordering let
-        # identical titles map positionally without confusing two tabs.
-        if ax_windows and self.snapshot() != current:
-            ax_windows = ()
         profiles = self.profiles()
         windows: list[ChromeWindow] = []
         seen_windows: set[int] = set()

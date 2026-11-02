@@ -67,6 +67,10 @@ type-ratchet = { workspace = true }
 [tool.hatch.build.targets.wheel]
 packages = ["src/desktop_manager", "src/repo_health", "src/rig", "src/shared_utilities"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# The installed chrome-tabs snapshot has no checkout; site_hosts falls back to this copy.
+"config/chrome-site-groups.json" = "desktop_manager/chrome/chrome-site-groups.json"
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages/type-ratchet/tests"]
 pythonpath = ["src"]

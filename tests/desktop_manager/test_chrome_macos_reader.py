@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from dataclasses import replace
+from itertools import cycle
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -353,12 +354,21 @@ def test_stable_duplicate_tab_titles_use_verified_order(monkeypatch: pytest.Monk
     assert [tab.runtime_id for tab in result] == [(701,), (702,)]
 
 
-def test_native_state_changes_during_ax_read_protect_tabs(monkeypatch: pytest.MonkeyPatch) -> None:
-    first = snapshot("Before")
-    after = snapshot("After")
+def test_native_state_that_keeps_changing_protects_tabs(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, after = snapshot("Before"), snapshot("After")
     reader = driver(monkeypatch, first, (ax_window("Before"),))
-    monkeypatch.setattr(macos_jxa, "run_jxa", Mock(side_effect=[first, after]))
+    monkeypatch.setattr(macos_jxa, "run_jxa", Mock(side_effect=cycle([first, after])))
+    monkeypatch.setattr(macos.time, "sleep", lambda seconds: None)
     assert reader.list_windows()[0].tabs[0].pinned
+
+
+def test_a_read_that_settles_on_retry_keeps_its_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, after = snapshot("Before"), snapshot("After")
+    reader = driver(monkeypatch, first, (ax_window("After"),))
+    monkeypatch.setattr(macos_jxa, "run_jxa", Mock(side_effect=[first, after, after]))
+    monkeypatch.setattr(macos.time, "sleep", lambda seconds: None)
+    tab = reader.list_windows()[0].tabs[0]
+    assert tab.title == "After" and not tab.pinned
 
 
 def test_group_suffix_without_header_does_not_allow_mutation(monkeypatch: pytest.MonkeyPatch) -> None:
