@@ -37,7 +37,7 @@ parameter GitHub adds has to be stated rather than inherited.
 
 Until #343, `align_github_ruleset` returned `already_active` as soon as a ruleset with the right name
 was active, so its `PUT` path was unreachable: a repo got the payload once, on creation, and never
-again. Every later change to `build_ruleset_payload` or `REPO_REQUIRED_CHECKS_MAP` stopped at the
+again. Every later change to `build_ruleset_payload` or the required-checks map stopped at the
 repos that already had a ruleset, while `enforce` reported them aligned.
 
 `design-system` ran like that for months: no `required_status_checks` (not even `ci`), no

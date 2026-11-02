@@ -10,7 +10,6 @@ from typer.testing import CliRunner
 from rig.repo_governance.align_repo_conventions import (
     AGENTS_CONVENTIONS_HEADING,
     EXPECTED_AGENTS_CONVENTIONS,
-    REPO_REQUIRED_CHECKS_MAP,
     align_agents_md,
     align_github_repo_settings,
     align_npmrc,
@@ -32,14 +31,23 @@ from rig.repo_governance.github_rulesets import (
     RepoSettingsResult,
     RulesetInspection,
     align_github_ruleset,
+    registered_required_checks,
     ruleset_drift,
 )
 from rig.repo_governance.gitignore_manager import GitignoreInspection
-from rig.repo_governance.policy_config import PolicyConfig
+from rig.repo_governance.policy_config import PolicyConfig, load_policy_config
 from rig.repo_governance.repo_discovery import OwnerInspection, RepoFound
 from rig.repo_governance.repo_hygiene import HygieneResult
 
 runner = CliRunner()
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _requiring(repo: str, checks: list[str]):
+    """Declare *checks* as *repo*'s required checks, the way config/repo_policies.json would."""
+    cfg = PolicyConfig.parse({"repo_overrides": {repo.rsplit("/", 1)[-1]: {"required_checks": checks}}})
+    return patch("rig.repo_governance.github_rulesets.load_policy_config", return_value=cfg)
 
 
 def test_inspect_repo_exists_success(tmp_path: pathlib.Path):
@@ -940,7 +948,7 @@ class TestInspectCheckNames:
     @pytest.mark.ci
     def test_declared_and_well_named_is_aligned(self, tmp_path):
         repo = self._repo(tmp_path, "ci")
-        with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False):
+        with _requiring("o/r", ["ci"]):
             res = inspect_check_names(repo, "o/r")
         assert res.is_aligned is True
         assert res.status == "aligned"
@@ -951,11 +959,7 @@ class TestInspectCheckNames:
     def test_a_required_check_no_job_declares_is_drift(self, tmp_path):
         """The exact design-system failure: the job was renamed, the map was not."""
         repo = self._repo(tmp_path, "Build, Typecheck, Unit Tests, Storybook & Visual Regression")
-        with patch.dict(
-            REPO_REQUIRED_CHECKS_MAP,
-            {"o/r": ["Build, Typecheck, Storybook & Visual Regression"]},
-            clear=False,
-        ):
+        with _requiring("o/r", ["Build, Typecheck, Storybook & Visual Regression"]):
             res = inspect_check_names(repo, "o/r")
         assert res.is_aligned is False
         assert res.status == "drift"
@@ -965,7 +969,7 @@ class TestInspectCheckNames:
     def test_a_badly_shaped_name_warns_but_stays_aligned(self, tmp_path):
         """Shape is advisory — most of these repos predate the rule."""
         repo = self._repo(tmp_path, "Lint & Typecheck")
-        with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["Lint & Typecheck"]}, clear=False):
+        with _requiring("o/r", ["Lint & Typecheck"]):
             res = inspect_check_names(repo, "o/r")
         assert res.is_aligned is True
         assert res.status == "warn"
@@ -973,7 +977,7 @@ class TestInspectCheckNames:
 
     @pytest.mark.ci
     def test_no_pr_workflows_is_not_called_drift(self, tmp_path):
-        with patch.dict(REPO_REQUIRED_CHECKS_MAP, {"o/r": ["ci"]}, clear=False):
+        with _requiring("o/r", ["ci"]):
             res = inspect_check_names(tmp_path, "o/r")
         assert res.status == "no_pr_workflows"
         assert res.is_aligned is True
@@ -989,34 +993,39 @@ class TestInspectCheckNames:
         assert res.missing == ()
 
 
-class TestRequiredChecksMapMatchesReality:
-    """The map is a claim about what the workflows declare; these guard the claim's shape."""
+class TestRequiredChecksConfigMatchesReality:
+    """`required_checks` in config/repo_policies.json is a claim about what the workflows declare."""
+
+    @staticmethod
+    def _declared_lists() -> list[tuple[str, tuple[str, ...]]]:
+        policy = load_policy_config().file
+        layers = [("defaults", policy.defaults)]
+        layers += [(f"profile {name}", profile) for name, profile in policy.profiles.items()]
+        layers += [(f"override {name}", layer) for name, layer in policy.repo_overrides.items()]
+        return [(where, layer.required_checks) for where, layer in layers if layer.required_checks is not None]
 
     @pytest.mark.ci
-    def test_design_system_requires_the_durable_aggregate_name(self):
-        assert REPO_REQUIRED_CHECKS_MAP["rtkelly13/design-system"] in (
-            ["ci"],
-            ["Build, Typecheck, Unit Tests, Storybook & Visual Regression"],
-        )
+    def test_rig_requires_checks_its_own_workflows_declare(self):
+        """This repo's ruleset is resolved from config, and every name is a real pull_request job."""
+        required = registered_required_checks("rtkelly13/rig")
+        declared = discover_pr_check_names(REPO_ROOT)
+        assert required == ["ci"]
+        assert set(required) <= set(declared), (required, sorted(declared))
 
     @pytest.mark.ci
-    def test_every_key_is_owner_slash_repo(self):
-        """`Resultfinder/Resultful` was a real key for a real repo under the wrong owner."""
-        for key in REPO_REQUIRED_CHECKS_MAP:
-            assert key.count("/") == 1, key
-            owner, name = key.split("/")
-            assert owner and name, key
+    def test_design_system_requires_the_aggregate_and_the_regression_gate(self):
+        assert registered_required_checks("rtkelly-labs/design-system") == ["ci", "regression"]
 
     @pytest.mark.ci
-    def test_no_repo_requires_the_same_check_twice(self):
-        for key, checks in REPO_REQUIRED_CHECKS_MAP.items():
-            assert len(checks) == len(set(checks)), key
+    def test_no_list_requires_the_same_check_twice(self):
+        for where, checks in self._declared_lists():
+            assert len(checks) == len(set(checks)), where
 
     @pytest.mark.ci
-    def test_no_repo_requires_an_empty_list_of_checks(self):
+    def test_no_list_is_empty(self):
         """A ruleset with no required checks is a ruleset that gates nothing."""
-        for key, checks in REPO_REQUIRED_CHECKS_MAP.items():
-            assert checks, key
+        for where, checks in self._declared_lists():
+            assert checks, where
 
 
 class TestEnforceIsRulesetsOnly:
@@ -1084,7 +1093,7 @@ class TestEnforceRefusesStaleCheckNames:
                 "rig.repo_governance.cli_repo_checks.inspect_repo_exists",
                 return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
-            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
+            _requiring("rtkelly13/r", ["ci"]),
             patch("rig.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
             patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings"),
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
@@ -1111,7 +1120,7 @@ class TestEnforceRefusesStaleCheckNames:
                 "rig.repo_governance.cli_repo_checks.inspect_repo_exists",
                 return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
-            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
+            _requiring("rtkelly13/r", ["ci"]),
             patch("rig.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
             patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings"),
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
@@ -1143,7 +1152,7 @@ class TestEnforceRefusesStaleCheckNames:
                 "rig.repo_governance.cli_repo_checks.inspect_repo_exists",
                 return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
-            patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
+            _requiring("rtkelly13/r", ["ci"]),
             patch(
                 "rig.repo_governance.cli_repo_checks.align_github_ruleset",
                 return_value=AlignResult(status="created"),
@@ -1196,11 +1205,11 @@ class TestRulesetPayloadDeclaresEveryPullRequestParameter:
         assert set(self._pr_params()) == expected
 
     @pytest.mark.ci
-    def test_required_checks_in_the_payload_come_from_the_map(self):
+    def test_required_checks_in_the_payload_come_from_the_config(self):
         payload = build_ruleset_payload("rtkelly13/design-system")
         rule = next(r for r in payload["rules"] if r["type"] == "required_status_checks")
         assert rule["parameters"]["required_status_checks"] == [
-            {"context": c} for c in REPO_REQUIRED_CHECKS_MAP["rtkelly13/design-system"]
+            {"context": c} for c in registered_required_checks("rtkelly13/design-system")
         ]
 
 

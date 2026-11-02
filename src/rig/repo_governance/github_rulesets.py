@@ -15,40 +15,6 @@ from rig.repo_governance.policy_config import load_policy_config
 from rig.subprocess_errors import stderr_text
 from rig.typed_json import JsonObject, JsonValue, decode_json
 
-# Required status check names, per repository.
-#
-# These are GitHub Actions *job* names — the check name is the job's `name:`, falling back to its
-# job id — and they must name a job in a workflow that triggers on `pull_request`. A required check
-# that no job reports is not a no-op: the ruleset is applied with `enforcement: active`, so every
-# pull request in that repo blocks forever on "N of N required status checks are expected", with
-# nothing anywhere naming the checks it is waiting for.
-#
-# So an entry here is a claim about what the repo's workflows actually do. Standardising a repo onto
-# `build` / `pr-title` means renaming its jobs and updating its entry *in the same change* — flipping
-# this map first brings the repo down until the workflows catch up.
-REPO_REQUIRED_CHECKS_MAP: dict[str, list[str]] = {
-    "rtkelly13/rig": ["ci"],
-    "rtkelly13/shared-utilities": ["ci"],
-    "rtkelly13/design-system": ["ci"],
-    "rtkelly13/blog": ["pr-checks"],
-    "rtkelly13/ynab-budget-companion": ["ci"],
-    "rtkelly13/blobflags": ["build"],
-    "Resultful/Resultful": ["build"],
-    "Resultful/FluentAssertions.Resultful": ["build"],
-    "rtkelly13/ProceduralGeneration3DMazes": ["test"],
-    # Standardised: these repos declare jobs named `build` and `pr-title`.
-    "rtkelly13/Parquet.SourceGenerator": ["build", "pr-title"],
-    "rtkelly13/Parquet.TypeProvider": ["build", "pr-title"],
-    # rtkelly-labs organization mappings
-    # `ci` is the smoke suite on every push; `regression` is the full one, a commit status that
-    # `regression.yml` holds at pending until the PR is labelled `ready-to-merge`.
-    "rtkelly-labs/design-system": ["ci", "regression"],
-    "rtkelly-labs/Parquet.SourceGenerator": ["build", "pr-title"],
-    "rtkelly-labs/Parquet.TypeProvider": ["build", "pr-title"],
-    "rtkelly-labs/mermaid-toolkit": ["pr-checks"],
-    "rtkelly-labs/Iceberg.NET": ["ci"],
-}
-
 HARDCODED_REQUIRED_CHECKS: list[str] = [
     "Lint & Typecheck",
     "Tests & Coverage",
@@ -59,26 +25,26 @@ RULESET_NAME = "Main Branch Governance Ruleset"
 
 
 def registered_required_checks(repo_name: str) -> list[str]:
-    """Return declared check names without borrowing another repository's checks."""
-    if repo_name in REPO_REQUIRED_CHECKS_MAP:
-        return REPO_REQUIRED_CHECKS_MAP[repo_name]
-    return list(load_policy_config().required_checks(repo_name) or ())
+    """Return the required check names `config/repo_policies.json` declares for *repo_name*.
+
+    These are GitHub Actions *job* names (the job's `name:`, falling back to its id), and each must
+    name a job in a workflow that triggers on `pull_request`. The ruleset is applied with
+    `enforcement: active`, so a required check no job reports blocks every PR in that repo forever.
+    The check-name guard (`inspect_check_names`) refuses to enforce such a list; see
+    docs/repo-governance/required-checks.md. An unregistered repo gets an empty list, never another
+    repo's checks.
+    """
+    return list(load_policy_config().required_checks(repo_name))
 
 
 def get_required_checks_for_repo(repo_name: str) -> list[str]:
     """Returns required status check names for a target repository.
 
-    An unregistered repo falls back to this project's own check names, which is only correct for a
+    An unregistered repo falls back to this project's legacy check names, which is only correct for a
     repo shaped like this one. Enforcing that fallback against, say, a .NET or Node repo makes it
-    permanently unmergeable. Register a repo above before enforcing against it.
+    permanently unmergeable. Register a repo's `required_checks` in config before enforcing against it.
     """
-    if repo_name in REPO_REQUIRED_CHECKS_MAP:
-        return REPO_REQUIRED_CHECKS_MAP[repo_name]
-    cfg = load_policy_config()
-    checks = cfg.required_checks(repo_name)
-    if checks:
-        return list(checks)
-    return REPO_REQUIRED_CHECKS_MAP.get(repo_name, ["Lint & Typecheck", "Tests & Coverage"])
+    return registered_required_checks(repo_name) or list(HARDCODED_REQUIRED_CHECKS)
 
 
 @dataclass(frozen=True, slots=True)

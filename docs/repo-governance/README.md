@@ -17,7 +17,7 @@ lists every command.
 
 | Guide | When to use |
 |:------|:------------|
-| [required-checks.md](required-checks.md) | Naming a required check; adding a check to `REPO_REQUIRED_CHECKS_MAP`; the smoke-then-full `ready-to-merge` gate |
+| [required-checks.md](required-checks.md) | Naming a required check; adding a check to `required_checks` in `config/repo_policies.json`; the smoke-then-full `ready-to-merge` gate |
 | [rulesets.md](rulesets.md) | What the ruleset payload declares, and how `enforce` finds and repairs a live ruleset that has drifted |
 | [policy-config.md](policy-config.md) | `config/repo_policies.json`, which repos governance touches, and shared `.gitignore` entries |
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
@@ -30,8 +30,8 @@ Publishing packages to npm and NuGet, including setting up a new package, is in
 
 ## Before changing a repo's rules
 
-- **Workflows first, map second.** A required check that no workflow reports blocks every PR in the repo.
-  Merge the workflow, add the name to `REPO_REQUIRED_CHECKS_MAP`, then run `enforce`.
+- **Workflows first, config second.** A required check that no workflow reports blocks every PR in the repo.
+  Merge the workflow, add the name to the repo's `required_checks` in `config/repo_policies.json`, then run `enforce`.
 - **Dry-run first.** `enforce --dry-run` lists any drift in the live ruleset before it is overwritten.
 - **A skipped job is not a gate.** GitHub reports a job skipped by `if:` as Success, and a required check
   that reports Success merges. See [required-checks.md](required-checks.md).

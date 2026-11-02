@@ -3,7 +3,6 @@ import typer
 from rig.repo_governance import cli_audits, cli_repo_checks, cli_sync, cli_triage
 from rig.repo_governance.github_rulesets import (
     HARDCODED_REQUIRED_CHECKS,
-    REPO_REQUIRED_CHECKS_MAP,
     align_github_repo_settings,
     align_github_ruleset,
     build_ruleset_payload,
@@ -49,7 +48,6 @@ __all__ = [
     "HARDCODED_REQUIRED_CHECKS",
     "HEX_SHA_PATTERN",
     "PRE_PUSH_HOOK_CONTENT",
-    "REPO_REQUIRED_CHECKS_MAP",
     "USES_PATTERN",
     "align_agents_md",
     "align_git_hooks",

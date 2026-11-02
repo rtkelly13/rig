@@ -191,7 +191,7 @@ uv run repo-governance issue-triage --label "good first issue"
 
 ## 7. Multi-Repo Pull Request Triage & Automation
 
-The `pr-triage` engine provides an active operational control center for open pull requests. It integrates with `REPO_REQUIRED_CHECKS_MAP` to evaluate whether each PR is genuinely ready to merge or blocked.
+The `pr-triage` engine provides an active operational control center for open pull requests. It reads each repo's `required_checks` from `config/repo_policies.json` to evaluate whether each PR is genuinely ready to merge or blocked.
 
 ### Triage Buckets
 1. 🟢 **Ready to Merge**: All required status checks passed (`pass`), merge state is `CLEAN`, linear history valid.

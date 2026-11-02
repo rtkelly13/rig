@@ -3,7 +3,7 @@
 A required status check is a contract between a repo's workflow files and its branch-protection
 ruleset, and nothing in GitHub connects the two halves. Two rules are enforced here:
 
-1. **Drift** (an error): every name in `REPO_REQUIRED_CHECKS_MAP` must be declared by a job in a
+1. **Drift** (an error): every `required_checks` name in `config/repo_policies.json` must be declared by a job in a
    workflow that triggers on `pull_request`.
 2. **Shape** (a warning): check names are lowercase `snake_case` of at most two words, and
    preferably a word from `PREFERRED_CHECK_NAMES`.

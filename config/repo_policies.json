@@ -234,14 +234,20 @@
           "desktop-manager/register-workspace-restore-task.ps1",
           "mcp_server_wrapper.sh"
         ]
-      }
+      },
+      "required_checks": [
+        "ci"
+      ]
     },
     "blog": {
       "script_ban": {
         "allowed_exceptions": [
           "scripts/download-snapshots.sh"
         ]
-      }
+      },
+      "required_checks": [
+        "pr-checks"
+      ]
     },
     "ProceduralGeneration3DMazes": {
       "script_ban": {
@@ -249,23 +255,33 @@
           ".github/actions/export-web/scripts/**",
           ".github/scripts/**"
         ]
-      }
+      },
+      "required_checks": [
+        "test"
+      ]
     },
     "Resultful": {
       "expected_owner": "Resultful",
       "allowed_owners": [
         "Resultful"
+      ],
+      "required_checks": [
+        "build"
       ]
     },
     "FluentAssertions.Resultful": {
       "expected_owner": "Resultful",
       "allowed_owners": [
         "Resultful"
+      ],
+      "required_checks": [
+        "build"
       ]
     },
     "design-system": {
       "required_checks": [
-        "ci"
+        "ci",
+        "regression"
       ]
     },
     "Parquet.TypeProvider": {
@@ -294,7 +310,25 @@
           ".sh"
         ],
         "allowed_exceptions": []
-      }
+      },
+      "required_checks": [
+        "ci"
+      ]
+    },
+    "ynab-budget-companion": {
+      "required_checks": [
+        "ci"
+      ]
+    },
+    "blobflags": {
+      "required_checks": [
+        "build"
+      ]
+    },
+    "mermaid-toolkit": {
+      "required_checks": [
+        "pr-checks"
+      ]
     }
   },
   "language_presets": {

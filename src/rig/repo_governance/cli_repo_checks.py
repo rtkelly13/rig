@@ -546,8 +546,9 @@ def check_names(
     A descriptive name has to change when the job changes, and branch protection
     matches on the string. Add to the lexicon rather than inventing a synonym.
 
-    Renaming a job that is already required means updating REPO_REQUIRED_CHECKS_MAP
-    and re-running `enforce` in the same change, or the repo blocks until they agree.
+    Renaming a job that is already required means updating its `required_checks` in
+    config/repo_policies.json and re-running `enforce` in the same change, or the repo blocks
+    until they agree.
     """
     if lexicon:
         table = Table(title="Preferred check names (lowercase snake_case, max 2 words)")
@@ -582,7 +583,7 @@ def check_names(
             for name in res.missing:
                 console.print(f"   [red]required check {name!r} is declared by no pull_request job[/red]")
             console.print(f"   [dim]declared: {sorted(res.declared)}[/dim]")
-            console.print(f"   [dim]suggested map entry: {repo_name!r}: {sorted(res.declared)}[/dim]")
+            console.print(f"   [dim]suggested required_checks: {sorted(res.declared)}[/dim]")
         elif res.warnings:
             console.print(f"[bold yellow]⚠ {target.name} ({repo_name})[/bold yellow]")
         else:
@@ -599,7 +600,9 @@ def check_names(
     console.print("\n" + "=" * 50)
     if drifted:
         console.print(f"[bold red]FAILED: {len(set(drifted))} repo(s) require a check no job declares.[/bold red]")
-        console.print("[dim]Rename the job and update REPO_REQUIRED_CHECKS_MAP in the same change.[/dim]")
+        console.print(
+            "[dim]Rename the job and update required_checks in config/repo_policies.json in the same change.[/dim]"
+        )
         sys.exit(1)
     if warned and strict:
         console.print(f"[bold red]FAILED (--strict): {len(set(warned))} repo(s) have badly-shaped names.[/bold red]")
