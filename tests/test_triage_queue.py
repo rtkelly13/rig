@@ -381,11 +381,12 @@ def test_description_survives_observation_and_old_snapshots(monkeypatch: pytest.
             "state": "OPEN",
             "createdAt": "2026-01-01T00:00:00Z",
             "updatedAt": "2026-01-02T00:00:00Z",
-            "labels": [],
+            "labels": {"nodes": []},
             "body": "Fresh description",
             "headRefOid": "a" * 40,
         }
     )
+    raw = json.dumps({"data": {"repository": {"item": json.loads(raw)}}})
     monkeypatch.setattr(github, "run", lambda _args: raw)
     assert github.observe(item()).body == "Fresh description"
     assert (

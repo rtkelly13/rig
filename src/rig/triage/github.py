@@ -11,6 +11,7 @@ from typing import Annotated
 from pydantic import Field
 
 from rig.github_prs import PrRef
+from rig.triage.github_facts import COMMON_METADATA, ISSUE_METADATA, Metadata, pr_metadata
 from rig.triage.models import Activity, Item, Kind
 from rig.typed_json import decode_json
 from rig.workspace.engine import config_file_path
@@ -49,11 +50,12 @@ class Label:
 
 @dataclass(frozen=True, slots=True)
 class Labels:
+    total_count: Annotated[int, Field(alias="totalCount")] = 0
     nodes: list[Label] = field(default_factory=list[Label])
 
 
 @dataclass(frozen=True, slots=True)
-class Node:
+class Node(Metadata):
     number: int
     title: str
     state: str
@@ -90,6 +92,7 @@ class Node:
             readiness if kind == "pr" else 0,
             self.additions + self.deletions,
             body=self.body,
+            facts=self.facts([label.name for label in self.labels.nodes], self.is_draft, self.labels.total_count),
         )
 
 
@@ -114,7 +117,7 @@ class Page:
     errors: list[object] = field(default_factory=list[object])
 
 
-COMMON_FIELDS = "number title body state createdAt updatedAt labels(first:100) { nodes { name } }"
+COMMON_FIELDS = "number title body state createdAt updatedAt labels(first:100) { totalCount nodes { name } }"
 PR_FIELDS = "headRefOid isDraft mergeStateStatus additions deletions"
 
 
@@ -136,10 +139,10 @@ def fetch(repo: str, kind: Kind) -> list[Item]:
     """GraphQL cursor pagination rather than an arbitrary PR/issue list limit."""
     ref = PrRef.parse(f"{repo}#1")
     connection = "pullRequests" if kind == "pr" else "issues"
-    fields = f"{COMMON_FIELDS} {PR_FIELDS}" if kind == "pr" else COMMON_FIELDS
+    fields = metadata_fields(kind, detailed=False)
     query = (
         'query($endCursor: String) { repository(owner: "' + ref.owner + '", name: "' + ref.repo + '") { '
-        f"items: {connection}(first:100, after:$endCursor, states:OPEN) {{ "
+        f"items: {connection}(first:25, after:$endCursor, states:OPEN) {{ "
         f"nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} " + "} } }"
     )
     pages = decode_json(list[Page], run(["api", "graphql", "--paginate", "--slurp", "-f", f"query={query}"]))
@@ -148,48 +151,40 @@ def fetch(repo: str, kind: Kind) -> list[Item]:
     return [node.item(ref.slug, kind) for page in pages for node in page.data.repository.items.nodes]
 
 
-def observe(item: Item) -> Item:
-    """Explicit lookup distinguishes merged/closed from a missing open-list entry."""
-    command = "pr" if item.kind == "pr" else "issue"
-    fields = "number,title,body,state,createdAt,updatedAt,labels"
-    if item.kind == "pr":
-        fields += ",headRefOid,isDraft,mergeStateStatus,additions,deletions"
-    raw = run([command, "view", str(item.number), "--repo", item.repo, "--json", fields])
-    # gh view returns labels as a list; GraphQL returns a connection.
-    node = decode_json(ViewNode, raw)
-    return replace(node.normalized().item(item.repo, item.kind), in_scope=item.in_scope)
+def metadata_fields(kind: Kind, *, detailed: bool) -> str:
+    """One schema for estate and selected-item reads."""
+    extra = f"{PR_FIELDS} {pr_metadata(detailed=detailed)}" if kind == "pr" else ISSUE_METADATA
+    return f"{COMMON_FIELDS} {COMMON_METADATA} {extra}"
 
 
 @dataclass(frozen=True, slots=True)
-class ViewNode:
-    number: int
-    title: str
-    state: str
-    created_at: Annotated[str, Field(alias="createdAt")]
-    updated_at: Annotated[str, Field(alias="updatedAt")]
-    labels: list[Label]
-    head_ref_oid: Annotated[str, Field(alias="headRefOid")] = ""
-    is_draft: Annotated[bool, Field(alias="isDraft")] = False
-    merge_state_status: Annotated[str, Field(alias="mergeStateStatus")] = "UNKNOWN"
-    additions: int = 0
-    deletions: int = 0
-    body: str | None = None
+class LookupRepository:
+    item: Node | None
 
-    def normalized(self) -> Node:
-        return Node(
-            self.number,
-            self.title,
-            self.state,
-            self.created_at,
-            self.updated_at,
-            Labels(self.labels),
-            self.head_ref_oid,
-            self.is_draft,
-            self.merge_state_status,
-            self.additions,
-            self.deletions,
-            self.body,
-        )
+
+@dataclass(frozen=True, slots=True)
+class LookupData:
+    repository: LookupRepository
+
+
+@dataclass(frozen=True, slots=True)
+class Lookup:
+    data: LookupData
+    errors: list[object] = field(default_factory=list[object])
+
+
+def observe(item: Item) -> Item:
+    """Load one current snapshot, including check jobs and native stack membership."""
+    ref = PrRef.parse(item.ref)
+    field_name = "pullRequest" if item.kind == "pr" else "issue"
+    query = (
+        f'query {{ repository(owner:"{ref.owner}",name:"{ref.repo}") {{ '
+        f"item:{field_name}(number:{ref.number}) {{ {metadata_fields(item.kind, detailed=True)} }} }} }}"
+    )
+    result = decode_json(Lookup, run(["api", "graphql", "-f", f"query={query}"]))
+    if result.errors or result.data.repository.item is None:
+        raise ValueError(f"Incomplete GitHub response for {item.ref}")
+    return replace(result.data.repository.item.item(item.repo, item.kind), in_scope=item.in_scope)
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from rig.triage.facts import Facts
+
 Kind = Literal["pr", "issue"]
 Action = Literal[
     "opened",
@@ -38,6 +40,7 @@ class Item:
     lines: int = 0
     in_scope: bool = True
     body: str | None = None
+    facts: Facts | None = None
 
     @property
     def ref(self) -> str:
