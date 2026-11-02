@@ -15,6 +15,7 @@ from collections.abc import Sequence
 import typer
 from rich.console import Console
 
+from desktop_manager.web_cli import web_app
 from rig.agent_launcher.cli import agent_main
 from rig.devenv.cli import app as devenv_app
 from rig.estate.cli import app as estate_app
@@ -36,6 +37,7 @@ app.add_typer(devenv_app, name="devenv")
 app.add_typer(estate_app, name="estate")
 app.add_typer(models_app, name="models")
 app.add_typer(triage_app, name="triage")
+app.add_typer(web_app, name="web")
 
 
 @app.command("agent", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})

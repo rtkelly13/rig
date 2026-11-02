@@ -53,7 +53,9 @@ from rig.image_drift.server_models import (
     VariationRunResponse,
 )
 from rig.image_drift.snapshots import SnapshotManager
+from rig.triage.web import handle as handle_triage
 from rig.typed_json import decode, decode_json
+from rig.web_routes import frontend_files
 from rig.workspace.engine import load_managed_specs
 
 logger = logging.getLogger(__name__)
@@ -62,7 +64,6 @@ logger = logging.getLogger(__name__)
 class StudioRequestHandler(BaseHTTPRequestHandler):
     """HTTP request handler routing REST API calls and static file delivery."""
 
-    # These class-level attributes are set by StudioServer
     assets_root: ClassVar[Path]
     variations_root: ClassVar[Path]
     templates_dir: ClassVar[Path]
@@ -88,6 +89,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         if isinstance(self.server, StudioServer):
             return self.server.is_preview
         return self.is_preview
+
+    @property
+    def env_db_path(self) -> Path | None:
+        return self.server.db_path if isinstance(self.server, StudioServer) else None
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -120,15 +125,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         """Compute latest overall and CSS mtime across bounded critical frontend files."""
         overall: float = 0.0
         css: float = 0.0
-        targets = (
-            self.templates_dir / "index.html",
-            self.templates_dir / "studio.js",
-            self.templates_dir / "studio.css",
-            self.templates_dir / "design_system" / "theme.css",
-            self.templates_dir / "design_system" / "styles.css",
-            self.templates_dir / "gallery.css",
-        )
-        for target in targets:
+        for target in frontend_files(self.templates_dir):
             try:
                 m = target.stat().st_mtime
                 overall = max(overall, m)
@@ -254,10 +251,13 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self) -> None:
+        if isinstance(self.server, StudioServer) and handle_triage(
+            self, "GET", urllib.parse.urlparse(self.path).path, self.server.db_path
+        ):
+            return
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
 
-        # 1. Main Dashboard HTML
         if path in ("", "/", "/index.html"):
             index_path = self.templates_dir / "index.html"
             self._send_file(index_path, "text/html; charset=utf-8")
@@ -334,7 +334,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     environment=self.env_name,
                     port=self.env_port,
                     is_preview=self.env_is_preview,
-                    db_path=str(default_db_path()),
+                    db_path=str(self.env_db_path or default_db_path()),
                 ).model_dump(mode="json")
             )
             return
@@ -344,7 +344,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             from rig.db.connection import get_db_connection
             from rig.db.jobs_repo import get_recent_job_runs
 
-            conn = get_db_connection()
+            conn = get_db_connection(self.env_db_path)
             runs = get_recent_job_runs(conn, limit=25)
             conn.close()
             self._send_json(
@@ -374,7 +374,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
             query_obj = decode(ProjectQuery, urllib.parse.parse_qs(parsed_url.query))
             proj = str(query_obj.project[0]) if query_obj.project else "rig"
-            conn = get_db_connection()
+            conn = get_db_connection(self.env_db_path)
             presets = get_presets_for_project(conn, proj)
             conn.close()
             self._send_json(
@@ -531,10 +531,13 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.send_error(404, f"Endpoint not found: {path}")
 
     def do_POST(self) -> None:
+        if isinstance(self.server, StudioServer) and handle_triage(
+            self, "POST", urllib.parse.urlparse(self.path).path, self.server.db_path
+        ):
+            return
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
 
-        # 1. Capture snapshot step
         if path == "/api/snapshot":
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
@@ -672,7 +675,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     pass
 
             started_at = datetime.now(UTC).isoformat()
-            conn = get_db_connection()
+            conn = get_db_connection(self.env_db_path)
             run_id = record_job_run(
                 conn=conn,
                 job_name=job_name,
@@ -689,7 +692,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             status = "success" if proc.returncode == 0 else "failed"
             output = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
 
-            conn = get_db_connection()
+            conn = get_db_connection(self.env_db_path)
             update_job_run(conn, run_id, finished_at, status, proc.returncode, output)
             conn.close()
 
@@ -708,7 +711,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             from rig.db.backup import backup_database
 
             try:
-                backup_file = backup_database()
+                backup_file = backup_database(
+                    db_path=self.env_db_path,
+                    backup_dir=self.env_db_path.parent / "backups" if self.env_db_path else None,
+                )
                 self._send_json(BackupResponse(status="ok", backup_file=str(backup_file)).model_dump(mode="json"))
             except Exception as exc:
                 logger.error("DB backup failed", exc_info=True)
@@ -724,7 +730,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 content_len = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_len).decode("utf-8")
                 preset_req = decode_json(SavePresetRequest, body)
-                conn = get_db_connection()
+                conn = get_db_connection(self.env_db_path)
                 created_at = datetime.now(UTC).isoformat()
                 preset_id = save_optical_preset(
                     conn=conn,
@@ -775,8 +781,9 @@ class StudioServer(ThreadingHTTPServer):
         self.server_port: int = port
 
         # Initialize and migrate SQLite database
-        from rig.db import get_db_connection, run_migrations
+        from rig.db import default_db_path, get_db_connection, run_migrations
 
+        self.db_path: Path = db_path or default_db_path()
         conn = get_db_connection(db_path)
         run_migrations(conn)
         conn.close()
