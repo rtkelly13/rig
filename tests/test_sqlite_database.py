@@ -41,13 +41,13 @@ def test_migrations_are_idempotent(tmp_path: Path) -> None:
         # First run applies all migrations
         applied = run_migrations(conn)
         assert applied >= 1
-        assert current_schema_version(conn) == 1
+        assert current_schema_version(conn) == 2
 
         # Check PRAGMA user_version is updated
         cursor = conn.cursor()
         cursor.execute("PRAGMA user_version")
         uv_row = cursor.fetchone()
-        assert uv_row is not None and uv_row[0] == 1
+        assert uv_row is not None and uv_row[0] == 2
 
         # Check get_applied_migrations
         records = get_applied_migrations(conn)
@@ -59,7 +59,7 @@ def test_migrations_are_idempotent(tmp_path: Path) -> None:
         # Second run applies zero additional migrations
         applied_again = run_migrations(conn)
         assert applied_again == 0
-        assert current_schema_version(conn) == 1
+        assert current_schema_version(conn) == 2
     finally:
         conn.close()
 
@@ -126,7 +126,7 @@ def test_database_backup_and_pruning(tmp_path: Path) -> None:
     # Verify backup contains the migrated schema and recorded data
     backup_conn = get_db_connection(backup_path)
     try:
-        assert current_schema_version(backup_conn) == 1
+        assert current_schema_version(backup_conn) == 2
         runs = get_recent_job_runs(backup_conn)
         assert len(runs) == 1
         assert runs[0].job_name == "backup-test"

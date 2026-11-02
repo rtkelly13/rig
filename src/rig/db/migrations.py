@@ -55,6 +55,31 @@ MIGRATIONS: Sequence[Migration] = (
         );
         """,
     ),
+    Migration(
+        version=2,
+        name="002_triage",
+        sql="""
+        CREATE TABLE triage_items (
+            repo TEXT NOT NULL,
+            number INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            PRIMARY KEY (repo, number)
+        );
+        CREATE TABLE triage_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            repo TEXT NOT NULL,
+            number INTEGER NOT NULL,
+            at TEXT NOT NULL,
+            action TEXT NOT NULL,
+            head TEXT NOT NULL,
+            note TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT 'local',
+            source_key TEXT UNIQUE,
+            FOREIGN KEY (repo, number) REFERENCES triage_items(repo, number)
+        );
+        CREATE INDEX triage_event_item ON triage_events(repo, number, id);
+        """,
+    ),
 )
 
 
