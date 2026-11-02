@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
 from rig.image_drift import diamond_parquet_builder
 from rig.image_drift.imaging import chromium_available, render_svg
@@ -20,7 +19,6 @@ def test_diamond_parquet_builder_exports() -> None:
     assert diamond_parquet_builder.DEFAULT_VARIANT in diamond_parquet_builder.VARIANTS
     assert callable(diamond_parquet_builder.build_svg_logo)
     assert callable(diamond_parquet_builder.generate_svg)
-    assert callable(diamond_parquet_builder.export_diamond_cuts)
 
 
 def test_feature_region_bounds() -> None:
@@ -71,30 +69,3 @@ def test_drift_metrics_against_reference(tmp_path: Path) -> None:
     assert result.psnr_db >= 24.5, f"PSNR {result.psnr_db:.2f} dB is below 24.5 dB threshold"
     assert result.ssim >= 0.85, f"SSIM {result.ssim:.4f} is below 0.85 threshold"
     assert result.rmse_pct < 6.0, f"RMSE {result.rmse_pct:.2f}% is above 6.0% threshold"
-
-
-@pytest.mark.skipif(not chromium_available(), reason="Chromium not installed for rendering")
-def test_export_diamond_cuts(tmp_path: Path) -> None:
-    """Multi-resolution avatar and favicon cuts must be produced with correct dimensions."""
-    cuts_dir = tmp_path / "cuts"
-    results = diamond_parquet_builder.export_diamond_cuts(cuts_dir)
-
-    assert results["svg"].exists()
-    assert results["master_png"].exists()
-    assert results["avatar_500"].exists()
-    assert results["avatar_180"].exists()
-    assert results["apple_touch"].exists()
-    assert results["favicon_512"].exists()
-    assert results["favicon_48"].exists()
-    assert results["favicon_32"].exists()
-    assert results["favicon_16"].exists()
-    assert results["favicon_ico"].exists()
-
-    with Image.open(results["avatar_500"]) as img500:
-        assert img500.size == (500, 500)
-
-    with Image.open(results["avatar_180"]) as img180:
-        assert img180.size == (180, 180)
-
-    with Image.open(results["favicon_32"]) as img32:
-        assert img32.size == (32, 32)

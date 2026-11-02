@@ -84,6 +84,12 @@ All six are enforced by `tests/test_brand_asset_governance.py` and
 | `favicon_svg` | High-contrast small-size vector cut |
 | `favicon` | Favicon raster or `.ico` bundle |
 
+`image-reconcile export-avatar -p <project>` writes one file per row and nothing else
+(`src/rig/image_drift/production_cuts.py`). `svg` rows are copies, `png` rows are Chromium
+renders at the row's size, and `ico` rows bundle 48/32/16px up to the row's width. `favicon*`
+cut types come from the builder's `favicon` variant; every other cut comes from the canonical
+master. `tests/test_production_cuts.py` checks the export against each CSV.
+
 ---
 
 ## 3. Thresholds
@@ -285,7 +291,7 @@ rejects.
 | `diagnose` | Decomposed drift: luminance vs chrominance, edge correlation, hotspots, recommendations. |
 | `explore` | Propose parametric candidates and score them against the incumbent. |
 | `promote` | Replace the master with a candidate that wins the gate. |
-| `export-avatar` | Write every declared production cut. |
+| `export-avatar` | Write every cut declared in `production-cuts.csv`, and nothing else. |
 | `favicon` | Write the small-size cut plus its raster set. |
 | `simplify` | Multi-pass simplification behind a drift gate. Exits non-zero if the budget is missed. |
 | `vectorize` | Raster → SVG via VTracer. |

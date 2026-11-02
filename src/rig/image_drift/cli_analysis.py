@@ -430,19 +430,15 @@ def export_avatar(
         ),
     ] = None,
 ) -> None:
-    """Export production avatar cuts (500x500, 180x180, favicons) for a project identity.
+    """Export every production cut declared in the project's production-cuts.csv.
 
-    Routes cuts to assets/<project>/production-cuts/ (or --output-dir if specified).
+    Writes to assets/<project>/production-cuts/ (or --output-dir if specified).
     """
+    from rig.image_drift.production_cuts import PRODUCTION_CUTS_CSV, export_production_cuts, read_cut_specs
+
     cfg = resolve_project(project)
+    cuts = read_cut_specs(cfg.asset_dir / "production-cuts" / PRODUCTION_CUTS_CSV)
     target_dir = output_dir or (cfg.asset_dir / "production-cuts")
-    target_dir.mkdir(parents=True, exist_ok=True)
-
-    if cfg.name == "parquet-source-generator":
-        from rig.image_drift.diamond_parquet_builder import export_diamond_cuts
-
-        export_diamond_cuts(output_dir=target_dir)
-        console.print(f"[bold green]✓ Exported Parquet.SourceGenerator cuts to:[/] {target_dir.resolve()}")
-    else:
-        console.print(f"[bold red]Error:[/] no production-cuts exporter for project {cfg.name!r}.")
-        raise typer.Exit(code=1)
+    builder = load_builder_module(cfg.builder_module)
+    written = export_production_cuts(cuts, target_dir, master_svg=cfg.svg_path, build_variant=builder.render)
+    console.print(f"[bold green]✓ Exported {len(written)} {cfg.name} cuts to:[/] {target_dir.resolve()}")

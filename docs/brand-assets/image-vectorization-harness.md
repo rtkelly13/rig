@@ -62,9 +62,10 @@ result against that same reference, through the same scorer and feature regions 
 pathway. It reports fidelity (SSIM, composite drift) beside geometry (axis conformance, edge
 count, defects), so a raw trace competes with the governed master instead of grading itself.
 
-### Export Avatar Cuts for GitHub Organization `rtkelly-labs`
+### Export Production Cuts
+Writes every cut declared in `assets/<project>/production-cuts/production-cuts.csv`:
 ```bash
-uv run image-reconcile export-avatar [--output-dir assets/rtkelly-labs/production-cuts/]
+uv run image-reconcile export-avatar -p rtkelly-labs [--output-dir assets/rtkelly-labs/production-cuts/]
 ```
 
 ## 4. Brand Asset Organization (`assets/`)
