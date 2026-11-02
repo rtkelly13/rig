@@ -25,6 +25,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 
 | Guide | When to read |
 |:------|:-------------|
+| [target-architecture.md](target-architecture.md) | Before restructuring code: the end state rig converges on, its layers and how they are enforced |
 | [development.md](development.md) | Before writing tests or touching CI: markers, Windows-safe test rules, every quality gate |
 | [python-types.md](python-types.md) | Before writing Python in `src/`: the banned shapes the type ratchet blocks and their replacements |
 | [observability.md](observability.md) | Adding or reading traces from the CLI tools |
