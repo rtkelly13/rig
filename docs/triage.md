@@ -8,6 +8,8 @@ PRs sort by priority P0–P3 (unlabelled last), readiness, changed lines, age, r
 
 SQLite retains append-only interactions and deduplicated GitHub observations. Local decisions include the head SHA; stale-head decisions are rejected. Archive is local and returns on new commits or human discussion. Closed, deferred and archived work stays in history. The vault contains the process and research, not the transient queue.
 
-## Rig SPA shell
+## Inbox workspace
 
-The dashboard is one URL-routed React application. `/estate`, `/studio` and `/optical` share navigation, published design-system controls, Midnight/Sketch themes and self-hosted fonts. Existing studios load on demand; Back/Forward and reload restore the route. `web/` is source; `pnpm web:build` emits committed assets so Python needs no Node runtime. `pnpm web:typecheck` and `pnpm web:check` gate CI.
+`/triage/inbox`, `/triage/issues`, `/triage/waiting`, `/triage/snoozed` and `/triage/done` separate attention from retention. Append `/owner/repository/number` for an item; URL queries preserve search, repository, readiness, unread and activity filters. Read/unread and archive are local events; a new head or human reply can return reviewed or archived work to attention. Snooze lasts until explicit resumption. The selected PR remains visible after a decision.
+
+The reading pane records commit-bound decisions, keeps drafts in session storage and polls the selected item every 30 seconds while visible. `j`/`k` navigate the filtered queue and `/` focuses search, except in typing fields. Human and bot activity can be shown separately. Existing estate/studios remain in the shared SPA.
