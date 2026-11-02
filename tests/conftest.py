@@ -8,10 +8,6 @@ from pathlib import Path
 import pytest
 
 
-def pytest_configure(config) -> None:
-    config.option.bdd_features_base_dir = str(Path(__file__).parent)
-
-
 @pytest.fixture(autouse=True)
 def forbid_real_virtual_desktop_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail any test that renames or removes a real Windows virtual desktop.

@@ -21,7 +21,7 @@ def _never_touch_the_real_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
     Without this, any code path reaching `get_vault_path()` without an override
     falls through to the real vault — 2,400 notes on this machine — and
-    `obsidiantools` graph construction over it hangs the suite. That bug was
+    scanning it hangs the suite. That bug was
     inherited from the package this was ported from, where it made six tests fail
     and one full run take two and a half hours. An autouse default kills the whole
     class of problem: a test must opt *in* to a path, never fall back to a real one.

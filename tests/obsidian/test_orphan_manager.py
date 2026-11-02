@@ -55,7 +55,7 @@ def test_get_all_references(mock_vault):
 
 @patch("rig.obsidian.orphan_manager.get_native_orphans")
 def test_find_orphans(mock_native, mock_vault):
-    mock_native.return_value = []  # Force fallback to regex/obsidiantools
+    mock_native.return_value = []  # Force the regex scan
 
     orphans = find_orphans(mock_vault)
 

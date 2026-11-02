@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
-from unittest.mock import patch
 
 from rig.obsidian.link_manager import (
     find_broken_links,
@@ -13,17 +11,6 @@ from rig.obsidian.link_manager import (
     run_fix_links,
     run_list_links,
 )
-
-
-def _force_regex_fallback():
-    """Context manager that forces find_broken_links to use the regex path.
-
-    obsidiantools is installed in this environment and its API behaves
-    differently on tiny tmp_path vaults.  Blocking the import makes the
-    function fall through to the regex-based scanner.
-    """
-    return patch.dict(sys.modules, {"obsidiantools": None, "obsidiantools.api": None})
-
 
 # ── resolve_link_target ───────────────────────────────────────────────────────
 
@@ -77,8 +64,7 @@ def test_find_broken_links_no_broken(tmp_path: Path):
             "Note B.md": "# B\nLinks back to [[Note A]]",
         },
     )
-    with _force_regex_fallback():
-        broken = find_broken_links(tmp_path)
+    broken = find_broken_links(tmp_path)
     assert broken == []
 
 
@@ -90,8 +76,7 @@ def test_find_broken_links_detects_broken(tmp_path: Path):
             "Note B.md": "Valid link to [[Note A]]",
         },
     )
-    with _force_regex_fallback():
-        broken = find_broken_links(tmp_path)
+    broken = find_broken_links(tmp_path)
     targets = {b.target for b in broken}
     assert "Missing Note" in targets
     assert "Also Missing" in targets
@@ -107,8 +92,7 @@ def test_find_broken_links_handles_aliases(tmp_path: Path):
             "Note B.md": "# B",
         },
     )
-    with _force_regex_fallback():
-        broken = find_broken_links(tmp_path)
+    broken = find_broken_links(tmp_path)
     assert broken == []
 
 
@@ -121,8 +105,7 @@ def test_find_broken_links_handles_headings(tmp_path: Path):
             "Note B.md": "# B\n## section",
         },
     )
-    with _force_regex_fallback():
-        broken = find_broken_links(tmp_path)
+    broken = find_broken_links(tmp_path)
     assert broken == []
 
 
@@ -133,18 +116,17 @@ def test_find_broken_links_line_numbers(tmp_path: Path):
             "Note.md": "Line 1\nLine 2 [[Missing]]\nLine 3\n",
         },
     )
-    with _force_regex_fallback():
-        broken = find_broken_links(tmp_path)
+    broken = find_broken_links(tmp_path)
     assert len(broken) == 1
     assert broken[0].line == 2
     assert broken[0].source == "Note.md"
 
 
-# ── find_broken_links (obsidiantools path) ────────────────────────────────────
+# ── find_broken_links (path-style links) ───────────────────────────────────────
 
 
-def test_find_broken_links_obsidiantools_detects_broken(tmp_path: Path):
-    """The primary obsidiantools scan reports broken links (vault-relative index paths)."""
+def test_find_broken_links_reports_vault_relative_sources(tmp_path: Path):
+    """Broken links are reported against the vault-relative source note."""
     _build_vault(
         tmp_path,
         {
@@ -156,7 +138,7 @@ def test_find_broken_links_obsidiantools_detects_broken(tmp_path: Path):
     assert [(b.source, b.target) for b in broken] == [("Projects/Plan.md", "Missing")]
 
 
-def test_find_broken_links_obsidiantools_ignores_path_style_links_to_real_notes(tmp_path: Path):
+def test_find_broken_links_ignores_path_style_links_to_real_notes(tmp_path: Path):
     """Path-style wikilinks to existing notes are not false positives."""
     _build_vault(
         tmp_path,
@@ -235,8 +217,7 @@ def test_run_list_links_returns_report(tmp_path: Path):
             "B.md": "Link to [[Missing]]",
         },
     )
-    with _force_regex_fallback():
-        report = run_list_links(tmp_path)
+    report = run_list_links(tmp_path)
     assert len(report.broken) == 1
     assert report.unlinked == ()
 
@@ -247,8 +228,7 @@ def test_run_list_links_with_vault_subdir(tmp_path: Path):
     vault.mkdir()
     (vault / "A.md").write_text("Link to [[NonExistent]]")
 
-    with _force_regex_fallback():
-        report = run_list_links(tmp_path)
+    report = run_list_links(tmp_path)
     assert len(report.broken) == 1
 
 
@@ -268,8 +248,7 @@ def test_run_fix_links_resolves_stem(tmp_path: Path):
     # So [[Target Note]] at root would actually resolve via stem lookup
     # This test is about when the full path is used incorrectly:
     (vault / "Source.md").write_text("See [[Wrong/Target Note]]")
-    with _force_regex_fallback():
-        result = run_fix_links(tmp_path)
+    result = run_fix_links(tmp_path)
     assert result.broken_found >= 1
     # If stem matches uniquely, it should be fixed
     if result.fixed > 0:

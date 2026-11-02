@@ -19,13 +19,6 @@ def _note(path: Path, body: str) -> None:
     path.write_text(body, encoding="utf-8")
 
 
-def _force_regex_scan(vault: Path) -> None:
-    """A directory named like a note makes obsidiantools bail, so the CLI
-    falls back to its regex link scanner (the only path that reports
-    per-line locations for broken links)."""
-    (vault / "Resources" / "Trap.md").mkdir(parents=True, exist_ok=True)
-
-
 def test_list_reports_clean_vault(cli: CliRunner, vault: Path, data_dir: Path):
     """Scenario: a vault whose wikilinks all resolve reports no problems."""
     # Given two notes that link to each other correctly
@@ -44,7 +37,6 @@ def test_list_reports_broken_links(cli: CliRunner, vault: Path, data_dir: Path):
     """Scenario: notes pointing at missing targets are listed as broken links."""
     # Given a note that links to a note which does not exist
     _note(vault / "Projects" / "Plan.md", "# Plan\n\nSee [[Gone Forever]]\n")
-    _force_regex_scan(vault)
 
     # When the user lists link problems
     result = cli.invoke(app, ["graph", "links", "list"])
@@ -54,21 +46,6 @@ def test_list_reports_broken_links(cli: CliRunner, vault: Path, data_dir: Path):
     assert "Broken Links" in result.output
     assert "Projects/Plan.md" in result.output
     assert "Gone Forever" in result.output
-
-
-def test_list_reports_broken_links_via_obsidiantools(cli: CliRunner, vault: Path, data_dir: Path):
-    """Scenario: broken links are detected with obsidiantools installed (no regex fallback)."""
-    # Given a note that links to a note which does not exist
-    _note(vault / "Projects" / "Plan.md", "# Plan\n\nSee [[Missing]]\n")
-
-    # When the user lists link problems (obsidiantools scan, not the regex fallback)
-    result = cli.invoke(app, ["graph", "links", "list"])
-
-    # Then the dead wikilink is reported with its source note
-    assert result.exit_code == 0
-    assert "Broken Links" in result.output
-    assert "Projects/Plan.md" in result.output
-    assert "Missing" in result.output
 
 
 def test_list_reports_unlinked_mentions(cli: CliRunner, vault: Path, data_dir: Path):
@@ -124,7 +101,6 @@ def test_fix_apply_rewrites_fixable_links(cli: CliRunner, vault: Path, data_dir:
     # Given a link with the wrong folder prefix and one truly missing target
     _note(vault / "Resources" / "Deep Dive.md", "# Deep Dive\n\ncontent\n")
     _note(vault / "Projects" / "Plan.md", "# Plan\n\nSee [[Projects/Deep Dive]] and [[Gone Forever]]\n")
-    _force_regex_scan(vault)
 
     # When the user applies link fixes
     result = cli.invoke(app, ["graph", "links", "fix", "--apply"])

@@ -52,7 +52,7 @@ def find_orphans(vault_path: Path, exclude_patterns: list[str] | None = None) ->
 
 
 def _get_all_references(vault_path: Path, md_files: dict[str, str]) -> set[str]:
-    """Fallback: collect all wikilink targets via regex (used when obsidiantools unavailable)."""
+    """Collect all wikilink targets via regex."""
     import re
     import urllib.parse
 

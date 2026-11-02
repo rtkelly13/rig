@@ -22,38 +22,7 @@ def resolve_link_target(target: str, valid_paths: set[str], stem_to_paths: dict[
 
 
 def find_broken_links(vault_path: Path) -> list[BrokenLink]:
-    """Scans all MD files for broken wikilinks. Uses obsidiantools when available."""
-    try:
-        from obsidiantools.api import Vault as ObsidianVault
-
-        vault = ObsidianVault(vault_path).connect()
-        found: list[BrokenLink] = []
-        for note_name in vault.nonexistent_notes or []:
-            # obsidiantools indexes notes by shortest name only, so a path-style
-            # link such as [[Areas/Career]] is flagged even when the file exists.
-            if (vault_path / f"{note_name}.md").exists():
-                continue
-            # Find which notes reference this nonexistent note
-            backlinks = vault.get_backlinks(note_name) or []
-            for src_name in backlinks:
-                src_path = vault.md_file_index.get(src_name)
-                if src_path is None:
-                    continue
-                # md_file_index values are vault-relative in obsidiantools 0.11,
-                # but were absolute in earlier releases — handle both.
-                if src_path.is_absolute():
-                    try:
-                        rel_path = src_path.relative_to(vault_path).as_posix()
-                    except ValueError:
-                        continue
-                else:
-                    rel_path = src_path.as_posix()
-                found.append(BrokenLink(source=rel_path, target=note_name, line=0, context=""))
-        return found
-    except (ImportError, OSError, ValueError, LookupError):
-        pass
-
-    # Fallback to regex-based scan
+    """Scans all MD files for wikilinks whose target resolves to no note."""
     md_files = get_all_md_files(vault_path)
     valid_paths = {p.replace(".md", "") for p in md_files}
     stem_to_paths: dict[str, list[str]] = {}
