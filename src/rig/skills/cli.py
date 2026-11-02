@@ -12,7 +12,6 @@ from rig.skills.engine import (
     audit_skill_symlinks,
     deactivate_skills,
     discover_all_skills,
-    load_disabled_skills,
     load_skill_activation_state,
     prune_broken_skill_symlinks,
     sync_skill_symlinks,
@@ -66,22 +65,11 @@ def status_command(
 
     num_skills = len(report.discovered_skills)
     allowlist_flag = " [bold green][allowlist active][/bold green]" if report.allowlist_active else ""
-    disabled_count = len(report.disabled_skills)
-    disabled_flag = f" [bold yellow][{disabled_count} disabled per config][/bold yellow]" if disabled_count else ""
     title = (
         f"[bold cyan]AI Agent Skills Symlink Verification[/bold cyan] "
-        f"[dim]({num_skills} active skills{allowlist_flag}{disabled_flag})[/dim]"
+        f"[dim]({num_skills} active skills{allowlist_flag})[/dim]"
     )
     console.print(Panel.fit(title, border_style="cyan"))
-
-    if report.disabled_skills:
-        names_str = ", ".join(sorted(report.disabled_skills))
-        console.print(
-            f"[dim]Verifying config: [bold yellow]{disabled_count}[/bold yellow] skill(s) disabled in "
-            f"[cyan]config/disabled-skills.json[/cyan] ({names_str})[/dim]\n"
-        )
-    else:
-        console.print("[dim]Verifying config: 0 skills disabled in [cyan]config/disabled-skills.json[/cyan][/dim]\n")
 
     activations = load_skill_activation_state()
     if activations:
@@ -197,18 +185,13 @@ def sync_command(
     selected_allowlist = only or None
     use_estate_allowlist = not include_hidden and not only
     skills = discover_all_skills(allowlist=selected_allowlist, use_estate_allowlist=use_estate_allowlist)
-    disabled_skills = load_disabled_skills()
     effective_prune = (not bool(only)) if prune is None else prune
 
     if dry_run:
         console.print("[bold yellow]Running in dry-run mode (no changes will be applied)[/bold yellow]\n")
 
-    disabled_msg = (
-        f" [dim]({len(disabled_skills)} excluded per config/disabled-skills.json)[/dim]" if disabled_skills else ""
-    )
     console.print(
-        f"[bold cyan]Reconciling {len(skills)} selected skills{disabled_msg} across "
-        f"{len(target_systems)} CLI system(s):[/bold cyan]"
+        f"[bold cyan]Reconciling {len(skills)} selected skills across {len(target_systems)} CLI system(s):[/bold cyan]"
     )
     for s in target_systems:
         name = CLI_SYSTEM_DISPLAY_NAMES.get(s, s.value)
@@ -352,11 +335,6 @@ def update_command(
 
 @skills_cli.command(name="list")
 def list_command(
-    status: str | None = typer.Option(
-        None,
-        "--status",
-        help="Filter skills by status: 'enabled', 'disabled', or 'all' (default)",
-    ),
     query: str | None = typer.Option(
         None,
         "--query",
@@ -365,38 +343,19 @@ def list_command(
     ),
 ) -> None:
     """List all skills discovered in repository, personal overrides, and plugins."""
-    skills = discover_all_skills(include_disabled=True)
-    if status == "enabled":
-        skills = [s for s in skills if s.is_enabled]
-    elif status == "disabled":
-        skills = [s for s in skills if not s.is_enabled]
+    skills = discover_all_skills()
 
     if query:
         q = query.lower()
         skills = [s for s in skills if q in s.name.lower() or q in s.description.lower()]
 
-    enabled_count = sum(1 for s in skills if s.is_enabled)
-    disabled_count = len(skills) - enabled_count
-
-    table = Table(
-        title=(
-            f"Skills Catalog ({len(skills)} total • {enabled_count} active • "
-            f"{disabled_count} disabled via config/disabled-skills.json)"
-        ),
-        show_header=True,
-    )
+    table = Table(title=f"Skills Catalog ({len(skills)} total)", show_header=True)
     table.add_column("Skill Name", style="cyan")
-    table.add_column("Status", justify="center")
     table.add_column("Source", style="magenta")
     table.add_column("Description", style="dim")
 
     for s in skills:
-        status_badge = "[green]Enabled[/green]" if s.is_enabled else "[yellow]Disabled (via config)[/yellow]"
         short_desc = s.description[:60] + "..." if len(s.description) > 60 else s.description
-        table.add_row(s.name, status_badge, s.source_name, short_desc)
+        table.add_row(s.name, s.source_name, short_desc)
 
     console.print(table)
-    console.print(
-        "\n[dim]Note: Skills are enabled or disabled declaratively in [cyan]config/disabled-skills.json[/cyan]. "
-        "Edit that file directly and run [cyan]workspace skills sync[/cyan] to reconcile.[/dim]"
-    )

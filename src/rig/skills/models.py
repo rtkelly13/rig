@@ -56,7 +56,6 @@ class SkillManifest(BaseModel):
     folder_path: Path
     skill_md_path: Path
     source_name: str = "shared-utilities"
-    is_enabled: bool = True
 
 
 class SystemSkillStatus(BaseModel):
@@ -105,7 +104,6 @@ class SkillsAuditReport(BaseModel):
     discovered_skills: list[SkillManifest] = Field(default_factory=_default_discovered_skills)
     systems: dict[CliSystem, SystemSkillStatus] = Field(default_factory=_default_systems)
     allowlist_active: bool = False
-    disabled_skills: list[str] = Field(default_factory=list)
 
     @property
     def is_clean(self) -> bool:

@@ -400,82 +400,6 @@ def test_estate_allowlist_loading_and_filtering(tmp_path: Path):
 
 
 @pytest.mark.ci
-def test_disabled_skills_loading_saving_and_filtering(tmp_path: Path):
-    from rig.skills.engine import (
-        disable_skills,
-        discover_all_skills,
-        enable_skills,
-        load_disabled_skills,
-        sync_skill_symlinks,
-    )
-    from rig.skills.models import CliSystem
-
-    sources_dir = tmp_path / "skills"
-    for name in ["alpha", "beta", "gamma"]:
-        f = sources_dir / name
-        f.mkdir(parents=True)
-        (f / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
-
-    disabled_file = tmp_path / "disabled-skills.json"
-    fake_home = tmp_path / "home"
-
-    # 1. Initially nothing disabled
-    assert load_disabled_skills(disabled_file) == []
-    skills = discover_all_skills(search_paths=[sources_dir], disabled_skills=[], use_disabled_skills=False)
-    assert len(skills) == 3
-
-    # 2. Disable alpha
-    newly_disabled = disable_skills(["alpha"], disabled_path=disabled_file)
-    assert newly_disabled == ["alpha"]
-    assert load_disabled_skills(disabled_file) == ["alpha"]
-
-    # 3. Discovery without include_disabled excludes alpha
-    active = discover_all_skills(search_paths=[sources_dir], disabled_skills=["alpha"], use_disabled_skills=False)
-    assert [s.name for s in active] == ["beta", "gamma"]
-
-    # 4. Discovery with include_disabled includes alpha with is_enabled=False
-    all_disc = discover_all_skills(
-        search_paths=[sources_dir],
-        disabled_skills=["alpha"],
-        use_disabled_skills=False,
-        include_disabled=True,
-    )
-    assert len(all_disc) == 3
-    alpha = next(s for s in all_disc if s.name == "alpha")
-    beta = next(s for s in all_disc if s.name == "beta")
-    assert not alpha.is_enabled
-    assert beta.is_enabled
-
-    # 5. Sync and prune removes disabled symlink
-    sync_skill_symlinks(
-        systems=[CliSystem.OPENCODE],
-        home=fake_home,
-        search_paths=[sources_dir],
-        disabled_skills=["alpha"],
-        use_disabled_skills=False,
-    )
-    opencode_dir = fake_home / ".config" / "opencode" / "skills"
-    assert is_link(opencode_dir / "beta")
-    assert is_link(opencode_dir / "gamma")
-    assert not (opencode_dir / "alpha").exists()
-
-    # 6. Re-enable alpha
-    newly_enabled = enable_skills(["alpha"], disabled_path=disabled_file)
-    assert newly_enabled == ["alpha"]
-    assert load_disabled_skills(disabled_file) == []
-
-    # 7. Sync provisions alpha back
-    sync_skill_symlinks(
-        systems=[CliSystem.OPENCODE],
-        home=fake_home,
-        search_paths=[sources_dir],
-        disabled_skills=[],
-        use_disabled_skills=False,
-    )
-    assert is_link(opencode_dir / "alpha")
-
-
-@pytest.mark.ci
 def test_skill_activation_overlay_is_reversible_and_idempotent(tmp_path: Path):
     from rig.skills.engine import activate_skills, deactivate_skills, load_skill_activation_state
 
@@ -527,40 +451,6 @@ def test_skill_activation_rejects_unknown_names(tmp_path: Path):
 
     with pytest.raises(ValueError, match="Unknown skill"):
         activate_skills(["missing"], systems=[CliSystem.OPENCODE], home=tmp_path / "home", search_paths=[tmp_path])
-
-
-@pytest.mark.ci
-def test_cli_declarative_disabled_skills_verification(tmp_path: Path, monkeypatch):
-    import json
-
-    from rig.skills import engine
-
-    mock_disabled = tmp_path / "disabled-skills.json"
-    mock_disabled.write_text(json.dumps(["test-disabled-one", "test-disabled-two"]), encoding="utf-8")
-    monkeypatch.setattr(engine, "get_canonical_disabled_skills_path", lambda: mock_disabled)
-
-    # 1. Mutating commands (disable / enable) must not exist on the CLI
-    res_disable = runner.invoke(app, ["skills", "disable", "test-skill"])
-    assert res_disable.exit_code == 2
-    res_enable = runner.invoke(app, ["skills", "enable", "test-skill"])
-    assert res_enable.exit_code == 2
-
-    # 2. Status verifies disabled skills from config
-    res_status = runner.invoke(app, ["skills", "status"])
-    assert res_status.exit_code == 0
-    assert "Verifying config: 2 skill(s) disabled in config/disabled-skills.json" in res_status.stdout
-    assert "test-disabled-one, test-disabled-two" in res_status.stdout
-
-    # 3. List displays notice about config/disabled-skills.json
-    res_list = runner.invoke(app, ["skills", "list"])
-    assert res_list.exit_code == 0
-    assert "config/disabled-skills.json" in res_list.stdout
-    assert "Edit that file directly and run" in res_list.stdout
-
-    # 4. Sync announces excluded count per config/disabled-skills.json
-    res_sync = runner.invoke(app, ["skills", "sync", "--dry-run", "-s", "claude"])
-    assert res_sync.exit_code == 0
-    assert "excluded per config/disabled-skills.json" in res_sync.stdout
 
 
 @pytest.mark.ci

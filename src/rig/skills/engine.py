@@ -56,35 +56,6 @@ def is_skill_allowed(skill_name: str, allowlist: Sequence[str] | None) -> bool:
     return any(fnmatch.fnmatch(skill_name, pat) for pat in allowlist)
 
 
-def get_canonical_disabled_skills_path() -> Path:
-    """Returns the path to config/disabled-skills.json inside shared-utilities."""
-    repo_root = Path(__file__).resolve().parents[3]
-    return repo_root / "config" / "disabled-skills.json"
-
-
-def load_disabled_skills(disabled_path: Path | None = None) -> list[str]:
-    """Loads list of disabled skill names/patterns from config/disabled-skills.json."""
-    target = disabled_path or get_canonical_disabled_skills_path()
-    if not target.is_file():
-        return []
-    try:
-        adapter = TypeAdapter(list[str])
-        return adapter.validate_json(target.read_bytes())
-    except (OSError, ValidationError):
-        return []
-
-
-def save_disabled_skills(disabled_skills: Sequence[str], disabled_path: Path | None = None) -> Path:
-    """Saves sorted unique list of disabled skill names to config/disabled-skills.json."""
-    target = disabled_path or get_canonical_disabled_skills_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    unique_sorted = sorted({s.strip() for s in disabled_skills if s.strip()})
-    adapter = TypeAdapter(list[str])
-    data = adapter.dump_json(unique_sorted, indent=2)
-    target.write_bytes(data + b"\n")
-    return target
-
-
 def get_skill_activation_state_path(home: Path | None = None) -> Path:
     """Return the user-local ledger for temporary hidden skill activations."""
     base_home = home or Path.home()
@@ -126,7 +97,6 @@ def _resolve_activation_names(
         search_paths=search_paths,
         allowlist=None,
         use_estate_allowlist=False,
-        include_disabled=False,
     )
     by_name = {skill.name: skill for skill in discovered}
     if all_skills:
@@ -180,7 +150,6 @@ def deactivate_skills(
         search_paths=search_paths,
         allowlist=None,
         use_estate_allowlist=False,
-        include_disabled=True,
     )
     targets = {skill.name: skill.folder_path for skill in discovered}
     results: dict[CliSystem, int] = {}
@@ -226,40 +195,6 @@ def deactivate_skills(
                 remaining.append(name)
         _save_skill_activation_state(remaining, home)
     return results
-
-
-def is_skill_disabled(skill_name: str, disabled_list: Sequence[str] | None) -> bool:
-    """Check whether a skill name matches any disabled pattern."""
-    if not disabled_list:
-        return False
-    return any(fnmatch.fnmatch(skill_name, pat) for pat in disabled_list)
-
-
-def disable_skills(skill_names: Sequence[str], disabled_path: Path | None = None) -> list[str]:
-    """Mark one or more skills as disabled in config/disabled-skills.json."""
-    current = set(load_disabled_skills(disabled_path))
-    newly_disabled: list[str] = []
-    for name in skill_names:
-        clean = name.strip()
-        if clean and clean not in current:
-            current.add(clean)
-            newly_disabled.append(clean)
-    save_disabled_skills(list(current), disabled_path)
-    return newly_disabled
-
-
-def enable_skills(skill_names: Sequence[str], disabled_path: Path | None = None) -> list[str]:
-    """Re-enable one or more skills by removing them from config/disabled-skills.json."""
-    current = set(load_disabled_skills(disabled_path))
-    newly_enabled: list[str] = []
-    for name in skill_names:
-        clean = name.strip()
-        matched = {item for item in current if fnmatch.fnmatch(item, clean) or item == clean}
-        if matched:
-            current -= matched
-            newly_enabled.extend(matched)
-    save_disabled_skills(list(current), disabled_path)
-    return sorted(newly_enabled)
 
 
 def get_system_directory(system: CliSystem, home: Path | None = None) -> Path:
@@ -328,9 +263,6 @@ def discover_all_skills(
     search_paths: Sequence[Path] | None = None,
     allowlist: Sequence[str] | None = None,
     use_estate_allowlist: bool = True,
-    disabled_skills: Sequence[str] | None = None,
-    use_disabled_skills: bool = True,
-    include_disabled: bool = False,
 ) -> list[SkillManifest]:
     """Discover all skills across sources with silent strict priority.
 
@@ -346,10 +278,6 @@ def discover_all_skills(
     # unfiltered behavior unless the caller supplies an allowlist directly.
     if effective_allowlist is None and use_estate_allowlist and search_paths is None:
         effective_allowlist = load_estate_allowlist()
-
-    effective_disabled = disabled_skills
-    if effective_disabled is None and use_disabled_skills:
-        effective_disabled = load_disabled_skills()
 
     skills: list[SkillManifest] = []
     seen_names: set[str] = set()
@@ -410,15 +338,6 @@ def discover_all_skills(
                 if not name_allowed and not folder_allowed:
                     continue
 
-                disabled = False
-                if effective_disabled:
-                    name_disabled = is_skill_disabled(name, effective_disabled)
-                    folder_disabled = is_skill_disabled(folder.name, effective_disabled)
-                    disabled = name_disabled or folder_disabled
-
-                if disabled and not include_disabled:
-                    continue
-
                 skills.append(
                     SkillManifest(
                         name=name,
@@ -426,7 +345,6 @@ def discover_all_skills(
                         folder_path=folder.resolve(),
                         skill_md_path=skill_md.resolve(),
                         source_name=effective_source,
-                        is_enabled=not disabled,
                     )
                 )
                 seen_names.add(name)
@@ -440,8 +358,6 @@ def audit_skill_symlinks(
     search_paths: Sequence[Path] | None = None,
     allowlist: Sequence[str] | None = None,
     use_estate_allowlist: bool = True,
-    disabled_skills: Sequence[str] | None = None,
-    use_disabled_skills: bool = True,
 ) -> SkillsAuditReport:
     """Audit the current symlink state across the specified AI agent CLI systems."""
     target_systems = list(systems or DEFAULT_PRIMARY_SYSTEMS)
@@ -449,24 +365,16 @@ def audit_skill_symlinks(
     if effective_allowlist is None and use_estate_allowlist and search_paths is None:
         effective_allowlist = load_estate_allowlist()
 
-    effective_disabled = disabled_skills
-    if effective_disabled is None and use_disabled_skills:
-        effective_disabled = load_disabled_skills()
-
     discovered = discover_all_skills(
         search_paths,
         allowlist=effective_allowlist,
         use_estate_allowlist=False,
-        disabled_skills=effective_disabled,
-        use_disabled_skills=False,
-        include_disabled=False,
     )
     catalog = {s.name: s for s in discovered}
 
     report = SkillsAuditReport(
         discovered_skills=discovered,
         allowlist_active=effective_allowlist is not None,
-        disabled_skills=list(effective_disabled) if effective_disabled else [],
     )
 
     for sys in target_systems:
@@ -551,8 +459,6 @@ def sync_skill_symlinks(
     search_paths: Sequence[Path] | None = None,
     allowlist: Sequence[str] | None = None,
     use_estate_allowlist: bool = True,
-    disabled_skills: Sequence[str] | None = None,
-    use_disabled_skills: bool = True,
 ) -> dict[CliSystem, int]:
     """Ensure all discovered skills are symlinked to each target CLI system.
 
@@ -563,17 +469,10 @@ def sync_skill_symlinks(
     if effective_allowlist is None and use_estate_allowlist and search_paths is None:
         effective_allowlist = load_estate_allowlist()
 
-    effective_disabled = disabled_skills
-    if effective_disabled is None and use_disabled_skills:
-        effective_disabled = load_disabled_skills()
-
     discovered = discover_all_skills(
         search_paths,
         allowlist=effective_allowlist,
         use_estate_allowlist=False,
-        disabled_skills=effective_disabled,
-        use_disabled_skills=False,
-        include_disabled=False,
     )
     results: dict[CliSystem, int] = {}
 

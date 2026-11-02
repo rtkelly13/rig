@@ -153,27 +153,12 @@ To update a single vendor without pulling all repos:
 uv run workspace skills update --vendor <vendor-name>
 ```
 
-### 5. Declarative Disabling & Enabling Mechanism
-Skills can be temporarily disabled or re-enabled at will without modifying upstream vendor configurations or deleting code.
+### 5. Choosing Which Skills Are Linked
+The estate allowlist, `config/skills-allowlist.json`, decides which skills are linked. It takes skill names or glob patterns. The system is declarative: edit the file, then reconcile.
 
-The system is strictly **declarative**: there are no mutating CLI commands to edit configuration.
-
-1. **Edit Config Directly**:
-   Add or remove skill names or glob patterns in `shared-utilities/config/disabled-skills.json`:
-   ```json
-   [
-     "unwanted-skill",
-     "experimental-*"
-   ]
-   ```
-2. **Reconcile with Sync**:
-   Run `uv run workspace skills sync` to reconcile symlinks across OpenCode, Claude Code, OpenAI Codex, and Google Antigravity. Disabled skills are immediately pruned from all CLI environments.
-   ```bash
-   uv run workspace skills sync
-   ```
-3. **Verify State**:
-   - `uv run workspace skills status` verifies active vs disabled counts against `config/disabled-skills.json`.
-   - `uv run workspace skills list` displays each skill's active status with filtering options (`--status enabled|disabled`).
+1. Remove a skill (or narrow a pattern) in `config/skills-allowlist.json`.
+2. Run `uv run workspace skills sync`. Skills that are no longer allowed are pruned from every CLI environment.
+3. For a temporary, reversible overlay of hidden skills, use `uv run workspace skills activate <name>` and `uv run workspace skills deactivate --all`.
 
 ### 6. Grounded & Vendored Skills Estate
 All skills in the estate must be grounded in maintained upstream repositories (configured in `config/upstream-skills.json`). Upstream repositories are synced into `~/code/external/` and extracted cleanly to `skills/vendored/`.
@@ -202,4 +187,4 @@ All skills in the estate must be grounded in maintained upstream repositories (c
 2. **Gitignored Vendoring**: `skills/vendored/` is added to `.gitignore` so third-party skill code never pollutes git history.
 3. **Execution Environment**: Always invoke with `uv run workspace ...`. Never invoke bare python.
 4. **Symlink Verification**: Before finishing any maintenance task, verify `uv run workspace skills status` reports `✓ Healthy` with 0 issues.
-5. **Declarative Skill Management**: Configuration is declared in `config/disabled-skills.json` and `config/upstream-skills.json`. The CLI verifies and reconciles disk symlinks against the declared JSON files rather than providing mutating write commands. All skills must be grounded in maintained upstream repositories.
+5. **Declarative Skill Management**: Configuration is declared in `config/skills-allowlist.json` and `config/upstream-skills.json`. The CLI verifies and reconciles disk symlinks against the declared JSON files rather than providing mutating write commands. All skills must be grounded in maintained upstream repositories.
