@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import unicodedata
@@ -15,8 +14,6 @@ if TYPE_CHECKING:
     import frontmatter
 
 
-_LINE_RE = re.compile(r"^\- \[(?P<check>[ xX])\] (?P<body>.*) \^(?P<id>bm\-[0-9a-f]{10})\s*$")
-
 logger = logging.getLogger(__name__)
 
 #: What reading or writing a note's frontmatter can raise: file I/O, undecodable text, malformed YAML,
@@ -27,22 +24,6 @@ FRONTMATTER_ERRORS: tuple[type[Exception], ...] = (OSError, ValueError, TypeErro
 def clean_ws(s: str) -> str:
     """Normalize whitespace and strip."""
     return re.sub(r"\s+", " ", (s or "")).strip()
-
-
-def safe_inline(s: str) -> str:
-    """Keep output single-line and parse-friendly for queue markdown files."""
-    s = (s or "").replace("\r", " ").replace("\n", " ")
-    s = s.replace("|", "/")
-    return clean_ws(s)
-
-
-def truncate(s: str, max_len: int) -> str:
-    """Truncate string with ellipsis."""
-    if len(s) <= max_len:
-        return s
-    if max_len <= 3:
-        return s[:max_len]
-    return s[: max_len - 3].rstrip() + "..."
 
 
 def normalize_url(url: str) -> str:
@@ -81,11 +62,6 @@ def is_http_url(url: str) -> bool:
     return s.scheme in {"http", "https"}
 
 
-def sha256(s: str) -> str:
-    """Return SHA256 hex digest of string."""
-    return hashlib.sha256(s.encode("utf-8")).hexdigest()
-
-
 def clean_url(url: str) -> str:
     """Remove tracking parameters from a URL."""
     u = urllib.parse.urlsplit(url)
@@ -114,45 +90,6 @@ def clean_url(url: str) -> str:
     new_q = {k: v for k, v in q.items() if k.lower() not in tracking_params}
     new_query = urllib.parse.urlencode(new_q, doseq=True)
     return urllib.parse.urlunsplit(u._replace(query=new_query))
-
-
-def resolve_url(url: str, timeout: float = 5.0) -> str:
-    """Resolve a URL (e.g. t.co) to its final destination."""
-    import httpx
-
-    if not is_http_url(url):
-        return url
-
-    # Don't try to resolve known large/safe domains to save time
-    parsed = urllib.parse.urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if host in ["github.com", "microsoft.com", "aws.amazon.com", "realpython.com"]:
-        return url
-
-    try:
-        # Use a HEAD request first to be efficient
-        r = httpx.head(url, follow_redirects=True, timeout=timeout)
-        return str(r.url)
-    except (httpx.HTTPError, httpx.InvalidURL):
-        # Fallback to GET if HEAD is not supported/fails
-        try:
-            with httpx.stream("GET", url, follow_redirects=True, timeout=timeout) as r:
-                return str(r.url)
-        except (httpx.HTTPError, httpx.InvalidURL):
-            return url
-
-
-def stable_id(source: str, folder_path: tuple[str, ...] | list[str], url: str) -> str:
-    """Generate a stable 10-character ID for a bookmark."""
-    import hashlib
-
-    u = urllib.parse.urlsplit(url)
-    u = u._replace(fragment="")
-    norm = urllib.parse.urlunsplit(u)
-    raw = f"{source}\n{'/'.join(folder_path)}\n{norm}".encode()
-    # Use SHA256 for better security and Bandit compliance
-    h = hashlib.sha256(raw).hexdigest()[:10]
-    return f"bm-{h}"
 
 
 def sanitize_filename(stem: str, *, max_len: int = 120) -> str:
@@ -571,30 +508,6 @@ def suggest_clean_filename_stem(
     suggested = slugify_note_stem(base, max_len=max_len)
     final_stem = f"{suggested}{collision_suffix}{social_suffix}"
     return sanitize_filename(final_stem, max_len=max_len + len(collision_suffix) + len(social_suffix))
-
-
-def get_vault_urls(vault_root: Path) -> dict[str, Path]:
-    """
-    Scan all Markdown files in the vault for 'source:' or 'url:' frontmatter fields.
-    Returns a mapping of normalized URL -> File Path.
-    """
-    url_map: dict[str, Path] = {}
-    # Regex to match source: or url: followed by a URL
-    url_re = re.compile(r"^(source|url):\s*(https?://[^\s]+)", re.MULTILINE | re.IGNORECASE)
-
-    # We focus on Resources but can scan the whole vault if needed.
-    # For now, let's scan the whole vault to be safe.
-    for md_file in vault_root.rglob("*.md"):
-        try:
-            # Only read the first 1KB for efficiency since it's in frontmatter
-            content = md_file.read_text(encoding="utf-8", errors="ignore")[:1024]
-            match = url_re.search(content)
-            if match:
-                url = normalize_url(match.group(2).strip())
-                url_map[url] = md_file
-        except (OSError, ValueError):
-            continue
-    return url_map
 
 
 def get_vault_stats(vault_path: Path) -> dict[str, int]:
