@@ -173,9 +173,19 @@ def inspect_pinned_shas(repo_path: pathlib.Path) -> HygieneResult:
     return HygieneResult(status=f"UNPINNED ({unpinned_count} actions)", is_aligned=False, unpinned_count=unpinned_count)
 
 
+#: Marks a hook that blocks direct pushes to main.
+_MAIN_BLOCK_MARKER = "DIRECT PUSH TO MAIN BLOCKED"
+#: Marks a hook that also hands the push to git-lfs. pre-push is the hook git-lfs
+#: uploads LFS content from, so a hook without it pushes pointers and no content.
+_LFS_HANDOFF_MARKER = "git lfs pre-push"
+
 PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
 # Enforced by align-repo-conventions
-# Prevents accidental direct pushes to main branch without explicit bypass
+# Prevents accidental direct pushes to main branch without explicit bypass,
+# then hands the push to git-lfs so LFS content is uploaded with the commits.
+
+# Git passes the refs being pushed on stdin; keep them for git-lfs.
+refs=$(cat)
 
 while read local_ref local_oid remote_ref remote_oid
 do
@@ -187,19 +197,29 @@ do
 			exit 1
 		fi
 	fi
-done
+done <<< "$refs"
+
+if command -v git-lfs >/dev/null 2>&1; then
+	printf '%s\\n' "$refs" | git lfs pre-push "$@" || exit $?
+fi
 
 exit 0
 """
 
 
+def _hook_is_current(content: str) -> bool:
+    return _MAIN_BLOCK_MARKER in content and _LFS_HANDOFF_MARKER in content
+
+
 def inspect_git_hooks(repo_path: pathlib.Path) -> HygieneResult:
-    """Inspects if .git/hooks/pre-push is present and enforcing main push blocks."""
+    """Inspects if .git/hooks/pre-push blocks main pushes and still uploads LFS content."""
     hook_file = repo_path / ".git" / "hooks" / "pre-push"
     if hook_file.exists():
         content = hook_file.read_text(encoding="utf-8")
-        if "DIRECT PUSH TO MAIN BLOCKED" in content:
+        if _hook_is_current(content):
             return HygieneResult(status="ENFORCED", is_aligned=True)
+        if _MAIN_BLOCK_MARKER in content:
+            return HygieneResult(status="OUTDATED", is_aligned=False, reason="pre-push hook skips git-lfs uploads")
     return HygieneResult(status="MISSING", is_aligned=False)
 
 
@@ -210,10 +230,8 @@ def align_git_hooks(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneRe
         return HygieneResult(status="skipped", reason="No .git/hooks directory found")
 
     hook_file = hooks_dir / "pre-push"
-    if hook_file.exists():
-        content = hook_file.read_text(encoding="utf-8")
-        if "DIRECT PUSH TO MAIN BLOCKED" in content:
-            return HygieneResult(status="already_configured")
+    if hook_file.exists() and _hook_is_current(hook_file.read_text(encoding="utf-8")):
+        return HygieneResult(status="already_configured")
 
     if not dry_run:
         hook_file.write_text(PRE_PUSH_HOOK_CONTENT, encoding="utf-8")
