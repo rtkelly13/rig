@@ -1,9 +1,11 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 export type QueueView = 'inbox' | 'pulls' | 'issues' | 'waiting' | 'snoozed' | 'done' | 'history';
-export type Page = QueueView | 'references' | 'estate' | 'studio' | 'optical' | 'missing';
+export type Page =
+  QueueView | 'references' | 'estate' | 'operations' | 'studio' | 'optical' | 'missing';
 export interface Route {
   page: Page;
+  repository: string;
   selected: string;
   query: URLSearchParams;
 }
@@ -14,24 +16,48 @@ export function parseRoute(value: string): Route {
   try {
     parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   } catch {
-    return { page: 'missing', selected: '', query: url.searchParams };
+    return { repository: '', page: 'missing', selected: '', query: url.searchParams };
   }
   if (!parts.length || url.pathname === '/index.html')
-    return { page: 'inbox', selected: '', query: url.searchParams };
+    return { repository: '', page: 'inbox', selected: '', query: url.searchParams };
+  if (parts.length === 2 && parts[0] === 'estate' && parts[1] === 'operations')
+    return { page: 'operations', repository: '', selected: '', query: url.searchParams };
   if (['estate', 'studio', 'optical'].includes(parts[0] ?? '') && parts.length === 1) {
-    return { page: parts[0] as Page, selected: '', query: url.searchParams };
+    return { repository: '', page: parts[0] as Page, selected: '', query: url.searchParams };
+  }
+  if (parts[0] === 'repos' && parts[3] === 'triage' && (parts.length === 5 || parts.length === 6)) {
+    const owner = parts[1] || '',
+      name = parts[2] || '',
+      view = parts[4] || '';
+    const repository = `${owner}/${name}`.toLowerCase();
+    if (
+      /^[a-zA-Z0-9-]+$/.test(owner) &&
+      /^[a-zA-Z0-9_.-]+$/.test(name) &&
+      !['.', '..'].includes(name) &&
+      ['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history'].includes(view) &&
+      (parts.length === 5 || /^[1-9][0-9]*$/.test(parts[5] || ''))
+    )
+      return {
+        page: view as Page,
+        repository,
+        selected: parts[5] ? `${repository}#${parts[5]}` : '',
+        query: url.searchParams,
+      };
+    return { page: 'missing', repository: '', selected: '', query: url.searchParams };
   }
   const page = parts[1] || 'inbox';
   if (
     parts[0] !== 'triage' ||
-    !['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history', 'references'].includes(page) ||
+    !['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history', 'references'].includes(
+      page,
+    ) ||
     (parts.length !== 2 && parts.length !== 1 && parts.length !== 5) ||
     (page === 'references' && parts.length > 2)
   ) {
-    return { page: 'missing', selected: '', query: url.searchParams };
+    return { repository: '', page: 'missing', selected: '', query: url.searchParams };
   }
   const selected = parts.length === 5 ? `${parts[2]}/${parts[3]}#${parts[4]}` : '';
-  return { page: page as Page, selected, query: url.searchParams };
+  return { repository: '', page: page as Page, selected, query: url.searchParams };
 }
 
 export function itemUrl(
@@ -39,9 +65,17 @@ export function itemUrl(
   repo: string,
   number: number,
   query = new URLSearchParams(),
+  repository = '',
 ): string {
   const suffix = query.size ? `?${query}` : '';
-  return `/triage/${page}/${repo}/${number}${suffix}`;
+  return repository === repo
+    ? `/repos/${repository}/triage/${page}/${number}${suffix}`
+    : `/triage/${page}/${repo}/${number}${suffix}`;
+}
+
+export function queueUrl(page: QueueView, repository = '', query = new URLSearchParams()): string {
+  const path = repository ? `/repos/${repository}/triage/${page}` : `/triage/${page}`;
+  return `${path}${query.size ? `?${query}` : ''}`;
 }
 
 export function navigate(value: string, replace = false): void {

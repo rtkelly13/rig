@@ -82,6 +82,32 @@ def _attr(text: str, name: str) -> str:
     return match.group(1) if match else ""
 
 
+def _metadata(tag: str, body: str, name: str) -> str:
+    child = re.search(rf"<{name}>\s*([^<]+?)\s*</{name}>", body)
+    return _attr(tag, name) or (child.group(1) if child else "")
+
+
+def _nuget_references(text: str, repo: str, evidence: str, versions: dict[str, str]) -> list[Consumption]:
+    references: dict[str, Consumption] = {}
+    updates: dict[str, str] = {}
+    for match in re.finditer(r"<PackageReference\b([^>]*?)(?:/\s*>|>(.*?)</PackageReference\s*>)", text, re.DOTALL):
+        tag, body = match.group(1), match.group(2) or ""
+        name = _attr(tag, "Include")
+        update = _attr(tag, "Update")
+        version = _metadata(tag, body, "VersionOverride") or _metadata(tag, body, "Version")
+        if name and "$(" not in name:
+            key = canonical("nuget", name)
+            references[key] = Consumption(
+                "nuget", key, repo, version or versions.get(key, "centrally resolved"), "runtime", evidence
+            )
+        elif update and "$(" not in update and version:
+            updates[canonical("nuget", update)] = version
+    return [
+        Consumption(ref.registry, ref.package, ref.repo, updates.get(name, ref.requirement), ref.scope, ref.evidence)
+        for name, ref in references.items()
+    ]
+
+
 def manifest_paths(root: Path) -> list[Path]:
     """Git's tracked inventory avoids caches/worktrees and recursive traversal through links."""
     result = subprocess.run(
@@ -185,20 +211,7 @@ def read_inventory(root: Path, repo: str) -> Inventory:
                     )
                 empty_versions: dict[str, str] = {}
                 versions = next((central[parent] for parent in path.parents if parent in central), empty_versions)
-                for match in re.finditer(r"<PackageReference\b[^>]*>", text):
-                    tag = match.group(0)
-                    name = _attr(tag, "Include") or _attr(tag, "Update")
-                    if name and "$(" not in name:
-                        inventory.consumptions.append(
-                            Consumption(
-                                "nuget",
-                                canonical("nuget", name),
-                                repo,
-                                _attr(tag, "Version") or versions.get(canonical("nuget", name), "centrally resolved"),
-                                "runtime",
-                                evidence,
-                            )
-                        )
+                inventory.consumptions.extend(_nuget_references(text, repo, evidence, versions))
                 for match in re.finditer(r"<ProjectReference\b[^>]*>", text):
                     target = _attr(match.group(0), "Include")
                     if target and "$(" not in target:

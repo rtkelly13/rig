@@ -38,7 +38,13 @@ export function QueueItems({
   const row = (entry: Entry) => (
     <li key={ref(entry.item)}>
       <a
-        href={itemUrl(route.page as QueueView, entry.item.repo, entry.item.number, route.query)}
+        href={itemUrl(
+          route.page as QueueView,
+          entry.item.repo,
+          entry.item.number,
+          route.query,
+          route.repository,
+        )}
         aria-current={route.selected === ref(entry.item) ? 'true' : undefined}
         onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

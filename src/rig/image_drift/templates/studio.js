@@ -140,7 +140,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   // Navigation Tab Switching
   // -------------------------------------------------------------------------
   function switchTab(tab) {
-    const path = '/' + (tab === 'workbench' ? 'studio' : tab);
+    const path = '/' + (tab === 'workbench' ? 'studio' : tab === 'estate' ? 'estate/operations' : tab);
     if (location.pathname !== path) { history.pushState(null, '', path); window.dispatchEvent(new PopStateEvent('popstate')); }
     state.activeTab = tab;
     [dom.tabBtnEstate, dom.tabBtnOptical, dom.tabBtnWorkbench].forEach((b) => b?.classList.remove('ds-btn-active'));

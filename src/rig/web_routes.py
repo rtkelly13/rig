@@ -15,7 +15,7 @@ def serve_app(handler: BaseHTTPRequestHandler, path: str, templates: Path) -> bo
         handler.end_headers()
         return True
     if path not in ("", "/", "/index.html", "/estate", "/studio", "/optical", "/triage") and not path.startswith(
-        "/triage/"
+        ("/triage/", "/repos/", "/estate/")
     ):
         return False
     document = templates / "index.html"

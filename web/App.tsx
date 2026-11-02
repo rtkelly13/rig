@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Queue } from './Queue';
+import { Estate } from './Estate';
 import { References } from './References';
 import { inView } from './model';
-import { navigate, useRoute } from './router';
+import { navigate, queueUrl, useRoute } from './router';
 import { useQueue } from './useQueue';
 
 let legacyLoaded: Promise<void> | undefined;
@@ -59,7 +60,7 @@ function App() {
       /* Storage may be disabled. */
     }
   }, [collapsed]);
-  const legacy = ['estate', 'studio', 'optical'].includes(route.page);
+  const legacy = ['studio', 'optical', 'operations'].includes(route.page);
   useEffect(() => {
     const abort = new AbortController();
     void fetch('/api/status', { signal: abort.signal })
@@ -81,11 +82,11 @@ function App() {
     }
   }, [theme]);
   useEffect(() => {
-    document.title = `Rig / ${route.page === 'references' ? 'UI references' : legacy ? route.page : 'Triage'}`;
+    document.title = `Rig / ${route.page === 'references' ? 'UI references' : route.page === 'estate' ? 'Estate' : legacy ? route.page : 'Triage'}`;
     const workspace = document.getElementById('legacy-workspace');
     if (workspace) {
       workspace.hidden = !legacy;
-      workspace.dataset.view = route.page;
+      workspace.dataset.view = route.page === 'operations' ? 'estate' : route.page;
     }
     document.body.classList.toggle('legacy-route', legacy);
     let cancelled = false;
@@ -95,7 +96,12 @@ function App() {
           if (!cancelled)
             window.dispatchEvent(
               new CustomEvent('rig:view', {
-                detail: route.page === 'studio' ? 'workbench' : route.page,
+                detail:
+                  route.page === 'studio'
+                    ? 'workbench'
+                    : route.page === 'operations'
+                      ? 'estate'
+                      : route.page,
               }),
             );
         })
@@ -107,7 +113,9 @@ function App() {
     };
   }, [route.page, legacy]);
   const count = (view: Parameters<typeof inView>[1]) =>
-    state.entries.filter((entry) => inView(entry, view)).length;
+    state.entries.filter(
+      (entry) => (!route.repository || entry.item.repo === route.repository) && inView(entry, view),
+    ).length;
   const nav = (href: string, label: string, icon: IconName, active: boolean, count?: number) => (
     <a
       key={href}
@@ -168,7 +176,19 @@ function App() {
         </a>
         <div className="app-breadcrumb">
           Workspace<span>/</span>
-          {legacy ? (route.page === 'studio' ? 'Asset studio' : route.page) : 'Triage'}
+          {route.page === 'estate'
+            ? 'Estate'
+            : legacy
+              ? route.page === 'studio'
+                ? 'Asset studio'
+                : route.page
+              : 'Triage'}
+          {route.repository ? (
+            <>
+              <span>/</span>
+              {route.repository}
+            </>
+          ) : null}
           {route.page === 'references' ? (
             <>
               <span>/</span>References
@@ -201,40 +221,42 @@ function App() {
           </div>
         </div>
         <nav aria-label="Rig navigation">
+          {sidebarNav('/estate', 'Estate', 'grid', route.page === 'estate')}
+          {sidebarNav('/triage/inbox', 'All repositories', 'folder', false)}
           <div className="nav-group-label">
             <Icon name="queue" />
             Triage
           </div>
           {sidebarNav(
-            '/triage/inbox',
+            queueUrl('inbox', route.repository),
             'Inbox',
             'queue',
             ['inbox', 'pulls'].includes(route.page),
             count('inbox'),
           )}
           {sidebarNav(
-            '/triage/issues',
+            queueUrl('issues', route.repository),
             'Issues',
             'issue',
             route.page === 'issues',
             count('issues'),
           )}
           {sidebarNav(
-            '/triage/waiting',
+            queueUrl('waiting', route.repository),
             'Waiting',
             'history',
             route.page === 'waiting',
             count('waiting'),
           )}
           {sidebarNav(
-            '/triage/snoozed',
+            queueUrl('snoozed', route.repository),
             'Snoozed',
             'history',
             route.page === 'snoozed',
             count('snoozed'),
           )}
           {sidebarNav(
-            '/triage/done',
+            queueUrl('done', route.repository),
             'Done',
             'check',
             ['done', 'history'].includes(route.page),
@@ -284,6 +306,7 @@ function App() {
         >
           {nav('/triage/inbox', 'Triage', 'queue', !legacy)}
           {nav('/estate', 'Estate', 'grid', route.page === 'estate')}
+          {nav('/estate/operations', 'Estate operations', 'clock', route.page === 'operations')}
           {nav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
           {nav('/optical', 'Optical studio', 'grid', route.page === 'optical')}
           {nav('/triage/references', 'UI references', 'book', route.page === 'references')}
@@ -300,6 +323,8 @@ function App() {
               {legacyError}
             </div>
           ) : null
+        ) : route.page === 'estate' ? (
+          <Estate route={route} state={state} />
         ) : route.page === 'references' ? (
           <References route={route} />
         ) : route.page === 'missing' ? (

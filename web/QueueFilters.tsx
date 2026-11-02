@@ -66,16 +66,18 @@ export function QueueFilters({
           }
         >
           <div className="queue-filter-fields">
-            <Select
-              label="Repository"
-              className="filter-select"
-              value={route.query.get('repo') || 'all'}
-              onValueChange={(value) => updateQuery('repo', value === 'all' ? '' : value)}
-              options={[
-                { value: 'all', label: 'All repositories' },
-                ...repositoryOptions.map((repo) => ({ value: repo, label: repo })),
-              ]}
-            />
+            {!route.repository ? (
+              <Select
+                label="Repository"
+                className="filter-select"
+                value={route.query.get('repo') || 'all'}
+                onValueChange={(value) => updateQuery('repo', value === 'all' ? '' : value)}
+                options={[
+                  { value: 'all', label: 'All repositories' },
+                  ...repositoryOptions.map((repo) => ({ value: repo, label: repo })),
+                ]}
+              />
+            ) : null}
             {['inbox', 'pulls'].includes(route.page) ? (
               <Select
                 label="Readiness"

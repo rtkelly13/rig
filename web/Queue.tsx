@@ -2,13 +2,14 @@ import { Button } from '@rtkelly-labs/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { filterEntries, inView, readiness, ref } from './model';
 import type { Entry } from './model';
-import { itemUrl, navigate, updateQuery } from './router';
+import { itemUrl, navigate, queueUrl as queuePath, updateQuery } from './router';
 import type { QueueView, Route } from './router';
 import type { QueueState } from './useQueue';
 import { Detail } from './Detail';
 import { Icon } from './Icon';
 import { QueueFilters } from './QueueFilters';
 import { QueueItems } from './QueueItems';
+import { QueueScope } from './QueueScope';
 import { groupEntries, signals } from './attention';
 
 const titles: Record<QueueView, string> = {
@@ -52,7 +53,12 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
   };
   const [collapsedGroups, setCollapsedGroups] = useState(() => new Set<string>());
   const view = route.page as QueueView;
-  const selected = state.entries.find((entry) => ref(entry.item) === route.selected);
+  const scoped = useMemo(
+    () =>
+      state.entries.filter((entry) => !route.repository || entry.item.repo === route.repository),
+    [state.entries, route.repository],
+  );
+  const selected = scoped.find((entry) => ref(entry.item) === route.selected);
   const selectedKey = selected ? ref(selected.item) : '';
   const selectedItem = selected?.item;
   const selectedRef = useRef(selectedItem);
@@ -62,14 +68,14 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
   const logged = useRef('');
   const entries = useMemo(
     () =>
-      filterEntries(state.entries, view, route.query).filter(
+      filterEntries(scoped, view, route.query).filter(
         (entry) =>
           !route.query.get('action') ||
           signals(entry).some((signal) => signal.key === route.query.get('action')),
       ),
-    [state.entries, view, route.query],
+    [scoped, view, route.query],
   );
-  const all = state.entries.filter((entry) => inView(entry, view));
+  const all = scoped.filter((entry) => inView(entry, view));
   const repos = [...new Set(all.map((entry) => entry.item.repo))].sort();
   const focused = Boolean(selected && route.query.get('layout') === 'focus');
   const groupMode = route.query.get('group') || 'stacks';
@@ -82,12 +88,13 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
     [groups, collapsedGroups],
   );
   const position = ordered.findIndex((entry) => ref(entry.item) === selectedKey);
-  const queueUrl = `/triage/${view}${route.query.size ? `?${route.query}` : ''}`;
+  const queueUrl = queuePath(view, route.repository, route.query);
   const move = (direction: number) => {
     const next = ordered[position + direction];
-    if (next) navigate(itemUrl(view, next.item.repo, next.item.number, route.query));
+    if (next)
+      navigate(itemUrl(view, next.item.repo, next.item.number, route.query, route.repository));
   };
-  const activePrs = state.entries.filter((entry) => inView(entry, 'inbox'));
+  const activePrs = scoped.filter((entry) => inView(entry, 'inbox'));
   const { perform } = state;
 
   useEffect(() => {
@@ -117,8 +124,9 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
   }, [perform]);
 
   const select = useCallback(
-    (entry: Entry) => navigate(itemUrl(view, entry.item.repo, entry.item.number, route.query)),
-    [view, route.query],
+    (entry: Entry) =>
+      navigate(itemUrl(view, entry.item.repo, entry.item.number, route.query, route.repository)),
+    [view, route.query, route.repository],
   );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -162,6 +170,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
         <h1 id="queue-title">
           {titles[view]} <span>{all.length}</span>
         </h1>
+        <QueueScope route={route} entries={state.entries} />
         {selected ? (
           <div className="reading-controls">
             <Button
@@ -286,7 +295,10 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
                     : 'Refresh the estate to discover new work.'}
                 </p>
                 {all.length ? (
-                  <button className="text-button" onClick={() => navigate(`/triage/${view}`)}>
+                  <button
+                    className="text-button"
+                    onClick={() => navigate(queuePath(view, route.repository))}
+                  >
                     Clear filters
                   </button>
                 ) : null}

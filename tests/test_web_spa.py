@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect, sync_playwright
 
+from rig.connectivity import web as connectivity_web
+from rig.connectivity.models import Component, ComponentEdge, Dependency, Graph, Project
 from rig.image_drift.server import StudioServer
 from rig.triage import github, service, store
 from rig.triage.facts import Check, Facts, Related, Stack, StackMember
@@ -29,6 +31,23 @@ class BrowserApp:
 
 @pytest.fixture
 def browser_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[BrowserApp]:
+    graph = Graph(
+        [
+            Project("owner/repo", "repo", "Shared library", "Libraries", "Python", True, True, 1, ["managed-library"]),
+            Project("owner/other", "other", "Application", "Apps", "TypeScript", True, True, 1, []),
+        ],
+        [Dependency("owner/repo", "owner/other", "npm", "managed-library", "^1.0", "runtime", "package.json")],
+        [Component("owner/repo", ["owner/repo"], False), Component("owner/other", ["owner/other"], False)],
+        [ComponentEdge("owner/repo", "owner/other")],
+        "2026-01-01T00:00:00Z",
+        [],
+    )
+
+    def load_graph(*, refresh: bool = False) -> Graph:
+        del refresh
+        return graph
+
+    monkeypatch.setattr(connectivity_web, "load_graph", load_graph)
     db = tmp_path / "rig.db"
     monkeypatch.setattr(service, "queue_path", lambda: tmp_path / "queue.md")
     monkeypatch.setattr(github, "observe", lambda item: item)
@@ -104,7 +123,7 @@ def test_deep_links_filters_reload_and_history_are_one_document(browser_app: Bro
     expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
     page.evaluate("window.rigDocumentSentinel = 43")
     page.get_by_role("button", name="Rig tools", exact=True).click()
-    page.get_by_role("link", name="Estate", exact=True).click()
+    page.get_by_role("dialog", name="Rig tools", exact=True).get_by_role("link", name="Estate", exact=True).click()
     expect(page.get_by_role("heading", name="Estate Managed Repositories")).to_be_visible()
     assert page.evaluate("window.rigDocumentSentinel") == 43
     page.go_back()
@@ -229,7 +248,7 @@ def test_collapsed_sidebar_labels_support_hover_focus_and_responsive_rail(browse
     page, url = browser_app.page, browser_app.url
     page.goto(url + "/triage/inbox/owner/repo/1")
     inbox = page.get_by_role("navigation", name="Rig navigation").get_by_role("link", name="Inbox", exact=True)
-    tooltip = page.locator('[data-slot="tooltip"]')
+    tooltip = page.locator('[data-slot="tooltip"]').filter(has_text=re.compile("^Inbox$"))
     page.get_by_role("button", name="Expand sidebar", exact=True).click()
     page.get_by_role("button", name="Collapse sidebar", exact=True).click()
     inbox.hover()
@@ -633,3 +652,106 @@ def test_description_and_feed_are_separate_and_links_resolve_to_github(browser_a
     description.get_by_role("button", name="Collapse", exact=True).click()
     expect(description.get_by_role("link", name="Related issue", exact=True)).not_to_be_visible()
     expect(feed).to_be_visible()
+
+
+def test_repository_scope_and_estate_graph_connectivity(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.goto(url + "/estate?repo=owner%2Frepo")
+    expect(page.get_by_role("heading", name="Estate Managed Repositories", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Inspect owner/repo", exact=True)).to_be_visible()
+    details = page.get_by_role("complementary", name="Repository details")
+    expect(details).to_contain_text("Used by 1 repository")
+    expect(details).to_contain_text("managed-library")
+    page.get_by_role("button", name="Inspect owner/other", exact=True).click()
+    expect(page).to_have_url(url + "/estate?repo=owner%2Fother")
+    expect(details).to_contain_text("Consumes from 1 repository")
+    expect(details).to_contain_text("^1.0")
+    expect(details).to_contain_text("package.json")
+    page.evaluate("window.rigEstateDocument = 42")
+    details.get_by_role("link", name="1 issues to triage", exact=True).click()
+    expect(page).to_have_url(url + "/repos/owner/other/triage/issues")
+    assert page.evaluate("window.rigEstateDocument") == 42
+    expect(page.get_by_role("combobox", name="Queue scope", exact=True)).to_have_text("owner/other")
+    expect(page.locator(".queue-row")).to_have_count(1)
+    page.locator(".queue-row").click()
+    expect(page).to_have_url(url + "/repos/owner/other/triage/issues/3")
+    page.reload()
+    expect(page.get_by_role("heading", name="Triage the bug", exact=True)).to_be_visible()
+    page.get_by_role("link", name="Inbox", exact=True).click()
+    expect(page).to_have_url(url + "/repos/owner/other/triage/inbox")
+    expect(page.locator(".queue-row")).to_have_count(0)
+    page.get_by_role("combobox", name="Queue scope", exact=True).click()
+    page.get_by_role("option", name="All repositories", exact=True).click()
+    expect(page).to_have_url(url + "/triage/inbox")
+    expect(page.locator(".queue-row")).to_have_count(2)
+    page.goto(url + "/repos/owner/repo/triage/inbox/1?layout=focus")
+    expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
+    expect(page.locator(".queue-column")).not_to_be_visible()
+    page.get_by_role("button", name="Next item", exact=True).click()
+    expect(page).to_have_url(url + "/repos/owner/repo/triage/inbox/2?layout=focus")
+    page.goto(url + "/estate?repo=owner%2Fother")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(page.get_by_role("heading", name="Estate Managed Repositories", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.locator(".app-content").evaluate("element => getComputedStyle(element).overflowY") == "clip"
+
+
+def test_estate_keeps_the_existing_operations_tools_in_the_spa(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    page.goto(url + "/estate")
+    expect(page.get_by_role("heading", name="Estate Managed Repositories", exact=True)).to_be_visible()
+    page.evaluate("window.rigOperationsDocument = 42")
+    page.get_by_role("link", name="Operations", exact=True).click()
+    expect(page).to_have_url(url + "/estate/operations")
+    expect(page.get_by_role("button", name=re.compile("RUN_PERIODIC_TASKS"))).to_be_visible()
+    expect(page.get_by_role("button", name=re.compile("BACKUP_DB"))).to_be_visible()
+    assert page.evaluate("window.rigOperationsDocument") == 42
+    page.set_viewport_size({"width": 390, "height": 844})
+    bounds = page.locator("#view-estate").bounding_box()
+    assert bounds and bounds["y"] + bounds["height"] <= 844 - 53
+    page.go_back()
+    expect(page.get_by_role("heading", name="Estate Managed Repositories", exact=True)).to_be_visible()
+    assert page.evaluate("window.rigOperationsDocument") == 42
+
+
+def test_scoped_readiness_and_own_pr_actions(browser_app: BrowserApp) -> None:
+    with closing(store.connect(browser_app.db)) as conn, conn:
+        first = next(entry.item for entry in store.entries(conn) if entry.item.number == 1)
+        store.save(
+            conn,
+            [
+                replace(first, readiness=0, facts=Facts(viewer_authored=True, review_decision="APPROVED")),
+                replace(first, repo="owner/other", number=4, readiness=2),
+            ],
+        )
+    page = browser_app.page
+    page.goto(browser_app.url + "/repos/owner/repo/triage/inbox/1")
+    signals = page.get_by_label("Action signals")
+    expect(signals.get_by_text("Approved", exact=True)).to_be_visible()
+    expect(signals.get_by_text("Review this PR", exact=True)).to_have_count(0)
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    page.get_by_role("combobox", name="Readiness", exact=True).click()
+    expect(page.get_by_role("option", name="Blocked (0)", exact=True)).to_be_visible()
+
+
+def test_note_keeps_edits_typed_while_the_request_is_in_flight(browser_app: BrowserApp) -> None:
+    from playwright.sync_api import Route
+
+    page = browser_app.page
+    page.goto(browser_app.url + "/triage/inbox/owner/repo/1")
+    field = page.get_by_role("textbox", name="Review notes", exact=True)
+    expect(field).to_be_visible()
+    expect(page.get_by_role("button", name="Save note", exact=True)).to_be_disabled()
+    field.fill("Submitted note")
+
+    def save(route: Route) -> None:
+        response = route.fetch()
+        field.fill("Newer draft typed while saving")
+        route.fulfill(response=response)
+
+    page.route("**/api/triage/interact", save)
+    page.get_by_role("button", name="Save note", exact=True).click()
+    expect(page.get_by_text("Note saved.", exact=True)).to_be_visible()
+    expect(field).to_have_value("Newer draft typed while saving")
+    page.reload()
+    expect(field).to_have_value("Newer draft typed while saving")

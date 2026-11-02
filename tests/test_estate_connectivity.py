@@ -160,3 +160,36 @@ def test_declared_connection_supports_a_repository_without_a_local_checkout(tmp_
     assert graph.dependencies[0].registry == "declared"
     assert graph.dependencies[0].source == "owner/provider" and graph.dependencies[0].target == "owner/consumer"
     assert any("Unknown or self dependency" in warning for warning in graph.warnings)
+
+
+def test_nuget_updates_require_an_include_and_explicit_metadata_wins(tmp_path: Path) -> None:
+    root = tmp_path / "personal"
+    checkout(root, "library", {"lib.csproj": "<Project><PackageId>Managed.Lib</PackageId></Project>"})
+    checkout(
+        root,
+        "app",
+        {
+            "Directory.Packages.props": '<Project><PackageVersion Include="Managed.Lib" Version="1.0"/></Project>',
+            "update.csproj": '<Project><PackageReference Update="Managed.Lib" Version="99"/></Project>',
+            "child.csproj": (
+                '<Project><PackageReference Include="Managed.Lib"><Version>2.0</Version></PackageReference></Project>'
+            ),
+            "override.csproj": '<Project><PackageReference Include="Managed.Lib" VersionOverride="3.0"/></Project>',
+            "child-override.csproj": (
+                "<Project>"
+                '<PackageReference Include="Managed.Lib" Version="2.0"><VersionOverride>4.0</VersionOv'
+                "erride></PackageReference></Project>"
+            ),
+            "included.csproj": (
+                "<Project>"
+                '<PackageReference Include="Managed.Lib"/><PackageReference Update="Managed.Lib" Versi'
+                'on="5.0"/></Project>'
+            ),
+        },
+    )
+    cfg = registry(
+        tmp_path / "rig", [{"name": name, "repo": f"https://github.com/owner/{name}"} for name in ("library", "app")]
+    )
+    graph = build_graph(cfg, root, tmp_path / "temp" / "graph.duckdb")
+    assert {edge.requirement for edge in graph.dependencies} == {"2.0", "3.0", "4.0", "5.0"}
+    assert not any(edge.evidence == "update.csproj" for edge in graph.dependencies)

@@ -35,7 +35,7 @@ export function GitHubFacts({
       : [];
   const native = Boolean(stack);
   const selectedLink = (number: number) =>
-    itemUrl(route.page as QueueView, item.repo, number, route.query);
+    itemUrl(route.page as QueueView, item.repo, number, route.query, route.repository);
   const actionUrl = (signal: Signal) => {
     if (signal.key.startsWith('checks')) return `${githubUrl(item)}/checks`;
     if (signal.key === 'review' && item.kind === 'pr') return githubUrl(item, true);

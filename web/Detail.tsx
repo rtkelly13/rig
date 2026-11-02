@@ -36,6 +36,7 @@ const labels: Record<string, string> = {
   'github:changes_requested': 'Requested changes on GitHub',
 };
 function EventRow({ event, sourceUrl }: { event: Event; sourceUrl: string }) {
+  const [messageOpen, setMessageOpen] = useState(false);
   let label = labels[event.action] || event.action.replace('github:', '');
   if (event.action === 'observed') {
     try {
@@ -96,9 +97,13 @@ function EventRow({ event, sourceUrl }: { event: Event; sourceUrl: string }) {
         </p>
         {body ? (
           event.actor.includes('[bot]') || event.note.length > 600 ? (
-            <details>
+            <details onToggle={(event) => setMessageOpen(event.currentTarget.open)}>
               <summary>Show message</summary>
-              <pre>{event.note}</pre>
+              {messageOpen ? (
+                <div className="event-body">
+                  <MarkdownContent sourceUrl={sourceUrl}>{event.note}</MarkdownContent>
+                </div>
+              ) : null}
             </details>
           ) : (
             <div className="event-body">
@@ -172,7 +177,8 @@ export function Detail({
         review_requested: 'Review requested.',
       }[action],
     );
-    if (saved && !['opened', 'unread'].includes(action)) setNote('');
+    if (saved && !['opened', 'unread'].includes(action))
+      setNote((current) => (current === note ? '' : current));
     setSavingAction(null);
   };
   const poll = () =>

@@ -126,6 +126,7 @@ export function signals(entry: Entry): Signal[] {
   if (
     item.kind === 'pr' &&
     !facts.draft &&
+    !facts.viewer_authored &&
     !decision &&
     !result.some((signal) => signal.key === 'review')
   )

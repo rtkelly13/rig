@@ -406,3 +406,37 @@ def test_description_survives_observation_and_old_snapshots(monkeypatch: pytest.
         ).body
         is None
     )
+
+
+@pytest.mark.parametrize("action", ["archived", "reviewed", "changes_requested"])
+def test_refresh_imports_replies_for_retained_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    db, output = tmp_path / "rig.db", tmp_path / "Queue.md"
+    with closing(store.connect(db)) as conn, conn:
+        store.save(conn, [item()])
+        store.interact(
+            conn,
+            decode_json(
+                Interaction, json.dumps({"repo": "owner/repo", "number": 1, "action": action, "head": "a" * 40})
+            ),
+        )
+    monkeypatch.setattr(github, "repositories", lambda _config: ["owner/repo"])
+    monkeypatch.setattr(github, "fetch", lambda _repo, kind: [item()] if kind == "pr" else [])
+    reply = Activity("reply/1", "2099-01-01T00:00:00Z", "reviewer", "github:commented", "", "Please revisit")
+    monkeypatch.setattr(github, "activity", lambda _item: [reply])
+    refreshed = service.refresh(db, output)[0]
+    assert not refreshed.archived
+    assert any(event.note == "Please revisit" for event in refreshed.events)
+    repeated = service.refresh(db, output)[0]
+    assert len(repeated.events) == len(refreshed.events)
+    before = output.read_bytes()
+
+    def fail_activity(_item: Item) -> list[Activity]:
+        raise RuntimeError("GitHub unavailable")
+
+    monkeypatch.setattr(github, "activity", fail_activity)
+    with pytest.raises(RuntimeError, match="GitHub unavailable"):
+        service.refresh(db, output)
+    assert output.read_bytes() == before
+    assert store.read_entries(db)[0] == repeated

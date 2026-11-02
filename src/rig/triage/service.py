@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import RLock
 
 from rig.db.connection import default_db_path
 from rig.triage import github, markdown, store
-from rig.triage.models import Entry, Interaction, Item
+from rig.triage.models import Activity, Entry, Interaction, Item
 from rig.workspace.engine import config_file_path
 
 LOCK = RLock()
+
+
+@dataclass(frozen=True, slots=True)
+class DiscussionImport:
+    item: Item
+    activity: list[Activity]
 
 
 def queue_path() -> Path:
@@ -41,8 +47,18 @@ def refresh(db: Path | None = None, output: Path | None = None, config: Path | N
                 items.append(replace(entry.item, in_scope=False))
             elif entry.item.repo in repos and entry.item.state == "OPEN" and entry.item.ref not in found:
                 items.append(github.observe(entry.item))
+        retained = {
+            entry.item.ref
+            for entry in store.entries(conn)
+            if any(event.action in {"archived", "reviewed", "changes_requested"} for event in entry.events)
+        }
+        discussions = [
+            DiscussionImport(item, github.activity(item)) for item in items if item.in_scope and item.ref in retained
+        ]
         with conn:
             store.save(conn, items)
+            for discussion in discussions:
+                store.import_activity(conn, discussion.item, discussion.activity)
         return _project(conn, output)
 
 
