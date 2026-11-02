@@ -254,6 +254,10 @@ def test_resolve_agent_command_danger():
     res_copilot = resolve_agent_command(parse_args(["--use", "github-copilot", "-dng", "prompt"]))
     assert res_copilot.full_command == ["copilot", "--allow-all", "prompt"]
 
+    # Test GitHub Copilot shortcut
+    res_cpl = resolve_agent_command(parse_args(["-cpl", "-dng", "prompt"]))
+    assert res_cpl.full_command == ["copilot", "--allow-all", "prompt"]
+
 
 @pytest.mark.ci
 def test_resolve_agent_command_danger_deduplication():

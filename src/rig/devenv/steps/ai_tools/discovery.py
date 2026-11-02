@@ -19,6 +19,7 @@ KNOWN_AGENTS = [
     ("claude", "Claude Code", "claude"),
     ("codex", "OpenAI Codex", "codex"),
     ("opencode", "OpenCode", "opencode"),
+    ("github-copilot", "GitHub Copilot", "copilot"),
     ("cursor", "Cursor", "cursor"),
     ("aider", "Aider", "aider"),
     ("gemini", "Gemini CLI", "gemini"),

@@ -18,6 +18,7 @@ from rich.console import Console
 from rig.agent_launcher.cli import agent_main
 from rig.devenv.cli import app as devenv_app
 from rig.estate.cli import app as estate_app
+from rig.models.cli import app as models_app
 from rig.workspace.cli import app as workspace_app
 
 console = Console()
@@ -32,6 +33,7 @@ app = typer.Typer(
 app.add_typer(workspace_app, name="workspace")
 app.add_typer(devenv_app, name="devenv")
 app.add_typer(estate_app, name="estate")
+app.add_typer(models_app, name="models")
 
 
 @app.command("agent", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
@@ -87,6 +89,8 @@ AGENT_SHORTCUT_FLAGS = {
     "-oc",
     "-opencode",
     "-codex",
+    "-cpl",
+    "-copilot",
     "-dng",
     "--dng",
     "--dangerously-skip-permissions",

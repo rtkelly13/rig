@@ -87,7 +87,8 @@ AGENT_DANGER_EQUIVALENTS: dict[str, set[str]] = {
 }
 
 USAGE = f"""\
-Usage: agent [-agy | -ccc | -agywsl | -oc | -codex] [-dng] [-r] [--use <agent-id>] [--print-config] [<agent args>...]
+Usage: agent [-agy | -ccc | -agywsl | -oc | -codex | -cpl] [-dng] [-r]
+             [--use <agent-id>] [--print-config] [<agent args>...]
 
 Launches your preferred AI coding agent or the specified agent.
 
@@ -97,6 +98,7 @@ Agent shortcuts:
   -agywsl            Launch Antigravity CLI in WSL2 Ubuntu
   -oc, -opencode     Launch OpenCode
   -codex             Launch OpenAI Codex
+  -cpl, -copilot     Launch GitHub Copilot CLI
 
 Options:
   -dng, --dng        Dangerously run with permissions skipped / auto-approved
@@ -205,6 +207,10 @@ def parse_args(argv: Sequence[str]) -> ParsedArgs:
             continue
         if tok == "-codex":
             agent_override = "codex"
+            rest.pop(0)
+            continue
+        if tok in ("-cpl", "-copilot"):
+            agent_override = "github-copilot"
             rest.pop(0)
             continue
         if tok == "--use":
@@ -343,6 +349,12 @@ def main(
     console = Console()
     err_console = Console(stderr=True)
     raw_args = list(sys.argv[1:] if argv is None else argv)
+
+    if raw_args and raw_args[0] in ("models", "--models"):
+        from rig.models.cli import app as models_app
+
+        models_app(raw_args[1:], prog_name="agent models")
+        return 0
 
     try:
         parsed = parse_args(raw_args)
