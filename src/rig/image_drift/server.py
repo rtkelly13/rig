@@ -17,6 +17,7 @@ from typing import ClassVar, override
 
 from pydantic import JsonValue, ValidationError
 
+from rig.connectivity.web import handle as handle_connectivity
 from rig.image_drift.diagnostics import analyze_decomposed_drift
 from rig.image_drift.indexer import (
     AssetIndexer,
@@ -258,7 +259,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
 
-        if serve_app(self, path, self.templates_dir):
+        if handle_connectivity(self, path) or serve_app(self, path, self.templates_dir):
             return
 
         # 2. Static Assets (CSS, JS, Fonts)
