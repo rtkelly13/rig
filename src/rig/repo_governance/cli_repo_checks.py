@@ -15,10 +15,8 @@ from rig.repo_governance.check_names import (
 from rig.repo_governance.cli_common import console
 from rig.repo_governance.github_rulesets import (
     AlignResult,
-    align_branch_protection,
     align_github_repo_settings,
     align_github_ruleset,
-    inspect_branch_protection,
     inspect_check_names,
     inspect_github_ruleset,
     inspect_repo_settings,
@@ -62,9 +60,6 @@ def status(
         False, "--all", "-a", help="Scan all personal repositories under /Users/ryankelly/code/personal/"
     ),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
-    allow_force_push: bool = typer.Option(
-        True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection"
-    ),
 ):
     """Inspects convention status across target repositories without mutating settings."""
     console.print(Panel.fit("[bold cyan]Repository Conventions: STATUS / PLAN[/bold cyan]", border_style="cyan"))
@@ -77,7 +72,6 @@ def status(
     table.add_column("Owner", style="bold")
     table.add_column("Base Branch", style="bold")
     table.add_column("Repo Settings", style="bold")
-    table.add_column("Branch Protection", style="bold")
     table.add_column("GitHub Ruleset", style="bold")
     table.add_column("NPMRC Status", style="bold")
     table.add_column("AGENTS.md", style="bold")
@@ -99,7 +93,6 @@ def status(
                 "-",
                 "-",
                 "-",
-                "-",
                 f"[dim]{exist_res.status}[/dim]",
             )
             continue
@@ -108,7 +101,6 @@ def status(
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
         expected_branch = cfg.expected_base_branch(target.name)
         repo_res = inspect_repo_settings(repo_name, expected_branch=expected_branch)
-        prot_res = inspect_branch_protection(repo_name, branch=expected_branch, allow_force_pushes=allow_force_push)
         ruleset_res = inspect_github_ruleset(repo_name)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
@@ -131,13 +123,6 @@ def status(
 
         settings_str = "[green]SQUASH+DELETE+AUTOMERGE[/green]" if repo_res.is_aligned else "[red]DRIFTED[/red]"
 
-        if "N/A (Private Repo" in (prot_res.status or ""):
-            prot_str = "[yellow]N/A (Private Repo)[/yellow]"
-        elif prot_res.is_aligned:
-            prot_str = "[green]PROTECTED (+FORCE_PUSH)[/green]" if allow_force_push else "[green]PROTECTED[/green]"
-        else:
-            prot_str = "[red]DRIFTED[/red]"
-
         if "N/A" in ruleset_res.status:
             ruleset_str = f"[yellow]{ruleset_res.status}[/yellow]"
         elif ruleset_res.is_aligned:
@@ -158,7 +143,6 @@ def status(
         is_fully_aligned = (
             owner_res.is_aligned
             and repo_res.is_aligned
-            and prot_res.is_aligned
             and ruleset_res.is_aligned
             and npmrc_res.is_aligned
             and agents_res.is_aligned
@@ -177,7 +161,6 @@ def status(
             owner_str,
             base_branch_str,
             settings_str,
-            prot_str,
             ruleset_str,
             npmrc_str,
             agents_str,
@@ -196,9 +179,6 @@ def audit(
         False, "--all", "-a", help="Audit all personal repositories under /Users/ryankelly/code/personal/"
     ),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
-    allow_force_push: bool = typer.Option(
-        True, "--allow-force-push/--disallow-force-push", help="Expect allow_force_pushes: true in branch protection"
-    ),
 ):
     """Audits repository conventions for CI compliance. Exits with 0 if compliant, 1 if drift detected."""
     console.print(Panel.fit("[bold yellow]Repository Conventions: AUDIT CHECK[/bold yellow]", border_style="yellow"))
@@ -220,7 +200,6 @@ def audit(
         owner_res = inspect_repo_owner(target, repo_name=repo_name, config=cfg)
         expected_branch = cfg.expected_base_branch(target.name)
         repo_res = inspect_repo_settings(repo_name, expected_branch=expected_branch)
-        prot_res = inspect_branch_protection(repo_name, branch=expected_branch, allow_force_pushes=allow_force_push)
         ruleset_res = inspect_github_ruleset(repo_name)
         npmrc_res = inspect_npmrc(target)
         agents_res = inspect_agents_md(target)
@@ -234,7 +213,6 @@ def audit(
         is_fully_aligned = (
             owner_res.is_aligned
             and repo_res.is_aligned
-            and prot_res.is_aligned
             and ruleset_res.is_aligned
             and npmrc_res.is_aligned
             and agents_res.is_aligned
@@ -261,20 +239,6 @@ def audit(
                 console.print("   - Repo settings (squash merge / delete branch) not enforced")
             elif not repo_res.is_aligned and repo_res.base_branch_aligned:
                 console.print("   - Repo settings not enforced")
-            if not prot_res.is_aligned:
-                reasons: list[str] = []
-                if not prot_res.linear_history:
-                    reasons.append("linear_history missing")
-                if not prot_res.reviews_enforced:
-                    reasons.append("reviews not enforced")
-                if not prot_res.checks_enforced:
-                    reasons.append("required checks not enforced")
-                if not prot_res.conversation_resolution:
-                    reasons.append("conversation resolution not enforced")
-                if not prot_res.force_pushes_ok:
-                    reasons.append(f"allow_force_pushes != {allow_force_push}")
-                reason_str = f" ({', '.join(reasons)})" if reasons else ""
-                console.print(f"   - Branch protection on '{expected_branch}' not enforced{reason_str}")
             if not ruleset_res.is_aligned:
                 console.print(f"   - GitHub Ruleset: {ruleset_res.status}")
             if not npmrc_res.is_aligned:
@@ -331,9 +295,6 @@ def enforce(
     ),
     org: str | None = typer.Option(None, "--org", "-o", help="Target GitHub organization (e.g. rtkelly-labs)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview mutations without applying changes"),
-    allow_force_push: bool = typer.Option(
-        True, "--allow-force-push/--disallow-force-push", help="Configure allow_force_pushes: true in branch protection"
-    ),
 ):
     """Enforces conventions on target repositories (mutates repo settings, .npmrc, AGENTS.md, TODO.md).
 
@@ -350,7 +311,6 @@ def enforce(
     table.add_column("Repository Path", style="bold white")
     table.add_column("GitHub Repo", style="dim")
     table.add_column("Repo Settings", style="bold")
-    table.add_column("Branch Protection", style="bold")
     table.add_column("GitHub Ruleset", style="bold")
     table.add_column("NPMRC Config", style="bold")
     table.add_column("AGENTS.md Config", style="bold")
@@ -360,7 +320,6 @@ def enforce(
     table.add_column("Pinned SHAs", style="bold")
     table.add_column("ls-lint Config", style="bold")
 
-    private_manual_links: dict[str, str] = {}
     ruleset_drift: dict[str, tuple[str, ...]] = {}
 
     for target in targets:
@@ -369,7 +328,6 @@ def enforce(
             table.add_row(
                 target.name,
                 exist_res.repo_name or "N/A",
-                "skipped",
                 "skipped",
                 "skipped",
                 "skipped",
@@ -432,12 +390,6 @@ def enforce(
             ruleset_res = AlignResult(status="blocked_stale_check_names")
         else:
             ruleset_res = align_github_ruleset(repo_name, dry_run=dry_run)
-        if ruleset_res.status.startswith("blocked_"):
-            prot_res = AlignResult(status=ruleset_res.status)
-        else:
-            prot_res = align_branch_protection(
-                repo_name, branch=expected_branch, allow_force_pushes=allow_force_push, dry_run=dry_run
-            )
         npmrc_res = align_npmrc(target, dry_run=dry_run)
         agents_res = align_agents_md(target, dry_run=dry_run)
         gitignore_res = align_gitignore(target, dry_run=dry_run)
@@ -446,8 +398,6 @@ def enforce(
         pinned_res = align_pinned_shas(target, dry_run=dry_run)
         ls_lint_res = align_ls_lint(target, dry_run=dry_run, config=cfg)
 
-        if prot_res.url is not None:
-            private_manual_links[repo_name] = prot_res.url
         if ruleset_res.drift:
             ruleset_drift[repo_name] = ruleset_res.drift
 
@@ -455,7 +405,6 @@ def enforce(
             target.name,
             repo_name,
             repo_res.status,
-            prot_res.status,
             ruleset_res.status,
             npmrc_res.status,
             agents_res.status,
@@ -472,15 +421,6 @@ def enforce(
         for line in drift:
             console.print(f"   - {line}", style="yellow", markup=False, highlight=False)
     console.print("\n[bold green]✓ Conventions Enforcement Complete![/bold green]")
-
-    if private_manual_links:
-        console.print("\n[bold yellow]📌 Private Repository Branch Protection Web UI Setup Links[/bold yellow]")
-        console.print(
-            "[dim]GitHub REST API restricts branch protection API mutations on private repos for Free accounts.[/dim]"
-        )
-        console.print("[dim]Configure branch protection manually in Web UI (or upgrade to GitHub Pro/Team):[/dim]\n")
-        for r_name, url in private_manual_links.items():
-            console.print(f"  • [bold white]{r_name}[/bold white]: {url}")
 
 
 @app.command()

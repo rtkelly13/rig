@@ -12,14 +12,11 @@ from rig.repo_governance.align_repo_conventions import (
     EXPECTED_AGENTS_CONVENTIONS,
     REPO_REQUIRED_CHECKS_MAP,
     align_agents_md,
-    align_branch_protection,
     align_github_repo_settings,
     align_npmrc,
     app,
     build_ruleset_payload,
     get_gh_repo_name,
-    get_required_checks_for_repo,
-    inspect_branch_protection,
     inspect_check_names,
     inspect_npmrc,
     inspect_repo_exists,
@@ -32,14 +29,13 @@ from rig.repo_governance.check_names import (
 )
 from rig.repo_governance.github_rulesets import (
     AlignResult,
-    BranchProtectionResult,
     RepoSettingsResult,
     RulesetInspection,
     align_github_ruleset,
-    registered_required_checks,
     ruleset_drift,
 )
 from rig.repo_governance.gitignore_manager import GitignoreInspection
+from rig.repo_governance.policy_config import PolicyConfig
 from rig.repo_governance.repo_discovery import OwnerInspection, RepoFound
 from rig.repo_governance.repo_hygiene import HygieneResult
 
@@ -177,154 +173,6 @@ def test_inspect_repo_settings_base_branch_deviation():
         assert res.expected_branch == "main"
 
 
-def test_inspect_branch_protection_aligned():
-    # Derive the contexts from the map instead of restating them. This test is about the subset
-    # comparison in inspect_branch_protection, not about which checks design-system happens to
-    # require — and a literal here meant the map and this test could be changed together to agree
-    # on names no workflow actually reports, with nothing left to notice.
-    expected = get_required_checks_for_repo("rtkelly13/design-system")
-    mock_json = json.dumps(
-        {
-            "required_linear_history": {"enabled": True},
-            "required_pull_request_reviews": {},
-            "allow_force_pushes": {"enabled": True},
-            "required_conversation_resolution": {"enabled": True},
-            "required_status_checks": {
-                "strict": True,
-                # The extra context keeps this honest as a subset check rather than an equality one.
-                "contexts": [*expected, "an-unrelated-check"],
-            },
-        }
-    )
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout=mock_json)
-        res = inspect_branch_protection("rtkelly13/design-system", "main")
-        assert res.is_aligned is True
-        assert res.linear_history is True
-        assert res.reviews_enforced is True
-        assert res.checks_enforced is True
-        assert res.conversation_resolution is True
-
-
-def test_inspect_branch_protection_empty_contexts_not_aligned():
-    """Protection with no required check contexts is the enforcement hole — must read as drift."""
-    mock_json = json.dumps(
-        {
-            "required_linear_history": {"enabled": True},
-            "required_pull_request_reviews": {},
-            "allow_force_pushes": {"enabled": True},
-            "required_status_checks": {"strict": True, "contexts": []},
-        }
-    )
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout=mock_json)
-        res = inspect_branch_protection("rtkelly13/design-system", "main")
-        assert res.checks_enforced is False
-        assert res.is_aligned is False
-
-
-def test_inspect_branch_protection_missing():
-    err = subprocess.CalledProcessError(1, ["gh"], stderr="404 Not Found")
-    with patch("subprocess.run", side_effect=err):
-        res = inspect_branch_protection("rtkelly13/design-system", "main")
-        assert res.is_aligned is False
-
-
-def test_inspect_branch_protection_private_repo():
-    err = subprocess.CalledProcessError(1, ["gh"], stderr="Upgrade to GitHub Pro or make this repository public")
-    with patch("subprocess.run", side_effect=err):
-        res = inspect_branch_protection("rtkelly13/shared-utilities", "main")
-        assert res.is_aligned is True
-        assert res.status == "N/A (Private Repo - Setup via Web UI)"
-        assert res.url == "https://github.com/rtkelly13/shared-utilities/settings/branches"
-
-
-_NOT_PROTECTED = subprocess.CalledProcessError(1, ["gh"], stderr='{"message":"Branch not protected"} (HTTP 404)')
-
-
-def _protection_api(
-    rules: list[dict[str, object]],
-    classic: dict[str, object] | None = None,
-    pages: list[list[dict[str, object]]] | None = None,
-):
-    """Answers the rules endpoint with *rules* (or slurped *pages*) and the classic one with *classic*, or a 404."""
-
-    def side_effect(cmd: list[str], **kwargs: object) -> MagicMock:
-        if "/rules/branches/" in cmd[-1]:
-            return MagicMock(stdout=json.dumps(pages if pages is not None else [rules]))
-        if classic is None:
-            raise _NOT_PROTECTED
-        return MagicMock(stdout=json.dumps(classic))
-
-    return side_effect
-
-
-def _governance_rules(repo: str, *, thread_resolution: bool = True) -> list[dict[str, object]]:
-    checks = [{"context": c} for c in registered_required_checks(repo)]
-    return [
-        {"type": "required_linear_history"},
-        {"type": "pull_request", "parameters": {"required_review_thread_resolution": thread_resolution}},
-        {"type": "required_status_checks", "parameters": {"required_status_checks": checks}},
-    ]
-
-
-def test_inspect_branch_protection_ruleset_only_is_aligned():
-    """Parquet.TypeProvider and Diffra: no classic protection, everything enforced by the ruleset."""
-    repo = "rtkelly-labs/Diffra"
-    with patch("subprocess.run", side_effect=_protection_api(_governance_rules(repo))):
-        res = inspect_branch_protection(repo, "main")
-    assert res.is_aligned is True
-    assert res.conversation_resolution is True
-    assert res.force_pushes_ok is True
-
-
-def test_inspect_branch_protection_ruleset_without_thread_resolution_is_drift():
-    repo = "rtkelly-labs/Diffra"
-    with patch("subprocess.run", side_effect=_protection_api(_governance_rules(repo, thread_resolution=False))):
-        res = inspect_branch_protection(repo, "main")
-    assert res.is_aligned is False
-    assert res.conversation_resolution is False
-
-
-def test_inspect_branch_protection_rule_fills_a_classic_gap():
-    repo = "rtkelly13/design-system"
-    classic = {
-        "required_linear_history": {"enabled": True},
-        "required_pull_request_reviews": {},
-        "allow_force_pushes": {"enabled": True},
-        "required_conversation_resolution": {"enabled": False},
-        "required_status_checks": {"contexts": get_required_checks_for_repo(repo)},
-    }
-    rules = [{"type": "pull_request", "parameters": {"required_review_thread_resolution": True}}]
-    with patch("subprocess.run", side_effect=_protection_api(rules, classic)):
-        res = inspect_branch_protection(repo, "main")
-    assert res.is_aligned is True
-
-
-def test_inspect_branch_protection_combines_rules_from_every_ruleset():
-    """A second ruleset's pull_request rule applies too; reading only the first missed its thread requirement."""
-    repo = "rtkelly-labs/Diffra"
-    rules = _governance_rules(repo, thread_resolution=False)
-    rules.append({"type": "pull_request", "parameters": {"required_review_thread_resolution": True}})
-    with patch("subprocess.run", side_effect=_protection_api(rules)):
-        res = inspect_branch_protection(repo, "main")
-    assert res.conversation_resolution is True
-
-
-def test_inspect_branch_protection_reads_every_page_of_rules():
-    repo = "rtkelly-labs/Diffra"
-    first, *rest = _governance_rules(repo)
-    with patch("subprocess.run", side_effect=_protection_api([], pages=[[first], rest])):
-        res = inspect_branch_protection(repo, "main")
-    assert res.is_aligned is True
-
-
-def test_inspect_branch_protection_unprotected_public_repo_is_drift():
-    with patch("subprocess.run", side_effect=_protection_api([])):
-        res = inspect_branch_protection("rtkelly13/docs", "main")
-    assert res.is_aligned is False
-
-
 def test_align_github_repo_settings_execution():
     with patch("subprocess.run") as mock_run:
         res = align_github_repo_settings("rtkelly13/design-system", dry_run=False)
@@ -342,19 +190,6 @@ def test_align_github_repo_settings_dry_run():
 
     res_custom = align_github_repo_settings("rtkelly13/design-system", expected_branch="develop", dry_run=True)
     assert "--default-branch=develop" in res_custom.command
-
-
-def test_align_branch_protection_execution():
-    with patch("subprocess.run") as mock_run:
-        res = align_branch_protection("rtkelly13/design-system", "main", dry_run=False)
-        assert res.status == "success"
-        mock_run.assert_called_once()
-
-
-def test_align_branch_protection_dry_run():
-    res = align_branch_protection("rtkelly13/design-system", "main", dry_run=True)
-    assert res.status == "dry_run"
-    assert res.branch == "main"
 
 
 def test_inspect_npmrc_no_package_json(tmp_path: pathlib.Path):
@@ -401,10 +236,6 @@ def test_status_command_aligned(tmp_path: pathlib.Path, ruleset_aligned: bool):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value=RepoSettingsResult(is_aligned=True),
-        ),
-        patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
@@ -461,10 +292,6 @@ def test_status_command_drifted(tmp_path: pathlib.Path):
             return_value=RepoSettingsResult(is_aligned=False),
         ),
         patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=True),
-        ),
-        patch(
             "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
             return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
         ),
@@ -507,10 +334,6 @@ def test_audit_command_success(tmp_path: pathlib.Path, ruleset_aligned: bool):
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_repo_settings",
             return_value=RepoSettingsResult(is_aligned=True),
-        ),
-        patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
@@ -566,10 +389,6 @@ def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
             return_value=RepoSettingsResult(is_aligned=False),
         ),
         patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=False),
-        ),
-        patch(
             "rig.repo_governance.cli_repo_checks.inspect_npmrc",
             return_value=HygieneResult(status="MISSING", is_aligned=False),
         ),
@@ -615,10 +434,6 @@ def test_status_command_base_branch_drift(tmp_path: pathlib.Path):
                 expected_branch="main",
                 base_branch_aligned=False,
             ),
-        ),
-        patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=True),
         ),
         patch(
             "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
@@ -682,10 +497,6 @@ def test_audit_command_failure_base_branch_drift(tmp_path: pathlib.Path):
             ),
         ),
         patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=True),
-        ),
-        patch(
             "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
             return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
         ),
@@ -742,7 +553,6 @@ def _patch_enforce_remote() -> dict[str, MagicMock]:
             )
         ),
         "align_github_repo_settings": MagicMock(return_value=AlignResult(status="success")),
-        "align_branch_protection": MagicMock(return_value=AlignResult(status="success")),
         "align_github_ruleset": MagicMock(return_value=AlignResult(status="success")),
     }
 
@@ -1209,6 +1019,53 @@ class TestRequiredChecksMapMatchesReality:
             assert checks, key
 
 
+class TestEnforceIsRulesetsOnly:
+    """Required checks reach GitHub only through the ruleset, which only the check-name guard lets through."""
+
+    @staticmethod
+    def _enforce(tmp_path: pathlib.Path, job_name: str) -> list[list[str]]:
+        workflows = tmp_path / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text(f"on: [pull_request]\njobs:\n  verify:\n    name: {job_name}\n")
+        cfg = PolicyConfig.parse({"repo_overrides": {"r": {"required_checks": ["ci"]}}})
+        gh_calls: list[list[str]] = []
+
+        def fake_gh(cmd: list[str], **_kwargs: object) -> MagicMock:
+            gh_calls.append(cmd)
+            return MagicMock(stdout="[]", returncode=0)
+
+        with (
+            patch(f"{_CHECKS}.resolve_target_directories", return_value=[tmp_path]),
+            patch(
+                f"{_CHECKS}.inspect_repo_exists",
+                return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
+            ),
+            patch("rig.repo_governance.github_rulesets.load_policy_config", return_value=cfg),
+            patch("rig.repo_governance.github_rulesets.subprocess.run", side_effect=fake_gh),
+            patch(f"{_CHECKS}.align_github_repo_settings"),
+            patch(f"{_CHECKS}.align_npmrc"),
+            patch(f"{_CHECKS}.align_agents_md"),
+            patch(f"{_CHECKS}.align_gitignore"),
+            patch(f"{_CHECKS}.align_todo_md"),
+            patch(f"{_CHECKS}.align_git_hooks"),
+            patch(f"{_CHECKS}.align_pinned_shas"),
+            patch(f"{_CHECKS}.align_ls_lint"),
+        ):
+            CliRunner().invoke(app, ["enforce"])
+        return gh_calls
+
+    @pytest.mark.ci
+    def test_a_declared_check_is_written_to_the_ruleset_and_nowhere_else(self, tmp_path):
+        calls = self._enforce(tmp_path, "ci")
+        assert ["gh", "api", "-X", "POST", "repos/rtkelly13/r/rulesets", "--input", "-"] in calls
+        assert not [c for c in calls if any("/protection" in part for part in c)]
+
+    @pytest.mark.ci
+    def test_an_undeclared_check_reaches_github_by_no_path(self, tmp_path):
+        calls = self._enforce(tmp_path, "something_else")
+        assert not [c for c in calls if "-X" in c]
+
+
 class TestEnforceRefusesStaleCheckNames:
     """`enforce` is the only path that writes a required check name into a live ruleset."""
 
@@ -1230,10 +1087,6 @@ class TestEnforceRefusesStaleCheckNames:
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch("rig.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
             patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings"),
-            patch(
-                "rig.repo_governance.cli_repo_checks.align_branch_protection",
-                return_value=AlignResult(status="success"),
-            ) as mock_protection,
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
             patch("rig.repo_governance.cli_repo_checks.align_agents_md"),
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
@@ -1244,7 +1097,6 @@ class TestEnforceRefusesStaleCheckNames:
             result = CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_not_called()
-        mock_protection.assert_not_called()
         assert "refusing to set required checks" in result.output
 
     @pytest.mark.ci
@@ -1262,10 +1114,6 @@ class TestEnforceRefusesStaleCheckNames:
             patch.dict(REPO_REQUIRED_CHECKS_MAP, {"rtkelly13/r": ["ci"]}, clear=False),
             patch("rig.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
             patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings"),
-            patch(
-                "rig.repo_governance.cli_repo_checks.align_branch_protection",
-                return_value=AlignResult(status="success"),
-            ) as mock_protection,
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
             patch("rig.repo_governance.cli_repo_checks.align_agents_md"),
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
@@ -1276,7 +1124,6 @@ class TestEnforceRefusesStaleCheckNames:
             result = CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_not_called()
-        mock_protection.assert_not_called()
         output = " ".join(result.output.split())
         assert "refusing to set required checks" in output
         assert "no pull_request workflow" in output
@@ -1302,10 +1149,6 @@ class TestEnforceRefusesStaleCheckNames:
                 return_value=AlignResult(status="created"),
             ) as mock_ruleset,
             patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings"),
-            patch(
-                "rig.repo_governance.cli_repo_checks.align_branch_protection",
-                return_value=AlignResult(status="success"),
-            ) as mock_protection,
             patch("rig.repo_governance.cli_repo_checks.align_npmrc"),
             patch("rig.repo_governance.cli_repo_checks.align_agents_md"),
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
@@ -1316,7 +1159,6 @@ class TestEnforceRefusesStaleCheckNames:
             CliRunner().invoke(app, ["enforce"])
 
         mock_ruleset.assert_called_once()
-        mock_protection.assert_called_once()
 
 
 class TestRulesetPayloadDeclaresEveryPullRequestParameter:

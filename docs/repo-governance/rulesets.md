@@ -58,7 +58,7 @@ Ruleset drift on rtkelly-labs/design-system (dry run — would update):
 When a repo's rules change, run `enforce --dry-run` before `enforce`. Any repo whose ruleset drifted gets
 corrected on its next run, and the first sight of that should be a list, not a surprise.
 
-To apply only the ruleset, without the rest of `enforce` (repo settings, branch protection, local files):
+To apply only the ruleset, without the rest of `enforce` (repo settings, local files):
 
 ```bash
 uv run python -c "from rig.repo_governance.github_rulesets import align_github_ruleset as a; \
@@ -68,8 +68,7 @@ print(a('<owner/repo>', dry_run=True))"   # then again without dry_run
 ## Review threads must be resolved before merge
 
 The managed ruleset sets `required_review_thread_resolution: true` on its `pull_request` rule, so a
-PR cannot merge while any review conversation, human or bot, is unresolved. Branch protection sets
-the same thing as `required_conversation_resolution`.
+PR cannot merge while any review conversation, human or bot, is unresolved.
 
 - **`status` checks it.** The GitHub Ruleset column reads the ruleset's own rules, not only whether it
   exists. A ruleset that is disabled, has no `pull_request` rule, or no longer requires resolved
@@ -88,7 +87,7 @@ the same thing as `required_conversation_resolution`.
 
 `status` and `audit` compare all declared rules, enforcement, branch coverage and bypass actors.
 A ruleset aimed at another branch or allowing actors to bypass it is drift too. `enforce` checks
-registered CI names before writing either a ruleset or branch protection.
+registered CI names before writing the ruleset.
 
 `repo-governance verify-pr-checks <number-or-branch-or-URL> --repo <owner/repo>` also reads every
 page of review threads. Unresolved human, bot and outdated threads block; missing data, GraphQL
@@ -105,14 +104,14 @@ private-repository exclusions recorded in the original rollout. The two demonstr
 (`MySQLEFConcurrencyBug` and `AWSBatch-MapReduce`) received the missing rulesets too. Only the
 conversation rule was added to the vault and hearth; their workflows were not assigned CI check names.
 
-## Branch protection counts rulesets too
+## Rulesets only, no classic branch protection
 
-`inspect_branch_protection`, behind the Branch Protection column of `status` and `audit`, treats a
-requirement as enforced when either classic protection or an active ruleset carries it. It reads
-every page of the rules GitHub applies to the branch (`repos/<repo>/rules/branches/<branch>`)
-alongside `.../protection`, and combines rules of the same type from different rulesets, since all
-of them apply. Reading only the classic endpoint reported Parquet.TypeProvider and Diffra as
-missing conversation resolution while their rulesets enforced it.
+`enforce` used to write classic branch protection (`PUT .../branches/main/protection`) as well as the
+ruleset, and `status`/`audit` had a Branch Protection column that read both. Only the ruleset went
+through the check-name guard: the classic payload carried the same required checks, so the guard
+covered one of the two paths that could block every PR. Classic protection, its column, the
+`--allow-force-push` flags and its "Upgrade to GitHub Pro" special case are gone. Rulesets are the one
+mechanism, and `ruleset_drift` is the one comparison.
 
-`allow_force_pushes` exists only in classic protection, so a branch protected by rulesets alone is
-not compared on it.
+Classic protection left in place on a repo is not removed by `enforce`. GitHub applies both, so a
+leftover classic rule still binds; delete it in the repo's branch settings once the ruleset is active.

@@ -11,7 +11,6 @@ import pytest
 
 from rig.repo_governance.github_rulesets import (
     RULESET_NAME,
-    align_branch_protection,
     align_github_ruleset,
     build_ruleset_payload,
     inspect_github_ruleset,
@@ -134,13 +133,6 @@ def test_a_missing_ruleset_is_created(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_gh(monkeypatch, _api([], _detail()), calls)
     assert inspect_github_ruleset(REGISTERED).status == "MISSING"
     assert align_github_ruleset(REGISTERED, dry_run=True).action == "POST"
-
-
-def test_unregistered_branch_protection_never_borrows_ci_checks():
-    result = align_branch_protection(UNREGISTERED, dry_run=True)
-    assert result.payload is not None
-    assert result.payload["required_status_checks"] == {"strict": True, "contexts": []}
-    assert result.payload["required_conversation_resolution"] is True
 
 
 def test_profile_check_names_are_registered():

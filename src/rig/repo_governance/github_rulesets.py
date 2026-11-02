@@ -96,22 +96,6 @@ class RepoSettingsResult:
 
 
 @dataclass(frozen=True, slots=True)
-class BranchProtectionResult:
-    """Whether a branch's protection matches the conventions, from `gh api .../protection`."""
-
-    is_aligned: bool
-    linear_history: bool = False
-    reviews_enforced: bool = False
-    checks_enforced: bool = False
-    conversation_resolution: bool = False
-    required_checks: tuple[str, ...] = ()
-    force_pushes_allowed: bool = False
-    force_pushes_ok: bool = True
-    status: str | None = None
-    url: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class CheckNamesResult:
     """A repo's required check names against the `pull_request` jobs its workflows declare."""
 
@@ -142,9 +126,6 @@ class AlignResult:
     command: str | None = None
     repo: str | None = None
     error: str | None = None
-    branch: str | None = None
-    payload: JsonObject | None = None
-    url: str | None = None
     action: str | None = None
     ruleset: str | None = None
     # Where a live ruleset differs from the declared one: what the update would change.
@@ -160,24 +141,6 @@ class _RepoSettings:
     allow_rebase_merge: bool | None = None
     allow_auto_merge: bool = False
     private: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class _Enabled:
-    enabled: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class _StatusChecks:
-    contexts: list[str] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class _Protection:
-    required_linear_history: _Enabled = field(default_factory=_Enabled)
-    allow_force_pushes: _Enabled = field(default_factory=_Enabled)
-    required_status_checks: _StatusChecks = field(default_factory=_StatusChecks)
-    required_conversation_resolution: _Enabled = field(default_factory=_Enabled)
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,132 +355,6 @@ def align_github_repo_settings(repo_name: str, expected_branch: str = "main", dr
         subprocess.run(cmd, capture_output=True, text=True, check=True)
         return AlignResult(status="success", repo=repo_name)
     except subprocess.CalledProcessError as e:
-        return AlignResult(status="error", error=stderr_text(e).strip())
-
-
-def _branch_rules(repo_name: str, branch: str) -> list[_Rule]:
-    """Every rule the active rulesets apply to *branch*, across all pages. Empty when none or GitHub refuses."""
-    try:
-        res = subprocess.run(
-            ["gh", "api", "--paginate", "--slurp", f"repos/{repo_name}/rules/branches/{branch}?per_page=100"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return [rule for page in decode_json(list[list[_Rule]], res.stdout) for rule in page]
-    except (subprocess.CalledProcessError, ValidationError):
-        return []
-
-
-def _rule_params(rules: list[_Rule], rule_type: str) -> list[_RuleParameters]:
-    """The parameters of every *rule_type* rule. Several rulesets can each carry one, and all apply."""
-    return [rule.parameters or _RuleParameters() for rule in rules if rule.type == rule_type]
-
-
-def inspect_branch_protection(
-    repo_name: str, branch: str = "main", allow_force_pushes: bool = True
-) -> BranchProtectionResult:
-    """Inspects what protects a branch: classic protection and active rulesets together.
-
-    Either can carry a requirement. Reading only the classic one reported Parquet.TypeProvider and
-    Diffra as missing conversation resolution while their rulesets enforced it.
-    """
-    rules = _branch_rules(repo_name, branch)
-    data: dict[str, JsonValue] = {}
-    protection: _Protection | None = None
-    try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}/branches/{branch}/protection"], capture_output=True, text=True, check=True
-        )
-        data = decode_json(dict[str, JsonValue], res.stdout)
-        protection = decode_json(_Protection, res.stdout)
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
-            return BranchProtectionResult(
-                linear_history=False,
-                reviews_enforced=False,
-                force_pushes_allowed=False,
-                is_aligned=True,
-                status="N/A (Private Repo - Setup via Web UI)",
-                url=f"https://github.com/{repo_name}/settings/branches",
-            )
-        if not rules:
-            return BranchProtectionResult(
-                linear_history=False, reviews_enforced=False, force_pushes_allowed=False, is_aligned=False
-            )
-
-    classic = protection or _Protection()
-    pr_rules = _rule_params(rules, "pull_request")
-    rule_checks = [
-        c.context for p in _rule_params(rules, "required_status_checks") for c in p.required_status_checks or []
-    ]
-    linear_history = classic.required_linear_history.enabled or bool(_rule_params(rules, "required_linear_history"))
-    reviews_enforced = "required_pull_request_reviews" in data or bool(pr_rules)
-    conversation_resolution = classic.required_conversation_resolution.enabled or any(
-        p.required_review_thread_resolution for p in pr_rules
-    )
-    force_pushes_allowed = classic.allow_force_pushes.enabled
-    actual_checks = list(classic.required_status_checks.contexts or [])
-    actual_checks += [c for c in rule_checks if c not in actual_checks]
-    checks_enforced = set(registered_required_checks(repo_name)).issubset(actual_checks)
-    # `allow_force_pushes` is a classic-only setting; a ruleset-only branch has nothing to compare.
-    force_pushes_ok = protection is None or force_pushes_allowed == allow_force_pushes
-
-    is_aligned = linear_history and reviews_enforced and checks_enforced and conversation_resolution and force_pushes_ok
-    return BranchProtectionResult(
-        linear_history=linear_history,
-        reviews_enforced=reviews_enforced,
-        checks_enforced=checks_enforced,
-        conversation_resolution=conversation_resolution,
-        required_checks=tuple(actual_checks),
-        force_pushes_allowed=force_pushes_allowed,
-        force_pushes_ok=force_pushes_ok,
-        is_aligned=is_aligned,
-    )
-
-
-def align_branch_protection(
-    repo_name: str, branch: str = "main", allow_force_pushes: bool = True, dry_run: bool = False
-) -> AlignResult:
-    """Applies branch protection payload (blocking direct pushes, enforcing linear history)."""
-    contexts: list[JsonValue] = list(registered_required_checks(repo_name))
-    payload: JsonObject = {
-        "required_status_checks": {
-            "strict": True,
-            "contexts": contexts,
-        },
-        "enforce_admins": False,
-        "required_pull_request_reviews": {
-            "dismiss_stale_reviews": True,
-            "require_code_owner_reviews": False,
-            "required_approving_review_count": 0,
-        },
-        "restrictions": None,
-        "required_linear_history": True,
-        "allow_force_pushes": allow_force_pushes,
-        "allow_deletions": False,
-        "required_conversation_resolution": True,
-    }
-
-    if dry_run:
-        return AlignResult(status="dry_run", branch=branch, payload=payload)
-
-    try:
-        subprocess.run(
-            ["gh", "api", "-X", "PUT", f"repos/{repo_name}/branches/{branch}/protection", "--input", "-"],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return AlignResult(status="success", branch=branch)
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
-            return AlignResult(
-                status="manual_setup_required (Web UI)",
-                branch=branch,
-                url=f"https://github.com/{repo_name}/settings/branches",
-            )
         return AlignResult(status="error", error=stderr_text(e).strip())
 
 

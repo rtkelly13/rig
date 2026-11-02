@@ -13,7 +13,6 @@ from rig.repo_governance.align_repo_conventions import (
     inspect_repo_owner,
 )
 from rig.repo_governance.github_rulesets import (
-    BranchProtectionResult,
     CheckNamesResult,
     RepoSettingsResult,
     RulesetInspection,
@@ -140,10 +139,6 @@ def test_audit_fails_on_owner_drift(tmp_path: pathlib.Path, mock_policy: PolicyC
             return_value=RepoSettingsResult(is_aligned=True),
         ),
         patch(
-            "rig.repo_governance.cli_repo_checks.inspect_branch_protection",
-            return_value=BranchProtectionResult(is_aligned=True),
-        ),
-        patch(
             "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
             return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
         ),
@@ -196,11 +191,11 @@ def test_enforce_blocks_mutation_on_owner_drift(tmp_path: pathlib.Path, mock_pol
         ),
         patch("rig.repo_governance.cli_repo_checks.load_policy_config", return_value=mock_policy),
         patch("rig.repo_governance.cli_repo_checks.align_github_repo_settings") as mock_settings,
-        patch("rig.repo_governance.cli_repo_checks.align_branch_protection") as mock_prot,
+        patch("rig.repo_governance.cli_repo_checks.align_github_ruleset") as mock_ruleset,
     ):
         result = runner.invoke(app, ["enforce", str(tmp_path)])
         mock_settings.assert_not_called()
-        mock_prot.assert_not_called()
+        mock_ruleset.assert_not_called()
         assert "refusing to enforce conventions" in result.output
 
 
