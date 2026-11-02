@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Queue } from './Queue';
+import { References } from './References';
 import { inView } from './model';
 import { navigate, useRoute } from './router';
 import { useQueue } from './useQueue';
@@ -52,7 +53,7 @@ function App() {
     }
   }, [theme]);
   useEffect(() => {
-    document.title = `Rig / ${legacy ? route.page : 'Triage'}`;
+    document.title = `Rig / ${route.page === 'references' ? 'UI references' : legacy ? route.page : 'Triage'}`;
     const workspace = document.getElementById('legacy-workspace');
     if (workspace) {
       workspace.hidden = !legacy;
@@ -118,6 +119,11 @@ function App() {
         <div className="app-breadcrumb">
           Workspace<span>/</span>
           {legacy ? (route.page === 'studio' ? 'Asset studio' : route.page) : 'Triage'}
+          {route.page === 'references' ? (
+            <>
+              <span>/</span>References
+            </>
+          ) : null}
         </div>
         <div className="app-header-end">
           <Badge accent="quiet">{environment}</Badge>
@@ -151,6 +157,8 @@ function App() {
           <div className="nav-section-label">Tools</div>
           {nav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
           {nav('/optical', 'Optical studio', 'grid', route.page === 'optical')}
+          <div className="nav-section-label">Design library</div>
+          {nav('/triage/references', 'UI references', 'book', route.page === 'references')}
         </nav>
         <div className="sidebar-footer">
           <span className="status-dot status-0" />
@@ -164,6 +172,8 @@ function App() {
               {legacyError}
             </div>
           ) : null
+        ) : route.page === 'references' ? (
+          <References route={route} />
         ) : route.page === 'missing' ? (
           <div className="empty-state">
             <h1>Page not found</h1>

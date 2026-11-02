@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 export type QueueView = 'inbox' | 'pulls' | 'issues' | 'waiting' | 'snoozed' | 'done' | 'history';
-export type Page = QueueView | 'estate' | 'studio' | 'optical' | 'missing';
+export type Page = QueueView | 'references' | 'estate' | 'studio' | 'optical' | 'missing';
 export interface Route {
   page: Page;
   selected: string;
@@ -24,7 +24,7 @@ export function parseRoute(value: string): Route {
   const page = parts[1] || 'inbox';
   if (
     parts[0] !== 'triage' ||
-    !['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history'].includes(page) ||
+    !['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history', 'references'].includes(page) ||
     (parts.length !== 2 && parts.length !== 1 && parts.length !== 5) ||
     (page === 'references' && parts.length > 2)
   ) {

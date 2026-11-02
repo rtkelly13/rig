@@ -1,15 +1,70 @@
 # PR and issue triage
 
-`rig triage refresh` reads every page of open PRs and issues across enabled, nonarchived managed repositories, updates SQLite snapshots and projects a transient queue to gitignored `temp/triage/queue.md`. Failed fetches retain previous snapshots.
+`rig triage` maintains an estate-wide queue in rig's existing SQLite database and a transient local Markdown projection. `rig web` serves one SPA: triage, the reference catalogue, estate and the existing studios share the same document and navigation. The server uses its configured SQLite database, including explicit `StudioServer(db_path=...)` overrides.
 
-`rig triage verify` checks the local Markdown structure, identities, URLs and deterministic ordering without opening the database, fetching GitHub or writing files. Use `--db`, `--output` and `--config` on refresh for explicit overrides.
+```bash
+uv run rig triage refresh
+uv run rig triage verify
+uv run rig web
+```
 
-PRs sort by priority P0–P3 (unlabelled last), readiness, changed lines, age, repository and number. Issues sort separately by priority and age. The tool never updates branches, posts reviews or merges PRs.
+The default Markdown projection is `temp/triage/queue.md` under the rig root resolved from its managed-project registry. It is regenerable, gitignored runtime output. The vault contains the durable `Areas/Development/PR and Issue Triage.md` process and `Resources/Engineering/Frontend/PR Triage and Inbox UI References.md` source index; queue contents and interaction history stay in rig.
 
-SQLite retains append-only interactions and deduplicated GitHub observations. Local decisions include the head SHA; stale-head decisions are rejected. Archive is local and returns on new commits or human discussion. Closed, deferred and archived work stays in history. The vault contains the process and research, not the transient queue.
+```bash
+uv run rig triage refresh --db temp/triage.db --output temp/queue.md
+uv run rig triage verify temp/queue.md
+```
 
-## Inbox workspace
+`--config` selects another managed-project registry. Disabled and explicitly archived entries are excluded. Fetches use `gh` authentication, cursor pagination, typed decoding and timeouts. All repository fetches must succeed before any snapshot is updated. Items missing from the open list are looked up explicitly to distinguish merged/closed from a fetch omission.
 
-`/triage/inbox`, `/triage/issues`, `/triage/waiting`, `/triage/snoozed` and `/triage/done` separate attention from retention. Append `/owner/repository/number` for an item; URL queries preserve search, repository, readiness, unread and activity filters. Read/unread and archive are local events; a new head or human reply can return reviewed or archived work to attention. Snooze lasts until explicit resumption. The selected PR remains visible after a decision.
+## Inbox workflow
 
-The reading pane records commit-bound decisions, keeps drafts in session storage and polls the selected item every 30 seconds while visible. `j`/`k` navigate the filtered queue and `/` focuses search, except in typing fields. Human and bot activity can be shown separately. Existing estate/studios remain in the shared SPA.
+- **Inbox** contains PRs needing attention; **Issues** is the corresponding issue view.
+- **Waiting** contains a local review decision for the current head. A new head or a new human GitHub discussion returns that item to attention.
+- **Snoozed** contains explicitly deferred work, until manual resumption. It does not schedule a timed return.
+- **Done** contains locally archived, merged, closed or out-of-scope work. Local archive never closes or merges a GitHub item. A new head or human GitHub discussion returns archived work to attention.
+
+Opening an item records it as read. Mark unread explicitly when it needs another pass. Read state is independent of review state. Decisions, notes, archive, unread and snooze interactions append to the event ledger; refreshing a snapshot never clears it. A decision rechecks the live head before saving. Resuming or moving back to inbox starts a fresh attention pass while retaining earlier decisions.
+
+The selected PR remains visible when it moves out of its current list, so recording a decision does not silently advance to another review. The visible triage page polls its selected open item every 30 seconds, importing paginated comments and submitted/inline reviews with source deduplication, timestamps, actors and commit attribution. Human and bot activity can be shown separately. Draft notes survive navigation and reload in session storage. Full refresh discovers new work; there is no unattended scheduler. The tool never updates branches, posts reviews or merges PRs.
+
+## URL navigation
+
+| Route | View |
+| --- | --- |
+| `/` or `/triage/inbox` | PR attention inbox |
+| `/triage/issues` | Issue attention inbox |
+| `/triage/waiting` | Reviewed work awaiting changes or merge |
+| `/triage/snoozed` | Deferred work |
+| `/triage/done` | Archived and completed work |
+| `/triage/references` | Searchable UI reference catalogue |
+| `/estate`, `/studio`, `/optical` | Existing rig tools in the same shell |
+
+Append `/owner/repository/number` to a queue route to address an item, for example `/triage/inbox/rtkelly13/rig/397`. Query parameters `q`, `repo`, `status` (readiness index 0–3), `read=unread` and `activity=all` preserve filters. Reload and browser Back/Forward restore the route. `j`/`k` select the next/previous visible row; `/` focuses search. Shortcuts ignore typing fields. `/triage/pulls` and `/triage/history` remain compatible views; `/static/triage.html` redirects into the SPA.
+
+## Deterministic ordering
+
+PRs sort by case-insensitive priority labels (`P0` through `P3`, optionally prefixed `priority: `; unlabelled last), GitHub merge-state readiness (clean, behind, blocked, draft/unknown), additions plus deletions, creation time, lowercase repository and number. Issues sort separately by priority, creation time, repository and number. Inbox filters preserve this order. Read/unread and local workflow state determine attention, not an undocumented second ranking. Clean is not authorization to merge.
+
+## UI and reference catalogue
+
+`web/` contains the React/TypeScript SPA. It uses published `@rtkelly-labs/design-system` 0.17.0 components (`Button`, `Badge`, `Input`, `TextArea`), semantic tokens, the Midnight/Sketch theme levels and self-hosted fonts. Existing studio JavaScript and Three.js load only when a studio/estate route is opened. This keeps the existing tools available without a second application or an iframe.
+
+The catalogue records nine interface references across Gmail, GitHub, Graphite, GitKraken, GitLab, Octobox and Gitify, with official evidence links, pattern rationale and limits. Diagrams are original schematic studies rather than copied product screenshots. The durable source index lives in the vault, linked from the triage process; `web/referenceCatalog.ts` is the implementation's curated set.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm web:typecheck
+pnpm web:build
+pnpm web:check
+```
+
+The compiled JS/CSS/fonts and their licenses are committed under `src/rig/image_drift/templates/app_assets/`, so the Python server does not need Node at runtime. `web:check` rebuilds into `temp/` and compares bytes. CI checks both TypeScript and committed assets. The gallery has its separate existing `pnpm css:build` pipeline.
+
+## Markdown contract
+
+The generated block is delimited by `<!-- rig-triage:begin v1 -->` and `<!-- rig-triage:end -->`. Refresh preserves surrounding prose. Identical snapshots generate identical bytes, and unchanged exports do not touch the mtime. Closed, snoozed and archived items remain in SQLite history rather than the active Markdown queue. Waiting items remain in this all-open projection, while the UI separates attention and waiting views.
+
+`verify` is offline and read-only. It checks markers, headers, column count, identities, matching URLs, priorities, readiness, timestamps, head SHAs, duplicates, ranks and deterministic order. It never opens the database or repairs a file. It does not assert live freshness or business correctness. If exporting fails after a committed interaction, the event remains saved and the UI reports the error; fix the path or markers and refresh to regenerate.
+
+Database schema migration 2 is additive. Existing backup tooling backs up the triage ledger with the rest of rig's SQLite database.
