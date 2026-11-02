@@ -4,7 +4,7 @@ Two desktops must not each open the same VS Code ``.code-workspace`` file.
 VS Code focuses the already-open workspace window instead of opening a second
 one, so a second desktop launching the same ``.code-workspace`` collides onto
 the first desktop's window and loses its own slot. Historically both the Review
-and Personal desktops opened ``shared-utilities.code-workspace``; the Review
+and Personal desktops opened ``rig.code-workspace``; the Review
 desktop now owns it and Personal opens the repo folder instead.
 """
 
@@ -66,5 +66,5 @@ def test_personal_desktop_opens_the_repo_folder_not_the_shared_workspace():
     for entry in vscode_entries:
         assert not _workspace_files_referenced_by_entry(entry, substitutions), (
             f"Personal entry `{entry.name}` should open the repo folder, not a .code-workspace file "
-            "(the Review desktop owns shared-utilities.code-workspace)"
+            "(the Review desktop owns rig.code-workspace)"
         )

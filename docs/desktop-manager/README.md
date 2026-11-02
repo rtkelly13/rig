@@ -7,7 +7,7 @@ places it on the right monitor.
 ## Typical flow
 
 ```bash
-uv run desktop-manager workspace wire-machine --workspace C:/code/workspace --personal-workspace C:/code/personal/shared-utilities
+uv run desktop-manager workspace wire-machine --workspace C:/code/workspace --personal-workspace C:/code/personal/rig
 uv run desktop-manager workspace validate-plan
 uv run desktop-manager workspace restore
 uv run desktop-manager jobs install

@@ -23,10 +23,10 @@
       "name": "Personal Warp",
       "type": "app",
       "path": "{warp-path}",
-      "cwd": "{shared-utilities-root}",
-      "summary": "Single Warp session for personal-side work on screen 2, replacing the two Claude terminals. Each plain warp.exe launch opens a new window; `cwd` opens it in the personal workspace root (title 'pwsh in shared-utilities'). Warp can't auto-run a command on Windows, so run `claude` yourself.",
+      "cwd": "{rig-root}",
+      "summary": "Single Warp session for personal-side work on screen 2, replacing the two Claude terminals. Each plain warp.exe launch opens a new window; `cwd` opens it in the personal workspace root (title 'pwsh in rig'). Warp can't auto-run a command on Windows, so run `claude` yourself.",
       "delay_ms": 1200,
-      "window_title": "shared-utilities",
+      "window_title": "rig",
       "placement": {
         "screen": 2,
         "layout": {
@@ -61,13 +61,13 @@
       "window_process_name": "chrome.exe"
     },
     {
-      "name": "VS Code (shared-utilities)",
+      "name": "VS Code (rig)",
       "type": "app",
       "path": "{vscode-path}",
       "args": [
-        "{shared-utilities-root}"
+        "{rig-root}"
       ],
-      "summary": "Opens the shared-utilities repo folder in its own VS Code window. Deliberately opens the folder rather than shared-utilities.code-workspace: the Review desktop owns that multi-root workspace file, and VS Code focuses the already-open workspace window instead of opening a second one, so two desktops opening the same .code-workspace collide onto one window. A plain folder window is a distinct VS Code window.",
+      "summary": "Opens the rig repo folder in its own VS Code window. Deliberately opens the folder rather than rig.code-workspace: the Review desktop owns that multi-root workspace file, and VS Code focuses the already-open workspace window instead of opening a second one, so two desktops opening the same .code-workspace collide onto one window. A plain folder window is a distinct VS Code window.",
       "delay_ms": 1200,
       "placement": {
         "screen": 3,

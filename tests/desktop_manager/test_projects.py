@@ -310,7 +310,7 @@ def test_generate_vscode_workspace_includes_root_and_sibling_repos(monkeypatch, 
 
     target = generate_vscode_workspace()
 
-    assert target == repo_root / "shared-utilities.code-workspace"
+    assert target == repo_root / "rig.code-workspace"
     data = json.loads(target.read_text(encoding="utf-8"))
     assert data["folders"] == [
         {"path": "."},

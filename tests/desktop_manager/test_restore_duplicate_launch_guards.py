@@ -138,7 +138,7 @@ class TestSiblingOwnedHwnds:
                 LaunchEntry(
                     name="VS Code Workspace",
                     type="command",
-                    command="code --new-window shared-utilities.code-workspace",
+                    command="code --new-window rig.code-workspace",
                     window_title="(Workspace)",
                     window_process_name="Code.exe",
                     placement=_full_screen(1),

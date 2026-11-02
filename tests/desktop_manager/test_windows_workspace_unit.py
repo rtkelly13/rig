@@ -107,20 +107,20 @@ def test_workspace_plan_substitutions_expand_nested_aliases():
         aliases={
             "code-root": r"C:\code",
             "workspace-root": r"{code-root}\workspace",
-            "shared-utilities-root": r"{code-root}\personal\shared-utilities",
+            "rig-root": r"{code-root}\personal\rig",
             "chrome-profile-believe": "Default",
         },
         workspace="{workspace-root}",
-        personal_workspace="{shared-utilities-root}",
+        personal_workspace="{rig-root}",
     )
 
     substitutions = plan.substitutions()
 
     assert substitutions["code-root"] == r"C:\code"
     assert substitutions["workspace-root"] == r"C:\code\workspace"
-    assert substitutions["shared-utilities-root"] == r"C:\code\personal\shared-utilities"
+    assert substitutions["rig-root"] == r"C:\code\personal\rig"
     assert substitutions["workspace"] == r"C:\code\workspace"
-    assert substitutions["personal-workspace"] == r"C:\code\personal\shared-utilities"
+    assert substitutions["personal-workspace"] == r"C:\code\personal\rig"
 
 
 def test_substitute_placeholders_rejects_unresolved_placeholder():
@@ -716,7 +716,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Obsidian Vault",
             "Personal Warp",
             "Personal Browser",
-            "VS Code (shared-utilities)",
+            "VS Code (rig)",
             "Fork",
         ],
         "work_screen_3_entries": [

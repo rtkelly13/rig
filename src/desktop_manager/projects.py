@@ -361,13 +361,13 @@ def collect_linked_projects() -> list[ProjectInfo]:
 
 def vscode_workspace_path() -> Path:
     """Return the path to the generated multi-root VS Code workspace file."""
-    return get_repo_root() / "shared-utilities.code-workspace"
+    return get_repo_root() / "rig.code-workspace"
 
 
 def generate_vscode_workspace(output_path: Path | None = None) -> Path:
     """Regenerate the multi-root ``.code-workspace`` from the linked projects.
 
-    The workspace opens the ``shared-utilities`` repo root plus every repo
+    The workspace opens the ``rig`` repo root plus every repo
     currently linked in ``projects/``.  Linked repos are referenced by their
     real sibling paths (``../<name>``) rather than the ``projects/`` junctions,
     so VS Code does not show each repo twice (once nested under the root's

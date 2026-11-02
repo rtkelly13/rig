@@ -24,7 +24,7 @@
     "code-root": "C:\\code",
     "workspace-root": "{code-root}\\workspace",
     "personal-root": "{code-root}\\personal",
-    "shared-utilities-root": "{personal-root}\\shared-utilities",
+    "rig-root": "{personal-root}\\rig",
     "chrome-user-data": "C:\\Users\\ryan.kelly\\AppData\\Local\\Google\\Chrome\\User Data",
     "chrome-profile-believe": "Profile 4",
     "chrome-profile-personal": "Profile 1",
@@ -42,7 +42,7 @@
     "bureau": "{onedrive-believe}\\Bureau"
   },
   "workspace": "{workspace-root}",
-  "personal-workspace": "{shared-utilities-root}",
+  "personal-workspace": "{rig-root}",
   "bundle": {
     "desktops": [
       { "path": "bundles/review.json" },
