@@ -397,14 +397,6 @@ def build_preview(
             help="'choose' for a selection gallery (no scores), 'drift' for the scored wave gallery.",
         ),
     ] = "drift",
-    lock_winner: Annotated[
-        bool,
-        typer.Option(
-            "--lock-winner/--no-lock-winner",
-            help="Overwrite the target SVG with the lowest-drift candidate. Off by "
-            "default: drift is a diagnostic, not the design target.",
-        ),
-    ] = False,
 ) -> None:
     """Render every candidate, score it against the reference, and build the gallery."""
     cfg = resolve_project(project)
@@ -440,9 +432,7 @@ def build_preview(
         if mode == "choose":
             html = _build_choose_gallery(builder, ref_path, ref_img, ref_hero_b64, builder.default_variant, tmp)
         elif waves and builder.variants:
-            html = _build_wave_gallery(
-                builder, ref_path, ref_img, ref_hero_b64, target_svg, tmp, lock_winner=lock_winner
-            )
+            html = _build_wave_gallery(builder, ref_path, ref_img, ref_hero_b64, target_svg, tmp)
         else:
             html = _build_single_gallery(builder, ref_path, ref_hero_b64, target_svg, tmp)
 
@@ -618,8 +608,6 @@ def _build_wave_gallery(
     ref_hero_b64: str,
     svg: Path,
     tmp: Path,
-    *,
-    lock_winner: bool = False,
 ) -> str:
     """Render all candidates, score them honestly, and return gallery HTML."""
     console.print(f"\n[bold magenta]🌊 Candidate Wave Generation ({len(builder.variants)} candidates)…[/]")
@@ -679,17 +667,11 @@ def _build_wave_gallery(
             f"([yellow]{chosen.composite_pct:.2f}%[/] composite, {spread:.2f}pp ahead of last)"
         )
 
-    if lock_winner:
-        svg.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(chosen.svg_path, svg)
-        console.print(f"[green]→ Copied into[/] {svg.name}")
-    else:
-        # Drift is a diagnostic, not the design target: the lowest-RMSE
-        # candidate is not necessarily the best-looking one. Use
-        # `build --variant <key>` to choose deliberately, or pass --lock-winner.
-        console.print(
-            f"[dim]{svg.name} left untouched. Use[/] [cyan]build --variant {chosen.key}[/] [dim]to adopt this one.[/]"
-        )
+    # Drift is a diagnostic, not the design target, and the gallery never writes the
+    # target: the traced master changes only through `image-reconcile promote` (ADR 0018).
+    console.print(
+        f"[dim]{svg.name} left untouched. Use[/] [cyan]build --variant {chosen.key}[/] [dim]to adopt this one.[/]"
+    )
 
     ref_crops: dict[str, str] = {}
     for fr in builder.feature_regions:

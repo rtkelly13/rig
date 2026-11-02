@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -239,3 +240,41 @@ def test_api_dev_mtime_endpoint(running_server) -> None:
     assert "css_mtime" in data
     assert isinstance(data["css_mtime"], float)
     assert "is_preview" in data
+
+
+def _post_export(base_url: str, project: str) -> tuple[int, dict[str, str]]:
+    payload = {"project": project, "cut_type": "logo", "image_base64": "data:image/png;base64,iVBORw0KGgo="}
+    req = urllib.request.Request(
+        f"{base_url}/api/export-3d-render",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        res = urllib.request.urlopen(req)
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read().decode("utf-8"))
+    return res.status, json.loads(res.read().decode("utf-8"))
+
+
+def test_export_3d_render_writes_only_into_a_known_project(running_server) -> None:
+    base_url, env = running_server
+
+    status, body = _post_export(base_url, "test-brand")
+
+    assert status == 200
+    assert (env["assets_root"] / "test-brand" / "test-brand-logo.png").is_file()
+    assert body["path"] == str(env["assets_root"] / "test-brand" / "test-brand-logo.png")
+
+
+@pytest.mark.parametrize("project", ["../escaped", "unknown-brand", "test-brand/../../escaped"])
+def test_export_3d_render_refuses_an_unknown_project(running_server, project: str) -> None:
+    base_url, env = running_server
+    before = sorted(p.relative_to(env["assets_root"].parent) for p in env["assets_root"].parent.rglob("*"))
+
+    status, body = _post_export(base_url, project)
+
+    assert status == 400
+    assert "Unknown project" in body["error"]
+    after = sorted(p.relative_to(env["assets_root"].parent) for p in env["assets_root"].parent.rglob("*"))
+    assert after == before

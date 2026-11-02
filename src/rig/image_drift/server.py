@@ -634,21 +634,20 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8")
                 req = decode_json(Export3DRequest, body)
+                # Only an indexed project may be written to: the name is joined onto
+                # assets_root, so anything else (``..``, absolute paths) escapes it.
+                indexer = AssetIndexer(assets_root=self.assets_root, variations_root=self.variations_root)
+                if req.project not in indexer.list_projects():
+                    self._send_json({"error": f"Unknown project: {req.project!r}"}, status=400)
+                    return
                 raw_b64 = req.image_base64
                 if "," in raw_b64:
                     raw_b64 = raw_b64.split(",", 1)[1]
                 img_bytes = base64.b64decode(raw_b64)
 
-                proj_dir = self.assets_root / req.project
-                proj_dir.mkdir(parents=True, exist_ok=True)
                 filename = f"{req.project}-logo.png" if req.cut_type == "logo" else f"{req.project}-banner.png"
-                target_path = proj_dir / filename
+                target_path = self.assets_root / req.project / filename
                 target_path.write_bytes(img_bytes)
-
-                personal_assets = Path(f"/Users/ryankelly/code/personal/{req.project}/assets")
-                if personal_assets.parent.exists():
-                    personal_assets.mkdir(parents=True, exist_ok=True)
-                    (personal_assets / filename).write_bytes(img_bytes)
 
                 self._send_json({"status": "ok", "filename": filename, "path": str(target_path)})
             except Exception as exc:
