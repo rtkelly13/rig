@@ -5,12 +5,6 @@ from __future__ import annotations
 from desktop_manager.models import RestoreRunLogger, WorkspacePlan
 
 
-def restore_workspace(plan: WorkspacePlan, dry_run: bool = False, logger: RestoreRunLogger | None = None) -> list[str]:
-    return restore_workspace_with_options(
-        plan, dry_run=dry_run, close_existing=False, diff_existing=True, logger=logger
-    )
-
-
 def restore_workspace_with_options(
     plan: WorkspacePlan,
     *,

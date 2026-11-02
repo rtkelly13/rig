@@ -8,7 +8,7 @@ All implementation has been split into submodules:
   - placeholders.py : placeholder substitution
   - visualization.py: plan-vs-live workspace diff
   - restore.py          : orchestration, capture, status
-  - workspace_restore.py: restore_workspace entry points
+  - workspace_restore.py: restore_workspace_with_options entry point
   - launching.py        : launching entries and tracking their processes
   - terminal_init.py    : one-off CLI self-updates before terminals launch
   - executable_paths.py : resolving executables (version wildcards, PATH, AppX)
@@ -103,7 +103,6 @@ from desktop_manager.plan import (
 from desktop_manager.restore import (
     capture_current_desktop_plan,
     capture_workspace_plan,
-    collect_desktop_plans,
     current_desktop_status,
     current_workspace_status,
     current_workspace_status_for_desktop_indexes,
@@ -111,7 +110,6 @@ from desktop_manager.restore import (
     find_launch_entry,
     launch_single_entry,
     restart_app_entries,
-    restore_desktop_with_options,
 )
 from desktop_manager.startup_task import STARTUP_TASK_NAME, render_startup_runner_script, render_startup_task_xml
 from desktop_manager.visualization import (
@@ -191,7 +189,7 @@ from desktop_manager.window_reuse import (
     window_identity_match_score,
     window_matches_placement,
 )
-from desktop_manager.workspace_restore import restore_workspace, restore_workspace_with_options
+from desktop_manager.workspace_restore import restore_workspace_with_options
 
 __all__ = [
     # models
@@ -261,7 +259,6 @@ __all__ = [
     "build_terminal_command",
     "capture_current_desktop_plan",
     "capture_workspace_plan",
-    "collect_desktop_plans",
     "current_desktop_status",
     "current_workspace_status",
     "current_workspace_status_for_desktop_indexes",
@@ -283,8 +280,6 @@ __all__ = [
     "STARTUP_TASK_NAME",
     "resolve_versioned_path",
     "restart_app_entries",
-    "restore_desktop_with_options",
-    "restore_workspace",
     "restore_workspace_with_options",
     "reusable_window_match_score",
     "window_matches_placement",

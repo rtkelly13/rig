@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING
 from desktop_manager.commands.workspace_commands import WorkspaceCommands
 from desktop_manager.models import DesktopPlan, LaunchEntry, RestoreRunLogger, WorkspacePlan
 from desktop_manager.queries.workspace_queries import WorkspaceQueries
+from desktop_manager.restore_fallbacks import is_missing_path_error
 from desktop_manager.restore_models import PlannedDesktopExecution, PlannedEntryExecution
+from desktop_manager.restore_timing import new_terminal_restore_token, should_force_terminal_relaunch
 from desktop_manager.win32.errors import WIN32_OPTIONAL_ERRORS
 from rig import tracing
 
@@ -307,7 +309,7 @@ def _execute_launch_step(
     # When adopting, the window we want is by definition one of the existing ones,
     # so all that stays excluded is what demonstrably belongs to a sibling.
     existing_process_handles: set[int] = set(reserved_hwnds or ())
-    launch_token: str | None = _new_terminal_restore_token(entry) if _should_force_terminal_relaunch(entry) else None
+    launch_token: str | None = new_terminal_restore_token(entry) if should_force_terminal_relaunch(entry) else None
     if entry.window_process_name and not adopt_existing:
         existing_process_handles |= queries.collect_windows_matching_process(entry.window_process_name)
         if logger is not None and existing_process_handles:
@@ -326,7 +328,7 @@ def _execute_launch_step(
         except Exception as err:
             if logger is not None:
                 logger.exception(f"FAILED {entry.name}: {err}")
-            if fallback_state is not None and _is_missing_path_error(err):
+            if fallback_state is not None and is_missing_path_error(err):
                 fallback_state.record_missing_path(entry_step.desktop_index, entry, str(err))
             return pending_second_pass_entries
 
@@ -582,18 +584,6 @@ def _ensure_desktop_anchor(
     )
 
 
-def _should_force_terminal_relaunch(entry: LaunchEntry) -> bool:
-    return entry.type == "terminal" and entry.shell == "wt-pwsh"
-
-
-def _new_terminal_restore_token(entry: LaunchEntry) -> str:
-    import re
-    import uuid
-
-    normalized_name = re.sub(r"[^a-z0-9]+", "-", entry.name.casefold()).strip("-") or "terminal"
-    return f"{normalized_name}-{uuid.uuid4().hex[:8]}"
-
-
 def _sibling_owned_hwnds(
     desktop_step: PlannedDesktopExecution,
     entry: LaunchEntry,
@@ -659,11 +649,6 @@ def _entry_process_is_running(entry: LaunchEntry) -> bool:
         return False
 
 
-def _is_missing_path_error(err: Exception) -> bool:
-    message = str(err)
-    return "resolved path does not exist" in message and "Launch entry `" in message
-
-
 def _wait_for_launched_entry_ready(
     entry: LaunchEntry,
     *,
@@ -675,7 +660,7 @@ def _wait_for_launched_entry_ready(
     from desktop_manager.restore_timing import entry_title_takeover_timeout_seconds
 
     started_at = time.monotonic()
-    if _should_force_terminal_relaunch(entry):
+    if should_force_terminal_relaunch(entry):
         if logger is not None:
             logger.log(
                 f"Waiting for launch readiness for {entry.name} on desktop {desktop_index} "

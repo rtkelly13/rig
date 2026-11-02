@@ -147,4 +147,3 @@ def no_live_window_seams(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("desktop_manager.win32.inventory.is_process_running", lambda _name: False)
     monkeypatch.setattr("desktop_manager.window_reuse.move_existing_window_to_entry", _refuse_real_move)
-    monkeypatch.setattr("desktop_manager.restore.move_existing_window_to_entry", _refuse_real_move)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,7 +8,6 @@ from desktop_manager import launching
 from desktop_manager.models import (
     DesktopPlan,
     LaunchEntry,
-    LiveWindow,
     RestoreRunLogger,
     WindowSnapshot,
     WorkspacePlan,
@@ -17,28 +15,15 @@ from desktop_manager.models import (
 from desktop_manager.plan import (
     build_launch_entries_for_desktop,
 )
-from desktop_manager.restore_fallbacks import RestoreFailureFallbacks, is_missing_path_error
 from desktop_manager.restore_readiness import wait_for_launched_entry_ready
 from desktop_manager.restore_timing import (
-    entry_window_wait_timeout_seconds,
     logger_callback,
     new_terminal_restore_token,
     should_force_terminal_relaunch,
 )
 from desktop_manager.window_reuse import (
-    claim_reusable_window,
     describe_launch,
-    is_entry_target_confirmed,
-    is_window_target_confirmed,
-    move_existing_window_to_entry,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class FirstPassResult:
-    actions: list[str]
-    reusable_windows: list[LiveWindow]
-    pending_second_pass_entries: list[LaunchEntry]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,39 +143,6 @@ def _inventory_windows_by_desktop() -> dict[int, list[WindowSnapshot]]:
     return windows_by_desktop
 
 
-def collect_desktop_plans(
-    desktop_count: int,
-    build_desktop: Callable[[int], DesktopPlan],
-    *,
-    settle_seconds: float = 0.35,
-) -> list[DesktopPlan]:
-    from desktop_manager.win32 import ensure_windows
-    from desktop_manager.win32.desktops import (
-        ensure_current_desktop_number,
-        move_right,
-        switch_leftmost,
-    )
-
-    ensure_windows()
-    if desktop_count < 1:
-        raise ValueError("Desktop count must be at least 1.")
-
-    switch_leftmost(desktop_count + 2)
-    time.sleep(0.25)
-
-    desktops: list[DesktopPlan] = []
-    for index in range(desktop_count):
-        desktop_number = index + 1
-        ensure_current_desktop_number(desktop_number, settle_seconds=min(settle_seconds, 0.2))
-        desktops.append(build_desktop(desktop_number))
-        if index < desktop_count - 1:
-            move_right(1)
-            time.sleep(settle_seconds)
-
-    switch_leftmost(desktop_count + 2)
-    return desktops
-
-
 def capture_current_desktop_plan(
     desktop_number: int,
     workspace: Path | None,
@@ -211,188 +163,6 @@ def current_desktop_status(*, desktop_name: str | None = None) -> DesktopPlan:
     from desktop_manager.win32.inventory import list_current_desktop_windows
 
     return DesktopPlan(name=desktop_name or "Current Desktop", captured_windows=list_current_desktop_windows())
-
-
-def restore_desktop_with_options(
-    desktop: DesktopPlan,
-    desktop_index: int,
-    *,
-    substitutions: dict[str, str],
-    dry_run: bool,
-    close_existing: bool,
-    diff_existing: bool,
-    logger: RestoreRunLogger | None,
-    preserved_hwnds: set[int],
-    reusable_windows: list[LiveWindow],
-    plan: WorkspacePlan | None = None,
-    current_desktop: DesktopPlan | None = None,
-    fallback_state: RestoreFailureFallbacks | None = None,
-) -> FirstPassResult:
-    from desktop_manager.win32.desktops import ensure_current_desktop_number
-    from desktop_manager.win32.entry_windows import apply_window_placement
-    from desktop_manager.win32.inventory import close_current_desktop_windows
-
-    del current_desktop
-    actions = [f"Desktop {desktop_index}: {desktop.name}"]
-    pending_second_pass_entries: list[LaunchEntry] = []
-    if logger is not None:
-        logger.log(f"Processing desktop {desktop_index}: {desktop.name}")
-
-    if close_existing:
-        if dry_run:
-            actions.append("  - close existing windows on this desktop")
-        else:
-            closed_count = close_current_desktop_windows(preserved_hwnds=preserved_hwnds)
-            actions.append(f"  - close existing windows on this desktop ({closed_count} requested)")
-            if logger is not None:
-                logger.log(f"Requested close for {closed_count} existing window(s) on {desktop.name}")
-            time.sleep(0.5)
-
-    for entry in desktop.launch:
-        if entry.disabled:
-            continue
-        if logger is not None and not dry_run:
-            confirmed = ensure_current_desktop_number(desktop_index, settle_seconds=0.1)
-            entry_status = "confirmed" if confirmed else "best-effort only"
-            logger.log(f"Desktop {desktop_index} pre-entry check for {entry.name}: {entry_status}")
-        action = describe_launch(entry, substitutions)
-        reusable_window = None
-        if diff_existing and not close_existing:
-            from desktop_manager.window_reuse import competing_sibling_titles
-
-            claim = claim_reusable_window(
-                entry,
-                reusable_windows,
-                substitutions,
-                target_desktop_number=desktop_index,
-                competing_titles=competing_sibling_titles(desktop.launch, entry),
-            )
-            reusable_window, reusable_windows = claim.window, claim.remaining
-
-        if reusable_window is not None:
-            reuse_note = f"reuse window `{entry.name}`"
-            if reusable_window.desktop_number is not None:
-                reuse_note += f" from desktop {reusable_window.desktop_number}"
-            actions.append(f"  - {reuse_note}")
-            if logger is not None:
-                logger.log(
-                    f"Reusing window {reusable_window.hwnd} for {entry.name} "
-                    f"pid={reusable_window.pid or '?'} title={reusable_window.title!r} "
-                    f"process={reusable_window.process_name!r} "
-                    f"desktop={reusable_window.desktop_number}"
-                )
-            if not dry_run:
-                try:
-                    move = move_existing_window_to_entry(reusable_window, desktop_index, entry)
-                    if logger is not None and move.moved_to_desktop:
-                        logger.log(
-                            f"Moved reused window {reusable_window.hwnd} for {entry.name} "
-                            f"from desktop {reusable_window.desktop_number or '?'} to {desktop_index}"
-                        )
-                    if logger is not None and move.moved_to_placement and entry.placement is not None:
-                        logger.log(
-                            f"Repositioned reused window {reusable_window.hwnd} for {entry.name} "
-                            f"to {entry.placement.to_dict()}"
-                        )
-                    if entry.placement is not None and entry.type != "terminal":
-                        if is_window_target_confirmed(reusable_window.hwnd, desktop_index, entry):
-                            if logger is not None:
-                                logger.log(f"First-pass placement verified for {entry.name}")
-                        else:
-                            pending_second_pass_entries.append(entry)
-                            if logger is not None:
-                                logger.log(f"Deferred second-pass placement for {entry.name}")
-                    continue
-                except Exception as err:
-                    if logger is not None:
-                        logger.exception(f"FAILED reuse {entry.name}: {err}; falling back to relaunch")
-            else:
-                continue
-
-        actions.append(f"  - {action}")
-        if logger is not None:
-            logger.log(action)
-        if not dry_run:
-            existing_process_handles: set[int] = set()
-            launch_token: str | None = (
-                new_terminal_restore_token(entry) if should_force_terminal_relaunch(entry) else None
-            )
-            if entry.window_process_name:
-                from desktop_manager.win32.inventory import collect_windows_matching_process
-
-                existing_process_handles = set(
-                    collect_windows_matching_process(entry.window_process_name.casefold(), current_desktop_only=False)
-                )
-                if logger is not None and existing_process_handles:
-                    logger.log(
-                        f"Snapshot existing process windows for {entry.name}: {sorted(existing_process_handles)}"
-                    )
-            try:
-                launching.launch_entry(entry, substitutions, restore_token=launch_token)
-                if logger is not None and launch_token is not None:
-                    logger.log(f"Launched {entry.name} with restore token {launch_token}")
-            except Exception as err:
-                if logger is not None:
-                    logger.exception(f"FAILED {entry.name}: {err}")
-                actions.append(f"  - FAILED {entry.name}: {err}")
-                if fallback_state is not None and is_missing_path_error(err):
-                    fallback_state.record_missing_path(desktop_index, entry, str(err))
-                continue
-            try:
-                ready_hwnd = wait_for_launched_entry_ready(
-                    entry,
-                    desktop_index=desktop_index,
-                    logger=logger,
-                    excluded_hwnds=existing_process_handles,
-                )
-            except Exception as err:
-                if logger is not None:
-                    logger.exception(f"FAILED readiness {entry.name}: {err}")
-                actions.append(f"  - FAILED readiness {entry.name}: {err}")
-                continue
-            if entry.placement:
-                try:
-                    placement_started_at = time.monotonic()
-                    moved_to_desktop = apply_window_placement(
-                        entry,
-                        entry_window_wait_timeout_seconds(entry),
-                        hwnd=ready_hwnd,
-                        target_desktop_number=desktop_index,
-                        excluded_hwnds=existing_process_handles,
-                        diagnostic_callback=logger_callback(logger),
-                    ).moved_to_target_desktop
-                    if logger is not None and moved_to_desktop:
-                        logger.log(
-                            f"Moved launched window for {entry.name} onto desktop {desktop_index} before placement"
-                        )
-                    if logger is not None:
-                        logger.log(
-                            f"Applied placement {entry.placement.to_dict()} to {entry.name} "
-                            f"after {time.monotonic() - placement_started_at:.2f}s"
-                        )
-                    _log_post_entry_desktop_state(entry, desktop, logger=logger, plan=plan)
-                    if entry.type != "terminal":
-                        if is_entry_target_confirmed(entry, desktop_index, timeout_seconds=0.35):
-                            if logger is not None:
-                                logger.log(f"First-pass placement verified for {entry.name}")
-                        else:
-                            pending_second_pass_entries.append(entry)
-                            if logger is not None:
-                                logger.log(f"Deferred second-pass placement for {entry.name}")
-                except Exception as err:
-                    if logger is not None:
-                        logger.exception(f"FAILED placement {entry.name}: {err}")
-
-    if logger is not None:
-        if pending_second_pass_entries:
-            logger.log(
-                f"Desktop {desktop_index} first pass incomplete; "
-                f"{len(pending_second_pass_entries)} entry(s) queued for second pass"
-            )
-        else:
-            logger.log(f"Desktop {desktop_index} first pass fully successful")
-
-    return FirstPassResult(actions, reusable_windows, pending_second_pass_entries)
 
 
 def find_launch_entry(plan: WorkspacePlan, desktop_name: str, entry_name: str) -> EntryLocation:
