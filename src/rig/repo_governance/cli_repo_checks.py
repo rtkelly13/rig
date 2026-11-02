@@ -41,7 +41,6 @@ from rig.repo_governance.repo_hygiene import (
     align_git_hooks,
     align_ls_lint,
     align_npmrc,
-    align_pinned_shas,
     align_todo_md,
     inspect_agents_md,
     inspect_ls_lint,
@@ -395,7 +394,8 @@ def enforce(
         gitignore_res = align_gitignore(target, dry_run=dry_run)
         todo_res = align_todo_md(target, dry_run=dry_run)
         hook_res = align_git_hooks(target, dry_run=dry_run)
-        pinned_res = align_pinned_shas(target, dry_run=dry_run)
+        # Reported, not rewritten: pinning is pinact + Dependabot + zizmor in each repo.
+        pinned_res = inspect_pinned_shas(target)
         ls_lint_res = align_ls_lint(target, dry_run=dry_run, config=cfg)
 
         if ruleset_res.drift:

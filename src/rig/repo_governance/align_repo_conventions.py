@@ -21,7 +21,6 @@ from rig.repo_governance.repo_discovery import (
     resolve_target_directories,
 )
 from rig.repo_governance.repo_hygiene import (
-    ACTION_SHA_MAP,
     AGENTS_CONVENTIONS_HEADING,
     EXPECTED_AGENTS_CONVENTIONS,
     HEX_SHA_PATTERN,
@@ -30,7 +29,6 @@ from rig.repo_governance.repo_hygiene import (
     align_agents_md,
     align_git_hooks,
     align_npmrc,
-    align_pinned_shas,
     align_todo_md,
     inspect_agents_md,
     inspect_ci_workflow,
@@ -38,11 +36,9 @@ from rig.repo_governance.repo_hygiene import (
     inspect_npmrc,
     inspect_pinned_shas,
     inspect_todo_md,
-    load_action_sha_map,
 )
 
 __all__ = [
-    "ACTION_SHA_MAP",
     "AGENTS_CONVENTIONS_HEADING",
     "EXPECTED_AGENTS_CONVENTIONS",
     "HARDCODED_REQUIRED_CHECKS",
@@ -54,7 +50,6 @@ __all__ = [
     "align_github_repo_settings",
     "align_github_ruleset",
     "align_npmrc",
-    "align_pinned_shas",
     "align_todo_md",
     "app",
     "build_ruleset_payload",
@@ -73,7 +68,6 @@ __all__ = [
     "inspect_repo_settings",
     "inspect_todo_md",
     "is_managed_repo",
-    "load_action_sha_map",
     "personal_repos_dir",
     "resolve_target_directories",
 ]

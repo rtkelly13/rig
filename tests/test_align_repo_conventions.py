@@ -685,39 +685,41 @@ def test_inspect_pinned_shas_no_workflows(tmp_path: pathlib.Path):
     assert res.status == "N/A (No Workflows)"
 
 
-def _sha_map() -> dict[str, list[str]]:
-    """The pinned-SHA map the aligner actually writes from."""
-    import json
-    from importlib.resources import files
-
-    raw = files("rig.repo_governance").joinpath("action_shas.json").read_text(encoding="utf-8")
-    return json.loads(raw)
-
-
-def test_inspect_pinned_shas_unpinned_and_aligned(tmp_path: pathlib.Path):
-    from rig.repo_governance.align_repo_conventions import align_pinned_shas, inspect_pinned_shas
+def test_inspect_pinned_shas_counts_unpinned_refs(tmp_path: pathlib.Path):
+    from rig.repo_governance.align_repo_conventions import inspect_pinned_shas
 
     wf_dir = tmp_path / ".github" / "workflows"
     wf_dir.mkdir(parents=True)
     wf_file = wf_dir / "ci.yml"
-    wf_file.write_text("    uses: actions/checkout@v4\n", encoding="utf-8")
+    wf_file.write_text("    uses: actions/checkout@v4\n    uses: actions/cache@v4\n", encoding="utf-8")
 
     res_before = inspect_pinned_shas(tmp_path)
     assert res_before.is_aligned is False
-    assert "UNPINNED" in res_before.status
+    assert res_before.unpinned_count == 2
 
-    align_res = align_pinned_shas(tmp_path, dry_run=False)
-    assert align_res.status == "aligned"
+    sha = "11d5960a326750d5838078e36cf38b85af677262"
+    wf_file.write_text(f"    uses: actions/checkout@{sha} # v4.4.0\n", encoding="utf-8")
 
     res_after = inspect_pinned_shas(tmp_path)
     assert res_after.is_aligned is True
     assert res_after.status == "PINNED"
 
-    # Read the expected SHA from the map rather than hardcoding it. A weekly job
-    # regenerates action_shas.json, so a literal here breaks on every rotation —
-    # which is how six of those PRs piled up unmerged.
-    expected_sha, _version = _sha_map()["actions/checkout@v4"]
-    assert expected_sha in wf_file.read_text(encoding="utf-8")
+
+@pytest.mark.ci
+def test_enforce_never_rewrites_workflow_pins(tmp_path: pathlib.Path):
+    """Pins are owned by pinact and Dependabot in each repo; `enforce` only reports them."""
+    (tmp_path / ".git").mkdir()
+    wf_dir = tmp_path / ".github" / "workflows"
+    wf_dir.mkdir(parents=True)
+    wf_file = wf_dir / "ci.yml"
+    wf_file.write_text("on: [push]\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n", encoding="utf-8")
+    before = wf_file.read_text(encoding="utf-8")
+
+    with patch.multiple(_CHECKS, **_patch_enforce_remote()):
+        result = runner.invoke(app, ["enforce", str(tmp_path)])
+
+    assert result.exit_code == 0, result.output
+    assert wf_file.read_text(encoding="utf-8") == before
 
 
 # --- Required check names: shape, lexicon and drift ------------------------------------------
@@ -1057,7 +1059,6 @@ class TestEnforceIsRulesetsOnly:
             patch(f"{_CHECKS}.align_gitignore"),
             patch(f"{_CHECKS}.align_todo_md"),
             patch(f"{_CHECKS}.align_git_hooks"),
-            patch(f"{_CHECKS}.align_pinned_shas"),
             patch(f"{_CHECKS}.align_ls_lint"),
         ):
             CliRunner().invoke(app, ["enforce"])
@@ -1101,7 +1102,6 @@ class TestEnforceRefusesStaleCheckNames:
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
             patch("rig.repo_governance.cli_repo_checks.align_todo_md"),
             patch("rig.repo_governance.cli_repo_checks.align_git_hooks"),
-            patch("rig.repo_governance.cli_repo_checks.align_pinned_shas"),
         ):
             result = CliRunner().invoke(app, ["enforce"])
 
@@ -1128,7 +1128,6 @@ class TestEnforceRefusesStaleCheckNames:
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
             patch("rig.repo_governance.cli_repo_checks.align_todo_md"),
             patch("rig.repo_governance.cli_repo_checks.align_git_hooks"),
-            patch("rig.repo_governance.cli_repo_checks.align_pinned_shas"),
         ):
             result = CliRunner().invoke(app, ["enforce"])
 
@@ -1163,7 +1162,6 @@ class TestEnforceRefusesStaleCheckNames:
             patch("rig.repo_governance.cli_repo_checks.align_gitignore"),
             patch("rig.repo_governance.cli_repo_checks.align_todo_md"),
             patch("rig.repo_governance.cli_repo_checks.align_git_hooks"),
-            patch("rig.repo_governance.cli_repo_checks.align_pinned_shas"),
         ):
             CliRunner().invoke(app, ["enforce"])
 

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rig.repo_governance.policy_config import PolicyConfig
 
-from rig.typed_json import decode_json
 
 EXPECTED_AGENTS_CONVENTIONS = """## 🛑 Repository Conventions & Workflow Policy
 
@@ -139,31 +138,17 @@ def inspect_ci_workflow(repo_path: pathlib.Path) -> HygieneResult:
     return HygieneResult(status="MISSING", is_aligned=False)
 
 
-@dataclass(frozen=True, slots=True)
-class ActionPin:
-    """The commit an action's version tag resolves to; ``action_shas.json`` stores it as ``[sha, tag]``."""
-
-    sha: str
-    tag: str
-
-
-def load_action_sha_map() -> dict[str, ActionPin]:
-    """Loads ACTION_SHA_MAP from action_shas.json file."""
-    json_path = pathlib.Path(__file__).parent / "action_shas.json"
-    if json_path.exists():
-        data = decode_json(dict[str, list[str]], json_path.read_text(encoding="utf-8"))
-        return {k: ActionPin(sha=v[0], tag=v[1]) for k, v in data.items()}
-    return {}
-
-
-ACTION_SHA_MAP: dict[str, ActionPin] = load_action_sha_map()
-
 HEX_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
 USES_PATTERN = re.compile(r"(uses:\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)(.*)")
 
 
 def inspect_pinned_shas(repo_path: pathlib.Path) -> HygieneResult:
-    """Inspects if workflow files under .github/workflows/ have pinned commit SHAs."""
+    """Counts `uses:` refs under .github/workflows/ that are not 40-char commit SHAs.
+
+    Read-only. Pinning itself is done in each repo by pinact (first pin) and Dependabot's
+    `github-actions` ecosystem (updates), and gated in CI by `zizmor`'s `unpinned-uses` audit.
+    See docs/repo-governance/action-pinning.md.
+    """
     workflows_dir = repo_path / ".github" / "workflows"
     if not workflows_dir.exists():
         return HygieneResult(status="N/A (No Workflows)", is_aligned=True, unpinned_count=0)
@@ -186,50 +171,6 @@ def inspect_pinned_shas(repo_path: pathlib.Path) -> HygieneResult:
         return HygieneResult(status="PINNED", is_aligned=True, unpinned_count=0)
 
     return HygieneResult(status=f"UNPINNED ({unpinned_count} actions)", is_aligned=False, unpinned_count=unpinned_count)
-
-
-def align_pinned_shas(repo_path: pathlib.Path, dry_run: bool = False) -> HygieneResult:
-    """Pins unpinned GitHub actions in .github/workflows/*.yml to full commit SHAs."""
-    workflows_dir = repo_path / ".github" / "workflows"
-    if not workflows_dir.exists():
-        return HygieneResult(status="skipped", reason="No workflows directory found")
-
-    workflow_files = list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
-    if not workflow_files:
-        return HygieneResult(status="skipped", reason="No workflow files found")
-
-    updated_files: list[str] = []
-
-    for wf in workflow_files:
-        content = wf.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        new_lines: list[str] = []
-        file_modified = False
-
-        for line in lines:
-            match = USES_PATTERN.search(line)
-            if match:
-                _prefix, action_name, ref, _suffix = match.groups()
-                if not HEX_SHA_PATTERN.match(ref):
-                    key = f"{action_name}@{ref}"
-                    if key in ACTION_SHA_MAP:
-                        pin = ACTION_SHA_MAP[key]
-                        indent_len = line.find("uses:")
-                        indent = line[:indent_len]
-                        new_line = f"{indent}uses: {action_name}@{pin.sha} # {pin.tag}"
-                        new_lines.append(new_line)
-                        file_modified = True
-                        continue
-            new_lines.append(line)
-
-        if file_modified:
-            updated_files.append(wf.name)
-            if not dry_run:
-                wf.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-
-    if updated_files:
-        return HygieneResult(status="aligned", files=tuple(updated_files))
-    return HygieneResult(status="already_pinned")
 
 
 PRE_PUSH_HOOK_CONTENT = """#!/usr/bin/env bash
