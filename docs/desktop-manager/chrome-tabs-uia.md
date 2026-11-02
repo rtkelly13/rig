@@ -58,9 +58,10 @@ hosts is left alone.
 
 Where the driver reports each tab's URL (macOS), the URL is used instead of
 history. It can also name a repo the title does not: a `github.com/owner/repo/…`
-page, or a local app on `localhost` or `127.0.0.1` whose port is inside a
-project's claimed range ([local port ranges](../estate/ports.md)). Such tabs
-join that repo's group.
+page, a local app on `localhost` or `127.0.0.1` whose port is inside a
+project's claimed range, or a `*.vercel.app` deployment named after one of the
+project's Vercel projects ([local ports and Vercel names](../estate/url-ownership.md)).
+Such tabs join that repo's group.
 
 Video-call tabs (`site_rules.CALLS`: Meet, Zoom, Teams, Slack huddles and so
 on) have no key and never move. Nor do pinned tabs, or tabs already in a group

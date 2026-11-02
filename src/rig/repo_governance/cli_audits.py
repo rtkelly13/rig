@@ -154,6 +154,47 @@ def _append_waiver_stubs(repo_path: pathlib.Path, result: AuditResult) -> int:
     return len(additions)
 
 
+@app.command(name="vercel-projects")
+def vercel_projects_command() -> None:
+    """Audits which repository each Vercel project belongs to, against `vercel` in managed-projects.json.
+
+    Each project's repository comes from Vercel: its git link, or for a project
+    deployed from the CLI, the managed repo on GitHub holding its newest
+    deployment's commit. Errors: a project nobody declares, one declared under
+    the wrong repo, or a declared name Vercel does not have. Warnings: a git
+    link still naming a repo's old owner, or a project with no link or commit,
+    which rests on its declaration. Reports only; edit the config to fix.
+    """
+    from rig.repo_governance.vercel_projects import gather, plan_findings
+    from rig.workspace.engine import config_file_path
+    from rig.workspace.vercel_names import load_repo_slugs, load_vercel_claims
+
+    team_id = load_policy_config().vercel_gating("").team_id or os.environ.get("VERCEL_TEAM_ID", "")
+    if not team_id:
+        console.print("[bold red]❌ No Vercel team id: set defaults.vercel.team_id or VERCEL_TEAM_ID[/bold red]")
+        raise typer.Exit(2)
+    cfg = config_file_path()
+    claims, repos = load_vercel_claims(cfg), load_repo_slugs(cfg)
+    try:
+        findings = plan_findings(gather(team_id, claims, repos), claims, repos)
+    except RuntimeError as exc:
+        console.print(f"[bold red]❌ {exc}[/bold red]")
+        raise typer.Exit(2) from exc
+
+    table = Table(title="Vercel project ownership")
+    table.add_column("Vercel project", style="bold white")
+    table.add_column("Managed project", style="dim")
+    table.add_column("Verdict", style="bold")
+    table.add_column("Detail")
+    for finding in findings:
+        style = {"error": "red", "warn": "yellow", "ok": "green"}[finding.severity]
+        verdict = f"[{style}]{finding.rule}[/{style}]"
+        table.add_row(finding.vercel_project, finding.managed or "—", verdict, escape(finding.detail))
+    console.print(table)
+    if any(finding.severity == "error" for finding in findings):
+        raise typer.Exit(1)
+
+
 @app.command(name="vercel-gating")
 def vercel_gating_command(
     path: str | None = typer.Argument(None, help="Target repository directory path (defaults to CWD)"),

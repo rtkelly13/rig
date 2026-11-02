@@ -11,6 +11,8 @@ from desktop_manager.chrome.grouping import GroupPlan, Repo, SkippedWindow, plan
 from desktop_manager.chrome.render import render_group_plan
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup
 from rig.workspace.ports import PortClaim, PortRange
+from rig.workspace.url_owners import UrlOwners
+from rig.workspace.vercel_names import VercelClaim
 
 pytestmark = pytest.mark.ci
 
@@ -395,7 +397,13 @@ def test_render_shows_ungroups_and_moves_to_other_windows():
 
 # --- URLs: GitHub pages and local apps -----------------------------------------------------------
 
-RIG_PORTS = (PortClaim("rig", "rtkelly13/rig", PortRange(8090, 8099)),)
+RIG_PORTS = UrlOwners(ports=(PortClaim("rig", "rtkelly13/rig", PortRange(8090, 8099)),))
+DS_VERCEL = UrlOwners(
+    vercel=(
+        VercelClaim("design-system", "rtkelly-labs/design-system", ("design-system", "design-system-storybook")),
+        VercelClaim("rig", "rtkelly13/rig", ("design-system-docs",)),
+    )
+)
 
 
 def test_local_app_on_a_claimed_port_joins_its_repo_group() -> None:
@@ -409,14 +417,14 @@ def test_local_app_on_a_claimed_port_joins_its_repo_group() -> None:
             )
         ],
         current_desktop=1,
-        ports=RIG_PORTS,
+        owners=RIG_PORTS,
     )
     assert moves(plan) == [(1, "rig", False), (2, "rig", False)]
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:3000/a", "http://localhost/a", "https://example.com:8094/a"])
 def test_unclaimed_or_remote_ports_do_not_group(url: str) -> None:
-    plan = plan_groups([window(tab("App", url=url), tab("App", url=url))], current_desktop=1, ports=RIG_PORTS)
+    plan = plan_groups([window(tab("App", url=url), tab("App", url=url))], current_desktop=1, owners=RIG_PORTS)
     assert moves(plan) == []
 
 
@@ -444,3 +452,28 @@ def test_github_url_names_the_repo_a_title_does_not() -> None:
 def test_github_pages_without_a_repo_do_not_name_one(url: str) -> None:
     plan = plan_groups([window(tab("Page", url=url), tab("Page", url=url))], current_desktop=1)
     assert moves(plan) == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "design-system-storybook.vercel.app",
+        "design-system-storybook-cl1lgrpyn-rtkelly13s-projects.vercel.app",
+        "design-system-storybook-diffra.vercel.app",
+        "design-system-git-feat-manifesto-lan-326cca-rtkelly13s-projects.vercel.app",
+    ],
+)
+def test_vercel_hosts_join_the_repo_their_project_name_declares(host: str) -> None:
+    plan = plan_groups(
+        [window(tab("Storybook", url=f"https://{host}/"), tab(pr(1, "rtkelly-labs/design-system")))],
+        current_desktop=1,
+        owners=DS_VERCEL,
+    )
+    assert [title for _, title, _ in moves(plan)] == ["design-system", "design-system"]
+
+
+def test_longest_declared_vercel_name_wins() -> None:
+    assert DS_VERCEL.slug_for("https://design-system-docs-abc.vercel.app/") == "rtkelly13/rig"
+    assert DS_VERCEL.slug_for("https://design-system-storybook-abc.vercel.app/") == "rtkelly-labs/design-system"
+    assert DS_VERCEL.slug_for("https://design-systemx.vercel.app/") is None
+    assert DS_VERCEL.slug_for("https://ds-review-eta.vercel.app/") is None

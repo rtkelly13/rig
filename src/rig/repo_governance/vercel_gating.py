@@ -335,6 +335,7 @@ class _VercelLink:
     """A project's git link; CLI-deployed projects have none, or one without ``repo``."""
 
     repo: str | None = None
+    org: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +362,8 @@ class _VercelProjects:
 class _VercelDeploymentMeta:
     github_commit_ref: Annotated[str | None, Field(alias="githubCommitRef")] = None
     github_commit_sha: Annotated[str | None, Field(alias="githubCommitSha")] = None
+    #: What a CLI deploy from a git checkout records: the commit, but not the repo.
+    git_commit_sha: Annotated[Lenient[StrictStr], Field(alias="gitCommitSha")] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +386,37 @@ class _CheckoutFacts:
     allow: tuple[str, ...] | None = None
     deny: tuple[str, ...] | None = None
     head_sha: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectLink:
+    """A Vercel project and the GitHub ``owner/repo`` it deploys from; None for a CLI-deployed one."""
+
+    name: str
+    slug: str | None
+
+
+def list_project_links(team_id: str) -> list[ProjectLink]:
+    """Every project in the team, with the repository its git link names."""
+    listing = try_decode(_VercelProjects, _get("/v9/projects", {"teamId": team_id, "limit": "100"}, vercel_token()))
+    if listing is None:
+        raise RuntimeError("Vercel /v9/projects returned an unreadable project list")
+    links: list[ProjectLink] = []
+    for project in listing.projects:
+        link = project.link
+        slug = f"{link.org}/{link.repo}" if link and link.org and link.repo else None
+        links.append(ProjectLink(project.name, slug))
+    return sorted(links, key=lambda link: link.name)
+
+
+def latest_commit(team_id: str, project: str) -> str | None:
+    """The commit the project's newest deployment was built from, from its git or CLI metadata."""
+    raw = _get("/v6/deployments", {"teamId": team_id, "app": project, "limit": "1"}, vercel_token())
+    deployments = try_decode(_VercelDeployments, raw)
+    if deployments is None or not deployments.deployments:
+        return None
+    meta = deployments.deployments[0].meta
+    return (meta.github_commit_sha or meta.git_commit_sha) if meta else None
 
 
 def audit_projects(

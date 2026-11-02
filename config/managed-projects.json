@@ -6,6 +6,10 @@
       "description": "Personal blog (ryankelly.dev), technical articles, interactive talks, and content platform.",
       "domain": "Web & Content Platform",
       "stack": "Next.js / TypeScript",
+      "vercel": [
+        "blog",
+        "blog-storybook"
+      ],
       "orca": {
         "group": "personal/knowledge"
       }
@@ -16,6 +20,10 @@
       "description": "Foundational visual design system and component library (@rtkelly13/design-system).",
       "domain": "Frontend & UI Design System",
       "stack": "React / TypeScript",
+      "vercel": [
+        "design-system",
+        "design-system-storybook"
+      ],
       "packages": [
         {
           "registry": "npm",
@@ -35,6 +43,9 @@
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
       "domain": "Developer Tooling & Estate Governance",
       "stack": "Python / uv",
+      "vercel": [
+        "shared-utilities"
+      ],
       "ports": {
         "start": 8090,
         "end": 8099
@@ -152,6 +163,9 @@
       "description": "Procedural 3D maze generation system built with Godot 4 and C#.",
       "domain": "Game Development & Procedural Algorithms",
       "stack": "Godot 4 / C#",
+      "vercel": [
+        "maze"
+      ],
       "orca": {
         "group": "personal/apps"
       }

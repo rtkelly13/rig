@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from desktop_manager.chrome.grouping import GroupMove, GroupPlan, Ungroup
 from desktop_manager.chrome.tabs import ChromeWindow
-from rig.workspace.ports import PortClaim
+from rig.workspace.url_owners import UrlOwners
 
 if TYPE_CHECKING:
     from desktop_manager.chrome.driver import ChromeDriver
@@ -57,7 +57,7 @@ def plan_grouping(
             min_size=min_size,
             all_desktops=not this_desktop,
             hosts=hosts,
-            ports=_port_claims(),
+            owners=_url_owners(),
         )
         span.set(
             **{
@@ -130,15 +130,15 @@ def _desktop_note(hwnd: int) -> str:
     return ""
 
 
-def _port_claims() -> list[PortClaim]:
-    """The projects' local port ranges; none when the registry is not beside this checkout."""
+def _url_owners() -> UrlOwners:
+    """The projects' declared local ports and Vercel names; none when the registry is not beside this checkout."""
     from rig.workspace.engine import config_file_path
-    from rig.workspace.ports import load_port_claims
+    from rig.workspace.url_owners import load_url_owners
 
     try:
-        return load_port_claims(config_file_path())
+        return load_url_owners(config_file_path())
     except OSError:
-        return []
+        return UrlOwners()
 
 
 @contextmanager

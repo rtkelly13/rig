@@ -52,3 +52,24 @@ Three traps, all learned the hard way:
   the config claims.
 
 `uv run repo-governance vercel-gating --help` lists the rules this audit applies.
+
+## Ownership (`vercel-projects`)
+
+`uv run repo-governance vercel-projects` establishes which repository each
+Vercel project in the team deploys from, and checks it against the `vercel`
+names declared in `config/managed-projects.json`
+([local ports and Vercel names](../estate/url-ownership.md)). It reports; it
+never edits the config.
+
+A project's repository comes from its git link. A project deployed from the
+CLI has no link, but its newest deployment records the commit it was built
+from, and the managed repository holding that commit on GitHub is its source.
+
+| verdict | meaning |
+|---|---|
+| `ok` | declared under the repository Vercel reports |
+| `undeclared` (error) | nobody declares it; the detail names the owner when Vercel shows one |
+| `mismatch` (error) | declared under one repository, deployed from another |
+| `missing` (error) | declared, but the team has no such project |
+| `stale-link` (warn) | the git link names a repository's old owner (after a transfer): relink it |
+| `unverified` (warn) | no git link and no commit: ownership rests on the declaration |
