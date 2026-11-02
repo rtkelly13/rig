@@ -8,6 +8,6 @@ PRs sort by priority P0–P3 (unlabelled last), readiness, changed lines, age, r
 
 SQLite retains append-only interactions and deduplicated GitHub observations. Local decisions include the head SHA; stale-head decisions are rejected. Archive is local and returns on new commits or human discussion. Closed, deferred and archived work stays in history. The vault contains the process and research, not the transient queue.
 
-## HTTP integration
+## Rig SPA shell
 
-`rig web` exposes `/api/triage`, `/api/triage/refresh`, `/api/triage/watch` and `/api/triage/interact`. JSON POST requests validate origin, body size and typed actions. The configured server database also applies to jobs, presets, status and backups. Watching is one bounded read controlled by the caller.
+The dashboard is one URL-routed React application. `/estate`, `/studio` and `/optical` share navigation, published design-system controls, Midnight/Sketch themes and self-hosted fonts. Existing studios load on demand; Back/Forward and reload restore the route. `web/` is source; `pnpm web:build` emits committed assets so Python needs no Node runtime. `pnpm web:typecheck` and `pnpm web:check` gate CI.

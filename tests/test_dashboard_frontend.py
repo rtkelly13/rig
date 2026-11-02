@@ -20,7 +20,7 @@ def test_index_html_structure() -> None:
     assert 'data-theme="midnight"' in content
 
     # Verify bracketed headers and indicators
-    assert "[ ASSET_STUDIO.exe ]" in content
+    assert 'id="view-workbench"' in content
     assert "[ REFERENCE_SEQUENCE ]" in content
     assert "[ PRODUCTION_CUTS ]" in content
     assert "[ VARIATIONS_&_SNAPSHOTS ]" in content
@@ -32,10 +32,10 @@ def test_index_html_structure() -> None:
     assert 'id="btn-save-feedback"' not in content
 
     # Verify linkage to vendored design system and custom studio styles
-    assert 'href="/static/design_system/theme.css"' in content
-    assert 'href="/static/design_system/styles.css"' in content
+    assert 'href="/static/app_assets/app.css"' in content
     assert 'href="/static/studio.css"' in content
-    assert 'src="/static/studio.js"' in content
+    assert 'src="/static/app_assets/app.js"' in content
+    assert 'id="legacy-workspace" hidden' in content
 
     # Verify comparison modes & controls
     assert 'id="mode-side-by-side"' in content

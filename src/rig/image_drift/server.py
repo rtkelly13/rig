@@ -55,7 +55,7 @@ from rig.image_drift.server_models import (
 from rig.image_drift.snapshots import SnapshotManager
 from rig.triage.web import handle as handle_triage
 from rig.typed_json import decode, decode_json
-from rig.web_routes import frontend_files
+from rig.web_routes import frontend_files, serve_app
 from rig.workspace.engine import load_managed_specs
 
 logger = logging.getLogger(__name__)
@@ -258,9 +258,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
 
-        if path in ("", "/", "/index.html"):
-            index_path = self.templates_dir / "index.html"
-            self._send_file(index_path, "text/html; charset=utf-8")
+        if serve_app(self, path, self.templates_dir):
             return
 
         # 2. Static Assets (CSS, JS, Fonts)

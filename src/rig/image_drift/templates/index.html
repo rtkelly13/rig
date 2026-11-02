@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Rig // Estate Management & Visual Studio</title>
-  <link rel="stylesheet" href="/static/design_system/theme.css">
-  <link rel="stylesheet" href="/static/design_system/styles.css">
   <link rel="stylesheet" href="/static/studio.css">
+  <link rel="stylesheet" href="/static/app_assets/app.css">
   <script type="importmap">
   {
     "imports": {
@@ -17,21 +16,9 @@
   </script>
 </head>
 <body class="studio-body">
+  <div id="rig-app"></div>
+  <div id="legacy-workspace" hidden>
   <header class="studio-header">
-    <div class="header-brand">
-      <img src="/media/assets/rig/rig-logo.jpg" alt="Rig" class="header-logo-icon" onerror="this.style.display='none'">
-      <span class="brand-badge">[ RIG_CONTROL_PLANE ] [ ASSET_STUDIO.exe ]</span>
-      <span id="env-badge" class="estate-badge">[ PROD :8090 ]</span>
-      <span class="brand-subtitle">Estate & Brand Studio</span>
-    </div>
-
-    <!-- Navigation Tabs -->
-    <div class="top-nav-tabs">
-      <button id="tab-btn-estate" class="ds-btn">[ 🏢 ESTATE ]</button>
-      <button id="tab-btn-optical" class="ds-btn">[ 💎 3D_PRISM ]</button>
-      <button id="tab-btn-workbench" class="ds-btn ds-btn-active">[ 🔬 ASSET_STUDIO ]</button>
-    </div>
-
     <div class="header-controls">
       <div id="workbench-controls-group" style="display: flex; gap: 12px; align-items: center;">
         <div class="control-group">
@@ -303,6 +290,7 @@
     </div>
   </div>
 
-  <script type="module" src="/static/studio.js"></script>
+  </div>
+  <script type="module" src="/static/app_assets/app.js"></script>
 </body>
 </html>

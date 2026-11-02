@@ -140,6 +140,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   // Navigation Tab Switching
   // -------------------------------------------------------------------------
   function switchTab(tab) {
+    const path = '/' + (tab === 'workbench' ? 'studio' : tab);
+    if (location.pathname !== path) { history.pushState(null, '', path); window.dispatchEvent(new PopStateEvent('popstate')); }
     state.activeTab = tab;
     [dom.tabBtnEstate, dom.tabBtnOptical, dom.tabBtnWorkbench].forEach((b) => b?.classList.remove('ds-btn-active'));
     [dom.viewEstate, dom.viewOptical, dom.viewWorkbench].forEach((v) => v?.classList.remove('active'));
@@ -163,6 +165,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
       applyZoom();
     }
   }
+
+  window.addEventListener('rig:view', event => switchTab(event.detail));
 
   dom.tabBtnEstate?.addEventListener('click', () => switchTab('estate'));
   dom.tabBtnOptical?.addEventListener('click', () => switchTab('optical'));
