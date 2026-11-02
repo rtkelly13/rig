@@ -17,6 +17,8 @@ import type { QueueState } from './useQueue';
 import { Icon } from './Icon';
 import { updateQuery } from './router';
 import { MarkdownContent } from './MarkdownContent';
+import { GitHubFacts } from './GitHubFacts';
+import type { Route } from './router';
 
 const labels: Record<string, string> = {
   opened: 'Marked read',
@@ -33,7 +35,7 @@ const labels: Record<string, string> = {
   'github:commented': 'Commented on GitHub',
   'github:changes_requested': 'Requested changes on GitHub',
 };
-function EventRow({ event }: { event: Event }) {
+function EventRow({ event, sourceUrl }: { event: Event; sourceUrl: string }) {
   let label = labels[event.action] || event.action.replace('github:', '');
   if (event.action === 'observed') {
     try {
@@ -51,14 +53,45 @@ function EventRow({ event }: { event: Event }) {
   const body = event.action !== 'observed' && event.note;
   return (
     <li className="event-row">
-      <span className={`event-dot ${event.action === 'note' ? 'event-note' : ''}`} />
+      <span className="feed-avatar" aria-hidden="true">
+        {event.actor === 'local'
+          ? 'Y'
+          : event.actor === 'rig'
+            ? 'R'
+            : event.actor.slice(0, 1).toUpperCase()}
+      </span>
       <div>
         <div className="event-header">
-          <strong>{label}</strong>
-          <time dateTime={event.at}>{when(event.at)}</time>
+          <strong>
+            {event.actor === 'local' ? 'You' : event.actor === 'rig' ? 'Rig' : event.actor}
+          </strong>
+          <span
+            className="feed-event-kind"
+            data-tone={
+              event.action.includes('changes_requested')
+                ? 'warning'
+                : event.action.includes('approved')
+                  ? 'success'
+                  : 'info'
+            }
+          >
+            <Icon
+              name={
+                event.action.includes('approved')
+                  ? 'check'
+                  : event.action.includes('review') || event.action.includes('changes_requested')
+                    ? 'review'
+                    : 'message'
+              }
+            />
+            {label}
+          </span>
+          <time dateTime={event.at} title={event.at}>
+            {when(event.at)}
+          </time>
         </div>
         <p className="event-meta">
-          {event.actor === 'local' ? 'You' : event.actor === 'rig' ? 'Rig' : event.actor}
+          {event.head ? 'Commit' : ''}
           {event.head ? ` · ${event.head.slice(0, 8)}` : ''}
         </p>
         {body ? (
@@ -69,7 +102,7 @@ function EventRow({ event }: { event: Event }) {
             </details>
           ) : (
             <div className="event-body">
-              <MarkdownContent>{event.note}</MarkdownContent>
+              <MarkdownContent sourceUrl={sourceUrl}>{event.note}</MarkdownContent>
             </div>
           )
         ) : null}
@@ -82,10 +115,12 @@ export function Detail({
   entry,
   state,
   allActivity,
+  route,
 }: {
   entry: Entry;
   state: QueueState;
   allActivity: boolean;
+  route: Route;
 }) {
   const { item } = entry;
   const storageKey = `rig:triage:draft:${item.repo}#${item.number}`;
@@ -97,6 +132,7 @@ export function Detail({
     }
   });
   const [copied, setCopied] = useState(false);
+  const [descriptionOpen, setDescriptionOpen] = useState(true);
   const [savingAction, setSavingAction] = useState<Action | null>(null);
   useEffect(() => {
     try {
@@ -112,9 +148,9 @@ export function Detail({
   const events = [...entry.events]
     .filter((event) => allActivity || !event.actor.includes('[bot]'))
     .sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
-  const conversation = events.filter(
-    (event) => event.action.startsWith('github:') || event.action === 'note',
-  );
+  const conversation = events
+    .filter((event) => event.action.startsWith('github:') || event.action === 'note')
+    .toSorted((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
   const history = events.filter(
     (event) => !event.action.startsWith('github:') && event.action !== 'note',
   );
@@ -208,7 +244,7 @@ export function Detail({
       </div>
       <dl className="detail-metrics">
         <div>
-          <dt>Readiness</dt>
+          <dt>{item.kind === 'pr' ? 'Merge state' : 'State'}</dt>
           <dd>
             <span className={`status-dot status-${item.readiness}`} />
             {item.kind === 'pr' ? readiness[item.readiness] : item.state.toLowerCase()}
@@ -256,19 +292,36 @@ export function Detail({
           </button>
         </div>
       ) : null}
+      <GitHubFacts entry={entry} estate={state.entries} route={route} />
       <section className="item-description" aria-labelledby="description-heading">
-        <h3 id="description-heading">Description</h3>
-        {item.body == null ? (
-          <p className="empty-message">
-            {state.pending === '/watch'
-              ? 'Loading the description from GitHub…'
-              : 'Description is not in the saved snapshot. Use Check GitHub to fetch it.'}
-          </p>
-        ) : item.body.trim() ? (
-          <MarkdownContent>{item.body}</MarkdownContent>
-        ) : (
-          <p className="empty-message">No description provided.</p>
-        )}
+        <div className="description-header">
+          <h3 id="description-heading">
+            <Icon name="book" />
+            {item.kind === 'pr' ? 'PR description' : 'Issue description'}
+          </h3>
+          <span>{item.facts?.author ? `By ${item.facts.author}` : 'From GitHub'}</span>
+          <button
+            className="text-button"
+            aria-expanded={descriptionOpen}
+            aria-controls="description-content"
+            onClick={() => setDescriptionOpen(!descriptionOpen)}
+          >
+            {descriptionOpen ? 'Collapse' : 'Expand'}
+          </button>
+        </div>
+        <div id="description-content" hidden={!descriptionOpen}>
+          {item.body == null ? (
+            <p className="empty-message">
+              {state.pending === '/watch'
+                ? 'Loading the description from GitHub…'
+                : 'Description is not in the saved snapshot. Use Check GitHub to fetch it.'}
+            </p>
+          ) : item.body.trim() ? (
+            <MarkdownContent sourceUrl={githubUrl(item)}>{item.body}</MarkdownContent>
+          ) : (
+            <p className="empty-message">No description provided.</p>
+          )}
+        </div>
       </section>
 
       {changed || discussion || decision || !open ? (
@@ -309,7 +362,10 @@ export function Detail({
       ) : null}
       <section className="activity-section" aria-labelledby="activity-heading">
         <div className="section-heading">
-          <h3 id="activity-heading">Conversation</h3>
+          <h3 id="activity-heading">
+            <Icon name="message" />
+            {item.kind === 'pr' ? 'PR feed' : 'Issue feed'} <span>{conversation.length}</span>
+          </h3>
           <button
             className="text-button"
             onClick={() => updateQuery('activity', allActivity ? '' : 'all')}
@@ -319,7 +375,7 @@ export function Detail({
         </div>
         <ol className="activity-list">
           {conversation.map((event) => (
-            <EventRow key={event.id} event={event} />
+            <EventRow key={event.id} event={event} sourceUrl={githubUrl(item)} />
           ))}
         </ol>
         {!conversation.length ? (
@@ -394,7 +450,7 @@ export function Detail({
         </summary>
         <ol className="activity-list">
           {history.map((event) => (
-            <EventRow key={event.id} event={event} />
+            <EventRow key={event.id} event={event} sourceUrl={githubUrl(item)} />
           ))}
         </ol>
       </details>

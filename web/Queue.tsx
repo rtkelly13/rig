@@ -1,6 +1,6 @@
-import { Badge, Button } from '@rtkelly-labs/design-system';
+import { Button } from '@rtkelly-labs/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { age, filterEntries, inView, isUnread, readiness, ref, reviewState } from './model';
+import { filterEntries, inView, readiness, ref } from './model';
 import type { Entry } from './model';
 import { itemUrl, navigate, updateQuery } from './router';
 import type { QueueView, Route } from './router';
@@ -8,6 +8,8 @@ import type { QueueState } from './useQueue';
 import { Detail } from './Detail';
 import { Icon } from './Icon';
 import { QueueFilters } from './QueueFilters';
+import { QueueItems } from './QueueItems';
+import { groupEntries, signals } from './attention';
 
 const titles: Record<QueueView, string> = {
   inbox: 'Review inbox',
@@ -48,6 +50,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
       /* Storage may be disabled. */
     }
   };
+  const [collapsedGroups, setCollapsedGroups] = useState(() => new Set<string>());
   const view = route.page as QueueView;
   const selected = state.entries.find((entry) => ref(entry.item) === route.selected);
   const selectedKey = selected ? ref(selected.item) : '';
@@ -58,16 +61,30 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
   }, [selectedItem]);
   const logged = useRef('');
   const entries = useMemo(
-    () => filterEntries(state.entries, view, route.query),
+    () =>
+      filterEntries(state.entries, view, route.query).filter(
+        (entry) =>
+          !route.query.get('action') ||
+          signals(entry).some((signal) => signal.key === route.query.get('action')),
+      ),
     [state.entries, view, route.query],
   );
   const all = state.entries.filter((entry) => inView(entry, view));
   const repos = [...new Set(all.map((entry) => entry.item.repo))].sort();
   const focused = Boolean(selected && route.query.get('layout') === 'focus');
-  const position = entries.findIndex((entry) => ref(entry.item) === selectedKey);
+  const groupMode = route.query.get('group') || 'stacks';
+  const groups = useMemo(
+    () => groupEntries(entries, groupMode, state.entries),
+    [entries, groupMode, state.entries],
+  );
+  const ordered = useMemo(
+    () => groups.flatMap((group) => (collapsedGroups.has(group.key) ? [] : group.entries)),
+    [groups, collapsedGroups],
+  );
+  const position = ordered.findIndex((entry) => ref(entry.item) === selectedKey);
   const queueUrl = `/triage/${view}${route.query.size ? `?${route.query}` : ''}`;
   const move = (direction: number) => {
-    const next = entries[position + direction];
+    const next = ordered[position + direction];
     if (next) navigate(itemUrl(view, next.item.repo, next.item.number, route.query));
   };
   const activePrs = state.entries.filter((entry) => inView(entry, 'inbox'));
@@ -124,16 +141,16 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
         else if (focused) updateQuery('layout', '');
         requestAnimationFrame(() => document.getElementById('queue-search')?.focus());
       }
-      if (!['j', 'k'].includes(event.key) || !entries.length) return;
+      if (!['j', 'k'].includes(event.key) || !ordered.length) return;
       event.preventDefault();
-      const index = entries.findIndex((entry) => ref(entry.item) === route.selected);
+      const index = ordered.findIndex((entry) => ref(entry.item) === route.selected);
       const next =
-        entries[Math.min(entries.length - 1, Math.max(0, index + (event.key === 'j' ? 1 : -1)))];
+        ordered[Math.min(ordered.length - 1, Math.max(0, index + (event.key === 'j' ? 1 : -1)))];
       if (next) select(next);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [entries, route.selected, select, focused, selected, queueUrl]);
+  }, [ordered, route.selected, select, focused, selected, queueUrl]);
 
   return (
     <section
@@ -162,7 +179,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
               Back to inbox
             </Button>
             <span className="item-position">
-              {position >= 0 ? `${position + 1} of ${entries.length}` : 'Outside this view'}
+              {position >= 0 ? `${position + 1} of ${ordered.length}` : 'Outside this view'}
             </span>
             <Button
               size="sm"
@@ -179,7 +196,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
               variant="inverse"
               className="quiet-button"
               aria-label="Next item"
-              disabled={!entries.length || position >= entries.length - 1}
+              disabled={!ordered.length || position >= ordered.length - 1}
               onClick={() => move(1)}
             >
               <Icon name="arrow" />
@@ -243,63 +260,21 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             {state.loading ? (
               <div className="empty-state">Loading your saved queue…</div>
             ) : (
-              <ol>
-                {entries.map((entry, index) => (
-                  <li key={ref(entry.item)}>
-                    <a
-                      href={itemUrl(view, entry.item.repo, entry.item.number, route.query)}
-                      aria-current={route.selected === ref(entry.item) ? 'true' : undefined}
-                      onClick={(event) => {
-                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                          return;
-                        event.preventDefault();
-                        select(entry);
-                      }}
-                      className={`queue-row ${isUnread(entry) ? 'is-unread' : 'is-read'}`}
-                    >
-                      <span className="queue-rank">
-                        {isUnread(entry) ? (
-                          <span className="unread-dot" aria-label="Unread" />
-                        ) : (
-                          index + 1
-                        )}
-                      </span>
-                      <div className="queue-row-content">
-                        <div className="queue-row-title">
-                          <Icon name={entry.item.kind === 'pr' ? 'pull' : 'issue'} />
-                          <strong>{entry.item.title}</strong>
-                          {entry.item.priority < 4 ? (
-                            <Badge accent={entry.item.priority === 0 ? 'danger' : 'quiet'}>
-                              P{entry.item.priority}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <div className="queue-row-repo">
-                          {entry.item.repo}
-                          <span>#{entry.item.number}</span>
-                          <time dateTime={entry.item.created}>{age(entry.item.created)}</time>
-                        </div>
-                        <div className="queue-row-state">
-                          <span className={`status-dot status-${entry.item.readiness}`} />
-                          <span>
-                            {!['inbox', 'pulls', 'issues'].includes(view)
-                              ? reviewState(entry)
-                              : entry.item.kind === 'pr'
-                                ? readiness[entry.item.readiness]
-                                : reviewState(entry)}
-                          </span>
-                          {entry.item.kind === 'pr' ? (
-                            <span>{entry.item.lines.toLocaleString()} lines</span>
-                          ) : null}
-                          {entry.events.some((event) => event.action === 'note') ? (
-                            <span className="has-notes">Has notes</span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </a>
-                  </li>
-                ))}
-              </ol>
+              <QueueItems
+                groups={groups}
+                collapsed={collapsedGroups}
+                route={route}
+                select={select}
+                order={ordered}
+                toggle={(key) =>
+                  setCollapsedGroups((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  })
+                }
+              />
             )}
             {!state.loading && !entries.length ? (
               <div className="empty-state">
@@ -363,6 +338,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             entry={selected}
             state={state}
             allActivity={route.query.get('activity') === 'all'}
+            route={route}
           />
         ) : (
           <div className="detail-placeholder">

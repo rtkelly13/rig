@@ -5,6 +5,7 @@ import { readiness, when } from './model';
 import { navigate, updateQuery } from './router';
 import type { Route } from './router';
 import type { QueueState } from './useQueue';
+import { actionNames } from './attention';
 
 export function QueueFilters({
   route,
@@ -26,6 +27,7 @@ export function QueueFilters({
   useEffect(() => setOpen(false), [route.page, focused]);
   const filters = [
     route.query.get('repo'),
+    route.query.get('action') ? actionNames[route.query.get('action') || ''] : null,
     route.query.has('status') ? readiness[Number(route.query.get('status'))] : null,
     route.query.get('read') === 'unread' ? 'Unread' : null,
   ].filter(Boolean);
@@ -34,7 +36,7 @@ export function QueueFilters({
     selectedRepo && !repos.includes(selectedRepo) ? [selectedRepo, ...repos] : repos;
   const reset = () => {
     const query = new URLSearchParams(route.query);
-    for (const name of ['repo', 'status', 'read']) query.delete(name);
+    for (const name of ['repo', 'status', 'read', 'action']) query.delete(name);
     navigate(`${location.pathname}${query.size ? `?${query}` : ''}`);
   };
   return (
@@ -89,6 +91,28 @@ export function QueueFilters({
                 ]}
               />
             ) : null}
+            <Select
+              label="Needs action"
+              className="filter-select"
+              value={route.query.get('action') || 'all'}
+              onValueChange={(value) => updateQuery('action', value === 'all' ? '' : value)}
+              options={[
+                { value: 'all', label: 'Any action' },
+                ...Object.entries(actionNames).map(([value, label]) => ({ value, label })),
+              ]}
+            />
+            <Select
+              label="Group by"
+              className="filter-select"
+              value={route.query.get('group') || 'stacks'}
+              onValueChange={(value) => updateQuery('group', value === 'stacks' ? '' : value)}
+              options={[
+                { value: 'stacks', label: 'PR stacks & branch chains' },
+                { value: 'repository', label: 'Repository' },
+                { value: 'action', label: 'Next action' },
+                { value: 'flat', label: 'No grouping' },
+              ]}
+            />
             <label className="unread-filter">
               <input
                 type="checkbox"

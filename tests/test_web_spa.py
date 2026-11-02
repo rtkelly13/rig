@@ -14,7 +14,8 @@ from playwright.sync_api import Page, expect, sync_playwright
 
 from rig.image_drift.server import StudioServer
 from rig.triage import github, service, store
-from rig.triage.models import Item
+from rig.triage.facts import Check, Facts, Related, Stack, StackMember
+from rig.triage.models import Activity, Interaction, Item
 
 pytestmark = pytest.mark.ci
 
@@ -265,7 +266,7 @@ def test_review_workspace_ratios_focus_content_and_mobile_navigation(browser_app
     page.goto(url + "/triage/inbox/owner/repo/1?repo=owner%2Frepo")
     expect(page.get_by_role("heading", name="Why this change")).to_be_visible()
     assert page.evaluate("window.injected === undefined")
-    expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="PR feed 0", exact=True)).to_be_visible()
     for width, target in ((1280, 908), (1440, 1048), (1920, 1488)):
         page.set_viewport_size({"width": width, "height": 1000})
         pane = page.locator(".detail-pane").bounding_box()
@@ -396,3 +397,239 @@ def test_filter_selects_keep_the_parent_open_and_fit_both_themes(browser_app: Br
     bounds = page.locator('[data-slot="select-popup"]').bounding_box()
     assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 390
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_stack_groups_actions_and_issue_context(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    with closing(store.connect(browser_app.db)) as conn, conn:
+        original = store.entries(conn)
+        first = next(entry.item for entry in original if entry.item.number == 1)
+        second = next(entry.item for entry in original if entry.item.number == 2)
+        issue = next(entry.item for entry in original if entry.item.number == 3)
+        members = [StackMember(2, second.title, "OPEN", 1), StackMember(1, first.title, "OPEN", 2)]
+        store.save(
+            conn,
+            [
+                replace(
+                    first,
+                    facts=Facts(
+                        author="author",
+                        comments=3,
+                        review_requested=True,
+                        review_decision="CHANGES_REQUESTED",
+                        unresolved_threads=1,
+                        threads_total=1,
+                        checks_state="FAILURE",
+                        checks=[Check("lint", "FAILURE", "https://github.com/check/1")],
+                        checks_total=1,
+                        stack=Stack(20, 2, 2, "main", members),
+                    ),
+                ),
+                replace(
+                    second,
+                    facts=Facts(
+                        checks_state="SUCCESS", review_decision="APPROVED", stack=Stack(20, 2, 1, "main", members)
+                    ),
+                ),
+                replace(
+                    issue,
+                    facts=Facts(
+                        labels=["bug"], milestone="v1", related=[Related("owner/repo", 1, first.title, "OPEN", "pr")]
+                    ),
+                ),
+            ],
+        )
+        store.interact(conn, Interaction("owner/repo", 1, "reviewed", first.head))
+        store.import_activity(
+            conn,
+            first,
+            [
+                Activity(
+                    "human/1",
+                    "2099-01-01T00:00:00Z",
+                    "reviewer",
+                    "github:commented",
+                    first.head,
+                    "Please explain this change.",
+                )
+            ],
+        )
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    group = page.get_by_role("button", name=re.compile("Stack #20"))
+    expect(group).to_have_attribute("aria-expanded", "true")
+    expect(page.locator(".queue-row strong").nth(0)).to_have_text(second.title)
+    expect(page.locator(".queue-row strong").nth(1)).to_have_text(first.title)
+    actions = page.get_by_label("Action signals")
+    expect(actions.get_by_text("1 failed check", exact=True)).to_be_visible()
+    expect(actions.get_by_text("Address review changes", exact=True)).to_be_visible()
+    expect(actions.get_by_text("Read new replies", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="lint", exact=True)).to_have_attribute("href", "https://github.com/check/1")
+    page.locator(".stack-context summary").click()
+    expect(page.locator(".stack-context li")).to_have_count(2)
+    expect(page.locator(".stack-context")).to_contain_text("Part 2 of 2")
+    group.click()
+    expect(page.locator(".queue-row")).to_have_count(0)
+    expect(page.get_by_role("heading", name=first.title, exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Next item", exact=True)).to_be_disabled()
+    group.click()
+    page.get_by_role("button", name="Previous item", exact=True).click()
+    expect(page.get_by_role("heading", name=second.title, exact=True)).to_be_visible()
+    expect(page.get_by_label("Action signals").get_by_text("Checks passed", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    page.get_by_role("combobox", name="Needs action", exact=True).click()
+    page.get_by_role("option", name="Failed checks", exact=True).click()
+    page.get_by_role("combobox", name="Group by", exact=True).click()
+    page.get_by_role("option", name="Next action", exact=True).click()
+    page.get_by_role("button", name="Done", exact=True).click()
+    expect(page.locator(".queue-row")).to_have_count(1)
+    expect(page.locator(".queue-group-toggle")).to_contain_text("Failed checks")
+    expect(page).to_have_url(url + "/triage/inbox/owner/repo/2?action=checks-failed&group=action")
+    page.get_by_role("link", name="Issues", exact=True).click()
+    page.locator(".queue-row").click()
+    expect(page.get_by_label("Action signals").get_by_text("Assign owner", exact=True)).to_be_visible()
+    expect(page.get_by_label("Action signals").get_by_text("Set priority", exact=True)).to_be_visible()
+    expect(page.get_by_label("Action signals").get_by_text("Linked PR in progress", exact=True)).to_be_visible()
+    page.locator(".item-context summary").click()
+    expect(page.locator(".github-labels")).to_have_text("bug")
+    expect(page.locator(".linked-work")).to_contain_text("owner/repo#1")
+
+
+@pytest.mark.parametrize("relationship,group_count", [("chain", 1), ("cycle", 0), ("fork", 0)])
+def test_branch_chains_are_explicitly_inferred_and_ignore_cycles_and_forks(
+    browser_app: BrowserApp, relationship: str, group_count: int
+) -> None:
+    page, url = browser_app.page, browser_app.url
+    with closing(store.connect(browser_app.db)) as conn, conn:
+        entries = store.entries(conn)
+        first = next(entry.item for entry in entries if entry.item.number == 1)
+        second = next(entry.item for entry in entries if entry.item.number == 2)
+        store.save(
+            conn,
+            [
+                replace(
+                    first, facts=Facts(head="feature-top", base="feature-base", cross_repository=relationship == "fork")
+                ),
+                replace(
+                    second, facts=Facts(head="feature-base", base="feature-top" if relationship == "cycle" else "main")
+                ),
+            ],
+        )
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    expect(page.get_by_role("heading", name=first.title, exact=True)).to_be_visible()
+    expect(page.locator(".queue-group-toggle")).to_have_count(group_count)
+    if group_count:
+        expect(page.locator(".queue-group-description")).to_contain_text("inferred from base branches")
+        expect(page.locator(".queue-row strong").nth(0)).to_have_text(second.title)
+        page.locator(".stack-context summary").click()
+        expect(page.locator(".stack-context")).to_contain_text("not a registered GitHub stack")
+    page.get_by_role("button", name="Queue filters", exact=True).click()
+    page.get_by_role("combobox", name="Group by", exact=True).click()
+    page.get_by_role("option", name="Repository", exact=True).click()
+    page.get_by_role("button", name="Done", exact=True).click()
+    expect(page.locator(".queue-group-toggle")).to_have_count(1)
+    expect(page.locator(".queue-group-toggle")).to_contain_text("owner/repo")
+
+
+def test_unfetched_metadata_is_not_presented_as_passing_or_missing_ownership(browser_app: BrowserApp) -> None:
+    page = browser_app.page
+    page.goto(browser_app.url + "/triage/inbox/owner/repo/1")
+    signals = page.get_by_label("Action signals")
+    expect(signals.get_by_text("Signals not fetched", exact=True)).to_be_visible()
+    expect(signals.locator('[data-tone="success"]')).to_have_count(0)
+    page.get_by_role("link", name="Issues", exact=True).click()
+    page.locator(".queue-row").click()
+    expect(signals.get_by_text("Signals not fetched", exact=True)).to_be_visible()
+    expect(signals.get_by_text("Assign owner", exact=True)).to_have_count(0)
+
+
+def test_inbox_shell_stays_fixed_while_only_panels_scroll(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    with closing(store.connect(browser_app.db)) as conn, conn:
+        first = next(entry.item for entry in store.entries(conn) if entry.item.number == 1)
+        store.save(
+            conn,
+            [
+                replace(
+                    first, body="\n\n".join(f"Paragraph {number}. Context for the review." for number in range(80))
+                ),
+                *(replace(first, number=number, title=f"Queue item {number}") for number in range(4, 35)),
+            ],
+        )
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    expect(page.get_by_role("heading", name="Fix the first issue", exact=True)).to_be_visible()
+    toolbar = page.locator(".workspace-toolbar").bounding_box()
+    assert toolbar
+    pane = page.locator(".detail-pane")
+    pane.hover()
+    page.mouse.wheel(0, 600)
+    expect(pane).to_have_js_property("scrollTop", 600)
+    page.locator(".queue-list").hover()
+    page.mouse.wheel(0, 600)
+    expect(page.locator(".queue-list")).to_have_js_property("scrollTop", 600)
+    page.locator(".workspace-toolbar").hover()
+    page.mouse.wheel(0, 2000)
+    assert page.locator(".workspace-toolbar").bounding_box() == toolbar
+    for selector in (".app-content", ".triage-page"):
+        page.locator(selector).evaluate("element => element.scrollTop = 200")
+        expect(page.locator(selector)).to_have_js_property("scrollTop", 0)
+    page.get_by_role("button", name="Focus view", exact=True).click()
+    expect(pane).to_have_js_property("scrollTop", 600)
+    assert page.locator(".workspace-toolbar").bounding_box() == toolbar
+
+
+def test_description_and_feed_are_separate_and_links_resolve_to_github(browser_app: BrowserApp) -> None:
+    page, url = browser_app.page, browser_app.url
+    with closing(store.connect(browser_app.db)) as conn, conn:
+        first = next(entry.item for entry in store.entries(conn) if entry.item.number == 1)
+        store.save(
+            conn,
+            [
+                replace(
+                    first,
+                    body=(
+                        "[Related issue](/owner/repo/issues/2)\n\n"
+                        "![Diagram](/owner/repo/raw/main/a.png)\n\n[Unsafe](javascript:alert(1))"
+                    ),
+                )
+            ],
+        )
+        store.import_activity(
+            conn,
+            first,
+            [
+                Activity(
+                    "comment/1",
+                    "2026-01-02T00:00:00Z",
+                    "reviewer-one",
+                    "github:commented",
+                    first.head,
+                    "[Context](#discussion_r123)",
+                ),
+                Activity(
+                    "review/2",
+                    "2026-01-03T00:00:00Z",
+                    "reviewer-two",
+                    "github:changes_requested",
+                    first.head,
+                    "Please add validation.",
+                ),
+            ],
+        )
+    page.goto(url + "/triage/inbox/owner/repo/1")
+    description = page.get_by_role("region", name="PR description", exact=True)
+    expect(description.get_by_role("link", name="Related issue", exact=True)).to_have_attribute(
+        "href", "https://github.com/owner/repo/issues/2"
+    )
+    expect(description.get_by_role("link", name="Diagram", exact=True)).to_have_attribute(
+        "href", "https://github.com/owner/repo/raw/main/a.png"
+    )
+    expect(description.get_by_role("link", name="Unsafe", exact=True)).to_have_attribute("href", "")
+    feed = page.get_by_role("region", name="PR feed 2", exact=True)
+    expect(feed.locator(".event-header > strong")).to_have_text(["reviewer-one", "reviewer-two"])
+    expect(feed.get_by_role("link", name="Context", exact=True)).to_have_attribute(
+        "href", "https://github.com/owner/repo/pull/1#discussion_r123"
+    )
+    description.get_by_role("button", name="Collapse", exact=True).click()
+    expect(description.get_by_role("link", name="Related issue", exact=True)).not_to_be_visible()
+    expect(feed).to_be_visible()

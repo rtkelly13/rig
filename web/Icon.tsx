@@ -1,4 +1,14 @@
 export type IconName =
+  | 'stack'
+  | 'message'
+  | 'alert'
+  | 'clock'
+  | 'review'
+  | 'merge'
+  | 'user'
+  | 'tag'
+  | 'link'
+  | 'folder'
   | 'menu'
   | 'pull'
   | 'issue'
@@ -13,6 +23,17 @@ export type IconName =
   | 'external'
   | 'copy';
 const paths: Record<IconName, string> = {
+  stack: 'm3 7 9-4 9 4-9 4zm0 5 9 4 9-4M3 17l9 4 9-4',
+  message: 'M3 4h18v13H9l-6 4zM7 8h10M7 12h7',
+  alert: 'm12 3 10 18H2zm0 6v5m0 3h.01',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0m-9-5v6l4 2',
+  review: 'M5 3h14v18H5zm4 5h6m-6 4h6m-7 4 2 2 5-4',
+  merge: 'M6 3v12a3 3 0 0 0 3 3h9M18 3v15m-4-4 4 4 4-4',
+  user: 'M17 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0M3 22v-3a6 6 0 0 1 6-6h6a6 6 0 0 1 6 6v3',
+  tag: 'M3 3h8l10 10-8 8L3 11zm4 4h.01',
+  link: 'm9 15 6-6m-7 3H6a4 4 0 0 1 0-8h4a4 4 0 0 1 4 4m-4 8a4 4 0 0 0 4 4h4a4 4 0 0 0 0-8h-2',
+  folder: 'M3 6h7l2 3h9v12H3z',
+
   menu: 'M3 6h18M3 12h18M3 18h18',
   pull: 'M6 3v12m0-12a2 2 0 1 0 0 .1M6 15a2 2 0 1 0 0 .1M18 15a2 2 0 1 0 0 .1M18 15V8a3 3 0 0 0-3-3h-3m0 0 3-3m-3 3 3 3',
   issue: 'M12 8v5m0 3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',

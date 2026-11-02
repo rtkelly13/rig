@@ -1,3 +1,4 @@
+import type { Facts } from './facts';
 import type { QueueView } from './router';
 export interface Item {
   repo: string;
@@ -13,6 +14,7 @@ export interface Item {
   lines: number;
   in_scope: boolean;
   body: string | null;
+  facts?: Facts | null;
 }
 export interface Event {
   id: number;
