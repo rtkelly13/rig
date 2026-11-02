@@ -15,6 +15,9 @@ on:
       - '.vscode/**'
       - 'skills/**'
   workflow_dispatch:
+  # Windows tests run nightly on main rather than on every merge; see test-windows.
+  schedule:
+    - cron: "43 3 * * *" # daily, 03:43 UTC (off the whole-hour rush)
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -23,6 +26,8 @@ concurrency:
 jobs:
   lint:
     name: lint
+    # The nightly schedule exists for test-windows; main's Linux jobs already ran on merge.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +80,7 @@ jobs:
 
   test:
     name: test
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -171,11 +177,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     # Only run Windows runner when:
-    # 1. Pushing to main
+    # 1. Nightly on main (not per merge: per-merge runs were 64% of Windows minutes)
     # 2. PR title or branch contains 'windows' / 'win32'
     # 3. Explicit label 'ci:windows' or manual workflow_dispatch
     if: |
-      github.ref == 'refs/heads/main' ||
+      github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       contains(github.event.pull_request.title, '[windows]') ||
       contains(github.event.pull_request.title, 'win32') ||

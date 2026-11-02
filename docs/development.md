@@ -28,7 +28,7 @@ Mark tests so the CI-safe subset can be run without external dependencies:
 - `@pytest.mark.integration` — requires live state (open windows, virtual desktops running)
 
 CI runs the suite on Ubuntu (`test`, with coverage and Windows portability lint gates). To conserve runner minutes on private repos, `test-windows` on `windows-latest` runs conditionally:
-- Automatically on pushes to `main`
+- Nightly on `main` (03:43 UTC), not on every merge — a break that lands on `main` surfaces the next morning. Linux jobs skip the nightly run.
 - On pull requests whose branch or title contains `windows` or `win32` (or with label `ci:windows`)
 - On manual `workflow_dispatch`
 
