@@ -190,16 +190,6 @@ def test_vectorize_cli_produces_svg(tmp_path: Path) -> None:
     assert "<svg" in out_svg.read_text(encoding="utf-8")
 
 
-def test_cli_benchmark_commands_help() -> None:
-    """CLI benchmark subcommands should be executable and show help."""
-    from typer.testing import CliRunner
-
-    runner = CliRunner()
-    for cmd in ["build-benchmarks", "verify-benchmarks", "verify-bidirectional"]:
-        result = runner.invoke(cli.app, [cmd, "--help"])
-        assert result.exit_code == 0, f"'{cmd} --help' failed"
-
-
 # ---------------------------------------------------------------------------
 # Project Path Routing & Registry
 # ---------------------------------------------------------------------------
@@ -242,7 +232,7 @@ def test_cli_subcommands_expose_project_option() -> None:
     from typer.testing import CliRunner
 
     runner = CliRunner()
-    for cmd in ["compare", "export-avatar", "verify-bidirectional", "build", "favicon"]:
+    for cmd in ["compare", "export-avatar", "build", "favicon"]:
         result = runner.invoke(cli.app, [cmd, "--help"])
         assert result.exit_code == 0, f"'{cmd} --help' failed with code {result.exit_code}"
         clean_output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", result.output)

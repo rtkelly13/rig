@@ -98,8 +98,6 @@ The single authoritative set. Figures below are for `rtkelly-labs` against
 | Master RMSE | ≤ 4.0% | **3.68%** | same |
 | Simplifier SSIM | ≥ 0.995 | varies | `simplify` drift gate |
 | Simplifier RMSE | ≤ 1.0% | varies | same |
-| Forward (raster→vector) SSIM | ≥ 0.960 | — | `verify-bidirectional` |
-| Cycle (vector→raster→vector) SSIM | ≥ 0.960 | — | same |
 
 > Earlier documents quoted **99.31% SSIM** for this mark. That figure is not reproducible
 > against any committed reference and has been removed; the master scores **96.99%**. The PNG
@@ -188,7 +186,8 @@ both axes. Measured on `rtkelly-labs`:
 
 | Pathway | Conformance | Edges | Defects | SSIM | Composite |
 |---|---|---|---|---|---|
-| **Traced** — the governed trace, unchanged | 50.1% | 558 | 361 | **0.9699** | **4.974%** |
+| **Traced** — the governed trace, unchanged | 50.1% | 558 | 361 | 0.9699 | 4.974% |
+| **Autotraced** — a fresh VTracer trace of the reference | 36.2% | 24577 | 22339 | **0.9934** | **2.190%** |
 | **Regularized** — trace with edges snapped to axes | 82.7% | 380 | 86 | 0.9660 | 5.634% |
 | **Parametric** — constructed from named geometry | **100.0%** | **148** | **0** | 0.6338 | 27.778% |
 | **Fitted** — constructed, dimensions fitted to the reference | **100.0%** | **148** | **0** | 0.6365 | 25.866% |
@@ -214,6 +213,11 @@ and moves the composite only from 27.8% to 25.9%. That 1.9pp is the useful
 finding: the remaining gap is *structural*, not dimensional, so the way to make
 the constructive pathway competitive is to correct its facet topology, not to
 tune numbers. The fitter earns its place as a diagnostic that proves this.
+
+**Raw fidelity is cheap; clean geometry is not.** `autotraced` runs VTracer over the
+reference with no tuning and scores closest to it, in 44× the edges of the governed trace
+and with nine in ten of them defective. It is the baseline every other pathway has to
+justify itself against, scored by the same `_score_svg` pass, not a candidate to promote.
 
 **The practical win today is the hybrid.** `regularized` keeps the trace's
 shapes and snaps only its edges: conformance 50.1% → 82.7%, defects 361 → 86,
@@ -283,13 +287,12 @@ rejects.
 | `promote` | Replace the master with a candidate that wins the gate. |
 | `export-avatar` | Write every declared production cut. |
 | `favicon` | Write the small-size cut plus its raster set. |
-| `verify-bidirectional` | Forward, cycle, and multi-scale fidelity gates. |
 | `simplify` | Multi-pass simplification behind a drift gate. Exits non-zero if the budget is missed. |
 | `vectorize` | Raster → SVG via VTracer. |
+| `pathways` | Build the mark by every pathway (including a fresh VTracer trace) and score each against the reference. |
 | `extract-feature` | Crop one named feature region for isolated analysis. |
 | `contact-sheet` | Reference-vs-candidates comparison strip. |
 | `build-preview` | Render every variant, score, emit a self-contained gallery. |
-| `build-benchmarks` / `verify-benchmarks` | Generate and verify the five geometric archetypes. |
 | `snapshot` | Capture a pipeline step into the variations tree. |
 | `serve` | Launch the Asset Studio workbench (default <http://127.0.0.1:8092>). |
 
@@ -303,7 +306,8 @@ Learned the hard way while establishing the rtkelly-labs mark; both are still li
    them into 20–90 flat bands whose borders form jagged micro-staircase contours — severe
    aliasing, muddy shadows, a stepped elevation-map look. Use hierarchical *stacked*
    vectorization (`mode=polygon`, `color_precision=5`, `layer_difference=20`) with dark seam
-   strokes to stop hairline light leaks.
+   strokes to stop hairline light leaks. The `autotraced` pathway (§3b) keeps this measurable:
+   it puts a raw VTracer trace in the same table as the governed master.
 2. **Flat code-drafted CAD polygons.** Emitting unshaded polygons with basic two-stop gradients
    strips out the 3D lighting, ambient occlusion and edge bevels, leaving the mark flat and
    lifeless. `labs_parametric.FaceLighting` is the countermeasure: every facet gets its own

@@ -16,11 +16,15 @@ geometry -- but nothing constrains it to resemble the reference.
 
 So this module keeps several pathways side by side rather than picking one,
 and reports both axes for each so the trade is visible instead of implied.
+`autotraced` is the baseline the others must beat: a fresh, untuned VTracer
+pass over the reference, scored by the same machinery.
 Every pathway is deterministic: the same inputs produce byte-identical output.
 """
 
 from __future__ import annotations
 
+import re
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -59,6 +63,74 @@ class Pathway:
 def _traced(ctx: PathwayContext) -> str:
     """Pass the governed trace through unchanged."""
     return ctx.master_svg
+
+
+@dataclass(frozen=True, slots=True)
+class VtracerConfig:
+    """VTracer settings for the `autotraced` pathway."""
+
+    colormode: str = "color"
+    hierarchical: str = "stacked"
+    mode: str = "polygon"
+    filter_speckle: int = 8
+    color_precision: int = 8
+    layer_difference: int = 10
+    corner_threshold: int = 60
+    length_threshold: float = 3.5
+    max_iterations: int = 10
+    path_precision: int = 1
+
+
+_SVG_OPEN = re.compile(r"<svg\b[^>]*>")
+_WIDTH = re.compile(r'\bwidth="([0-9.]+)"')
+_HEIGHT = re.compile(r'\bheight="([0-9.]+)"')
+
+
+def _with_viewbox(svg_text: str) -> str:
+    """Drop VTracer's XML prolog and give its root a viewBox so it scales when rendered.
+
+    VTracer writes only `width`/`height`; without a viewBox the renderer would
+    crop rather than scale it onto the normalised canvas.
+    """
+    opening = _SVG_OPEN.search(svg_text)
+    if opening is None:
+        raise ValueError("VTracer output has no <svg> element")
+    tag = opening.group(0)
+    body = svg_text[opening.start() :]
+    width, height = _WIDTH.search(tag), _HEIGHT.search(tag)
+    if "viewBox=" in tag or width is None or height is None:
+        return body
+    patched = tag[:-1] + f' viewBox="0 0 {width.group(1)} {height.group(1)}">'
+    return patched + body[len(tag) :]
+
+
+def trace_reference(reference_path: Path, config: VtracerConfig | None = None) -> str:
+    """Auto-trace `reference_path` with VTracer and return the SVG text. Deterministic."""
+    import vtracer
+
+    cfg = config or VtracerConfig()
+    with tempfile.TemporaryDirectory(prefix="rig-autotrace-") as tmp:
+        out_path = Path(tmp) / "autotraced.svg"
+        vtracer.convert_image_to_svg_py(
+            str(reference_path.resolve()),
+            str(out_path),
+            colormode=cfg.colormode,
+            hierarchical=cfg.hierarchical,
+            mode=cfg.mode,
+            filter_speckle=cfg.filter_speckle,
+            color_precision=cfg.color_precision,
+            layer_difference=cfg.layer_difference,
+            corner_threshold=cfg.corner_threshold,
+            length_threshold=cfg.length_threshold,
+            max_iterations=cfg.max_iterations,
+            path_precision=cfg.path_precision,
+        )
+        return _with_viewbox(out_path.read_text(encoding="utf-8"))
+
+
+def _autotraced(ctx: PathwayContext) -> str:
+    """Trace the reference afresh with VTracer, ignoring the governed master."""
+    return trace_reference(ctx.reference_path)
 
 
 def _parametric(ctx: PathwayContext) -> str:
@@ -150,6 +222,15 @@ PATHWAYS: dict[str, Pathway] = {
         name="Traced",
         description="The governed trace, unchanged. Highest fidelity, inherits the tracer's jitter.",
         generate=_traced,
+    ),
+    "autotraced": Pathway(
+        key="autotraced",
+        name="Autotraced (VTracer)",
+        description=(
+            "A fresh VTracer trace of the reference. The untuned baseline: close to the reference's pixels, "
+            "worst geometry of the lot."
+        ),
+        generate=_autotraced,
     ),
     "regularized": Pathway(
         key="regularized",

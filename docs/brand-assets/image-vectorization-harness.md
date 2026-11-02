@@ -52,20 +52,15 @@ uv run image-reconcile compare \
   --output-sheet temp/comparison-sheet.png
 ```
 
-### Bidirectional Verification Harness
+### VTracer as a competing pathway
 ```bash
-uv run image-reconcile verify-bidirectional \
-  --reference assets/rtkelly-labs/reference/rtkelly-labs.png \
-  --svg assets/rtkelly-labs/rtkelly-labs.svg \
-  --output-sheet temp/bidirectional-sheet.png \
-  --scales 1000,500,180
+uv run image-reconcile pathways -p rtkelly-labs --only traced,autotraced --out-dir temp/pathways
 ```
 
-Quantifies loss in both directions:
-1. **Direction 1 (Forward Path: Raster $\to$ Vector $\to$ Rendered Raster)**: Measures extraction fidelity against ground-truth raster (SSIM $> 99.0\%$, RMSE $< 2.0\%$, PSNR $> 35\text{ dB}$).
-2. **Direction 2 (Cycle Consistency: Vector $\to$ Raster $\to$ Vector $\to$ Re-rendered Raster)**: Evaluates vector stability under round-trip re-vectorization (Cycle SSIM $> 98.0\%$).
-3. **Multi-Resolution Scale Invariance**: Verifies crispness and fidelity across target resolutions (1000px, 500px, 180px).
-4. **5-Panel Comparative Diagnostic Sheet**: Generates `[Reference PNG | Forward SVG Render | Forward Diff Heatmap | Cycle Re-Render | Cycle Diff Heatmap]`.
+The `autotraced` pathway traces the project's reference afresh with VTracer and scores the
+result against that same reference, through the same scorer and feature regions as every other
+pathway. It reports fidelity (SSIM, composite drift) beside geometry (axis conformance, edge
+count, defects), so a raw trace competes with the governed master instead of grading itself.
 
 ### Deterministic Refinement Engine
 ```bash

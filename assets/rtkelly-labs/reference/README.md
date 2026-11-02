@@ -17,4 +17,4 @@ The active primary reference and sequence metadata are declared machine-readably
    - Approved baseline photo with continuous diagonal crossover beams (eliminates longitudinal dividing seams running down beam faces).
    - Serves as the ground truth calibration target for the vector builder and SVG simplification engine.
 3. **`rtkelly-labs.png`**:
-   - 1024x1024 lossless raster baseline used for quantitative image drift and bidirectional vector verification.
+   - 1024x1024 lossless raster baseline used for quantitative image drift measurement.

@@ -83,8 +83,8 @@ uv run image-reconcile compare -p rtkelly-labs --render
 # Attribute drift to geometry (luminance) vs palette (chrominance)
 uv run image-reconcile diagnose -p rtkelly-labs --render
 
-# Raster/vector round-trip verification
-uv run image-reconcile verify-bidirectional -p rtkelly-labs
+# Score the master beside a fresh VTracer trace and the constructive pathways
+uv run image-reconcile pathways -p rtkelly-labs
 
 # Propose parametric alternatives; promotion is a separate, gated step
 uv run image-reconcile explore -p rtkelly-labs --sweep r_outer=150,158,166

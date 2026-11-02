@@ -299,7 +299,7 @@ uv run image-reconcile compare --project rtkelly-labs --decompose
 
 1. **Deterministic Regeneration**: Every production SVG in `assets/<project>/` must be 100% reproducible by executing its corresponding Python builder module.
 2. **Drift Bounds**: Production SVGs must maintain $\text{SSIM} \ge 0.990$ and $\text{RMSE} \le 2.0\%$ against their approved reference baselines.
-3. **Multi-Scale Verification**: Any simplified asset must be verified at $1000\text{px}$, $500\text{px}$, and $180\text{px}$ using `image-reconcile verify-bidirectional`.
+3. **Reference Verification**: Any simplified asset must pass the `simplify` drift gate and be scored with `image-reconcile compare` against its approved reference.
 4. **Git Hygiene**: Intermediate candidate iterations and experimental variations must remain in `temp/variations/` (git-ignored) and never be committed to source control. Only clean, final production cuts live in `assets/<project>/`.
 5. **Strict CSV Derivation of Production Cuts**: The production cuts folder for every brand asset project (`assets/<project>/production-cuts/`) **MUST ALWAYS** be derived strictly from `production-cuts.csv` situated within that folder. All production distribution cuts (`.png`, `.svg`, `.ico`) reside in `production-cuts/`, and any unlisted file in that directory is strictly ignored by catalog indexers and export pipelines to prevent clutter and duplicate conventions.
 

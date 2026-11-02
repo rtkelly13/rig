@@ -11,15 +11,19 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
-from rig.image_drift import cli_base, labs_parametric
+from rig.image_drift import cli, cli_base, cli_explore, labs_parametric
 from rig.image_drift.edge_regularity import DEFAULT_AXES, analyze_edges
+from rig.image_drift.metrics import CandidateScore, DriftResult
 from rig.image_drift.pathways import (
     FIT_FIELDS,
     PATHWAYS,
     PathwayContext,
     fit_parameters,
+    trace_reference,
 )
+from rig.image_drift.svg_builder import FeatureRegion
 
 pytestmark = pytest.mark.ci
 
@@ -132,3 +136,78 @@ def test_writing_candidates_does_not_touch_the_master(tmp_path: Path) -> None:
             continue
         (tmp_path / f"{pathway.key}.svg").write_text(pathway.generate(_ctx()), encoding="utf-8")
     assert cli_base.DEFAULT_LOGO.read_bytes() == before
+
+
+def test_autotraced_pathway_traces_the_reference_not_the_master() -> None:
+    """The VTracer pathway starts from the reference raster, so the master is irrelevant to it."""
+    blank_master = replace(_ctx(), master_svg="")
+    out = PATHWAYS["autotraced"].generate(blank_master)
+    assert out == trace_reference(cli_base.DEFAULT_REFERENCE)
+    assert out.startswith("<svg")
+    assert 'viewBox="0 0 1024 1024"' in out
+    assert "<path" in out
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected_root"),
+    [
+        (
+            '<?xml version="1.0"?>\n<!-- gen -->\n<svg width="64" height="32"><path d="M0,0"/></svg>',
+            '<svg width="64" height="32" viewBox="0 0 64 32">',
+        ),
+        (
+            '<svg width="10" height="10" viewBox="0 0 5 5"><path d="M0,0"/></svg>',
+            '<svg width="10" height="10" viewBox="0 0 5 5">',
+        ),
+        ('<svg><path d="M0,0"/></svg>', "<svg>"),
+    ],
+)
+def test_autotraced_output_is_normalised_to_a_scalable_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, raw: str, expected_root: str
+) -> None:
+    """VTracer's prolog is dropped and a viewBox added only when width and height say what it is."""
+    import vtracer
+
+    def fake_convert(_image_path: str, out_path: str, **_: object) -> None:
+        Path(out_path).write_text(raw, encoding="utf-8")
+
+    monkeypatch.setattr(vtracer, "convert_image_to_svg_py", fake_convert)
+    out = trace_reference(tmp_path / "reference.png")
+    assert out.startswith(expected_root)
+    assert out.endswith("</svg>")
+
+
+def test_pathways_command_scores_autotraced_beside_the_trace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """`pathways` scores the VTracer trace through the same scorer as every other pathway.
+
+    The renderer is stubbed, so this runs without Chromium.
+    """
+    scored: list[str] = []
+
+    def fake_score_svg(
+        svg_text: str, reference: Path, regions: list[FeatureRegion], scratch: Path, label: str
+    ) -> cli_explore.SvgScore:
+        assert reference == cli_base.DEFAULT_REFERENCE
+        assert regions, "regions must come from the project's builder"
+        scored.append(label)
+        composite = 2.5 if label == "pathway-autotraced" else 4.0
+        return cli_explore.SvgScore(
+            score=CandidateScore(composite_pct=composite, full_frame_pct=composite, per_feature_pct={}),
+            drift=DriftResult(rmse_pct=composite, ssim=0.9, psnr_db=30.0),
+        )
+
+    monkeypatch.setattr(cli_explore, "_score_svg", fake_score_svg)
+    monkeypatch.setattr(cli_explore, "chromium_available", lambda: True)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["pathways", "-p", "rtkelly-labs", "--only", "traced,autotraced", "--out-dir", str(tmp_path)],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert scored == ["pathway-traced", "pathway-autotraced"]
+    assert "Autotraced (VTracer)" in result.output
+    assert "2.500%" in result.output
+    written = (tmp_path / "rtkelly-labs-autotraced.svg").read_text(encoding="utf-8")
+    assert written == trace_reference(cli_base.DEFAULT_REFERENCE)

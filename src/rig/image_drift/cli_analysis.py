@@ -12,7 +12,6 @@ from rich.table import Table
 from rig.image_drift.cli_base import (
     DEFAULT_PROJECT,
     REPO_ROOT,
-    SCRATCH_DIR,
     app,
     console,
     feature_map,
@@ -464,61 +463,3 @@ def export_avatar(
         engine = LogoRefinementEngine(repo_root=REPO_ROOT)
         engine.export_production_avatar_cuts(output_dir=target_dir)
         console.print(f"[bold green]✓ Exported rtkelly-labs cuts to:[/] {target_dir.resolve()}")
-
-
-@app.command(name="verify-bidirectional")
-def verify_bidirectional_cmd(
-    project: Annotated[
-        str,
-        typer.Option(
-            "--project",
-            "-p",
-            help="Target project brand ('rtkelly-labs' or 'parquet-source-generator').",
-        ),
-    ] = DEFAULT_PROJECT,
-    reference: Annotated[
-        Path | None,
-        typer.Option("--reference", "-r", help="Path to ground-truth reference raster PNG."),
-    ] = None,
-    svg: Annotated[
-        Path | None,
-        typer.Option("--svg", "-s", help="Path to candidate vector SVG file."),
-    ] = None,
-    output_sheet: Annotated[
-        Path | None,
-        typer.Option(
-            "--output-sheet",
-            help="Optional path to write a 5-panel comparative bidirectional contact sheet.",
-        ),
-    ] = None,
-    scales: Annotated[
-        str,
-        typer.Option(
-            "--scales",
-            help="Comma-separated pixel dimensions for multi-resolution scale invariance checks (e.g. 1000,500,180).",
-        ),
-    ] = "1000,500,180",
-) -> None:
-    """Run bidirectional verification quantifying forward extraction fidelity and reverse cycle consistency."""
-    from rig.image_drift.bidirectional import run_bidirectional_verification
-
-    cfg = resolve_project(project)
-    ref_path = reference or cfg.reference_path
-    svg_path = svg or cfg.svg_path
-    sheet_path = output_sheet or (SCRATCH_DIR / f"{cfg.name}_bidirectional_sheet.png")
-
-    parsed_scales = tuple(int(s.strip()) for s in scales.split(",") if s.strip())
-    report = run_bidirectional_verification(
-        reference_path=ref_path,
-        svg_path=svg_path,
-        output_sheet_path=sheet_path,
-        scales=parsed_scales,
-    )
-    console.print(report.build_summary_table())
-    if sheet_path and sheet_path.exists():
-        console.print(f"[bold green]✓ Bidirectional contact sheet saved to:[/] {sheet_path.resolve()}")
-
-    if not report.passed:
-        console.print("[bold red]❌ Bidirectional verification failed quality gates.[/]")
-        raise typer.Exit(code=1)
-    console.print("[bold green]✓ Bidirectional verification passed all quality gates.[/]")
