@@ -9,12 +9,11 @@ from __future__ import annotations
 import json
 import pathlib
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 
 from pydantic import StrictBool, StrictStr
 
-from rig import roots
+from rig import proc, roots
 from rig.typed_json import JsonValue, load_json, try_decode
 from rig.workspace.layout import project_dir, project_relpath
 from rig.workspace.models import (
@@ -117,18 +116,7 @@ def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec
 
 def get_git_remote_url(repo_path: pathlib.Path) -> str | None:
     """Retrieves origin remote URL for a local git clone."""
-    try:
-        res = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=repo_path,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        url = res.stdout.strip()
-        return url or None
-    except (OSError, subprocess.CalledProcessError):
-        return None
+    return proc.git_out("config", "--get", "remote.origin.url", cwd=repo_path) or None
 
 
 def normalize_git_url(url: str | None) -> str | None:
@@ -333,19 +321,14 @@ def clean_estate_item(
         if item.is_dir:
             # For git clones, ensure safety: check if there are unpushed/uncommitted changes
             if item.kind == EstateItemKind.UNMANAGED_REPO:
-                res = subprocess.run(
-                    ["git", "status", "--porcelain"],
-                    cwd=item.path,
-                    capture_output=True,
-                    text=True,
-                )
-                if res.stdout.strip():
-                    return CleanOutcome(False, f"Refused to delete dirty unmanaged repo: {item.name}")
+                status = proc.git("status", "--porcelain", cwd=item.path)
+                if not status.ok or status.out.strip():
+                    return CleanOutcome(False, f"Refused to delete dirty or unreadable unmanaged repo: {item.name}")
             shutil.rmtree(item.path)
         else:
             item.path.unlink()
         return CleanOutcome(True, f"Removed {item.name}")
-    except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+    except (OSError, UnicodeError) as exc:
         return CleanOutcome(False, f"Failed to remove {item.name}: {exc}")
 
 

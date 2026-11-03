@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import base64
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,6 +27,7 @@ from typing import Annotated
 import httpx
 from pydantic import Field
 
+from rig import proc
 from rig.typed_json import Lenient, load_json, try_decode, try_decode_json
 from rig.workspace.package_versions import is_stable_version, version_key
 from rig.workspace.packages import (
@@ -51,9 +51,8 @@ class _GhRepo:
 
 
 def _gh(args: list[str]) -> str | None:
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    res = subprocess.run(["gh", "api", *args], capture_output=True, text=True, check=False, creationflags=flags)
-    return res.stdout if res.returncode == 0 else None
+    res = proc.gh("api", *args)
+    return res.out if res.ok else None
 
 
 # ---------------------------------------------------------------- npm

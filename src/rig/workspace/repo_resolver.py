@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import subprocess
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +23,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from rig import proc
 from rig.proc import GhRunner, run_gh
 from rig.repo_slug import RepoSlug
 from rig.typed_json import try_decode_json
@@ -282,41 +281,16 @@ def get_repo_root_and_origin(path: Path) -> RepoIdentity:
     Handles both standard checkouts and git worktrees safely by discovering
     the git common directory.
     """
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    try:
-        common_res = subprocess.run(
-            ["git", "rev-parse", "--git-common-dir"],
-            cwd=path,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=flags,
-            check=False,
-        )
-        if common_res.returncode != 0:
-            return RepoIdentity(root=None, origin_url=None)
-        common_raw = common_res.stdout.strip()
-        common_path = Path(common_raw)
-        if not common_path.is_absolute():
-            common_path = (path / common_path).resolve()
-        # Primary root is the directory containing .git
-        primary_root = common_path.parent
-
-        url_res = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=primary_root,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=flags,
-            check=False,
-        )
-        url = url_res.stdout.strip() if url_res.returncode == 0 else None
-        return RepoIdentity(root=primary_root, origin_url=url or None)
-    except (OSError, subprocess.SubprocessError):
+    common_raw = proc.git_out("rev-parse", "--git-common-dir", cwd=path, timeout=5)
+    if not common_raw:
         return RepoIdentity(root=None, origin_url=None)
+    common_path = Path(common_raw)
+    if not common_path.is_absolute():
+        common_path = (path / common_path).resolve()
+    # Primary root is the directory containing .git
+    primary_root = common_path.parent
+    url = proc.git_out("config", "--get", "remote.origin.url", cwd=primary_root, timeout=5)
+    return RepoIdentity(root=primary_root, origin_url=url or None)
 
 
 def check_repo_folder(

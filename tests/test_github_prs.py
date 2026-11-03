@@ -1,10 +1,9 @@
-"""The shared PR resolver: chain building (pure) and resolution, with ``gh`` faked at the subprocess boundary."""
+"""The shared PR resolver: chain building (pure) and resolution, with a fake ``GhRunner`` answering GraphQL."""
 
 from __future__ import annotations
 
 import json
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -27,6 +26,7 @@ from rig.github_prs import (
     resolve,
     resolve_pr_states,
 )
+from rig.proc import GhResult
 
 pytestmark = pytest.mark.ci
 
@@ -233,7 +233,7 @@ def test_parse_open_pr_takes_latest_label_event() -> None:
     assert pr.queue_position == 3
 
 
-# -- resolution through a faked subprocess --------------------------------------
+# -- resolution through a fake GhRunner ------------------------------------------
 
 
 @dataclass
@@ -260,6 +260,12 @@ class FakeGh:
     repos: dict[str, FakeRepo]
     missing: bool = False
     queries: list[str] = field(default_factory=list[str])
+
+    def __call__(self, query: str) -> GhResult:
+        if self.missing:
+            return GhResult(127, "", "gh is not on PATH")
+        code, out, err = self.answer(query)
+        return GhResult(code, out, err)
 
     def answer(self, query: str) -> tuple[int, str, str]:
         self.queries.append(query)
@@ -296,22 +302,8 @@ FakeFactory = Callable[..., FakeGh]
 
 
 @pytest.fixture
-def fake_gh(monkeypatch: pytest.MonkeyPatch) -> FakeFactory:
-    def install(repos: dict[str, FakeRepo], *, missing: bool = False) -> FakeGh:
-        fake = FakeGh(repos, missing=missing)
-
-        def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-            assert args[:3] == ["gh", "api", "graphql"]
-            assert kwargs.get("stdin") == subprocess.DEVNULL
-            if fake.missing:
-                raise FileNotFoundError("gh")
-            code, out, err = fake.answer(args[4].removeprefix("query="))
-            return subprocess.CompletedProcess(args, code, out, err)
-
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        return fake
-
-    return install
+def fake_gh() -> FakeFactory:
+    return FakeGh
 
 
 def _refs(*texts: str) -> list[PrRef]:
@@ -319,7 +311,7 @@ def _refs(*texts: str) -> list[PrRef]:
 
 
 def test_resolve_states_and_intersecting_chains(fake_gh: FakeFactory) -> None:
-    fake_gh(
+    fake = fake_gh(
         {
             "o/r": FakeRepo(
                 states={1: "OPEN", 2: "OPEN", 3: "MERGED", 4: "CLOSED"},
@@ -327,7 +319,7 @@ def test_resolve_states_and_intersecting_chains(fake_gh: FakeFactory) -> None:
             )
         }
     )
-    resolution = resolve(_refs("o/r#1", "o/r#2", "o/r#3", "o/r#4"))
+    resolution = resolve(_refs("o/r#1", "o/r#2", "o/r#3", "o/r#4"), runner=fake)
     assert resolution.states == {
         PrRef("o", "r", 1): PrState("OPEN"),
         PrRef("o", "r", 2): PrState("OPEN"),
@@ -340,15 +332,15 @@ def test_resolve_states_and_intersecting_chains(fake_gh: FakeFactory) -> None:
 
 
 def test_missing_pr_is_unknown_but_the_rest_resolve(fake_gh: FakeFactory) -> None:
-    fake_gh({"o/r": FakeRepo(states={1: "OPEN"})})
-    states = resolve_pr_states(_refs("o/r#1", "o/r#99999"))
+    fake = fake_gh({"o/r": FakeRepo(states={1: "OPEN"})})
+    states = resolve_pr_states(_refs("o/r#1", "o/r#99999"), runner=fake)
     assert states[PrRef("o", "r", 1)] == PrState("OPEN")
     assert states[PrRef("o", "r", 99999)] == PrState("UNKNOWN", "no PR")
 
 
 def test_whole_repo_failure_is_unknown_with_no_chains(fake_gh: FakeFactory) -> None:
-    fake_gh({"o/r": FakeRepo(states={1: "OPEN"}), "o/gone": FakeRepo(fail="Could not resolve to a Repository")})
-    resolution = resolve(_refs("o/r#1", "o/gone#2"))
+    fake = fake_gh({"o/r": FakeRepo(states={1: "OPEN"}), "o/gone": FakeRepo(fail="Could not resolve to a Repository")})
+    resolution = resolve(_refs("o/r#1", "o/gone#2"), runner=fake)
     assert resolution.states[PrRef("o", "r", 1)] == PrState("OPEN")
     assert resolution.states[PrRef("o", "gone", 2)].state == "UNKNOWN"
     assert resolution.errors == ["o/gone: Could not resolve to a Repository"]
@@ -356,25 +348,24 @@ def test_whole_repo_failure_is_unknown_with_no_chains(fake_gh: FakeFactory) -> N
 
 
 def test_unreadable_open_list_fails_the_repo_instead_of_building_partial_chains(fake_gh: FakeFactory) -> None:
-    fake_gh({"o/r": FakeRepo(states={1: "OPEN"}, open_nodes=[_node(1, "a"), {"headRefName": "no-number"}])})
-    resolution = resolve(_refs("o/r#1"))
+    fake = fake_gh({"o/r": FakeRepo(states={1: "OPEN"}, open_nodes=[_node(1, "a"), {"headRefName": "no-number"}])})
+    resolution = resolve(_refs("o/r#1"), runner=fake)
     assert resolution.chains == []
     assert resolution.errors == ["o/r: unreadable open-PR list"]
 
 
 def test_gh_missing_is_unknown_everywhere(fake_gh: FakeFactory) -> None:
-    fake_gh({"o/r": FakeRepo(states={1: "OPEN"})}, missing=True)
-    resolution = resolve(_refs("o/r#1"))
+    fake = fake_gh({"o/r": FakeRepo(states={1: "OPEN"})}, missing=True)
+    resolution = resolve(_refs("o/r#1"), runner=fake)
     assert resolution.states == {PrRef("o", "r", 1): PrState("UNKNOWN", "gh is not on PATH")}
     assert resolution.errors == ["o/r: gh is not on PATH"]
 
 
-def test_gh_timeout_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
-    def slow(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired(args, 30)
+def test_gh_timeout_is_unknown() -> None:
+    def slow(_query: str) -> GhResult:
+        return GhResult(124, "", "gh timed out after 30s")
 
-    monkeypatch.setattr(subprocess, "run", slow)
-    status = resolve_pr_states(_refs("o/r#1"))[PrRef("o", "r", 1)]
+    status = resolve_pr_states(_refs("o/r#1"), runner=slow)[PrRef("o", "r", 1)]
     assert status.state == "UNKNOWN"
     assert "timed out" in status.error
 
@@ -383,7 +374,7 @@ def test_open_list_paginates_before_chains(fake_gh: FakeFactory) -> None:
     # The stack's two members land on different pages.
     nodes = [_node(n, f"h{n}") for n in range(10, 15)] + [_node(2, "b", "a"), _node(1, "a")]
     fake = fake_gh({"o/r": FakeRepo(states={1: "OPEN", 2: "OPEN"}, open_nodes=nodes, page_size=3)})
-    resolution = resolve(_refs("o/r#2"))
+    resolution = resolve(_refs("o/r#2"), runner=fake)
     assert len(fake.queries) == 3
     assert [c.members for c in resolution.chains] == [(PrRef("o", "r", 1), PrRef("o", "r", 2))]
     # Lookups ride on the first page only.
@@ -394,7 +385,7 @@ def test_open_list_paginates_before_chains(fake_gh: FakeFactory) -> None:
 def test_lookups_are_chunked(fake_gh: FakeFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(github_prs, "LOOKUPS_PER_QUERY", 2)
     fake = fake_gh({"o/r": FakeRepo(states=dict.fromkeys(range(1, 6), "MERGED"))})
-    states = resolve_pr_states(_refs(*(f"o/r#{n}" for n in range(1, 6))))
+    states = resolve_pr_states(_refs(*(f"o/r#{n}" for n in range(1, 6))), runner=fake)
     assert len(states) == 5
     assert {s.state for s in states.values()} == {"MERGED"}
     assert len(fake.queries) == 3
@@ -404,14 +395,14 @@ def test_lookups_are_chunked(fake_gh: FakeFactory, monkeypatch: pytest.MonkeyPat
 
 def test_repos_are_queried_separately(fake_gh: FakeFactory) -> None:
     fake = fake_gh({"o/a": FakeRepo(states={1: "OPEN"}), "o/b": FakeRepo(states={1: "MERGED"})})
-    states = resolve_pr_states(_refs("o/a#1", "o/b#1"))
+    states = resolve_pr_states(_refs("o/a#1", "o/b#1"), runner=fake)
     assert states == {PrRef("o", "a", 1): PrState("OPEN"), PrRef("o", "b", 1): PrState("MERGED")}
     assert len(fake.queries) == 2
 
 
 def test_no_refs_runs_nothing(fake_gh: FakeFactory) -> None:
     fake = fake_gh({})
-    resolution = resolve([])
+    resolution = resolve([], runner=fake)
     assert resolution.states == {}
     assert resolution.chains == []
     assert fake.queries == []
