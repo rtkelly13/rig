@@ -18,7 +18,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +25,8 @@ from pathlib import Path
 from pydantic import StrictBool, StrictStr
 
 from desktop_manager.models import JsonValue
-from rig import tracing
+from rig import proc, tracing
+from rig.proc import ProcError
 from rig.typed_json import load_json, try_decode
 
 #: Repo-local LFS filters that check out pointer files instead of fetching content.
@@ -493,7 +493,7 @@ def clone_project(
         msg = f"Already exists: {target_path}"
         raise FileExistsError(msg)
 
-    command = ["git", "clone"]
+    command = ["clone"]
     if skip_lfs:
         for key, value in LFS_SKIP_FILTERS.items():
             command.extend(["-c", f"{key}={value}"])
@@ -501,16 +501,12 @@ def clone_project(
         command.extend(["--branch", branch])
     command.extend([repo_url, str(target_path)])
 
+    # cwd is the clone's parent, so a clone into an untrusted folder is hardened by rig.proc.
     try:
-        tracing.run(command, check=True, capture_output=True, text=True)
-    except subprocess.CalledProcessError as exc:
+        proc.git(*command, cwd=target_path.parent, timeout=None, check=True)
+    except ProcError as exc:
         _cleanup_failed_clone(target_path)
-        match exc:
-            case subprocess.CalledProcessError(stderr=str() as stderr):
-                output = stderr
-            case _:
-                output = str(exc)
-        if sys.platform == "win32" and "invalid path" in output.lower():
+        if sys.platform == "win32" and "invalid path" in exc.ran.err.lower():
             msg = (
                 f"Clone failed for {repo_name}: repository contains Windows-incompatible paths. "
                 f"Use a non-Windows checkout or sanitize the repo history first."
@@ -526,9 +522,8 @@ def ensure_lfs_skip(repo_path: Path) -> bool:
     """Set the LFS skip filters in an existing clone's config; return True if anything changed."""
     changed = False
     for key, value in LFS_SKIP_FILTERS.items():
-        current = tracing.run(["git", "-C", str(repo_path), "config", "--local", "--get", key], capture_output=True)
-        if current.stdout.strip() != value:
-            tracing.run(["git", "-C", str(repo_path), "config", "--local", key, value], check=True, capture_output=True)
+        if proc.git_out("config", "--local", "--get", key, cwd=repo_path) != value:
+            proc.git("config", "--local", key, value, cwd=repo_path, check=True)
             changed = True
     return changed
 

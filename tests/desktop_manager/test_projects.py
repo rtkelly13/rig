@@ -123,7 +123,7 @@ def test_clone_project_runs_git_clone_and_links(monkeypatch, tmp_path: Path) -> 
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: peer_dir)
-    monkeypatch.setattr("desktop_manager.projects.subprocess.run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(
         "desktop_manager.projects.link_project", lambda path, name=None: tmp_path / "projects" / (name or path.name)
     )
@@ -146,7 +146,7 @@ def test_clone_project_with_skip_lfs_writes_skip_filters_into_the_clone(monkeypa
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: peer_dir)
-    monkeypatch.setattr("desktop_manager.projects.subprocess.run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     clone_project("git@github.com:example/vault.git", link=False, skip_lfs=True)
 

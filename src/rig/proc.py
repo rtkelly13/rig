@@ -125,12 +125,12 @@ def run(
 def git(
     *args: str,
     cwd: Path | None = None,
-    timeout: float = GIT_TIMEOUT,
+    timeout: float | None = GIT_TIMEOUT,
     env: Mapping[str, str] | None = None,
     check: bool = False,
     stdin_text: str | None = None,
 ) -> Ran:
-    """Run ``git <args>`` in *cwd*, hardened when *cwd* is under an untrusted folder."""
+    """Run ``git <args>`` in *cwd*, hardened when *cwd* is under an untrusted folder. ``timeout=None`` waits."""
     if is_untrusted(cwd):
         return run(
             ["git", *HARDENING_ARGS, *args],

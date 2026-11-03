@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-import subprocess
-import sys
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -22,6 +20,7 @@ from functools import partial
 from pathlib import Path
 
 from desktop_manager.work.model import BranchRef, Checkout, RepoFacts
+from rig import proc
 from rig.estate import checks, discovery
 from rig.repo_slug import RepoSlug
 
@@ -44,23 +43,8 @@ _TRACK_PART = re.compile(r"(ahead|behind) (\d+)")
 
 
 def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    try:
-        done = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=timeout,
-            creationflags=flags,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 else None
+    ran = proc.git(*args, cwd=cwd, timeout=timeout)
+    return ran.out if ran.ok else None
 
 
 # -- pure parsers ---------------------------------------------------------------

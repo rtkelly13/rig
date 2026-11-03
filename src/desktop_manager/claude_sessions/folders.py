@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from rig import proc
 
 
 @dataclass(frozen=True)
@@ -19,17 +20,8 @@ class FolderFacts:
 
 
 def _git(path: str, *args: str) -> str | None:
-    try:
-        result = subprocess.run(
-            ["git", "-C", path, *args],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return result.stdout.strip() if result.returncode == 0 else None
+    ran = proc.git(*args, cwd=Path(path), timeout=10)
+    return ran.out.strip() if ran.ok else None
 
 
 def folder_facts(path: str) -> FolderFacts:
