@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import datetime as dt
 import pathlib
-import subprocess
 
 from rich.console import Console
 
-from rig import roots
+from rig import proc, roots
 from rig.estate import discovery
 
 
@@ -58,5 +57,5 @@ def one_clone(path: str | None) -> pathlib.Path:
     """Resolve a single clone: the given path, or the repo containing the cwd."""
     if path:
         return pathlib.Path(path).expanduser().resolve()
-    done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
-    return pathlib.Path(done.stdout.strip()) if done.returncode == 0 else pathlib.Path.cwd()
+    top = proc.git_out("rev-parse", "--show-toplevel")
+    return pathlib.Path(top) if top else pathlib.Path.cwd()

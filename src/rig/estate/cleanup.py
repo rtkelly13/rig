@@ -29,11 +29,11 @@ up with prunable entries pointing at nothing.
 from __future__ import annotations
 
 import pathlib
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
+from rig import proc
 from rig.estate.checks import (
     Finding,
     RepoReport,
@@ -41,7 +41,7 @@ from rig.estate.checks import (
     list_worktrees,
     orphaned_count,
 )
-from rig.estate.trim import GIT_WRITE, remove_tree
+from rig.estate.trim import LONG_PATHS, remove_tree
 
 
 class Outcome(StrEnum):
@@ -71,13 +71,10 @@ class _RunResult:
     output: str
 
 
-def _run(args: list[str], cwd: pathlib.Path) -> _RunResult:
-    """Run a command, returning whether it succeeded and its combined output."""
-    try:
-        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False, timeout=120)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return _RunResult(ok=False, output=str(exc))
-    return _RunResult(ok=done.returncode == 0, output=(done.stdout + done.stderr).strip())
+def _git(cwd: pathlib.Path, *args: str) -> _RunResult:
+    """Run git, returning whether it succeeded and its combined output."""
+    ran = proc.git(*args, cwd=cwd, timeout=120)
+    return _RunResult(ok=ran.ok, output=(ran.out + ran.err).strip())
 
 
 def _guard_path(repo: pathlib.Path, path: pathlib.Path) -> str:
@@ -100,7 +97,7 @@ def _guard_path(repo: pathlib.Path, path: pathlib.Path) -> str:
 def _clean_prunable(repo: pathlib.Path, apply: bool) -> Action:
     if not apply:
         return Action("worktree-prunable", str(repo), Outcome.WOULD_CLEAN, "git worktree prune")
-    run = _run([*GIT_WRITE, "worktree", "prune"], repo)
+    run = _git(repo, *LONG_PATHS, "worktree", "prune")
     ok, out = run.ok, run.output
     return Action(
         "worktree-prunable",
@@ -139,7 +136,7 @@ def _clean_branch(
     if branch in live:
         return Action(finding.check, branch, Outcome.REFUSED, "checked out in another worktree")
 
-    only_here = _run(["git", "rev-list", "--count", branch, "--not", "--remotes"], repo).output
+    only_here = _git(repo, "rev-list", "--count", branch, "--not", "--remotes").output
     orphaned = int(only_here) if only_here.isdigit() else 0
 
     authority = "no commits outside a remote"
@@ -156,7 +153,7 @@ def _clean_branch(
     # landed, so -d would refuse a branch just proved safe.
     if not apply:
         return Action(finding.check, branch, Outcome.WOULD_CLEAN, f"{authority} · git branch -D {branch}")
-    run = _run([*GIT_WRITE, "branch", "-D", branch], repo)
+    run = _git(repo, *LONG_PATHS, "branch", "-D", branch)
     ok, out = run.ok, run.output
     return Action(finding.check, branch, Outcome.CLEANED if ok else Outcome.FAILED, out or authority)
 
@@ -200,7 +197,7 @@ def _clean_worktree(
 
     if not apply:
         return Action(finding.check, finding.subject, Outcome.WOULD_CLEAN, f"git worktree remove {path}")
-    run = _run([*GIT_WRITE, "worktree", "remove", str(path)], repo)
+    run = _git(repo, *LONG_PATHS, "worktree", "remove", str(path))
     ok, out = run.ok, run.output
     return Action(finding.check, finding.subject, Outcome.CLEANED if ok else Outcome.FAILED, out or "removed")
 

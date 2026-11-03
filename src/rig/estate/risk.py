@@ -23,18 +23,10 @@ branches share history.
 from __future__ import annotations
 
 import pathlib
-import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-
-def _git(args: list[str], cwd: pathlib.Path) -> str:
-    """Run a git command, returning stdout. Empty on any failure."""
-    try:
-        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
+from rig import proc
 
 
 @dataclass(frozen=True)
@@ -67,7 +59,7 @@ class Exposure:
 
 def local_only_commits(repo: pathlib.Path) -> int:
     """Return distinct commits reachable locally and present on no remote."""
-    out = _git(["rev-list", "--count", "--all", "--not", "--remotes"], repo)
+    out = proc.git_out("rev-list", "--count", "--all", "--not", "--remotes", cwd=repo)
     return int(out) if out.isdigit() else 0
 
 
@@ -78,10 +70,12 @@ def unpushed_branches(repo: pathlib.Path) -> tuple[str, ...]:
     does not. One `rev-list` per branch, so this is the expensive half of the
     check and callers may skip it.
     """
-    names = [n for n in _git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], repo).splitlines() if n]
+    names = [
+        n for n in proc.git_out("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=repo).splitlines() if n
+    ]
     carrying: list[str] = []
     for name in names:
-        count = _git(["rev-list", "--count", name, "--not", "--remotes"], repo)
+        count = proc.git_out("rev-list", "--count", name, "--not", "--remotes", cwd=repo)
         if count.isdigit() and int(count) > 0:
             carrying.append(name)
     return tuple(carrying)
@@ -89,10 +83,10 @@ def unpushed_branches(repo: pathlib.Path) -> tuple[str, ...]:
 
 def inspect_exposure(repo: pathlib.Path, *, per_branch: bool = True) -> Exposure:
     """Measure one clone's irreplaceable state."""
-    remotes = _git(["remote"], repo)
-    origin = _git(["remote", "get-url", "origin"], repo)
-    dirty = len([line for line in _git(["status", "--porcelain"], repo).splitlines() if line.strip()])
-    stashes = len([line for line in _git(["stash", "list"], repo).splitlines() if line.strip()])
+    remotes = proc.git_out("remote", cwd=repo)
+    origin = proc.git_out("remote", "get-url", "origin", cwd=repo)
+    dirty = len([line for line in proc.git_out("status", "--porcelain", cwd=repo).splitlines() if line.strip()])
+    stashes = len([line for line in proc.git_out("stash", "list", cwd=repo).splitlines() if line.strip()])
     return Exposure(
         repo=repo,
         local_only_commits=local_only_commits(repo),

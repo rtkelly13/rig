@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import subprocess
 import sys
 from dataclasses import dataclass
 
@@ -41,7 +40,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rig import roots
+from rig import proc, roots
 from rig.estate import apps as apps_mod
 from rig.estate import apps_windows, discovery, locate, orca_cli, shelve_cli, tiers_cli, volume_report
 from rig.estate import downloads as downloads_mod
@@ -320,12 +319,8 @@ def _reclaim_one(
             return _ReclaimOutcome("only copy", "yellow")
         if not apply:
             return _ReclaimOutcome("would remove", "cyan")
-        done = subprocess.run(
-            [*trim_mod.GIT_WRITE, "worktree", "remove", str(entry.path)], cwd=clone, capture_output=True, check=False
-        )
-        return (
-            _ReclaimOutcome("removed", "bold green") if done.returncode == 0 else _ReclaimOutcome("failed", "bold red")
-        )
+        done = proc.git(*trim_mod.LONG_PATHS, "worktree", "remove", str(entry.path), cwd=clone)
+        return _ReclaimOutcome("removed", "bold green") if done.ok else _ReclaimOutcome("failed", "bold red")
 
     if clone.resolve() not in entry.path.resolve().parents:
         return _ReclaimOutcome("outside clone", "bold red")
@@ -546,16 +541,9 @@ def sync(
     with console.status("fetching…") as status:
         for clone in clones:
             status.update(f"fetching {clone.name}")
-            done = subprocess.run(
-                ["git", "fetch", "--prune", "--quiet"],
-                cwd=clone,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=120,
-            )
-            if done.returncode != 0:
-                failed.append(f"{clone.name}: {(done.stderr or '').strip().splitlines()[-1:] or ['failed']}")
+            done = proc.git("fetch", "--prune", "--quiet", cwd=clone, timeout=120)
+            if not done.ok:
+                failed.append(f"{clone.name}: {done.err.strip().splitlines()[-1:] or ['failed']}")
     console.print(f"[bold green]✓ Fetched {len(clones) - len(failed)} of {len(clones)} clones.[/bold green]")
     for line in failed:
         console.print(f"  [yellow]{line}[/yellow]")

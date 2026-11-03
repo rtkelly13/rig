@@ -194,12 +194,12 @@ def test_github_is_not_asked_when_no_worktree_needs_it(clone: pathlib.Path) -> N
 
 def test_a_clone_git_refuses_to_read_is_one_decision(monkeypatch: pytest.MonkeyPatch, clone: pathlib.Path) -> None:
     def refuse(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if argv[:3] == ["git", "-C", str(clone)] and "rev-parse" in argv:
+        if argv[:2] == ["git", "rev-parse"] and kwargs.get("cwd") == clone:
             message = f"fatal: detected dubious ownership in repository at '{clone.as_posix()}'\n"
             return subprocess.CompletedProcess(argv, 128, "", message)
         return _real_run(argv, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType, reportUnknownVariableType]
 
-    monkeypatch.setattr(decisions.subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "run", refuse)
 
     found = decisions.collect(clone.parent, pull_requests=lambda _: {}, now=LATER)
 

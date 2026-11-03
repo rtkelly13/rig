@@ -12,13 +12,13 @@ answer: deleted is not archived, and only a human should decide about it.
 from __future__ import annotations
 
 import re
-import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Annotated
 
 from pydantic import Field
 
+from rig import proc
 from rig.typed_json import Lenient, try_decode_json
 
 type GraphQL = Callable[[str], str | None]
@@ -41,13 +41,7 @@ class _Reply:
 
 def run_gh(query: str) -> str | None:
     """`gh api graphql`'s stdout. It exits non-zero when any repo is missing but still prints the rest."""
-    try:
-        done = subprocess.run(
-            ["gh", "api", "graphql", "-f", f"query={query}"], capture_output=True, text=True, check=False, timeout=60
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout or None
+    return proc.gh("api", "graphql", "-f", f"query={query}", timeout=60).out or None
 
 
 def build_query(slugs: Iterable[str]) -> str:

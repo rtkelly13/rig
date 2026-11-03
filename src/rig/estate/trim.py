@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from rig import proc
 from rig.estate.checks import list_worktrees
 from rig.estate.disksize import Measure, measure
 
@@ -121,13 +122,10 @@ def _walk(root: pathlib.Path) -> Iterator[_Found]:
 
 def _git_lines(cwd: pathlib.Path, args: list[str]) -> list[str] | None:
     """Output lines of a git command; None when git failed (1 is a valid "no match")."""
-    try:
-        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=60)
-    except (OSError, subprocess.SubprocessError):
+    ran = proc.git(*args, cwd=cwd, timeout=60)
+    if ran.code not in {0, 1}:
         return None
-    if done.returncode not in (0, 1):
-        return None
-    return [line.strip().rstrip("/") for line in done.stdout.splitlines() if line.strip()]
+    return [line.strip().rstrip("/") for line in ran.out.splitlines() if line.strip()]
 
 
 def refusal(root: pathlib.Path, path: pathlib.Path, *, ignored: bool) -> str:
@@ -249,7 +247,8 @@ def _allow_delete_child(directory: str) -> None:
 #: git for anything that deletes or moves files. Windows git stops at 260
 #: characters without `core.longpaths`, part-way through a tree: a worktree
 #: holding `node_modules` is unregistered first and then left half-deleted.
-GIT_WRITE = ("git", "-c", "core.longpaths=true")
+#: Prepended to git writes, so a write never stops part-way through a tree with long paths.
+LONG_PATHS: tuple[str, ...] = ("-c", "core.longpaths=true")
 
 
 def long_path(path: pathlib.Path) -> str:

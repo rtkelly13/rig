@@ -24,10 +24,11 @@ from __future__ import annotations
 import datetime as dt
 import os
 import pathlib
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+
+from rig import proc
 
 DEFAULT_STALE_AFTER = dt.timedelta(days=14)
 
@@ -52,15 +53,6 @@ class Finding:
     fix: str = ""
     #: True when `cleanup.py` is willing to act on it under `--apply`.
     actionable: bool = False
-
-
-def _git(args: list[str], cwd: pathlib.Path) -> str:
-    """Run a git command, returning stdout. Empty string on any failure."""
-    try:
-        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 # ---------------------------------------------------------------------------
@@ -159,12 +151,12 @@ def parse_worktrees(porcelain: str) -> list[Worktree]:
 
 def list_worktrees(repo: pathlib.Path) -> list[Worktree]:
     """Return the worktrees registered against *repo*."""
-    return parse_worktrees(_git(["worktree", "list", "--porcelain"], repo))
+    return parse_worktrees(proc.git_out("worktree", "list", "--porcelain", cwd=repo))
 
 
 def is_dirty(path: pathlib.Path) -> bool:
     """Return True if *path* has uncommitted changes, staged or not."""
-    return bool(_git(["status", "--porcelain"], path))
+    return bool(proc.git_out("status", "--porcelain", cwd=path))
 
 
 def unpushed_count(path: pathlib.Path) -> int:
@@ -173,7 +165,7 @@ def unpushed_count(path: pathlib.Path) -> int:
     Kept for callers that want "ahead of upstream", but **not the right measure
     of risk** — see `orphaned_count`.
     """
-    out = _git(["rev-list", "--count", "@{upstream}..HEAD"], path)
+    out = proc.git_out("rev-list", "--count", "@{upstream}..HEAD", cwd=path)
     return int(out) if out.isdigit() else 0
 
 
@@ -187,7 +179,7 @@ def orphaned_count(path: pathlib.Path) -> int:
     `temp/feat-headless-table` reported 4 ahead and 0 orphaned — a refusal for
     nothing.
     """
-    out = _git(["rev-list", "--count", "HEAD", "--not", "--remotes"], path)
+    out = proc.git_out("rev-list", "--count", "HEAD", "--not", "--remotes", cwd=path)
     return int(out) if out.isdigit() else 0
 
 
@@ -340,8 +332,8 @@ def parse_branches(for_each_ref: str, *, current: str, worktree_branches: set[st
 def list_branches(repo: pathlib.Path) -> list[LocalBranch]:
     """Return the local branches of *repo*."""
     fmt = "%(refname)\t%(upstream)\t%(upstream:track)"
-    raw = _git(["for-each-ref", f"--format={fmt}", "refs/heads"], repo)
-    current = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo)
+    raw = proc.git_out("for-each-ref", f"--format={fmt}", "refs/heads", cwd=repo)
+    current = proc.git_out("rev-parse", "--abbrev-ref", "HEAD", cwd=repo)
     elsewhere = {t.branch for t in list_worktrees(repo) if t.branch and not t.is_main}
     return parse_branches(raw, current=current, worktree_branches=elsewhere)
 
@@ -352,17 +344,7 @@ def merged_by_ancestry(repo: pathlib.Path, branch: str, *, base: str = "origin/m
     True only for merge-commit and fast-forward landings. A squash merge leaves
     no ancestry, which is why a False here means "unknown", not "unmerged".
     """
-    try:
-        done = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", branch, base],
-            cwd=repo,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
+    return proc.git("merge-base", "--is-ancestor", branch, base, cwd=repo).ok
 
 
 def check_branches(
@@ -543,17 +525,8 @@ def check_temp(
 
 def _is_ignored(repo: pathlib.Path, path: pathlib.Path) -> bool:
     """Return True if git ignores *path*."""
-    try:
-        done = subprocess.run(
-            ["git", "check-ignore", "-q", str(path)],
-            cwd=repo,
-            capture_output=True,
-            check=False,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return True  # cannot tell; do not cry wolf
-    return done.returncode == 0
+    ran = proc.git("check-ignore", "-q", str(path), cwd=repo, timeout=15)
+    return ran.ok or ran.code in {proc.NOT_FOUND, proc.TIMED_OUT}  # cannot tell; do not cry wolf
 
 
 def _human(size: int) -> str:
@@ -575,7 +548,7 @@ def check_repo_state(repo: pathlib.Path) -> list[Finding]:
     """Report stashes, a detached HEAD, and common gitignore drift on the checkout itself."""
     findings: list[Finding] = []
 
-    stashes = [line for line in _git(["stash", "list"], repo).splitlines() if line.strip()]
+    stashes = [line for line in proc.git_out("stash", "list", cwd=repo).splitlines() if line.strip()]
     if stashes:
         findings.append(
             Finding(
@@ -591,7 +564,7 @@ def check_repo_state(repo: pathlib.Path) -> list[Finding]:
             )
         )
 
-    if _git(["rev-parse", "--abbrev-ref", "HEAD"], repo) == "HEAD":
+    if proc.git_out("rev-parse", "--abbrev-ref", "HEAD", cwd=repo) == "HEAD":
         findings.append(
             Finding(
                 check="detached-head",

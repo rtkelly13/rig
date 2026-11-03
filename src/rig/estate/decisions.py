@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import os
 import pathlib
-import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -39,6 +38,7 @@ from functools import partial
 
 from pydantic import TypeAdapter
 
+from rig import proc
 from rig.estate import discovery
 from rig.estate.checks import Worktree, is_dirty, list_worktrees, orphaned_count
 from rig.estate.disksize import footprint
@@ -89,17 +89,8 @@ def github_pull_requests(clone: pathlib.Path) -> Mapping[str, PullRequest] | Non
 
 def is_dubious(path: pathlib.Path) -> bool:
     """True when git refuses to read *path* because someone else owns it."""
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--git-dir"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode != 0 and "dubious ownership" in done.stderr
+    ran = proc.git("rev-parse", "--git-dir", cwd=path)
+    return not ran.ok and "dubious ownership" in ran.err
 
 
 def _size(path: pathlib.Path) -> int:

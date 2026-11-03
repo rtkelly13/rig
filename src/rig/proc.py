@@ -86,9 +86,12 @@ def run(
     timeout: float | None = None,
     env: Mapping[str, str] | None = None,
     check: bool = False,
+    stdin_text: str | None = None,
     scope: str = "rig.proc",
 ) -> Ran:
     """Run *argv* and capture its output. *env* adds to the inherited environment rather than replacing it.
+
+    stdin is closed unless *stdin_text* is given, which is written to it instead.
 
     A missing executable gives code 127 and a timeout code 124, as a shell would report them.
     """
@@ -101,7 +104,8 @@ def run(
             timeout=timeout,
             cwd=cwd,
             env={**os.environ, **env} if env else None,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if stdin_text is None else None,
+            input_text=stdin_text,
             encoding="utf-8",
             errors="replace",
             creationflags=flags,
@@ -124,6 +128,7 @@ def git(
     timeout: float = GIT_TIMEOUT,
     env: Mapping[str, str] | None = None,
     check: bool = False,
+    stdin_text: str | None = None,
 ) -> Ran:
     """Run ``git <args>`` in *cwd*, hardened when *cwd* is under an untrusted folder."""
     if is_untrusted(cwd):
@@ -133,9 +138,18 @@ def git(
             timeout=timeout,
             env={**(env or {}), **HARDENING_ENV},
             check=check,
+            stdin_text=stdin_text,
             scope="rig.proc.git",
         )
-    return run(["git", *args], cwd=cwd, timeout=timeout, env=env, check=check, scope="rig.proc.git")
+    return run(
+        ["git", *args], cwd=cwd, timeout=timeout, env=env, check=check, stdin_text=stdin_text, scope="rig.proc.git"
+    )
+
+
+def git_out(*args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT) -> str:
+    """What ``git <args>`` prints, stripped; empty when it fails."""
+    ran = git(*args, cwd=cwd, timeout=timeout)
+    return ran.out.strip() if ran.ok else ""
 
 
 def git_lines(*args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT) -> list[str] | None:

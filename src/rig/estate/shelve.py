@@ -35,11 +35,11 @@ import json
 import os
 import pathlib
 import re
-import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 
+from rig import proc
 from rig.estate.checks import Worktree, list_worktrees
 from rig.estate.reclaim import CATEGORIES
 from rig.estate.shelf_store import PREFIX, REF_ROOT, REMOTE, Done, git_out, run_git
@@ -218,27 +218,13 @@ def parse_status(porcelain_z: str) -> Porcelain:
 
 
 def read_status(path: pathlib.Path) -> Status:
-    raw = subprocess.run(
-        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-        cwd=path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    ).stdout
+    raw = proc.git("status", "--porcelain", "-z", "--untracked-files=all", cwd=path).out
     porcelain = parse_status(raw)
     ignored = [
         p
-        for p in subprocess.run(
-            ["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
-            cwd=path,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        ).stdout.split("\0")
+        for p in proc.git(
+            "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", cwd=path
+        ).out.split("\0")
         if p
     ]
     return Status(changed=porcelain.changed, untracked=porcelain.untracked, ignored=ignored)
@@ -578,22 +564,10 @@ def _marker(plan: Plan, now: dt.datetime) -> str:
         pr=plan.pr,
         at=now,
     )
-    try:
-        done = subprocess.run(
-            ["git", "commit-tree", tree, "-p", plan.head, "-F", "-"],
-            cwd=plan.path,
-            input=text,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=60,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(f"git commit-tree: {exc}") from exc
-    if done.returncode != 0:
-        raise RuntimeError(f"git commit-tree: {done.stderr.strip()}")
-    return done.stdout.strip()
+    done = proc.git("commit-tree", tree, "-p", plan.head, "-F", "-", cwd=plan.path, timeout=60, stdin_text=text)
+    if not done.ok:
+        raise RuntimeError(f"git commit-tree: {done.err.strip()}")
+    return done.out.strip()
 
 
 def _on_remote(clone: pathlib.Path, ref: str, sha: str) -> bool:

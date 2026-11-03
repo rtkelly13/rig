@@ -7,13 +7,12 @@ so listing, pruning and restoring need nothing but the ref.
 
 from __future__ import annotations
 
-import os
 import pathlib
-import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from rig.estate.trim import GIT_WRITE
+from rig import proc
+from rig.estate.trim import LONG_PATHS
 from rig.typed_json import JsonValue, decode
 
 PREFIX = "TEMP-SHELVED:"
@@ -31,23 +30,10 @@ class Done:
 
 def run_git(args: Sequence[str], cwd: pathlib.Path, *, env: Mapping[str, str] | None = None) -> Done:
     """Run git with long paths on, so a write never stops part-way through a tree. Never raises."""
-    try:
-        done = subprocess.run(
-            [*GIT_WRITE, *args],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=300,
-            env={**os.environ, **env} if env else None,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return Done(ok=False, detail=str(exc))
-    if done.returncode != 0:
-        return Done(ok=False, detail=(done.stderr or done.stdout).strip())
-    return Done(ok=True, detail=done.stdout.strip())
+    ran = proc.git(*LONG_PATHS, *args, cwd=cwd, timeout=300, env=env)
+    if not ran.ok:
+        return Done(ok=False, detail=(ran.err or ran.out).strip())
+    return Done(ok=True, detail=ran.out.strip())
 
 
 def git_out(args: Sequence[str], cwd: pathlib.Path) -> str:

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from rig import proc
 from rig.typed_json import decode, load_json
 
 OS_MULTIPLIERS = {
@@ -143,17 +142,11 @@ def parse_run_telemetry(
 
 def fetch_repo_runs_via_gh(repo_slug: str, limit: int = 20) -> tuple[RawRunRecord, ...]:
     """Fetch recent workflow runs for a repo using gh api."""
-    cmd = [
-        "gh",
-        "api",
-        f"repos/{repo_slug}/actions/runs?per_page={limit}",
-    ]
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False, creationflags=flags)
-    if res.returncode != 0:
+    res = proc.gh("api", f"repos/{repo_slug}/actions/runs?per_page={limit}")
+    if not res.ok:
         return ()
     try:
-        parsed = load_json(res.stdout)
+        parsed = load_json(res.out)
         resp = decode(RawRunsResponse, parsed)
         return resp.workflow_runs
     except (ValueError, TypeError):
@@ -162,17 +155,11 @@ def fetch_repo_runs_via_gh(repo_slug: str, limit: int = 20) -> tuple[RawRunRecor
 
 def fetch_run_jobs_via_gh(repo_slug: str, run_id: int) -> tuple[RawJobRecord, ...]:
     """Fetch jobs for a specific workflow run using gh api."""
-    cmd = [
-        "gh",
-        "api",
-        f"repos/{repo_slug}/actions/runs/{run_id}/jobs",
-    ]
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False, creationflags=flags)
-    if res.returncode != 0:
+    res = proc.gh("api", f"repos/{repo_slug}/actions/runs/{run_id}/jobs")
+    if not res.ok:
         return ()
     try:
-        parsed = load_json(res.stdout)
+        parsed = load_json(res.out)
         resp = decode(RawJobsResponse, parsed)
         return resp.jobs
     except (ValueError, TypeError):

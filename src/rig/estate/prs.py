@@ -24,15 +24,14 @@ Two passes, because "most recent 200" and "mine" are different windows:
 from __future__ import annotations
 
 import pathlib
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
 from pydantic import Field
 
+from rig import proc
 from rig.repo_slug import RepoSlug
-from rig.typed_json import try_decode_json
 
 #: One GraphQL page. GitHub caps `first` at 100.
 PAGE = 100
@@ -135,34 +134,16 @@ class _MineResponse:
         return self.data.search if self.data else None
 
 
-def _gh_json[T](kind: type[T], args: list[str], cwd: pathlib.Path, timeout: int) -> T | None:
-    """Run one `gh` call and decode its JSON stdout. Returns None on any failure."""
-    try:
-        done = subprocess.run(
-            ["gh", *args],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode != 0 or not done.stdout.strip():
-        return None
-    return try_decode_json(kind, done.stdout)
-
-
 type _Extract = Callable[[list[str], pathlib.Path], _Connection | None]
 
 
 def _recent(args: list[str], cwd: pathlib.Path) -> _Connection | None:
-    response = _gh_json(_RecentResponse, ["api", "graphql", *args], cwd, timeout=60)
+    response = proc.gh_json(_RecentResponse, "api", "graphql", *args, cwd=cwd, timeout=60)
     return response.connection if response else None
 
 
 def _mine(args: list[str], cwd: pathlib.Path) -> _Connection | None:
-    response = _gh_json(_MineResponse, ["api", "graphql", *args], cwd, timeout=60)
+    response = proc.gh_json(_MineResponse, "api", "graphql", *args, cwd=cwd, timeout=60)
     return response.connection if response else None
 
 
@@ -206,18 +187,8 @@ def _paged(query: str, base: list[str], extract: _Extract, cwd: pathlib.Path, li
 
 def origin_slug(repo: pathlib.Path) -> RepoSlug | None:
     """Return the clone's origin owner and name, or None when origin is not a GitHub remote."""
-    try:
-        done = subprocess.run(
-            ["git", "remote", "get-url", "origin"],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return RepoSlug.from_remote(done.stdout) if done.returncode == 0 else None
+    ran = proc.git("remote", "get-url", "origin", cwd=repo, timeout=10)
+    return RepoSlug.from_remote(ran.out) if ran.ok else None
 
 
 def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bool = True) -> dict[str, PullRequest]:

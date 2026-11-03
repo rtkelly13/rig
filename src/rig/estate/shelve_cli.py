@@ -10,13 +10,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
-import subprocess
 from dataclasses import dataclass, field
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+from rig import proc
 from rig.estate import locate, shelf_store
 from rig.estate import shelve as shelve_mod
 from rig.estate.checks import Worktree, list_worktrees
@@ -51,16 +51,10 @@ def _parse_duration(text: str) -> dt.timedelta:
 
 def _clone_of(path: pathlib.Path) -> pathlib.Path | None:
     """The clone a worktree belongs to, via its common git dir."""
-    done = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
+    out = proc.git_out("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=path)
+    if not out:
         return None
-    common = pathlib.Path(done.stdout.strip())
+    common = pathlib.Path(out)
     return common.parent if common.name == ".git" else common
 
 
@@ -273,13 +267,7 @@ class _ShelvedRow:
 
 
 def _default_branch(clone: pathlib.Path) -> str:
-    head = subprocess.run(
-        ["git", "symbolic-ref", "--short", f"refs/remotes/{shelf_store.REMOTE}/HEAD"],
-        cwd=clone,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
+    head = proc.git_out("symbolic-ref", "--short", f"refs/remotes/{shelf_store.REMOTE}/HEAD", cwd=clone)
     return head.removeprefix(f"{shelf_store.REMOTE}/") or "main"
 
 
