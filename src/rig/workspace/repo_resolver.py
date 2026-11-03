@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -27,20 +26,11 @@ from typing import Annotated
 from pydantic import Field
 
 from rig.github_prs import GhRunner, run_gh
+from rig.repo_slug import RepoSlug
 from rig.typed_json import try_decode_json
 
 DEFAULT_CACHE_FILE = Path.home() / ".estate-repo-names.json"
 DEFAULT_TTL = dt.timedelta(hours=24)
-
-_GITHUB_URL = re.compile(r"github\.com[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
-
-
-@dataclass(frozen=True, slots=True)
-class RepoSlug:
-    """GitHub repository owner and name."""
-
-    owner: str
-    name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,20 +105,6 @@ class _GqlRepoNode:
 @dataclass(frozen=True, slots=True)
 class _GqlResponse:
     data: dict[str, _GqlRepoNode | None] | None = None
-
-
-def parse_github_owner_and_name(url: str | None) -> RepoSlug | None:
-    """Extracts RepoSlug from a GitHub clone or remote URL.
-
-    Handles SSH (git@github.com:owner/repo.git), HTTPS (https://github.com/owner/repo),
-    and ssh:// URLs. Returns None for non-GitHub or invalid URLs.
-    """
-    if not url:
-        return None
-    match = _GITHUB_URL.search(url.strip())
-    if not match:
-        return None
-    return RepoSlug(owner=match.group("owner"), name=match.group("name"))
 
 
 def build_batch_query(slugs: Sequence[RepoSlug]) -> str:
@@ -370,7 +346,7 @@ def check_repo_folder(
             detail="No remote origin URL configured or not a git repository",
         )
 
-    parsed = parse_github_owner_and_name(identity.origin_url)
+    parsed = RepoSlug.from_remote(identity.origin_url)
     if not parsed:
         return RepoFolderCheck(
             repo_path=check_path,
@@ -471,7 +447,7 @@ def check_estate_repos(
         identity = get_repo_root_and_origin(item)
         if not identity.origin_url:
             continue
-        parsed = parse_github_owner_and_name(identity.origin_url)
+        parsed = RepoSlug.from_remote(identity.origin_url)
         if not parsed:
             continue
         repos.append(EstateRepoItem(path=item, owner=parsed.owner, name=parsed.name))

@@ -13,11 +13,12 @@ import duckdb
 from rig.connectivity.dag import condense
 from rig.connectivity.manifests import canonical, read_inventory
 from rig.connectivity.models import Consumption, Dependency, Graph, Project, Publication
+from rig.repo_slug import RepoSlug
 from rig.typed_json import decode, decode_json
 from rig.workspace.engine import config_file_path, estate_root_path, load_managed_specs
 from rig.workspace.layout import project_dir
 from rig.workspace.packages import load_package_bindings
-from rig.workspace.repo_resolver import get_repo_root_and_origin, parse_github_owner_and_name
+from rig.workspace.repo_resolver import get_repo_root_and_origin
 
 _LOCK = threading.RLock()
 
@@ -41,7 +42,7 @@ class PackageIdentity:
 
 def slug(value: str) -> str:
     """Normalize only validated GitHub identities; unknown URLs never become invented nodes."""
-    identity = parse_github_owner_and_name(value)
+    identity = RepoSlug.from_remote(value)
     return f"{identity.owner}/{identity.name}".lower() if identity else value.lower().removesuffix(".git")
 
 

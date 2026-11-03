@@ -23,6 +23,7 @@ from pathlib import Path
 
 from desktop_manager.work.model import BranchRef, Checkout, RepoFacts
 from rig.estate import checks, discovery
+from rig.repo_slug import RepoSlug
 
 DEFAULT_WORKERS = 16
 #: Bound on the commits-on-no-remote listing. A clone with no remote would otherwise list its whole history.
@@ -40,7 +41,6 @@ _REF_FORMAT = _FIELD.join(
     ]
 )
 _TRACK_PART = re.compile(r"(ahead|behind) (\d+)")
-_GITHUB_URL = re.compile(r"github\.com[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
 
 
 def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
@@ -168,12 +168,6 @@ def parse_refs(output: str, unpushed: Mapping[str, int] | None = None) -> RefSca
     return RefScan(branches=tuple(branches), default_branch=default_branch)
 
 
-def parse_github_slug(url: str) -> str:
-    """`owner/name` from a GitHub remote URL (https or ssh); empty for anything else."""
-    match = _GITHUB_URL.search(url.strip())
-    return f"{match.group('owner')}/{match.group('name')}" if match else ""
-
-
 def repo_display_name(repo: Path, root: Path) -> str:
     try:
         return repo.relative_to(root).as_posix()
@@ -212,7 +206,8 @@ def read_repo(repo: Path, root: Path) -> RepoFacts:
 
 
 def read_slug(repo: Path) -> str:
-    return parse_github_slug(_git(["remote", "get-url", "origin"], repo, timeout=10) or "")
+    slug = RepoSlug.from_remote(_git(["remote", "get-url", "origin"], repo, timeout=10))
+    return slug.full_name if slug else ""
 
 
 def read_slugs(repos: Iterable[Path], *, workers: int = DEFAULT_WORKERS) -> dict[Path, str]:

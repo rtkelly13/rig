@@ -8,33 +8,18 @@ import subprocess
 from pathlib import Path
 
 from rig.github_prs import GhResult
+from rig.repo_slug import RepoSlug
 from rig.workspace.repo_resolver import (
     CacheEntry,
     CanonicalRepo,
-    RepoSlug,
     build_batch_query,
     check_estate_repos,
     check_repo_folder,
     parse_batch_response,
-    parse_github_owner_and_name,
     read_cache,
     resolve_canonical_repos,
     write_cache,
 )
-
-
-def test_parse_github_owner_and_name() -> None:
-    assert parse_github_owner_and_name("git@github.com:rtkelly13/rig.git") == RepoSlug("rtkelly13", "rig")
-    assert parse_github_owner_and_name("git@github.com:rtkelly13/shared-utilities.git") == RepoSlug(
-        "rtkelly13",
-        "shared-utilities",
-    )
-    assert parse_github_owner_and_name("https://github.com/rtkelly13/rig") == RepoSlug("rtkelly13", "rig")
-    assert parse_github_owner_and_name("https://github.com/rtkelly13/rig.git/") == RepoSlug("rtkelly13", "rig")
-    assert parse_github_owner_and_name("ssh://git@github.com/rtkelly13/rig.git") == RepoSlug("rtkelly13", "rig")
-    assert parse_github_owner_and_name("local/my-repo") is None
-    assert parse_github_owner_and_name(None) is None
-    assert parse_github_owner_and_name("git@gitlab.com:rtkelly13/rig.git") is None
 
 
 def test_build_batch_query() -> None:

@@ -11,15 +11,15 @@ from __future__ import annotations
 
 import pathlib
 
+from rig.repo_slug import RepoSlug
 from rig.roots import ORG_OWNERS
-from rig.workspace.repo_resolver import parse_github_owner_and_name
 
 _ORG_FOLDER_BY_OWNER = {org.lower(): org for org in ORG_OWNERS}
 
 
 def org_folder(repo: str) -> str | None:
     """The org folder a repo belongs in, or None when it belongs in the estate root."""
-    slug = parse_github_owner_and_name(repo)
+    slug = RepoSlug.from_remote(repo)
     if slug is None:
         return None
     return _ORG_FOLDER_BY_OWNER.get(slug.owner.lower())

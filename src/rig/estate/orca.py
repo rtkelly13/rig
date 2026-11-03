@@ -42,8 +42,8 @@ from enum import StrEnum
 
 from rig import roots
 from rig.estate.orca_runtime import Group, OrcaRuntime, Remote, Repo
+from rig.repo_slug import RepoSlug
 from rig.typed_json import decode_json
-from rig.workspace.packages import repo_slug
 
 #: GitHub accounts whose repos make up the personal estate (lowercase).
 ESTATE_OWNERS = frozenset({"rtkelly13", "rtkelly-labs", "resultful"})
@@ -122,7 +122,8 @@ def load_declared(config: pathlib.Path) -> list[Declared]:
     managed = decode_json(_Managed, config.read_text(encoding="utf-8"))
     declared: list[Declared] = []
     for entry in managed.projects:
-        slug = repo_slug(entry.repo)
+        parsed = RepoSlug.from_remote(entry.repo)
+        slug = parsed.full_name if parsed else None
         if (entry.enabled or entry.archived) and slug is not None:
             group = entry.orca.group.strip("/") if entry.orca else None
             declared.append(Declared(entry.name, entry.repo, slug, group, archived=entry.archived))
@@ -145,10 +146,8 @@ class Registration:
 
 
 def _slug_of(remote: Remote | None) -> str | None:
-    key = remote.canonical_key if remote else None
-    if not key or not key.lower().startswith("github.com/"):
-        return None
-    return key[len("github.com/") :].lower()
+    slug = RepoSlug.from_remote(remote.canonical_key) if remote else None
+    return slug.key if slug else None
 
 
 def registration(repo: Repo) -> Registration:

@@ -8,7 +8,8 @@ from collections.abc import Iterator
 import pytest
 
 from rig.estate import prs
-from rig.estate.prs import PullRequest, RepoSlug
+from rig.estate.prs import PullRequest
+from rig.repo_slug import RepoSlug
 
 pytestmark = pytest.mark.ci
 
@@ -22,7 +23,7 @@ def _node(number: int, state: str, head: str) -> dict[str, object]:
 
 
 class FakeGh:
-    """Answers `gh` calls in order: the repo view first, then each GraphQL page."""
+    """Answers calls in order: `git remote get-url origin` first, then each `gh` GraphQL page."""
 
     def __init__(self, *stdouts: str, returncode: int = 0) -> None:
         self._stdouts: Iterator[str] = iter(stdouts)
@@ -34,7 +35,7 @@ class FakeGh:
         return subprocess.CompletedProcess(args, self._returncode, next(self._stdouts, ""), "")
 
 
-_VIEW = json.dumps({"owner": {"login": "octo"}, "name": "repo"})
+_VIEW = "git@github.com:octo/repo.git\n"
 
 
 def _recent(page: dict[str, object]) -> str:
@@ -45,14 +46,21 @@ def _mine(page: dict[str, object]) -> str:
     return json.dumps({"data": {"search": page}})
 
 
-def test_origin_slug_reads_owner_and_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(subprocess, "run", FakeGh(_VIEW))
+def test_origin_slug_reads_the_origin_remote_without_gh(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeGh(_VIEW)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert prs.origin_slug(pathlib.Path()) == RepoSlug(owner="octo", name="repo")
+    assert fake.calls == [["git", "remote", "get-url", "origin"]]
 
 
-@pytest.mark.parametrize("stdout", ["", "not json", json.dumps({"owner": {}, "name": "repo"}), json.dumps([1])])
-def test_origin_slug_is_none_when_gh_cannot_tell(monkeypatch: pytest.MonkeyPatch, stdout: str) -> None:
+@pytest.mark.parametrize("stdout", ["", "https://gitlab.com/octo/repo.git", "/srv/git/repo"])
+def test_origin_slug_is_none_without_a_github_origin(monkeypatch: pytest.MonkeyPatch, stdout: str) -> None:
     monkeypatch.setattr(subprocess, "run", FakeGh(stdout))
+    assert prs.origin_slug(pathlib.Path()) is None
+
+
+def test_origin_slug_is_none_when_git_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess, "run", FakeGh(_VIEW, returncode=2))
     assert prs.origin_slug(pathlib.Path()) is None
 
 

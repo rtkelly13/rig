@@ -38,6 +38,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal, Protocol
 
+from rig.repo_slug import RepoSlug
 from rig.typed_json import Lenient, decode_json, try_decode_json
 from rig.workspace.layout import project_dir
 from rig.workspace.nuget_governance import (
@@ -50,7 +51,6 @@ from rig.workspace.package_versions import is_ahead, is_stable_version, version_
 Registry = Literal["npm", "nuget"]
 AuthMode = Literal["oidc", "token"]
 
-_SLUG = re.compile(r"github\.com[:/]+([^/\s]+)/([^/\s#?]+?)(?:\.git)?/?$", re.IGNORECASE)
 _ID_TOKEN_WRITE = re.compile(r"^\s*id-token:\s*write\b", re.MULTILINE)
 _TOKEN_SECRET = re.compile(r"secrets\.(NPM_TOKEN|NODE_AUTH_TOKEN|NUGET_API_KEY|NUGET_TOKEN)\b")
 
@@ -192,8 +192,8 @@ def load_package_bindings(cfg: Path) -> list[PackageBinding]:
 
 def repo_slug(url: str) -> str | None:
     """``git@github.com:o/r.git``, ``git+https://github.com/o/r.git`` and friends -> ``o/r``."""
-    match = _SLUG.search(url.strip())
-    return f"{match.group(1)}/{match.group(2)}" if match else None
+    slug = RepoSlug.from_remote(url)
+    return slug.full_name if slug else None
 
 
 def _same(a: str | None, b: str | None) -> bool:

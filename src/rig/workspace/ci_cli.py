@@ -14,6 +14,7 @@ from rig.estate.ci_telemetry import (
     fetch_run_jobs_via_gh,
     parse_run_telemetry,
 )
+from rig.repo_slug import RepoSlug
 from rig.workspace.engine import estate_root_path, load_managed_specs
 
 ci_cli = typer.Typer(
@@ -58,14 +59,10 @@ def audit_ci_command(
     total_runs_checked = 0
 
     for spec in specs:
-        # Extract owner/repo from git@github.com:owner/repo.git or https://github.com/owner/repo.git
-        repo_slug = ""
-        if "github.com:" in spec.repo:
-            repo_slug = spec.repo.split("github.com:")[1].removesuffix(".git")
-        elif "github.com/" in spec.repo:
-            repo_slug = spec.repo.split("github.com/")[1].removesuffix(".git")
-        if not repo_slug:
+        slug = RepoSlug.from_remote(spec.repo)
+        if slug is None:
             continue
+        repo_slug = slug.full_name
 
         raw_runs = fetch_repo_runs_via_gh(repo_slug, limit=limit)
         for raw_run in raw_runs:

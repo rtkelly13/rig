@@ -31,6 +31,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from rig.repo_slug import RepoSlug
 from rig.typed_json import try_decode_json
 
 #: One GraphQL page. GitHub caps `first` at 100.
@@ -75,12 +76,6 @@ class PullRequest:
     @property
     def open(self) -> bool:
         return self.state == "OPEN"
-
-
-@dataclass(slots=True, frozen=True)
-class RepoSlug:
-    owner: str
-    name: str
 
 
 @dataclass(slots=True, frozen=True)
@@ -138,17 +133,6 @@ class _MineResponse:
     @property
     def connection(self) -> _Connection | None:
         return self.data.search if self.data else None
-
-
-@dataclass(slots=True, frozen=True)
-class _Owner:
-    login: str | None = None
-
-
-@dataclass(slots=True, frozen=True)
-class _RepoView:
-    owner: _Owner | None = None
-    name: str | None = None
 
 
 def _gh_json[T](kind: type[T], args: list[str], cwd: pathlib.Path, timeout: int) -> T | None:
@@ -221,11 +205,19 @@ def _paged(query: str, base: list[str], extract: _Extract, cwd: pathlib.Path, li
 
 
 def origin_slug(repo: pathlib.Path) -> RepoSlug | None:
-    """Return the clone's origin owner and name, or None when `gh` cannot tell."""
-    view = _gh_json(_RepoView, ["repo", "view", "--json", "owner,name"], repo, timeout=30)
-    if view is None or view.owner is None or not view.owner.login or not view.name:
+    """Return the clone's origin owner and name, or None when origin is not a GitHub remote."""
+    try:
+        done = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
         return None
-    return RepoSlug(owner=view.owner.login, name=view.name)
+    return RepoSlug.from_remote(done.stdout) if done.returncode == 0 else None
 
 
 def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bool = True) -> dict[str, PullRequest]:

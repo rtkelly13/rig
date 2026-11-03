@@ -337,20 +337,6 @@ def test_unpushed_counts_walks_within_the_unpushed_set() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("url", "slug"),
-    [
-        ("https://github.com/sentric/app.git", "sentric/app"),
-        ("git@github.com:ryan/shared-utilities.git\n", "ryan/shared-utilities"),
-        ("https://github.com/o/n", "o/n"),
-        ("https://gitlab.com/o/n.git", ""),
-        ("", ""),
-    ],
-)
-def test_parse_github_slug(url: str, slug: str) -> None:
-    assert git_facts.parse_github_slug(url) == slug
-
-
 # -- PRs ------------------------------------------------------------------------
 
 
