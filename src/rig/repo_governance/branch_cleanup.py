@@ -27,15 +27,14 @@ Deleting is opt-in (`apply=True`). Everything here is a dry run otherwise.
 from __future__ import annotations
 
 import pathlib
-import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, Literal
 
 from pydantic import Field
 
+from rig import proc
 from rig.repo_governance.policy_config import BranchCleanupRules, load_policy_config
-from rig.subprocess_errors import stderr_text
 from rig.typed_json import try_decode_json
 
 __all__ = [
@@ -102,13 +101,15 @@ class CleanupPlan:
 # ---------------------------------------------------------------------------
 
 
+_TIMEOUT = 120.0
+
+
 def _run(args: list[str], cwd: pathlib.Path | None = None) -> str:
-    """Run *args*, returning stdout; "" on any failure."""
-    try:
-        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=True, timeout=120)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-        return ""
-    return res.stdout
+    """Run a ``git`` or ``gh`` *args* through `rig.proc`, returning stdout; "" on any failure."""
+    tool, *rest = args
+    run = proc.git if tool == "git" else proc.gh
+    res = run(*rest, cwd=cwd, timeout=_TIMEOUT)
+    return res.out if res.ok else ""
 
 
 def list_remote_branches(repo_path: pathlib.Path, *, fetch: bool = True) -> list[str]:
@@ -325,17 +326,7 @@ class BranchDeletion:
 
 def delete_remote_branch(repo_path: pathlib.Path, branch: str) -> BranchDeletion:
     """Delete ``origin/<branch>``. Returns the outcome rather than raising."""
-    try:
-        subprocess.run(
-            ["git", "push", "origin", "--delete", branch],
-            cwd=repo_path,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=120,
-        )
-    except subprocess.CalledProcessError as exc:
-        return BranchDeletion(branch=branch, status="error", error=stderr_text(exc).strip())
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        return BranchDeletion(branch=branch, status="error", error=str(exc))
+    res = proc.git("push", "origin", "--delete", branch, cwd=repo_path, timeout=_TIMEOUT)
+    if not res.ok:
+        return BranchDeletion(branch=branch, status="error", error=res.err.strip())
     return BranchDeletion(branch=branch, status="deleted")

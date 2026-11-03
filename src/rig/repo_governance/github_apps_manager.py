@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+from rig import proc
 from rig.repo_governance.policy_config import (
     GitHubAppAccountPolicy,
     PolicyConfig,
     load_policy_config,
 )
-from rig.subprocess_errors import stderr_text
 from rig.typed_json import decode_json
 
 
@@ -81,15 +80,20 @@ class GitHubLookupError(RuntimeError):
     """Raised when a GitHub API lookup fails (as opposed to returning no results)."""
 
 
+def _gh_api_out(args: list[str], what: str) -> str:
+    """What ``gh api <args>`` prints. Raises GitHubLookupError, naming *what*, when it cannot run or fails."""
+    res = proc.gh("api", *args)
+    if res.code == proc.NOT_FOUND:
+        raise GitHubLookupError(f"{what} could not run: {res.err}")
+    if not res.ok:
+        raise GitHubLookupError(f"{what} failed: {res.err.strip()}")
+    return res.out
+
+
 def _gh_api[T](kind: type[T], args: list[str]) -> T:
+    out = _gh_api_out(args, f"gh api {' '.join(args)}")
     try:
-        res = subprocess.run(["gh", "api", *args], capture_output=True, text=True, check=True)
-    except subprocess.CalledProcessError as e:
-        raise GitHubLookupError(f"gh api {' '.join(args)} failed: {stderr_text(e).strip()}") from e
-    except OSError as e:
-        raise GitHubLookupError(f"gh api {' '.join(args)} could not run: {e}") from e
-    try:
-        return decode_json(kind, res.stdout)
+        return decode_json(kind, out)
     except ValidationError as e:
         raise GitHubLookupError(f"gh api {' '.join(args)} returned unexpected JSON: {e}") from e
 
@@ -114,70 +118,38 @@ def fetch_org_installations(org: str) -> list[Installation]:
 
 def fetch_installation_repos(installation_id: int) -> list[str]:
     """Fetches repositories accessible by an installation. Raises GitHubLookupError on failure."""
-    cmd = [
-        "gh",
-        "api",
-        f"user/installations/{installation_id}/repositories",
-        "--paginate",
-        "--jq",
-        ".repositories[].name",
-    ]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    except subprocess.CalledProcessError as e:
-        raise GitHubLookupError(
-            f"listing repositories for installation {installation_id} failed: {stderr_text(e).strip()}"
-        ) from e
-    except OSError as e:
-        raise GitHubLookupError(f"listing repositories for installation {installation_id} could not run: {e}") from e
-    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    out = _gh_api_out(
+        [f"user/installations/{installation_id}/repositories", "--paginate", "--jq", ".repositories[].name"],
+        f"listing repositories for installation {installation_id}",
+    )
+    return [line.strip() for line in out.splitlines() if line.strip()]
 
 
 def get_repo_id(owner: str, repo: str) -> int | None:
     """Fetches numerical repository ID from GitHub API."""
-    try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{owner}/{repo}", "--jq", ".id"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        val = res.stdout.strip()
-        return int(val) if val.isdigit() else None
-    except (OSError, subprocess.CalledProcessError):
-        return None
+    res = proc.gh("api", f"repos/{owner}/{repo}", "--jq", ".id")
+    val = res.out.strip() if res.ok else ""
+    return int(val) if val.isdigit() else None
 
 
 def add_repo_to_installation(installation_id: int, repo_id: int, dry_run: bool = False) -> Outcome:
     """Connects a repository to an existing GitHub App installation."""
     if dry_run:
         return Outcome(True, f"dry-run: would add repo {repo_id} to installation {installation_id}")
-    try:
-        subprocess.run(
-            ["gh", "api", "-X", "PUT", f"user/installations/{installation_id}/repositories/{repo_id}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return Outcome(True, f"Successfully connected repo {repo_id} to installation {installation_id}")
-    except subprocess.CalledProcessError as e:
-        return Outcome(False, f"Failed to connect repo {repo_id}: {stderr_text(e).strip()}")
+    res = proc.gh("api", "-X", "PUT", f"user/installations/{installation_id}/repositories/{repo_id}")
+    if not res.ok:
+        return Outcome(False, f"Failed to connect repo {repo_id}: {res.err.strip()}")
+    return Outcome(True, f"Successfully connected repo {repo_id} to installation {installation_id}")
 
 
 def remove_repo_from_installation(installation_id: int, repo_id: int, dry_run: bool = False) -> Outcome:
     """Disconnects a repository from an existing GitHub App installation."""
     if dry_run:
         return Outcome(True, f"dry-run: would remove repo {repo_id} from installation {installation_id}")
-    try:
-        subprocess.run(
-            ["gh", "api", "-X", "DELETE", f"user/installations/{installation_id}/repositories/{repo_id}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return Outcome(True, f"Successfully removed repo {repo_id} from installation {installation_id}")
-    except subprocess.CalledProcessError as e:
-        return Outcome(False, f"Failed to remove repo {repo_id}: {stderr_text(e).strip()}")
+    res = proc.gh("api", "-X", "DELETE", f"user/installations/{installation_id}/repositories/{repo_id}")
+    if not res.ok:
+        return Outcome(False, f"Failed to remove repo {repo_id}: {res.err.strip()}")
+    return Outcome(True, f"Successfully removed repo {repo_id} from installation {installation_id}")
 
 
 def _available_repos(account: str, cfg: PolicyConfig, acc_policy: GitHubAppAccountPolicy) -> tuple[str, ...]:

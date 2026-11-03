@@ -17,12 +17,12 @@ from __future__ import annotations
 import datetime as dt
 import pathlib
 import re
-import subprocess
 from collections.abc import Iterable, Sequence
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from rig import proc
 from rig.repo_governance.policy_config import AgentsMdRules
 
 WAIVER_FILENAME = ".agents-audit.json"
@@ -364,18 +364,9 @@ def _names_agents_md(path: pathlib.Path) -> bool:
 
 def _git_index_mode(path: pathlib.Path) -> str | None:
     """The file mode git's index records for *path*, or None if untracked or not a repo."""
-    try:
-        listed = subprocess.run(
-            ["git", "-C", str(path.parent), "ls-files", "--stage", "--", path.name],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    fields = listed.stdout.split(maxsplit=1)
-    return fields[0] if listed.returncode == 0 and fields else None
+    listed = proc.git("ls-files", "--stage", "--", path.name, cwd=path.parent, timeout=10)
+    fields = listed.out.split(maxsplit=1)
+    return fields[0] if listed.ok and fields else None
 
 
 def check_claude_md(repo_path: pathlib.Path, rules: AgentsMdRules) -> list[Finding]:

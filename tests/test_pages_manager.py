@@ -72,13 +72,9 @@ def test_inspect_pages_disabled_404():
         https_enforced=True,
     )
 
-    err = subprocess.CalledProcessError(
-        returncode=1,
-        cmd=["gh", "api", "repos/test/pages"],
-        stderr="HTTP 404: Not Found",
-    )
+    err = subprocess.CompletedProcess(["gh", "api", "repos/test/pages"], 1, "", "HTTP 404: Not Found")
 
-    with patch("subprocess.run", side_effect=err):
+    with patch("subprocess.run", return_value=err):
         res = inspect_pages("rtkelly13/docs", expected=expected_policy)
 
     assert res.enabled is False

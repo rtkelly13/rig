@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import pathlib
-import subprocess
 from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field
 
-from rig import roots
+from rig import proc, roots
 from rig.repo_governance.branch_cleanup import repo_identity
 from rig.repo_governance.policy_config import (
     ManageDecision,
@@ -15,8 +14,6 @@ from rig.repo_governance.policy_config import (
     load_policy_config,
     should_manage_repo,
 )
-from rig.subprocess_errors import stderr_text
-from rig.typed_json import try_decode_json
 
 
 def personal_repos_dir() -> pathlib.Path:
@@ -35,17 +32,8 @@ def estate_clones() -> list[pathlib.Path]:
 
 def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
     """Retrieves full owner/repo string (e.g. rtkelly13/design-system) via gh CLI."""
-    try:
-        res = subprocess.run(
-            ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-            cwd=repo_path,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return res.stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
+    res = proc.gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner", cwd=repo_path)
+    return res.out.strip() if res.ok else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,24 +90,18 @@ def inspect_repo_exists(repo_path: pathlib.Path) -> RepoExistence:
             message="Not linked to a remote GitHub repository",
         )
 
-    try:
-        res = subprocess.run(
-            ["gh", "repo", "view", repo_name, "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return RepoFound(
-            status="EXISTS",
-            repo_name=res.stdout.strip(),
-            message="Repository exists on GitHub",
-        )
-    except subprocess.CalledProcessError as e:
+    res = proc.gh("repo", "view", repo_name, "--json", "nameWithOwner", "-q", ".nameWithOwner")
+    if not res.ok:
         return RepoNotFound(
             status="NOT_FOUND_ON_GITHUB",
             repo_name=repo_name,
-            message=f"GitHub repository {repo_name} does not exist or is inaccessible: {stderr_text(e).strip()}",
+            message=f"GitHub repository {repo_name} does not exist or is inaccessible: {res.err.strip()}",
         )
+    return RepoFound(
+        status="EXISTS",
+        repo_name=res.out.strip(),
+        message="Repository exists on GitHub",
+    )
 
 
 def inspect_repo_owner(
@@ -235,17 +217,10 @@ def discover_org_repos(org: str) -> list[str]:
     """Discovers repositories for a GitHub organization via gh CLI with local estate fallback."""
     cfg = load_policy_config()
     repos: list[str] = []
-    try:
-        res = subprocess.run(
-            ["gh", "repo", "list", org, "--no-archived", "--limit", "100", "--json", "nameWithOwner"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        listed = try_decode_json(list[_GhRepoName], res.stdout)
-        repos.extend(row.name_with_owner for row in listed or [])
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        pass
+    listed = proc.gh_json(
+        list[_GhRepoName], "repo", "list", org, "--no-archived", "--limit", "100", "--json", "nameWithOwner"
+    )
+    repos.extend(row.name_with_owner for row in listed or [])
 
     if not repos:
         # Fallback to policy config registered repos for this org

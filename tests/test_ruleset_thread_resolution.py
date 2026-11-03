@@ -139,15 +139,15 @@ def test_profile_check_names_are_registered():
     assert registered_required_checks("rtkelly-labs/Diffra") == ["build", "pr-title"]
 
 
-@pytest.mark.parametrize(
-    "error", [OSError("gh unavailable"), subprocess.CalledProcessError(1, ["gh"], stderr="Forbidden")]
-)
+@pytest.mark.parametrize("error", [OSError("gh unavailable"), subprocess.CompletedProcess(["gh"], 1, "", "Forbidden")])
 def test_failed_inspection_never_creates_a_duplicate(monkeypatch, error):
     calls = []
 
     def run(args, **kwargs):
         calls.append(args)
-        raise error
+        if isinstance(error, OSError):
+            raise error
+        return error
 
     monkeypatch.setattr(subprocess, "run", run)
     assert align_github_ruleset(REGISTERED).status == "error"

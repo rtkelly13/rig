@@ -6,13 +6,13 @@ consistent naming, descriptions, and hex colors.
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 
 from pydantic import BaseModel, Field, StrictStr
 
+from rig import proc
+from rig.proc import ProcError
 from rig.repo_governance.sync_outcome import SyncOutcome
-from rig.subprocess_errors import stderr_text
 from rig.typed_json import decode_json
 
 
@@ -101,18 +101,13 @@ class _GhLabel:
 def fetch_repo_labels(repo_name: str) -> dict[str, RepoLabel]:
     """Fetches all existing labels for a repository via gh CLI."""
     try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}/labels", "--paginate"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        labels = decode_json(list[_GhLabel], res.stdout)
+        res = proc.gh("api", f"repos/{repo_name}/labels", "--paginate", check=True)
+        labels = decode_json(list[_GhLabel], res.out)
         return {
             label.name: RepoLabel(color=(label.color or "").lower(), description=label.description or "")
             for label in labels
         }
-    except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
+    except (ProcError, ValueError, LookupError):
         return {}
 
 
@@ -195,44 +190,34 @@ def sync_repo_labels(
 
         try:
             if diff.action == "create":
-                subprocess.run(
-                    [
-                        "gh",
-                        "api",
-                        "--method",
-                        "POST",
-                        f"repos/{repo_name}/labels",
-                        "-f",
-                        f"name={diff.label_name}",
-                        "-f",
-                        f"color={diff.color}",
-                        "-f",
-                        f"description={diff.description}",
-                    ],
-                    capture_output=True,
-                    text=True,
+                proc.gh(
+                    "api",
+                    "--method",
+                    "POST",
+                    f"repos/{repo_name}/labels",
+                    "-f",
+                    f"name={diff.label_name}",
+                    "-f",
+                    f"color={diff.color}",
+                    "-f",
+                    f"description={diff.description}",
                     check=True,
                 )
                 messages.append(f"Created label '{diff.label_name}' (#{diff.color})")
             else:
-                subprocess.run(
-                    [
-                        "gh",
-                        "api",
-                        "--method",
-                        "PATCH",
-                        f"repos/{repo_name}/labels/{diff.label_name}",
-                        "-f",
-                        f"color={diff.color}",
-                        "-f",
-                        f"description={diff.description}",
-                    ],
-                    capture_output=True,
-                    text=True,
+                proc.gh(
+                    "api",
+                    "--method",
+                    "PATCH",
+                    f"repos/{repo_name}/labels/{diff.label_name}",
+                    "-f",
+                    f"color={diff.color}",
+                    "-f",
+                    f"description={diff.description}",
                     check=True,
                 )
                 messages.append(f"Updated label '{diff.label_name}'")
-        except subprocess.CalledProcessError as e:
-            messages.append(f"Failed to {diff.action} '{diff.label_name}': {stderr_text(e).strip()}")
+        except ProcError as e:
+            messages.append(f"Failed to {diff.action} '{diff.label_name}': {e.ran.err.strip()}")
 
     return SyncOutcome(changed=True, messages=messages)

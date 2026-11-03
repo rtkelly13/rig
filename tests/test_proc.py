@@ -210,6 +210,19 @@ def test_gh_json_decodes_or_gives_none(monkeypatch: pytest.MonkeyPatch) -> None:
     assert proc.gh_json(_Repo, "repo", "view") is None
 
 
+def test_gh_feeds_stdin_text_to_an_input_dash_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[list[str], str | None]] = []
+
+    def fake_run(argv: list[str], *, stdin_text: str | None = None, **_kwargs: object) -> Ran:
+        seen.append((argv, stdin_text))
+        return Ran(0, "", "")
+
+    monkeypatch.setattr(proc, "run", fake_run)
+
+    assert proc.gh("api", "-X", "PUT", "repos/o/r/x", "--input", "-", stdin_text='{"a": 1}').ok
+    assert seen == [(["gh", "api", "-X", "PUT", "repos/o/r/x", "--input", "-"], '{"a": 1}')]
+
+
 def test_run_gh_reports_a_missing_gh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", "")
 

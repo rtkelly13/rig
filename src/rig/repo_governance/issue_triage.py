@@ -10,14 +10,13 @@ Scans and buckets open GitHub issues across repositories into actionable categor
 from __future__ import annotations
 
 import datetime
-import subprocess
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from rig.typed_json import try_decode_json
+from rig import proc
 
 
 class TriageBucket(StrEnum):
@@ -139,13 +138,7 @@ def fetch_repo_issues(repo_name: str, label: str | None = None) -> list[IssueIte
         cmd.extend(["--label", label])
 
     try:
-        res = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        rows = try_decode_json(list[_GhIssue], res.stdout)
+        rows = proc.gh_json(list[_GhIssue], *cmd[1:])
         if rows is None:
             return []
         return [
@@ -162,7 +155,7 @@ def fetch_repo_issues(repo_name: str, label: str | None = None) -> list[IssueIte
             )
             for row in rows
         ]
-    except (OSError, subprocess.CalledProcessError, ValueError):
+    except ValueError:
         return []
 
 

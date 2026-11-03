@@ -15,16 +15,15 @@ Automated Batch Actions:
 from __future__ import annotations
 
 import datetime
-import subprocess
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated
 
 from pydantic import BaseModel, Field
 
+from rig import proc
 from rig.repo_governance.github_rulesets import get_required_checks_for_repo
 from rig.repo_governance.review_threads import inspect_review_threads
-from rig.typed_json import try_decode_json
 
 
 class PRBucket(StrEnum):
@@ -174,8 +173,7 @@ def fetch_repo_prs(repo_name: str) -> list[PRItem]:
         "number,title,url,headRefName,baseRefName,author,isDraft,mergeable,mergeStateStatus,updatedAt,statusCheckRollup",
     ]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        rows = try_decode_json(list[_GhPr], res.stdout)
+        rows = proc.gh_json(list[_GhPr], *cmd[1:])
         if rows is None:
             return []
 
@@ -222,7 +220,7 @@ def fetch_repo_prs(repo_name: str) -> list[PRItem]:
                 )
             )
         return prs
-    except (OSError, subprocess.CalledProcessError, ValueError):
+    except ValueError:
         return []
 
 
@@ -251,11 +249,10 @@ def build_pr_triage_dashboard(
 
 def update_behind_pr(pr: PRItem) -> PRActionResult:
     """Updates a PR branch with latest main via GitHub CLI."""
-    cmd = ["gh", "pr", "update-branch", str(pr.number), "--repo", pr.repo]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode == 0:
+    res = proc.gh("pr", "update-branch", str(pr.number), "--repo", pr.repo)
+    if res.ok:
         return PRActionResult(ok=True, message=f"Successfully updated branch for {pr.short_ref}")
-    return PRActionResult(ok=False, message=f"Failed to update branch for {pr.short_ref}: {res.stderr.strip()}")
+    return PRActionResult(ok=False, message=f"Failed to update branch for {pr.short_ref}: {res.err.strip()}")
 
 
 def merge_ready_pr(pr: PRItem) -> PRActionResult:
@@ -263,17 +260,7 @@ def merge_ready_pr(pr: PRItem) -> PRActionResult:
     threads = inspect_review_threads(pr.repo, pr.number)
     if not threads.is_aligned:
         return PRActionResult(ok=False, message=f"Blocked {pr.short_ref}: {threads.message}")
-    cmd = [
-        "gh",
-        "pr",
-        "merge",
-        str(pr.number),
-        "--repo",
-        pr.repo,
-        "--squash",
-        "--delete-branch",
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode == 0:
+    res = proc.gh("pr", "merge", str(pr.number), "--repo", pr.repo, "--squash", "--delete-branch")
+    if res.ok:
         return PRActionResult(ok=True, message=f"Successfully merged {pr.short_ref} and deleted branch")
-    return PRActionResult(ok=False, message=f"Failed to merge {pr.short_ref}: {res.stderr.strip()}")
+    return PRActionResult(ok=False, message=f"Failed to merge {pr.short_ref}: {res.err.strip()}")

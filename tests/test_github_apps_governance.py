@@ -308,6 +308,8 @@ def _fake_gh(responses: dict[str, object]):
         value = responses[key]
         if isinstance(value, Exception):
             raise value
+        if isinstance(value, subprocess.CompletedProcess):
+            return value
         return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(value), stderr="")
 
     return run
@@ -339,8 +341,11 @@ def test_fetch_installations_reports_lookup_failure():
 
     from rig.repo_governance.github_apps_manager import GitHubLookupError, fetch_org_installations
 
-    err = subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 404")
-    with patch("subprocess.run", side_effect=_fake_gh({"users/x": err})), pytest.raises(GitHubLookupError):
+    err = subprocess.CompletedProcess(["gh"], 1, "", "HTTP 404")
+    with (
+        patch("subprocess.run", side_effect=_fake_gh({"users/x": err})),
+        pytest.raises(GitHubLookupError, match="HTTP 404"),
+    ):
         fetch_org_installations("x")
 
 

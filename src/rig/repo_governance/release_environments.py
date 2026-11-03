@@ -14,9 +14,9 @@ judgement is testable without touching GitHub; only the apply step shells out.
 from __future__ import annotations
 
 import json
-import subprocess
 from dataclasses import asdict, dataclass, field
 
+from rig import proc
 from rig.typed_json import load_json, try_decode
 
 from .policy_config import EnvironmentPolicy
@@ -160,19 +160,17 @@ class _ReviewersBody:
 
 def _gh_api(method: str, endpoint: str, payload: _WaitTimerBody | _ReviewersBody | None = None) -> _GhCall:
     """Run one `gh api` call; ``body`` is the parsed JSON, or ``None`` when there was none."""
-    cmd = ["gh", "api", "-X", method, endpoint]
-    if payload is not None:
-        cmd.extend(["--input", "-"])
-    res = subprocess.run(
-        cmd, input=json.dumps(asdict(payload)) if payload is not None else None, capture_output=True, text=True
-    )
+    if payload is None:
+        res = proc.gh("api", "-X", method, endpoint)
+    else:
+        res = proc.gh("api", "-X", method, endpoint, "--input", "-", stdin_text=json.dumps(asdict(payload)))
     body: object = None
-    if res.stdout.strip():
+    if res.out.strip():
         try:
-            body = load_json(res.stdout)
+            body = load_json(res.out)
         except json.JSONDecodeError:
             body = None
-    return _GhCall(code=res.returncode, body=body, stderr=res.stderr.strip())
+    return _GhCall(code=res.code, body=body, stderr=res.err.strip())
 
 
 def _user_id(login: str) -> int | None:

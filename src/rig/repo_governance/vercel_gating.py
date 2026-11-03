@@ -37,6 +37,7 @@ from typing import Annotated
 import httpx
 from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
+from rig import proc
 from rig.typed_json import Lenient, load_json, try_decode, try_decode_json
 
 __all__ = [
@@ -494,7 +495,6 @@ def _repo_facts(
     """
     allow: tuple[str, ...] | None = None
     deny: tuple[str, ...] | None = None
-    head_sha: str | None = None
     if repos_dir is None:
         return _CheckoutFacts()
     checkout = repos_dir / repo
@@ -511,11 +511,5 @@ def _repo_facts(
             allow, deny = (), ("**",)
         case _:
             pass
-    head = subprocess.run(
-        ["git", "-C", str(checkout), "rev-parse", "origin/main"],
-        capture_output=True,
-        text=True,
-    )
-    if head.returncode == 0:
-        head_sha = head.stdout.strip() or None
+    head_sha = proc.git_out("rev-parse", "origin/main", cwd=checkout) or None
     return _CheckoutFacts(allow=allow, deny=deny, head_sha=head_sha)

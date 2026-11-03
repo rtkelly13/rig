@@ -6,14 +6,13 @@ and renders parameterized governance policies (AI_POLICY.md, SECURITY.md, README
 """
 
 import pathlib
-import subprocess
 from dataclasses import asdict, dataclass
 from typing import Annotated
 
 import jinja2
 from pydantic import Field
 
-from rig.typed_json import try_decode_json
+from rig import proc
 
 TEMPLATES_DIR = pathlib.Path(__file__).parent / "templates"
 jinja_env = jinja2.Environment(
@@ -55,23 +54,15 @@ def detect_repo_metadata(repo_path: pathlib.Path) -> RepoMetadata:
     author_email = "94ryan.kelly@gmail.com"
 
     # 1. Query GitHub CLI if available
-    try:
-        res = subprocess.run(
-            ["gh", "repo", "view", "--json", "nameWithOwner,isPrivate,visibility,licenseInfo"],
-            cwd=repo_path,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        gh_data = try_decode_json(_GhRepoView, res.stdout)
-        if gh_data is not None:
-            repo_name = gh_data.name_with_owner or repo_name
-            is_public = not gh_data.is_private
-            if gh_data.license_info and gh_data.license_info.spdx_id:
-                license_name = gh_data.license_info.spdx_id
-    except (OSError, subprocess.CalledProcessError):
-        # Fallback to local inspection
-        pass
+    # Falls back to local inspection when gh is missing or fails.
+    gh_data = proc.gh_json(
+        _GhRepoView, "repo", "view", "--json", "nameWithOwner,isPrivate,visibility,licenseInfo", cwd=repo_path
+    )
+    if gh_data is not None:
+        repo_name = gh_data.name_with_owner or repo_name
+        is_public = not gh_data.is_private
+        if gh_data.license_info and gh_data.license_info.spdx_id:
+            license_name = gh_data.license_info.spdx_id
 
     # 2. Detect Tech Stack / Supported Runtimes
     supported_runtimes = ".NET 8 & .NET 9"

@@ -5,7 +5,6 @@ Registered on the ``repo-governance`` app by :mod:`.align_repo_conventions`.
 
 import json
 import pathlib
-import subprocess
 import sys
 from dataclasses import dataclass
 
@@ -13,6 +12,7 @@ import typer
 from pydantic import ValidationError
 from rich.panel import Panel
 
+from rig import proc
 from rig.repo_governance.cli_common import console
 from rig.repo_governance.github_rulesets import (
     get_required_checks_for_repo,
@@ -255,18 +255,12 @@ def verify_pr_checks(
     target_repo = repo or get_gh_repo_name(pathlib.Path.cwd()) or "rtkelly13/shared-utilities"
     required_checks = get_required_checks_for_repo(target_repo)
 
-    cmd = ["gh", "pr", "checks", pr, "--repo", target_repo, "--json", "name,state,bucket"]
-
-    res = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-    )
-    if res.returncode != 0:
-        console.print(f"[bold red]❌ Failed to fetch checks for PR {pr}: {res.stderr.strip()}[/bold red]")
+    res = proc.gh("pr", "checks", pr, "--repo", target_repo, "--json", "name,state,bucket")
+    if not res.ok:
+        console.print(f"[bold red]❌ Failed to fetch checks for PR {pr}: {res.err.strip()}[/bold red]")
         sys.exit(1)
 
-    checks = try_decode_json(list[_GhPrCheck], res.stdout)
+    checks = try_decode_json(list[_GhPrCheck], res.out)
     if checks is None:
         console.print(f"[bold red]❌ Unreadable check list from `gh pr checks` for PR {pr}[/bold red]")
         sys.exit(1)
@@ -305,12 +299,7 @@ def verify_pr_checks(
     # Resolve a branch name or URL before querying the review-thread connection.
     pr_number: int | None = int(pr) if pr.isdigit() else None
     if pr_number is None:
-        view_res = subprocess.run(
-            ["gh", "pr", "view", pr, "--repo", target_repo, "--json", "number"],
-            capture_output=True,
-            text=True,
-        )
-        parsed_view = try_decode_json(_GhPrViewNumber, view_res.stdout) if view_res.returncode == 0 else None
+        parsed_view = proc.gh_json(_GhPrViewNumber, "pr", "view", pr, "--repo", target_repo, "--json", "number")
         if parsed_view is None or parsed_view.number <= 0:
             console.print(f"[bold red]Failed to resolve PR '{pr}' in {target_repo}[/bold red]")
             sys.exit(1)

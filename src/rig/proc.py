@@ -160,9 +160,15 @@ def git_lines(*args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT)
     return [line.strip() for line in ran.out.splitlines() if line.strip()]
 
 
-def gh(*args: str, cwd: Path | None = None, timeout: float = GH_TIMEOUT, check: bool = False) -> Ran:
-    """Run ``gh <args>``."""
-    return run(["gh", *args], cwd=cwd, timeout=timeout, check=check, scope="rig.proc.gh")
+def gh(
+    *args: str,
+    cwd: Path | None = None,
+    timeout: float = GH_TIMEOUT,
+    check: bool = False,
+    stdin_text: str | None = None,
+) -> Ran:
+    """Run ``gh <args>``. *stdin_text* feeds a ``--input -`` request body."""
+    return run(["gh", *args], cwd=cwd, timeout=timeout, check=check, stdin_text=stdin_text, scope="rig.proc.gh")
 
 
 def gh_json[T](kind: type[T], *args: str, cwd: Path | None = None, timeout: float = GH_TIMEOUT) -> T | None:

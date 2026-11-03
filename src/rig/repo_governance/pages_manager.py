@@ -6,13 +6,13 @@ custom domain (CNAME) assignments, and HTTPS enforcement via the GitHub API.
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+from rig import proc
+from rig.proc import ProcError
 from rig.repo_governance.policy_config import PagesPolicy
-from rig.subprocess_errors import stderr_text
 from rig.typed_json import decode_json
 
 __all__ = [
@@ -66,13 +66,8 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
     assigned custom domain, and whether HTTPS is enforced.
     """
     try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}/pages"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        pages = decode_json(_Pages, res.stdout)
+        res = proc.gh("api", f"repos/{repo_name}/pages", check=True)
+        pages = decode_json(_Pages, res.out)
 
         cname = pages.cname
         build_type = pages.build_type
@@ -108,9 +103,9 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
             drift_reasons=tuple(drift_reasons),
         )
 
-    except subprocess.CalledProcessError as e:
+    except ProcError as e:
         # 404 indicates Pages is disabled on this repo
-        is_disabled = "404" in stderr_text(e) or "Not Found" in stderr_text(e)
+        is_disabled = "404" in e.ran.err or "Not Found" in e.ran.err
         is_aligned = expected is not None and not expected.enabled if is_disabled else False
         drift = ["Pages is disabled"] if expected and expected.enabled else []
 
@@ -123,9 +118,9 @@ def inspect_pages(repo_name: str, expected: PagesPolicy | None = None) -> PagesI
             html_url=None,
             is_aligned=is_aligned,
             drift_reasons=tuple(drift),
-            error=None if is_disabled else stderr_text(e).strip(),
+            error=None if is_disabled else e.ran.err.strip(),
         )
-    except (OSError, ValidationError) as e:
+    except ValidationError as e:
         return PagesInspection(
             enabled=False,
             cname=None,
@@ -168,11 +163,10 @@ def align_pages(repo_name: str, policy: PagesPolicy, dry_run: bool = False) -> P
         planned_actions.append(" ".join(enable_cmd))
 
         if not dry_run:
-            try:
-                subprocess.run(enable_cmd, capture_output=True, text=True, check=True)
-            except subprocess.CalledProcessError as e:
+            enabled = proc.gh(*enable_cmd[1:])
+            if not enabled.ok:
                 return PagesAlignResult(
-                    status="error", action="enable_pages", repo=repo_name, error=stderr_text(e).strip()
+                    status="error", action="enable_pages", repo=repo_name, error=enabled.err.strip()
                 )
 
     # 2. Update CNAME / HTTPS if needed
@@ -194,11 +188,10 @@ def align_pages(repo_name: str, policy: PagesPolicy, dry_run: bool = False) -> P
         planned_actions.append(" ".join(put_cmd))
 
         if not dry_run:
-            try:
-                subprocess.run(put_cmd, capture_output=True, text=True, check=True)
-            except subprocess.CalledProcessError as e:
+            configured = proc.gh(*put_cmd[1:])
+            if not configured.ok:
                 return PagesAlignResult(
-                    status="error", action="configure_pages_cname", repo=repo_name, error=stderr_text(e).strip()
+                    status="error", action="configure_pages_cname", repo=repo_name, error=configured.err.strip()
                 )
 
     if dry_run:

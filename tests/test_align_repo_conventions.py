@@ -50,6 +50,16 @@ def _requiring(repo: str, checks: list[str]):
     return patch("rig.repo_governance.github_rulesets.load_policy_config", return_value=cfg)
 
 
+def _done(stdout: str = "") -> subprocess.CompletedProcess[str]:
+    """A command that exited 0 and printed *stdout*."""
+    return subprocess.CompletedProcess([], 0, stdout, "")
+
+
+def _failed(stderr: str) -> subprocess.CompletedProcess[str]:
+    """A command that exited 1 and printed *stderr*."""
+    return subprocess.CompletedProcess([], 1, "", stderr)
+
+
 def test_inspect_repo_exists_success(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (
@@ -59,7 +69,7 @@ def test_inspect_repo_exists_success(tmp_path: pathlib.Path):
         ),
         patch("subprocess.run") as mock_run,
     ):
-        mock_run.return_value = MagicMock(stdout="rtkelly13/test-repo\n", returncode=0)
+        mock_run.return_value = _done("rtkelly13/test-repo\n")
         res = inspect_repo_exists(tmp_path)
         assert res.exists is True
         assert res.status == "EXISTS"
@@ -82,13 +92,13 @@ def test_inspect_repo_exists_not_linked(tmp_path: pathlib.Path):
 
 def test_inspect_repo_exists_not_found_on_github(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
-    err = subprocess.CalledProcessError(1, "gh", stderr="Could not resolve")
+    err = _failed("Could not resolve")
     with (
         patch(
             "rig.repo_governance.repo_discovery.get_gh_repo_name",
             return_value="rtkelly13/nonexistent",
         ),
-        patch("subprocess.run", side_effect=err),
+        patch("subprocess.run", return_value=err),
     ):
         res = inspect_repo_exists(tmp_path)
         assert res.exists is False
@@ -97,7 +107,7 @@ def test_inspect_repo_exists_not_found_on_github(tmp_path: pathlib.Path):
 
 def test_get_gh_repo_name_success(tmp_path: pathlib.Path):
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout="rtkelly13/design-system\n")
+        mock_run.return_value = _done("rtkelly13/design-system\n")
         repo_name = get_gh_repo_name(tmp_path)
         assert repo_name == "rtkelly13/design-system"
 
@@ -118,7 +128,7 @@ def test_inspect_repo_settings_aligned():
         }
     )
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout=mock_json)
+        mock_run.return_value = _done(mock_json)
         res = inspect_repo_settings("rtkelly13/design-system")
         assert res.is_aligned is True
         assert res.delete_on_merge is True
@@ -136,7 +146,7 @@ def test_inspect_repo_settings_drifted():
         }
     )
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout=mock_json)
+        mock_run.return_value = _done(mock_json)
         res = inspect_repo_settings("rtkelly13/design-system")
         assert res.is_aligned is False
 
@@ -153,7 +163,7 @@ def test_inspect_repo_settings_base_branch_aligned():
         }
     )
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout=mock_json)
+        mock_run.return_value = _done(mock_json)
         res = inspect_repo_settings("rtkelly13/design-system", expected_branch="main")
         assert res.is_aligned is True
         assert res.base_branch_aligned is True
@@ -173,7 +183,7 @@ def test_inspect_repo_settings_base_branch_deviation():
         }
     )
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(stdout=mock_json)
+        mock_run.return_value = _done(mock_json)
         res = inspect_repo_settings("rtkelly13/design-system", expected_branch="main")
         assert res.is_aligned is False
         assert res.base_branch_aligned is False
@@ -182,7 +192,7 @@ def test_inspect_repo_settings_base_branch_deviation():
 
 
 def test_align_github_repo_settings_execution():
-    with patch("subprocess.run") as mock_run:
+    with patch("subprocess.run", return_value=_done()) as mock_run:
         res = align_github_repo_settings("rtkelly13/design-system", dry_run=False)
         assert res.status == "success"
         mock_run.assert_called_once()
@@ -1041,9 +1051,9 @@ class TestEnforceIsRulesetsOnly:
         cfg = PolicyConfig.parse({"repo_overrides": {"r": {"required_checks": ["ci"]}}})
         gh_calls: list[list[str]] = []
 
-        def fake_gh(cmd: list[str], **_kwargs: object) -> MagicMock:
+        def fake_gh(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             gh_calls.append(cmd)
-            return MagicMock(stdout="[]", returncode=0)
+            return _done("[]")
 
         with (
             patch(f"{_CHECKS}.resolve_target_directories", return_value=[tmp_path]),
@@ -1052,7 +1062,7 @@ class TestEnforceIsRulesetsOnly:
                 return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/r"),
             ),
             patch("rig.repo_governance.github_rulesets.load_policy_config", return_value=cfg),
-            patch("rig.repo_governance.github_rulesets.subprocess.run", side_effect=fake_gh),
+            patch("subprocess.run", side_effect=fake_gh),
             patch(f"{_CHECKS}.align_github_repo_settings"),
             patch(f"{_CHECKS}.align_npmrc"),
             patch(f"{_CHECKS}.align_agents_md"),
@@ -1242,10 +1252,8 @@ class TestRulesetDrift:
 
     @pytest.mark.ci
     def test_align_updates_an_active_ruleset_that_drifted(self):
-        listing = MagicMock(
-            stdout=json.dumps([{"id": 7, "name": "Main Branch Governance Ruleset", "enforcement": "active"}])
-        )
-        detail = MagicMock(stdout=self._live(drop="required_linear_history"))
+        listing = _done(json.dumps([{"id": 7, "name": "Main Branch Governance Ruleset", "enforcement": "active"}]))
+        detail = _done(self._live(drop="required_linear_history"))
         with patch("subprocess.run", side_effect=[listing, detail]):
             res = align_github_ruleset(self.REPO, dry_run=True)
         assert res.status == "dry_run"
@@ -1254,10 +1262,8 @@ class TestRulesetDrift:
 
     @pytest.mark.ci
     def test_align_leaves_an_active_ruleset_that_matches(self):
-        listing = MagicMock(
-            stdout=json.dumps([{"id": 7, "name": "Main Branch Governance Ruleset", "enforcement": "active"}])
-        )
-        detail = MagicMock(stdout=self._live())
+        listing = _done(json.dumps([{"id": 7, "name": "Main Branch Governance Ruleset", "enforcement": "active"}]))
+        detail = _done(self._live())
         with patch("subprocess.run", side_effect=[listing, detail]) as run:
             res = align_github_ruleset(self.REPO)
         assert res.status == "already_active"

@@ -2,17 +2,17 @@ from __future__ import annotations
 
 import json
 import pathlib
-import subprocess
 from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from rig import proc
+from rig.proc import ProcError
 from rig.repo_governance.check_names import (
     discover_pr_check_names,
     lint_check_name,
 )
 from rig.repo_governance.policy_config import load_policy_config
-from rig.subprocess_errors import stderr_text
 from rig.typed_json import JsonObject, JsonValue, decode_json
 
 HARDCODED_REQUIRED_CHECKS: list[str] = [
@@ -264,13 +264,8 @@ def build_ruleset_payload(repo_name: str) -> JsonObject:
 def inspect_repo_settings(repo_name: str, expected_branch: str = "main") -> RepoSettingsResult:
     """Inspects current GitHub repo settings via gh CLI."""
     try:
-        res = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        settings = decode_json(_RepoSettings, res.stdout)
+        res = proc.gh("api", f"repos/{repo_name}", check=True)
+        settings = decode_json(_RepoSettings, res.out)
 
         default_branch = settings.default_branch or "main"
         base_branch_aligned = default_branch == expected_branch
@@ -296,7 +291,7 @@ def inspect_repo_settings(repo_name: str, expected_branch: str = "main") -> Repo
             base_branch_aligned=base_branch_aligned,
             is_aligned=is_aligned,
         )
-    except (OSError, subprocess.CalledProcessError, ValidationError) as e:
+    except (ProcError, ValidationError) as e:
         return RepoSettingsResult(error=str(e), is_aligned=False)
 
 
@@ -318,10 +313,10 @@ def align_github_repo_settings(repo_name: str, expected_branch: str = "main", dr
         return AlignResult(status="dry_run", command=" ".join(cmd))
 
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        proc.gh(*cmd[1:], check=True)
         return AlignResult(status="success", repo=repo_name)
-    except subprocess.CalledProcessError as e:
-        return AlignResult(status="error", error=stderr_text(e).strip())
+    except ProcError as e:
+        return AlignResult(status="error", error=e.ran.err.strip())
 
 
 def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesResult:
@@ -365,26 +360,24 @@ def inspect_check_names(repo_path: pathlib.Path, repo_name: str) -> CheckNamesRe
 def inspect_github_ruleset(repo_name: str) -> RulesetInspection:
     """Read the managed ruleset and check its enforcement and declared rules."""
     try:
-        res = subprocess.run(["gh", "api", f"repos/{repo_name}/rulesets"], capture_output=True, text=True, check=True)
-        named = [r for r in decode_json(list[_Ruleset], res.stdout) if r.name == RULESET_NAME and r.id is not None]
+        res = proc.gh("api", f"repos/{repo_name}/rulesets", check=True)
+        named = [r for r in decode_json(list[_Ruleset], res.out) if r.name == RULESET_NAME and r.id is not None]
         if not named:
             return RulesetInspection(status="MISSING", is_aligned=False)
         chosen = next((r for r in named if r.enforcement == "active"), named[0])
-        detail = subprocess.run(
-            ["gh", "api", f"repos/{repo_name}/rulesets/{chosen.id}"], capture_output=True, text=True, check=True
-        )
-        drift = tuple(ruleset_drift(repo_name, detail.stdout))
+        detail = proc.gh("api", f"repos/{repo_name}/rulesets/{chosen.id}", check=True)
+        drift = tuple(ruleset_drift(repo_name, detail.out))
         return RulesetInspection(
             status=f"DRIFTED: {'; '.join(drift)}" if drift else "ACTIVE",
             is_aligned=not drift,
             id=chosen.id,
             drift=drift,
         )
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
+    except ProcError as e:
+        if "Upgrade to GitHub Pro or make this repository public" in e.ran.err:
             return RulesetInspection(status="N/A (Private Repo)", is_aligned=True)
         return RulesetInspection(status="error", is_aligned=False)
-    except (OSError, ValidationError):
+    except ValidationError:
         return RulesetInspection(status="error", is_aligned=False)
 
 
@@ -408,15 +401,18 @@ def align_github_ruleset(repo_name: str, dry_run: bool = False) -> AlignResult:
         return AlignResult(status="dry_run", action=cmd_type, drift=tuple(drift))
 
     try:
-        subprocess.run(
-            ["gh", "api", "-X", cmd_type, api_endpoint, "--input", "-"],
-            input=json.dumps(build_ruleset_payload(repo_name)),
-            capture_output=True,
-            text=True,
+        proc.gh(
+            "api",
+            "-X",
+            cmd_type,
+            api_endpoint,
+            "--input",
+            "-",
             check=True,
+            stdin_text=json.dumps(build_ruleset_payload(repo_name)),
         )
         return AlignResult(status="success", ruleset=RULESET_NAME)
-    except subprocess.CalledProcessError as e:
-        if "Upgrade to GitHub Pro or make this repository public" in stderr_text(e):
+    except ProcError as e:
+        if "Upgrade to GitHub Pro or make this repository public" in e.ran.err:
             return AlignResult(status="skipped (private repo restriction)")
-        return AlignResult(status="error", error=stderr_text(e).strip())
+        return AlignResult(status="error", error=e.ran.err.strip())

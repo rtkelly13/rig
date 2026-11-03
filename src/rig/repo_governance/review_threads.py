@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass, field
 from typing import Annotated
 
 from pydantic import Field
 
+from rig import proc
 from rig.typed_json import try_decode_json
 
 
@@ -111,7 +111,6 @@ def inspect_review_threads(repo: str, number: int) -> ReviewThreadsResult:
     unresolved: list[_ReviewThreadNode] = []
     while True:
         args = [
-            "gh",
             "api",
             "graphql",
             "-f",
@@ -125,13 +124,10 @@ def inspect_review_threads(repo: str, number: int) -> ReviewThreadsResult:
         ]
         if cursor is not None:
             args.extend(["-f", f"cursor={cursor}"])
-        try:
-            response = subprocess.run(args, capture_output=True, text=True)
-        except OSError as error:
-            return ReviewThreadsResult(False, f"Failed to query review threads: {error}")
-        if response.returncode != 0:
-            return ReviewThreadsResult(False, f"Failed to query review threads: {response.stderr.strip()}")
-        parsed = try_decode_json(_GqlResponse, response.stdout)
+        response = proc.gh(*args)
+        if not response.ok:
+            return ReviewThreadsResult(False, f"Failed to query review threads: {response.err.strip()}")
+        parsed = try_decode_json(_GqlResponse, response.out)
         if (
             parsed is None
             or parsed.errors
