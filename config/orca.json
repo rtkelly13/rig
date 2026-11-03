@@ -15,7 +15,7 @@
       "base_ref": "main",
       "worktree_base_path": "temp",
       "color": "#6366f1",
-      "icon": "terminal"
+      "icon": "SquareTerminal"
     },
     "design-system": {
       "path": "~/code/rtkelly-labs/design-system",
@@ -24,7 +24,7 @@
       "base_ref": "main",
       "worktree_base_path": "temp",
       "color": "#ec4899",
-      "icon": "palette"
+      "icon": "Palette"
     },
     "blog": {
       "path": "~/code/personal/blog",
@@ -33,7 +33,7 @@
       "base_ref": "main",
       "worktree_base_path": "temp",
       "color": "#14b8a6",
-      "icon": "globe"
+      "icon": "Globe"
     },
     "mermaid-toolkit": {
       "path": "~/code/rtkelly-labs/mermaid-toolkit",
@@ -42,7 +42,7 @@
       "base_ref": "main",
       "worktree_base_path": "temp",
       "color": "#f97316",
-      "icon": "layout"
+      "icon": "Shapes"
     },
     "blobflags": {
       "path": "~/code/personal/blobflags",
@@ -51,7 +51,87 @@
       "base_ref": "main",
       "worktree_base_path": "temp",
       "color": "#8b5cf6",
-      "icon": "flag"
+      "icon": "Rocket"
+    },
+    "Parquet.SourceGenerator": {
+      "path": "~/code/rtkelly-labs/Parquet.SourceGenerator",
+      "color": "#0284c7",
+      "icon": "Code2"
+    },
+    "Parquet.TypeProvider": {
+      "path": "~/code/rtkelly-labs/Parquet.TypeProvider",
+      "color": "#06b6d4",
+      "icon": "Braces"
+    },
+    "Lake.NET": {
+      "path": "~/code/rtkelly-labs/Lake.NET",
+      "color": "#38bdf8",
+      "icon": "Database"
+    },
+    "Diffra": {
+      "path": "~/code/rtkelly-labs/Diffra",
+      "color": "#f59e0b",
+      "icon": "Layers"
+    },
+    "docs": {
+      "path": "~/code/rtkelly-labs/docs",
+      "color": "#3b82f6",
+      "icon": "emoji:📚"
+    },
+    "Resultful": {
+      "path": "~/code/Resultful/Resultful",
+      "color": "#10b981",
+      "icon": "Package"
+    },
+    "FluentAssertions.Resultful": {
+      "path": "~/code/Resultful/FluentAssertions.Resultful",
+      "color": "#059669",
+      "icon": "Wrench"
+    },
+    "ProceduralGeneration3DMazes": {
+      "path": "~/code/personal/ProceduralGeneration3DMazes",
+      "color": "#f43f5e",
+      "icon": "Box"
+    },
+    "ynab-budget-companion": {
+      "path": "~/code/personal/ynab-budget-companion",
+      "color": "#84cc16",
+      "icon": "Gauge"
+    },
+    "obsidian-vault": {
+      "path": "~/code/personal/obsidian-vault",
+      "color": "#7c3aed",
+      "icon": "emoji:🧠"
+    },
+    "Arrow.SourceGenerator": {
+      "path": "~/code/rtkelly-labs/Arrow.SourceGenerator",
+      "color": "#d946ef",
+      "icon": "emoji:🏹"
+    },
+    "parquet-dotnet": {
+      "path": "~/code/rtkelly-labs/parquet-dotnet",
+      "color": "#a16207",
+      "icon": "emoji:🪵"
+    },
+    "diffra-pro": {
+      "path": "~/code/rtkelly-labs/diffra-pro",
+      "color": "#d97706",
+      "icon": "Sparkles"
+    },
+    "github-actions": {
+      "path": "~/code/rtkelly-labs/github-actions",
+      "color": "#64748b",
+      "icon": "Cpu"
+    },
+    "the-vault-system": {
+      "path": "~/code/personal/the-vault-system",
+      "color": "#dc2626",
+      "icon": "emoji:🔐"
+    },
+    "oxbow": {
+      "path": "~/code/rtkelly-labs/oxbow",
+      "color": "#0e7490",
+      "icon": "emoji:🌊"
     }
   }
 }

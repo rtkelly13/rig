@@ -15,8 +15,11 @@ from rig.typed_json import decode_json
 from rig.workspace.engine import config_file_path, estate_root_path
 from rig.workspace.orca import (
     CONFIG_RELATIVE_PATH,
+    OrcaSnapshot,
     diagnose,
     load_policy,
+    orca_profile_dir,
+    orca_runner,
     sync_repos,
     take_snapshot,
 )
@@ -52,6 +55,17 @@ class _ManagedProjects:
     projects: tuple[_Project, ...] = ()
 
 
+_ORCA_DATA_HELP = "Orca's user-data folder, e.g. %APPDATA%/orca-personal (default: the platform's)"
+
+
+def _user_data(orca_data: str | None) -> pathlib.Path | None:
+    return pathlib.Path(orca_data).expanduser() if orca_data else None
+
+
+def _snapshot(user_data: pathlib.Path | None) -> OrcaSnapshot:
+    return take_snapshot(orca_profile_dir(user_data), orca_runner(user_data))
+
+
 def _managed_project_names(registry: pathlib.Path) -> tuple[str, ...]:
     managed = decode_json(_ManagedProjects, registry.read_text(encoding="utf-8"))
     return tuple(project.name for project in managed.projects if project.enabled)
@@ -61,13 +75,14 @@ def _managed_project_names(registry: pathlib.Path) -> tuple[str, ...]:
 def doctor_command(
     config: str | None = typer.Option(None, "--config", "-c", help="Path to orca.json"),
     estate_root: str | None = typer.Option(None, "--root", help="Estate root holding the managed projects"),
+    orca_data: str | None = typer.Option(None, "--orca-data", help=_ORCA_DATA_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output findings as JSON"),
 ) -> None:
     """Compare Orca's saved settings and live repos with config/orca.json. Read-only; exits 1 on any failure."""
     policy_path = pathlib.Path(config).resolve() if config else config_file_path().parent.parent / CONFIG_RELATIVE_PATH
     findings = diagnose(
         load_policy(policy_path),
-        take_snapshot(),
+        _snapshot(_user_data(orca_data)),
         estate_root=estate_root_path(estate_root),
         managed_projects=_managed_project_names(config_file_path()),
     )
@@ -103,12 +118,14 @@ def sync_command(
     config: str | None = typer.Option(None, "--config", "-c", help="Path to orca.json"),
     repo: str | None = typer.Option(None, "--repo", "-r", help="Sync only the named repo"),
     estate_root: str | None = typer.Option(None, "--root", help="Estate root holding the managed projects"),
+    orca_data: str | None = typer.Option(None, "--orca-data", help=_ORCA_DATA_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output actions as JSON"),
 ) -> None:
     """Sync Orca repos (registration, colors, icons, hook scripts, base refs, visibility) to config/orca.json."""
     policy_path = pathlib.Path(config).resolve() if config else config_file_path().parent.parent / CONFIG_RELATIVE_PATH
     policy = load_policy(policy_path)
-    snapshot = take_snapshot()
+    user_data = _user_data(orca_data)
+    snapshot = _snapshot(user_data)
     root = estate_root_path(estate_root)
 
     actions = sync_repos(
@@ -117,6 +134,7 @@ def sync_command(
         estate_root=root,
         apply=apply,
         target_repo=repo,
+        user_data=user_data,
     )
 
     if json_output:

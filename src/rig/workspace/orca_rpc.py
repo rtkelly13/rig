@@ -5,6 +5,11 @@ location have no CLI command, so they go through `repo.update`, the call Orca's 
 running app's local socket, authenticated with the token in `orca-runtime.json`. That call is
 not a documented interface and only works while Orca is running; callers report it as failed
 rather than falling back.
+
+Each Orca instance has its own user-data folder (Electron's `userData`) holding its
+`orca-runtime.json` and profiles. A second instance, such as `%APPDATA%/orca-personal`, is
+addressed by passing that folder: the CLI is pointed at it through `ORCA_USER_DATA_PATH`, and
+the socket or named pipe and its token come from that folder's `orca-runtime.json`.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ import socket
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -28,18 +33,28 @@ type Visibility = Literal["show", "hide", "inherit"]
 type CommandRunner = Callable[[list[str]], str | None]
 
 
-def orca_runtime_metadata_path() -> Path:
-    """Orca's runtime metadata file path (`orca-runtime.json`); ``ORCA_RUNTIME_JSON`` overrides it."""
-    configured = os.environ.get("ORCA_RUNTIME_JSON")
-    if configured:
-        return Path(configured).expanduser()
+USER_DATA_ENV = "ORCA_USER_DATA_PATH"
+
+
+def default_user_data_dir() -> Path:
+    """The default Orca instance's user-data folder on this platform."""
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     elif sys.platform == "win32":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "orca" / "orca-runtime.json"
+    return base / "orca"
+
+
+def orca_runtime_metadata_path(user_data: Path | None = None) -> Path:
+    """An Orca instance's `orca-runtime.json`; for the default instance ``ORCA_RUNTIME_JSON`` overrides it."""
+    if user_data is not None:
+        return user_data / "orca-runtime.json"
+    configured = os.environ.get("ORCA_RUNTIME_JSON")
+    if configured:
+        return Path(configured).expanduser()
+    return default_user_data_dir() / "orca-runtime.json"
 
 
 @dataclass(slots=True, frozen=True)
@@ -129,48 +144,93 @@ def send_orca_rpc(
     metadata: OrcaRuntimeMetadata | None = None,
     timeout_s: float = 3.0,
 ) -> bool:
-    """Send an RPC request to the running Orca app over its local Unix domain socket."""
+    """Send an RPC request to the running Orca app over its Unix socket or Windows named pipe."""
     meta = metadata or read_orca_runtime_metadata()
     if meta is None:
         return False
-    unix_endpoint: str | None = None
-    for transport in meta.transports:
-        if transport.kind == "unix":
-            unix_endpoint = transport.endpoint
-            break
-    if not unix_endpoint or not Path(unix_endpoint).exists():
+    chosen = next(((t, ex) for t in meta.transports if (ex := _exchange_for(t)) is not None), None)
+    if chosen is None:
         return False
+    transport, exchange = chosen
+    payload = _RPC_REQUEST_ADAPTER.dump_json(req, by_alias=True, exclude_none=True) + b"\n"
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout_s)
-            sock.connect(unix_endpoint)
-            payload = _RPC_REQUEST_ADAPTER.dump_json(req, by_alias=True, exclude_none=True).decode("utf-8")
-            sock.sendall((payload + "\n").encode("utf-8"))
-            data = b""
-            while b"\n" not in data:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-            if not data:
-                return False
-            first_line = data.decode("utf-8").split("\n", 1)[0]
-            resp = try_decode_json(_RpcResponse, first_line)
-            return resp.ok if resp is not None else False
+        for line in exchange(transport.endpoint, payload, timeout_s):
+            resp = try_decode_json(_RpcResponse, line)
+            # Keepalive frames, and answers to other requests, carry no matching id.
+            if resp is not None and resp.id == req.id:
+                return resp.ok
     except (OSError, ValueError):
         return False
+    return False
 
 
-def run_orca(args: list[str]) -> str | None:
-    """Stdout of ``orca <args>``, or None when the CLI is missing or fails."""
+type Exchange = Callable[[str, bytes, float], Iterator[bytes]]
+"""Send one request line to an endpoint and yield the response lines as they arrive."""
+
+
+def _unix_exchange(endpoint: str, request: bytes, timeout_s: float) -> Iterator[bytes]:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout_s)
+        sock.connect(endpoint)
+        sock.sendall(request)
+        with sock.makefile("rb") as reader:
+            yield from reader
+
+
+def _pipe_exchange(endpoint: str, request: bytes, timeout_s: float) -> Iterator[bytes]:
+    """A Windows named pipe, which is what Orca serves on Windows. It has no read timeout here."""
+    del timeout_s
+    with Path(endpoint).open("r+b", buffering=0) as pipe:
+        _ = pipe.write(request)
+        yield from pipe
+
+
+def _exchange_for(transport: _Transport) -> Exchange | None:
+    if transport.kind == "unix" and Path(transport.endpoint).exists():
+        return _unix_exchange
+    if transport.kind == "named-pipe" and transport.endpoint:
+        return _pipe_exchange
+    return None
+
+
+def bound_rpc(metadata: OrcaRuntimeMetadata | None) -> RpcCaller:
+    """An `RpcCaller` for the Orca instance `metadata` describes; it fails when there is none."""
+
+    def call(req: RpcRequest) -> bool:
+        return metadata is not None and send_orca_rpc(req, metadata=metadata)
+
+    return call
+
+
+def run_orca(args: list[str], *, user_data: Path | None = None) -> str | None:
+    """Stdout of ``orca <args>``, or None when the CLI is missing or fails.
+
+    With ``user_data`` the CLI targets that Orca instance, through ``ORCA_USER_DATA_PATH``.
+    """
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    env = {**os.environ, USER_DATA_ENV: str(user_data)} if user_data is not None else None
     try:
         res = subprocess.run(
-            ["orca", *args], capture_output=True, text=True, encoding="utf-8", check=False, creationflags=flags
+            ["orca", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            creationflags=flags,
+            env=env,
         )
     except OSError:
         return None
     return res.stdout if res.returncode == 0 else None
+
+
+def orca_runner(user_data: Path | None = None) -> CommandRunner:
+    """A `CommandRunner` for the Orca instance whose user-data folder is ``user_data``."""
+
+    def run(args: list[str]) -> str | None:
+        return run_orca(args, user_data=user_data)
+
+    return run
 
 
 def update_repo(

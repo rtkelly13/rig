@@ -108,9 +108,9 @@ def test_checked_in_policy_decodes() -> None:
     assert policy.agent_args["opencode"] == "--auto"
     assert policy.repos["design-system"].external_worktree_visibility == "show"
     assert policy.repos["design-system"].color == "#ec4899"
-    assert policy.repos["design-system"].icon == "palette"
+    assert policy.repos["design-system"].icon == "Palette"
     assert policy.repos["rig"].color == "#6366f1"
-    assert policy.repos["rig"].icon == "terminal"
+    assert policy.repos["rig"].icon == "SquareTerminal"
 
 
 def test_read_settings_from_backup(tmp_path: pathlib.Path) -> None:
@@ -206,12 +206,12 @@ def test_repo_policy_checks_all_attributes() -> None:
                 archive="uv cache prune",
                 color="#6366f1",
                 base_ref="main",
-                icon="terminal",
+                icon="SquareTerminal",
             ),
             "design-system": RepoPolicy(
                 external_worktree_visibility="show",
                 color="#ec4899",
-                icon="palette",
+                icon="Palette",
             ),
             "absent": RepoPolicy(setup="x"),
         }
@@ -224,14 +224,14 @@ def test_repo_policy_checks_all_attributes() -> None:
             archive="",
             color="#737373",
             base_ref="main",
-            icon=OrcaRepoIcon(type="lucide", name="code"),
+            icon=OrcaRepoIcon(type="lucide", name="Code2"),
         ),
         _repo(
             "design-system",
             "/code/design-system",
             visibility="hide",
             color="#ec4899",
-            icon=OrcaRepoIcon(type="lucide", name="palette"),
+            icon=OrcaRepoIcon(type="lucide", name="Palette"),
         ),
     )
     findings = diagnose(policy, OrcaSnapshot(settings=None, repos=repos), estate_root=pathlib.Path("/code"), now=NOW)
@@ -458,11 +458,19 @@ def test_unregistered_managed_project_warns(tmp_path: pathlib.Path) -> None:
     assert warned == ["repo blog"]
 
 
+def _fixed(snapshot: OrcaSnapshot) -> Callable[[pathlib.Path | None], OrcaSnapshot]:
+    def take(user_data: pathlib.Path | None) -> OrcaSnapshot:
+        del user_data
+        return snapshot
+
+    return take
+
+
 def test_doctor_cli_exits_non_zero_on_failure(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = tmp_path / "orca.json"
     config.write_text(json.dumps({"agent_args": {"claude": ""}}), encoding="utf-8")
     snapshot = OrcaSnapshot(settings=_settings_copy({"claude": "--dangerously-skip-permissions"}), repos=())
-    monkeypatch.setattr(orca_cli, "take_snapshot", lambda: snapshot)
+    monkeypatch.setattr(orca_cli, "_snapshot", _fixed(snapshot))
     result = CliRunner().invoke(app, ["orca", "doctor", "--config", str(config), "--json"])
     assert result.exit_code == 1
     rows = decode_json(list[dict[str, str]], result.stdout)
@@ -484,7 +492,7 @@ def test_sync_cli_dry_run(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatc
     (tmp_path / "rig" / ".git").mkdir(parents=True)
     repos = (_repo("rig", str(tmp_path / "rig"), setup="old"),)
     snapshot = OrcaSnapshot(settings=None, repos=repos)
-    monkeypatch.setattr(orca_cli, "take_snapshot", lambda: snapshot)
+    monkeypatch.setattr(orca_cli, "_snapshot", _fixed(snapshot))
 
     result = CliRunner().invoke(app, ["orca", "sync", "--config", str(config), "--json"])
     assert result.exit_code == 0

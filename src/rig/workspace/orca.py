@@ -4,14 +4,14 @@ Orca keeps its settings in a SQLite document store that it holds open and rewrit
 runs. For diagnosis, settings come from the newest `profile-state.db.backup.*.db` that Orca
 writes beside it. Live repos come from `orca repo list --json`.
 
-For mutations, see `shared_utilities.workspace.orca_rpc`.
+For mutations, see `rig.workspace.orca_rpc`. Every entry point takes an optional Orca user-data
+folder, so a second instance (such as `%APPDATA%/orca-personal`) can be audited and synced.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
-import sys
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -38,7 +38,11 @@ from rig.workspace.orca_rpc import (
     RpcCaller,
     RpcRequest,
     Visibility,
+    bound_rpc,
     build_repo_icon_payload,
+    default_user_data_dir,
+    orca_runner,
+    orca_runtime_metadata_path,
     read_orca_runtime_metadata,
     run_orca,
     send_orca_rpc,
@@ -50,6 +54,7 @@ from rig.workspace.packages import Status
 
 __all__ = [
     "CONFIG_RELATIVE_PATH",
+    "ORCA_LUCIDE_ICONS",
     "CommandRunner",
     "OrcaFinding",
     "OrcaPolicy",
@@ -69,10 +74,12 @@ __all__ = [
     "build_repo_icon_payload",
     "diagnose",
     "icon_matches",
+    "icon_renders",
     "live_repos",
     "load_policy",
     "newest_backup",
     "orca_profile_dir",
+    "orca_runner",
     "read_orca_runtime_metadata",
     "read_settings",
     "read_settings_copy",
@@ -193,20 +200,18 @@ class OrcaSnapshot:
 
     settings: SettingsCopy | None
     repos: tuple[OrcaRepo, ...] | None
+    #: Where the settings backup was looked for; None means the default instance's profile.
+    profile_dir: Path | None = None
 
 
-def orca_profile_dir() -> Path:
-    """Orca's local profile folder; ``ORCA_PROFILE_DIR`` overrides it."""
+def orca_profile_dir(user_data: Path | None = None) -> Path:
+    """An Orca instance's local profile folder; for the default instance ``ORCA_PROFILE_DIR`` overrides it."""
+    if user_data is not None:
+        return user_data / "profiles" / "local-default"
     configured = os.environ.get("ORCA_PROFILE_DIR")
     if configured:
         return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    elif sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "orca" / "profiles" / "local-default"
+    return default_user_data_dir() / "profiles" / "local-default"
 
 
 def newest_backup(profile_dir: Path) -> Path | None:
@@ -247,10 +252,26 @@ def live_repos(run: CommandRunner = run_orca) -> tuple[OrcaRepo, ...] | None:
 
 
 def take_snapshot(profile_dir: Path | None = None, run: CommandRunner = run_orca) -> OrcaSnapshot:
-    return OrcaSnapshot(settings=read_settings_copy(profile_dir or orca_profile_dir()), repos=live_repos(run))
+    folder = profile_dir or orca_profile_dir()
+    return OrcaSnapshot(settings=read_settings_copy(folder), repos=live_repos(run), profile_dir=folder)
 
 
 # ---------------------------------------------------------------- icon helper
+
+# The lucide icons Orca's repo-icon picker offers. Its renderer looks names up in this list exactly
+# and draws a folder for anything else, and `repo.update` drops names that are not alphanumeric.
+ORCA_LUCIDE_ICONS: frozenset[str] = frozenset(
+    {
+        "Folder", "Code2", "SquareTerminal", "Bot", "Package", "Database", "Globe", "Server", "Cpu", "Layers",
+        "Braces", "Rocket", "Wrench", "Briefcase", "Building2", "Palette", "Gauge", "Sparkles", "Shapes", "Box",
+    }
+)  # fmt: skip
+
+
+def icon_renders(icon: str) -> bool:
+    """Whether Orca draws ``icon`` as given: an emoji, an image URL, or a lucide name from its picker."""
+    payload = build_repo_icon_payload(icon)
+    return payload.type != "lucide" or payload.name in ORCA_LUCIDE_ICONS
 
 
 def icon_matches(want: str, repo: OrcaRepo) -> bool:
@@ -289,7 +310,8 @@ def diagnose(
     now: datetime | None = None,
 ) -> list[OrcaFinding]:
     """Every difference between the policy and Orca, plus local managed projects Orca has not registered."""
-    findings = _settings_findings(policy, snapshot.settings, now or datetime.now(tz=UTC))
+    profile_dir = snapshot.profile_dir or orca_profile_dir()
+    findings = _settings_findings(policy, snapshot.settings, profile_dir, now or datetime.now(tz=UTC))
     findings += _repo_findings(policy, snapshot.repos, estate_root, managed_projects)
     return findings
 
@@ -330,14 +352,16 @@ def _script_finding(
     return OrcaFinding(subject, check, Status.FAIL, f'"{source.effective}" ({shared_note}), want "{want}"', commit_fix)
 
 
-def _settings_findings(policy: OrcaPolicy, copy: SettingsCopy | None, now: datetime) -> list[OrcaFinding]:
+def _settings_findings(
+    policy: OrcaPolicy, copy: SettingsCopy | None, profile_dir: Path, now: datetime
+) -> list[OrcaFinding]:
     if copy is None:
         return [
             OrcaFinding(
                 "settings",
                 "source",
                 Status.SKIP,
-                f"no readable {_BACKUP_GLOB} in {orca_profile_dir().as_posix()}",
+                f"no readable {_BACKUP_GLOB} in {profile_dir.as_posix()}",
                 "start Orca once so it writes a settings backup",
             )
         ]
@@ -480,7 +504,17 @@ def _repo_policy_findings(name: str, repo: OrcaRepo, want: RepoPolicy) -> list[O
                 "" if ok else f"run `workspace orca sync --apply` to set badge color to {want.color}",
             )
         )
-    if want.icon is not None:
+    if want.icon is not None and not icon_renders(want.icon):
+        findings.append(
+            OrcaFinding(
+                f"repo {name}",
+                "icon",
+                Status.FAIL,
+                f"{want.icon} is not an icon Orca draws; it shows a folder",
+                "use an emoji: icon, an image URL, or one of " + ", ".join(sorted(ORCA_LUCIDE_ICONS)),
+            )
+        )
+    elif want.icon is not None:
         ok = icon_matches(want.icon, repo)
         summary = repo.icon_identifier or "(none)"
         findings.append(
@@ -526,21 +560,25 @@ def sync_repos(
     estate_root: Path,
     apply: bool = False,
     target_repo: str | None = None,
-    run: CommandRunner = run_orca,
+    run: CommandRunner | None = None,
     rpc: RpcCaller | None = None,
+    user_data: Path | None = None,
 ) -> list[SyncAction]:
     """Plan, and with ``apply`` make, the changes that bring Orca's repos in line with the policy.
 
     Only fields that differ are sent. Scripts are never written to Orca from the policy: they
     belong in each repo's committed `orca.yaml`, so a missing one is reported as manual work.
+    ``user_data`` picks the Orca instance (its user-data folder); None is the default instance.
     """
     if snapshot.repos is None:
         return [
             SyncAction("all", "error", "repos", "", "", False, "Orca repos could not be listed (run `orca open` first)")
         ]
     by_name = {repo.display_name: repo for repo in snapshot.repos}
-    meta = read_orca_runtime_metadata()
+    meta = read_orca_runtime_metadata(orca_runtime_metadata_path(user_data))
     auth_token = meta.auth_token if meta else ""
+    run = run or orca_runner(user_data)
+    rpc = rpc or bound_rpc(meta)
     actions: list[SyncAction] = []
     for name, want in sorted(policy.repos.items()):
         if target_repo is not None and name != target_repo:

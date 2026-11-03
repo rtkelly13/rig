@@ -12,7 +12,17 @@ uv run workspace orca doctor --json
 uv run workspace orca sync            # dry-run: preview changes against Orca
 uv run workspace orca sync --apply    # apply planned changes
 uv run workspace orca sync --apply --repo rig  # target a specific repo
+
+# a second Orca instance, such as the personal one on a work machine
+uv run workspace orca sync --orca-data "$APPDATA/orca-personal" --root C:/code --apply
 ```
+
+Both commands take `--orca-data <folder>`, an Orca instance's user-data folder. Without it they
+use the platform default (`~/Library/Application Support/orca`, `%APPDATA%/orca`,
+`~/.config/orca`). With it, the profile, `orca-runtime.json` and token come from that folder and the
+`orca` CLI is pointed at it through `ORCA_USER_DATA_PATH`. A terminal Orca launched is bound to that
+instance, so pass the folder of the instance you are running in or the CLI reports
+`runtime_source_mismatch`.
 
 ## What `config/orca.json` declares
 
@@ -27,7 +37,7 @@ uv run workspace orca sync --apply --repo rig  # target a specific repo
 | `repos.<name>.base_ref` | Default base ref for future worktrees (e.g. `main`). |
 | `repos.<name>.worktree_base_path` | Orca's per-repo Worktree Location. Relative paths resolve from the repo root; `""` means the global workspace folder. |
 | `repos.<name>.color` | Hex badge color (e.g. `#6366f1`). |
-| `repos.<name>.icon` | Lucide icon name (e.g. `terminal`, `palette`), emoji (`emoji:🛠️`), or image URL. |
+| `repos.<name>.icon` | One of the lucide names Orca's icon picker offers (e.g. `SquareTerminal`, `Palette`), an emoji (`emoji:🛠️`), or an image URL. See [Repo icons](#repo-icons). |
 
 Repo names are Orca display names, which match the `managed-projects.json` names. The
 doctor also warns about any managed project cloned under the estate root but not
@@ -39,10 +49,20 @@ launches with `--auto`; Antigravity (`agy`) with `--dangerously-skip-permissions
 ## Where the doctor reads from
 
 - **Settings**: the newest `profile-state.db.backup.*.db` in Orca's profile folder
-  (`~/Library/Application Support/orca/profiles/local-default` on macOS; override with
-  `ORCA_PROFILE_DIR`). Orca holds the live `profile-state.db` open and rewrites it, so the
+  (`<user-data>/profiles/local-default`; for the default instance `ORCA_PROFILE_DIR` overrides it). Orca holds the live `profile-state.db` open and rewrites it, so the
   doctor never opens it. It reports the backup's age and warns past 24 hours.
 - **Repos**: `orca repo list --json`, which is safe while Orca runs.
+
+## Repo icons
+
+Orca draws only the lucide icons its picker offers, matched by exact name: `Folder`, `Code2`,
+`SquareTerminal`, `Bot`, `Package`, `Database`, `Globe`, `Server`, `Cpu`, `Layers`, `Braces`,
+`Rocket`, `Wrench`, `Briefcase`, `Building2`, `Palette`, `Gauge`, `Sparkles`, `Shapes`, `Box`.
+Any other name shows as a folder, and `repo.update` ignores names that are not alphanumeric (such
+as `git-compare`) but still reports success. For anything else, use `emoji:` (up to 16 characters)
+or an image URL. The doctor fails an icon outside that set, and a test holds `config/orca.json`
+to it. `ORCA_LUCIDE_ICONS` in `src/rig/workspace/orca.py` mirrors the list; update it when Orca's
+picker changes.
 
 ## Worktrees under each repo's `temp/`
 
@@ -92,9 +112,10 @@ that differ:
 1. **Unregistered repos**: `orca repo add --path <path>`. Run `sync` again for their settings.
 2. **External worktrees and base ref**: `orca repo set` and `orca repo set-base-ref`.
 3. **Badge colour, icon and worktree location**: no CLI command exists, so these use `repo.update`, the call
-   Orca's own CLI makes over the running app's socket, authenticated with the token in
-   `orca-runtime.json`. It is not a documented interface. It needs Orca running; when the
-   socket refuses or is unreachable the row is an error, not a silent success.
+   Orca's own CLI makes over the running app's Unix socket, or its named pipe on Windows,
+   authenticated with the token in `orca-runtime.json`. It is not a documented interface. It needs
+   Orca running; when the socket or pipe refuses or is unreachable the row is an error, not a silent
+   success.
 4. **Local scripts shadowing `orca.yaml`**: cleared through `repo.update`, and
    `commandSourcePolicy` set to `shared-only`. Orca replaces `hookSettings` whole, so the
    other hook settings are read first and sent back unchanged. A local script with no
