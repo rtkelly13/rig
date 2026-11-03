@@ -308,7 +308,7 @@ def fake_gh(monkeypatch: pytest.MonkeyPatch) -> FakeFactory:
             code, out, err = fake.answer(args[4].removeprefix("query="))
             return subprocess.CompletedProcess(args, code, out, err)
 
-        monkeypatch.setattr(github_prs.subprocess, "run", fake_run)
+        monkeypatch.setattr(subprocess, "run", fake_run)
         return fake
 
     return install
@@ -373,7 +373,7 @@ def test_gh_timeout_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     def slow(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(args, 30)
 
-    monkeypatch.setattr(github_prs.subprocess, "run", slow)
+    monkeypatch.setattr(subprocess, "run", slow)
     status = resolve_pr_states(_refs("o/r#1"))[PrRef("o", "r", 1)]
     assert status.state == "UNKNOWN"
     assert "timed out" in status.error

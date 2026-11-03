@@ -7,7 +7,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from rig.github_prs import GhResult
+from rig.proc import GhResult
 from rig.repo_slug import RepoSlug
 from rig.workspace.repo_resolver import (
     CacheEntry,

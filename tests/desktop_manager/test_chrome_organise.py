@@ -435,9 +435,9 @@ class TestOrganiseFlow:
     def test_github_lookups_parent_under_resolve_across_the_thread_pool(
         self, chrome: FakeChrome, isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rig import github_prs
+        from rig import proc
 
-        monkeypatch.setattr(github_prs, "run_gh", lambda query: github_prs.GhResult(1, "", "HTTP 502"))
+        monkeypatch.setattr(proc, "run_gh", lambda query: proc.GhResult(1, "", "HTTP 502"))
 
         _organise(chrome, "--dry-run", "--github", scheduled=False)
 

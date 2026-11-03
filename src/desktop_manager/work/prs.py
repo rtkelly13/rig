@@ -4,7 +4,7 @@
 a work list only cares about the handful of branches checked out locally, so it asks for
 exactly those. One `gh api graphql` call per repo, with one aliased `pullRequests(headRefName:)`
 lookup per branch, returns the newest PR per head with draft state and URL. Transport is
-`github_prs.run_gh`, injectable as a `GhRunner` so tests never touch the network.
+`rig.proc.run_gh`, injectable as a `GhRunner` so tests never touch the network.
 
 Answers are cached in `~/.work-items-prs.json` for `DEFAULT_TTL`. A failed call is never
 cached, and never raises: the repo's lookup is reported `unavailable`.
@@ -24,7 +24,7 @@ from typing import Annotated
 from pydantic import Field
 
 from desktop_manager.work.model import BranchKey, PrInfo, PrLookup, PrStatus
-from rig.github_prs import GhRunner, run_gh
+from rig.proc import GhRunner, run_gh
 from rig.typed_json import try_decode_json
 
 CACHE_FILE = Path.home() / ".work-items-prs.json"

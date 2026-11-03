@@ -278,10 +278,15 @@ def run(
     timeout: float | None = None,
     cwd: str | os.PathLike[str] | None = None,
     env: Mapping[str, str] | None = None,
+    stdin: int | None = None,
+    encoding: str | None = None,
+    errors: str | None = None,
+    creationflags: int = 0,
 ) -> subprocess.CompletedProcess[str]:
     """`subprocess.run` in text mode, recorded as a span with the command, cwd, exit code and duration.
 
-    Exceptions propagate unchanged, so callers keep their own error handling.
+    Exceptions propagate unchanged, so callers keep their own error handling. `rig.proc` passes
+    ``stdin=DEVNULL``, UTF-8 decoding and ``CREATE_NO_WINDOW``; other callers keep the defaults.
     """
     argv = [str(a) for a in args]
     label = pathlib.Path(argv[0]).stem if argv else "?"
@@ -297,7 +302,17 @@ def run(
         start = time.perf_counter()
         try:
             done = subprocess.run(
-                argv, text=text, capture_output=capture_output, check=check, timeout=timeout, cwd=cwd, env=env
+                argv,
+                text=text,
+                capture_output=capture_output,
+                check=check,
+                timeout=timeout,
+                cwd=cwd,
+                env=env,
+                stdin=stdin,
+                encoding=encoding,
+                errors=errors,
+                creationflags=creationflags,
             )
         except subprocess.TimeoutExpired:
             s.set(**{"process.timed_out": True, "process.duration_s": round(time.perf_counter() - start, 4)})

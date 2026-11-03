@@ -25,7 +25,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from rig.github_prs import GhRunner, run_gh
+from rig.proc import GhRunner, run_gh
 from rig.repo_slug import RepoSlug
 from rig.typed_json import try_decode_json
 

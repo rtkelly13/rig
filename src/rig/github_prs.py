@@ -1,7 +1,7 @@
 """Pull-request state and merge chains from GitHub, through the already-authenticated ``gh`` CLI.
 
-Self-contained on purpose (no imports from other ``shared_utilities`` packages), so every caller that needs
-PR state shares this one resolver. Responses decode through pydantic into private dataclasses. Public API:
+Every caller that needs PR state shares this one resolver. The ``gh`` transport (`run_gh`, `GhRunner`,
+`GhResult`) lives in `rig.proc`. Responses decode through pydantic into private dataclasses. Public API:
 
 - ``PrRef`` / ``PrRef.parse`` / ``parse_ref``: an ``owner/repo#n`` reference, lowercased and validated.
 - ``resolve_pr_states(refs) -> dict[PrRef, PrState]``: the state of each PR.
@@ -16,22 +16,20 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
 import time
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Annotated, Literal, override
 
 from pydantic import BeforeValidator, Field
 
+from rig.proc import GhRunner, run_gh
 from rig.typed_json import Lenient, decode, is_object, try_decode, try_decode_json
 
 LOCK_LABEL = "locked-merging"
 AUTOMERGE_LABEL = "automerge"
-GH_TIMEOUT_SECONDS = 30.0
 MAX_OPEN_PAGES = 10
 LOOKUPS_PER_QUERY = 100
 
@@ -39,39 +37,6 @@ _REF = re.compile(r"^([a-z0-9-]+)/([a-z0-9._-]+)#([1-9][0-9]*)$")
 
 State = Literal["OPEN", "MERGED", "CLOSED", "UNKNOWN"]
 ChainKind = Literal["stack", "queue"]
-
-
-# -- gh transport --------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class GhResult:
-    returncode: int
-    stdout: str
-    stderr: str
-
-
-GhRunner = Callable[[str], GhResult]
-
-
-def run_gh(query: str) -> GhResult:
-    """Run one GraphQL query. stdin is never inherited, so a caller speaking a protocol on stdio is safe."""
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    try:
-        done = subprocess.run(
-            ["gh", "api", "graphql", "-f", f"query={query}"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=GH_TIMEOUT_SECONDS,
-            creationflags=flags,
-        )
-    except FileNotFoundError:
-        return GhResult(127, "", "gh is not on PATH")
-    except subprocess.TimeoutExpired:
-        return GhResult(124, "", f"gh timed out after {GH_TIMEOUT_SECONDS:.0f}s")
-    return GhResult(done.returncode, done.stdout or "", done.stderr or "")
 
 
 # -- model ---------------------------------------------------------------------

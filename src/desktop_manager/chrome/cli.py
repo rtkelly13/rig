@@ -62,8 +62,9 @@ from desktop_manager.chrome.unattended import (
     skip_if_live,
 )
 from rig import tracing
-from rig.github_prs import GhResult, GhRunner, Resolution
+from rig.github_prs import Resolution
 from rig.platforms import Platform, requires
+from rig.proc import GhResult, GhRunner
 
 if TYPE_CHECKING:
     from desktop_manager.chrome.driver import ChromeDriver
@@ -197,7 +198,7 @@ def _traced_gh(context: contextvars.Context) -> GhRunner:
 
 
 def _gh_query(query: str) -> GhResult:
-    from rig.github_prs import run_gh
+    from rig.proc import run_gh
 
     match = _GH_REPO.search(query)
     attrs = {
