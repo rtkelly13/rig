@@ -106,7 +106,7 @@ def test_features_round_trip_through_plan_json(tmp_path: Path):
 
     plan = load_plan_context(config)
 
-    assert plan.features == {"wt-terminals": True, "warp-terminals": False}
+    assert (plan.features["wt-terminals"], plan.features["warp-terminals"]) == (True, False)
     assert _disabled_names(plan) == {"Warp 1"}
 
 

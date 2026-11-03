@@ -40,7 +40,7 @@ def test_features_command_lists_state_and_owning_entries(tmp_path: Path):
     assert "Warp 1" in result.stdout
 
 
-def test_features_command_reports_plan_without_features(tmp_path: Path):
+def test_features_command_lists_rig_flag_defaults_for_a_plan_without_features(tmp_path: Path):
     from desktop_manager.cli import app
 
     config = _write_plan(tmp_path)
@@ -48,13 +48,27 @@ def test_features_command_reports_plan_without_features(tmp_path: Path):
     result = CliRunner().invoke(app, ["workspace", "features", "--config", str(config)])
 
     assert result.exit_code == 0
-    assert "declares no features" in result.stdout
+    assert "warp-terminals: off (paused) (default)" in result.stdout
+    assert "Warp 1" in result.stdout
+
+
+def test_features_command_shows_a_stored_override(tmp_path: Path):
+    from desktop_manager.cli import app
+    from rig.flags import set_override
+
+    config = _write_plan(tmp_path, features={"wt-terminals": False})
+    set_override("wt-terminals", True)
+
+    result = CliRunner().invoke(app, ["workspace", "features", "--config", str(config)])
+
+    assert "wt-terminals: on (rig flags override)" in result.stdout
 
 
 def test_features_command_flags_entries_pointing_at_undeclared_features(tmp_path: Path):
     from desktop_manager.cli import app
 
-    config = _write_plan(tmp_path, features={"wt-terminals": True})
+    config = _write_plan(tmp_path)
+    config.write_text(config.read_text(encoding="utf-8").replace('"warp-terminals"', '"warp-terminalz"'), "utf-8")
 
     result = CliRunner().invoke(app, ["workspace", "features", "--config", str(config)])
 

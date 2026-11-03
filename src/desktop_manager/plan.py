@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import sqlite3
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -39,6 +41,7 @@ from desktop_manager.placement import (
     validate_plan,
     validate_plan_structure,
 )
+from rig.flags import FLAGS, FlagState, flag_states
 from rig.typed_json import Lenient, decode, is_object, load_json, try_decode
 
 
@@ -192,6 +195,29 @@ def apply_feature_flags(
     )
 
 
+def stored_flag_states() -> list[FlagState]:
+    """The rig flags with their `rig.db` overrides; just the defaults when the database cannot be read."""
+    try:
+        return flag_states()
+    except sqlite3.Error as error:
+        logging.getLogger(__name__).warning("rig.db unreadable, using flag defaults: %s", error)
+        return [FlagState(flag, None) for flag in FLAGS]
+
+
+def with_stored_flags(plan: WorkspacePlan, states: Sequence[FlagState] | None = None) -> WorkspacePlan:
+    """Return ``plan`` with every rig flag declared, layered default < plan `features` < stored override.
+
+    The rig flags registry holds each flag's default, so the machine plan needs no
+    `features` block. A plan that does set a flag pins it for that plan (test plans
+    rely on this), and an override stored with `rig flags enable|disable` beats both.
+    """
+    states = stored_flag_states() if states is None else states
+    features = {state.flag.name: state.flag.default for state in states}
+    features.update(plan.features)
+    features.update({state.flag.name: state.override for state in states if state.override is not None})
+    return replace(plan, features=features)
+
+
 def load_plan(
     path: Path,
     *,
@@ -199,7 +225,7 @@ def load_plan(
     enable_features: Sequence[str] = (),
     disable_features: Sequence[str] = (),
 ) -> WorkspacePlan:
-    plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
+    plan = with_stored_flags(parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent))
     plan = apply_feature_flags(plan, enable=enable_features, disable=disable_features)
     plan = fit_columns(plan, live_screen_widths())
     return verify_plan(plan, source=str(path), require_existing_paths=require_existing_paths)
@@ -211,7 +237,7 @@ def load_plan_context(
     enable_features: Sequence[str] = (),
     disable_features: Sequence[str] = (),
 ) -> WorkspacePlan:
-    plan = parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent)
+    plan = with_stored_flags(parse_plan_json(path.read_text(encoding="utf-8"), source=str(path), base_dir=path.parent))
     plan = apply_feature_flags(plan, enable=enable_features, disable=disable_features)
     return fit_columns(plan, live_screen_widths())
 

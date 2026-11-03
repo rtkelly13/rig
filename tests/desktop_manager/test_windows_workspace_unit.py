@@ -7,7 +7,7 @@ import pytest
 
 from desktop_manager.models import ProcessDetails
 from desktop_manager.placeholders import substitute_placeholders
-from desktop_manager.plan import save_plan_bundle
+from desktop_manager.plan import save_plan_bundle, with_stored_flags
 from desktop_manager.window_reuse import window_identity_match_score
 from desktop_manager.windows_workspace import (
     SAMPLE_PLAN_TEMPLATE_PATH,
@@ -643,7 +643,7 @@ def test_load_sample_plan_template_creates_generic_layout(tmp_path: Path):
 
 
 def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
-    plan = build_bespoke_machine_plan(tmp_path)
+    plan = with_stored_flags(build_bespoke_machine_plan(tmp_path))
 
     review = plan.desktops[0]
     work = plan.desktops[1]
@@ -699,6 +699,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "work-fork": False,
             "wt-terminals": False,
             "orca-sessions": True,
+            "claude-session-restore": False,
         },
         "work_active_entries": [
             "Work Orca",

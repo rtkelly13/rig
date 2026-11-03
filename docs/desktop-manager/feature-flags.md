@@ -1,18 +1,18 @@
 # Feature flags
 
 A feature flag groups launch entries, so a whole layout variant can be paused
-without deleting its configuration. Declare the flags at the plan root (the
-bundle root for a [bundled plan](plan-files.md#bundled-plans)) and tag entries
-with a `feature` name:
+without deleting its configuration. Tag an entry (or a desktop ref) with a
+`feature` name. The flags themselves are [rig flags](../feature-flags.md): each one's
+default is declared in `src/rig/flags/registry.py`, and `rig flags enable|disable`
+stores a machine override in `rig.db`.
 
-```json
-{
-  "features": {
-    "wt-terminals": true,
-    "warp-terminals": false
-  }
-}
-```
+A plan resolves each flag in this order, the later winning:
+
+1. the registry default;
+2. the plan's own `features` block, which pins a flag for that plan (the machine
+   bundle has none; test plans use it);
+3. an override stored with `rig flags enable|disable`;
+4. `--enable` / `--disable` for one run.
 
 ```json
 {
@@ -28,8 +28,8 @@ with a `feature` name:
 - An entry with `disabled: true` stays disabled even when its feature is on. The
   per-entry switch wins.
 - Entries with no `feature` are unaffected.
-- An entry that names an undeclared feature is treated as off. `workspace features`
-  exits non-zero and lists these entries, so a typo cannot quietly drop a window.
+- An entry that names a feature neither the registry nor the plan declares is
+  treated as off. `workspace features` exits non-zero and lists these entries, so a typo cannot quietly drop a window.
 
 ## Overriding for one run
 
@@ -63,9 +63,11 @@ A desktop ref in the bundle can carry a `feature` too. For example,
 
 ## Flags in the machine plan
 
-- The Work desktop keeps two terminal layouts side by side. `wt-terminals` (on)
-  opens four Windows Terminal sessions, two on each of screens 1 and 3, each
-  running `claude`. `warp-terminals` (off) holds the previous three Warp sessions.
+- The Work desktop keeps three session layouts side by side. `orca-sessions` (on)
+  opens the Work and Personal Orca windows on screens 1 and 3. `wt-terminals` (off)
+  holds the Windows Terminal sessions each running `claude`, and `warp-terminals`
+  (off) the earlier Warp sessions. To go back to terminals on this machine:
+  `rig flags disable orca-sessions` and `rig flags enable wt-terminals`.
 - Screen 2 works the same way. `work-chrome` (on) opens a believe-profile Chrome
   window. `work-fork` (off) holds the Fork window it replaced, because Fork now
   lives on the Review desktop.

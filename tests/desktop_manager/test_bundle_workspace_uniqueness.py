@@ -10,15 +10,15 @@ desktop now owns it and Personal opens the repo folder instead.
 
 from __future__ import annotations
 
-import json
 import re
 from collections import defaultdict
 from pathlib import Path
 
 from desktop_manager.windows_workspace import load_plan, substitute_placeholders
+from rig.flags import FLAGS
 
 BUNDLE_PLAN_PATH = Path(__file__).resolve().parents[2] / "desktop-manager" / "workspace-plan.bundle.json"
-_ALL_FEATURES = sorted(json.loads(BUNDLE_PLAN_PATH.read_text(encoding="utf-8")).get("features", {}))
+_ALL_FEATURES = sorted(flag.name for flag in FLAGS)
 
 _WORKSPACE_FILE_PATTERN = re.compile(r"[^\s\"']+\.code-workspace", re.IGNORECASE)
 

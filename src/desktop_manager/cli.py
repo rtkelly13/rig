@@ -603,6 +603,7 @@ def features_cmd(
     ),
 ) -> None:
     """List the plan's feature toggles, their default state, and what sits behind each."""
+    from desktop_manager.plan import stored_flag_states, with_stored_flags
     from desktop_manager.windows_workspace import UnknownFeatureError, parse_plan_json
 
     config_path = config or config_option()
@@ -613,7 +614,7 @@ def features_cmd(
     try:
         # Read the plan without applying the flags: this command exists to show what a
         # feature owns, and a switched-off desktop is absent from the applied plan.
-        plan = parse_plan_json(
+        parsed = parse_plan_json(
             config_path.read_text(encoding="utf-8"),
             source=str(config_path),
             base_dir=config_path.parent,
@@ -622,14 +623,15 @@ def features_cmd(
         console.print(f"[red]Feature error:[/red] {error}")
         raise typer.Exit(code=1) from error
 
-    if not plan.features:
-        console.print("[yellow]This plan declares no features.[/yellow]")
-        return
+    states = stored_flag_states()
+    plan = with_stored_flags(parsed, states)
+    overridden = {state.flag.name for state in states if state.override is not None}
 
-    console.print("[bold]Workspace Features[/bold]")
+    console.print("[bold]Workspace Features[/bold] [dim](defaults and overrides: `rig flags list`)[/dim]")
     for name, enabled in sorted(plan.features.items()):
         state = "[green]on[/green]" if enabled else "[dim]off (paused)[/dim]"
-        console.print(f"\n  {name}: {state}")
+        source = "rig flags override" if name in overridden else "plan" if name in parsed.features else "default"
+        console.print(f"\n  {name}: {state} [dim]({source})[/dim]")
         for desktop in plan.desktops:
             if desktop.feature == name:
                 console.print(console_safe_text(f"    - {desktop.name}: whole desktop"))
