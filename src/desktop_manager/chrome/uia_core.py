@@ -6,10 +6,12 @@ its docstring explains the lessons behind both.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from desktop_manager.chrome.driver import ChromeReadError
 from desktop_manager.chrome.input_windows import poll
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow, TabGroup, parse_group_header, parse_tab_name
 from desktop_manager.chrome.window_info import (
@@ -55,6 +57,9 @@ _GROUP_HEADER_CLASS = "TabGroupHeaderView"
 #: The new-group bubble's title box is a `TabGroupEditorBubbleView::TitleField`.
 _TITLE_FIELD_CLASS_HINT = "TitleField"
 _STRIP_SEARCH_MAX_DEPTH = 12
+#: Reads of one window before giving up on it; Chrome rebuilds tab views as tabs load, move or close.
+READ_ATTEMPTS = 3
+READ_RETRY_SECONDS = 0.25
 
 
 class UiaElement(Protocol):
@@ -95,6 +100,36 @@ def element_name(element: UiaElement) -> str:
 
 def element_class(element: UiaElement) -> str:
     return element.CurrentClassName or ""
+
+
+def read_settled[T](
+    read: Callable[[], T],
+    *,
+    alive: Callable[[], bool],
+    on_retry: Callable[[], None],
+    attempts: int = READ_ATTEMPTS,
+    pause_seconds: float = READ_RETRY_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> T | None:
+    """`read()`, retried while a UIA call fails because an element went stale mid-read.
+
+    None when the window itself has gone (`alive` is False), which is an honest answer.
+    When the window is still there but no attempt reads cleanly, raises `ChromeReadError`
+    rather than returning a guess: every property matters (pinned and grouped tabs are
+    protected), so a tab must not be reported with any of them defaulted.
+    """
+    last: Exception | None = None
+    for attempt in range(attempts):
+        if attempt:
+            sleep(pause_seconds)
+        try:
+            return read()
+        except WIN32_ERRORS as error:
+            last = error
+            on_retry()
+            if not alive():
+                return None
+    raise ChromeReadError(f"Chrome's tab strip kept changing during the read ({attempts} attempts): {last}") from last
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +184,18 @@ class UiaCore:
         return windows
 
     def _read_window(self, hwnd: int, enum_index: int) -> ChromeWindow | None:
+        """One window, read until a pass gets through without an element going stale.
+
+        Raises `ChromeReadError` when the window stays but never reads cleanly."""
+        import win32gui
+
+        return read_settled(
+            lambda: self._read_window_once(hwnd, enum_index),
+            alive=lambda: bool(win32gui.IsWindow(hwnd)),
+            on_retry=lambda: self._forget_strip(hwnd),
+        )
+
+    def _read_window_once(self, hwnd: int, enum_index: int) -> ChromeWindow | None:
         import win32gui
 
         from desktop_manager.win32.desktops import get_window_desktop_number
@@ -174,9 +221,19 @@ class UiaCore:
             monitor=monitor_origin(hwnd),
         )
 
+    def _forget_strip(self, hwnd: int) -> None:
+        """Drop the cached strip so the next read finds it afresh; a stale one is why reads fail."""
+        _ = self._strips.pop(hwnd, None)
+
     def read_window(self, hwnd: int) -> ChromeWindow | None:
-        """One window afresh, as `list_windows` would read it (its age rank aside)."""
-        return self._read_window(hwnd, 0)
+        """One window afresh, as `list_windows` would read it (its age rank aside).
+
+        None when it has gone or will not read cleanly: callers are actions checking their
+        own result, and an unreadable window counts as not confirmed."""
+        try:
+            return self._read_window(hwnd, 0)
+        except ChromeReadError:
+            return None
 
     def _read_tabs(self, hwnd: int, strip: IUIAutomationElement) -> list[ChromeTab]:
         tabs: list[ChromeTab] = []
@@ -326,11 +383,14 @@ class UiaCore:
         element = self.find_tab_element(tab)
         return self._group_of(element) if element is not None else None
 
-    def _titled_in_group(self, hwnd: int, group_title: str, tab_title: str) -> int:
-        """How many tabs titled `tab_title` sit in the window's group called `group_title`."""
+    def _titled_in_group(self, hwnd: int, group_title: str, tab_title: str) -> int | None:
+        """How many tabs titled `tab_title` sit in the window's group called `group_title`.
+
+        None when the window has gone or will not read cleanly: an unknown count, never 0,
+        because a move is confirmed by the count rising above a baseline taken from it."""
         window = self.read_window(hwnd)
         if window is None:
-            return 0
+            return None
         return sum(
             1
             for tab in window.tabs

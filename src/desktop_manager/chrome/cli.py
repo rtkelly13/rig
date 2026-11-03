@@ -26,6 +26,7 @@ from desktop_manager.chrome.cli_common import (
     trace_span,
 )
 from desktop_manager.chrome.dedupe import DedupePlan
+from desktop_manager.chrome.driver import ChromeReadError
 from desktop_manager.chrome.group_run import plan_grouping, run_group_plan
 from desktop_manager.chrome.grouping import GroupPlan
 from desktop_manager.chrome.install_location import DEFAULT_WAIT_MINUTES
@@ -539,22 +540,35 @@ def organise(
         "chrome.profile": profile or "",
     }
     with tracing.span(RUN_SPAN, scope=SCOPE, **attrs) as run:
-        failed = _organise(
-            run,
-            command_driver(ctx),
-            dry_run=dry_run,
-            profile=profile,
-            github=github,
-            sites=sites,
-            min_size=min_size,
-            unattended=unattended,
-            idle_minutes=idle_minutes,
-            wait_minutes=wait_minutes,
-            this_desktop=this_desktop,
-            consolidate=consolidate,
-        )
+        try:
+            failed = _organise(
+                run,
+                command_driver(ctx),
+                dry_run=dry_run,
+                profile=profile,
+                github=github,
+                sites=sites,
+                min_size=min_size,
+                unattended=unattended,
+                idle_minutes=idle_minutes,
+                wait_minutes=wait_minutes,
+                this_desktop=this_desktop,
+                consolidate=consolidate,
+            )
+        except ChromeReadError as error:
+            failed = _unreadable(run, error, unattended=unattended)
     if failed:
         raise typer.Exit(code=1)
+
+
+def _unreadable(run: tracing.Span, error: ChromeReadError, *, unattended: bool) -> bool:
+    """Report a read Chrome kept changing under: True (failed) when attended, a skip when scheduled.
+
+    Each step re-finds and checks its tab before acting, so stopping between steps leaves no step
+    half done, and the next scheduled run starts over. An attended run fails so its user sees it."""
+    console.print(f"[yellow]Skipped[/yellow]: {escape(str(error))}; left the rest for the next run")
+    run.set(**{"run.outcome": "skipped_unreadable" if unattended else "failed", "run.skipped": str(error)})
+    return not unattended
 
 
 def _organise(

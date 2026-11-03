@@ -19,6 +19,15 @@ from desktop_manager.chrome.saved_groups import SavedGroup
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 
 
+class ChromeReadError(RuntimeError):
+    """Chrome's windows could not be read reliably: its UI kept changing under the read.
+
+    A driver raises this instead of returning a partial or guessed read, because a
+    tab whose pinned state or group went unread could be closed or moved by mistake.
+    A run that gets it acts on nothing and leaves Chrome for the next run.
+    """
+
+
 @dataclass(frozen=True)
 class CloseOutcome:
     closed: bool

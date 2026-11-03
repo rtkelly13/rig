@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 
 from desktop_manager.chrome import traces
 from desktop_manager.chrome.backend import ChromeSession
-from desktop_manager.chrome.driver import CloseOutcome, GroupOutcome, SavedDeleteOutcome
+from desktop_manager.chrome.driver import ChromeReadError, CloseOutcome, GroupOutcome, SavedDeleteOutcome
 from desktop_manager.chrome.saved_groups import SavedGroup
 from desktop_manager.chrome.tabs import ChromeTab, ChromeWindow
 from rig import tracing
@@ -256,6 +256,35 @@ class TestOrganiseFlow:
         assert run.root.attributes.get("run.outcome") == "skipped_live"
         assert "microphone" in str(run.root.attributes.get("run.skipped"))
         assert [span.name for span in run.spans if span.name != "chrome_tabs.read_windows"] == []
+
+    def test_chrome_that_will_not_read_cleanly_is_skipped_when_scheduled(
+        self, chrome: FakeChrome, isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unreadable() -> list[ChromeWindow]:
+            raise ChromeReadError("Chrome's tab strip kept changing during the read")
+
+        monkeypatch.setattr(chrome, "list_windows", unreadable)
+
+        result = _organise(chrome)
+
+        run = _run(isolate_trace_output)
+        assert "Skipped" in result.output
+        assert chrome.log == []
+        assert run.root.attributes.get("run.outcome") == "skipped_unreadable"
+        assert "kept changing" in str(run.root.attributes.get("run.skipped"))
+
+    def test_chrome_that_will_not_read_cleanly_fails_an_attended_run(
+        self, chrome: FakeChrome, isolate_trace_output: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unreadable() -> list[ChromeWindow]:
+            raise ChromeReadError("Chrome's tab strip kept changing during the read")
+
+        monkeypatch.setattr(chrome, "list_windows", unreadable)
+
+        with pytest.raises(typer.Exit):
+            _ = _organise(chrome, scheduled=False)
+
+        assert _run(isolate_trace_output).root.attributes.get("run.outcome") == "failed"
 
     def test_a_tab_that_would_not_close_warns_without_failing_the_run(
         self,

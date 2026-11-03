@@ -377,6 +377,8 @@ class ChromeUia(UiaCore):
         _, pid = win32process.GetWindowThreadProcessId(tab.window_hwnd)
         home = home_hwnd if home_hwnd is not None and home_hwnd != tab.window_hwnd else None
         before = self._titled_in_group(home, title, tab.title) if home is not None else 0
+        if before is None:
+            return outcome(False, "home window could not be read to count its group before the move")
         # A right-click made while the previous step's menu is still closing is swallowed.
         if not self._menus_closed(pid, timeout_seconds):
             return outcome(False, "a menu from the previous step is still open")
@@ -430,9 +432,7 @@ class ChromeUia(UiaCore):
             press(win32con.VK_RETURN)
 
         if home is not None:
-            arrived = poll(
-                lambda: True if self._titled_in_group(home, title, tab.title) > before else None, timeout_seconds
-            )
+            arrived = poll(lambda: self._arrived_in_group(home, title, tab.title, before), timeout_seconds)
             if arrived is None:
                 return outcome(False, f"tab did not show up in group {title!r} in its home window")
             return outcome(True, "moved")
@@ -440,6 +440,12 @@ class ChromeUia(UiaCore):
         if joined is None:
             return outcome(False, f"tab did not show up in group {title!r}")
         return outcome(True, "created" if new else "joined")
+
+    def _arrived_in_group(self, hwnd: int, group_title: str, tab_title: str, before: int) -> bool | None:
+        """True once the group holds more `tab_title` tabs than `before`; None (keep polling) otherwise,
+        including while the window will not read cleanly."""
+        count = self._titled_in_group(hwnd, group_title, tab_title)
+        return True if count is not None and count > before else None
 
     def move_to_window(self, tab: ChromeTab, target_hwnd: int, *, timeout_seconds: float = 3.0) -> MoveOutcome:
         """Move an ungrouped tab into another window through "Move tab to another window".
