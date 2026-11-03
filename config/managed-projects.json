@@ -308,8 +308,8 @@
       "stack": "AWS Batch / Python"
     },
     {
-      "name": "Iceberg.NET",
-      "repo": "git@github.com:rtkelly-labs/Iceberg.NET.git",
+      "name": "Lake.NET",
+      "repo": "git@github.com:rtkelly-labs/Lake.NET.git",
       "description": "Native .NET implementation of Apache Iceberg: tables, catalogs (Glue, REST, JDBC), writes, reads and maintenance.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
@@ -444,6 +444,46 @@
       "description": "Typed evidence and trusted baseline comparison protocol.",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
+      "name": "diffra-pro",
+      "repo": "git@github.com:rtkelly-labs/diffra-pro.git",
+      "description": "Diffra server implementations, hosted service, identity and commercial work (private while experimenting).",
+      "domain": "Developer Tooling & Quality",
+      "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
+      "name": "Arrow.SourceGenerator",
+      "repo": "git@github.com:rtkelly-labs/Arrow.SourceGenerator.git",
+      "description": "Compile-time, reflection-free mapping between ordinary .NET models and Apache Arrow.",
+      "domain": "Data Engineering & .NET",
+      "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
+      "name": "github-actions",
+      "repo": "git@github.com:rtkelly-labs/github-actions.git",
+      "description": "Pure Python GitHub Actions for estate-wide PR scope assessment and sticky reports.",
+      "domain": "Developer Tooling & Quality",
+      "stack": "GitHub Actions / Python",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
+      "name": "parquet-dotnet",
+      "repo": "git@github.com:rtkelly-labs/parquet-dotnet.git",
+      "description": "Fork of aloneguid/parquet-dotnet, the fully managed Apache Parquet implementation; under evaluation.",
+      "domain": "Data Engineering & .NET",
+      "stack": ".NET / C#",
       "orca": {
         "group": "rtkelly-labs"
       }

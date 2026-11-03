@@ -257,7 +257,7 @@ Repository-level trackers remain available as detailed memories:
 | `rtkelly-labs/Arrow.SourceGenerator` | [#365](https://github.com/rtkelly13/rig/issues/365) |
 | `rtkelly-labs/design-system` | [#370](https://github.com/rtkelly13/rig/issues/370) |
 | `rtkelly-labs/Diffra` | [#363](https://github.com/rtkelly13/rig/issues/363) |
-| `rtkelly-labs/Iceberg.NET` | [#371](https://github.com/rtkelly13/rig/issues/371) |
+| `rtkelly-labs/Lake.NET` | [#371](https://github.com/rtkelly13/rig/issues/371) |
 | `rtkelly-labs/mermaid-toolkit` | [#372](https://github.com/rtkelly13/rig/issues/372) |
 | `rtkelly-labs/parquet-dotnet` | [#373](https://github.com/rtkelly13/rig/issues/373) |
 | `rtkelly-labs/Parquet.SourceGenerator` | [#364](https://github.com/rtkelly13/rig/issues/364) |

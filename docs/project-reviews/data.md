@@ -12,7 +12,7 @@ frequency, native identities, credentials or the allowed issue-write destination
 ## Repository allowlist
 
 - `rtkelly-labs/Parquet.SourceGenerator`
-- `rtkelly-labs/Iceberg.NET`
+- `rtkelly-labs/Lake.NET`
 - `rtkelly-labs/Parquet.TypeProvider`
 - `rtkelly-labs/parquet-dotnet`
 - `rtkelly-labs/Arrow.SourceGenerator`

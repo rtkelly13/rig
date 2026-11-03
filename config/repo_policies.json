@@ -221,7 +221,7 @@
         "Parquet.SourceGenerator",
         "Parquet.TypeProvider",
         "Diffra",
-        "Iceberg.NET",
+        "Lake.NET",
         "mermaid-toolkit"
       ]
     }
@@ -298,7 +298,7 @@
         ]
       }
     },
-    "Iceberg.NET": {
+    "Lake.NET": {
       "script_ban": {
         "banned_extensions": [
           ".ps1",
