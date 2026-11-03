@@ -145,6 +145,73 @@ ignore = [
 "src/desktop_manager/projects.py" = ["TID251"]
 "src/rig/fs_links.py" = ["TID251"]
 "src/desktop_manager/terminal_init.py" = ["TID251"]
+# subprocess.* is banned (TID251, plan item B10, #411). Permanent owners:
+# tracing.run is the one executor that rig.proc and every other caller goes through;
+# type-ratchet is a stdlib-only package that cannot import rig.
+"src/rig/tracing.py" = ["TID251"]
+"packages/type-ratchet/**" = ["TID251"]
+# Temporary: callers that still spawn processes directly. Each entry goes when its
+# file moves onto rig.tracing.run / rig.proc; G4 deletes whatever is left.
+# Removed by C10 (installers):
+"src/desktop_manager/chrome/install.py" = ["TID251"]
+# Removed by C13 (latex_builder):
+"src/rig/latex_builder/cli.py" = ["TID251"]
+# Removed by C15 (agent_browser reduced to setup) or G4:
+"src/rig/agent_browser/config.py" = ["TID251"]
+"src/rig/agent_browser/launcher.py" = ["TID251"]
+# Removed by G4 (migrate onto rig.tracing.run):
+"src/desktop_manager/app_updates.py" = ["TID251"]
+"src/desktop_manager/cli_machine.py" = ["TID251"]  # raw git rev-parse: move onto rig.proc.git
+"src/desktop_manager/jobs/install.py" = ["TID251"]
+"src/desktop_manager/jobs/runner.py" = ["TID251"]
+"src/desktop_manager/launching.py" = ["TID251"]
+"src/desktop_manager/restore_fallbacks.py" = ["TID251"]
+"src/desktop_manager/runtime.py" = ["TID251"]  # raw git fetch/archive (binary) and uv sync
+"src/desktop_manager/service_installer.py" = ["TID251"]
+"src/rig/agent_launcher/cli.py" = ["TID251"]
+"src/rig/devenv/doctor/core.py" = ["TID251"]
+"src/rig/devenv/providers/base.py" = ["TID251"]
+"src/rig/devenv/steps/git.py" = ["TID251"]
+"src/rig/devenv/steps/runtimes.py" = ["TID251"]
+"src/rig/estate/apps.py" = ["TID251"]
+"src/rig/estate/caches.py" = ["TID251"]
+"src/rig/estate/disksize.py" = ["TID251"]
+"src/rig/estate/orca.py" = ["TID251"]
+"src/rig/estate/trim.py" = ["TID251"]
+"src/rig/estate/volume.py" = ["TID251"]
+"src/rig/image_drift/server.py" = ["TID251"]
+"src/rig/image_drift/simplifier/syntactic.py" = ["TID251"]
+"src/rig/obsidian/cli.py" = ["TID251"]
+"src/rig/obsidian/orphan_manager.py" = ["TID251"]
+"src/rig/repo_governance/vercel_gating.py" = ["TID251"]
+"src/rig/skills/vendor.py" = ["TID251"]  # git pull/fetch/clone still raw: move onto rig.proc.git
+"src/rig/workspace/orca_rpc.py" = ["TID251"]
+"src/rig/workspace/package_sources.py" = ["TID251"]
+# Landed on main while this stack was open; same G4 migration.
+"src/desktop_manager/chrome/drivers/macos_jxa.py" = ["TID251"]
+"src/rig/connectivity/manifests.py" = ["TID251"]
+"src/rig/launchd.py" = ["TID251"]
+"src/rig/models/discovery.py" = ["TID251"]
+"src/rig/otel_stack/clickhouse.py" = ["TID251"]
+"src/rig/otel_stack/runtime.py" = ["TID251"]
+"src/rig/repo_governance/vercel_projects.py" = ["TID251"]
+"src/rig/triage/github.py" = ["TID251"]
+# Temporary: tests that build real temp repos with raw git. F2 moves them onto the
+# shared real-git fixture in tests/fakes/; G4 deletes whatever is left.
+"tests/desktop_manager/test_claude_sessions.py" = ["TID251"]
+"tests/desktop_manager/test_projects.py" = ["TID251"]
+"tests/desktop_manager/test_runtime.py" = ["TID251"]
+"tests/desktop_manager/test_workspace_cli_install_startup.py" = ["TID251"]
+"tests/test_agents_md_audit.py" = ["TID251"]
+"tests/test_estate.py" = ["TID251"]
+"tests/test_estate_caches.py" = ["TID251"]
+"tests/test_estate_decisions.py" = ["TID251"]
+"tests/test_estate_shelve.py" = ["TID251"]
+"tests/desktop_manager/test_chrome_site_hosts.py" = ["TID251"]
+"tests/test_estate_connectivity.py" = ["TID251"]
+"tests/test_repo_hygiene_git_hooks.py" = ["TID251"]
+"tests/test_estate_trim.py" = ["TID251"]
+"tests/test_workspace_repo_resolver.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "_winapi".msg = "Windows-only: use it in a Windows module (win32/, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
@@ -166,6 +233,11 @@ ignore = [
 "win32gui".msg = "Windows-only: use it in a Windows module (win32/, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
 "win32process".msg = "Windows-only: use it in a Windows module (win32/, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
 "winreg".msg = "Windows-only: use it in a Windows module (win32/, *_windows.py, windows/) listed in ruff per-file-ignores, or behind `sys.platform == \"win32\"` with `# noqa: TID251`"
+"subprocess.Popen".msg = "Run processes through rig.proc (git/gh) or rig.tracing.run, so every call is a span with stdin closed"
+"subprocess.call".msg = "Run processes through rig.proc (git/gh) or rig.tracing.run, so every call is a span with stdin closed"
+"subprocess.check_call".msg = "Run processes through rig.proc (git/gh) or rig.tracing.run, so every call is a span with stdin closed"
+"subprocess.check_output".msg = "Run processes through rig.proc (git/gh) or rig.tracing.run, so every call is a span with stdin closed"
+"subprocess.run".msg = "Run processes through rig.proc (git/gh) or rig.tracing.run, so every call is a span with stdin closed"
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
