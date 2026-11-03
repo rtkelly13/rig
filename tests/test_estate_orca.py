@@ -647,3 +647,63 @@ def test_the_estate_has_its_own_profile_on_windows_and_shares_orcas_elsewhere(
     monkeypatch.setattr(sys, "platform", "darwin")
     assert orca_runtime.estate_user_data() == orca_runtime.default_user_data()
     assert orca_runtime.work_user_data() is None
+
+
+# ---------------------------------------------------------------- repos this machine skips
+
+
+def test_a_skipped_repo_is_never_unregistered_or_missing_and_is_reported_only_while_registered(
+    code: pathlib.Path, fake: FakeOrca
+) -> None:
+    declared = [*LAYOUT, _declared("hearth", "rtkelly13", "personal/home")]
+    skipped = frozenset({"Iceberg.NET", "hearth"})
+
+    findings = orca.audit(declared, orca.snapshot(fake.runtime()), code_root=code, skipped=skipped)
+
+    assert _kinds(findings) == [(Kind.WRONG_GROUP, "rig"), (Kind.SKIPPED, "Iceberg.NET"), (Kind.UNREGISTERED, "Diffra")]
+    assert findings[1].reason == "in Orca, but listed in tools.estate.skip_repos on this machine"
+
+
+def test_apply_never_registers_moves_or_removes_a_skipped_repo_nor_creates_its_group(
+    code: pathlib.Path, fake: FakeOrca
+) -> None:
+    declared = [*LAYOUT, _declared("hearth", "rtkelly13", "personal/home")]
+    (code / "personal" / "hearth").mkdir()
+    log: list[str] = []
+
+    orca.apply(
+        fake.runtime(),
+        declared,
+        code_root=code,
+        log=log.append,
+        skipped=frozenset({"Iceberg.NET", "hearth"}),
+    )
+
+    assert log == ["registered Diffra", "moved Diffra to rtkelly-labs", "moved rig to the top level"]
+    assert {r["id"] for r in fake.repos} == {"r-rig", "r-blobflags", "r-Iceberg.NET", "r-Diffra"}
+    assert next(r for r in fake.repos if r["id"] == "r-Iceberg.NET")["projectGroupId"] is None
+
+
+def test_the_command_reads_the_skip_list_from_the_workspace_config(
+    tmp_path: pathlib.Path, code: pathlib.Path, fake: FakeOrca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "managed-projects.json"
+    entries = [{"name": d.name, "repo": d.repo, "orca": {"group": d.group}} for d in LAYOUT]
+    _ = config.write_text(json.dumps({"projects": entries}), encoding="utf-8")
+    home = tmp_path / "workspace-home"
+    home.mkdir()
+    skip = {"tools": {"estate": {"skip_repos": ["Diffra"]}}}
+    _ = (home / "config.json").write_text(json.dumps(skip), encoding="utf-8")
+    monkeypatch.setenv("WORKSPACE_HOME", str(home))
+    monkeypatch.setattr(OrcaRuntime, "connect", staticmethod(lambda _user_data=None: fake.runtime()))
+    estate = str(tmp_path / "estate")
+
+    result = CliRunner().invoke(
+        app,
+        ["orca", "--config", str(config), "--code-root", str(code), "--orca-data", estate, "--work-orca-data", estate]
+        + ["--apply", "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert TypeAdapter(list[orca.Finding]).validate_json(result.stdout) == []
+    assert not any(method == "repo.add" for method, _ in fake.calls)

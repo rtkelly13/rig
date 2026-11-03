@@ -28,6 +28,7 @@ from desktop_manager.models import JsonValue
 from rig import proc, tracing
 from rig.proc import ProcError
 from rig.typed_json import load_json, try_decode
+from rig.workspace_config import load_skip_repos, skip_reason
 
 #: Repo-local LFS filters that check out pointer files instead of fetching content.
 #: ``.git/config`` is shared by every worktree, so setting them once covers them all.
@@ -290,8 +291,14 @@ def sync_managed_projects(
     config_path: Path | None = None,
     clone_missing: bool = True,
     link_missing: bool = True,
+    skip: frozenset[str] | None = None,
 ) -> list[str]:
-    """Reconcile configured managed projects with local clones and project links."""
+    """Reconcile configured managed projects with local clones and project links.
+
+    Projects in *skip* (by default this machine's `tools.estate.skip_repos`) are never
+    cloned or linked, even when named.
+    """
+    skipped = load_skip_repos() if skip is None else skip
     statuses = managed_project_statuses(config_path)
     if names:
         requested = set(names)
@@ -305,6 +312,9 @@ def sync_managed_projects(
     actions: list[str] = []
     for status in statuses:
         project = status.project
+        if project.name in skipped:
+            actions.append(f"skipped {project.name}: {skip_reason()}")
+            continue
         if not status.is_cloned:
             if clone_missing and project.clone:
                 clone_project(

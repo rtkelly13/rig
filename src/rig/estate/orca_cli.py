@@ -18,6 +18,7 @@ from rig import roots
 from rig.estate import orca
 from rig.estate.github_archived import archived_slugs
 from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError, estate_user_data, work_user_data
+from rig.workspace_config import load_skip_repos
 
 console = Console()
 err = Console(stderr=True)
@@ -92,13 +93,16 @@ def orca_layout(
     clones, creates groups, moves projects and deletes empty groups through the
     running Orca app, and removes estate repos (and the groups they leave
     empty) from the work profile; what is left afterwards needs a config change
-    or a clone.
+    or a clone. Projects in this machine's `tools.estate.skip_repos`
+    (`~/.workspace/config.json`) are never registered; one already in Orca is
+    reported as `skipped`, not removed.
     """
     root = pathlib.Path(code_root).expanduser() if code_root else roots.code_root()
     estate_dir = pathlib.Path(user_data).expanduser() if user_data else estate_user_data()
     work_dir = pathlib.Path(work_data).expanduser() if work_data else work_user_data()
     try:
         declared = orca.load_declared(pathlib.Path(config).resolve() if config else roots.managed_projects_config())
+        skipped = load_skip_repos()
         runtime = OrcaRuntime.connect(estate_dir)
         archived = _archived(declared, orca.snapshot(runtime))
         carried: list[orca.Finding] = []
@@ -109,8 +113,9 @@ def orca_layout(
                 code_root=root,
                 log=lambda line: err.print(f"[green]{line}[/green]"),
                 archived=archived,
+                skipped=skipped,
             )
-        findings = orca.audit(declared, orca.snapshot(runtime), code_root=root, archived=archived)
+        findings = orca.audit(declared, orca.snapshot(runtime), code_root=root, archived=archived, skipped=skipped)
         findings += [c for c in carried if c not in findings]
     except (OSError, ValueError, OrcaUnavailableError) as e:
         err.print(f"[red]{e}[/red]")

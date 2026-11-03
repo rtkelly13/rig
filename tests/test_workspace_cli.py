@@ -111,6 +111,43 @@ def test_audit_estate(mock_estate: tuple[pathlib.Path, pathlib.Path]):
     assert unmanaged_names == {"rogue-repo", "random-scratch", "junk.txt"}
 
 
+def test_audit_estate_never_reports_a_repo_this_machine_skips_as_missing(
+    mock_estate: tuple[pathlib.Path, pathlib.Path], monkeypatch: pytest.MonkeyPatch
+):
+    estate_dir, config_file = mock_estate
+    home = estate_dir.parent / "workspace-home"
+    home.mkdir()
+    _ = (home / "config.json").write_text('{"tools": {"estate": {"skip_repos": ["missing-app"]}}}', encoding="utf-8")
+    monkeypatch.setenv("WORKSPACE_HOME", str(home))
+
+    result = audit_estate(estate_dir, specs=load_managed_specs(config_file))
+
+    assert result.missing_managed_repos == []
+
+
+def test_audit_estate_still_inventories_an_existing_org_clone_this_machine_skips(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    estate_dir = tmp_path / "personal"
+    estate_dir.mkdir()
+    org_clone = tmp_path / "rtkelly-labs" / "Diffra"
+    (org_clone / ".git").mkdir(parents=True)
+    config_file = tmp_path / "managed-projects.json"
+    _ = config_file.write_text(
+        json.dumps({"projects": [{"name": "Diffra", "repo": "git@github.com:rtkelly-labs/Diffra.git"}]}),
+        encoding="utf-8",
+    )
+    home = tmp_path / "workspace-home"
+    home.mkdir()
+    _ = (home / "config.json").write_text('{"tools": {"estate": {"skip_repos": ["Diffra"]}}}', encoding="utf-8")
+    monkeypatch.setenv("WORKSPACE_HOME", str(home))
+
+    result = audit_estate(estate_dir, specs=load_managed_specs(config_file))
+
+    assert [item.path for item in result.managed_repos] == [org_clone]
+    assert result.missing_managed_repos == []
+
+
 def test_clean_estate_item(tmp_path: pathlib.Path):
     # 1. Unmanaged file
     stray_file = tmp_path / "stray.log"

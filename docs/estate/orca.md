@@ -35,6 +35,7 @@ disabled entries).
 | `empty-group` | a group with no project or folder workspace below it, and no declared project in it | deletes it |
 | `in-work-profile` | an estate repo in the work Orca profile (Windows) | removes it from the work profile |
 | `work-empty-group` | a work-profile group that holds only estate repos | deletes it once they are removed |
+| `skipped` | in Orca, but this machine's `tools.estate.skip_repos` lists it | nothing: remove it from Orca by hand |
 
 **Archived repos never belong in Orca.** Each run asks GitHub, in one GraphQL
 query, which of the listed and registered estate repos are archived. An entry can
@@ -50,6 +51,24 @@ human, because it can hold the only copy of uncommitted work or commits no
 remote has; `estate risk` shows what. A **deleted** repo (GitHub returns nothing)
 is not archived, and its clone may be the only copy anywhere, so nothing here
 touches it.
+
+**A machine can skip managed repos.** `~/.workspace/config.json` (or
+`config.json` in `WORKSPACE_HOME`) is per machine. Managed-project names listed
+under `tools.estate.skip_repos` are never cloned or registered on that machine,
+while every other machine still gets them from `managed-projects.json`:
+
+```json
+{ "tools": { "estate": { "skip_repos": ["hearth"] } } }
+```
+
+`estate orca` never reports a skipped repo as `unregistered` or `no-clone`, and
+`--apply` neither registers it nor creates its group. If it is already in Orca,
+`--apply` leaves it alone (no move, no removal) and the run reports it as
+`skipped`. `desktop-manager workspace sync-projects` and `clone-project` never clone
+or link it and print `skipped <name>: listed in tools.estate.skip_repos on this
+machine`. The workspace audit never reports it as a missing clone. To keep a
+repo off every machine, set `"enabled": false` in `managed-projects.json`
+instead.
 
 **Groups are deleted, not just created.** A group is kept while any live
 declared project sits in it or below it. Anything else with no project and no

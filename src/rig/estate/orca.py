@@ -21,6 +21,10 @@ group. A project without the field is not meant to be in Orca.
 | `empty-group` | a group holding no project or folder workspace, not declared | deletes it |
 | `in-work-profile` | an estate repo in the work Orca profile (Windows) | removes it from that profile |
 | `work-empty-group` | a work-profile group that only held estate repos | deletes it once they are gone |
+| `skipped` | in Orca, but listed in this machine's `tools.estate.skip_repos` | nothing: remove it by hand |
+
+A project in `tools.estate.skip_repos` (`~/.workspace/config.json`) is never
+registered on this machine and never reported as unregistered or missing a clone.
 
 An archived repo is finished, so it never belongs in Orca, and it is never reported
 as unregistered or missing a clone. GitHub is asked which repos are archived
@@ -49,6 +53,7 @@ from rig import roots
 from rig.estate.orca_runtime import Group, OrcaRuntime, Remote, Repo
 from rig.repo_slug import RepoSlug
 from rig.typed_json import decode_json
+from rig.workspace_config import skip_reason
 
 #: GitHub accounts whose repos make up the personal estate (lowercase).
 ESTATE_OWNERS = frozenset({"rtkelly13", "rtkelly-labs", "resultful"})
@@ -66,6 +71,7 @@ class Kind(StrEnum):
     ARCHIVED_CLONE = "archived-clone"
     EMPTY_GROUP = "empty-group"
     IN_WORK_PROFILE = "in-work-profile"
+    SKIPPED = "skipped"
     WORK_EMPTY_GROUP = "work-empty-group"
 
 
@@ -268,6 +274,10 @@ def empty_groups(
     return [row for row in groups.rows if row.id in candidates and row.parent_id not in candidates]
 
 
+def _unskipped(projects: Iterable[Declared], skipped: frozenset[str]) -> list[Declared]:
+    return [p for p in projects if p.name not in skipped]
+
+
 def _kept_paths(projects: Iterable[Declared], archived: frozenset[str]) -> set[str]:
     """Each live declared group and every group above it."""
     kept: set[str] = set()
@@ -321,6 +331,17 @@ class _Audit:
         clone = found.path if found is not None else expected_clone(project, self.groups, self.code_root)
         if self.exists(clone):
             self.findings.append(_archived_clone(project.name, clone, project.slug))
+
+    def skipped(self, project: Declared, found: Registration | None) -> None:
+        """A project this machine skips: never registered, and a registration already there is only reported."""
+        if found is not None:
+            self.add(
+                Kind.SKIPPED,
+                project.name,
+                found.path,
+                f"in Orca, but {skip_reason()}",
+                "remove it from Orca by hand, or drop it from the skip list",
+            )
 
     def declared(self, project: Declared, found: Registration | None) -> None:
         group = project.group
@@ -398,10 +419,13 @@ def audit(
     code_root: pathlib.Path | None = None,
     exists: Callable[[pathlib.Path], bool] = pathlib.Path.is_dir,
     archived: frozenset[str] = frozenset(),
+    skipped: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Every difference between the declared layout and Orca, in managed-projects order.
 
     *archived* is the lowercase `owner/name` of each repo GitHub reports archived.
+    *skipped* names the projects this machine never registers (`tools.estate.skip_repos`);
+    they are reported only while registered.
     """
     projects = list(declared)
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
@@ -410,7 +434,9 @@ def audit(
     for project in projects:
         slug = project.slug.lower()
         known.add(slug)
-        if project.archived or slug in archived:
+        if project.name in skipped:
+            run.skipped(project, by_slug.get(slug))
+        elif project.archived or slug in archived:
             run.retired(project, by_slug.get(slug))
         else:
             run.declared(project, by_slug.get(slug))
@@ -434,7 +460,7 @@ def audit(
                 f"in Orca, but {slug} is not in managed-projects.json",
                 "add it to managed-projects.json with an orca.group, or remove it from Orca",
             )
-    for group in empty_groups(state, keep=_kept_paths(projects, archived)):
+    for group in empty_groups(state, keep=_kept_paths(_unskipped(projects, skipped), archived)):
         path = state.groups.path_of(group.id) or group.name
         run.add(
             Kind.EMPTY_GROUP,
@@ -475,6 +501,7 @@ def apply(
     log: Callable[[str], None] = lambda _line: None,
     archived: frozenset[str] = frozenset(),
     in_use: Callable[[pathlib.Path], bool | None] | None = None,
+    skipped: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Register, create groups, move projects and drop archived ones until Orca matches what can be matched.
 
@@ -482,7 +509,8 @@ def apply(
     An archived project is removed from Orca (which only unregisters it; no file
     is touched), except while a process is working in it. Config fixes
     (`undeclared`, `unmanaged`), stale registrations, missing clones and archived
-    clones are left for a human.
+    clones are left for a human. A project in *skipped* is never registered, and its
+    group is neither created nor kept for it; one already registered stays put.
 
     Returns the `archived-clone` findings for repos it unregistered that no entry
     lists: once out of Orca, nothing else would remember their clones.
@@ -490,9 +518,10 @@ def apply(
     busy = in_use or working_in
     carried: list[Finding] = []
     projects = list(declared)
+    active = _unskipped(projects, skipped)
     state = snapshot(runtime)
     by_path = {r.path.as_posix(): r for r in state.registrations}
-    for finding in audit(projects, state, code_root=code_root, exists=exists, archived=archived):
+    for finding in audit(projects, state, code_root=code_root, exists=exists, archived=archived, skipped=skipped):
         if finding.kind == Kind.UNREGISTERED:
             _ = runtime.add_repo(pathlib.Path(finding.path))
             log(f"registered {finding.repo}")
@@ -515,13 +544,13 @@ def apply(
     state = snapshot(runtime)
     groups = state.groups
     for group in sorted(
-        {p.group for p in projects if p.group and not p.archived and p.slug.lower() not in archived},
+        {p.group for p in active if p.group and not p.archived and p.slug.lower() not in archived},
         key=lambda g: g.count("/"),
     ):
         groups = _ensure_group(runtime, groups, group, log)
 
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
-    live = [p for p in projects if not p.archived and p.slug.lower() not in archived]
+    live = [p for p in active if not p.archived and p.slug.lower() not in archived]
     placed = [p for p in live if p.group is not None and p.slug.lower() in by_slug]
     for project in sorted(placed, key=lambda p: p.group == ""):
         found = by_slug[project.slug.lower()]
@@ -532,7 +561,7 @@ def apply(
         log(f"moved {project.name} to {target or 'the top level'}")
 
     state = snapshot(runtime)
-    for group in empty_groups(state, keep=_kept_paths(projects, archived)):
+    for group in empty_groups(state, keep=_kept_paths(active, archived)):
         if runtime.delete_group(group.id):
             log(f"deleted empty group {state.groups.path_of(group.id) or group.name}")
     return carried

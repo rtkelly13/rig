@@ -18,6 +18,7 @@ from pydantic import StrictStr
 
 from rig import roots
 from rig.typed_json import Lenient, try_decode_json
+from rig.workspace_config import workspace_config_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,11 +31,6 @@ class OrcaFolders:
             return None
         candidate = _comparable(Path(path))
         return next((root for root in self.roots if _is_within(candidate, _comparable(root))), None)
-
-
-def workspace_config_path() -> Path:
-    configured = os.environ.get("WORKSPACE_HOME")
-    return (Path(configured).expanduser() if configured else Path.home() / ".workspace") / "config.json"
 
 
 def default_worktree_root() -> Path:

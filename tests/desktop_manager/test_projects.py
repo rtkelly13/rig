@@ -309,3 +309,27 @@ def test_generate_vscode_workspace_includes_root_and_sibling_repos(monkeypatch, 
         {"path": "../beta", "name": "beta"},
     ]
     assert data["settings"] == {}
+
+
+def test_sync_managed_projects_never_clones_or_links_a_repo_this_machine_skips(monkeypatch, tmp_path: Path) -> None:
+    home = tmp_path / "workspace-home"
+    home.mkdir()
+    (home / "config.json").write_text('{"tools": {"estate": {"skip_repos": ["hearth"]}}}', encoding="utf-8")
+    monkeypatch.setenv("WORKSPACE_HOME", str(home))
+    monkeypatch.setattr(
+        "desktop_manager.projects.load_managed_projects",
+        lambda _config=None: [ManagedProject(name="hearth", repo="git@github.com:rtkelly13/hearth.git")],
+    )
+    monkeypatch.setattr("desktop_manager.projects.collect_linked_projects", lambda: [])
+    monkeypatch.setattr("desktop_manager.projects.get_peer_dir", lambda: tmp_path / "personal")
+    monkeypatch.setattr("desktop_manager.projects.get_projects_dir", lambda: tmp_path / "projects")
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a skipped repo must not be cloned or linked")
+
+    monkeypatch.setattr("desktop_manager.projects.clone_project", refuse)
+    monkeypatch.setattr("desktop_manager.projects.link_project", refuse)
+
+    actions = sync_managed_projects(names=["hearth"])
+
+    assert actions == ["skipped hearth: listed in tools.estate.skip_repos on this machine"]

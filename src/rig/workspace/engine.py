@@ -22,6 +22,7 @@ from rig.workspace.models import (
     ManagedRepoSpec,
     WorkspaceAuditResult,
 )
+from rig.workspace_config import load_skip_repos
 
 PROJECTS_TABLE_START_MARKER = "<!-- MANAGED_PROJECTS_START -->"
 PROJECTS_TABLE_END_MARKER = "<!-- MANAGED_PROJECTS_END -->"
@@ -140,8 +141,14 @@ def normalize_git_url(url: str | None) -> str | None:
 def audit_estate(
     root: pathlib.Path | None = None,
     specs: list[ManagedRepoSpec] | None = None,
+    skip: frozenset[str] | None = None,
 ) -> WorkspaceAuditResult:
-    """Audits the estate root directory against declared managed specifications."""
+    """Audits the estate root directory against declared managed specifications.
+
+    A spec named in *skip* (by default this machine's `tools.estate.skip_repos`) is
+    never reported missing: this machine is not meant to have it.
+    """
+    skipped = load_skip_repos() if skip is None else skip
     estate_dir = root or estate_root_path()
     managed_specs = specs if specs is not None else load_managed_specs()
     managed_names = {s.name for s in managed_specs if s.enabled}
@@ -299,7 +306,7 @@ def audit_estate(
                         detail=f"Registered managed repository ({expected_path.parent.name} org folder)",
                     )
                 )
-            elif not expected_path.exists():
+            elif not expected_path.exists() and spec.name not in skipped:
                 result.missing_managed_repos.append(spec)
 
     return result
