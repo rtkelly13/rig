@@ -1,6 +1,6 @@
 # Observability
 
-CLI tools in shared-utilities record traces with `shared_utilities.tracing`, a small
+CLI tools in rig record traces with `rig.tracing`, a small
 stdlib-only span writer. Spans are buffered in memory and appended as OTLP-JSON
 NDJSON on process exit (or every few hundred spans). There is no OpenTelemetry SDK,
 collector, or external service.
@@ -17,6 +17,9 @@ run is one trace. Tracing never breaks the tool: write errors are swallowed.
 ## Wired tools
 
 - `estate`: root span per command, a span per clone, every `git`/`gh` subprocess.
+- Every `git` and `gh` call anywhere in rig: one span each (`scope` `rig.proc.git` /
+  `rig.proc.gh`, with the command, cwd, exit code, duration and a stderr snippet on
+  failure), because they all go through `rig.proc`, which runs on `tracing.run`.
 - `desktop-manager`: root span per command (`desktop-manager workspace restore`). A
   restore nests:
   - `workspace.restore` (dry run, flags, desktop count, retired desktops)
@@ -31,6 +34,14 @@ run is one trace. Tracing never breaks the tool: write errors are swallowed.
     `win32.ensure_current_desktop`.
   The restore log (`%APPDATA%\workspace-manager\logs\`) writes a `Trace spans:` line
   pointing at that run's trace file.
+
+## Running processes
+
+Run `git` and `gh` through `rig.proc` (`git`, `git_out`, `git_lines`, `gh`, `gh_json`,
+`run_gh`), never `subprocess` directly. Each call is a span; stdin is closed; output is
+UTF-8 with replacement; there is no console window on Windows. A call whose working
+directory is under `<code root>/external` or `<code root>/other` is hardened: hooks,
+fsmonitor, `ext::` transports and submodule recursion are off, and git never prompts.
 
 ## Adding spans
 
@@ -48,7 +59,8 @@ with tracing.span("step", scope="my_tool", **{"item.name": name}) as span:
 @tracing.traced("my_tool.helper", scope="my_tool")
 def helper() -> None: ...
 
-tracing.run(["git", "status"], capture_output=True, text=True)  # subprocess.run, as a span
+proc.git("status", cwd=repo)                 # git/gh: use rig.proc (span + hardening)
+tracing.run(["uv", "sync"], capture_output=True, text=True)  # other commands: subprocess.run, as a span
 tracing.submit(pool, fn, arg)                # pool.submit, carrying the current span
 threading.Thread(target=contextvars.copy_context().run, args=(fn, arg))  # same for bare threads
 ```

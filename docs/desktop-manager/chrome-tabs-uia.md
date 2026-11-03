@@ -237,7 +237,7 @@ The root span's `group.outcome` is `grouped`, `nothing_to_group`, `deferred`,
 
 The spans go to `%LOCALAPPDATA%\shared-utilities\chrome-tabs\traces\<YYYY-MM-DD>.ndjson`,
 one file per day. Each line is an OTLP-JSON envelope, the same format the
-repo-wide `shared_utilities.tracing` writes. The process flushes them every 30
+repo-wide `rig.tracing` writes. The process flushes them every 30
 seconds and again on exit. Just before the task's time limit, the scheduled
 entry point also writes the spans still running, marked `span.incomplete`, so a
 killed run still shows up.
