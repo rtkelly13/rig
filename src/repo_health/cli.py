@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +11,8 @@ from rich import box
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+
+from rig import proc
 
 app = typer.Typer(add_completion=False)
 _console = Console()
@@ -25,8 +26,8 @@ class _Result:
 
 
 def _repo_root() -> Path:
-    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return Path(r.stdout.strip()) if r.returncode == 0 else Path.cwd()
+    top = proc.git_out("rev-parse", "--show-toplevel")
+    return Path(top) if top else Path.cwd()
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,8 +37,8 @@ class _Ran:
 
 
 def _run(cmd: list[str], cwd: Path) -> _Ran:
-    r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
-    return _Ran(r.returncode == 0, (r.stdout + r.stderr).strip())
+    r = proc.git(*cmd[1:], cwd=cwd) if cmd[0] == "git" else proc.run(cmd, cwd=cwd)
+    return _Ran(r.ok, (r.out + r.err).strip())
 
 
 def _last_line(text: str) -> str:

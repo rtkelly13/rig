@@ -8,6 +8,8 @@ from pathlib import Path
 from rich.console import Console
 from rich.prompt import Confirm, Prompt
 
+from rig import proc
+
 from ..config.loader import load_user_config, save_user_config
 from ..config.models import GitIdentity
 from ..engine.context import StepContext
@@ -18,13 +20,12 @@ console = Console()
 
 def get_git_config_val(key: str) -> str | None:
     """Read a global git config value."""
-    res = subprocess.run(["git", "config", "--global", key], capture_output=True, text=True)
-    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+    return proc.git_out("config", "--global", key) or None
 
 
 def set_git_config_val(key: str, val: str) -> None:
     """Set a global git config value."""
-    subprocess.run(["git", "config", "--global", key, val], check=False)
+    proc.git("config", "--global", key, val)
 
 
 def apply_conditional_git_includes(identities: list[GitIdentity], dry_run: bool = False) -> None:

@@ -9,6 +9,7 @@ import pytest
 
 from rig.estate import prs
 from rig.estate.prs import PullRequest
+from rig.proc import GhResult
 from rig.repo_slug import RepoSlug
 
 pytestmark = pytest.mark.ci
@@ -64,39 +65,62 @@ def test_origin_slug_is_none_when_git_fails(monkeypatch: pytest.MonkeyPatch) -> 
     assert prs.origin_slug(pathlib.Path()) is None
 
 
-def test_newest_pr_wins_per_head_across_both_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeGh(
-        _VIEW,
+class FakeRunner:
+    """A `GhRunner` answering GraphQL queries in order, recording each one."""
+
+    def __init__(self, *stdouts: str) -> None:
+        self._stdouts: Iterator[str] = iter(stdouts)
+        self.queries: list[str] = []
+
+    def __call__(self, query: str) -> GhResult:
+        self.queries.append(query)
+        out = next(self._stdouts, "")
+        return GhResult(0 if out else 1, out, "")
+
+
+@pytest.fixture
+def octo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(prs, "origin_slug", lambda _repo: RepoSlug("octo", "repo"))
+
+
+def test_newest_pr_wins_per_head_across_both_passes(octo: None) -> None:
+    fake = FakeRunner(
         _recent(_page([_node(5, "MERGED", "feat"), _node(7, "OPEN", "other")], has_next=True, cursor="c1")),
         _recent(_page([_node(3, "CLOSED", "old"), None])),
         _mine(_page([_node(9, "OPEN", "feat"), {}, _node(1, "MERGED", "other")])),
     )
-    monkeypatch.setattr(subprocess, "run", fake)
 
-    heads = prs.pr_heads(pathlib.Path(), limit=400)
+    heads = prs.pr_heads(pathlib.Path(), limit=400, runner=fake)
 
     assert heads == {
         "feat": PullRequest(number=9, state="OPEN", head_ref="feat"),
         "other": PullRequest(number=7, state="OPEN", head_ref="other"),
         "old": PullRequest(number=3, state="CLOSED", head_ref="old"),
     }
-    assert fake.calls[2][-2:] == ["-f", "cursor=c1"]
+    assert 'repository(owner: "octo", name: "repo")' in fake.queries[0]
+    assert "after:" not in fake.queries[0]
+    assert 'after: "c1"' in fake.queries[1]
+    assert '"repo:octo/repo is:pr author:@me"' in fake.queries[2]
 
 
-def test_merged_heads_skips_a_branch_reused_after_merge(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeGh(
-        _VIEW,
+def test_merged_heads_skips_a_branch_reused_after_merge(octo: None) -> None:
+    fake = FakeRunner(
         _recent(_page([_node(5, "MERGED", "reused"), _node(6, "OPEN", "reused"), _node(2, "MERGED", "done")])),
         _mine(_page([])),
     )
-    monkeypatch.setattr(subprocess, "run", fake)
-    assert prs.merged_heads(pathlib.Path()) == {"done": 2}
+    assert prs.merged_heads(pathlib.Path(), runner=fake) == {"done": 2}
 
 
-def test_a_failed_graphql_call_stops_paging(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeGh(_VIEW, _recent(_page([_node(1, "MERGED", "a")], has_next=True, cursor="c1")), "")
-    monkeypatch.setattr(subprocess, "run", fake)
-    assert prs.pr_heads(pathlib.Path(), limit=400, include_mine=False) == {
+def test_a_failed_graphql_call_stops_paging(octo: None) -> None:
+    fake = FakeRunner(_recent(_page([_node(1, "MERGED", "a")], has_next=True, cursor="c1")), "")
+    assert prs.pr_heads(pathlib.Path(), limit=400, include_mine=False, runner=fake) == {
         "a": PullRequest(number=1, state="MERGED", head_ref="a")
     }
-    assert len(fake.calls) == 3
+    assert len(fake.queries) == 2
+
+
+def test_no_github_origin_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(prs, "origin_slug", lambda _repo: None)
+    fake = FakeRunner()
+    assert prs.pr_heads(pathlib.Path(), runner=fake) == {}
+    assert fake.queries == []

@@ -23,6 +23,7 @@ Two passes, because "most recent 200" and "mine" are different windows:
 
 from __future__ import annotations
 
+import json
 import pathlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,30 +32,32 @@ from typing import Annotated
 from pydantic import Field
 
 from rig import proc
+from rig.proc import GhRunner, run_gh
 from rig.repo_slug import RepoSlug
+from rig.typed_json import try_decode_json
 
 #: One GraphQL page. GitHub caps `first` at 100.
 PAGE = 100
 DEFAULT_LIMIT = 200
 
 _RECENT = """
-query($owner:String!,$name:String!,$page:Int!,$cursor:String){
-  repository(owner:$owner,name:$name){
-    pullRequests(first:$page, after:$cursor, orderBy:{field:UPDATED_AT,direction:DESC}){
-      pageInfo{hasNextPage endCursor}
-      nodes{number state headRefName headRefOid}
-    }
-  }
-}
+query {{
+  repository(owner: {owner}, name: {name}) {{
+    pullRequests(first: {page}{after}, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{
+      pageInfo {{ hasNextPage endCursor }}
+      nodes {{ number state headRefName headRefOid }}
+    }}
+  }}
+}}
 """
 
 _MINE = """
-query($q:String!,$page:Int!,$cursor:String){
-  search(query:$q, type:ISSUE, first:$page, after:$cursor){
-    pageInfo{hasNextPage endCursor}
-    nodes{ ... on PullRequest { number state headRefName headRefOid } }
-  }
-}
+query {{
+  search(query: {q}, type: ISSUE, first: {page}{after}) {{
+    pageInfo {{ hasNextPage endCursor }}
+    nodes {{ ... on PullRequest {{ number state headRefName headRefOid }} }}
+  }}
+}}
 """
 
 
@@ -134,17 +137,30 @@ class _MineResponse:
         return self.data.search if self.data else None
 
 
-type _Extract = Callable[[list[str], pathlib.Path], _Connection | None]
+type _Build = Callable[[int, str], str]
+type _Extract = Callable[[str], _Connection | None]
 
 
-def _recent(args: list[str], cwd: pathlib.Path) -> _Connection | None:
-    response = proc.gh_json(_RecentResponse, "api", "graphql", *args, cwd=cwd, timeout=60)
+def _after(cursor: str) -> str:
+    return f", after: {json.dumps(cursor)}" if cursor else ""
+
+
+def _recent_page(text: str) -> _Connection | None:
+    response = try_decode_json(_RecentResponse, text)
     return response.connection if response else None
 
 
-def _mine(args: list[str], cwd: pathlib.Path) -> _Connection | None:
-    response = proc.gh_json(_MineResponse, "api", "graphql", *args, cwd=cwd, timeout=60)
+def _mine_page(text: str) -> _Connection | None:
+    response = try_decode_json(_MineResponse, text)
     return response.connection if response else None
+
+
+def _decoder(read: Callable[[str], _Connection | None], runner: GhRunner) -> _Extract:
+    def extract(query: str) -> _Connection | None:
+        result = runner(query)
+        return read(result.stdout) if result.returncode == 0 and result.stdout.strip() else None
+
+    return extract
 
 
 def _collect(connection: _Connection, into: dict[str, PullRequest]) -> None:
@@ -165,16 +181,13 @@ def _collect(connection: _Connection, into: dict[str, PullRequest]) -> None:
             )
 
 
-def _paged(query: str, base: list[str], extract: _Extract, cwd: pathlib.Path, limit: int) -> dict[str, PullRequest]:
+def _paged(build: _Build, extract: _Extract, limit: int) -> dict[str, PullRequest]:
     """Page a GraphQL connection until exhausted or *limit* nodes are seen."""
     found: dict[str, PullRequest] = {}
     cursor = ""
     seen = 0
     while seen < limit:
-        args = [*base, "-f", f"query={query}", "-F", f"page={min(PAGE, limit - seen)}"]
-        if cursor:
-            args += ["-f", f"cursor={cursor}"]
-        connection = extract(args, cwd)
+        connection = extract(build(min(PAGE, limit - seen), cursor))
         if connection is None:
             break
         _collect(connection, found)
@@ -191,7 +204,9 @@ def origin_slug(repo: pathlib.Path) -> RepoSlug | None:
     return RepoSlug.from_remote(ran.out) if ran.ok else None
 
 
-def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bool = True) -> dict[str, PullRequest]:
+def pr_heads(
+    repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bool = True, runner: GhRunner = run_gh
+) -> dict[str, PullRequest]:
     """Return ``{head_ref: PullRequest}`` — the newest PR per branch, with state.
 
     Two passes, merged so that the higher PR number always wins. Set
@@ -202,10 +217,20 @@ def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bo
     if slug is None:
         return {}
 
-    heads = _paged(_RECENT, ["-f", f"owner={slug.owner}", "-f", f"name={slug.name}"], _recent, repo, limit)
+    owner, name = json.dumps(slug.owner), json.dumps(slug.name)
+    heads = _paged(
+        lambda page, cursor: _RECENT.format(owner=owner, name=name, page=page, after=_after(cursor)),
+        _decoder(_recent_page, runner),
+        limit,
+    )
 
     if include_mine:
-        mine = _paged(_MINE, ["-f", f"q=repo:{slug.owner}/{slug.name} is:pr author:@me"], _mine, repo, limit)
+        q = json.dumps(f"repo:{slug.full_name} is:pr author:@me")
+        mine = _paged(
+            lambda page, cursor: _MINE.format(q=q, page=page, after=_after(cursor)),
+            _decoder(_mine_page, runner),
+            limit,
+        )
         for head, pull in mine.items():
             existing = heads.get(head)
             if existing is None or pull.number > existing.number:
@@ -214,11 +239,11 @@ def pr_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, include_mine: bo
     return heads
 
 
-def merged_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT) -> dict[str, int]:
+def merged_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, runner: GhRunner = run_gh) -> dict[str, int]:
     """Return ``{head_ref: pr_number}`` for heads whose **newest** PR merged.
 
     A head whose newest PR is open is deliberately absent: the branch was reused
     and the open PR is the live fact, so nothing here should authorise deleting
     it. Returning the plain int keeps the shape `estate.cleanup` already takes.
     """
-    return {head: pull.number for head, pull in pr_heads(repo, limit=limit).items() if pull.merged}
+    return {head: pull.number for head, pull in pr_heads(repo, limit=limit, runner=runner).items() if pull.merged}
