@@ -19,10 +19,10 @@ To prune safely without deleting unmerged work, `estate tidy --merged` queries t
 uv run estate sync
 
 # 2. Dry run: inspect which branches/worktrees have landed PRs
-uv run estate tidy --merged
+uv run estate tidy --merged --all
 
 # 3. Apply: delete confirmed merged branches and clean worktrees
-uv run estate tidy --merged --apply
+uv run estate tidy --merged --all --apply
 ```
 
 ---

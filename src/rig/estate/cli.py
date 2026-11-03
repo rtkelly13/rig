@@ -400,6 +400,7 @@ def tidy(
         "--repo",
         help="Only this clone: a path to a checkout, or a clone's folder name under --root. Repeatable.",
     ),
+    every: bool = typer.Option(False, "--all", help="Every clone under --root. Required when --repo is not given."),
     apply: bool = typer.Option(False, "--apply", help="Actually delete. Off by default."),
     force: bool = typer.Option(False, "--force", help="Proceed on clones holding uncommitted or unpushed work"),
     refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
@@ -419,9 +420,14 @@ def tidy(
     merged PR is what authorises deletion in that case. Without it this stays
     entirely local and says so in the refusal.
 
-    `--repo` narrows the run to the clones it names, so tidying after one merge
-    costs one clone's checks, not the whole estate's.
+    The scope is always explicit: `--repo` names the clones (tidying after one
+    merge costs one clone's checks), `--all` sweeps every clone under `--root`.
+    Neither, or both, is an error, so a bare `tidy` never starts an estate-wide
+    run nobody asked for.
     """
+    if bool(repos) == every:
+        err.print("[bold red]Choose a scope: --repo <path|name> (repeatable), or --all for every clone.[/bold red]")
+        raise typer.Exit(code=2)
     scan_root = locate.code_root(root)
     if repos:
         clones = locate.selected_clones(scan_root, repos, refresh=refresh, quiet=False, err=err)

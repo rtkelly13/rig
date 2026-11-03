@@ -159,3 +159,29 @@ def test_a_worktree_whose_main_checkout_cannot_be_found_is_refused(tmp_path: pat
 
     with pytest.raises(typer.Exit):
         locate.selected_clones(tmp_path / "code", [str(worktree)], refresh=False, quiet=True, err=_QUIET)
+
+
+@pytest.mark.parametrize("scope", [[], ["--all", "--repo", "alpha"]], ids=["neither", "both"])
+def test_tidy_needs_exactly_one_explicit_scope(
+    scope: list[str], estate: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(locate, "clones", _no_discovery)
+
+    result = CliRunner().invoke(app, ["tidy", "--root", str(estate), *scope])
+
+    assert result.exit_code == 2
+
+
+def test_tidy_all_sweeps_every_clone(estate: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    swept: list[pathlib.Path] = []
+
+    def every(root: pathlib.Path, **_kwargs: object) -> list[pathlib.Path]:
+        swept.append(root)
+        return [estate / "alpha"]
+
+    monkeypatch.setattr(locate, "clones", every)
+
+    result = CliRunner().invoke(app, ["tidy", "--root", str(estate), "--all"])
+
+    assert result.exit_code == 0, result.output
+    assert swept == [estate.resolve()]

@@ -25,7 +25,7 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 | `estate risk` | only what exists here and nowhere else, with the `push` command per branch |  |
 | `estate reclaim` | the regenerable disk, biggest first. `--min 500MB` to cut the noise | [→](./internals.md#safety-is-per-item-and-it-took-two-goes) |
 | `estate trim` | `node_modules`, venvs and build output inside worktrees idle 7+ days | [→](./worktrees.md#trimming-idle-worktrees) |
-| `estate tidy` | stale worktrees, and branches that are provably finished | [→](./worktrees.md#why-merged-branches-need-care) |
+| `estate tidy` | stale worktrees, and branches that are provably finished. Needs `--repo <clone>` or `--all` | [→](./worktrees.md#why-merged-branches-need-care) |
 | `estate apps` | installed application sizes, versions, and age; flags dormant apps (>180d) | [→](./internals.md#windows-is-a-parallel-implementation-not-a-port) |
 | `estate downloads` | `~/Downloads` triage: categorizes large files & flags Google Drive duplicates |  |
 | `estate doctor` | one clone, every finding, each with its fix. Defaults to the cwd's repo |  |
