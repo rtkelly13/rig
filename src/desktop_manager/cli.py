@@ -161,6 +161,19 @@ def _filter_plan_to_desktop(plan: WorkspacePlan, *, desktop: str) -> WorkspacePl
     )
 
 
+def _claude_session_restore_on() -> bool:
+    """Whether `claude-sessions startup` will run after this logon restore to fill deferred terminals.
+
+    With the flag off nothing fills them, so terminals keep their own command.
+    """
+    from rig.flags import is_enabled
+
+    if is_enabled("claude-session-restore"):
+        return True
+    console.print("[dim]claude-session-restore is off: terminals run their own command.[/dim]")
+    return False
+
+
 def _load_plan_with_features(
     config_path: Path,
     *,
@@ -245,7 +258,8 @@ def restore(
         False,
         "--defer-logon-commands",
         help='Open terminals marked `command_at_logon: "deferred"` as bare shells, for '
-        "`claude-sessions startup` to fill. Only for the logon run, which must call startup next.",
+        "`claude-sessions startup` to fill. Only for the logon run, which must call startup next. "
+        "Ignored while the `claude-session-restore` rig flag is off.",
     ),
     wait_for_success: bool = typer.Option(
         False,
@@ -308,7 +322,7 @@ def restore(
             raise typer.Exit(code=RESTORE_DEFERRED)
 
     plan = _load_plan_with_features(config_path, enable=enable_feature, disable=disable_feature)
-    if defer_logon_commands:
+    if defer_logon_commands and _claude_session_restore_on():
         from desktop_manager.plan import defer_logon_commands as defer_commands
 
         plan = defer_commands(plan)

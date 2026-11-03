@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -348,10 +349,8 @@ def test_logon_restores_with_deferred_commands_then_resumes_sessions(tmp_path: P
     env.plan.write_text("{}", encoding="utf-8")
     jobs = {job.name: job for job in default_jobs(env)}
 
-    assert [name for name, decision in _decisions(jobs.values(), Trigger.LOGON).items() if decision == "run"][:2] == [
-        "restore",
-        "claude-sessions",
-    ]
+    on = _decisions(jobs.values(), Trigger.LOGON, flags={"claude-session-restore": True})
+    assert [name for name, decision in on.items() if decision == "run"][:2] == ["restore", "claude-sessions"]
     assert "--defer-logon-commands" in jobs["restore"].argv
     assert (jobs["align"].triggers, jobs["align"].idle_minutes > 0) == (frozenset({Trigger.TICK}), True)
 
@@ -420,3 +419,30 @@ def test_tasks_run_the_coordinator_under_pythonw_as_the_interactive_user(spec, t
         "command": r"C:\rt\current\.venv\Scripts\pythonw.exe",
         "arguments": f"-m desktop_manager.jobs.scheduled {argument}",
     }
+
+
+def test_a_job_behind_a_rig_flag_runs_only_while_the_flag_is_on():
+    jobs = [_job("gated", triggers=(Trigger.TICK,))]
+    jobs = [replace(jobs[0], feature="claude-session-restore")]
+
+    assert _decisions(jobs, flags={"claude-session-restore": False}) == {"gated": "flag claude-session-restore off"}
+    assert _decisions(jobs, flags={"claude-session-restore": True}) == {"gated": "run"}
+    assert _decisions(jobs, flags={}, only=frozenset({"gated"})) == {"gated": "run"}
+
+
+def test_claude_sessions_follows_the_stored_flag_which_is_off_by_default():
+    from rig.flags import set_override
+
+    env = Environment(
+        scripts=Path("scripts"),
+        plan=Path(__file__),
+        workspace_root=Path("ws"),
+        personal_root=Path("personal"),
+        sentric_root=Path("sentric"),
+        decisions_feed=Path("jobs") / "decisions.json",
+    )
+    (job,) = [job for job in default_jobs(env) if job.name == "claude-sessions"]
+
+    assert _decisions([job], Trigger.LOGON) == {"claude-sessions": "flag claude-session-restore off"}
+    set_override("claude-session-restore", True)
+    assert _decisions([job], Trigger.LOGON) == {"claude-sessions": "run"}

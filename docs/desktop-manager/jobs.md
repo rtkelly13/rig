@@ -45,7 +45,7 @@ A run takes its jobs in registry order, one at a time:
 | Job | Triggers | Cadence | What it does |
 |:----|:---------|:--------|:-------------|
 | `restore` | logon | every run | `workspace restore --defer-logon-commands` against the plan |
-| `claude-sessions` | logon | every run | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
+| `claude-sessions` | logon | every run, flag `claude-session-restore` | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
 | `chrome-organise` | tick | every run | `chrome-tabs organise --unattended`, waiting up to 10 minutes for an idle machine |
 | `align` | tick | every run, idle 3 min | `workspace align`: put open plan windows back on their desktop and slot, launching nothing |
 | `estate-sync` | logon, tick | daily | `estate sync`: fetch and prune every personal repo |
@@ -55,6 +55,9 @@ A run takes its jobs in registry order, one at a time:
 - **Cadence.** `every run` runs whenever its trigger fires. `daily` runs once its
   last start is 20 hours old. `once per boot` runs on the first matching trigger
   after a boot.
+- **Flagged jobs.** A job with a `feature` runs only while that
+  [rig flag](../feature-flags.md) is on, and `jobs status` shows `flag <name> off`
+  otherwise. Naming the job with `--only` runs it anyway.
 - **Optional jobs.** A job whose required paths are missing is skipped, not failed.
   `workspace-maintain` needs `C:\code\workspace` with its `.venv`, so a machine
   without the workspace repo still runs everything else.

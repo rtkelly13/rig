@@ -25,7 +25,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -77,8 +77,18 @@ def plan(
     booted: datetime,
     only: frozenset[str] = frozenset(),
     force: bool = False,
+    flags: Mapping[str, bool] | None = None,
 ) -> list[Planned]:
-    """Which jobs this run takes, and why each one is or is not running."""
+    """Which jobs this run takes, and why each one is or is not running.
+
+    ``flags`` is the rig flag state; when None it is read from rig.db, but only
+    if some job is behind a flag.
+    """
+    jobs = list(jobs)
+    if flags is None and any(job.feature for job in jobs):
+        from rig.flags import effective_flags
+
+        flags = effective_flags()
     planned: list[Planned] = []
     for job in jobs:
         if only and job.name not in only:
@@ -86,6 +96,8 @@ def plan(
         missing = [path for path in job.requires if not path.exists()]
         if missing:
             planned.append(Planned(job, run=False, reason=f"missing {missing[0]}"))
+        elif job.feature and not (flags or {}).get(job.feature, False) and job.name not in only:
+            planned.append(Planned(job, run=False, reason=f"flag {job.feature} off"))
         elif force or job.name in only:
             planned.append(Planned(job, run=True, reason="requested"))
         elif retry := _retry(job, trigger, state.get(job.name), booted=booted):

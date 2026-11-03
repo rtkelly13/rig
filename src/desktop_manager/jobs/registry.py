@@ -10,7 +10,8 @@ trigger, and a job runs on the triggers it lists, subject to its cadence:
 - `Cadence.DAILY` runs when its last start is `DAILY_HOURS` old.
 
 A job whose `requires` paths are missing is skipped, not failed, so jobs backed
-by another checkout (the workspace repo) are optional enrichment.
+by another checkout (the workspace repo) are optional enrichment. A job with a
+`feature` runs only while that rig flag is on (`rig flags list`).
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ class Job:
     retry_exit_codes: frozenset[int] = frozenset()
     #: The `--- `-headed log the job writes its own narrative to, when that is not stdout.
     detail_log: Path | None = None
+    #: The rig flag that must be on for the job to run; naming the job in `--only` runs it anyway.
+    feature: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +121,7 @@ def default_jobs(env: Environment) -> tuple[Job, ...]:
             timeout_minutes=20,
             requires=(env.plan,),
             retry_exit_codes=frozenset({CLAUDE_SESSIONS_DEFERRED}),
+            feature="claude-session-restore",
         ),
         Job(
             name="chrome-organise",

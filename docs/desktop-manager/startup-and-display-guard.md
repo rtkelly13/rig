@@ -47,6 +47,11 @@ desktop-manager workspace restore --defer-logon-commands [--config ...] [--enabl
 desktop-manager claude-sessions startup [--config ...] [--enable ...]
 ```
 
+- Both steps sit behind the `claude-session-restore` [rig flag](../feature-flags.md),
+  off by default now that Orca resumes its own sessions. While it is off the
+  `claude-sessions` job is skipped and the restore ignores `--defer-logon-commands`,
+  so terminals run their own command. `rig flags enable claude-session-restore`
+  turns both back on.
 - The restore opens each terminal entry marked `"command_at_logon": "deferred"`
   (see [plan files](plan-files.md#launch-entries)) as a bare `pwsh` in its folder,
   without its command. Startup must run after it, with the same plan flags, once the
