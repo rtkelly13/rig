@@ -28,7 +28,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from rig import proc
+from rig import proc, tracing
 
 DEFAULT_STALE_AFTER = dt.timedelta(days=14)
 
@@ -642,14 +642,21 @@ def inspect_repo(
     base: str = "origin/main",
     now: dt.datetime | None = None,
 ) -> RepoReport:
-    """Run every read-only check over *repo*."""
+    """Run every read-only check over *repo*, each phase its own span."""
     report = RepoReport(repo=repo)
-    report.findings.extend(check_worktrees(repo, merged_heads=merged_heads))
-    report.findings.extend(check_branches(repo, protected=protected, base=base))
-    temp_entries = scan_temp(repo)
-    report.findings.extend(check_temp(repo, stale_after=stale_after, now=now, entries=temp_entries))
-    report.findings.extend(check_repo_state(repo))
-    report.temp_bytes = sum(entry.bytes_used for entry in temp_entries)
-    report.worktree_count = max(len(list_worktrees(repo)) - 1, 0)
-    report.branch_count = len(list_branches(repo))
+    attrs: dict[str, tracing.AttributeValue] = {"estate.clone": str(repo)}
+    with tracing.span("estate.inspect_repo", scope="rig.estate", **attrs) as s:
+        with tracing.span("estate.check_worktrees", scope="rig.estate"):
+            report.findings.extend(check_worktrees(repo, merged_heads=merged_heads))
+        with tracing.span("estate.check_branches", scope="rig.estate"):
+            report.findings.extend(check_branches(repo, protected=protected, base=base))
+        with tracing.span("estate.check_temp", scope="rig.estate"):
+            temp_entries = scan_temp(repo)
+            report.findings.extend(check_temp(repo, stale_after=stale_after, now=now, entries=temp_entries))
+        with tracing.span("estate.check_repo_state", scope="rig.estate"):
+            report.findings.extend(check_repo_state(repo))
+        report.temp_bytes = sum(entry.bytes_used for entry in temp_entries)
+        report.worktree_count = max(len(list_worktrees(repo)) - 1, 0)
+        report.branch_count = len(list_branches(repo))
+        s.set(**{"estate.findings": len(report.findings), "estate.worktrees": report.worktree_count})
     return report

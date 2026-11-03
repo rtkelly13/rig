@@ -16,6 +16,7 @@ import typer
 from rich.console import Console
 
 from desktop_manager.web_cli import web_app
+from rig import tracing
 from rig.agent_launcher.cli import agent_main
 from rig.devenv.cli import app as devenv_app
 from rig.estate.cli import app as estate_app
@@ -121,8 +122,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not raw_args:
         return agent_main([])
 
+    tracing.init_tracing("rig")
+    tracing.flush_periodically(30)
+    command = " ".join(arg for arg in raw_args[:2] if not arg.startswith("-"))
     try:
-        app(raw_args, prog_name="rig")
+        with tracing.span(f"rig {command}".rstrip(), scope="rig.cli", **{"cli.argv": raw_args}):
+            app(raw_args, prog_name="rig")
         return 0
     except SystemExit as exc:
         code = exc.code

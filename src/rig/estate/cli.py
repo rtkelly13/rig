@@ -40,7 +40,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rig import proc, roots
+from rig import proc, roots, tracing
 from rig.estate import apps as apps_mod
 from rig.estate import apps_windows, discovery, locate, orca_cli, shelve_cli, tiers_cli, volume_report
 from rig.estate import downloads as downloads_mod
@@ -395,6 +395,11 @@ def trim(
 @app.command()
 def tidy(
     root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    repos: list[str] | None = typer.Option(
+        None,
+        "--repo",
+        help="Only this clone: a path to a checkout, or a clone's folder name under --root. Repeatable.",
+    ),
     apply: bool = typer.Option(False, "--apply", help="Actually delete. Off by default."),
     force: bool = typer.Option(False, "--force", help="Proceed on clones holding uncommitted or unpushed work"),
     refresh: bool = typer.Option(False, "--refresh", help="Rescan rather than using the cached list"),
@@ -413,8 +418,15 @@ def tidy(
     `--merged` asks GitHub for the merged head refs, one call per clone, and a
     merged PR is what authorises deletion in that case. Without it this stays
     entirely local and says so in the refusal.
+
+    `--repo` narrows the run to the clones it names, so tidying after one merge
+    costs one clone's checks, not the whole estate's.
     """
-    clones = locate.clones(locate.code_root(root), refresh=refresh, quiet=False, err=err)
+    scan_root = locate.code_root(root)
+    if repos:
+        clones = locate.selected_clones(scan_root, repos, refresh=refresh, quiet=False, err=err)
+    else:
+        clones = locate.clones(scan_root, refresh=refresh, quiet=False, err=err)
 
     table = Table(title="Tidy" + ("" if apply else " (dry run — pass --apply)"), title_style="bold")
     table.add_column("clone")
@@ -425,15 +437,18 @@ def tidy(
 
     counts: dict[str, int] = {}
     for clone in clones:
-        heads: dict[str, int] | None = None
-        if merged:
-            from rig.estate.prs import merged_heads
+        with tracing.span("estate.tidy.clone", scope="rig.estate", **{"estate.clone": str(clone)}) as clone_span:
+            heads: dict[str, int] | None = None
+            if merged:
+                from rig.estate.prs import merged_heads
 
-            heads = merged_heads(clone)
-        report = inspect_repo(clone, merged_heads=heads)
-        if not report.actionable:
-            continue
-        for action in clean_repo(report, apply=apply, force=force, merged_heads=heads):
+                heads = merged_heads(clone)
+            report = inspect_repo(clone, merged_heads=heads)
+            clone_span.set(**{"estate.actionable": len(report.actionable)})
+            actions = clean_repo(report, apply=apply, force=force, merged_heads=heads) if report.actionable else []
+            for outcome in {a.outcome for a in actions}:
+                clone_span.set(**{f"estate.outcome.{outcome}": sum(a.outcome == outcome for a in actions)})
+        for action in actions:
             counts[action.outcome] = counts.get(action.outcome, 0) + 1
             subject = locate.short(action.subject, clone)
             table.add_row(
@@ -714,7 +729,17 @@ app.add_typer(shelve_cli.app)
 
 
 def main() -> None:
-    app()
+    """Entry point for `estate`: each run is one trace in `temp/traces/sdk/estate/`.
+
+    A root span named after the subcommand parents every clone scan and every git and gh
+    call beneath it. Spans also flush every 30s, so a long sweep that is killed still says
+    where its time went.
+    """
+    tracing.init_tracing("estate")
+    tracing.flush_periodically(30)
+    command = next((arg for arg in sys.argv[1:] if not arg.startswith("-")), "")
+    with tracing.span(f"estate {command}".rstrip(), scope="rig.estate.cli", **{"cli.argv": sys.argv[1:]}):
+        app()
 
 
 if __name__ == "__main__":

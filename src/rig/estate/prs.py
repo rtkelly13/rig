@@ -31,7 +31,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from rig import proc
+from rig import proc, tracing
 from rig.proc import GhRunner, run_gh
 from rig.repo_slug import RepoSlug
 from rig.typed_json import try_decode_json
@@ -246,4 +246,7 @@ def merged_heads(repo: pathlib.Path, *, limit: int = DEFAULT_LIMIT, runner: GhRu
     and the open PR is the live fact, so nothing here should authorise deleting
     it. Returning the plain int keeps the shape `estate.cleanup` already takes.
     """
-    return {head: pull.number for head, pull in pr_heads(repo, limit=limit, runner=runner).items() if pull.merged}
+    with tracing.span("estate.merged_heads", scope="rig.estate", **{"estate.clone": str(repo)}) as s:
+        heads = {head: pull.number for head, pull in pr_heads(repo, limit=limit, runner=runner).items() if pull.merged}
+        s.set(**{"estate.merged_heads": len(heads)})
+    return heads

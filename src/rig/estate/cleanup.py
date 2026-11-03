@@ -33,7 +33,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-from rig import proc
+from rig import proc, tracing
 from rig.estate.checks import (
     Finding,
     RepoReport,
@@ -237,16 +237,25 @@ def clean_repo(
     holding the last copy of a commit; that is not a judgement call.
     """
     actions: list[Action] = []
-    prunable = [f for f in report.actionable if f.check == "worktree-prunable"]
-    if prunable:
-        actions.append(_clean_prunable(report.repo, apply))
+    with tracing.span(
+        "estate.clean_repo", scope="rig.estate", **{"estate.clone": str(report.repo), "estate.apply": apply}
+    ):
+        prunable = [f for f in report.actionable if f.check == "worktree-prunable"]
+        if prunable:
+            actions.append(_clean_prunable(report.repo, apply))
 
-    for finding in report.actionable:
-        if finding.check in ("branch-upstream-gone", "branch-merged"):
-            actions.append(_clean_branch(report.repo, finding, apply, merged_heads))
-        elif finding.check in ("temp-stale-worktree", "worktree-merged"):
-            actions.append(_clean_worktree(report.repo, finding, apply, force, merged_heads))
-        elif finding.check == "temp-stale":
-            actions.append(_clean_temp(report.repo, finding, apply))
+        for finding in report.actionable:
+            with tracing.span(
+                f"estate.clean {finding.check}", scope="rig.estate", **{"estate.subject": finding.subject}
+            ) as s:
+                if finding.check in ("branch-upstream-gone", "branch-merged"):
+                    actions.append(_clean_branch(report.repo, finding, apply, merged_heads))
+                elif finding.check in ("temp-stale-worktree", "worktree-merged"):
+                    actions.append(_clean_worktree(report.repo, finding, apply, force, merged_heads))
+                elif finding.check == "temp-stale":
+                    actions.append(_clean_temp(report.repo, finding, apply))
+                else:
+                    continue
+                s.set(**{"estate.outcome": str(actions[-1].outcome), "estate.detail": actions[-1].detail[:200]})
 
     return actions
