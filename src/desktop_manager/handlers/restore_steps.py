@@ -34,6 +34,7 @@ def refresh_desktop_execution_plan(
     queries: WorkspaceQueries,
     preserved_hwnds: set[int],
 ) -> None:
+    from desktop_manager.window_pid_file import pid_verified
     from desktop_manager.window_reuse import claim_reusable_window, competing_sibling_titles, describe_launch
 
     substitutions = plan.substitutions()
@@ -73,10 +74,15 @@ def refresh_desktop_execution_plan(
     # close path), terminating the running session.  Keeping it out of the
     # reusable inventory retains it in place.
     reusable_windows = queries.inventory_reusable_windows(excluded_hwnds=preserved_hwnds)
+    # A window an entry here pins by recorded pid is that entry's own instance even on
+    # another desktop, so it stays a candidate and is moved here instead of relaunched.
+    pinned_entries = [entry for entry in desktop_step.desktop.launch if entry.window_pid_file and not entry.disabled]
     desktop_windows = [
         window
         for window in reusable_windows
-        if window.desktop_number == desktop_step.desktop_index or window.desktop_number is None
+        if window.desktop_number == desktop_step.desktop_index
+        or window.desktop_number is None
+        or any(pid_verified(entry, window.pid, substitutions) for entry in pinned_entries)
     ]
     if logger is not None:
         logger.log(

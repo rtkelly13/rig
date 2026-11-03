@@ -322,6 +322,9 @@ class LaunchEntry:
     window_title: OptionalText = None
     window_process_name: OptionalText = None
     window_wait_timeout_ms: OptionalInt = None
+    #: JSON file holding the `pid` of the process that owns this entry's window; only
+    #: that process's window is reused for it. See `desktop_manager.window_pid_file`.
+    window_pid_file: OptionalText = None
     single_instance: bool = False
     summary: OptionalText = None
     notes: OptionalText = None
@@ -366,6 +369,8 @@ class LaunchEntry:
             data["window_process_name"] = self.window_process_name
         if self.window_wait_timeout_ms is not None:
             data["window_wait_timeout_ms"] = self.window_wait_timeout_ms
+        if self.window_pid_file:
+            data["window_pid_file"] = self.window_pid_file
         if self.single_instance:
             data["single_instance"] = True
         return data

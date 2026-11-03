@@ -5,34 +5,16 @@
       "name": "Lab T3 Code",
       "type": "app",
       "path": "{t3code-path}",
-      "summary": "T3 Code under evaluation, beside Orca. Install or upgrade it with `devenv tools` (winget `T3Tools.T3Code`).",
+      "summary": "T3 Code under evaluation, full screen 1. Orca moved to the Work desktop, which owns both Orca profiles; a Lab entry would grab one of their windows. Install or upgrade it with `devenv tools` (winget `T3Tools.T3Code`).",
       "delay_ms": 1600,
       "placement": {
         "screen": 1,
         "layout": {
-          "mode": "halves",
-          "slot": 1,
-          "orientation": "vertical"
+          "mode": "full",
+          "slot": 1
         }
       },
       "window_process_name": "T3 Code (Alpha).exe",
-      "window_wait_timeout_ms": 20000
-    },
-    {
-      "name": "Lab Orca",
-      "type": "app",
-      "path": "{orca-path}",
-      "summary": "Orca under evaluation, beside T3 Code. It resumes the Claude sessions in repos listed under tools.orca.repos in ~/.workspace/config.json.",
-      "delay_ms": 1600,
-      "placement": {
-        "screen": 1,
-        "layout": {
-          "mode": "halves",
-          "slot": 2,
-          "orientation": "vertical"
-        }
-      },
-      "window_process_name": "Orca.exe",
       "window_wait_timeout_ms": 20000
     },
     {
@@ -42,7 +24,7 @@
       "args": [
         "{workspace-root}"
       ],
-      "summary": "Fork on the workspace repo for inspecting the branches and diffs T3 Code and Orca produce.",
+      "summary": "Fork on the workspace repo for inspecting the branches and diffs T3 Code produces.",
       "delay_ms": 1200,
       "placement": {
         "screen": 2,
@@ -59,7 +41,7 @@
       "shell": "wt-pwsh",
       "cwd": "{workspace-root}",
       "command": "claude",
-      "summary": "A plain Claude Code session beside T3 Code and Orca, for running the same task each way.",
+      "summary": "A plain Claude Code session beside T3 Code, for running the same task each way.",
       "delay_ms": 1200,
       "window_title": "Lab Terminal",
       "placement": {

@@ -22,6 +22,7 @@ from desktop_manager.placement import (
     placement_rect_for,
     rect_similarity,
 )
+from desktop_manager.window_pid_file import pid_verified, window_owner_allowed
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +52,9 @@ def match_reusable_window(
         filtered_windows = [
             window
             for window in windows
-            if window.desktop_number is None or window.desktop_number == target_desktop_number
+            if window.desktop_number is None
+            or window.desktop_number == target_desktop_number
+            or pid_verified(entry, window.pid, substitutions)
         ]
 
     best_window: LiveWindow | None = None
@@ -102,11 +105,14 @@ def reusable_window_match_score(
     score = window_identity_match_score(entry, window.title, window.process_name, substitutions, competing_titles)
     if score <= 0:
         return 0
+    if not window_owner_allowed(entry, window.pid, substitutions):
+        return 0
 
     if (
         target_desktop_number is not None
         and window.desktop_number is not None
         and window.desktop_number != target_desktop_number
+        and not pid_verified(entry, window.pid, substitutions)
     ):
         return 0
 
@@ -345,6 +351,8 @@ def captured_window_match_score(
 ) -> int:
     score = window_identity_match_score(entry, window.title, window.process_name, substitutions, competing_titles)
     if score <= 0:
+        return 0
+    if not window_owner_allowed(entry, window.pid, substitutions):
         return 0
 
     if (

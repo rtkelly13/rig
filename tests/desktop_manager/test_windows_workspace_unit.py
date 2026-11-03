@@ -678,6 +678,8 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
         ],
         "review_disabled": ["T3 Code"],
         "work_entries": [
+            "Work Orca",
+            "Personal Orca",
             "Workspace Terminal 1",
             "Workspace Terminal 2",
             "Workspace Terminal 5",
@@ -695,15 +697,13 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "warp-terminals": False,
             "work-chrome": True,
             "work-fork": False,
-            "wt-terminals": True,
+            "wt-terminals": False,
+            "orca-sessions": True,
         },
         "work_active_entries": [
-            "Workspace Terminal 1",
-            "Workspace Terminal 2",
-            "Workspace Terminal 5",
+            "Work Orca",
+            "Personal Orca",
             "Work Browser - Believe Profile",
-            "Workspace Terminal 3",
-            "Workspace Terminal 4",
         ],
         "admin_entries": [
             "Admin Browser - Believe Profile",
@@ -719,6 +719,7 @@ def test_build_bespoke_machine_plan_loads_repo_template(tmp_path: Path):
             "Fork",
         ],
         "work_screen_3_entries": [
+            {"name": "Personal Orca", "screen": 3, "slot": 1, "orientation": None},
             {"name": "Workspace Terminal 3", "screen": 3, "slot": 1, "orientation": "vertical"},
             {"name": "Workspace Terminal 4", "screen": 3, "slot": 2, "orientation": "vertical"},
             {"name": "Warp (Claude experiment)", "screen": 3, "slot": 1, "orientation": None},

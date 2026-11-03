@@ -2,6 +2,47 @@
   "name": "Work",
   "launch": [
     {
+      "name": "Work Orca",
+      "type": "app",
+      "path": "{orca-path}",
+      "feature": "orca-sessions",
+      "summary": "Orca on the default profile (%APPDATA%\\orca), full screen 1, holding the sentric repos that `devenv orca apply` registers. Replaces the Workspace Terminal columns. Listed before Personal Orca so a fresh logon launches it first: each launch waits for a window that was not open before it, so the two Orca windows cannot swap. On a re-run `window_pid_file` picks the window owned by the pid this profile records in orca-runtime.json.",
+      "delay_ms": 1600,
+      "placement": {
+        "screen": 1,
+        "layout": {
+          "mode": "full",
+          "slot": 1,
+          "orientation": null
+        }
+      },
+      "window_process_name": "Orca.exe",
+      "window_pid_file": "{orca-work-data}\\orca-runtime.json",
+      "window_wait_timeout_ms": 30000
+    },
+    {
+      "name": "Personal Orca",
+      "type": "app",
+      "path": "{orca-path}",
+      "args": [
+        "--user-data-dir={orca-personal-data}"
+      ],
+      "feature": "orca-sessions",
+      "summary": "Orca on a second profile (`--user-data-dir`), full screen 3, holding the personal repos that `rig estate orca --apply` registers. Orca is one window per profile, so a second window needs a second profile. An Orca update relaunches only the profile that ran it; this one stays closed until the next restore, which finds no orca-runtime.json pid for it and launches it.",
+      "delay_ms": 1600,
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "full",
+          "slot": 1,
+          "orientation": null
+        }
+      },
+      "window_process_name": "Orca.exe",
+      "window_pid_file": "{orca-personal-data}\\orca-runtime.json",
+      "window_wait_timeout_ms": 30000
+    },
+    {
       "name": "Workspace Terminal 1",
       "type": "terminal",
       "shell": "wt-pwsh",
