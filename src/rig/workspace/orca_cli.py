@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 from dataclasses import dataclass
 
@@ -11,18 +12,24 @@ from rich.markup import escape
 from rich.table import Table
 
 from rig.devenv.ui import make_console, table_box
+from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
 from rig.typed_json import decode_json
 from rig.workspace.engine import config_file_path, estate_root_path
 from rig.workspace.orca import (
     CONFIG_RELATIVE_PATH,
+    OrcaPolicy,
     OrcaSnapshot,
+    SyncAction,
     diagnose,
+    live_settings,
     load_policy,
     orca_profile_dir,
     orca_runner,
     sync_repos,
     take_snapshot,
 )
+from rig.workspace.orca_agent_args import sync_agent_args
+from rig.workspace.orca_rpc import USER_DATA_ENV, orca_runtime_metadata_path
 from rig.workspace.packages import Status
 
 orca_cli = typer.Typer(
@@ -55,15 +62,28 @@ class _ManagedProjects:
     projects: tuple[_Project, ...] = ()
 
 
-_ORCA_DATA_HELP = "Orca's user-data folder, e.g. %APPDATA%/orca-personal (default: the platform's)"
+_ORCA_DATA_HELP = (
+    "Orca's user-data folder, e.g. %APPDATA%/orca-personal "
+    "(default: the Orca that launched this terminal, else the platform's)"
+)
 
 
 def _user_data(orca_data: str | None) -> pathlib.Path | None:
-    return pathlib.Path(orca_data).expanduser() if orca_data else None
+    """The instance to target: ``--orca-data``, else the Orca whose terminal this is, else the default."""
+    chosen = orca_data or os.environ.get(USER_DATA_ENV)
+    return pathlib.Path(chosen).expanduser() if chosen else None
 
 
 def _snapshot(user_data: pathlib.Path | None) -> OrcaSnapshot:
-    return take_snapshot(orca_profile_dir(user_data), orca_runner(user_data))
+    return take_snapshot(orca_profile_dir(user_data), orca_runner(user_data), live=lambda: live_settings(user_data))
+
+
+def _sync_agents(policy: OrcaPolicy, user_data: pathlib.Path | None, *, apply: bool) -> list[SyncAction]:
+    try:
+        runtime = OrcaRuntime.from_metadata(orca_runtime_metadata_path(user_data))
+    except OrcaUnavailableError as e:
+        return [SyncAction("agents", "error", "default args", "", "", False, str(e))]
+    return sync_agent_args(policy, runtime, apply=apply)
 
 
 def _managed_project_names(registry: pathlib.Path) -> tuple[str, ...]:
@@ -121,14 +141,15 @@ def sync_command(
     orca_data: str | None = typer.Option(None, "--orca-data", help=_ORCA_DATA_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output actions as JSON"),
 ) -> None:
-    """Sync Orca repos (registration, colors, icons, hook scripts, base refs, visibility) to config/orca.json."""
+    """Sync Orca to config/orca.json: agent default args, then repos (registration, colors, icons, scripts, refs)."""
     policy_path = pathlib.Path(config).resolve() if config else config_file_path().parent.parent / CONFIG_RELATIVE_PATH
     policy = load_policy(policy_path)
     user_data = _user_data(orca_data)
     snapshot = _snapshot(user_data)
     root = estate_root_path(estate_root)
 
-    actions = sync_repos(
+    actions = [] if repo is not None else _sync_agents(policy, user_data, apply=apply)
+    actions += sync_repos(
         policy,
         snapshot,
         estate_root=root,

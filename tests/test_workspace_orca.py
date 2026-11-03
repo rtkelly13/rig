@@ -170,9 +170,9 @@ def test_agent_args_mismatch_fails_with_fix() -> None:
     findings = diagnose(policy, snapshot, estate_root=pathlib.Path("/code"), now=NOW)
     by_subject = {f.subject: f for f in findings if f.check == "default args"}
     assert by_subject["agent claude"].status is Status.FAIL
-    assert "clear the default arguments" in by_subject["agent claude"].fix
+    assert "workspace orca sync --apply" in by_subject["agent claude"].fix
     assert by_subject["agent opencode"].status is Status.FAIL
-    assert '"--auto"' in by_subject["agent opencode"].fix
+    assert '"--auto"' in by_subject["agent opencode"].detail
     assert by_subject["agent antigravity"].status is Status.OK
 
 
@@ -493,6 +493,12 @@ def test_sync_cli_dry_run(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatc
     repos = (_repo("rig", str(tmp_path / "rig"), setup="old"),)
     snapshot = OrcaSnapshot(settings=None, repos=repos)
     monkeypatch.setattr(orca_cli, "_snapshot", _fixed(snapshot))
+
+    def no_agent_changes(_policy: OrcaPolicy, _user_data: pathlib.Path | None, *, apply: bool) -> list[SyncAction]:
+        del apply
+        return []
+
+    monkeypatch.setattr(orca_cli, "_sync_agents", no_agent_changes)
 
     result = CliRunner().invoke(app, ["orca", "sync", "--config", str(config), "--json"])
     assert result.exit_code == 0

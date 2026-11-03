@@ -4,7 +4,8 @@
     "claude-agent-teams": "",
     "openclaude": "",
     "opencode": "--auto",
-    "antigravity": "--dangerously-skip-permissions"
+    "antigravity": "--dangerously-skip-permissions",
+    "copilot": "--experimental --assisted-approval"
   },
   "workspace_dir": "~/orca/workspaces",
   "repos": {

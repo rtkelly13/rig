@@ -86,12 +86,16 @@ class _Metadata:
     transport: Lenient[_Transport] = None
 
 
+type Params = dict[str, str | None] | dict[str, dict[str, str]]
+"""A request's params: flat string fields, or one level of string maps (`settings.update`)."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Request:
     id: str
     auth_token: Annotated[str, Field(serialization_alias="authToken")]
     method: str
-    params: dict[str, str | None] | None
+    params: Params | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +184,18 @@ class _OneGroup:
     group: Group
 
 
+@dataclass(frozen=True, slots=True)
+class OrcaLiveSettings:
+    """The agent-launch part of Orca's settings; the runtime does not expose the rest."""
+
+    agent_default_args: Annotated[Lenient[dict[str, str]], Field(alias="agentDefaultArgs")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _OneSettings:
+    settings: OrcaLiveSettings
+
+
 _REQUEST: TypeAdapter[_Request] = TypeAdapter(_Request)
 
 
@@ -216,7 +232,11 @@ class OrcaRuntime:
     @classmethod
     def connect(cls, user_data: pathlib.Path | None = None) -> OrcaRuntime:
         """Read the metadata Orca wrote at start-up. Raises when Orca is not running."""
-        path = (user_data or default_user_data()) / METADATA_FILE
+        return cls.from_metadata((user_data or default_user_data()) / METADATA_FILE)
+
+    @classmethod
+    def from_metadata(cls, path: pathlib.Path) -> OrcaRuntime:
+        """Connect through the runtime metadata file at ``path``. Raises when Orca is not running."""
         try:
             metadata = try_decode_json(_Metadata, path.read_bytes())
         except OSError as e:
@@ -232,7 +252,7 @@ class OrcaRuntime:
         exchange = _pipe_exchange if transport.kind == "named-pipe" else _unix_exchange
         return cls(transport.endpoint, metadata.auth_token, exchange)
 
-    def call[T](self, kind: type[T], method: str, params: dict[str, str | None] | None = None) -> T:
+    def call[T](self, kind: type[T], method: str, params: Params | None = None) -> T:
         """Send one request and decode its result as `kind`."""
         request_id = str(uuid.uuid4())
         line = _REQUEST.dump_json(_Request(request_id, self.token, method, params), by_alias=True) + b"\n"
@@ -283,3 +303,16 @@ class OrcaRuntime:
     def move_repo(self, repo_id: str, group_id: str | None) -> Repo:
         """Move a project into a group, or to the top level for None. It lands last in its new place."""
         return self.call(_OneRepo, "projectGroup.moveProject", {"repo": f"id:{repo_id}", "groupId": group_id}).repo
+
+    def settings(self) -> OrcaLiveSettings:
+        """Orca's settings as the running app holds them, not as last backed up."""
+        return self.call(_OneSettings, "settings.get").settings
+
+    def agent_default_args(self) -> dict[str, str]:
+        """The extra arguments Orca adds when it launches each agent (Settings > Agents)."""
+        return self.settings().agent_default_args or {}
+
+    def set_agent_default_args(self, args: dict[str, str]) -> dict[str, str]:
+        """Replace the whole agent-arguments map; Orca does not merge it, so pass every agent's entry."""
+        reply = self.call(_OneSettings, "settings.update", {"agentDefaultArgs": args})
+        return reply.settings.agent_default_args or {}

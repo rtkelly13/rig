@@ -13,13 +13,13 @@ uv run workspace orca sync            # dry-run: preview changes against Orca
 uv run workspace orca sync --apply    # apply planned changes
 uv run workspace orca sync --apply --repo rig  # target a specific repo
 
-# a second Orca instance, such as the personal one on a work machine
+# a second Orca instance, such as the personal one on a work machine, from outside it
 uv run workspace orca sync --orca-data "$APPDATA/orca-personal" --root C:/code --apply
 ```
 
 Both commands take `--orca-data <folder>`, an Orca instance's user-data folder. Without it they
-use the platform default (`~/Library/Application Support/orca`, `%APPDATA%/orca`,
-`~/.config/orca`). With it, the profile, `orca-runtime.json` and token come from that folder and the
+use the Orca whose terminal they run in (Orca sets `ORCA_USER_DATA_PATH` there), and outside Orca
+the platform default (`~/Library/Application Support/orca`, `%APPDATA%/orca`, `~/.config/orca`). With it, the profile, `orca-runtime.json` and token come from that folder and the
 `orca` CLI is pointed at it through `ORCA_USER_DATA_PATH`. A terminal Orca launched is bound to that
 instance, so pass the folder of the instance you are running in or the CLI reports
 `runtime_source_mismatch`.
@@ -44,10 +44,20 @@ doctor also warns about any managed project cloned under the estate root but not
 registered in Orca.
 
 Current policy: Claude launches **without** `--dangerously-skip-permissions`; OpenCode
-launches with `--auto`; Antigravity (`agy`) with `--dangerously-skip-permissions`.
+launches with `--auto`; Copilot with `--experimental --assisted-approval` (its safety judge
+reviews each permission request); Antigravity (`agy`) with `--dangerously-skip-permissions`.
+
+The rule behind it: no constant prompting, and nothing run dangerously. An agent uses its own
+auto mode where it has a workable one (Claude Code's `defaultMode: "auto"`, which keeps the allow
+and deny rules `workspace policy sync` projects; OpenCode's `--auto`). A skip-permissions flag is
+only for a tool that prompts on every step and has no workable auto mode, as Antigravity does.
+Orca ships its own yolo defaults for agents the policy leaves out (codex, gemini and others), so
+add an agent to `agent_args` before using it from Orca.
 
 ## Where the doctor reads from
 
+- **Agent arguments**: live from the running app through `settings.get`, so a sync shows at
+  once. When Orca is not reachable they come from the backup below.
 - **Settings**: the newest `profile-state.db.backup.*.db` in Orca's profile folder
   (`<user-data>/profiles/local-default`; for the default instance `ORCA_PROFILE_DIR` overrides it). Orca holds the live `profile-state.db` open and rewrites it, so the
   doctor never opens it. It reports the backup's age and warns past 24 hours.
@@ -121,7 +131,11 @@ that differ:
    other hook settings are read first and sent back unchanged. A local script with no
    `orca.yaml` equivalent is never cleared; that row is `manual`.
 5. **Scripts `orca.yaml` lacks**: `manual`, with the script to commit.
-6. **Agent arguments and workspace folder**: change these in Orca's Settings.
+6. **Agent arguments**: `settings.get`, then `settings.update` with `agentDefaultArgs`, over the
+   same socket or pipe. Orca replaces the map whole, so agents the policy leaves out are sent back
+   unchanged. Orca strips flags an agent does not accept; a value it did not keep is an error.
+   Skipped with `--repo`.
+7. **Workspace folder**: change it in Orca's Settings.
 
 ## Restoring agent sessions into Orca
 

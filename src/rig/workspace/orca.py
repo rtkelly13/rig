@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import Field
 
+from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
 from rig.typed_json import decode, decode_json, try_decode_json
 from rig.workspace.orca_hooks import (
     ORCA_YAML,
@@ -86,6 +88,7 @@ __all__ = [
     "run_orca",
     "send_orca_rpc",
     "sync_repos",
+    "live_settings",
     "take_snapshot",
     "set_base_ref",
     "set_visibility",
@@ -192,6 +195,8 @@ class SettingsCopy:
     source: Path
     saved: datetime
     settings: OrcaSettings
+    #: Read from the running app (`settings.get`) rather than a backup, so it cannot be stale.
+    live: bool = False
 
 
 @dataclass(slots=True, frozen=True)
@@ -251,9 +256,32 @@ def live_repos(run: CommandRunner = run_orca) -> tuple[OrcaRepo, ...] | None:
     return reply.result.repos if reply and reply.result else None
 
 
-def take_snapshot(profile_dir: Path | None = None, run: CommandRunner = run_orca) -> OrcaSnapshot:
+def live_settings(user_data: Path | None = None) -> SettingsCopy | None:
+    """Agent arguments from the running Orca over `settings.get`, or None when it is not reachable.
+
+    The runtime exposes only agent-launch settings, so ``workspace_dir`` is left unset.
+    """
+    try:
+        live = OrcaRuntime.from_metadata(orca_runtime_metadata_path(user_data)).settings()
+    except OrcaUnavailableError:
+        return None
+    settings = OrcaSettings(agent_default_args=live.agent_default_args)
+    return SettingsCopy(source=Path("settings.get"), saved=datetime.now(UTC), settings=settings, live=True)
+
+
+def take_snapshot(
+    profile_dir: Path | None = None,
+    run: CommandRunner = run_orca,
+    live: Callable[[], SettingsCopy | None] | None = None,
+) -> OrcaSnapshot:
+    """Orca's settings and repos. With ``live``, agent arguments come from the running app."""
     folder = profile_dir or orca_profile_dir()
-    return OrcaSnapshot(settings=read_settings_copy(folder), repos=live_repos(run), profile_dir=folder)
+    backup = read_settings_copy(folder)
+    current = live() if live else None
+    if current is not None and backup is not None:
+        # The workspace folder only exists in the backup.
+        current = replace(current, settings=replace(current.settings, workspace_dir=backup.settings.workspace_dir))
+    return OrcaSnapshot(settings=current or backup, repos=live_repos(run), profile_dir=folder)
 
 
 # ---------------------------------------------------------------- icon helper
@@ -366,15 +394,17 @@ def _settings_findings(
             )
         ]
     age_hours = (now - copy.saved).total_seconds() / 3600
+    stale = not copy.live and age_hours > STALE_AFTER_HOURS
+    source = (
+        "live from the running Orca (settings.get)" if copy.live else f"{copy.source.name}, saved {age_hours:.1f}h ago"
+    )
     findings = [
         OrcaFinding(
             "settings",
             "source",
-            Status.WARN if age_hours > STALE_AFTER_HOURS else Status.OK,
-            f"{copy.source.name}, saved {age_hours:.1f}h ago",
-            "Orca writes these backups as it saves; recent Settings changes may not show yet"
-            if age_hours > STALE_AFTER_HOURS
-            else "",
+            Status.WARN if stale else Status.OK,
+            source,
+            "Orca writes these backups as it saves; recent Settings changes may not show yet" if stale else "",
         )
     ]
     actual_args = copy.settings.agent_default_args or {}
@@ -400,11 +430,7 @@ def _settings_findings(
 def _agent_args_finding(agent: str, want: str, have: str) -> OrcaFinding:
     if have.strip() == want.strip():
         return OrcaFinding(f"agent {agent}", "default args", Status.OK, have or "(none)")
-    fix = (
-        f'Orca Settings, agent {agent}: set default arguments to "{want}"'
-        if want
-        else f"Orca Settings, agent {agent}: clear the default arguments"
-    )
+    fix = "run `workspace orca sync --apply` to set every agent's default arguments"
     return OrcaFinding(f"agent {agent}", "default args", Status.FAIL, f'"{have}", want "{want}"', fix)
 
 
