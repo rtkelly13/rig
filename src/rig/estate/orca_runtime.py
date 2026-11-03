@@ -2,7 +2,8 @@
 
 The `orca` CLI only wraps part of it: it can register a repo but cannot list,
 create or move into project groups. The runtime serves all of that
-(`projectGroup.list`, `projectGroup.create`, `projectGroup.moveProject`), and
+(`projectGroup.list`, `projectGroup.create`, `projectGroup.moveProject`,
+`projectGroup.delete`), and
 Orca's mobile app drives the same methods. Changes go through Orca, which
 saves them itself, so nothing here touches its profile database.
 
@@ -49,6 +50,23 @@ def default_user_data() -> pathlib.Path:
     if sys.platform == "win32":
         return pathlib.Path.home() / "AppData" / "Roaming" / "orca"
     return pathlib.Path.home() / ".config" / "orca"
+
+
+#: On Windows the personal estate runs its own Orca profile (`--user-data-dir`) beside the default one.
+ESTATE_PROFILE_FOLDER = "orca-personal"
+
+
+def estate_user_data() -> pathlib.Path:
+    """The Orca profile that holds the personal estate: its own folder on Windows, the default elsewhere."""
+    if sys.platform == "win32":
+        return default_user_data().with_name(ESTATE_PROFILE_FOLDER)
+    return default_user_data()
+
+
+def work_user_data() -> pathlib.Path | None:
+    """The default Orca profile when it is not the estate's (Windows): estate repos do not belong there."""
+    default = default_user_data()
+    return default if default != estate_user_data() else None
 
 
 # ---------------------------------------------------------------- wire shapes
@@ -132,6 +150,24 @@ class _Groups:
 @dataclass(frozen=True, slots=True)
 class _Removed:
     removed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class FolderWorkspace:
+    """A folder workspace, as `folderWorkspace.list` reports it. It lives in a group, and goes with it."""
+
+    id: str
+    group_id: Annotated[Lenient[str], Field(alias="projectGroupId")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class _FolderWorkspaces:
+    folder_workspaces: Annotated[tuple[FolderWorkspace, ...], Field(alias="folderWorkspaces")] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Deleted:
+    deleted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +260,9 @@ class OrcaRuntime:
     def groups(self) -> tuple[Group, ...]:
         return self.call(_Groups, "projectGroup.list").groups
 
+    def folder_workspaces(self) -> tuple[FolderWorkspace, ...]:
+        return self.call(_FolderWorkspaces, "folderWorkspace.list").folder_workspaces
+
     def add_repo(self, path: pathlib.Path) -> Repo:
         return self.call(_OneRepo, "repo.add", {"path": str(path)}).repo
 
@@ -233,6 +272,13 @@ class OrcaRuntime:
     def remove_repo(self, repo_id: str) -> None:
         """Unregister a project. Orca stops its terminals and deletes no files."""
         _ = self.call(_Removed, "repo.rm", {"repo": f"id:{repo_id}"})
+
+    def delete_group(self, group_id: str) -> bool:
+        """Delete a group and its subgroups.
+
+        Orca moves their projects to the top level and drops their folder workspaces.
+        """
+        return self.call(_Deleted, "projectGroup.delete", {"groupId": group_id}).deleted
 
     def move_repo(self, repo_id: str, group_id: str | None) -> Repo:
         """Move a project into a group, or to the top level for None. It lands last in its new place."""

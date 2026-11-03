@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import pathlib
 import shutil
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Annotated
@@ -39,6 +40,7 @@ class FakeOrca:
 
     repos: list[Json] = field(default_factory=list[Json])
     groups: list[Json] = field(default_factory=list[Json])
+    folder_workspaces: list[Json] = field(default_factory=list[Json])
     calls: list[tuple[str, Json | None]] = field(default_factory=list[tuple[str, Json | None]])
 
     def runtime(self) -> OrcaRuntime:
@@ -62,6 +64,10 @@ class FakeOrca:
             return {"repos": self.repos}
         if method == "projectGroup.list":
             return {"groups": self.groups}
+        if method == "folderWorkspace.list":
+            return {"folderWorkspaces": self.folder_workspaces}
+        if method == "projectGroup.delete":
+            return {"deleted": self.delete_group(str(params["groupId"]))}
         if method == "repo.add":
             path = str(params["path"])
             name = pathlib.Path(path).name
@@ -87,6 +93,18 @@ class FakeOrca:
             moved["projectGroupId"] = params["groupId"]
             return {"repo": moved}
         raise AssertionError(method)
+
+    def delete_group(self, group_id: str) -> bool:
+        """As Orca does: the group and its subgroups go, their projects move to the top level."""
+        doomed = {group_id}
+        while grown := {str(g["id"]) for g in self.groups if g.get("parentGroupId") in doomed} - doomed:
+            doomed |= grown
+        before = len(self.groups)
+        self.groups[:] = [g for g in self.groups if g["id"] not in doomed]
+        for repo in self.repos:
+            if repo["projectGroupId"] in doomed:
+                repo["projectGroupId"] = None
+        return len(self.groups) < before
 
 
 def _repo(code: pathlib.Path, clone: str, owner: str, group_id: str | None) -> Json:
@@ -338,7 +356,7 @@ def test_apply_changes_nothing_when_orca_already_matches(fake: FakeOrca, code: p
 
     orca.apply(fake.runtime(), LAYOUT, code_root=code)
 
-    assert {method for method, _ in fake.calls[before:]} == {"repo.list", "projectGroup.list"}
+    assert {method for method, _ in fake.calls[before:]} == {"repo.list", "projectGroup.list", "folderWorkspace.list"}
 
 
 # ---------------------------------------------------------------- the command
@@ -352,17 +370,77 @@ def test_the_command_applies_then_reports_what_is_left(
     entries.append({"name": "blobflags-docs", "repo": "git@github.com:rtkelly13/blobflags-docs.git"})
     _ = config.write_text(json.dumps({"projects": entries}), encoding="utf-8")
     fake.repos.append(_repo(code, "personal/ops", "rtkelly13", None))
+    work = FakeOrca(
+        repos=[_repo(code, "rtkelly-labs/Diffra", "rtkelly-labs", "g-labs")],
+        groups=[{"id": "g-labs", "name": "rtkelly-labs", "parentGroupId": None}],
+    )
+    profiles = {tmp_path / "estate": fake, tmp_path / "work": work}
 
-    def connect(_user_data: pathlib.Path | None = None) -> OrcaRuntime:
-        return fake.runtime()
+    def connect(user_data: pathlib.Path | None = None) -> OrcaRuntime:
+        assert user_data is not None
+        return profiles[user_data].runtime()
 
     monkeypatch.setattr(OrcaRuntime, "connect", staticmethod(connect))
+    flags = ["--orca-data", str(tmp_path / "estate"), "--work-orca-data", str(tmp_path / "work")]
 
-    result = CliRunner().invoke(app, ["orca", "--config", str(config), "--code-root", str(code), "--apply", "--json"])
+    result = CliRunner().invoke(
+        app, ["orca", "--config", str(config), "--code-root", str(code), *flags, "--apply", "--json"]
+    )
 
     assert result.exit_code == 0, result.output
     findings = TypeAdapter(list[orca.Finding]).validate_json(result.stdout)
     assert _kinds(findings) == [(Kind.UNMANAGED, "ops")]
+    assert work.repos == []
+    assert work.groups == []
+
+
+def test_the_command_reports_the_work_profile_and_carries_on_when_it_is_not_running(
+    tmp_path: pathlib.Path, code: pathlib.Path, fake: FakeOrca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "managed-projects.json"
+    entries = [{"name": d.name, "repo": d.repo, "orca": {"group": d.group}} for d in LAYOUT]
+    _ = config.write_text(json.dumps({"projects": entries}), encoding="utf-8")
+    orca.apply(fake.runtime(), LAYOUT, code_root=code)
+
+    def connect(user_data: pathlib.Path | None = None) -> OrcaRuntime:
+        if user_data == tmp_path / "work":
+            raise OrcaUnavailableError("not running")
+        return fake.runtime()
+
+    monkeypatch.setattr(OrcaRuntime, "connect", staticmethod(connect))
+    flags = ["--orca-data", str(tmp_path / "estate"), "--work-orca-data", str(tmp_path / "work")]
+
+    result = CliRunner().invoke(app, ["orca", "--config", str(config), "--code-root", str(code), *flags, "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert TypeAdapter(list[orca.Finding]).validate_json(result.stdout) == []
+    assert "work Orca profile not checked" in result.stderr
+
+
+def test_the_command_never_evicts_the_estate_when_both_profiles_are_one_folder(
+    tmp_path: pathlib.Path, code: pathlib.Path, fake: FakeOrca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "managed-projects.json"
+    entries = [{"name": d.name, "repo": d.repo, "orca": {"group": d.group}} for d in LAYOUT]
+    _ = config.write_text(json.dumps({"projects": entries}), encoding="utf-8")
+    (tmp_path / "estate").mkdir()
+    connected: list[pathlib.Path | None] = []
+
+    def connect(user_data: pathlib.Path | None = None) -> OrcaRuntime:
+        connected.append(user_data)
+        return fake.runtime()
+
+    monkeypatch.setattr(OrcaRuntime, "connect", staticmethod(connect))
+    same = str(tmp_path / "estate" / ".." / "estate")
+    flags = ["--orca-data", str(tmp_path / "estate"), "--work-orca-data", same]
+
+    result = CliRunner().invoke(
+        app, ["orca", "--config", str(config), "--code-root", str(code), *flags, "--apply", "--json"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert connected == [tmp_path / "estate"]
+    assert len(fake.repos) == len(LAYOUT)
 
 
 def test_the_command_exits_2_when_orca_is_not_running(tmp_path: pathlib.Path) -> None:
@@ -461,3 +539,111 @@ def test_an_unlisted_archived_repos_clone_is_still_reported_after_removal(code: 
     after = orca.audit(layout, orca.snapshot(fake.runtime()), code_root=code, archived=ICEBERG_ARCHIVED)
     assert (Kind.ARCHIVED_CLONE.value, "Iceberg.NET") not in _kinds(after), "nothing left in Orca to find it by"
     assert _kinds(carried) == [(Kind.ARCHIVED_CLONE.value, "Iceberg.NET")]
+
+
+# ---------------------------------------------------------------- empty groups
+
+
+def _group(group_id: str, name: str, parent: str | None) -> Json:
+    return {"id": group_id, "name": name, "parentGroupId": parent}
+
+
+def test_an_undeclared_group_with_nothing_in_it_is_reported_once_at_its_outermost(
+    fake: FakeOrca, code: pathlib.Path
+) -> None:
+    fake.groups += [_group("g-old", "old", "g-personal"), _group("g-older", "older", "g-old")]
+
+    findings = orca.audit(LAYOUT, orca.snapshot(fake.runtime()), code_root=code)
+
+    assert [(f.kind, f.repo) for f in findings if f.kind == Kind.EMPTY_GROUP] == [(Kind.EMPTY_GROUP, "personal/old")]
+
+
+def test_a_declared_group_a_folder_workspace_group_and_an_occupied_group_are_kept(
+    fake: FakeOrca, code: pathlib.Path
+) -> None:
+    fake.groups += [
+        _group("g-apps", "apps", "g-personal"),
+        _group("g-notes", "notes", None),
+        _group("g-hand", "hand", None),
+    ]
+    fake.folder_workspaces.append({"id": "w-1", "projectGroupId": "g-notes", "name": "notes"})
+    fake.repos.append(_repo(code, "sentric/platform", "sentricmusic", "g-hand"))
+    declared = [*LAYOUT, _declared("apps", "rtkelly13", "personal/apps")]
+
+    findings = orca.audit(declared, orca.snapshot(fake.runtime()), code_root=code)
+
+    assert all(f.kind != Kind.EMPTY_GROUP for f in findings)
+
+
+def test_apply_deletes_empty_groups_including_ones_it_just_emptied(fake: FakeOrca, code: pathlib.Path) -> None:
+    fake.groups += [_group("g-old", "old", None)]
+    fake.repos[2]["projectGroupId"] = "g-old"
+    log: list[str] = []
+
+    orca.apply(fake.runtime(), LAYOUT, code_root=code, log=log.append)
+
+    assert log[-1] == "deleted empty group old"
+    assert ("projectGroup.delete", {"groupId": "g-old"}) in fake.calls
+    assert orca.audit(LAYOUT, orca.snapshot(fake.runtime()), code_root=code) == []
+
+
+# ---------------------------------------------------------------- the work profile
+
+
+@pytest.fixture
+def work(code: pathlib.Path) -> FakeOrca:
+    return FakeOrca(
+        repos=[
+            _repo(code, "rtkelly-labs/Diffra", "rtkelly-labs", "g-labs-deep"),
+            _repo(code, "personal/rig", "rtkelly13", None),
+            _repo(code, "sentric/platform", "sentricmusic", "g-sentric"),
+            _repo(code, "sentric/data", "sentricmusic", "g-mixed"),
+            _repo(code, "personal/blobflags", "rtkelly13", "g-mixed"),
+        ],
+        groups=[
+            _group("g-labs", "rtkelly-labs", None),
+            _group("g-labs-deep", "parquet", "g-labs"),
+            _group("g-sentric", "sentric", None),
+            _group("g-mixed", "mixed", None),
+            _group("g-spare", "spare", None),
+        ],
+    )
+
+
+def test_the_work_audit_names_estate_repos_and_the_groups_only_they_occupy(work: FakeOrca) -> None:
+    findings = orca.audit_work(orca.snapshot(work.runtime()))
+
+    assert _kinds(findings) == [
+        (Kind.IN_WORK_PROFILE, "Diffra"),
+        (Kind.IN_WORK_PROFILE, "rig"),
+        (Kind.IN_WORK_PROFILE, "blobflags"),
+        (Kind.WORK_EMPTY_GROUP, "rtkelly-labs"),
+    ]
+
+
+def test_apply_work_removes_estate_repos_and_their_groups_and_leaves_work_alone(work: FakeOrca) -> None:
+    log: list[str] = []
+
+    orca.apply_work(work.runtime(), log=log.append)
+
+    assert [str(r["displayName"]) for r in work.repos] == ["platform", "data"]
+    assert [str(g["id"]) for g in work.groups] == ["g-sentric", "g-mixed", "g-spare"]
+    assert log[-1] == "deleted work-profile group rtkelly-labs"
+    assert orca.audit_work(orca.snapshot(work.runtime())) == []
+
+
+# ---------------------------------------------------------------- which profile
+
+
+def test_the_estate_has_its_own_profile_on_windows_and_shares_orcas_elsewhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rig.estate import orca_runtime
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert orca_runtime.estate_user_data().name == "orca-personal"
+    assert orca_runtime.work_user_data() == orca_runtime.default_user_data()
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert orca_runtime.estate_user_data() == orca_runtime.default_user_data()
+    assert orca_runtime.work_user_data() is None

@@ -18,13 +18,18 @@ group. A project without the field is not meant to be in Orca.
 | `no-clone` | declared, but neither in Orca nor cloned where its group expects | nothing |
 | `archived` | in Orca, but its repo is archived | removes it, unless a process works in it |
 | `archived-clone` | an archived repo still cloned locally | nothing: delete it once nothing is only there |
+| `empty-group` | a group holding no project or folder workspace, not declared | deletes it |
+| `in-work-profile` | an estate repo in the work Orca profile (Windows) | removes it from that profile |
+| `work-empty-group` | a work-profile group that only held estate repos | deletes it once they are gone |
 
 An archived repo is finished, so it never belongs in Orca, and it is never reported
 as unregistered or missing a clone. GitHub is asked which repos are archived
 (`github_archived`); when it cannot be asked, only `"archived": true` counts.
 
 Only the personal estate counts (`ESTATE_OWNERS`). Work repos keep their
-hand-made Orca layout, and the audit never reports them.
+hand-made Orca layout, and the audit never reports them. On Windows the estate
+has its own Orca profile (`orca_runtime.estate_user_data`); the default profile
+is the work one, and estate repos are taken out of it (`audit_work`).
 
 Orca's state is read, and changed, through the running app's runtime API
 (`orca_runtime`), the same one its CLI and mobile app use.
@@ -59,10 +64,23 @@ class Kind(StrEnum):
     NO_CLONE = "no-clone"
     ARCHIVED = "archived"
     ARCHIVED_CLONE = "archived-clone"
+    EMPTY_GROUP = "empty-group"
+    IN_WORK_PROFILE = "in-work-profile"
+    WORK_EMPTY_GROUP = "work-empty-group"
 
 
 #: The kinds `--apply` can close by itself.
-APPLIABLE = frozenset({Kind.UNREGISTERED, Kind.WRONG_GROUP, Kind.MISSING_GROUP, Kind.ARCHIVED})
+APPLIABLE = frozenset(
+    {
+        Kind.UNREGISTERED,
+        Kind.WRONG_GROUP,
+        Kind.MISSING_GROUP,
+        Kind.ARCHIVED,
+        Kind.EMPTY_GROUP,
+        Kind.IN_WORK_PROFILE,
+        Kind.WORK_EMPTY_GROUP,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +197,15 @@ class Groups:
             current = row.parent_id
         return "/".join(reversed(names)) or None
 
+    def lineage(self, group_id: str | None) -> tuple[str, ...]:
+        """The group's id and each ancestor's, nearest first; empty for no group or one Orca no longer has."""
+        ids: list[str] = []
+        current = group_id
+        while current is not None and current not in ids and current in self._by_id:
+            ids.append(current)
+            current = self._by_id[current].parent_id
+        return tuple(ids)
+
     def id_of(self, path: str) -> str | None:
         return next((row.id for row in self.rows if self.path_of(row.id) == path), None)
 
@@ -199,10 +226,56 @@ class Snapshot:
 
     registrations: tuple[Registration, ...]
     groups: Groups
+    #: The groups holding a folder workspace: deleting one would delete the workspace too.
+    workspace_groups: frozenset[str] = frozenset()
 
 
 def snapshot(runtime: OrcaRuntime) -> Snapshot:
-    return Snapshot(tuple(registration(r) for r in runtime.repos()), Groups(runtime.groups()))
+    return Snapshot(
+        tuple(registration(r) for r in runtime.repos()),
+        Groups(runtime.groups()),
+        frozenset(w.group_id for w in runtime.folder_workspaces() if w.group_id),
+    )
+
+
+def empty_groups(
+    state: Snapshot,
+    *,
+    keep: Iterable[str] = (),
+    gone: Iterable[str] = (),
+    within: Iterable[str] | None = None,
+) -> list[Group]:
+    """The outermost groups with no project or folder workspace anywhere below them.
+
+    *keep* holds group paths never reported, *gone* registration ids to count as
+    already removed, and *within*, when given, the only group ids that may be reported.
+    """
+    groups = state.groups
+    removed = set(gone)
+    occupied: set[str] = set()
+    for found in state.registrations:
+        if found.id not in removed:
+            occupied.update(groups.lineage(found.group_id))
+    for group_id in state.workspace_groups:
+        occupied.update(groups.lineage(group_id))
+    kept = set(keep)
+    allowed = None if within is None else set(within)
+    candidates = {
+        row.id
+        for row in groups.rows
+        if row.id not in occupied and groups.path_of(row.id) not in kept and (allowed is None or row.id in allowed)
+    }
+    return [row for row in groups.rows if row.id in candidates and row.parent_id not in candidates]
+
+
+def _kept_paths(projects: Iterable[Declared], archived: frozenset[str]) -> set[str]:
+    """Each live declared group and every group above it."""
+    kept: set[str] = set()
+    for project in projects:
+        if project.group and not project.archived and project.slug.lower() not in archived:
+            names = project.group.split("/")
+            kept.update("/".join(names[:depth]) for depth in range(1, len(names) + 1))
+    return kept
 
 
 # ---------------------------------------------------------------- the comparison
@@ -330,10 +403,11 @@ def audit(
 
     *archived* is the lowercase `owner/name` of each repo GitHub reports archived.
     """
+    projects = list(declared)
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
     run = _Audit(state.groups, code_root or roots.code_root(), exists)
     known: set[str] = set()
-    for project in declared:
+    for project in projects:
         slug = project.slug.lower()
         known.add(slug)
         if project.archived or slug in archived:
@@ -360,6 +434,16 @@ def audit(
                 f"in Orca, but {slug} is not in managed-projects.json",
                 "add it to managed-projects.json with an orca.group, or remove it from Orca",
             )
+    for group in empty_groups(state, keep=_kept_paths(projects, archived)):
+        path = state.groups.path_of(group.id) or group.name
+        run.add(
+            Kind.EMPTY_GROUP,
+            path,
+            path,
+            "holds no project or folder workspace, and managed-projects.json declares no project in it",
+            "delete it",
+            "estate orca --apply",
+        )
     return run.findings
 
 
@@ -446,7 +530,72 @@ def apply(
             continue
         _ = runtime.move_repo(found.id, groups.id_of(target) if target else None)
         log(f"moved {project.name} to {target or 'the top level'}")
+
+    state = snapshot(runtime)
+    for group in empty_groups(state, keep=_kept_paths(projects, archived)):
+        if runtime.delete_group(group.id):
+            log(f"deleted empty group {state.groups.path_of(group.id) or group.name}")
     return carried
+
+
+# ---------------------------------------------------------------- the work profile
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkPlan:
+    evicted: list[Registration]
+    emptied: list[Group]
+
+
+def _work_plan(state: Snapshot) -> _WorkPlan:
+    """The estate repos in the work profile, and the groups that only they kept occupied."""
+    evicted = [r for r in state.registrations if r.slug and r.slug.split("/", maxsplit=1)[0] in ESTATE_OWNERS]
+    touched = {group_id for r in evicted for group_id in state.groups.lineage(r.group_id)}
+    return _WorkPlan(evicted, empty_groups(state, gone=(r.id for r in evicted), within=touched))
+
+
+def audit_work(state: Snapshot) -> list[Finding]:
+    """Estate repos in the work Orca profile, and the groups that would be left empty without them."""
+    plan = _work_plan(state)
+    findings = [
+        Finding(
+            Kind.IN_WORK_PROFILE.value,
+            r.name,
+            r.path.as_posix(),
+            f"{r.slug} belongs to the personal estate, but it is in the work Orca profile",
+            "remove it from the work profile",
+            "estate orca --apply",
+        )
+        for r in plan.evicted
+    ]
+    for group in plan.emptied:
+        path = state.groups.path_of(group.id) or group.name
+        findings.append(
+            Finding(
+                Kind.WORK_EMPTY_GROUP.value,
+                path,
+                path,
+                "a work-profile group that holds only estate repos",
+                "delete it once they are removed",
+                "estate orca --apply",
+            )
+        )
+    return findings
+
+
+def apply_work(runtime: OrcaRuntime, *, log: Callable[[str], None] = lambda _line: None) -> None:
+    """Take the estate repos out of the work profile, then delete the groups they leave empty.
+
+    Removal only unregisters a repo and stops its terminals in that profile; no file is touched.
+    """
+    state = snapshot(runtime)
+    plan = _work_plan(state)
+    for found in plan.evicted:
+        runtime.remove_repo(found.id)
+        log(f"removed {found.name} from the work Orca profile")
+    for group in plan.emptied:
+        if runtime.delete_group(group.id):
+            log(f"deleted work-profile group {state.groups.path_of(group.id) or group.name}")
 
 
 def working_in(path: pathlib.Path) -> bool | None:

@@ -32,6 +32,9 @@ disabled entries).
 | `no-clone` | declared, but not cloned where its top group's folder says | nothing: `git clone`, then run again |
 | `archived` | in Orca, but its repo is archived | removes it from Orca, unless a process is working in it |
 | `archived-clone` | an archived repo is still cloned locally | nothing: delete the clone once nothing exists only there |
+| `empty-group` | a group with no project or folder workspace below it, and no declared project in it | deletes it |
+| `in-work-profile` | an estate repo in the work Orca profile (Windows) | removes it from the work profile |
+| `work-empty-group` | a work-profile group that holds only estate repos | deletes it once they are removed |
 
 **Archived repos never belong in Orca.** Each run asks GitHub, in one GraphQL
 query, which of the listed and registered estate repos are archived. An entry can
@@ -48,6 +51,22 @@ remote has; `estate risk` shows what. A **deleted** repo (GitHub returns nothing
 is not archived, and its clone may be the only copy anywhere, so nothing here
 touches it.
 
+**Groups are deleted, not just created.** A group is kept while any live
+declared project sits in it or below it. Anything else with no project and no
+folder workspace below it is deleted, outermost first. Orca deletes a group's
+subgroups with it, moves any projects to the top level and drops its folder
+workspaces, so a group that still holds a folder workspace is never deleted.
+
+**On Windows the estate has its own Orca profile.** The work desktop runs two
+Orca windows: the default profile (`%APPDATA%\orca`) for work, and
+`%APPDATA%\orca-personal` (`--user-data-dir`) for the estate. `estate orca`
+manages `orca-personal` there (`--orca-data` overrides it), and also checks the
+work profile (`--work-orca-data`). Every `rtkelly13`, `rtkelly-labs` and
+`Resultful` repo is reported there as `in-work-profile`, declared or not, and
+`--apply` removes them and deletes the groups they leave empty. When the work
+profile isn't running, the run warns and carries on. On macOS and Linux both are
+the one default profile, and there is no work-profile check.
+
 Top-level projects move last, so they land at the bottom of the top level.
 Only `rtkelly13`, `rtkelly-labs` and `Resultful` repos count. Work repos keep
 their hand-made Orca groups, and the audit never mentions them.
@@ -56,10 +75,11 @@ their hand-made Orca groups, and the audit never mentions them.
 can register a repo, but it cannot list groups or move a project into one, and
 `orca repo add` leaves a project in no group. The app's runtime API, which the
 CLI and Orca's mobile app both use, has all of it: `repo.list`, `repo.add`,
-`projectGroup.list`, `projectGroup.create`, `projectGroup.moveProject` and `repo.rm`.
+`projectGroup.list`, `projectGroup.create`, `projectGroup.moveProject`,
+`projectGroup.delete`, `folderWorkspace.list` and `repo.rm`.
 
 - `estate/orca_runtime.py` reads `orca-runtime.json` from Orca's user-data
-  folder (`--orca-data` overrides it) for the socket and auth token.
+  folder (`--orca-data` and `--work-orca-data` override it) for the socket and auth token.
 - Each request is one JSON line over that socket, as in stablyai/orca
   `src/cli/runtime/transport.ts`.
 - Orca makes the change and saves it. Nothing here writes to Orca's
