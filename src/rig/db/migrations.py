@@ -80,6 +80,17 @@ MIGRATIONS: Sequence[Migration] = (
         CREATE INDEX triage_event_item ON triage_events(repo, number, id);
         """,
     ),
+    Migration(
+        version=3,
+        name="003_feature_flags",
+        sql="""
+        CREATE TABLE IF NOT EXISTS feature_flags (
+            name TEXT PRIMARY KEY,
+            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+            updated_at TEXT NOT NULL
+        );
+        """,
+    ),
 )
 
 

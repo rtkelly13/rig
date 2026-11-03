@@ -10,6 +10,7 @@ from rig.db.backup import backup_database
 from rig.db.connection import get_db_connection
 from rig.db.jobs_repo import get_recent_job_runs, record_job_run, update_job_run
 from rig.db.migrations import (
+    MIGRATIONS,
     current_schema_version,
     get_applied_migrations,
     run_migrations,
@@ -17,6 +18,8 @@ from rig.db.migrations import (
 from rig.db.presets_repo import get_presets_for_project, save_optical_preset
 
 pytestmark = pytest.mark.ci
+
+LATEST = MIGRATIONS[-1].version
 
 
 def test_db_connection_and_wal_mode(tmp_path: Path) -> None:
@@ -41,13 +44,13 @@ def test_migrations_are_idempotent(tmp_path: Path) -> None:
         # First run applies all migrations
         applied = run_migrations(conn)
         assert applied >= 1
-        assert current_schema_version(conn) == 2
+        assert current_schema_version(conn) == LATEST
 
         # Check PRAGMA user_version is updated
         cursor = conn.cursor()
         cursor.execute("PRAGMA user_version")
         uv_row = cursor.fetchone()
-        assert uv_row is not None and uv_row[0] == 2
+        assert uv_row is not None and uv_row[0] == LATEST
 
         # Check get_applied_migrations
         records = get_applied_migrations(conn)
@@ -59,7 +62,7 @@ def test_migrations_are_idempotent(tmp_path: Path) -> None:
         # Second run applies zero additional migrations
         applied_again = run_migrations(conn)
         assert applied_again == 0
-        assert current_schema_version(conn) == 2
+        assert current_schema_version(conn) == LATEST
     finally:
         conn.close()
 
@@ -126,7 +129,7 @@ def test_database_backup_and_pruning(tmp_path: Path) -> None:
     # Verify backup contains the migrated schema and recorded data
     backup_conn = get_db_connection(backup_path)
     try:
-        assert current_schema_version(backup_conn) == 2
+        assert current_schema_version(backup_conn) == LATEST
         runs = get_recent_job_runs(backup_conn)
         assert len(runs) == 1
         assert runs[0].job_name == "backup-test"
