@@ -98,8 +98,28 @@ def command_prefix(pattern: str) -> CommandPrefix | None:
     return CommandPrefix(tuple(tokens), wildcard) if tokens else None
 
 
-def _rules_for(policy: Policy, risk: CommandRisk) -> list[CommandPrefix]:
-    return [prefix for rule in policy.command_rules if rule.risk is risk if (prefix := command_prefix(rule.pattern))]
+def _rules_for(policy: Policy, risk: CommandRisk, system: str) -> list[CommandPrefix]:
+    return [
+        prefix
+        for rule in policy.command_rules
+        if rule.risk is risk and system not in rule.exclude_systems
+        if (prefix := command_prefix(rule.pattern))
+    ]
+
+
+def _excluded_rules(policy: Policy, risk: CommandRisk, system: str) -> list[CommandPrefix]:
+    """Rules opted out of ``system``; a copy an earlier sync wrote is removed, since merges only add."""
+    return [
+        prefix
+        for rule in policy.command_rules
+        if rule.risk is risk and system in rule.exclude_systems
+        if (prefix := command_prefix(rule.pattern))
+    ]
+
+
+def _remove_all(target: list[object], values: list[str]) -> None:
+    unwanted = set(values)
+    target[:] = [item for item in target if not (isinstance(item, str) and item in unwanted)]
 
 
 def _render_json_config(system: str, data: dict[str, object], policy: Policy) -> dict[str, object]:
@@ -109,13 +129,15 @@ def _render_json_config(system: str, data: dict[str, object], policy: Policy) ->
         allow = _array_at(permissions, "allow", "permissions.allow")
         deny = _array_at(permissions, "deny", "permissions.deny")
         if system == "claude":
-            _merge_unique(allow, [_claude_rule(prefix) for prefix in _rules_for(policy, CommandRisk.SAFE)])
-            _merge_unique(deny, [_claude_rule(prefix) for prefix in _rules_for(policy, CommandRisk.DENIED)])
+            for target, risk in ((allow, CommandRisk.SAFE), (deny, CommandRisk.DENIED)):
+                _remove_all(target, [_claude_rule(prefix) for prefix in _excluded_rules(policy, risk, system)])
+                _merge_unique(target, [_claude_rule(prefix) for prefix in _rules_for(policy, risk, system)])
         else:
             allow[:] = _migrate_antigravity_rules(allow)
             deny[:] = _migrate_antigravity_rules(deny)
-            _merge_unique(allow, _antigravity_rules(policy, CommandRisk.SAFE))
-            _merge_unique(deny, _antigravity_rules(policy, CommandRisk.DENIED))
+            for target, risk in ((allow, CommandRisk.SAFE), (deny, CommandRisk.DENIED)):
+                _remove_all(target, _antigravity_rules(_excluded_rules(policy, risk, system)))
+                _merge_unique(target, _antigravity_rules(_rules_for(policy, risk, system)))
         return rendered
 
     if system == "opencode":
@@ -132,7 +154,13 @@ def _render_json_config(system: str, data: dict[str, object], policy: Policy) ->
             (CommandRisk.EXTERNAL, "ask"),
             (CommandRisk.DENIED, "deny"),
         ):
-            for prefix in _rules_for(policy, risk):
+            for prefix in _excluded_rules(policy, risk, system):
+                rule_str = _opencode_rule(prefix)
+                if shell.get(rule_str) == effect:
+                    del shell[rule_str]
+                if bash.get(rule_str) == effect:
+                    del bash[rule_str]
+            for prefix in _rules_for(policy, risk, system):
                 rule_str = _opencode_rule(prefix)
                 shell.setdefault(rule_str, effect)
                 bash.setdefault(rule_str, effect)
@@ -215,8 +243,8 @@ def _migrate_antigravity_rules(rules: list[object]) -> list[object]:
     return migrated
 
 
-def _antigravity_rules(policy: Policy, risk: CommandRisk) -> list[str]:
-    return [f"command({' '.join(prefix.tokens)})" for prefix in _rules_for(policy, risk)]
+def _antigravity_rules(prefixes: list[CommandPrefix]) -> list[str]:
+    return [f"command({' '.join(prefix.tokens)})" for prefix in prefixes]
 
 
 def _codex_rule(prefix: CommandPrefix, decision: str, rationale: str) -> str:
@@ -240,7 +268,7 @@ def _apply_codex(path: Path, policy: Policy, dry_run: bool) -> ProjectionResult:
         CommandRisk.DENIED: "forbidden",
     }
     for risk in CommandRisk:
-        for prefix in _rules_for(policy, risk):
+        for prefix in _rules_for(policy, risk, "codex"):
             blocks.append(_codex_rule(prefix, decisions[risk], rationales[risk]))
     managed = f"{_BEGIN_MARKER}\n{chr(10).join(blocks)}\n{_END_MARKER}"
     if _BEGIN_MARKER in existing and _END_MARKER in existing:

@@ -134,7 +134,7 @@ def _unpushed(repo: str, tree: Worktree, *, orphaned: int, dirty: bool, idle_day
 def _pull_request_decision(
     repo: str, clone: pathlib.Path, tree: Worktree, *, heads: Mapping[str, PullRequest], idle_days: int
 ) -> Decision | None:
-    remove = f"git -C {clone} worktree remove {tree.path}"
+    remove = f"cd {clone} && git worktree remove {tree.path}"
     pull = heads.get(tree.branch) if tree.branch else None
     if pull is None:
         reason = (

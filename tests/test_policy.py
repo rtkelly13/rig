@@ -251,3 +251,30 @@ def test_read_only_families_stay_safe_after_hardening():
     assert check_command("agent-browser run open https://example.com", policy) is CommandRisk.SAFE
     assert check_command("agent-browser run click @e1", policy) is CommandRisk.SAFE
     assert check_command("agent-browser run snapshot -i", policy) is CommandRisk.SAFE
+
+
+@pytest.mark.ci
+def test_pnpm_filter_deny_is_excluded_from_claude_but_projected_to_antigravity(tmp_path: Path):
+    home = tmp_path / "home"
+    claude = home / ".claude" / "settings.json"
+    claude.parent.mkdir(parents=True)
+    claude.write_text(
+        '{"permissions":{"deny":["Bash(pnpm --filter:*)","Bash(pnpm -F:*)","Bash(custom)"]}}\n', encoding="utf-8"
+    )
+
+    project_native_permissions(load_policy(), systems=["claude", "antigravity"], home=home)
+
+    claude_deny = decode(
+        list[object],
+        decode(
+            dict[str, object], decode_json(dict[str, object], claude.read_text(encoding="utf-8")).get("permissions")
+        ).get("deny"),
+    )
+    assert "Bash(pnpm --filter:*)" not in claude_deny
+    assert "Bash(pnpm -F:*)" not in claude_deny
+    assert "Bash(pnpm --dir:*)" in claude_deny
+    assert "Bash(git -C:*)" in claude_deny
+    assert "Bash(custom)" in claude_deny
+    antigravity = (home / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8")
+    assert "command(pnpm --filter)" in antigravity
+    assert "command(pnpm -F)" in antigravity

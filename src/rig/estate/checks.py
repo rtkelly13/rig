@@ -235,7 +235,7 @@ def check_worktrees(
                     severity=Severity.ERROR,
                     subject=subject,
                     message="Uncommitted changes. Nothing will remove this until they are dealt with.",
-                    fix=f"git -C {tree.path} status",
+                    fix=f"cd {tree.path} && git status",
                 )
             )
 
@@ -247,7 +247,7 @@ def check_worktrees(
                     severity=Severity.ERROR,
                     subject=subject,
                     message=f"{orphaned} commit(s) on no remote — they exist only here.",
-                    fix=f"git -C {tree.path} push",
+                    fix=f"cd {tree.path} && git push",
                 )
             )
 
@@ -269,7 +269,7 @@ def check_worktrees(
                     severity=Severity.INFO,
                     subject=subject,
                     message=f"Holds `{tree.branch}`, merged in #{pr}. The worktree is finished.",
-                    fix=f"git -C {repo} worktree remove {tree.path}",
+                    fix=f"cd {repo} && git worktree remove {tree.path}",
                     actionable=True,
                 )
             )
@@ -367,7 +367,7 @@ def check_branches(
                     severity=Severity.WARN,
                     subject=branch.name,
                     message=f"Tracked `{branch.upstream}`, which no longer exists — the remote branch was deleted.",
-                    fix=f"git -C {repo} branch -D {branch.name}",
+                    fix=f"cd {repo} && git branch -D {branch.name}",
                     actionable=not branch.checked_out_elsewhere,
                 )
             )
@@ -380,7 +380,7 @@ def check_branches(
                     severity=Severity.WARN,
                     subject=branch.name,
                     message=f"An ancestor of `{base}`, so its work has landed.",
-                    fix=f"git -C {repo} branch -d {branch.name}",
+                    fix=f"cd {repo} && git branch -d {branch.name}",
                     actionable=not branch.checked_out_elsewhere,
                 )
             )
@@ -505,7 +505,7 @@ def check_temp(
                     severity=Severity.INFO,
                     subject=str(entry.path),
                     message=f"A registered worktree, untouched for {days} days ({_human(entry.bytes_used)}).",
-                    fix=f"git -C {repo} worktree remove {entry.path}",
+                    fix=f"cd {repo} && git worktree remove {entry.path}",
                     actionable=True,
                 )
             )
@@ -560,7 +560,7 @@ def check_repo_state(repo: pathlib.Path) -> list[Finding]:
                     "Every worktree shares one stash stack, so a bare `git stash pop` "
                     "can restore another session's work into this tree."
                 ),
-                fix=f"git -C {repo} stash list",
+                fix=f"cd {repo} && git stash list",
             )
         )
 

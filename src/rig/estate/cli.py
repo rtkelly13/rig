@@ -200,7 +200,7 @@ def risk(
             console.print(f"  [bold red]{exposure.local_only_commits}[/bold red] commit(s) on no remote")
             shown = exposure.unpushed_branches[:8]
             for branch in shown:
-                console.print(f"      [dim]git -C {exposure.repo} push -u origin {branch}[/dim]")
+                console.print(f"      [dim]cd {exposure.repo} && git push -u origin {branch}[/dim]")
             if len(exposure.unpushed_branches) > len(shown):
                 console.print(f"      [dim]… and {len(exposure.unpushed_branches) - len(shown)} more branches[/dim]")
         if exposure.dirty_files:

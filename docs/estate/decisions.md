@@ -38,7 +38,7 @@ writes it. Each entry is a `Decision`:
   "reason": "`spike` has never had a PR; untouched for 7+ days",
   "size_bytes": 1048576,
   "suggested_action": "Open a PR if the work is wanted; otherwise remove the worktree",
-  "command": "git -C C:\\code\\personal\\shared-utilities worktree remove ..."
+  "command": "cd C:\\code\\personal\\shared-utilities && git worktree remove ..."
 }
 ```
 

@@ -78,7 +78,7 @@ Check the port is actually yours before trusting what it serves.
 are disposable before forcing:
 
 ```bash
-git -C temp/thing status --short
+cd temp/thing && git status --short
 git worktree remove --force temp/thing
 ```
 

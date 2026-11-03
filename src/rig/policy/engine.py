@@ -20,6 +20,7 @@ from rig.typed_json import Lenient, decode, load_json, try_decode
 class _RuleEntry:
     pattern: str
     rationale: str = ""
+    exclude_systems: tuple[str, ...] = ()
 
 
 @dataclass(slots=True, frozen=True)
@@ -50,7 +51,12 @@ def load_policy(path: Path | None = None) -> Policy:
     rules = [
         CommandRule(pattern=entry, risk=risk)
         if isinstance(entry, str)
-        else CommandRule(pattern=entry.pattern, risk=risk, rationale=entry.rationale)
+        else CommandRule(
+            pattern=entry.pattern,
+            risk=risk,
+            rationale=entry.rationale,
+            exclude_systems=entry.exclude_systems,
+        )
         for risk in CommandRisk
         for entry in policy_file.commands.get(risk, ())
     ]

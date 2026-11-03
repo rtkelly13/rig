@@ -82,7 +82,8 @@ Everything that mutates stays unlisted, so the harness prompts:
 | `git clean -fd*` | Deletes untracked files. |
 | `git branch -D*` | Force-deletes a branch; `estate tidy` owns branch removal. |
 | `rm -rf *` | Broad deletion. |
-| `git -C *`, `pnpm --filter/-F/--dir/-C` | Directory-escape flags. Set the working directory (`Cwd`) and run the command directly. |
+| `git -C *`, `pnpm --dir/-C` | Directory-escape flags. Set the working directory (`Cwd`) and run the command directly; where the tool has no working-directory parameter, use `cd <dir> && <command>`. |
+| `pnpm --filter/-F` | Cross-package flags that can run scripts in workspaces you didn't target. Not projected to Claude (`exclude_systems: ["claude"]`): its auto-mode classifier vets the target, and team docs use single-package filters such as `pnpm --filter rights-app …`. |
 | `gh auth refresh/logout/token*`, `gh repo delete*` | Credential and repository destruction. |
 
 ## Chaining and substitution
@@ -95,6 +96,14 @@ permission against every parsed command, denying the call if **any** part is den
 So `git status && rm -rf ~` is not classified by its first token — the `rm -rf` tail
 matches the `deny` rule and the whole call is blocked, `--auto` or not.
 
+The one permitted prefix is a leading `cd <dir> &&`. A shell tool with no
+working-directory parameter has no other way to scope a command once the
+directory-escape flags are denied. It still counts as one command: `cd` has no
+effect beyond the call, and the command after it is evaluated on its own.
+The same goes for suggested commands that tools print, such as fix hints and
+decision feeds. They print `cd <dir> && git …`, never `git -C <dir> …`, so an
+agent that follows a hint does not run into the deny rule.
+
 Keeping the rule matters for a different reason: a chain hides intent from a reviewer,
 defeats prefix-shaped approvals, and turns one unreadable call into five effects. It is
 written into `AGENTS.md` and the skills for that reason.
@@ -106,7 +115,10 @@ the long tail of `ask`.
 
 ## Changing it
 
-1. Add or amend a rule in `config/cli-allowlists.json` with a rationale.
+1. Add or amend a rule in `config/cli-allowlists.json` with a rationale. To keep a
+   rule out of particular agents, add `"exclude_systems": ["claude"]` (any of
+   `claude`, `codex`, `opencode` or `antigravity`). Sync then also removes a copy an
+   earlier sync wrote, so un-scoping a rule takes effect without hand-editing.
 2. `uv run workspace policy sync --dry-run` to see the projection diff.
 3. `uv run workspace policy sync`.
 4. `uv run pytest tests/test_policy.py`.

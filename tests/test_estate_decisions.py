@@ -105,7 +105,7 @@ def test_collect_puts_each_idle_worktree_under_one_kind(clone: pathlib.Path) -> 
     )
     found = decisions.collect(clone.parent, pull_requests=lambda _: heads, now=LATER)
 
-    remove = f"git -C {clone} worktree remove"
+    remove = f"cd {clone} && git worktree remove"
     assert found == [
         Decision(
             kind="unpushed-worktree",

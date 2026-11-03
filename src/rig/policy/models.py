@@ -41,6 +41,8 @@ class CommandRule:
     pattern: str
     risk: CommandRisk
     rationale: str = ""
+    exclude_systems: tuple[str, ...] = ()
+    """Agent surfaces this rule is not projected into, e.g. ``("claude",)``."""
 
 
 @dataclass(frozen=True)
