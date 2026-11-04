@@ -67,7 +67,10 @@
     "Lake.NET": {
       "path": "~/code/rtkelly-labs/Lake.NET",
       "color": "#38bdf8",
-      "icon": "Database"
+      "icon": "Database",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ngit submodule update --init\ndotnet restore Iceberg.Net.slnx\nuv sync --project interop",
+      "base_ref": "main",
+      "worktree_base_path": "temp"
     },
     "Diffra": {
       "path": "~/code/rtkelly-labs/Diffra",
