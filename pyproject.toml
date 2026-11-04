@@ -41,7 +41,6 @@ otel-stack = "rig.otel_stack.cli:main"
 help = "desktop_manager.cli:help_main"
 status = "repo_health.cli:main"
 agent = "rig.agent_launcher.cli:agent_main"
-agent-browser = "rig.agent_browser.cli:main"
 image-reconcile = "rig.image_drift.cli:main"
 vault = "rig.obsidian.cli:main"
 md-lint = "rig.obsidian.cli:md_lint_entry"
@@ -321,7 +320,6 @@ loose-dict-allow = [
     "src/desktop_manager/claude_sessions/plan.py",
     "src/desktop_manager/models.py",
     "src/desktop_manager/work/serialize.py",
-    "src/rig/agent_browser/prefs.py",
     "src/rig/devenv/steps/ai_tools/claude_code.py",
     "src/rig/devenv/steps/ai_tools/obsidian_plugins.py",
     "src/rig/devenv/steps/ai_tools/opencode.py",

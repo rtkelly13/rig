@@ -5,7 +5,7 @@ automating personal projects, development workflows, and personal services.
 
 - **Install:** `npm install -g agent-browser` then `agent-browser install` (downloads Chromium)
 - **Reference:** `agent-browser --help` or `agent-browser skills get core --full`
-- **Setup:** `agent-browser setup` (provisions user-scoped env vars — run once per machine)
+- **Setup:** `uv run rig browser setup` (provisions user-scoped env vars — run once per machine)
 
 ## Guides
 
@@ -42,17 +42,17 @@ relevant services in each **once**; the session persists.
 
 ```bash
 # Sign into the dev profile (headed window opens; complete sign-in, then close)
-agent-browser run --profile ~/.agent-browser-profiles/dev --headed open <url>
+agent-browser --profile ~/.agent-browser-profiles/dev --headed open <url>
 
 # Sign into the personal profile
-agent-browser run --profile ~/.agent-browser-profiles/personal --headed open <url>
+agent-browser --profile ~/.agent-browser-profiles/personal --headed open <url>
 ```
 
 ---
 
 ## Setup (run once per machine)
 
-`agent-browser setup` provisions three user-scoped environment variables
+`uv run rig browser setup` provisions three user-scoped environment variables
 (never-clobber — anything already set is left untouched):
 
 | Variable | Value | Role |
@@ -62,7 +62,7 @@ agent-browser run --profile ~/.agent-browser-profiles/personal --headed open <ur
 | `AGENT_BROWSER_HEADED` | `1` | Run headed by default |
 
 ```bash
-agent-browser setup            # dry-run first: agent-browser setup --dry-run
+uv run rig browser setup       # dry-run first: uv run rig browser setup --dry-run
 ```
 
 Open a new terminal after setup for the env vars to take effect.
@@ -73,25 +73,16 @@ Open a new terminal after setup for the env vars to take effect.
 
 ### Switching profiles
 
-```bash
-# Switch the stored default to the personal profile
-agent-browser config profile personal
+`AGENT_BROWSER_PROFILE` is the only stored default. To change it for good, set
+the variable (or rerun `uv run rig browser setup --force` after editing it).
+`devenv` also installs `agent-browser-dev` / `agent-browser-personal` shell
+shortcuts that pass `--profile <dir>` for one command.
 
-# Switch back to the dev profile
-agent-browser config profile dev
-
-# Or use an explicit path for a one-off
-agent-browser config profile ~/.agent-browser-profiles/work
-
-# List configured profiles and the active one
-agent-browser config profiles
-```
-
-For a single run without changing the stored default, override inline:
+For a single run, override inline:
 
 ```bash
 # Use the personal profile for this run only
-AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/personal agent-browser run open <url>
+AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/personal agent-browser open <url>
 ```
 
 ---
@@ -111,32 +102,32 @@ See **[connect.md](connect.md)** for the full comparison. In brief:
 ## Core workflow
 
 ```bash
-# 1. Open URL — uses the stored default profile (dev)
-agent-browser run open <url>
+# 1. Open URL — uses the default profile (dev, from AGENT_BROWSER_PROFILE)
+agent-browser open <url>
 
 # 2. Get interactive elements with refs
-agent-browser run snapshot -i
+agent-browser snapshot -i
 
 # 3. Interact by ref
-agent-browser run click @e1
-agent-browser run fill @e2 "text"
-agent-browser run press Enter
+agent-browser click @e1
+agent-browser fill @e2 "text"
+agent-browser press Enter
 
 # 4. Re-snapshot after every navigation — refs are invalidated on page change
-agent-browser run snapshot -i
+agent-browser snapshot -i
 ```
 
 Safe verification pattern (for quick smoke-checks):
 
 ```bash
-agent-browser run --session verify-page close
-agent-browser run --session verify-page open <url>
-agent-browser run --session verify-page wait 1500
-agent-browser run --session verify-page screenshot temp/verify.png
-agent-browser run --session verify-page get title
-agent-browser run --session verify-page get url
-agent-browser run --session verify-page get text h1
-agent-browser run --session verify-page close
+agent-browser --session verify-page close
+agent-browser --session verify-page open <url>
+agent-browser --session verify-page wait 1500
+agent-browser --session verify-page screenshot temp/verify.png
+agent-browser --session verify-page get title
+agent-browser --session verify-page get url
+agent-browser --session verify-page get text h1
+agent-browser --session verify-page close
 ```
 
 ---
@@ -148,7 +139,7 @@ agent-browser run --session verify-page close
 - **`snapshot -i` for agents.** The `-i` flag returns only interactive elements.
   Use it by default — the full tree is verbose.
 - **Daemon is persistent.** The browser stays alive between commands.
-  `agent-browser run close --all` resets everything including profile and headed state.
+  `agent-browser close --all` resets everything including profile and headed state.
 - **`close` while auto-connected can close your real Chrome.** When attached via
   `--auto-connect`, agent-browser drives your actual browser over CDP — `close --all`
   may shut your live Chrome and its tabs. Prefer `tab close` for a single tab.
@@ -161,19 +152,15 @@ agent-browser run --session verify-page close
   `screenshot`, `get title`, `get url` over `snapshot` — a large snapshot can
   look like a stall in some shells.
 - **Explicitly close short-lived sessions.** Finish verification flows with
-  `agent-browser run --session <name> close` so the lifecycle is obvious and
+  `agent-browser --session <name> close` so the lifecycle is obvious and
   the command returns cleanly.
 
 ---
 
-## Config reference
+## Setup reference
 
 ```bash
-agent-browser setup [--dry-run] [--force]   # provision env vars
-agent-browser config show                    # resolved binary + active defaults
-agent-browser config profiles               # list named profiles + active marker
-agent-browser config profile dev|personal   # set stored default profile by name
-agent-browser config profile <path>         # set stored default by explicit path
-agent-browser config headed true|false      # set stored headed default
-agent-browser run <...>                     # pass-through with stored defaults prepended
+uv run rig browser setup [--dry-run] [--force]   # provision env vars
 ```
+
+Everything else is the upstream `agent-browser` CLI (`agent-browser --help`).

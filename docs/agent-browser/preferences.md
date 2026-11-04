@@ -1,7 +1,7 @@
 # agent-browser preferences
 
 Personal preferences for agent-browser sessions. Only covers things not
-discoverable from `agent-browser --help` or `agent-browser config show`.
+discoverable from `agent-browser --help`.
 
 ## Profile mapping
 
@@ -31,5 +31,5 @@ command so the daemon state is clearly scoped.
 
 ## Startup
 
-Run `agent-browser run close --all` before starting a **new task**, not between
+Run `agent-browser close --all` before starting a **new task**, not between
 commands within the same task. Do not carry daemon state across unrelated sessions.

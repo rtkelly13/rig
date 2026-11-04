@@ -7,13 +7,17 @@ from pathlib import Path
 
 from rich.console import Console
 
-console = Console()
+from rig.agent_browser.config import PROFILE_NAMES, PROFILES_ROOT
 
-PROFILES = ["dev", "personal"]
+console = Console()
 
 
 def inject_agent_browser_shell_helpers(dry_run: bool = False) -> None:
-    """Inject AGENT_BROWSER_PROFILE env and shortcut aliases into user shell profile."""
+    """Inject per-profile shortcuts into the user's shell profile.
+
+    The machine default profile is `rig browser setup`'s job (user-scoped
+    AGENT_BROWSER_PROFILE); these shortcuts only override it for one command.
+    """
     if dry_run:
         return
 
@@ -22,17 +26,16 @@ def inject_agent_browser_shell_helpers(dry_run: bool = False) -> None:
         profile_file = home / "Documents" / "WindowsPowerShell" / "Microsoft.PowerShell_profile.ps1"
         snippet = (
             "\n# Agent Browser Helpers\n"
-            '$env:AGENT_BROWSER_PROFILE = "dev"\n'
-            'Set-Alias agent-browser-dev "agent-browser --profile dev"\n'
-            'Set-Alias agent-browser-personal "agent-browser --profile personal"\n'
+            'function agent-browser-dev { agent-browser --profile "$HOME\\.agent-browser-profiles\\dev" @args }\n'
+            "function agent-browser-personal "
+            '{ agent-browser --profile "$HOME\\.agent-browser-profiles\\personal" @args }\n'
         )
     else:
         profile_file = home / ".zshrc"
         snippet = (
             "\n# Agent Browser Helpers\n"
-            'export AGENT_BROWSER_PROFILE="dev"\n'
-            'alias agent-browser-dev="uv run agent-browser --profile dev"\n'
-            'alias agent-browser-personal="uv run agent-browser --profile personal"\n'
+            'alias agent-browser-dev="agent-browser --profile $HOME/.agent-browser-profiles/dev"\n'
+            'alias agent-browser-personal="agent-browser --profile $HOME/.agent-browser-profiles/personal"\n'
         )
 
     if not profile_file.is_file():
@@ -40,7 +43,7 @@ def inject_agent_browser_shell_helpers(dry_run: bool = False) -> None:
 
     try:
         content = profile_file.read_text(encoding="utf-8")
-        if "AGENT_BROWSER_PROFILE" not in content:
+        if "# Agent Browser Helpers" not in content:
             profile_file.write_text(content + snippet, encoding="utf-8")
             console.print(f"[bold green]✓ Injected Agent Browser shell helpers into {profile_file.name}[/bold green]")
     except (OSError, UnicodeError) as e:
@@ -49,13 +52,13 @@ def inject_agent_browser_shell_helpers(dry_run: bool = False) -> None:
 
 def setup_agent_browser_profiles(dry_run: bool = False) -> None:
     """Provision ~/.agent-browser-profiles directory layout and shell helpers."""
-    base_dir = Path.home() / ".agent-browser-profiles"
+    base_dir = PROFILES_ROOT
     if dry_run:
         console.print(f"[dim]Dry run: would ensure {base_dir} profiles exist[/dim]")
         return
 
     base_dir.mkdir(parents=True, exist_ok=True)
-    for p in PROFILES:
+    for p in PROFILE_NAMES:
         profile_path = base_dir / p
         profile_path.mkdir(parents=True, exist_ok=True)
 

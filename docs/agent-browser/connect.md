@@ -5,7 +5,7 @@ you're automating**. Pick using the table below, then follow the matching recipe
 
 > **For development work and personal projects** (localhost, GitHub, self-hosted
 > apps, personal services), use a **dedicated profile** — its own data dir,
-> signed in once. The **dev** profile is the stored default; switch to
+> signed in once. The **dev** profile is the machine default (`AGENT_BROWSER_PROFILE`); switch to
 > **personal** for personal-service sessions. Both are the most stable option
 > because agent-browser owns those Chrome instances exclusively (no attach
 > banner, no active-tab drift, no background-tab throttling) and they work
@@ -40,15 +40,15 @@ self-hosted tooling.
 
 ```bash
 # One-time: sign in (headed window opens; complete sign-in, then close)
-agent-browser run --profile ~/.agent-browser-profiles/dev --headed open <url>
+agent-browser --profile ~/.agent-browser-profiles/dev --headed open <url>
 
 # Thereafter — the session persists:
-agent-browser run open <url>          # uses dev profile (stored default)
-agent-browser run snapshot -i
+agent-browser open <url>          # uses dev profile (AGENT_BROWSER_PROFILE)
+agent-browser snapshot -i
 ```
 
-`agent-browser setup` provisions `AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/dev`
-as the machine default, so the bare `agent-browser run open <url>` uses it.
+`uv run rig browser setup` provisions `AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/dev`
+as the machine default, so the bare `agent-browser open <url>` uses it.
 
 ### personal profile
 
@@ -57,15 +57,13 @@ Sign in separately so sessions stay isolated from dev work.
 
 ```bash
 # One-time: sign in
-agent-browser run --profile ~/.agent-browser-profiles/personal --headed open <url>
+agent-browser --profile ~/.agent-browser-profiles/personal --headed open <url>
 
-# Per-run override (without changing the stored default):
-AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/personal agent-browser run open <url>
+# Per-run override (without changing the machine default):
+AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/personal agent-browser open <url>
 
-# Or switch the stored default:
-agent-browser config profile personal
-agent-browser run open <url>          # now uses personal profile
-agent-browser config profile dev      # switch back
+# Or the shortcut devenv installs:
+agent-browser-personal open <url>
 ```
 
 > **The env var wins over the flag.** If `AGENT_BROWSER_AUTO_CONNECT=1` is set
@@ -82,8 +80,8 @@ reuses it — no fresh sign-in. Since the dedicated profile is the machine
 default, opt in per-invocation:
 
 ```bash
-AGENT_BROWSER_AUTO_CONNECT=1 agent-browser run open <url>
-AGENT_BROWSER_AUTO_CONNECT=1 agent-browser run snapshot -i
+AGENT_BROWSER_AUTO_CONNECT=1 agent-browser open <url>
+AGENT_BROWSER_AUTO_CONNECT=1 agent-browser snapshot -i
 ```
 
 > **When no Chrome is running, auto-connect hard-errors** ("No running Chrome
@@ -98,8 +96,8 @@ AGENT_BROWSER_AUTO_CONNECT=1 agent-browser run snapshot -i
 ### Capturing auth for headless replay
 
 ```bash
-AGENT_BROWSER_AUTO_CONNECT=1 agent-browser run state save ./my-auth.json
-agent-browser run --state ./my-auth.json open <url>
+AGENT_BROWSER_AUTO_CONNECT=1 agent-browser state save ./my-auth.json
+agent-browser --state ./my-auth.json open <url>
 ```
 
 ---
@@ -118,8 +116,8 @@ log in there, then attach:
   --no-first-run
 
 # Attach (either form)
-agent-browser run --cdp 9222 snapshot -i
-agent-browser run connect 9222
+agent-browser --cdp 9222 snapshot -i
+agent-browser connect 9222
 ```
 
 `connect` accepts a port, a `ws://` URL, or a remote `wss://` endpoint.

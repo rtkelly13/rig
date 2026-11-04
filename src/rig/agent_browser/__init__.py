@@ -1,1 +1,1 @@
-"""The ``agent-browser`` launcher and setup package."""
+"""``rig browser setup``: environment for the upstream ``agent-browser`` CLI."""

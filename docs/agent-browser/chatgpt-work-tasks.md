@@ -41,10 +41,10 @@ Never use a normal Chrome profile name/directory, `--auto-connect`, cookie
 imports from daily Chrome, or attach to its debugging port for this workflow.
 See [preferences](preferences.md) and [connection approaches](connect.md).
 
-Use the upstream executable, not rig's identically named Python launcher. In
-this checkout, `uv run agent-browser config show` resolved the binary to the
-Python launcher itself; forwarding through it can recurse. Resolve the upstream
-binary in a normal terminal outside `uv run`, then check its help/version:
+Use the upstream executable. rig used to ship an identically named Python
+launcher that could shadow it and recurse; that launcher is gone, but an older
+install may still sit on PATH. Resolve the upstream binary in a normal terminal,
+then check its help/version:
 
 ```bash
 command -v agent-browser

@@ -7,14 +7,13 @@ pattern to the personal shared-utilities repo — without the workspace's
 (shell profile on macOS/Linux, registry on Windows) using a **never-clobber**
 strategy: anything already set is left untouched.
 
-Two dedicated profiles are available for agent-browser-only sessions (see
-:mod:`shared_utilities.agent_browser.prefs` for path constants):
+Two dedicated profiles are available for agent-browser-only sessions:
 
 - **dev** (``~/.agent-browser-profiles/dev``) — the default. For development
   automation: localhost servers, personal projects, GitHub, self-hosted tooling.
 - **personal** (``~/.agent-browser-profiles/personal``) — for personal services
-  unrelated to development (banking, shopping, etc.). Opt in per-invocation
-  or switch the stored default with ``agent-browser config profile personal``.
+  unrelated to development (banking, shopping, etc.). Opt in per invocation with
+  ``AGENT_BROWSER_PROFILE=~/.agent-browser-profiles/personal agent-browser ...``.
 
 Both are separate from the developer's daily Chrome — never locked, safe to
 drive while normal Chrome is open. Sign into the relevant services in each once.
@@ -34,21 +33,23 @@ from pathlib import Path
 
 from rich.console import Console
 
-from rig.agent_browser.prefs import DEV_PROFILE_DIR
-
 _console = Console(stderr=True)
 
 # ---------------------------------------------------------------------------
 # Baseline team-standard defaults
 # ---------------------------------------------------------------------------
 
+#: Root of the dedicated agent-browser Chrome profiles; one directory per profile.
+PROFILES_ROOT: Path = Path.home() / ".agent-browser-profiles"
+PROFILE_NAMES: list[str] = ["dev", "personal"]
+DEV_PROFILE_DIR: Path = PROFILES_ROOT / "dev"
+
 # Profile env var: points at the dedicated agent-browser dev Chrome dir.
 PROFILE_ENV_VAR = "AGENT_BROWSER_PROFILE"
 
 # Always-set defaults (never-clobber applied).
 # - dev profile is the default; auto-connect (reuse running daily Chrome) is opt-in.
-# - personal profile is used per-invocation: AGENT_BROWSER_PROFILE=<personal-dir>
-#   or switch the stored default with: agent-browser config profile personal
+# - personal profile is used per invocation: AGENT_BROWSER_PROFILE=<personal-dir>
 # - Headed by default.
 BASELINE_ENV: dict[str, str] = {
     "AGENT_BROWSER_AUTO_CONNECT": "0",
