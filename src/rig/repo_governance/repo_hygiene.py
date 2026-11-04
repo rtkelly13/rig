@@ -5,6 +5,10 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from pydantic import Field
+
+from rig.typed_yaml import try_decode_yaml
+
 if TYPE_CHECKING:
     from rig.repo_governance.policy_config import PolicyConfig
 
@@ -442,3 +446,102 @@ def align_ls_lint(
         ls_lint_file.write_text(content, encoding="utf-8")
 
     return HygieneResult(status="aligned", file=str(ls_lint_file))
+
+
+RENOVATE_CONFIG_FILES: tuple[str, ...] = (
+    "renovate.json",
+    "renovate.json5",
+    ".renovaterc",
+    ".renovaterc.json",
+    ".renovaterc.json5",
+    ".github/renovate.json",
+    ".github/renovate.json5",
+    ".github/.renovaterc",
+    ".github/.renovaterc.json",
+    ".github/.renovaterc.json5",
+)
+
+DEPENDABOT_CONFIG_FILES: tuple[str, ...] = (
+    ".github/dependabot.yml",
+    ".github/dependabot.yaml",
+)
+
+
+@dataclass(slots=True, frozen=True)
+class _DependabotUpdateEntry:
+    package_ecosystem: str | None = Field(default=None, alias="package-ecosystem")
+    open_pull_requests_limit: int | None = Field(default=None, alias="open-pull-requests-limit")
+
+
+@dataclass(slots=True, frozen=True)
+class _DependabotConfig:
+    version: int | str = 2
+    updates: tuple[_DependabotUpdateEntry, ...] = ()
+
+
+def find_renovate_config(repo_path: pathlib.Path) -> pathlib.Path | None:
+    """Finds Renovate configuration file in the repository if present."""
+    for rel_path in RENOVATE_CONFIG_FILES:
+        candidate = repo_path / rel_path
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def find_dependabot_config(repo_path: pathlib.Path) -> pathlib.Path | None:
+    """Finds Dependabot configuration file in the repository if present."""
+    for rel_path in DEPENDABOT_CONFIG_FILES:
+        candidate = repo_path / rel_path
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def has_dependabot_version_updates(repo_path: pathlib.Path) -> bool:
+    """Checks whether Dependabot is configured for automated version updates.
+
+    Security-only Dependabot alerts operate without a version-updates
+    configuration or with updates entries disabled via open-pull-requests-limit: 0.
+    """
+    dep_file = find_dependabot_config(repo_path)
+    if dep_file is None:
+        return False
+    try:
+        content = dep_file.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    cfg = try_decode_yaml(_DependabotConfig, content)
+    if cfg is None:
+        return "updates:" in content
+    if not cfg.updates:
+        return False
+    return any(u.open_pull_requests_limit is None or u.open_pull_requests_limit > 0 for u in cfg.updates)
+
+
+def inspect_dependabot_renovate(repo_path: pathlib.Path) -> HygieneResult:
+    """Policy check that flags repositories with both Dependabot version updates and Renovate config.
+
+    Security-only Dependabot alerts are permitted alongside Renovate, but active
+    version updates in .github/dependabot.yml conflict with Renovate PR automation.
+    """
+    renovate_file = find_renovate_config(repo_path)
+    if renovate_file is None:
+        return HygieneResult(status="NO_RENOVATE", is_aligned=True)
+
+    has_version_updates = has_dependabot_version_updates(repo_path)
+    if not has_version_updates:
+        return HygieneResult(status="CONFIGURED", is_aligned=True, file=str(renovate_file))
+
+    dep_file = find_dependabot_config(repo_path)
+    dep_name = dep_file.name if dep_file else "dependabot.yml"
+    reason = (
+        f"Conflicting dependency automation: found both Renovate config ({renovate_file.name}) "
+        f"and active version updates in .github/{dep_name}. "
+        "Remove version updates from dependabot.yml or set open-pull-requests-limit: 0 (security-only alerts are fine)."
+    )
+    return HygieneResult(
+        status="CONFLICT",
+        is_aligned=False,
+        file=str(renovate_file),
+        reason=reason,
+    )

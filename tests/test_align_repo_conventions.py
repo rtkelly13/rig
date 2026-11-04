@@ -391,6 +391,66 @@ def test_audit_command_success(tmp_path: pathlib.Path, ruleset_aligned: bool):
         assert ("FULLY COMPLIANT" if ruleset_aligned else "GitHub Ruleset: DRIFTED") in result.output
 
 
+def test_audit_command_failure_dependabot_renovate_conflict(tmp_path: pathlib.Path):
+    (tmp_path / ".git").mkdir()
+    with (
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_repo_exists",
+            return_value=RepoFound(status="EXISTS", message="", repo_name="rtkelly13/test-repo"),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.get_gh_repo_name",
+            return_value="rtkelly13/test-repo",
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_repo_settings",
+            return_value=RepoSettingsResult(is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_github_ruleset",
+            return_value=RulesetInspection(status="ACTIVE", is_aligned=True, id=1),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_npmrc",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_agents_md",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_gitignore",
+            return_value=GitignoreInspection(
+                languages=(), missing=(), missing_lines=(), file=".gitignore", status="CONFIGURED", is_aligned=True
+            ),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_todo_md",
+            return_value=HygieneResult(status="PRESENT", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_pinned_shas",
+            return_value=HygieneResult(status="PINNED", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_ls_lint",
+            return_value=HygieneResult(status="CONFIGURED", is_aligned=True),
+        ),
+        patch(
+            "rig.repo_governance.cli_repo_checks.inspect_dependabot_renovate",
+            return_value=HygieneResult(
+                status="CONFLICT",
+                is_aligned=False,
+                reason="Conflicting dependency automation: found both Renovate config and active Dependabot updates",
+            ),
+        ),
+    ):
+        result = runner.invoke(app, ["audit", str(tmp_path)])
+        assert result.exit_code == 1
+        assert "DRIFT DETECTED" in result.output
+        assert "Dependabot / Renovate conflict" in result.output
+
+
 def test_audit_command_failure_when_drifted(tmp_path: pathlib.Path):
     (tmp_path / ".git").mkdir()
     with (

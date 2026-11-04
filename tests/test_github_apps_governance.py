@@ -92,9 +92,23 @@ def test_shipped_config_github_apps():
     apps = cfg.github_apps()
     assert "chatgpt-codex-connector" in apps
     assert "coderabbitai" in apps
+    assert "renovate" in apps
     assert "codecov" in apps
     assert "socket-security" in apps
     assert "deepsource-io" in apps
+
+    renovate = apps["renovate"]
+    assert renovate.slug == "renovate"
+    assert renovate.name == "Renovate"
+    assert renovate.install_url == "https://github.com/apps/renovate/installations/new"
+    assert "rtkelly-labs" in renovate.accounts
+    assert renovate.accounts["rtkelly-labs"].required is True
+    assert renovate.accounts["rtkelly-labs"].all_repos is True
+    assert ".github" in renovate.accounts["rtkelly-labs"].disallow_repos
+    assert "rtkelly13" in renovate.accounts
+    assert renovate.accounts["rtkelly13"].required is False
+    assert renovate.accounts["rtkelly13"].all_repos is True
+    assert "obsidian-vault" in renovate.accounts["rtkelly13"].disallow_repos
 
     codex = apps["chatgpt-codex-connector"]
     assert "rtkelly-labs" in codex.accounts
@@ -115,9 +129,9 @@ def test_shipped_config_github_apps():
     vault_apps = cfg.apps_for_repo("obsidian-vault", "rtkelly13")
     assert len(vault_apps) == 0
 
-    # apps_for_repo should include blog for review apps, and Vercel, which deploys it
+    # apps_for_repo should include blog for review apps, Renovate, and Vercel, which deploys it
     blog_apps = cfg.apps_for_repo("blog", "rtkelly13")
-    assert len(blog_apps) == 6
+    assert len(blog_apps) == 7
 
 
 @pytest.mark.ci

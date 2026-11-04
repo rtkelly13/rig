@@ -43,6 +43,7 @@ from rig.repo_governance.repo_hygiene import (
     align_npmrc,
     align_todo_md,
     inspect_agents_md,
+    inspect_dependabot_renovate,
     inspect_ls_lint,
     inspect_npmrc,
     inspect_pinned_shas,
@@ -105,6 +106,7 @@ def status(
         todo_res = inspect_todo_md(target)
         pinned_res = inspect_pinned_shas(target)
         ls_lint_res = inspect_ls_lint(target, config=cfg)
+        dependabot_res = inspect_dependabot_renovate(target)
 
         owner_str = (
             f"[green]✓ {owner_res.actual_owner}[/green]"
@@ -147,6 +149,7 @@ def status(
             and todo_res.is_aligned
             and pinned_res.is_aligned
             and ls_lint_res.is_aligned
+            and dependabot_res.is_aligned
         )
         overall_str = (
             "[bold green]✓ ALIGNED[/bold green]" if is_fully_aligned else "[bold yellow]⚠ DRIFTED[/bold yellow]"
@@ -204,6 +207,7 @@ def audit(
         pinned_res = inspect_pinned_shas(target)
         ls_lint_res = inspect_ls_lint(target, config=cfg)
         names_res = inspect_check_names(target, repo_name)
+        dependabot_res = inspect_dependabot_renovate(target)
 
         is_fully_aligned = (
             owner_res.is_aligned
@@ -216,6 +220,7 @@ def audit(
             and pinned_res.is_aligned
             and ls_lint_res.is_aligned
             and names_res.is_aligned
+            and dependabot_res.is_aligned
         )
 
         if is_fully_aligned:
@@ -254,6 +259,8 @@ def audit(
                     f"     [dim]declared: {sorted(names_res.declared)} — "
                     "run 'repo-governance check-names' for detail[/dim]"
                 )
+            if not dependabot_res.is_aligned:
+                console.print(f"   - Dependabot / Renovate conflict: {dependabot_res.reason}")
 
         # Shape is advisory, so it is reported outside the drift block: a repo can be fully
         # compliant and still carry a check name that will break the next time CI is touched.

@@ -689,6 +689,27 @@
         }
       }
     },
+    "renovate": {
+      "name": "Renovate",
+      "slug": "renovate",
+      "install_url": "https://github.com/apps/renovate/installations/new",
+      "accounts": {
+        "rtkelly-labs": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
+        "rtkelly13": {
+          "required": false,
+          "all_repos": true,
+          "disallow_repos": [
+            "obsidian-vault"
+          ]
+        }
+      }
+    },
     "codecov": {
       "name": "Codecov PR Coverage",
       "slug": "codecov",
