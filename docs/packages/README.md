@@ -6,6 +6,9 @@ surfacing local manifest versions alongside both latest deployed releases and la
 `uv run workspace packages audit` performs deep governance validation against the publishing GitHub repositories,
 verifying provenance, OIDC trust configuration, and workflow health.
 
+`uv run workspace packages dashboard` adds the release view: each package's registry version next to its
+matching git tag and any `[Unreleased]` changelog entries. See [dashboard.md](dashboard.md).
+
 The bindings are declared in `config/managed-projects.json`, under each project's
 `packages` list (ADR 0020: edit the JSON, let the CLI validate).
 

@@ -225,3 +225,16 @@ def audit_command(
 
     if strict and failed:
         raise typer.Exit(code=1)
+
+
+@packages_cli.command(name="dashboard")
+def dashboard_command(
+    root: str | None = typer.Option(None, "--root", help="Code root to scan"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to managed-projects.json registry file"),
+    project: str | None = typer.Option(None, "--project", "-p", help="Only this project"),
+    json_output: bool = typer.Option(False, "--json", help="Emit inventory as JSON for a machine"),
+) -> None:
+    """Every published package with its registry version, matching git tag and unreleased changelog entries."""
+    from rig.workspace import package_dashboard
+
+    package_dashboard.run_packages(root=root, config=config, project=project, json_output=json_output)

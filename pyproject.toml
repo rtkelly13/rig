@@ -423,4 +423,5 @@ loose-dict-allow = [
     "src/rig/repo_governance/github_rulesets.py",
     "src/rig/repo_governance/gitignore_manager.py",
     "src/rig/tracing.py",
+    "src/rig/workspace/package_dashboard.py",
 ]
