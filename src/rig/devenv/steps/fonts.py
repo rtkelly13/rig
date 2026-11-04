@@ -14,7 +14,6 @@ from rich.console import Console
 
 from ..downloads import fetch_bytes
 from ..engine.context import StepContext
-from ..engine.registry import step
 
 console = Console()
 
@@ -59,12 +58,6 @@ def is_nerd_font_installed(ctx: StepContext, font_name: str) -> bool:
     return False
 
 
-@step(
-    name="Font Installation",
-    description="Install developer Nerd Fonts (JetBrainsMono, CascadiaCode, FiraCode)",
-    confirm_message="Would you like to install Nerd Fonts?",
-    default_confirm=True,
-)
 def run_fonts_setup(ctx: StepContext) -> None:
     """Download and install Nerd Fonts."""
     font_dir = get_font_dir(ctx)

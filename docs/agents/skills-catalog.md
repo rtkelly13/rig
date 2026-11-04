@@ -1,8 +1,8 @@
 # Skills Catalog
 
-The repository has one canonical skills engine: `shared_utilities.skills`. The older `devenv`
-entrypoints are compatibility adapters and must not implement discovery, parsing, or symlink
-installation themselves.
+The repository has one skills engine, `rig.skills`, and one command surface for it,
+`workspace skills`. `devenv setup` / `devenv ai` link skills by calling that engine; there is no
+`devenv skills` command and no second plugin registry.
 
 ## Catalog policy
 

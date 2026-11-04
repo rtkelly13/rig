@@ -6,6 +6,10 @@
 > ADR 0019 narrows clause 3 (*Total Directory Mirroring*): pruning now removes only symlinks,
 > never real files or directories, which belong to the agent. It also ends the assumption that
 > `shared-utilities` is the only skill store — domain skills live in the vault library.
+>
+> The `devenv skills` facade, its `devenv skills vendor` commands and the `skill_plugins` registry in
+> `~/.config/devenv/config.json` were removed (rig #411, plan item C11). Clause 4 is now served by
+> `uv run workspace skills update` / `sync`; vendoring is configured in `config/upstream-skills.json`.
 
 ## Context
 AI coding agents (Google Antigravity, Claude Code, OpenAI Codex, OpenCode) require modular engineering and productivity skills (`SKILL.md`) to guide disciplined planning, testing, and implementation workflows. Relying on live remote fetches or fragile ad-hoc file copies creates runtime fragility, context drift, and offline failure.

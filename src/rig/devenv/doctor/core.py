@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 from rich.table import Table
@@ -205,56 +203,4 @@ def run_doctor() -> int:
         f"[bold yellow]Found {issues_found} missing required component(s). "
         "Run 'devenv setup' to resolve.[/bold yellow]\n"
     )
-    return 1
-
-
-def run_quality_checks(full: bool = False) -> int:
-    """Run quality gates: ruff, pyright, and pytest."""
-    console.print("\n[bold cyan]=== Running Python Quality Gates & Test Verification ===[/bold cyan]\n")
-
-    if full:
-        gates = [
-            ("Ruff Linter", ["uv", "run", "ruff", "check"]),
-            ("Ruff Formatter", ["uv", "run", "ruff", "format", "--check"]),
-            ("Pyright Typecheck", ["uv", "run", "pyright"]),
-            ("Pytest Test Suite", ["uv", "run", "pytest", "-q"]),
-        ]
-    else:
-        gates = [
-            ("Ruff Linter", ["uv", "run", "ruff", "check", "src/rig/devenv", "tests/devenv"]),
-            (
-                "Ruff Formatter",
-                ["uv", "run", "ruff", "format", "--check", "src/rig/devenv", "tests/devenv"],
-            ),
-            ("Pyright Typecheck", ["uv", "run", "pyright", "src/rig/devenv", "tests/devenv"]),
-            ("Pytest Test Suite", ["uv", "run", "pytest", "tests/devenv", "-q"]),
-        ]
-
-    q_table = Table(title="Repository Verification Suite", box=table_box(), show_header=True)
-    q_table.add_column("Quality Gate", style="cyan")
-    q_table.add_column("Status", justify="center")
-    q_table.add_column("Duration", justify="right", style="dim")
-
-    all_passed = True
-
-    for label, cmd in gates:
-        t0 = time.perf_counter()
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        duration = time.perf_counter() - t0
-        dur_str = f"{duration:.2f}s"
-
-        if res.returncode == 0:
-            q_table.add_row(label, "[bold green]✓ PASS[/bold green]", dur_str)
-        else:
-            q_table.add_row(label, "[bold red]✗ FAIL[/bold red]", dur_str)
-            all_passed = False
-
-    console.print(q_table)
-    console.print()
-
-    if all_passed:
-        console.print("[bold green]✓ All quality gates and tests passed cleanly![/bold green]\n")
-        return 0
-
-    console.print("[bold red]✗ One or more quality gates failed. Review errors above.[/bold red]\n")
     return 1

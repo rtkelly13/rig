@@ -18,7 +18,6 @@ class StepContext:
     dry_run: bool = False
     use_silent_mode: bool = True
     verbose: bool = False
-    selected_roles: list[str] = field(default_factory=list[str])
 
     @property
     def is_windows(self) -> bool:

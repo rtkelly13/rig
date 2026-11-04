@@ -1,9 +1,9 @@
-"""Tests for step engine context and registry."""
+"""Tests for the step context and the ordered setup step list."""
 
 import pytest
 
+from rig.devenv.cli import SETUP_STEPS
 from rig.devenv.engine.context import Platform, StepContext
-from rig.devenv.engine.registry import Step, StepRegistry
 
 
 @pytest.mark.ci
@@ -18,23 +18,18 @@ def test_step_context_properties():
 
 
 @pytest.mark.ci
-def test_step_registry_platform_filtering():
-    reg = StepRegistry()
+def test_setup_steps_run_in_declared_order():
+    assert [s.name for s in SETUP_STEPS] == [
+        "AI Coding Tools & Skills",
+        "Font Installation",
+        "Git & SSH Setup",
+        "GitHub CLI Scopes",
+        "Terminal Customization",
+        "Runtimes",
+        "Development Tools",
+    ]
 
-    s1 = Step(name="S1", description="All", func=lambda _: None)
-    s2 = Step(name="S2", description="Win Only", func=lambda _: None, platforms=[Platform.WINDOWS])
-    s3 = Step(name="S3", description="Mac Only", func=lambda _: None, platforms=[Platform.MACOS])
 
-    reg.register(s1)
-    reg.register(s2)
-    reg.register(s3)
-
-    win_steps = reg.get_steps_for_platform(Platform.WINDOWS)
-    assert len(win_steps) == 2
-    assert [s.name for s in win_steps] == ["S1", "S2"]
-    assert win_steps[0].step_number == 1
-    assert win_steps[1].step_number == 2
-
-    mac_steps = reg.get_steps_for_platform(Platform.MACOS)
-    assert len(mac_steps) == 2
-    assert [s.name for s in mac_steps] == ["S1", "S3"]
+@pytest.mark.ci
+def test_only_terminal_customization_is_skipped_by_express_mode():
+    assert [s.name for s in SETUP_STEPS if not s.default_confirm] == ["Terminal Customization"]

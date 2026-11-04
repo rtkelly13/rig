@@ -13,7 +13,6 @@ from rig import proc
 from ..config.loader import load_user_config, save_user_config
 from ..config.models import GitIdentity
 from ..engine.context import StepContext
-from ..engine.registry import step
 
 console = Console()
 
@@ -69,12 +68,6 @@ def apply_conditional_git_includes(identities: list[GitIdentity], dry_run: bool 
         console.print("[bold green]✓ Configured conditional Git directory routing in ~/.gitconfig[/bold green]")
 
 
-@step(
-    name="Git & SSH Setup",
-    description="Configure Git author info, conditional directory routing, and SSH keys",
-    confirm_message="Would you like to configure Git and SSH credentials?",
-    default_confirm=True,
-)
 def run_git_setup(ctx: StepContext) -> None:
     """Set up Git configuration and conditional multi-identity profiles."""
     current_name = get_git_config_val("user.name")

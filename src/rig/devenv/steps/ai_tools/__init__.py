@@ -7,8 +7,10 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from rig.skills.engine import sync_skill_symlinks
+from rig.skills.models import CliSystem
+
 from ...engine.context import StepContext
-from ...engine.registry import step
 from .agent_browser import setup_agent_browser_profiles
 from .agent_launcher_setup import setup_agent_launcher
 from .claude_code import setup_claude_code
@@ -16,17 +18,10 @@ from .discovery import detect_installed_agents
 from .estate_rules import setup_estate_rules
 from .obsidian_plugins import setup_obsidian_plugins
 from .opencode import setup_opencode
-from .skills import install_skills_globally
 
 console = Console()
 
 
-@step(
-    name="AI Coding Tools & Skills",
-    description="Configure AI coding assistants (AGY, Claude, Codex, OpenCode) & install custom skills globally",
-    confirm_message="Would you like to configure AI coding tools and install custom skills globally?",
-    default_confirm=True,
-)
 def run_ai_tools_setup(ctx: StepContext) -> None:
     """Configure AI agent environments and baselines."""
     # 1. Report installed agents
@@ -61,9 +56,9 @@ def run_ai_tools_setup(ctx: StepContext) -> None:
         console.print("\n[cyan]Installing Obsidian plugins...[/cyan]")
         setup_obsidian_plugins(vault, dry_run=ctx.dry_run)
 
-    # 7. Global Custom Skills Installation
-    console.print("\n[cyan]Provisioning Custom Skills Globally...[/cyan]")
-    install_skills_globally(dry_run=ctx.dry_run)
+    # 7. Link skills into every agent CLI through the one skills engine (`workspace skills`)
+    console.print("\n[cyan]Linking skills into agent CLIs...[/cyan]")
+    sync_skill_symlinks(systems=list(CliSystem), dry_run=ctx.dry_run)
 
     # 8. Agent launcher root shim and shell shortcut
     console.print("\n[cyan]Configuring agent launcher root shim & shell shortcut...[/cyan]")

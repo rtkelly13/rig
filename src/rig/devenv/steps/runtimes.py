@@ -11,7 +11,6 @@ from rich.console import Console
 
 from ..config.loader import load_all_builtin_tools
 from ..engine.context import StepContext
-from ..engine.registry import step
 from ..tool_manager import ToolManager
 
 console = Console()
@@ -49,12 +48,6 @@ def detect_required_python_version() -> str:
     return "3.13"
 
 
-@step(
-    name="Runtimes",
-    description="Configure Python (uv) and Node.js (fnm) runtime environments",
-    confirm_message="Would you like to configure Python and Node.js runtimes?",
-    default_confirm=True,
-)
 def run_runtimes_setup(ctx: StepContext) -> None:
     """Install and configure core language runtimes."""
     tool_mgr = ToolManager(ctx.platform)

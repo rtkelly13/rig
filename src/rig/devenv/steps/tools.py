@@ -8,18 +8,11 @@ from rich.table import Table
 from ..config.loader import load_all_builtin_tools
 from ..config.models import ToolDefinition
 from ..engine.context import StepContext
-from ..engine.registry import step
 from ..tool_manager import ToolManager
 
 console = Console()
 
 
-@step(
-    name="Development Tools",
-    description="Install and update curated developer tools & CLI utilities",
-    confirm_message="Would you like to install/update development tools?",
-    default_confirm=True,
-)
 def run_tools_setup(ctx: StepContext) -> None:
     """Check and install development tools."""
     tool_mgr = ToolManager(ctx.platform)

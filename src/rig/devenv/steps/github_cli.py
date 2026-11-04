@@ -18,7 +18,6 @@ from rich.console import Console
 from rig.typed_json import load_json
 
 from ..engine.context import StepContext
-from ..engine.registry import step
 
 console = Console()
 
@@ -70,12 +69,6 @@ def overlay_state(source: Path = OVERLAY_SOURCE, target: Path | None = None) -> 
     return OverlayState.IN_SYNC if installed == declared else OverlayState.OUT_OF_DATE
 
 
-@step(
-    name="GitHub CLI Scopes",
-    description="Install the personal gh scope overlay read by the workspace devenv",
-    confirm_message="Would you like to install the gh scope overlay?",
-    default_confirm=True,
-)
 def run_github_cli_setup(ctx: StepContext) -> None:
     """Copy the overlay to ~/.config/devenv/gh-scopes.json when it differs."""
     overlay = load_overlay()

@@ -111,7 +111,7 @@ def test_load_and_save_user_config(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert len(cfg.identities) == 0
 
     # Save and reload
-    cfg.saved_roles = ["Frontend", "Backend"]
+    cfg.custom_catalogs = ["~/catalogs/extra.json"]
     cfg.identities.append(
         GitIdentity(
             id="personal",
@@ -123,6 +123,6 @@ def test_load_and_save_user_config(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     save_user_config(cfg)
 
     reloaded = load_user_config()
-    assert reloaded.saved_roles == ["Frontend", "Backend"]
+    assert reloaded.custom_catalogs == ["~/catalogs/extra.json"]
     assert len(reloaded.identities) == 1
     assert reloaded.identities[0].email == "dev@example.com"

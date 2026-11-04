@@ -16,7 +16,6 @@ from rich.console import Console
 from rig.typed_json import Lenient, decode, try_decode_json
 
 from ..engine.context import StepContext
-from ..engine.registry import step
 
 console = Console()
 
@@ -237,12 +236,6 @@ def get_shell_profile(ctx: StepContext) -> Path | None:
     return None
 
 
-@step(
-    name="Terminal Customization",
-    description="Configure prompt themes, shell profile integration, and terminal settings",
-    confirm_message="Would you like to configure terminal customization?",
-    default_confirm=False,
-)
 def run_terminal_setup(ctx: StepContext) -> None:
     """Set up shell prompt integration and terminal settings."""
     if ctx.is_windows:
