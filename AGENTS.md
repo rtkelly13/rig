@@ -15,6 +15,7 @@ uv run pytest tests/test_file.py -k "test_name"
 uv run ruff check src/ && uv run ruff format src/
 uv run basedpyright && uv run ty check src packages/type-ratchet/src
 uv run ratchet                   # type-soup ratchet; see docs/python-types.md
+uv run lint-imports              # import contracts (layers, cycles, independence)
 pnpm dlx @ls-lint/ls-lint        # filename and script-language lint (bans .sh and .ps1)
 ```
 

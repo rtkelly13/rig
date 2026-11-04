@@ -74,6 +74,7 @@ def _quality_results(root: Path) -> list[_Result]:
         "Types": ["uv", "run", "basedpyright"],
         "ty": ["uv", "run", "ty", "check", "src", "packages/type-ratchet/src"],
         "Ratchet": ["uv", "run", "ratchet"],
+        "Imports": ["uv", "run", "lint-imports"],
         "Security": ["uv", "run", "bandit", "-r", "src/", "-q", "-ll"],
     }
 

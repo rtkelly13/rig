@@ -92,6 +92,8 @@ jobs:
         run: uv run ty check src packages/type-ratchet/src
       - name: Type-soup ratchet
         run: uv run ratchet --report
+      - name: Import contracts
+        run: uv run lint-imports
       - name: Bandit Security Scan
         run: uv run bandit -r src/ -ll
       # The preview gallery's CSS is Tailwind output that has to be committed,

@@ -101,6 +101,98 @@ dev = [
     "types-defusedxml>=0.7.0.20260504",
     "basedpyright>=1.40.2",
     "types-pywin32>=312.0.0.20261006",
+    "import-linter>=2.15",
+]
+
+[tool.importlinter]
+root_packages = ["rig", "desktop_manager"]
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+id = "top-layers"
+name = "desktop_manager sits above rig"
+type = "layers"
+layers = ["desktop_manager", "rig"]
+# Today's violations (plan item G1, #411). Each entry names the item that removes it;
+# G3 deletes every ignore_imports list.
+ignore_imports = [
+    "rig.estate.apps_windows -> desktop_manager.win32.dlls",  # G2
+    "rig.rig_cli -> desktop_manager.cli",  # G2 (composition root, allowed explicitly)
+    "rig.rig_cli -> desktop_manager.web_cli",  # G2 (composition root, allowed explicitly)
+    "rig.otel_stack.backfill -> desktop_manager.runtime",  # B1 (roots.app_data_dir)
+    "rig.otel_stack.paths -> desktop_manager.runtime",  # B1 (roots.app_data_dir)
+]
+
+[[tool.importlinter.contracts]]
+id = "acyclic-siblings"
+name = "rig and desktop_manager subpackages are acyclic"
+type = "acyclic_siblings"
+ancestors = ["rig", "desktop_manager"]
+# A minimal cut set: every entry is needed for the contract to pass. Each names the item that removes it.
+ignore_imports = [
+    "rig.workspace.ci_cli -> rig.estate.ci_telemetry",  # G2 (move the module)
+    "rig.workspace.cli -> rig.repo_governance.gitignore_manager",  # G2 (mount from rig_cli)
+    "rig.workspace.nuget_governance -> rig.repo_governance.workflow_yaml",  # G2
+    "desktop_manager.desktop_reconcile -> desktop_manager.win32.desktops",  # D1 (DesktopPort)
+    "desktop_manager.placement -> desktop_manager.win32.errors",  # D2 (pure geometry layer)
+    "desktop_manager.placement -> desktop_manager.win32.geometry",  # D2 (pure geometry layer)
+    "desktop_manager.work.sessions -> desktop_manager.claude_sessions.discovery",  # G2
+    "desktop_manager.work.sessions -> desktop_manager.claude_sessions.folders",  # G2
+]
+
+[[tool.importlinter.contracts]]
+id = "win32-adapters"
+name = "win32 adapters do not import features"
+type = "forbidden"
+source_modules = ["desktop_manager.win32"]
+forbidden_modules = [
+    "desktop_manager.chrome",
+    "desktop_manager.claude_sessions",
+    "desktop_manager.commands",
+    "desktop_manager.handlers",
+    "desktop_manager.jobs",
+    "desktop_manager.queries",
+    "desktop_manager.work",
+    "desktop_manager.placement",
+    "desktop_manager.desktop_reconcile",
+    "desktop_manager.restore",
+    "desktop_manager.workspace_restore",
+    "desktop_manager.cli",
+]
+ignore_imports = [
+    "desktop_manager.win32.align_ports -> desktop_manager.placement",  # D2 (pure geometry layer)
+    "desktop_manager.win32.entry_windows -> desktop_manager.placement",  # D2
+    "desktop_manager.win32.inventory -> desktop_manager.placement",  # D2
+    "desktop_manager.win32.reconcile -> desktop_manager.desktop_reconcile",  # D1 (DesktopPort)
+]
+
+[[tool.importlinter.contracts]]
+id = "rig-features"
+name = "rig features are independent"
+type = "independence"
+modules = [
+    "rig.estate",
+    "rig.workspace",
+    "rig.repo_governance",
+    "rig.image_drift",
+    "rig.obsidian",
+    "rig.devenv",
+]
+ignore_imports = [
+    "rig.image_drift.server -> rig.workspace.engine",  # G2
+    "rig.workspace.ci_cli -> rig.estate.ci_telemetry",  # G2 (move the module)
+    "rig.workspace.cli -> rig.devenv.ui",  # G2 (shared console helpers to a leaf module)
+    "rig.workspace.cli -> rig.repo_governance.gitignore_manager",  # G2 (mount from rig_cli)
+    "rig.workspace.nuget_governance -> rig.repo_governance.workflow_yaml",  # G2
+    "rig.workspace.orca_cli -> rig.devenv.ui",  # G2 (shared console helpers to a leaf module)
+    "rig.image_drift.server -> rig.connectivity.web",  # G2 (the web host mounts routes from rig_cli)
+    "rig.image_drift.server -> rig.triage.web",  # G2 (the web host mounts routes from rig_cli)
+    "rig.repo_governance.cli_audits -> rig.workspace.engine",  # G2
+    "rig.repo_governance.cli_audits -> rig.workspace.vercel_names",  # G2 (move the module)
+    "rig.repo_governance.vercel_projects -> rig.workspace.vercel_names",  # G2 (move the module)
+    "rig.workspace.orca -> rig.estate.orca_runtime",  # G2 (move the module)
+    "rig.workspace.orca_agent_args -> rig.estate.orca_runtime",  # G2 (move the module)
+    "rig.workspace.orca_cli -> rig.estate.orca_runtime",  # G2 (move the module)
 ]
 
 [tool.ruff]
