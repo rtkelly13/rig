@@ -19,12 +19,14 @@ from typing import Annotated, Literal
 from pydantic import BeforeValidator, TypeAdapter
 
 from rig.repo_governance.agents_md_rules import AgentsMdRules
+from rig.repo_governance.fork_policy import ForkSpec
 from rig.typed_json import load_json
 
 __all__ = (
     "AgentsMdRules",
     "BranchCleanupRules",
     "EnvironmentPolicy",
+    "ForkSpec",
     "GitHubAppAccountPolicy",
     "GitHubAppPolicy",
     "GitignoreEntry",
@@ -394,6 +396,7 @@ class PolicyLayer:
     vercel: VercelGatingRules | None = None
     pages: PagesPolicy | None = None
     script_ban: ScriptBanRules | None = None
+    fork: ForkSpec | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -651,6 +654,10 @@ class PolicyConfig:
     def repo_settings(self, repo: str) -> dict[str, bool]:
         """Return the expected GitHub repo settings for *repo*."""
         return dict(self._resolve(repo, lambda layer: layer.repo_settings) or {})
+
+    def fork(self, repo: str) -> ForkSpec | None:
+        """Return the upstream *repo* tracks, or None when it is not a managed fork."""
+        return self._resolve(repo, lambda layer: layer.fork)
 
     def branch_cleanup(self, repo: str) -> BranchCleanupRules:
         """Return the branch-cleanup rules for *repo*."""

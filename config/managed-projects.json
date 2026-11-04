@@ -481,9 +481,18 @@
     {
       "name": "parquet-dotnet",
       "repo": "git@github.com:rtkelly-labs/parquet-dotnet.git",
-      "description": "Fork of aloneguid/parquet-dotnet, the fully managed Apache Parquet implementation; under evaluation.",
+      "description": "Fork of aloneguid/parquet-dotnet, published as Lake.Parquet: upstream plus only the improvements evaluated against it. A managed fork (docs/forks.md).",
       "domain": "Data Engineering & .NET",
-      "stack": ".NET / C#",
+      "stack": ".NET 10 / C#",
+      "packages": [
+        {
+          "registry": "nuget",
+          "name": "Lake.Parquet",
+          "manifest": "eng/lake/Lake.Parquet.targets",
+          "workflow": "lake.yml",
+          "auth": "oidc"
+        }
+      ],
       "orca": {
         "group": "rtkelly-labs"
       }

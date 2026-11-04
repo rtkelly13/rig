@@ -23,6 +23,7 @@ lists every command.
 | [policy-config.md](policy-config.md) | `config/repo_policies.json`, which repos governance touches, and shared `.gitignore` entries |
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
 | [filesystem-and-filename-governance.md](filesystem-and-filename-governance.md) | ls-lint: closed allowlists, the script language policy, and directory casing |
+| [../forks.md](../forks.md) | Managed forks: what rig governs and what Oxbow owns, and why a fork's ruleset allows rebaseline pushes |
 | [org-and-apps.md](org-and-apps.md) | The `rtkelly-labs` organisation, and the GitHub Apps installed across both accounts |
 
 Publishing packages to npm and NuGet, including setting up a new package, is in

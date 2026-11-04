@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar, Literal
 from pydantic import Field
 
 from rig import proc, roots
+from rig.gh_origin import origin_args
 from rig.repo_governance.branch_cleanup import repo_identity
 from rig.repo_governance.policy_config import (
     ManageDecision,
@@ -32,7 +33,9 @@ def estate_clones() -> list[pathlib.Path]:
 
 def get_gh_repo_name(repo_path: pathlib.Path) -> str | None:
     """Retrieves full owner/repo string (e.g. rtkelly13/design-system) via gh CLI."""
-    res = proc.gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner", cwd=repo_path)
+    res = proc.gh(
+        "repo", "view", *origin_args(repo_path), "--json", "nameWithOwner", "-q", ".nameWithOwner", cwd=repo_path
+    )
     return res.out.strip() if res.ok else None
 
 

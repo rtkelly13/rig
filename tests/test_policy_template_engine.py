@@ -3,9 +3,11 @@ Tests for the Intentional Policy Template Engine.
 """
 
 import pathlib
+from unittest.mock import patch
 
 import pytest
 
+from rig import proc
 from rig.repo_governance.policy_template_engine import (
     RepoMetadata,
     apply_ai_policy,
@@ -86,3 +88,20 @@ def test_inject_readme_ai_disclosure_idempotency(tmp_path: pathlib.Path):
     inject_readme_ai_disclosure(tmp_path, context)
     text2 = readme.read_text(encoding="utf-8")
     assert text1 == text2
+
+
+def test_detect_repo_metadata_describes_origin_not_upstream(tmp_path: pathlib.Path):
+    """A fork clone has an `upstream` remote, which a bare `gh repo view` would prefer."""
+    gh_calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **_: object) -> proc.Ran:
+        if argv[:3] == ["git", "remote", "get-url"]:
+            return proc.Ran(0, "https://github.com/rtkelly-labs/parquet-dotnet.git\n", "")
+        gh_calls.append(argv)
+        return proc.Ran(0, '{"nameWithOwner": "rtkelly-labs/parquet-dotnet", "isPrivate": false}', "")
+
+    with patch("rig.proc.run", side_effect=fake_run):
+        meta = detect_repo_metadata(tmp_path)
+
+    assert gh_calls[0][3] == "https://github.com/rtkelly-labs/parquet-dotnet.git"
+    assert meta.repo_name == "rtkelly-labs/parquet-dotnet"

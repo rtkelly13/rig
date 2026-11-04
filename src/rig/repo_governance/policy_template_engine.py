@@ -13,6 +13,7 @@ import jinja2
 from pydantic import Field
 
 from rig import proc
+from rig.gh_origin import origin_args
 
 TEMPLATES_DIR = pathlib.Path(__file__).parent / "templates"
 jinja_env = jinja2.Environment(
@@ -53,10 +54,16 @@ def detect_repo_metadata(repo_path: pathlib.Path) -> RepoMetadata:
     license_name = "MIT"
     author_email = "94ryan.kelly@gmail.com"
 
-    # 1. Query GitHub CLI if available
+    # 1. Query GitHub CLI if available, about origin rather than an `upstream` remote (rig.gh_origin).
     # Falls back to local inspection when gh is missing or fails.
     gh_data = proc.gh_json(
-        _GhRepoView, "repo", "view", "--json", "nameWithOwner,isPrivate,visibility,licenseInfo", cwd=repo_path
+        _GhRepoView,
+        "repo",
+        "view",
+        *origin_args(repo_path),
+        "--json",
+        "nameWithOwner,isPrivate,visibility,licenseInfo",
+        cwd=repo_path,
     )
     if gh_data is not None:
         repo_name = gh_data.name_with_owner or repo_name

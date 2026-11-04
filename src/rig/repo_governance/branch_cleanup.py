@@ -34,6 +34,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from rig import proc
+from rig.gh_origin import origin_args
 from rig.repo_governance.policy_config import BranchCleanupRules, load_policy_config
 from rig.typed_json import try_decode_json
 
@@ -172,7 +173,7 @@ def _fetch_repo_identity(repo_path: pathlib.Path) -> RepoIdentity:
     answerable from the URL.
     """
     out = _run(
-        ["gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,isFork"],
+        ["gh", "repo", "view", *origin_args(repo_path), "--json", "nameWithOwner,viewerPermission,isFork"],
         cwd=repo_path,
     )
     if not out.strip():

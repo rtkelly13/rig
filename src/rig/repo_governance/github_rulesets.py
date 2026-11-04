@@ -217,7 +217,15 @@ def ruleset_drift(repo_name: str, live_json: str) -> list[str]:
 
 
 def build_ruleset_payload(repo_name: str) -> JsonObject:
-    """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks."""
+    """Dynamically builds Main Branch Governance Ruleset payload with repo-specific required checks.
+
+    It covers the repo's own default branch (`expected_base_branch`; a fork keeps upstream's). On a
+    managed fork the stack tool rebuilds that branch on every rebaseline (docs/forks.md), so it is
+    not protected against non-fast-forward pushes and needs no pull request.
+    """
+    cfg = load_policy_config()
+    branch = cfg.expected_base_branch(repo_name)
+    is_fork = cfg.fork(repo_name) is not None
     req_checks: list[JsonValue] = [{"context": c} for c in registered_required_checks(repo_name)]
     status_checks: list[JsonValue] = (
         [
@@ -232,32 +240,38 @@ def build_ruleset_payload(repo_name: str) -> JsonObject:
         if req_checks
         else []
     )
+    rules: list[JsonValue] = [{"type": "deletion"}]
+    if not is_fork:
+        rules.append({"type": "non_fast_forward"})
+    rules.append({"type": "required_linear_history"})
+    if not is_fork:
+        rules.append(_pull_request_rule())
+    rules.extend(status_checks)
     return {
         "name": RULESET_NAME,
         "target": "branch",
         "enforcement": "active",
         "bypass_actors": [],
-        "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
-        "rules": [
-            {"type": "deletion"},
-            {"type": "non_fast_forward"},
-            {"type": "required_linear_history"},
-            {
-                "type": "pull_request",
-                "parameters": {
-                    "required_approving_review_count": 0,
-                    "dismiss_stale_reviews_on_push": True,
-                    "require_code_owner_review": False,
-                    "require_last_push_approval": False,
-                    "required_review_thread_resolution": True,
-                    # State every parameter: GitHub defaults anything omitted, so an undeclared one
-                    # is reset on every `enforce`. This one made design-system#69 unmergeable by
-                    # anyone with all checks green — see docs/repo-governance/rulesets.md.
-                    "require_extra_approval_for_unattributed_changes": False,
-                },
-            },
-            *status_checks,
-        ],
+        "conditions": {"ref_name": {"include": [f"refs/heads/{branch}"], "exclude": []}},
+        "rules": rules,
+    }
+
+
+def _pull_request_rule() -> JsonObject:
+    """A fresh `pull_request` rule each call, so a caller editing one payload cannot change the next."""
+    return {
+        "type": "pull_request",
+        "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": True,
+            "require_code_owner_review": False,
+            "require_last_push_approval": False,
+            "required_review_thread_resolution": True,
+            # State every parameter: GitHub defaults anything omitted, so an undeclared one
+            # is reset on every `enforce`. This one made design-system#69 unmergeable by
+            # anyone with all checks green — see docs/repo-governance/rulesets.md.
+            "require_extra_approval_for_unattributed_changes": False,
+        },
     }
 
 

@@ -1281,6 +1281,43 @@ class TestRulesetPayloadDeclaresEveryPullRequestParameter:
         ]
 
 
+class TestRulesetForManagedForks:
+    """A fork's default branch is rebuilt by its stack tool, so the ruleset must allow that push."""
+
+    FORK = "rtkelly-labs/parquet-dotnet"
+
+    @staticmethod
+    def _rule_types(repo_name: str) -> list[str]:
+        return [r["type"] for r in build_ruleset_payload(repo_name)["rules"]]
+
+    @pytest.mark.ci
+    def test_a_fork_ruleset_covers_its_own_default_branch(self):
+        payload = build_ruleset_payload(self.FORK)
+        assert payload["conditions"]["ref_name"]["include"] == ["refs/heads/master"]
+
+    @pytest.mark.ci
+    def test_a_fork_allows_rebaseline_pushes_but_keeps_history_and_checks(self):
+        types = self._rule_types(self.FORK)
+        assert "non_fast_forward" not in types
+        assert "pull_request" not in types
+        assert {"deletion", "required_linear_history", "required_status_checks"} <= set(types)
+
+    @pytest.mark.ci
+    def test_an_owned_repo_keeps_the_full_ruleset_on_main(self):
+        payload = build_ruleset_payload("rtkelly13/design-system")
+        assert payload["conditions"]["ref_name"]["include"] == ["refs/heads/main"]
+        assert {"non_fast_forward", "pull_request"} <= set(self._rule_types("rtkelly13/design-system"))
+
+    @pytest.mark.ci
+    def test_editing_one_payload_does_not_change_the_next(self):
+        first = build_ruleset_payload("rtkelly13/design-system")
+        rule = next(r for r in first["rules"] if r["type"] == "pull_request")
+        rule["parameters"]["allowed_merge_methods"] = ["squash"]
+        second = build_ruleset_payload("rtkelly13/design-system")
+        again = next(r for r in second["rules"] if r["type"] == "pull_request")
+        assert "allowed_merge_methods" not in again["parameters"]
+
+
 class TestRulesetDrift:
     """An active ruleset is compared with the declared one, not assumed current because it exists."""
 
