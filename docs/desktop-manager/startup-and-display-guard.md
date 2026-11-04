@@ -2,39 +2,17 @@
 
 `desktop-manager jobs install` registers the sign-in restore and the display
 guard alongside the machine's other scheduled jobs, and removes the standalone
-tasks below so nothing restores twice. See [jobs.md](jobs.md).
-
-The standalone installers still register one task on its own. Install either from
-the installed [runtime copy](runtime.md), so it follows `runtime install` and
-`runtime rollback` rather than whatever the checkout holds:
-
-```bash
-"%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" workspace install-startup
-"%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" workspace install-guard
-```
-
-Run from a checkout instead, both installers use the main checkout's own `.venv`,
-and refuse a linked worktree because the tasks are machine-wide.
+"Workspace Restore" and "Workspace Display Guard" tasks older installers registered,
+so nothing restores twice. See [jobs.md](jobs.md). Install it from the installed
+[runtime copy](runtime.md), so it follows `runtime install` and `runtime rollback`
+rather than whatever the checkout holds.
 
 ## Restore at sign-in
 
-```bash
-desktop-manager workspace install-startup
-desktop-manager workspace install-startup --close --strict
-```
-
-- This registers the "Workspace Restore" scheduled task, which runs
-  `workspace-startup-runner.cmd` (written beside the runtime copies) at each sign-in.
-- The runner waits for the Explorer shell before it restores. It logs to
-  `startup-bootstrap.log` in `%LOCALAPPDATA%\shared-utilities\workspace-restore\logs`
-  (from a checkout: the `logs/` directory beside the plan file).
-- `--close` makes the sign-in restore clear existing windows first. `--strict`
-  makes it abort rather than launch an incomplete layout.
+- The `Logon` task runs `scheduled logon`, which restores first and then runs the
+  due housekeeping jobs (see [jobs.md](jobs.md)).
 - A scheduled task is used because Windows skips Startup-folder items on
-  fast-startup boots, lock/unlock and RDP reconnects. Installing removes any old
-  Startup-folder launcher.
-- To change the logon delay, use `desktop-manager/register-workspace-restore-task.ps1`
-  (`-LogonDelay`).
+  fast-startup boots, lock/unlock and RDP reconnects.
 
 ## Claude sessions at sign-in
 
@@ -56,8 +34,7 @@ desktop-manager claude-sessions startup [--config ...] [--enable ...]
   (see [plan files](plan-files.md#launch-entries)) as a bare `pwsh` in its folder,
   without its command. Startup must run after it, with the same plan flags, once the
   restore has exited and released its lock. A restore without
-  `--defer-logon-commands`, such as a manual one or the plain "Workspace Restore"
-  task above, runs the command as usual.
+  `--defer-logon-commands`, such as a manual one, runs the command as usual.
 - Startup first resumes sessions that stopped within `--since` into idle tabs. It
   then types each deferred terminal's command (`Set-Location` to its folder, then
   `claude`) into any planned terminal still at a bare prompt.
@@ -145,11 +122,7 @@ Windows moves every window off a monitor that disappears. When the monitor comes
 back, it often leaves the windows where it moved them. So a monitor that drops out
 on each sleep/wake cycle scrambles the workspace, even after a good restore.
 
-```bash
-desktop-manager workspace install-guard
-```
-
-This registers the "Workspace Display Guard" scheduled task and starts it. The task
+`jobs install` registers the guard as the `Display Guard` scheduled task. The task
 runs `workspace guard` under `pythonw.exe` for the whole session, with no console
 window. While it runs, the guard:
 

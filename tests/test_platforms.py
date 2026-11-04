@@ -142,7 +142,6 @@ def test_desktop_manager_marks_windows_commands():
         "status",
         "wire-machine",
         "export-plan",
-        "install-startup",
         "name-desktops",
         "ensure-desktops",
         "sync-desktops",

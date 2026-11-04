@@ -26,7 +26,7 @@ from desktop_manager.cli_common import (
     virtual_desktop_event_callback,
     wait_diff_for_console,
 )
-from desktop_manager.cli_machine import export_plan, guard, install_guard, install_startup, name_desktops, wire_machine
+from desktop_manager.cli_machine import export_plan, guard, name_desktops, wire_machine
 from desktop_manager.cli_projects import (
     projects_app,
     workspace_clone_project,
@@ -703,9 +703,7 @@ def status(
 workspace_app.command(name="align")(align)
 workspace_app.command(name="wire-machine")(wire_machine)
 workspace_app.command(name="export-plan")(export_plan)
-workspace_app.command(name="install-startup")(install_startup)
 workspace_app.command(name="guard")(guard)
-workspace_app.command(name="install-guard")(install_guard)
 workspace_app.command(name="name-desktops")(name_desktops)
 workspace_app.command(name="ensure-desktops")(name_desktops)
 workspace_app.command(name="sync-desktops")(name_desktops)

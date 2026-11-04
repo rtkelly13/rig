@@ -53,18 +53,11 @@ def default_plan_path() -> Path:
     return Path.home() / ".config" / "workspace-manager" / "windows-workspace.json"
 
 
-def startup_folder_path() -> Path:
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-    return Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-
-
 LOG_DIR_ENV = "DESKTOP_MANAGER_LOG_DIR"
 
 
 def workspace_logs_dir(config_path: Path) -> Path:
-    """`logs` next to the plan, unless the startup runner set `DESKTOP_MANAGER_LOG_DIR`."""
+    """`logs` next to the plan, unless `DESKTOP_MANAGER_LOG_DIR` is set (the scheduled logon run sets it)."""
     override = os.environ.get(LOG_DIR_ENV)
     return Path(override) if override else config_path.parent / "logs"
 
@@ -86,17 +79,6 @@ def restore_log_paths(config_path: Path, now: datetime | None = None) -> Restore
 def create_restore_run_logger(config_path: Path, now: datetime | None = None) -> RestoreRunLogger:
     paths = restore_log_paths(config_path, now=now)
     return RestoreRunLogger(run_log_path=paths.run, latest_log_path=paths.latest)
-
-
-def legacy_startup_script_paths(base_startup_folder: Path | None = None) -> list[Path]:
-    startup_dir = base_startup_folder or startup_folder_path()
-    # Both are superseded by the logon-triggered "Workspace Restore" scheduled
-    # task. "Workspace Restore.cmd" was the previous Startup-folder launcher,
-    # which Windows skipped on fast-startup/unlock/RDP logons.
-    return [
-        startup_dir / "OpenCode Workspace Restore.cmd",
-        startup_dir / "Workspace Restore.cmd",
-    ]
 
 
 class UnknownFeatureError(ValueError):
@@ -495,7 +477,7 @@ def build_sample_plan(workspace: Path, terminal_count: int = 3) -> WorkspacePlan
         notes=[
             "Desktop 1 terminals launch the default coding command from the configured workspace.",
             "Adjust app paths and arguments for browsers, Slack, Obsidian, or IDE windows before restoring.",
-            "Run `uv run desktop-manager workspace install-startup` after you are happy with the plan.",
+            "Run `uv run desktop-manager jobs install` after you are happy with the plan.",
         ],
         desktops=[
             DesktopPlan(name="Work", launch=terminals),

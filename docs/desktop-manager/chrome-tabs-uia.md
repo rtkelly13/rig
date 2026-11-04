@@ -35,7 +35,7 @@ desktop-manager chrome-tabs organise --unattended [--idle-minutes 5]  # what the
 desktop-manager chrome-tabs organise --consolidate-saved  # after a new group, delete closed duplicates
 desktop-manager chrome-tabs saved-groups        # list saved groups and the consolidation plan
 desktop-manager chrome-tabs saved-groups --consolidate  # delete the closed duplicates
-desktop-manager chrome-tabs install [--every 60] # command on PATH + hourly organise
+desktop-manager chrome-tabs install             # `chrome-tabs` command on PATH
 desktop-manager chrome-tabs uninstall
 ```
 
@@ -193,19 +193,16 @@ flickering as the closes move between windows.
 
 ## Installing
 
-`chrome-tabs install`, run from a checkout, builds a snapshot environment in
-`%LOCALAPPDATA%\shared-utilities\chrome-tabs\venv`. It also writes a
-`chrome-tabs.cmd` shim to `~/.local/bin` and registers the scheduled task
-"Chrome Tabs Organise", removing the older "Chrome Tabs Prune" if present. The
-task runs `organise --unattended` (see [Organise](#organise)) every `--every`
-minutes, as you, only while you are logged on, never overlapping, and for at
-most ten minutes. The output goes to `organise.log` in the same folder, rotated
-at 1 MB. Rerun `install` to pick up new code; `uninstall` removes the task, shim
-and environment and keeps the logs.
+The scheduled `organise --unattended` run (see [Organise](#organise)) belongs to
+`desktop-manager jobs install`: its Tick task runs it, as you, only while you are
+logged on, never overlapping (see [desktop-manager/jobs.md](desktop-manager/jobs.md)).
+The output goes to `organise.log` in `%LOCALAPPDATA%\shared-utilities\chrome-tabs`,
+rotated at 1 MB.
 
-Run from the installed runtime copy instead, `install` builds no snapshot: the shim
-and task use the runtime's `current` copy and follow `runtime install` and
-`rollback` (see [runtime.md](runtime.md)).
+`chrome-tabs install` writes a `chrome-tabs.cmd` shim to `~/.local/bin` that runs the
+installed runtime's `current` copy, so it follows `runtime install` and `rollback`
+(see [runtime.md](runtime.md)). `uninstall` removes the shim, and the snapshot
+environment older installs built, and keeps the logs.
 
 ## Traces
 
@@ -272,7 +269,7 @@ Each command takes `--dir` to read another directory.
 | `desktop_manager/chrome/saved_groups.py` | Pure saved-group chip parsing and consolidation planner | `parse_chip_name(name)`, `union_of_bars(bars)`, `plan_consolidation(groups)`, `ConsolidationPlan`, `SavedGroup` |
 | `desktop_manager/chrome/history.py` | Read-only lookup of the hosts a title was visited on, from the profile's `History` database | `history_path(profile_dir)`, `hosts_by_title(profile_dir, titles)` |
 | `desktop_manager/chrome/presence.py` | Keyboard and mouse idle time, and Chrome's microphone and camera use, for unattended runs | `idle_seconds()`, `InputWatch`, `devices_in_use()` |
-| `desktop_manager/chrome/install.py` | Snapshot environment, shim and scheduled task | `build_environment`, `write_shim`, `render_task_xml`, `register_task`, `unregister_task` |
+| `desktop_manager/chrome/install.py` | The `chrome-tabs` command shim | `shim_path`, `runtime_desktop_manager`, `write_shim`, `find_checkout` |
 | `desktop_manager/chrome/scheduled.py` | Entry point for the scheduled task (logs to `organise.log`) | `main()` |
 | `desktop_manager/chrome/traces.py` | Organise-run trace files: where they go, retention, and the report | `start()`, `prune(dir)`, `prune_daily(dir)`, `load_spans(dir, days=)`, `runs(spans)`, `render_runs`, `render_tree`, `summarise` |
 | `desktop_manager/chrome/cli.py` | The `chrome-tabs` Typer group | `chrome_tabs_app` |

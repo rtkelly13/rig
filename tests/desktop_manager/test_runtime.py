@@ -9,10 +9,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
 from desktop_manager import runtime
-from desktop_manager.models import MACHINE_WORKSPACE_PATH
 
 pytestmark = pytest.mark.ci
 
@@ -187,52 +185,6 @@ def test_running_copy_is_true_only_under_the_runtime_root(tmp_path: Path):
     root = tmp_path / "runtime"
     assert runtime.running_copy(str(root / "abc" / "src" / "desktop_manager" / "cli.py"), root)
     assert not runtime.running_copy(str(tmp_path / "repo" / "src" / "desktop_manager" / "cli.py"), root)
-
-
-def test_install_startup_from_a_copy_follows_current_and_logs_outside_it(monkeypatch, tmp_path: Path):
-    from desktop_manager.cli import app
-
-    root = tmp_path / "local" / "shared-utilities" / "runtime"
-    copy = root / "abc123"
-    (copy / "src" / "desktop_manager").mkdir(parents=True)
-    calls: list[list[str]] = []
-    rendered: dict[str, object] = {}
-
-    def fake_runner(*args: object, **kwargs: object) -> str:
-        rendered.update(kwargs, repo_root=args[0], config=args[1])
-        return "@echo off\n"
-
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    monkeypatch.setattr("desktop_manager.cli.sys.platform", "win32")
-    monkeypatch.setattr("desktop_manager.cli_machine.__file__", str(copy / "src" / "desktop_manager" / "cli.py"))
-    monkeypatch.setattr("desktop_manager.cli_machine.current_user_id", lambda: "EXAMPLE\\ryan")
-    monkeypatch.setattr("desktop_manager.windows_workspace.startup_folder_path", lambda: tmp_path / "startup")
-    monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_task_xml", lambda *_a, **_k: "<Task/>\n")
-    monkeypatch.setattr("desktop_manager.windows_workspace.render_startup_runner_script", fake_runner)
-    monkeypatch.setattr(
-        "subprocess.run", lambda cmd, *_a, **_k: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
-    )
-    root.mkdir(parents=True, exist_ok=True)
-
-    result = CliRunner().invoke(app, ["workspace", "install-startup"])
-
-    assert result.exit_code == 0, result.stdout
-    current = root / runtime.LINK_NAME
-    assert rendered["repo_root"] == current
-    assert rendered["config"] == current / runtime.PLAN_RELATIVE
-    assert rendered["log_dir"] == tmp_path / "local" / "shared-utilities" / "workspace-restore" / "logs"
-    assert rendered["workspace_root"] == Path(MACHINE_WORKSPACE_PATH)
-    assert (root / "workspace-startup-runner.cmd").is_file()
-    assert calls[0][:4] == ["schtasks", "/Create", "/TN", "Workspace Restore"]
-
-
-def test_the_runner_hands_its_log_dir_to_the_restore(tmp_path: Path):
-    from desktop_manager.startup_task import render_startup_runner_script
-
-    script = render_startup_runner_script(tmp_path / "current", tmp_path / "plan.json", log_dir=tmp_path / "logs")
-
-    assert f'set "LOG_DIR={tmp_path / "logs"}"' in script
-    assert 'set "DESKTOP_MANAGER_LOG_DIR=%LOG_DIR%"' in script
 
 
 def test_workspace_logs_dir_honours_the_runner_override(monkeypatch, tmp_path: Path):

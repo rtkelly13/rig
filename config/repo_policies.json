@@ -231,7 +231,6 @@
       "script_ban": {
         "allowed_exceptions": [
           "config/obs/install.sh",
-          "desktop-manager/register-workspace-restore-task.ps1",
           "mcp_server_wrapper.sh"
         ]
       },

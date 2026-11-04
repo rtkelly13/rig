@@ -9,7 +9,6 @@ import time
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
 import typer
@@ -733,56 +732,30 @@ def _without(windows: Sequence[ChromeWindow], closing: set[tuple[int, ...]]) -> 
 
 @chrome_tabs_app.command(name="install")
 @requires(Platform.WINDOWS)
-def install(
-    every: int = typer.Option(60, "--every", min=5, help="Minutes between scheduled `organise --unattended` runs."),
-    source: Path | None = typer.Option(
-        None, "--source", help="shared-utilities checkout to install from. Default: the one running this command."
-    ),
-    schedule: bool = typer.Option(True, "--schedule/--no-schedule", help="Register the scheduled organise task."),
-) -> None:
-    """Install a `chrome-tabs` command on PATH and an hourly unattended organise, from a snapshot of a checkout."""
-    from datetime import datetime
+def install() -> None:
+    """Put a `chrome-tabs` command on PATH that runs the installed runtime copy.
 
-    from desktop_manager import runtime
+    Install the copy with `desktop-manager runtime install`; scheduled organise runs come from `jobs install`.
+    """
     from desktop_manager.chrome import install as installer
-    from desktop_manager.chrome.install_location import LOG_NAME
-    from desktop_manager.cli_machine import current_user_id
 
-    if source is None and runtime.running_copy(__file__):
-        paths = installer.runtime_paths()
-        console.print(f"Following the installed copy: {escape(str(paths.venv))}")
-    else:
-        checkout = source or installer.find_checkout(Path(__file__).resolve().parent)
-        if checkout is None:
-            console.print("[red]Not running from a checkout[/red]: pass --source <shared-utilities checkout>.")
-            raise typer.Exit(code=2)
-        paths = installer.default_paths()
-        console.print(f"Snapshot of {escape(str(checkout))} -> {escape(str(paths.venv))}")
-        installer.build_environment(checkout, paths)
-    installer.write_shim(paths)
-    console.print(f"Command: {escape(str(paths.shim))}")
-    if schedule:
-        start = installer.first_run_at(datetime.now().astimezone(), every)
-        xml = installer.render_task_xml(paths.pythonw, user_id=current_user_id(), every_minutes=every, start=start)
-        installer.register_task(xml)
-        console.print(
-            f"Scheduled task '{installer.TASK_NAME}': every {every} min from {start:%H:%M}, "
-            f"log {escape(str(paths.root / LOG_NAME))}"
-        )
+    target = installer.runtime_desktop_manager()
+    shim = installer.shim_path()
+    installer.write_shim(target, shim)
+    console.print(f"Command: {escape(str(shim))} -> {escape(str(target))}")
+    if not target.exists():
+        console.print("[yellow]No runtime copy yet[/yellow]: run `desktop-manager runtime install`.")
 
 
 @chrome_tabs_app.command(name="uninstall")
 @requires(Platform.WINDOWS)
 def uninstall() -> None:
-    """Remove the scheduled organise task, the `chrome-tabs` command and its snapshot environment."""
+    """Remove the `chrome-tabs` command, and the snapshot environment older installs built."""
     import shutil
 
     from desktop_manager.chrome import install as installer
+    from desktop_manager.chrome.install_location import install_root
 
-    paths = installer.default_paths()
-    removed_task = installer.unregister_task()
-    paths.shim.unlink(missing_ok=True)
-    shutil.rmtree(paths.venv, ignore_errors=True)
-    console.print(
-        f"Removed {'task, ' if removed_task else ''}command and environment; kept logs in {escape(str(paths.root))}"
-    )
+    installer.shim_path().unlink(missing_ok=True)
+    shutil.rmtree(install_root() / "venv", ignore_errors=True)
+    console.print(f"Removed the command; kept logs in {escape(str(install_root()))}")

@@ -11,7 +11,6 @@ from pathlib import Path
 import typer
 
 from desktop_manager.cli_common import config_option, console, console_safe_text, virtual_desktop_event_callback
-from rig import tracing
 from rig.platforms import Platform, requires
 
 
@@ -106,104 +105,6 @@ def export_plan(
 
 
 @requires(Platform.WINDOWS)
-def install_startup(
-    config: Path = typer.Option(
-        None,
-        "--config",
-        help="Path to the workspace JSON plan.",
-    ),
-    close: bool = typer.Option(False, "--close", help="Pass --close to the restore command at startup."),
-    strict: bool = typer.Option(False, "--strict", help="Pass --strict to the restore command at startup."),
-    relaunch: bool = typer.Option(False, "--relaunch", help="Pass --relaunch to the restore command at startup."),
-    workspace_root: Path = typer.Option(
-        None,
-        "--workspace-root",
-        help="Workspace checkout whose `maintain run --due` runs after the restore.",
-    ),
-) -> None:
-    """Register a logon-triggered scheduled task that restores the workspace at login.
-
-    A scheduled task is used instead of a Startup-folder script because Windows
-    silently skips Startup-folder items on fast-startup boots, lock/unlock, and
-    RDP reconnects.
-    """
-    from desktop_manager import runtime
-    from desktop_manager.models import MACHINE_WORKSPACE_PATH
-    from desktop_manager.windows_workspace import (
-        STARTUP_TASK_NAME,
-        legacy_startup_script_paths,
-        render_startup_runner_script,
-        render_startup_task_xml,
-        startup_folder_path,
-    )
-
-    log_dir: Path | None = None
-    if runtime.running_copy(__file__):
-        # Run from an installed copy, the task follows `current` rather than this
-        # copy, so a later `runtime install` or `rollback` moves it without re-registering.
-        repo_root = runtime.current_link()
-        config_path = config or repo_root / runtime.PLAN_RELATIVE
-        task_dir = runtime.runtime_root()
-        log_dir = runtime.workspace_logs_dir()
-    else:
-        config_path = config or config_option()
-        repo_root = Path(__file__).resolve().parents[2]
-        task_dir = repo_root / "desktop-manager"
-
-        # The task is machine-global, so whichever checkout installs it owns every
-        # future logon. On 2026-09-25 an install from a linked worktree repointed it
-        # at that worktree's stale runner and the next restore failed silently.
-        main_checkout = main_checkout_root(repo_root)
-        if main_checkout is not None and not same_path(main_checkout, repo_root):
-            console.print("[red]install-startup must run from the main checkout, not a linked worktree.[/red]")
-            console.print(f"[dim]This checkout:[/dim] {repo_root}")
-            console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
-            raise typer.Exit(code=1)
-
-    runner_script_content = render_startup_runner_script(
-        repo_root,
-        config_path,
-        close_existing=close,
-        strict=strict,
-        relaunch=relaunch,
-        log_dir=log_dir,
-        workspace_root=workspace_root or Path(MACHINE_WORKSPACE_PATH),
-    )
-    runner_script_path = task_dir / "workspace-startup-runner.cmd"
-    runner_script_path.write_text(runner_script_content, encoding="utf-8")
-
-    user_id = current_user_id()
-    task_xml = render_startup_task_xml(repo_root, runner_script_path, user_id=user_id)
-    task_xml_path = task_dir / "workspace-restore-task.xml"
-    task_xml_path.write_text(task_xml, encoding="utf-16")
-
-    result = tracing.run(
-        ["schtasks", "/Create", "/TN", STARTUP_TASK_NAME, "/XML", str(task_xml_path), "/F"],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        console.print(f"[red]Failed to register scheduled task '{STARTUP_TASK_NAME}'.[/red]")
-        console.print(console_safe_text((result.stderr or result.stdout).strip()))
-        raise typer.Exit(code=1)
-
-    # Migrate away from the old Startup-folder launcher so it can't double-run.
-    removed: list[Path] = []
-    for legacy in legacy_startup_script_paths(startup_folder_path()):
-        if legacy.exists():
-            legacy.unlink()
-            removed.append(legacy)
-
-    console.print(f"[green]Registered scheduled task:[/green] {STARTUP_TASK_NAME} (at logon, {user_id})")
-    console.print(f"[green]Installed startup runner:[/green] {runner_script_path}")
-    console.print(f"[dim]Task definition:[/dim] {task_xml_path}")
-    for path in removed:
-        console.print(f"[dim]Removed legacy launcher:[/dim] {path}")
-    console.print(f"[dim]Config:[/dim] {config_path}")
-    console.print(f"[dim]Repo root:[/dim] {repo_root}")
-
-
-@requires(Platform.WINDOWS)
 def guard(
     config: Path = typer.Option(
         None,
@@ -223,7 +124,7 @@ def guard(
 
     Runs until stopped. It logs to display-guard.log in the workspace logs directory,
     because the scheduled task runs it under pythonw.exe with no console. Install it
-    with ``workspace install-guard``.
+    with ``jobs install``.
     """
     import logging
     from logging.handlers import RotatingFileHandler
@@ -286,57 +187,6 @@ def guard(
         except Exception:
             guard_logger.exception("Display guard crashed")
             raise
-
-
-@requires(Platform.WINDOWS)
-def install_guard(
-    config: Path = typer.Option(
-        None,
-        "--config",
-        help="Workspace plan path, used to find the logs directory when run from a checkout.",
-    ),
-    start: bool = typer.Option(True, "--start/--no-start", help="Start the guard now as well as at each logon."),
-) -> None:
-    """Register a logon task that keeps ``workspace guard`` running for the session.
-
-    Run from an installed runtime copy, the task follows ``current``, like
-    ``install-startup``, so a later ``runtime install`` or ``rollback`` moves it.
-    """
-    from desktop_manager import runtime
-    from desktop_manager.display_guard import GUARD_TASK_NAME, render_guard_task_xml
-
-    if runtime.running_copy(__file__):
-        repo_root = runtime.current_link()
-        config_path = config or repo_root / runtime.PLAN_RELATIVE
-        task_dir = runtime.runtime_root()
-    else:
-        config_path = config or config_option()
-        repo_root = Path(__file__).resolve().parents[2]
-        task_dir = repo_root / "desktop-manager"
-        main_checkout = main_checkout_root(repo_root)
-        if main_checkout is not None and not same_path(main_checkout, repo_root):
-            console.print("[red]install-guard must run from the main checkout, not a linked worktree.[/red]")
-            console.print(f"[dim]Main checkout:[/dim] {main_checkout}")
-            raise typer.Exit(code=1)
-
-    user_id = current_user_id()
-    task_xml_path = task_dir / "workspace-display-guard-task.xml"
-    task_xml_path.write_text(render_guard_task_xml(repo_root, config_path, user_id=user_id), encoding="utf-16")
-
-    commands = [["schtasks", "/Create", "/TN", GUARD_TASK_NAME, "/XML", str(task_xml_path), "/F"]]
-    if start:
-        commands.append(["schtasks", "/Run", "/TN", GUARD_TASK_NAME])
-    for command in commands:
-        result = tracing.run(command, capture_output=True, text=True)
-        if result.returncode != 0:
-            console.print(f"[red]{' '.join(command[:2])} failed for '{GUARD_TASK_NAME}'.[/red]")
-            console.print(console_safe_text((result.stderr or result.stdout).strip()))
-            raise typer.Exit(code=1)
-
-    console.print(f"[green]Registered scheduled task:[/green] {GUARD_TASK_NAME} (at logon, {user_id})")
-    if start:
-        console.print("[green]Started the guard.[/green]")
-    console.print(f"[dim]Task definition:[/dim] {task_xml_path}")
 
 
 @requires(Platform.WINDOWS)

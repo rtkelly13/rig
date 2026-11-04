@@ -1,7 +1,6 @@
 # Runtime copies for the scheduled tasks
 
-The background tasks (Chrome Tabs Organise every 15 minutes, Workspace Restore at
-logon) run from a pinned copy of one commit, not from a checkout. Pulling,
+The background tasks (`jobs install`'s Logon, Tick and Display Guard tasks) run from a pinned copy of one commit, not from a checkout. Pulling,
 switching branches, a half-finished edit or a merge from another machine changes
 nothing until you install a new copy.
 
@@ -21,7 +20,6 @@ uv run desktop-manager runtime rollback           # back to the previous copy
       installed.json             sha, ref, source repo, install time
     current                      junction to the copy in use
     state.json                   current and previous copy, source repo
-    workspace-startup-runner.cmd what the Workspace Restore task runs
   workspace-restore\logs\        restore logs, kept across updates
   chrome-tabs\                   organise.log and traces, kept across updates
 ```
@@ -52,28 +50,17 @@ from the new copy.
 
 ## Pointing the tasks at `current`
 
-Run each task's installer once from the copy itself. Each one detects that it is
-running from a copy and registers paths through `current`, so later installs and
-rollbacks move the task without registering it again:
+Run the installers once from the copy itself. Each one detects that it is running
+from a copy and registers paths through `current`, so later installs and rollbacks
+move the tasks without registering them again:
 
 ```bash
 "%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" jobs install
+"%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" chrome-tabs install
 ```
 
 `jobs install` registers the Logon, Tick and Display Guard tasks that run every
 machine job (see [desktop-manager/jobs.md](jobs.md)), and removes
-the standalone tasks. The standalone installers still register one task each:
-
-```bash
-"%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" chrome-tabs install --every 15
-"%LOCALAPPDATA%\shared-utilities\runtime\current\.venv\Scripts\desktop-manager.exe" workspace install-startup
-```
-
-From a copy, `workspace install-startup` defaults `--config` to the copy's
-`desktop-manager/workspace-plan.bundle.json`. It writes the runner next to the
-copies and sends restore logs to `workspace-restore\logs` through
-`DESKTOP_MANAGER_LOG_DIR`. `chrome-tabs install` builds no snapshot of its own.
-Its shim and task use `current\.venv`.
-
-Run from a checkout instead, both installers behave as before: a private snapshot
-for Chrome Tabs, and the main checkout's own `.venv` for Workspace Restore.
+the standalone tasks older installers registered ("Workspace Restore", "Chrome Tabs
+Organise", "Chrome Tabs Prune", "Workspace Display Guard"). `chrome-tabs install`
+only writes the `chrome-tabs` command shim, pointed at `current\.venv`.

@@ -16,7 +16,6 @@ from desktop_manager.plan import (
     _dedupe_file_name,
     _slugify_filename,
     restore_log_paths,
-    startup_folder_path,
     substitute_workspace,
     workspace_logs_dir,
 )
@@ -186,29 +185,6 @@ class TestRestoreLogPaths:
         config_path = tmp_path / "plan.json"
         run_log = restore_log_paths(config_path, now=datetime(2025, 3, 22, 8, 15, 5)).run
         assert run_log.suffix == ".log"
-
-
-# ---------------------------------------------------------------------------
-# startup_folder_path
-# ---------------------------------------------------------------------------
-
-
-class TestStartupFolderPath:
-    def test_uses_appdata_env_var_when_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("APPDATA", r"C:\Users\ryan\AppData\Roaming")
-        result = startup_folder_path()
-        assert str(result).startswith(r"C:\Users\ryan\AppData\Roaming")
-        assert "Startup" in str(result)
-
-    def test_fallback_when_appdata_not_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("APPDATA", raising=False)
-        result = startup_folder_path()
-        assert isinstance(result, Path)
-        assert "Startup" in str(result)
-
-    def test_returns_path_object(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("APPDATA", r"C:\Users\test\AppData\Roaming")
-        assert isinstance(startup_folder_path(), Path)
 
 
 # ---------------------------------------------------------------------------

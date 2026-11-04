@@ -11,6 +11,6 @@ TIME_LIMIT_MINUTES = 55
 
 
 def install_root() -> Path:
-    """Where the installer puts the snapshot environment and where this logs."""
+    """Where the scheduled run logs, and where older installs put a snapshot environment."""
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(base) / "shared-utilities" / "chrome-tabs"

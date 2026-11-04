@@ -16,7 +16,6 @@ All implementation has been split into submodules:
   - restore_timing.py   : launch settle delays
   - restore_readiness.py: waiting for a launched entry to be ready
   - restore_fallbacks.py: missing-path and monitor-shortfall notes
-  - startup_task.py     : the logon scheduled task and its runner script
 
 This module re-exports every public name so that existing imports from
 ``desktop_manager.windows_workspace`` continue to work unchanged.
@@ -84,7 +83,6 @@ from desktop_manager.plan import (
     build_sample_plan,
     create_restore_run_logger,
     default_plan_path,
-    legacy_startup_script_paths,
     load_machine_plan_template,
     load_plan,
     load_plan_context,
@@ -95,7 +93,6 @@ from desktop_manager.plan import (
     restore_log_paths,
     save_plan,
     save_plan_bundle,
-    startup_folder_path,
     substitute_workspace,
     verify_plan,
     workspace_logs_dir,
@@ -111,7 +108,6 @@ from desktop_manager.restore import (
     launch_single_entry,
     restart_app_entries,
 )
-from desktop_manager.startup_task import STARTUP_TASK_NAME, render_startup_runner_script, render_startup_task_xml
 from desktop_manager.visualization import (
     render_workspace_diff,
     truncate_text,
@@ -238,7 +234,6 @@ __all__ = [
     "build_sample_plan",
     "create_restore_run_logger",
     "default_plan_path",
-    "legacy_startup_script_paths",
     "load_machine_plan_template",
     "load_plan",
     "load_plan_context",
@@ -249,7 +244,6 @@ __all__ = [
     "restore_log_paths",
     "save_plan",
     "save_plan_bundle",
-    "startup_folder_path",
     "substitute_placeholders",
     "substitute_workspace",
     "verify_plan",
@@ -275,9 +269,6 @@ __all__ = [
     "track_launched_processes",
     "match_reusable_window",
     "move_existing_window_to_entry",
-    "render_startup_task_xml",
-    "render_startup_runner_script",
-    "STARTUP_TASK_NAME",
     "resolve_versioned_path",
     "restart_app_entries",
     "restore_workspace_with_options",
