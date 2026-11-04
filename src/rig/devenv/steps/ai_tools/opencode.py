@@ -10,6 +10,8 @@ from rich.console import Console
 
 from rig.typed_json import JsonObject, JsonValue, load_json, try_decode
 
+from .policy_permissions import project_policy_permissions
+
 console = Console()
 
 OPENCODE_DEFAULT_CONFIG: JsonObject = {
@@ -40,7 +42,12 @@ def merge_dicts_non_destructive(target: JsonObject, defaults: JsonObject) -> Non
 
 
 def setup_opencode(dry_run: bool = False) -> None:
-    """Set up OpenCode user configuration."""
+    """Set up OpenCode user configuration, then project the estate command policy into it."""
+    _merge_default_config(dry_run)
+    project_policy_permissions("opencode", dry_run=dry_run)
+
+
+def _merge_default_config(dry_run: bool) -> None:
     path = get_opencode_config_path()
     existing: JsonObject = {}
     if path.is_file():

@@ -1,16 +1,18 @@
 """Tests for AI tools configuration merging."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from rig.devenv.steps.ai_tools.claude_code import (
     BASELINE_ATTRIBUTION,
     BASELINE_MCP_SERVERS,
-    BASELINE_PERMISSIONS_ALLOW,
     SettingsMerge,
+    get_claude_settings_path,
     load_settings,
     merge_claude_settings,
+    setup_claude_code,
 )
 from rig.devenv.steps.ai_tools.estate_rules import (
     BEGIN,
@@ -20,6 +22,8 @@ from rig.devenv.steps.ai_tools.estate_rules import (
 from rig.devenv.steps.ai_tools.opencode import (
     merge_dicts_non_destructive,
 )
+from rig.policy.engine import load_policy
+from rig.policy.projections import project_native_permissions
 
 
 def _written(merge: SettingsMerge):
@@ -46,12 +50,8 @@ def test_claude_code_union_merge():
     # Custom permission should NOT be clobbered
     assert settings["permissions"]["defaultMode"] == "dontAcceptEdits"
 
-    # Baseline permissions should be added to allow list
-    for entry in BASELINE_PERMISSIONS_ALLOW:
-        assert entry in settings["permissions"]["allow"]
-
-    # Original custom permission must still be preserved
-    assert "Bash(my_custom_script:*)" in settings["permissions"]["allow"]
+    # The merge leaves command rules to the policy projection
+    assert settings["permissions"]["allow"] == ["Bash(my_custom_script:*)"]
 
 
 @pytest.mark.ci
@@ -160,15 +160,52 @@ def test_settings_that_are_not_an_object_load_as_empty(tmp_path, text: str):
 def test_misshapen_permissions_are_replaced_by_the_baseline():
     settings = _written(merge_claude_settings({"permissions": ["Bash(git:*)"], "mcpServers": "none"}))
 
-    assert settings["permissions"]["allow"] == BASELINE_PERMISSIONS_ALLOW
+    assert settings["permissions"] == {"defaultMode": "acceptEdits"}
     assert set(settings["mcpServers"]) == set(BASELINE_MCP_SERVERS)
 
 
-def test_non_string_allow_entries_are_kept_as_their_string_form():
+def test_existing_permission_rules_are_left_untouched():
     settings = _written(merge_claude_settings({"permissions": {"allow": ["Bash(ls:*)", 7], "deny": ["Read(.env)"]}}))
 
-    assert settings["permissions"]["allow"][:2] == ["Bash(ls:*)", "7"]
+    assert settings["permissions"]["allow"] == ["Bash(ls:*)", 7]
     assert settings["permissions"]["deny"] == ["Read(.env)"]
+
+
+@pytest.fixture
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "devenv-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("CLAUDE_SESSION_LEDGER_DIR", raising=False)
+    return home
+
+
+def _permissions(home: Path) -> dict[str, list[str]]:
+    return json.loads(get_claude_settings_path(home).read_text(encoding="utf-8"))["permissions"]
+
+
+@pytest.mark.ci
+def test_devenv_claude_permissions_are_the_policy_projection(isolated_home: Path, tmp_path: Path):
+    """`devenv claude` writes exactly the rules `workspace policy sync` would, and nothing broader."""
+    setup_claude_code(home=isolated_home)
+
+    synced_home = tmp_path / "policy-sync-home"
+    project_native_permissions(load_policy(), systems=["claude"], home=synced_home)
+
+    devenv_permissions = _permissions(isolated_home)
+    synced_permissions = _permissions(synced_home)
+    assert devenv_permissions["allow"] == synced_permissions["allow"]
+    assert devenv_permissions["deny"] == synced_permissions["deny"]
+    for blanket in ("Bash(git:*)", "Bash(curl:*)", "Bash(pkill:*)", "Bash(python:*)", "Bash(chmod:*)"):
+        assert blanket not in devenv_permissions["allow"]
+
+
+@pytest.mark.ci
+def test_devenv_claude_dry_run_writes_no_permissions(isolated_home: Path):
+    setup_claude_code(dry_run=True, home=isolated_home)
+
+    assert not get_claude_settings_path(isolated_home).exists()
 
 
 def test_estate_rules_created_when_absent():

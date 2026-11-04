@@ -8,14 +8,17 @@ AI coding assistants (Claude Code, OpenCode, Codex) require safe baseline permis
 
 ## Decision
 Apply non-destructive union merges when configuring AI coding tools:
-- `~/.claude/settings.json`: Merges missing safe commands into `permissions.allow` without modifying personal preferences or keys. Sets baseline preferences and clears automated attribution trailers and PR footers (`attribution.commit`, `attribution.pr`, `attribution.sessionUrl`).
+- `~/.claude/settings.json`: Merges the policy's safe commands into `permissions.allow` and its denied commands into `permissions.deny` without modifying personal preferences or keys. Sets baseline preferences and clears automated attribution trailers and PR footers (`attribution.commit`, `attribution.pr`, `attribution.sessionUrl`).
 - `~/.claude/settings.json` `hooks.SessionEnd`: Adds the session-ledger hook (below) unless a `SessionEnd` hook already runs a script named `session-ledger.mjs`; other hooks are kept.
 - `~/.config/opencode/opencode.json`: Merges granular `permission.bash` rules while preserving existing keys.
 - `~/.gemini/antigravity-cli/settings.json`: Merges missing safe commands into `permissions.allow` and denied commands into `permissions.deny`, using `command(...)` rules only. Antigravity deprecated the `unsandboxed(...)` form and reports it as invalid on load, so existing rules are rewritten to `command(...)` and deduplicated during sync.
 - `~/.agent-browser-profiles/`: Provisions isolated `dev` and `personal` browser data directories with shell environment helpers.
 
 Run `uv run workspace policy sync --dry-run` to preview projections. The generated files are
-adapters for each harness; `config/cli-allowlists.json` remains the source of truth.
+adapters for each harness; `config/cli-allowlists.json` remains the source of truth. `devenv claude`
+and `devenv ai` run the same projection for Claude Code and OpenCode rather than carrying a baseline
+of their own: an earlier hard-coded devenv list (`Bash(git:*)`, `curl`, `pkill`, `python:*`) granted
+far more than the policy allows (`git reset --hard`, `git clean`, arbitrary scripts).
 
 Nothing is installed into a harness's runtime. `workspace policy exec` and the
 `estate-guard` plugin were both removed: each re-implemented a decision the harness
@@ -56,5 +59,5 @@ record means nothing. A record whose `ended_at` is older than the transcript's l
 - Keeps unknown and external commands at the harness approval boundary rather than broadening the allowlist.
 
 ## References
-- [`src/shared_utilities/devenv/steps/ai_tools/claude_code.py`](../../src/rig/devenv/steps/ai_tools/claude_code.py)
-- [`src/shared_utilities/devenv/steps/ai_tools/session_ledger.py`](../../src/rig/devenv/steps/ai_tools/session_ledger.py)
+- [`src/rig/devenv/steps/ai_tools/claude_code.py`](../../src/rig/devenv/steps/ai_tools/claude_code.py)
+- [`src/rig/devenv/steps/ai_tools/session_ledger.py`](../../src/rig/devenv/steps/ai_tools/session_ledger.py)
