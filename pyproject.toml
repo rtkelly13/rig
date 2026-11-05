@@ -403,6 +403,28 @@ exclude_lines = [
     "if __name__ == .__main__.:",
 ]
 
+# Mutation testing: `uv run --with mutmut mutmut run`, then `... mutmut results`. Scoped to
+# pure, invariant-rich modules whose tests run in seconds; widen one module at a time and keep
+# the selection to the tests that exercise it. See docs/testing.md.
+[tool.mutmut]
+source_paths = [
+    "src/desktop_manager/placement.py",
+    "src/rig/repo_governance/gitignore_manager.py",
+    "src/rig/typed_json.py",
+    "src/rig/image_drift/simplifier/syntactic.py",
+]
+also_copy = ["tests/", "desktop-manager/", "src/", "typings/", "config/", "data/", "assets/"]
+pytest_add_cli_args = ["-p", "no:xdist", "-p", "no:cacheprovider", "-q"]
+pytest_add_cli_args_test_selection = [
+    "tests/desktop_manager/test_placement_pure.py",
+    "tests/desktop_manager/test_placement_properties.py",
+    "tests/desktop_manager/test_workspace_align.py",
+    "tests/test_gitignore_manager.py",
+    "tests/test_workspace_layout.py",
+    "tests/test_typed_json.py",
+    "tests/test_svg_syntactic_minifier.py",
+]
+
 [tool.repo-health.ratchet]
 paths = ["src", "packages/type-ratchet/src"]
 hint = "Remove them. See docs/python-types.md for the replacements."

@@ -41,6 +41,8 @@ nul
 # Project specific
 projects/
 temp/
+# mutmut's working copy (cannot be relocated under temp/)
+mutants/
 skills/vendored/
 *.log
 .env
