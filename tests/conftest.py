@@ -6,6 +6,31 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, settings
+from hypothesis.database import DirectoryBasedExampleDatabase
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Property tests: `dev` explores fresh examples each run and remembers failures under the
+# gitignored temp/ (repo rule 5); `ci` is derandomized, so a CI run is reproducible bit for bit
+# and a red build can be replayed locally with HYPOTHESIS_PROFILE=ci. No deadline in either:
+# xdist workers share CPUs, so wall-clock deadlines are flaky rather than informative.
+settings.register_profile(
+    "dev",
+    deadline=None,
+    database=DirectoryBasedExampleDatabase(str(_REPO_ROOT / "temp" / "hypothesis")),
+)
+settings.register_profile(
+    "ci",
+    # A fixed budget: derandomized, so every CI run costs the same and replays exactly.
+    max_examples=100,
+    deadline=None,
+    derandomize=True,
+    database=None,
+    print_blob=True,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE") or ("ci" if os.environ.get("CI") else "dev"))
 
 
 @pytest.fixture(autouse=True)
@@ -93,11 +118,22 @@ def isolate_app_state_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: py
 
 
 def pytest_collection_modifyitems(config, items) -> None:
-    """Skip tests marked ``windows`` when not running on Windows.
+    """Tag each test by style, and skip tests marked ``windows`` when not on Windows.
 
-    These exercise win32 APIs and Windows path semantics that only behave
+    Style markers are derived, never hand-applied, so the split cannot drift:
+    ``property`` for Hypothesis tests and ``bdd`` for pytest-bdd scenarios. Select
+    them with ``-m property`` / ``-m bdd``; everything else is example-based.
+
+    Windows tests exercise win32 APIs and Windows path semantics that only behave
     correctly on the target OS; on Linux CI they would fail spuriously.
     """
+    for item in items:
+        function = getattr(item, "function", None)
+        if getattr(function, "is_hypothesis_test", False):
+            item.add_marker(pytest.mark.property)
+        if hasattr(function, "__scenario__"):
+            item.add_marker(pytest.mark.bdd)
+
     if not sys.platform.startswith("win"):
         skip_windows = pytest.mark.skip(reason="requires Windows OS with win32 APIs")
         for item in items:

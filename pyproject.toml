@@ -76,11 +76,17 @@ packages = ["src/desktop_manager", "src/repo_health", "src/rig", "src/shared_uti
 testpaths = ["tests", "packages/type-ratchet/tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+# Per-test cap (pytest-timeout): a hang fails one test with a stack trace instead of
+# silently eating the job's timeout-minutes. The slowest test took 54s under -n auto on an
+# 8-core Mac on 2026-11-04; 4-vCPU CI runners are slower, so the cap catches hangs, not slowness.
+timeout = 300
 markers = [
     "ci: no external dependencies — safe to run in CI",
     "windows: requires Windows OS with win32 APIs",
     "macos: requires macOS with Chrome scripting and accessibility",
     "integration: requires live system state (open windows, virtual desktops)",
+    "property: Hypothesis property-based test (applied automatically in tests/conftest.py)",
+    "bdd: pytest-bdd scenario driven by a .feature file (applied automatically)",
 ]
 
 [dependency-groups]
@@ -102,6 +108,8 @@ dev = [
     "basedpyright>=1.40.2",
     "types-pywin32>=312.0.0.20261006",
     "import-linter>=2.15",
+    "hypothesis>=6.140",
+    "pytest-timeout>=2.3",
 ]
 
 [tool.importlinter]

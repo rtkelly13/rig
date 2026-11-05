@@ -63,6 +63,7 @@ jobs:
     # The nightly schedule exists for test-windows; main's Linux jobs already ran on merge.
     if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -127,6 +128,9 @@ jobs:
     needs: changes
     if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    # Hard cap. The serial suite took ~4m on 2026-11-04; xdist roughly halves it.
+    # Mutation testing never runs here: it is a local or scheduled measure (docs/testing.md).
+    timeout-minutes: 12
     permissions:
       contents: read
       pull-requests: write
@@ -153,7 +157,7 @@ jobs:
         run: uv run playwright install --with-deps chromium
       - name: Run tests with coverage
         run: |
-          uv run pytest --cov=src --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing -v
+          uv run pytest -n auto --durations=15 --cov=src --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing
 
       - name: Enforce overall coverage threshold (>=40%)
         run: |
