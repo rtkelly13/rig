@@ -28,6 +28,7 @@ class ManagedRepoSpec:
     stack: str = ""
     branch: str | None = None
     enabled: bool = True
+    orca_group: str | None = None
 
 
 @dataclass(frozen=True)

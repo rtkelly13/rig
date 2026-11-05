@@ -115,7 +115,10 @@ def run_doctor() -> int:
         g_table.add_row("Git Identity", "[red]✗ Incomplete[/red]", "Run 'devenv setup' to configure")
         issues_found += 1
 
-    ssh_key = (Path.home() / ".ssh" / "id_ed25519").exists() or (Path.home() / ".ssh" / "id_rsa").exists()
+    try:
+        ssh_key = (Path.home() / ".ssh" / "id_ed25519").exists() or (Path.home() / ".ssh" / "id_rsa").exists()
+    except OSError:
+        ssh_key = False
     g_table.add_row("SSH Key", "[green]✓ Found[/green]" if ssh_key else "[yellow]! Missing[/yellow]", "~/.ssh")
 
     repo_check = check_repo_folder(Path.cwd())

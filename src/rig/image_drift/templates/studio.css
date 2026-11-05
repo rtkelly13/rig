@@ -785,6 +785,42 @@ body.studio-body {
   font-size: 10px;
 }
 
+.estate-group-section {
+  margin-bottom: 32px;
+}
+
+.estate-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ds-border-default, #33334d);
+}
+
+.estate-group-title {
+  font-family: var(--ds-font-mono, monospace);
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ds-accent-primary, #22d3ee);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.estate-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.estate-filter-btn {
+  font-size: 11px;
+}
+
 /* --------------------------------------------------------------------------
    3D Optical Studio View
    -------------------------------------------------------------------------- */

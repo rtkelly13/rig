@@ -62,6 +62,11 @@ class _ProjectsFile:
 
 
 @dataclass(frozen=True, slots=True)
+class _ProjectOrca:
+    group: StrictStr = ""
+
+
+@dataclass(frozen=True, slots=True)
 class _ProjectEntry:
     name: StrictStr = ""
     repo: StrictStr = ""
@@ -70,6 +75,7 @@ class _ProjectEntry:
     stack: StrictStr = ""
     branch: StrictStr | None = None
     enabled: StrictBool = True
+    orca: _ProjectOrca | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +114,7 @@ def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec
                     stack=entry.stack,
                     branch=entry.branch,
                     enabled=entry.enabled,
+                    orca_group=entry.orca.group if entry.orca is not None else None,
                 )
             )
         return specs

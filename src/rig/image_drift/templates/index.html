@@ -58,12 +58,14 @@
           <div class="estate-stats" id="estate-repo-count">Loading estate repositories...</div>
         </div>
         <div class="button-toggle-group">
-          <button id="btn-run-periodic" class="ds-btn ds-btn-accent">[ ⚡ RUN_PERIODIC_TASKS ]</button>
+          <a href="/triage/inbox" class="ds-btn ds-btn-accent" style="text-decoration:none;">[ 📋 REVIEW_QUEUE ]</a>
+          <button id="btn-run-periodic" class="ds-btn">[ ⚡ RUN_PERIODIC_TASKS ]</button>
           <button id="btn-backup-db" class="ds-btn">[ 💾 BACKUP_DB ]</button>
           <button id="btn-refresh-estate" class="ds-btn">[ ⟳ REFRESH ]</button>
         </div>
       </div>
-      <div id="estate-grid" class="estate-grid"></div>
+      <div id="estate-filter-bar" class="estate-filter-bar"></div>
+      <div id="estate-grid"></div>
 
       <div class="estate-jobs-section" style="margin-top: 28px; border-top: 1px solid var(--ds-border-default); padding-top: 16px;">
         <h3 class="section-heading" style="margin-bottom: 12px; color: var(--ds-accent-primary);">[ ⏱️ RECENT_SHARED_DATABASE_JOB_RUNS ]</h3>

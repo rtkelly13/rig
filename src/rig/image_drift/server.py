@@ -40,6 +40,7 @@ from rig.image_drift.server_models import (
     JobsHistoryResponse,
     MtimeResponse,
     OpticalPresetResponseItem,
+    OrcaBadgeConfig,
     PresetsListResponse,
     ProductionCutResponse,
     ProjectBrandAssets,
@@ -52,12 +53,14 @@ from rig.image_drift.server_models import (
     SnapshotStepResponse,
     StatusResponse,
     VariationRunResponse,
+    find_project_brand_assets,
+    find_project_dir,
 )
 from rig.image_drift.snapshots import SnapshotManager
 from rig.triage.web import handle as handle_triage
-from rig.typed_json import decode, decode_json
+from rig.typed_json import decode, decode_json, try_decode_json
 from rig.web_routes import frontend_files, serve_app
-from rig.workspace.engine import load_managed_specs
+from rig.workspace.engine import config_file_path, load_managed_specs
 
 logger = logging.getLogger(__name__)
 
@@ -161,33 +164,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         return None
 
-    def _find_project_brand_assets(self, project_name: str) -> ProjectBrandAssets:
-        proj_dir = self.assets_root / project_name
-        if not proj_dir.is_dir():
-            return ProjectBrandAssets(logo_url=None, banner_url=None)
-        logo_url: str | None = None
-        banner_url: str | None = None
-        dirs_to_check = [proj_dir]
-        cuts_sub = proj_dir / "production-cuts"
-        if cuts_sub.is_dir():
-            dirs_to_check.append(cuts_sub)
+    def _find_project_dir(self, project_name: str) -> Path:
+        return find_project_dir(self.assets_root, project_name)
 
-        for d in dirs_to_check:
-            for f in sorted(d.iterdir()):
-                if not f.is_file() or f.name.startswith("."):
-                    continue
-                name_lower = f.name.lower()
-                rel_url = f"/media/assets/{f.relative_to(self.assets_root).as_posix()}"
-                if logo_url is None and (
-                    "logo" in name_lower
-                    or "icon" in name_lower
-                    or "avatar" in name_lower
-                    or name_lower.endswith(".svg")
-                ):
-                    logo_url = rel_url
-                elif banner_url is None and ("banner" in name_lower or "og" in name_lower):
-                    banner_url = rel_url
-        return ProjectBrandAssets(logo_url=logo_url, banner_url=banner_url)
+    def _find_project_brand_assets(self, project_name: str) -> ProjectBrandAssets:
+        return find_project_brand_assets(self.assets_root, project_name)
 
     def _serialize_catalog(self, catalog: ProjectAssetCatalog) -> CatalogResponse:
         """Convert a ProjectAssetCatalog into its API response, with media URLs."""
@@ -306,9 +287,14 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         # 5b. REST API: /api/estate
         if path == "/api/estate":
             specs = load_managed_specs()
+            orca_cfg = config_file_path().parent / "orca.json"
+            if not orca_cfg.is_file():
+                orca_cfg = Path("config/orca.json")
+            orca_badges = try_decode_json(OrcaBadgeConfig, orca_cfg.read_bytes()) if orca_cfg.is_file() else None
             estate_items: list[EstateProjectResponse] = []
             for s in specs:
                 assets = self._find_project_brand_assets(s.name)
+                repo_badge = orca_badges.repos.get(s.name) if orca_badges else None
                 estate_items.append(
                     EstateProjectResponse(
                         name=s.name,
@@ -319,6 +305,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         enabled=s.enabled,
                         logo_url=assets.logo_url,
                         banner_url=assets.banner_url,
+                        orca_group=s.orca_group,
+                        color=repo_badge.color if repo_badge else None,
+                        icon=repo_badge.icon if repo_badge else None,
                     )
                 )
             self._send_json(EstateResponse(projects=estate_items).model_dump(mode="json"))
@@ -645,8 +634,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     raw_b64 = raw_b64.split(",", 1)[1]
                 img_bytes = base64.b64decode(raw_b64)
 
+                proj_dir = self._find_project_dir(req.project)
+                proj_dir.mkdir(parents=True, exist_ok=True)
                 filename = f"{req.project}-logo.png" if req.cut_type == "logo" else f"{req.project}-banner.png"
-                target_path = self.assets_root / req.project / filename
+                target_path = proj_dir / filename
                 target_path.write_bytes(img_bytes)
 
                 self._send_json({"status": "ok", "filename": filename, "path": str(target_path)})

@@ -125,7 +125,10 @@
       },
       "repos": [
         "Resultful",
-        "blobflags"
+        "FluentAssertions.Resultful",
+        "blobflags",
+        "blog",
+        "ProceduralGeneration3DMazes"
       ],
       "agents_md_hygiene": {
         "max_lines": 90
@@ -145,7 +148,9 @@
       ],
       "repos": [
         "obsidian-vault",
-        "rig"
+        "rig",
+        "ynab-budget-companion",
+        "hearth"
       ]
     },
     "documentation_portal": {
