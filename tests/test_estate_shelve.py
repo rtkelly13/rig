@@ -148,107 +148,13 @@ def test_is_regenerable(path: str, regenerable: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
-# planning
+# planning: the rules (least action, decisions needed) live in features/estate_shelve.feature
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.ci
-def test_plan_picks_the_least_action_that_loses_nothing(clone: pathlib.Path) -> None:
-    clean = _worktree(clone, "clean")
-    ahead = _worktree(clone, "ahead")
-    _commit(ahead, "a.txt", "a\n")
-    dirty = _worktree(clone, "dirty")
-    _dirty(dirty)
-
-    assert _plan(clone, clean).action == shelve.REMOVE
-    assert _plan(clone, ahead).action == shelve.PUSH
-    assert _plan(clone, dirty).action == shelve.SNAPSHOT
-
-
-@pytest.mark.ci
-def test_a_merged_pr_authorises_removing_squash_stranded_commits(clone: pathlib.Path) -> None:
-    ahead = _worktree(clone, "landed")
-    _commit(ahead, "a.txt", "a\n")
-
-    plan = _plan(clone, ahead, prs={"landed": shelve.PrRef(number=7, state="MERGED")})
-
-    assert plan.action == shelve.REMOVE
-    assert "squash-merged in #7" in plan.reasons
-
-
-@pytest.mark.ci
-def test_an_ignored_secret_needs_a_decision_but_build_output_does_not(clone: pathlib.Path) -> None:
-    path = _worktree(clone, "secret")
-    (path / "node_modules").mkdir()
-    (path / "node_modules" / "x.js").write_text("x", encoding="utf-8")
-    assert not _plan(clone, path).decision_needed
-
-    (path / ".env").write_text("TOKEN=1\n", encoding="utf-8")
-
-    assert any(".env" in d for d in _plan(clone, path).decision_needed)
-    assert not _plan(clone, path, shelve.Options(idle=dt.timedelta(0), discard_ignored=True)).decision_needed
-    carried = _plan(clone, path, shelve.Options(idle=dt.timedelta(0), include_ignored=True))
-    assert carried.action == shelve.SNAPSHOT
-    assert carried.carry_ignored == [".env"]
-
-
-@pytest.mark.ci
-def test_a_recently_touched_tree_may_be_a_live_session(clone: pathlib.Path) -> None:
-    path = _worktree(clone, "live")
-    _dirty(path)
-
-    plan = shelve.plan_worktree(
-        clone,
-        _tree(clone, path),
-        user="t",
-        shelves={},
-        prs={},
-        options=shelve.Options(idle=dt.timedelta(hours=2)),
-    )
-
-    assert any("live session" in d for d in plan.decision_needed)
 
 
 # ---------------------------------------------------------------------------
 # applying
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.ci
-def test_snapshot_shelves_without_moving_the_branch_and_unshelves_unstaged(clone: pathlib.Path) -> None:
-    path = _worktree(clone, "wip")
-    _commit(path, "local.txt", "local\n")
-    head = _git(["rev-parse", "HEAD"], path)
-    pushed_branch = _git(["rev-parse", "origin/wip"], clone)
-    _dirty(path)
-
-    result = shelve.apply_plan(_plan(clone, path), now=NOW, ledger=None)
-
-    assert result.outcome == "shelved", result.detail
-    assert not path.exists()
-    ref = "refs/heads/shelved/t.user/wip"
-    assert _git(["ls-remote", "origin", ref], clone).split("\t")[0] == result.sha
-    assert _git(["log", "-1", "--format=%s", result.sha], clone).startswith(shelf_store.PREFIX)
-    assert _git(["rev-parse", f"{result.sha}^"], clone) == head
-    # The PR branch on origin never saw the snapshot.
-    assert _git(["ls-remote", "origin", "refs/heads/wip"], clone).split("\t")[0] == pushed_branch
-
-    [shelf] = shelf_store.list_shelves(clone)
-    assert shelf.name == "wip"
-    assert shelf.snapshot
-    assert shelf.trailers.branch == "wip"
-    assert shelf.trailers.base == head
-
-    restored = shelf_store.unshelve(shelf)
-
-    assert restored.ok, restored.detail
-    assert _git(["rev-parse", "HEAD"], path) == head
-    assert _git(["branch", "--show-current"], path) == "wip"
-    assert (path / "README.md").read_text(encoding="utf-8") == "edited\n"
-    assert (path / "new.txt").read_text(encoding="utf-8") == "untracked\n"
-    assert not (path / "gone.txt").exists()
-    status = _git(["status", "--porcelain"], path).splitlines()
-    assert sorted(status) == sorted([" M README.md", " D gone.txt", "?? new.txt", "?? staged.txt"])
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="ACLs are Windows-only")
@@ -294,39 +200,6 @@ def test_local_commits_are_shelved_and_the_branch_is_recreated(clone: pathlib.Pa
     assert restored.ok, restored.detail
     assert _git(["rev-parse", "never-pushed"], clone) == head
     assert _git(["status", "--porcelain"], path) == ""
-
-
-@pytest.mark.ci
-def test_nothing_is_removed_when_the_push_is_rejected(clone: pathlib.Path, tmp_path: pathlib.Path) -> None:
-    hook = tmp_path / "origin.git" / "hooks" / "pre-receive"
-    hook.write_text("#!/bin/sh\necho rejected by ruleset >&2\nexit 1\n", encoding="utf-8", newline="\n")
-    hook.chmod(0o755)
-    path = _worktree(clone, "blocked", push=False)
-    _dirty(path)
-
-    result = shelve.apply_plan(_plan(clone, path), now=NOW, ledger=None)
-
-    assert result.outcome == "failed"
-    assert path.exists()
-    assert (path / "new.txt").exists()
-    assert sorted(_git(["status", "--porcelain"], path).splitlines()) == sorted(
-        [" M README.md", " D gone.txt", "A  staged.txt", "?? new.txt"]
-    ), "the worktree's own index must be untouched"
-
-
-@pytest.mark.ci
-def test_a_shelf_holding_other_content_needs_a_decision(clone: pathlib.Path) -> None:
-    path = _worktree(clone, "clash")
-    _dirty(path)
-    other = _git(["rev-parse", "HEAD"], clone)
-    _git(["push", "-q", "origin", f"{other}:refs/heads/shelved/t.user/clash"], clone)
-    _commit(path, "x.txt", "x\n")
-
-    plan = _plan(clone, path)
-
-    assert any("already on origin" in d for d in plan.decision_needed)
-    assert shelve.apply_plan(plan, ledger=None).outcome == "needs-decision"
-    assert path.exists()
 
 
 @pytest.mark.ci

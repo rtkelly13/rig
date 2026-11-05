@@ -110,6 +110,7 @@ dev = [
     "import-linter>=2.15",
     "hypothesis>=6.140",
     "pytest-timeout>=2.3",
+    "pytest-bdd>=8.1.0",
 ]
 
 [tool.importlinter]
