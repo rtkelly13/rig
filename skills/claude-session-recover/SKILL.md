@@ -1,6 +1,6 @@
 ---
 name: claude-session-recover
-description: Triage Claude Code sessions that crashed or were closed (finished, waiting on the user, or hung mid-task) and resume the ones that need it inside the Windows Terminal windows already open, driven by UI Automation. Use when the user says Claude sessions crashed, died, or disappeared after a reboot or OOM, or asks which sessions to reopen, or to resume yesterday's sessions on Windows.
+description: Triage Claude Code sessions that crashed or were closed (finished, waiting on the user, or hung mid-task) and resume the ones that need it inside the Windows Terminal windows already open, driven by UI Automation, or back into the Orca tabs they lived in. Use when the user says Claude sessions crashed, died, or disappeared after a reboot or OOM, says Orca tabs or sessions are missing after a restart, or asks which sessions to reopen, or to resume yesterday's sessions on Windows.
 platforms: [Windows]
 ---
 
@@ -12,6 +12,9 @@ the user works.
 
 The tool is `desktop-manager claude-sessions` (in the shared-utilities repo). Every
 command except `apply` and `recover` is read-only.
+
+**Sessions that lived in Orca tabs** go back into Orca, not Windows Terminal: follow
+[Orca tabs lost at restart](#orca-tabs-lost-at-restart) instead of steps 3 to 5.
 
 ## 1. Gather the facts
 
@@ -212,3 +215,51 @@ the user what it was doing when it died, so they know what to check.
 - A session resumes in the directory it **started** in, even if it moved into a
   worktree later. If `last_dir.exists` is false, the worktree it was working in is
   gone: tell the user before resuming, since the session will expect it.
+
+## Orca tabs lost at restart
+
+On Windows a sign-out can close Orca's agent tabs before Orca knows it is shutting down, and
+Orca saves the closed state (cause and evidence: `docs/orca.md`, "Agent tabs closed by a
+Windows shutdown"). The work machine runs two instances, `%APPDATA%/orca` (work) and
+`%APPDATA%/orca-personal`; check both, since one often loses far more than the other.
+
+1. **Find what each instance lost.** Read-only:
+
+   ```
+   uv run python -I <this skill's folder>/scripts/orca_lost_tabs.py --orca-data "$APPDATA/orca" [--json]
+   ```
+
+   The script ships in this skill's `scripts/` folder and needs only the standard library.
+
+   It compares the newest `profile-state.db.backup.*.db` saved before the running Orca
+   started with the live state, and lists each lost tab with its worktree, agent session id
+   and an `orca terminal create` line. Sessions already open again in a tab are left out.
+   Plain shells are listed without a command; leave them unless the user wants them.
+2. **Triage as in step 2**, using `desktop-manager claude-sessions show <id>` for the
+   session ids it prints. Confirm which to reopen.
+3. **Reopen in the right instance.** From a terminal of the other instance, clear the
+   binding or the CLI refuses with `runtime_source_mismatch`:
+
+   ```
+   env -u ORCA_RUNTIME_SOURCE_ID ORCA_USER_DATA_PATH="$APPDATA/orca" <printed orca terminal create line>
+   ```
+
+   Run the printed lines as given. They reopen each tab in the worktree it sat in, `cd`ing
+   to the session's own folder first when it differs. That matters: `--worktree path:` only
+   takes worktrees Orca has registered, so pointing it at the session's folder fails with
+   `selector_not_found` when that worktree is hidden from the sidebar. Don't hand-edit the
+   paths; backslashes in `--command` get mangled by shell escaping.
+4. **Verify** with `orca terminal list --json` (same `env` prefix): each tab's `preview`
+   should show Claude's prompt, not a `Cannot find path` error or the folder-trust
+   prompt. `orca terminal read --terminal <handle>` shows more. A tab stuck at the trust
+   prompt is the user's to answer. If one went wrong, `orca terminal close --terminal
+   <handle> --tab` and create it again.
+
+Orca keeps only its five newest hourly backups, so the pre-restart one is gone about five
+hours after the restart and the script stops with `no backup saved before this Orca
+started`. Fall back to the `session-exited` lines at the shutdown time in
+`logs/daemon.log` and step 1 of the main flow.
+
+The script only sees tabs the backup holds. Tabs opened after that backup show up as
+`session-created` lines in `logs/daemon.log` after the backup's time; find their sessions
+with `list` above.

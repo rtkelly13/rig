@@ -188,3 +188,66 @@ asked. rig applies updates instead, so dismiss Orca's update prompts.
   still relaunched on the old build).
 - If an update was applied from inside Orca anyway, `restart-app --name "Personal Orca"` or the
   next restore brings the missing profile back.
+
+## Agent tabs closed by a Windows shutdown
+
+**Symptom.** After a restart, some or all of an instance's agent tabs are gone: the worktrees
+are still in the sidebar but their Claude tabs are not, or only a fresh `pwsh` tab is left. One
+instance can lose everything while the other keeps most of its tabs.
+
+**Cause** (Orca 1.4.247, Windows). At sign-out Windows kills the console processes under
+Orca's terminal daemon before Orca's window is told the session is ending. The daemon reports
+each one as `session-exited` with `cause: "exited"` (often code `1073807364`, `0x40010004`),
+the still-running window takes that as the shell ending, closes the tab and saves. The
+`system_session_end` notice arrives a second or two later. Whichever instance hears about more
+exits first loses more tabs; it is a race, not a profile setting. This is Orca's bug, and
+nothing in rig causes or prevents it.
+
+**Evidence**, all under the instance's user-data folder (`%APPDATA%/orca` for work,
+`%APPDATA%/orca-personal` for personal):
+
+- `logs/daemon.log`: a burst of `session-exited` / `"cause":"exited"` at shutdown, before the
+  next `startup`.
+- `logs/main.trace.ndjson`: the `system_session_end` breadcrumb (`reasons: shutdown`) after
+  that burst.
+- `profiles/local-default/profile-state.db`, domain `workspaceSession`:
+  `activeWorktreeIdsOnShutdown` and `unifiedTabs` shrink compared with the newest
+  `profile-state.db.backup.*.db` from before the restart.
+
+**Nothing is lost for good.** The transcripts stay in `~/.claude/projects`, and the backup
+still records each tab's worktree, title and agent session id (`unifiedTabs[].aiVaultTitle`,
+plus `sleepingAgentSessionsByPaneKey[].providerSession` with the session's own `cwd`).
+
+**Recover** with the `claude-session-recover` skill's Orca script, which is read-only:
+
+```bash
+uv run python -I skills/claude-session-recover/scripts/orca_lost_tabs.py --orca-data "$APPDATA/orca"
+```
+
+It compares the newest backup saved before the running Orca started with the live state, skips
+sessions already open again, and prints an `orca terminal create` line per lost agent tab. Each
+line reopens the tab in the worktree it sat in. When the agent session ran in another folder,
+the command `cd`s there first: `--worktree path:` only accepts worktrees Orca has registered,
+and a session started in a worktree the sidebar hides fails with `selector_not_found`.
+
+**Recover the same day.** Orca writes a backup about once an hour and keeps only the newest
+five, so the pre-restart snapshot rotates away roughly five hours after Orca comes back up.
+Once it has, the script stops with `no backup saved before this Orca started`, and the
+fallback is `daemon.log` (`session-exited` at the shutdown time) plus
+`desktop-manager claude-sessions list`.
+
+A tab opened after the newest pre-restart backup is not in it. Check `daemon.log` for
+`session-created` events after the backup's time, and `desktop-manager claude-sessions list`
+for their sessions.
+
+### Driving the other instance's CLI
+
+A terminal Orca launched is bound to it, so pointing `ORCA_USER_DATA_PATH` at the other
+instance is refused with `runtime_source_mismatch`. Clear the binding for that one call:
+
+```bash
+env -u ORCA_RUNTIME_SOURCE_ID ORCA_USER_DATA_PATH="$APPDATA/orca" orca repo list --json
+```
+
+Write paths with forward slashes in `--command`: it is typed into `pwsh`, and backslashes
+picked up shell escaping on the way.
