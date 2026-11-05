@@ -77,8 +77,26 @@ change can give that coverage back. Win32 and UI Automation adapters are left ou
 measurement (`[tool.coverage.run] omit`): the Linux job cannot run them. Keep logic out of
 them. Code that can be tested belongs in a module that stays measured.
 
-On 2026-11-04 the floor started at 76 against a measured 76.9%. Coverage waves raise it by
-package, largest gap first; see the wave plan in the stack that introduced it.
+On 2026-11-04 the floor started at 76 against a measured 76.9%. The first wave (the `estate`
+CLIs) took it to 77, a point under the 78.0% measured locally, because CI's measurement can
+differ from a local one. Reaching 95 means covering about 8,000 of the 10,400 branch-and-line
+units still missed. The remaining waves go by area, largest gap first, and each raises the floor
+in the same pull request:
+
+| Wave | Area | Missed units | Floor after, roughly |
+| --- | --- | ---: | ---: |
+| 1 (done) | `rig/estate` CLIs: `cli.py`, `shelve_cli.py` | 520 | 77 |
+| 2 | `rig/repo_governance` CLIs: `cli_sync`, `cli_audits`, `cli_triage`, `cli_repo_checks` | 1,660 | 81 |
+| 3 | `rig/image_drift`: `cli_gallery`, `cli_analysis`, `server`, `cli_explore` | 1,220 | 84 |
+| 4 | `rig/estate` remainder, `rig/devenv/steps`, `rig/workspace` | 2,230 | 88 |
+| 5 | `rig/otel_stack`, `rig/skills`, `rig/obsidian`; `desktop_manager` `work`, `jobs`, `handlers`, `claude_sessions` | 2,000 | 92 |
+| 6 | `desktop_manager/chrome` and `win32` | 1,310 | 95 |
+
+Wave 6 is the hard one. Much of it is macOS Accessibility and UI-scripting drivers
+(`chrome/drivers/macos_ax.py`, `macos_ui.py`), which the Linux job cannot drive any more than
+the Win32 adapters. Each driver either gets its logic moved behind a fake-able seam and tested,
+or joins the omit list under the same rule as the Win32 adapters. Decide driver by driver.
+Moving the target is not one of the options.
 
 ### Mutation testing
 
