@@ -94,6 +94,41 @@ MIGRATIONS: Sequence[Migration] = (
 )
 
 
+class MigrationNumberingError(RuntimeError):
+    """The migration list, or a database's applied history, is numbered inconsistently."""
+
+
+def validate_migrations(migrations: Sequence[Migration]) -> None:
+    """Require versions 1..N in order, each named ``NNN_<slug>`` after its version."""
+    for expected, migration in enumerate(migrations, start=1):
+        if migration.version != expected:
+            raise MigrationNumberingError(
+                f"migration {migration.name!r} has version {migration.version}; expected {expected}"
+            )
+        prefix = f"{migration.version:03d}_"
+        if not migration.name.startswith(prefix) or len(migration.name) == len(prefix):
+            raise MigrationNumberingError(
+                f"migration version {migration.version} is named {migration.name!r}; "
+                f"its name must start with {prefix!r}"
+            )
+
+
+def _check_applied_history(conn: sqlite3.Connection, migrations: Sequence[Migration]) -> None:
+    """Refuse a database whose applied versions carry different migrations than this code.
+
+    Two branches that each claim the same version leave a database that recorded one of
+    them; the runner would then skip the other forever.
+    """
+    known = {migration.version: migration.name for migration in migrations}
+    for record in get_applied_migrations(conn):
+        expected = known.get(record.version)
+        if expected is not None and expected != record.name:
+            raise MigrationNumberingError(
+                f"database recorded version {record.version} as {record.name!r}, "
+                f"but this code numbers {expected!r} as version {record.version}"
+            )
+
+
 def _init_migrations_table(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
@@ -137,9 +172,12 @@ def get_applied_migrations(conn: sqlite3.Connection) -> list[MigrationRecord]:
 def run_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations in an immediate transaction.
 
-    Returns the count of new migrations applied.
+    Returns the count of new migrations applied. Raises ``MigrationNumberingError``,
+    before changing anything, when the list or the database's history is misnumbered.
     """
+    validate_migrations(MIGRATIONS)
     _init_migrations_table(conn)
+    _check_applied_history(conn, MIGRATIONS)
     current_ver = current_schema_version(conn)
     applied_count = 0
 
