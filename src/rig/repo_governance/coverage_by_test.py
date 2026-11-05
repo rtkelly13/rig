@@ -6,13 +6,19 @@ Reads a ``.coverage`` file recorded with ``--cov-context=test``. For each test i
 - **unique**: of those, lines that no other test executed. Delete the test and these lines
   are no longer run by the suite.
 
-A test with zero unique lines guards nothing another test does not; it is a candidate to merge,
-sharpen or delete. A line with exactly one test is where that test's assertions matter most.
+A test with zero unique lines runs nothing another test does not; it is a candidate to merge or
+sharpen, but check it kills no mutant the others miss before deleting it (docs/test-quality.md).
+A line with exactly one test is where that test's assertions matter most.
 
 ``--group`` sets what counts as one test, and uniqueness is judged against the others at the
 same level: ``item`` (each parametrized case), ``function`` (cases merged) or ``file``. Lines run
-only while modules were imported during collection carry no test context; they are counted
-once, as ``import_only``, and credited to no test.
+only while modules were imported carry no test context; they are counted once, as
+``import_only``, and credited to no test.
+
+**Definition lines are import-only too**, whichever test ran them: module-level statements, class
+bodies, and ``def`` and decorator lines. They run once per process, when a module is first
+imported, so under xdist they land on whichever test imported it first on its worker. They show
+a module was loaded, never what a test checked. ``--keep-definitions`` credits them as recorded.
 
 Usage::
 
@@ -23,6 +29,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import pathlib
 import statistics
@@ -94,15 +101,55 @@ def build(lines: Mapping[Line, Iterable[str]], group: Group = "item") -> Report:
     return Report(tests=stats, tested_lines=tested, import_only=import_only)
 
 
-def read_lines(data: CoverageData, root: pathlib.Path | None = None) -> dict[Line, list[str]]:
-    """Every measured line and the contexts that executed it; paths relative to *root*."""
+def definition_lines(source: str) -> frozenset[int]:
+    """Lines that run when a module is imported, not when its functions are called.
+
+    Module-level statements, class bodies, ``def`` lines, decorators and default arguments.
+    Function bodies are left out, however deeply nested.
+    """
+    found: set[int] = set()
+
+    def visit(nodes: Iterable[ast.stmt]) -> None:
+        for node in nodes:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                found.add(node.lineno)
+                found.update(d.lineno for d in node.decorator_list)
+                defaults = [*node.args.defaults, *node.args.kw_defaults]
+                found.update(d.lineno for d in defaults if d is not None)
+            elif isinstance(node, ast.ClassDef):
+                found.add(node.lineno)
+                found.update(d.lineno for d in node.decorator_list)
+                visit(node.body)
+            else:
+                found.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+
+    visit(ast.parse(source).body)
+    return frozenset(found)
+
+
+def read_lines(
+    data: CoverageData, root: pathlib.Path | None = None, *, keep_definitions: bool = False
+) -> dict[Line, list[str]]:
+    """Every measured line and the contexts that executed it; paths relative to *root*.
+
+    Unless *keep_definitions*, a definition line keeps no test context (see the module docs).
+    A source file that cannot be read keeps its contexts as recorded.
+    """
     found: dict[Line, list[str]] = {}
     for filename in sorted(data.measured_files()):
         path = pathlib.Path(filename)
         name = path.relative_to(root).as_posix() if root and path.is_relative_to(root) else path.as_posix()
+        definitions = frozenset[int]() if keep_definitions else _definitions_of(path)
         for lineno, contexts in data.contexts_by_lineno(filename).items():
-            found[name, lineno] = contexts
+            found[name, lineno] = [""] if lineno in definitions else contexts
     return found
+
+
+def _definitions_of(path: pathlib.Path) -> frozenset[int]:
+    try:
+        return definition_lines(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return frozenset()
 
 
 def summary(report: Report, group: Group) -> list[str]:
@@ -136,6 +183,7 @@ class _Args(argparse.Namespace):
     csv: pathlib.Path | None = None
     root: pathlib.Path = pathlib.Path()
     top: int = 10
+    keep_definitions: bool = False
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -145,6 +193,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--csv", type=pathlib.Path, help="write every test's covered and unique counts here")
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(), help="report paths relative to this")
     parser.add_argument("--top", type=int, default=10, help="tests to list by unique lines")
+    parser.add_argument(
+        "--keep-definitions", action="store_true", help="credit def, class and module-level lines to tests"
+    )
     args = parser.parse_args(argv, namespace=_Args())
 
     if not args.data_file.is_file():
@@ -152,7 +203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     data = CoverageData(str(args.data_file))
     data.read()
-    report = build(read_lines(data, args.root.resolve()), args.group)
+    report = build(read_lines(data, args.root.resolve(), keep_definitions=args.keep_definitions), args.group)
 
     out = sys.stdout
     for line in summary(report, args.group):

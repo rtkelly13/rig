@@ -88,12 +88,13 @@ The first measurement, on 2026-11-05, counted each test function as one test:
 - **38 source files are reached by no test at all.** That is 863 missed statements, and each
   file needs one smoke test through `CliRunner`.
 
-### These numbers are not yet fully repeatable
+### The numbers are repeatable
 
-Two runs with the same Hypothesis seeds gave the same unique counts, but the covered count
-changed for about 2% of tests. Under xdist, which test reaches a lazy import or a cache first
-depends on which worker it lands on. Module-level code and cache warm-up are credited to that
-first test. The fix is in the build order below.
+Two runs used to agree on unique counts, but the covered count moved for about 2% of tests.
+Under xdist, the test that first reaches a lazy import or a cache depends on which worker it
+lands on, and module-level code and cache warm-up were credited to that test. Two fixes removed
+this. Definition lines are import-only in the report, and `tests/conftest.py` clears every `src`
+cache before each test. Two runs now give byte-identical results at every level.
 
 ## Python tooling
 
@@ -108,9 +109,8 @@ first test. The fix is in the build order below.
 
 ## Build order
 
-1. **Make the per-test numbers repeatable.** Import every `src` module before the first test,
-   so that module-level code runs outside any test, and clear caches between tests. The target
-   is zero differences between two runs.
+1. **Make the per-test numbers repeatable.** Done: definition lines are import-only, and caches
+   are cleared between tests.
 2. **Tag each test's size at runtime.** A probe records subprocesses, sockets, filesystem use
    and the modules each test touches. The tag goes into a sidecar file that the report groups
    by. Pytest's `-m` cannot select on it, because the tag is only known after the test runs.
