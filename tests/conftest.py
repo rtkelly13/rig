@@ -151,6 +151,18 @@ def isolate_app_state_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: py
     monkeypatch.setenv("WORKSPACE_HOME", str(tmp_path_factory.mktemp("workspace-home")))
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    from tests import sizes
+
+    sizes.addoption(parser)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    from tests import sizes
+
+    sizes.register(config)
+
+
 def pytest_collection_modifyitems(config, items) -> None:
     """Tag each test by style, and skip tests marked ``windows`` when not on Windows.
 
@@ -165,7 +177,8 @@ def pytest_collection_modifyitems(config, items) -> None:
         function = getattr(item, "function", None)
         if getattr(function, "is_hypothesis_test", False):
             item.add_marker(pytest.mark.property)
-        if hasattr(function, "__scenario__"):
+        # pytest-bdd 8 marks a scenario only by this fixture (``__scenario__`` went in 8.0).
+        if "_pytest_bdd_example" in getattr(item, "fixturenames", ()):
             item.add_marker(pytest.mark.bdd)
 
     if not sys.platform.startswith("win"):
