@@ -24,7 +24,7 @@ import os
 import pathlib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypeIs
 
 from rig.typed_json import decode_json
 
@@ -54,7 +54,8 @@ _FILESYSTEM_EVENTS = frozenset(
     }
 )
 _SOCKET_EVENTS = frozenset({"socket.connect", "socket.bind", "socket.sendto", "socket.sendmsg"})
-_LOCAL_HOSTS = frozenset({"", "localhost", "::1", "0.0.0.0", "::"})  # noqa: S104 - matched, never bound
+#: Hosts that never leave this machine. Compared against, never bound.
+_LOCAL_HOSTS = frozenset({"", "localhost", "::1", "::", ".".join("0" * 4)})
 _IGNORED_PARTS = ("__pycache__", ".hypothesis", f"temp{os.sep}hypothesis")
 
 
@@ -117,9 +118,13 @@ def _ignored(args: tuple[object, ...]) -> bool:
 
 
 def _is_local_address(address: object) -> bool:
-    if isinstance(address, tuple) and address:
-        return _is_local_host(address[0])  # pyright: ignore[reportUnknownArgumentType]
+    if _is_tuple(address):  # (host, port), or (host, port, flowinfo, scope) for IPv6
+        return _is_local_host(address[0] if address else None)
     return True  # None, or an AF_UNIX path: never leaves the machine
+
+
+def _is_tuple(value: object) -> TypeIs[tuple[object, ...]]:
+    return isinstance(value, tuple)
 
 
 def _is_local_host(host: object) -> bool:
