@@ -127,6 +127,55 @@ def restart_app(
 
 
 @requires(Platform.WINDOWS)
+def update_orca(
+    config: Path = typer.Option(
+        None,
+        "--config",
+        help="Path to the workspace JSON plan.",
+    ),
+    close_timeout: float = typer.Option(
+        60.0,
+        "--close-timeout",
+        help="Seconds to let Orca quit gracefully (it saves sessions on quit) before force-killing it.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without closing or installing."),
+) -> None:
+    """Apply a staged Orca update and relaunch every Orca profile in its planned placement.
+
+    Orca's own "restart to update" relaunches only the profile that ran it. This closes
+    every Orca window, installs the staged build silently, and relaunches each enabled
+    Orca entry in the plan. Exits 0 with nothing to do when Orca is already up to date.
+    """
+    from desktop_manager.orca_update import update_orca as run_update
+    from desktop_manager.windows_workspace import (
+        clear_virtual_desktop_event_callback,
+        create_restore_run_logger,
+        load_plan,
+        set_virtual_desktop_event_callback,
+    )
+
+    config_path = config or config_option()
+    if not config_path.exists():
+        console.print(f"[red]Config not found:[/red] {config_path}")
+        raise typer.Exit(code=1)
+
+    plan = load_plan(config_path)
+    logger = None if dry_run else create_restore_run_logger(config_path)
+    set_virtual_desktop_event_callback(virtual_desktop_event_callback(logger))
+    try:
+        result = run_update(plan, dry_run=dry_run, logger=logger, close_timeout_seconds=close_timeout)
+    finally:
+        clear_virtual_desktop_event_callback()
+
+    for action in result.actions:
+        console.print(console_safe_text(action))
+    if logger is not None:
+        console.print(f"\n[dim]Log:[/dim] {logger.run_log_path}")
+    if not result.ok:
+        raise typer.Exit(code=1)
+
+
+@requires(Platform.WINDOWS)
 def launch_file(
     entry_file: Path = typer.Option(..., "--entry-file", help="Path to a JSON file containing one launch entry."),
     config: Path | None = typer.Option(

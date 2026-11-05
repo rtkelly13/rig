@@ -116,6 +116,7 @@ regenerate it with `uv run python -m shared_utilities.platform_table --write`.
 | `desktop-manager workspace status` | Windows |
 | `desktop-manager workspace sync-desktops` | Windows |
 | `desktop-manager workspace test-item` | Windows |
+| `desktop-manager workspace update-orca` | Windows |
 | `desktop-manager workspace wire-machine` | Windows |
 
 <!-- platform-table:end -->

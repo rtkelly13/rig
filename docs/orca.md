@@ -159,3 +159,32 @@ table of `warp.sqlite` under `~/Library/Group Containers/*.dev.warp/`.
 
 A first launch in a new folder stops at the agent's "trust this folder" prompt; answer it
 in the tab.
+
+## Updates
+
+On the Work desktop two Orca profiles run side by side: `Work Orca` on the default profile and
+`Personal Orca` on `--user-data-dir=%APPDATA%\orca-personal`. Orca's in-app "restart to update"
+runs the NSIS installer, which closes *every* `Orca.exe` but relaunches only the profile that
+asked. rig applies updates instead, so dismiss Orca's update prompts.
+
+- electron-updater stages each download in `%LOCALAPPDATA%\orca-updater\pending\`
+  (`update-info.json` and `orca-windows-setup.exe`) and never clears it after installing. An update
+  is pending only when the installer's file version is newer than the installed build (the
+  per-user Uninstall entry's `DisplayVersion`).
+- **At restore**, before any window is inventoried, a pending update is installed silently
+  (`--updated /S`, after checking the recorded SHA-512) when no Orca is running. The restore then
+  launches both profiles as usual. With Orca already running the update stays staged and the run
+  log points at the command below.
+- **On demand**:
+
+  ```bash
+  uv run desktop-manager workspace update-orca --config <plan> [--dry-run] [--close-timeout 60]
+  ```
+
+  It asks every Orca window to close and waits (Orca saves sessions as it quits) before
+  force-killing survivors, waits out any installer Orca started itself on quit, installs if still
+  behind, then relaunches every enabled Orca entry in its planned placement, Work before Personal.
+  It exits 0 with nothing to do when Orca is current, and 1 when the installer failed (Orca is
+  still relaunched on the old build).
+- If an update was applied from inside Orca anyway, `restart-app --name "Personal Orca"` or the
+  next restore brings the missing profile back.

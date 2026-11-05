@@ -275,6 +275,30 @@ def running_process_names() -> set[str]:
     return names
 
 
+def process_ids_for_image_name(process_name: str) -> set[int]:
+    """PIDs of every queryable process with this image name, windowed or not.
+
+    Unlike ``process_ids_for_process_name`` this also returns helper and
+    background processes, which is what a full shutdown has to wait for.
+    """
+    win32.ensure_windows()
+    import win32process
+
+    target = process_name.casefold()
+    try:
+        pids = [int(pid) for pid in win32process.EnumProcesses()]
+    except WIN32_ERRORS:
+        return set()
+    matches: set[int] = set()
+    for pid in pids:
+        if pid == 0:
+            continue
+        name = get_process_details(pid).name
+        if name and name.casefold() == target:
+            matches.add(pid)
+    return matches
+
+
 def is_process_running(process_name: str) -> bool:
     """True when a process with this image name exists, with or without a window."""
     return process_name.casefold() in running_process_names()

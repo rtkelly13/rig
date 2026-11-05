@@ -39,6 +39,9 @@ uv run desktop-manager workspace restore --desktop Work   # restore one desktop 
 - Before inventorying windows, restore applies or waits out a staged Warp update.
   A plan that launches no Warp window, for example with `warp-terminals` off, skips
   the check.
+- The same phase installs a staged Orca update while no Orca is running, so the
+  restore then launches both Orca profiles on the new build. With Orca running it
+  stays staged for `workspace update-orca` (see [Orca updates](../orca.md#updates)).
 
 ## One app or one window
 

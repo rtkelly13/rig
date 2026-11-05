@@ -18,7 +18,7 @@ from desktop_manager.chrome.cli import chrome_tabs_app
 from desktop_manager.chrome.traces_cli import traces_app
 from desktop_manager.claude_sessions.cli import claude_sessions_app
 from desktop_manager.cli_align import align
-from desktop_manager.cli_apps import detect_app, launch_file, restart_app, test_item
+from desktop_manager.cli_apps import detect_app, launch_file, restart_app, test_item, update_orca
 from desktop_manager.cli_common import (
     config_option,
     console,
@@ -709,6 +709,7 @@ workspace_app.command(name="ensure-desktops")(name_desktops)
 workspace_app.command(name="sync-desktops")(name_desktops)
 workspace_app.command(name="test-item")(test_item)
 workspace_app.command(name="restart-app")(restart_app)
+workspace_app.command(name="update-orca")(update_orca)
 workspace_app.command(name="launch-file")(launch_file)
 workspace_app.command(name="detect-app")(detect_app)
 workspace_app.command(name="projects")(workspace_projects)
