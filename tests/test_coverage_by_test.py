@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import pathlib
 
 import pytest
@@ -177,3 +178,73 @@ def test_a_definition_line_is_import_only_whichever_test_recorded_it(
     assert by_default.splitlines()[1:] == ["tests/a.py::test_a,2,2", "tests/a.py::test_b,1,1"]
     assert kept.splitlines()[1:] == ["tests/a.py::test_a,4,4", "tests/a.py::test_b,1,1"]
     assert "2 more run only at import." in capsys.readouterr().out
+
+
+def _sizes(path: pathlib.Path, rows: dict[str, tuple[str, str]]) -> pathlib.Path:
+    path.write_text(
+        json.dumps({t: {"style": st_, "size": sz, "resources": [], "duration": 0.0} for t, (st_, sz) in rows.items()}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_sizes_add_a_style_and_size_to_every_test_and_a_line_per_kind(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _record(
+        tmp_path / ".coverage",
+        tmp_path / "m.py",
+        {
+            "tests/a.py::test_p[1]|run": [1, 2],
+            "tests/a.py::test_p[2]|run": [2],
+            "tests/a.py::test_q|run": [2, 3],
+            "tests/b.py::test_r|run": [4],
+        },
+    )
+    sizes = _sizes(
+        tmp_path / "sizes.json",
+        {
+            "tests/a.py::test_p[1]": ("example", "small"),
+            "tests/a.py::test_p[2]": ("example", "medium"),
+            "tests/a.py::test_q": ("property", "small"),
+        },
+    )
+    out = tmp_path / "by-function.csv"
+
+    code = main([str(tmp_path / ".coverage"), "--group", "function", "--sizes", str(sizes), "--csv", str(out)])
+
+    assert code == 0
+    with out.open(encoding="utf-8", newline="") as handle:
+        assert sorted(csv.reader(handle)) == sorted(
+            [
+                ["test", "covered", "unique", "style", "size"],
+                ["tests/a.py::test_p", "2", "1", "example", "medium"],
+                ["tests/a.py::test_q", "2", "1", "property", "small"],
+                ["tests/b.py::test_r", "1", "1", "unknown", "unknown"],
+            ]
+        )
+    printed = capsys.readouterr().out
+    assert "By style and size" in printed
+    assert any(line.split()[:3] == ["example", "medium", "1"] for line in printed.splitlines())
+
+
+def test_a_file_mixing_styles_is_mixed_and_takes_its_largest_size(tmp_path: pathlib.Path) -> None:
+    _record(tmp_path / ".coverage", tmp_path / "m.py", {"tests/a.py::test_p|run": [1], "tests/a.py::test_q|run": [2]})
+    sizes = _sizes(
+        tmp_path / "sizes.json",
+        {"tests/a.py::test_p": ("example", "large"), "tests/a.py::test_q": ("bdd", "small")},
+    )
+    out = tmp_path / "by-file.csv"
+
+    main([str(tmp_path / ".coverage"), "--group", "file", "--sizes", str(sizes), "--csv", str(out)])
+
+    assert out.read_text(encoding="utf-8").splitlines()[1] == "tests/a.py,2,2,mixed,large"
+
+
+def test_main_with_a_missing_sizes_file_says_how_to_record_one(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _record(tmp_path / ".coverage", tmp_path / "m.py", {"tests/a.py::test_p|run": [1]})
+
+    assert main([str(tmp_path / ".coverage"), "--sizes", str(tmp_path / "nope.json")]) == 2
+    assert "--record-sizes" in capsys.readouterr().err

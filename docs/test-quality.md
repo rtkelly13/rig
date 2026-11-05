@@ -36,10 +36,10 @@ A test has two independent properties: its **style**, which is how it is written
 
 - **Style** is example, property (Hypothesis) or bdd (pytest-bdd). `tests/conftest.py` tags
   property and bdd tests automatically. Everything else is an example test.
-- **Size** follows Google's definitions:
-  - **small**: one process, with no subprocess, network or real filesystem;
-  - **medium**: localhost only;
-  - **large**: anything wider.
+- **Size** follows Google's definitions, as `rig.repo_governance.size_probe` applies them:
+  - **small**: one process, with no subprocess, filesystem write or socket;
+  - **medium**: subprocesses, filesystem writes or localhost sockets;
+  - **large**: a socket to another machine, or the `integration` marker (a live desktop).
 
 Classify by the size a test actually uses, not by what its author intended.
 Trautsch & Grabowski (ICST 2017)† found that Python developers overestimate how many unit
@@ -72,6 +72,7 @@ their execution traces. rig's per-test coverage data gives each scenario exactly
 |:--|:--|:--|
 | Line and branch coverage, ratcheting towards 95% | pytest-cov with `rig.repo_governance.coverage_floor` | Every CI run ([testing.md](testing.md)) |
 | Lines covered and unique lines for each test | `rig.repo_governance.coverage_by_test` | Every CI run: a job summary plus the `coverage-by-test` artifact |
+| Style and size of each test | `pytest --record-sizes PATH`, joined by `coverage_by_test --sizes PATH` | Every CI run: a table by style and size in the job summary, and `style`/`size` columns in the CSVs |
 | Mutation score | `uv run --with mutmut mutmut run` | On demand |
 
 The first measurement, on 2026-11-05, counted each test function as one test:
@@ -96,6 +97,19 @@ lands on, and module-level code and cache warm-up were credited to that test. Tw
 this. Definition lines are import-only in the report, and `tests/conftest.py` clears every `src`
 cache before each test. Two runs now give byte-identical results at every level.
 
+### Sizes, measured
+
+`--record-sizes` installs an audit hook (PEP 578) and records what each test's body does. Fixture
+setup is left out, so a `tmp_path` a test never writes to does not make it medium. On 2026-11-05:
+
+- **About 70% of tests are small and 29% medium.** Most medium tests only write files; 179 also
+  start a subprocess, usually `git`.
+- **One test reaches the internet.** `test_cli_packages_status_and_artifacts_alias` resolves
+  `registry.npmjs.org` on every run. It is large, unhermetic, and next in line to fake.
+- **There are 19 property tests and 12 BDD scenarios.** The `bdd` marker had selected nothing:
+  pytest-bdd 8 dropped the `__scenario__` attribute that `conftest.py` looked for. A test now
+  checks that both derived markers reach the suite's own tests.
+
 ## Python tooling
 
 | Measure | Tool |
@@ -111,9 +125,9 @@ cache before each test. Two runs now give byte-identical results at every level.
 
 1. **Make the per-test numbers repeatable.** Done: definition lines are import-only, and caches
    are cleared between tests.
-2. **Tag each test's size at runtime.** A probe records subprocesses, sockets, filesystem use
-   and the modules each test touches. The tag goes into a sidecar file that the report groups
-   by. Pytest's `-m` cannot select on it, because the tag is only known after the test runs.
+2. **Tag each test's size at runtime.** Done: `--record-sizes` writes a sidecar file and
+   `coverage_by_test --sizes` groups by it. Pytest's `-m` cannot select on size, because it is
+   only known after the test runs.
 3. **Build a detector for pseudo-tested functions.** Use the coverage data to choose which
    tests to rerun.
 4. **Map each test to the mutants it kills.** Run mutmut 3 as a scheduled CI job, not on

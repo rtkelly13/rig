@@ -57,6 +57,7 @@ Each measure answers a different question. None of them is a target on its own.
 |:--------|:--------|:--------|
 | Line + branch coverage | What code runs at all? | `uv run pytest --cov=src` (`branch = true` is on; the floor is a ratchet, below) |
 | Per-test footprint | How many lines does each test execute, and how many does no other test? | `uv run pytest --cov=src --cov-context=test`, then `uv run python -m rig.repo_governance.coverage_by_test` |
+| Style and size | Is each test example, property or bdd, and small, medium or large by what it actually ran? | Add `--record-sizes temp/sizes.json` to that pytest run and `--sizes temp/sizes.json` to the report ([test-quality.md](test-quality.md#classifying-tests)) |
 | **Mutation score** | **Would the tests notice if this code were wrong?** | `uv run --with mutmut mutmut run`, then `uv run --with mutmut mutmut results` |
 
 Coverage says code was *executed*. Mutation testing says it was *checked*. In the 2026-11-04

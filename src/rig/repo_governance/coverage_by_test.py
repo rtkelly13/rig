@@ -24,6 +24,9 @@ Usage::
 
     uv run pytest -n auto --cov=src --cov-context=test --cov-report=
     uv run python -m rig.repo_governance.coverage_by_test .coverage --csv temp/coverage-by-test.csv
+
+Add ``--record-sizes temp/sizes.json`` to the pytest run and ``--sizes temp/sizes.json`` here to
+split every number by style (example, property, bdd) and size (small, medium, large).
 """
 
 from __future__ import annotations
@@ -40,6 +43,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from coverage import CoverageData
+
+from rig.repo_governance.size_probe import Row, largest, read_rows
 
 Group = Literal["item", "function", "file"]
 GROUPS: tuple[Group, ...] = ("item", "function", "file")
@@ -152,6 +157,49 @@ def _definitions_of(path: pathlib.Path) -> frozenset[int]:
         return frozenset()
 
 
+@dataclass(frozen=True, slots=True)
+class Kind:
+    """A test's style and size, from a ``--record-sizes`` file (docs/test-quality.md)."""
+
+    style: str
+    size: str
+
+
+_UNKNOWN = Kind("unknown", "unknown")
+
+
+def kinds(report: Report, rows: Mapping[str, Row], group: Group) -> dict[str, Kind]:
+    """Each test's kind. A grouped test takes the largest size of its cases, and its style is
+    "mixed" when they differ. A test with no row is "unknown": it was skipped, or not recorded."""
+    cases: dict[str, list[Row]] = {}
+    for nodeid, row in rows.items():
+        cases.setdefault(owner(nodeid, group), []).append(row)
+    found: dict[str, Kind] = {}
+    for test in report.tests:
+        mine = cases.get(test.test, [])
+        styles = {r.style for r in mine}
+        found[test.test] = Kind(
+            style=styles.pop() if len(styles) == 1 else ("mixed" if styles else "unknown"),
+            size=largest([r.size for r in mine]) if mine else "unknown",
+        )
+    return found
+
+
+def by_kind(report: Report, found: Mapping[str, Kind]) -> list[str]:
+    """One line per style and size: how many tests, their median footprint, and how many own nothing."""
+    groups: dict[Kind, list[Footprint]] = {}
+    for test in report.tests:
+        groups.setdefault(found.get(test.test, _UNKNOWN), []).append(test)
+    lines = [f"{'style':<9} {'size':<8} {'tests':>6} {'covered':>8} {'unique':>7} {'no unique':>10}"]
+    for kind, tests in sorted(groups.items(), key=lambda item: (item[0].style, item[0].size)):
+        zero = sum(t.unique == 0 for t in tests)
+        lines.append(
+            f"{kind.style:<9} {kind.size:<8} {len(tests):>6} {statistics.median(t.covered for t in tests):>8g} "
+            f"{statistics.median(t.unique for t in tests):>7g} {zero / len(tests):>10.0%}"
+        )
+    return lines
+
+
 def summary(report: Report, group: Group) -> list[str]:
     """A short reading of the report, for a terminal or a job summary."""
     tests = report.tests
@@ -169,12 +217,18 @@ def summary(report: Report, group: Group) -> list[str]:
     ]
 
 
-def write_csv(report: Report, out: pathlib.Path) -> None:
+def write_csv(report: Report, out: pathlib.Path, found: Mapping[str, Kind] | None = None) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["test", "covered", "unique"])
-        writer.writerows([t.test, t.covered, t.unique] for t in report.tests)
+        if found is None:
+            writer.writerow(["test", "covered", "unique"])
+            writer.writerows([t.test, t.covered, t.unique] for t in report.tests)
+            return
+        writer.writerow(["test", "covered", "unique", "style", "size"])
+        for t in report.tests:
+            kind = found.get(t.test, _UNKNOWN)
+            writer.writerow([t.test, t.covered, t.unique, kind.style, kind.size])
 
 
 class _Args(argparse.Namespace):
@@ -184,6 +238,7 @@ class _Args(argparse.Namespace):
     root: pathlib.Path = pathlib.Path()
     top: int = 10
     keep_definitions: bool = False
+    sizes: pathlib.Path | None = None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -196,24 +251,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--keep-definitions", action="store_true", help="credit def, class and module-level lines to tests"
     )
+    parser.add_argument("--sizes", type=pathlib.Path, help="a pytest --record-sizes file: add style and size")
     args = parser.parse_args(argv, namespace=_Args())
 
     if not args.data_file.is_file():
         sys.stderr.write(f"{args.data_file} not found. Run pytest with --cov --cov-context=test first.\n")
         return 2
+    if args.sizes and not args.sizes.is_file():
+        sys.stderr.write(f"{args.sizes} not found. Run pytest with --record-sizes first.\n")
+        return 2
     data = CoverageData(str(args.data_file))
     data.read()
     report = build(read_lines(data, args.root.resolve(), keep_definitions=args.keep_definitions), args.group)
 
+    found = kinds(report, read_rows(args.sizes), args.group) if args.sizes else None
+
     out = sys.stdout
     for line in summary(report, args.group):
         out.write(line + "\n")
+    if found is not None and report.tests:
+        out.write("\nBy style and size (medians per test):\n")
+        for line in by_kind(report, found):
+            out.write("  " + line + "\n")
     if report.tests and args.top:
         out.write("\nMost unique lines:\n")
         for stat in report.tests[: args.top]:
             out.write(f"  {stat.unique:6d} unique {stat.covered:6d} covered  {stat.test}\n")
     if args.csv:
-        write_csv(report, args.csv)
+        write_csv(report, args.csv, found)
         out.write(f"\nEvery test: {args.csv.as_posix()}\n")
     return 0
 
