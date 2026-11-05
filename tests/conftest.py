@@ -33,6 +33,40 @@ settings.register_profile(
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE") or ("ci" if os.environ.get("CI") else "dev"))
 
 
+_SRC_PACKAGES = tuple(f"{p.name}." for p in (_REPO_ROOT / "src").iterdir() if p.is_dir())
+_caches: dict[int, list[object]] = {}
+
+
+def _src_caches() -> list[object]:
+    """Every ``functools.cache``/``lru_cache`` defined in a ``src`` module imported so far.
+
+    Rescanned only when ``sys.modules`` has grown, so the per-test cost is a length check.
+    """
+    seen = len(sys.modules)
+    if seen not in _caches:
+        _caches.clear()
+        _caches[seen] = [
+            value
+            for name, module in list(sys.modules.items())
+            if name.startswith(_SRC_PACKAGES)
+            for value in list(vars(module).values())
+            if hasattr(value, "cache_clear") and getattr(value, "__module__", None) == name
+        ]
+    return _caches[seen]
+
+
+@pytest.fixture(autouse=True)
+def clear_src_caches() -> None:
+    """Start every test with empty ``src`` caches.
+
+    A test should not pass or fail because another test warmed a cache first. It also keeps
+    per-test coverage repeatable: without this, a cached body is credited to whichever test
+    happened to call it first on its xdist worker.
+    """
+    for cached in _src_caches():
+        cached.cache_clear()  # pyright: ignore[reportAttributeAccessIssue]
+
+
 @pytest.fixture(autouse=True)
 def forbid_real_virtual_desktop_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail any test that renames or removes a real Windows virtual desktop.

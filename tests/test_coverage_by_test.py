@@ -10,7 +10,7 @@ from coverage import CoverageData
 from hypothesis import given
 from hypothesis import strategies as st
 
-from rig.repo_governance.coverage_by_test import GROUPS, Footprint, Group, build, main, owner
+from rig.repo_governance.coverage_by_test import GROUPS, Footprint, Group, build, definition_lines, main, owner
 
 pytestmark = pytest.mark.ci
 
@@ -129,3 +129,51 @@ def test_main_on_data_without_contexts_says_so(tmp_path: pathlib.Path, capsys: p
 
     assert main([str(tmp_path / ".coverage")]) == 0
     assert "No test contexts" in capsys.readouterr().out
+
+
+DEFINITIONS = """\
+import os
+
+LIMIT = (
+    3
+)
+
+
+@decorator
+def outer(x=os.sep):
+    y = x
+
+    def inner():
+        return y
+
+    return inner
+
+
+class Thing:
+    size = 2
+
+    def method(self):
+        return self.size
+"""
+
+
+def test_definition_lines_are_what_runs_at_import_and_never_a_function_body() -> None:
+    assert definition_lines(DEFINITIONS) == {1, 3, 4, 5, 8, 9, 18, 19, 21}
+
+
+def test_a_definition_line_is_import_only_whichever_test_recorded_it(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "m.py"
+    source.write_text(DEFINITIONS, encoding="utf-8")
+    _record(tmp_path / ".coverage", source, {"tests/a.py::test_a|run": [1, 9, 10, 16], "tests/a.py::test_b|run": [22]})
+    out = tmp_path / "by-test.csv"
+
+    main([str(tmp_path / ".coverage"), "--root", str(tmp_path), "--csv", str(out)])
+    by_default = out.read_text(encoding="utf-8")
+    main([str(tmp_path / ".coverage"), "--root", str(tmp_path), "--csv", str(out), "--keep-definitions"])
+    kept = out.read_text(encoding="utf-8")
+
+    assert by_default.splitlines()[1:] == ["tests/a.py::test_a,2,2", "tests/a.py::test_b,1,1"]
+    assert kept.splitlines()[1:] == ["tests/a.py::test_a,4,4", "tests/a.py::test_b,1,1"]
+    assert "2 more run only at import." in capsys.readouterr().out
