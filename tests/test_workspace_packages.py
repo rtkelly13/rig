@@ -638,6 +638,11 @@ def test_format_relative_age() -> None:
 
 
 def test_cli_packages_status_and_artifacts_alias(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The registry is faked: this test used to resolve registry.npmjs.org on every run.
+    routes = _npm_routes("11708460")
+    monkeypatch.setattr(
+        packages_cli, "LiveFetcher", lambda: LiveFetcher(client=httpx.Client(transport=_transport(routes)))
+    )
     cfg = tmp_path / "managed.json"
     cfg.write_text(
         json.dumps(
@@ -649,7 +654,7 @@ def test_cli_packages_status_and_artifacts_alias(tmp_path: pathlib.Path, monkeyp
                         "packages": [
                             {
                                 "registry": "npm",
-                                "name": "@rtkelly-labs/design-system",
+                                "name": "@s/pkg",
                                 "manifest": "package.json",
                                 "workflow": "publish.yml",
                             }
@@ -666,7 +671,8 @@ def test_cli_packages_status_and_artifacts_alias(tmp_path: pathlib.Path, monkeyp
     assert res.exit_code == 0
     payload = json.loads(res.stdout)
     assert len(payload) == 1
-    assert payload[0]["package"] == "@rtkelly-labs/design-system"
+    assert payload[0]["package"] == "@s/pkg"
+    assert payload[0]["latest_version"] == "0.12.0"
 
     # Test 'workspace artifacts --json'
     res_artifacts = runner.invoke(app, ["artifacts", "--config", str(cfg), "--json"])
