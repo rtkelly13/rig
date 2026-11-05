@@ -33,6 +33,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [feature-flags.md](feature-flags.md) | Switching a feature on or off across rig tools: `rig flags`, defaults and overrides in `rig.db` |
 | [observability.md](observability.md) | Adding or reading traces from the CLI tools |
 | [otel-stack.md](otel-stack.md) | The always-on local OTLP collector on 4317/4318: install, startup job, 7-day files, forwarding |
+| [mail.md](mail.md) | Gmail triage: where the untracked rules, their Drive backup and the Apps Script live; recovery |
 | [orca.md](orca.md) | `workspace orca doctor/sync`: agent launch flags, worktree folders and per-repo setup |
 | [obs-recording.md](obs-recording.md) | Recording a live talk with OBS |
 | [bootable-usb-windows.md](bootable-usb-windows.md) | Rewriting an Ubuntu LTS install stick from Windows |
