@@ -51,16 +51,50 @@ reproducible: replay one locally with `HYPOTHESIS_PROFILE=ci`.
 ## Measuring test quality
 
 Each measure answers a different question. None of them is a target on its own.
+[test-quality.md](test-quality.md) has the evidence behind each measure and how each type of test is scored.
 
 | Measure | Answers | Command |
 |:--------|:--------|:--------|
 | Line + branch coverage | What code runs at all? | `uv run pytest --cov=src` (`branch = true` is on; the floor is a ratchet, below) |
-| Per-test contexts | Which tests reach each line, and which lines does only one test guard? | `uv run pytest --cov=src --cov-context=test`, then query `.coverage` |
+| Per-test footprint | How many lines does each test execute, and how many does no other test? | `uv run pytest --cov=src --cov-context=test`, then `uv run python -m rig.repo_governance.coverage_by_test` |
 | **Mutation score** | **Would the tests notice if this code were wrong?** | `uv run --with mutmut mutmut run`, then `uv run --with mutmut mutmut results` |
 
 Coverage says code was *executed*. Mutation testing says it was *checked*. In the 2026-11-04
 baseline, `gitignore_manager.py` had 96% line coverage and a 61% mutation score. Its tests ran
 nearly every line and asserted on little of it.
+
+### Per-test footprint: covered and unique lines
+
+`rig.repo_governance.coverage_by_test` reads a `.coverage` file recorded with
+`--cov-context=test`. For every test it reports two numbers:
+
+- **covered**: the distinct source lines the test executes, counting setup, call and teardown;
+- **unique**: the lines among those that no other test executes. If the test is deleted, the suite
+  stops running exactly those lines.
+
+```
+uv run pytest -n auto --cov=src --cov-context=test --cov-report=
+uv run python -m rig.repo_governance.coverage_by_test --group function --csv temp/by-test.csv
+```
+
+`--group` sets the unit that counts as one test: `item` (each parametrized case), `function`
+(all cases together) or `file`. Uniqueness is judged against other units at the same level.
+Lines that run only while modules are imported for collection count as `import_only` and are
+credited to no test. CI writes the function-level summary to the job summary and uploads all
+three levels as the `coverage-by-test` artifact. Recording contexts adds no measurable time.
+
+How to read the numbers:
+
+- **Zero unique, large covered:** the test reaches only code that other tests already reach. It
+  is a candidate to fold into a parametrized sibling or delete. Check its assertions before you
+  delete it, because coverage counts execution, not checking.
+- **Zero unique, small covered, on pure code:** this is expected for property tests and
+  pure-helper tests. They target a function that a larger test also executes, but they check far
+  more inputs. Mutation score is the right judge for these, not uniqueness.
+- **Many unique lines:** this test is the only one guarding those lines, so its assertions are
+  the only defence. Look there first when you sharpen assertions.
+- **High covered, few unique, many such tests in one file:** each test pays for the same setup
+  repeatedly. One shared fixture plus focused assertions usually does the same job for less.
 
 ### The coverage floor is a ratchet towards 95%
 

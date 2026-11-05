@@ -157,7 +157,7 @@ jobs:
         run: uv run playwright install --with-deps chromium
       - name: Run tests with coverage
         run: |
-          uv run pytest -n auto --durations=15 --cov=src --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing
+          uv run pytest -n auto --durations=15 --cov=src --cov-context=test --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing
 
       # Line + branch coverage. The floor is [tool.coverage.report] fail_under in pyproject.toml
       # (pytest-cov already fails the run below it),
@@ -174,6 +174,27 @@ jobs:
             -H "Accept: application/vnd.github.raw" > base-pyproject.toml
       - name: Coverage floor ratchet
         run: uv run python -m rig.repo_governance.coverage_floor coverage.json --base-pyproject base-pyproject.toml
+
+      # Per-test footprint: lines each test executes, and lines no other test does. A test with no
+      # unique lines is a candidate to merge, sharpen or delete (docs/testing.md).
+      - name: Coverage by test
+        if: always() && hashFiles('.coverage') != ''
+        run: |
+          {
+            echo '## Coverage by test'
+            echo '```'
+            uv run python -m rig.repo_governance.coverage_by_test .coverage --group function --top 15 --csv coverage-by-test/function.csv
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run python -m rig.repo_governance.coverage_by_test .coverage --group item --top 0 --csv coverage-by-test/item.csv
+          uv run python -m rig.repo_governance.coverage_by_test .coverage --group file --top 0 --csv coverage-by-test/file.csv
+      - name: Upload coverage by test
+        if: always() && hashFiles('coverage-by-test/*.csv') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-by-test
+          path: coverage-by-test/
+          retention-days: 14
 
       - name: Generate Sticky Coverage Comment Markdown
         if: github.event_name == 'pull_request'
