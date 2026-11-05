@@ -391,9 +391,28 @@ end_of_line = "lf"
 
 [tool.coverage.run]
 source = ["src"]
-omit = ["*/__init__.py", "*/__pycache__/*"]
+branch = true
+omit = [
+    "*/__init__.py",
+    "*/__pycache__/*",
+    # Win32 and UI Automation adapters: they only drive the live Windows desktop, so the Linux
+    # job cannot run them and they would sit in its denominator as permanent misses. Keep logic
+    # out of them; anything testable belongs in a module that stays measured here.
+    "src/desktop_manager/chrome/input_windows.py",
+    "src/desktop_manager/chrome/uia.py",
+    "src/desktop_manager/chrome/uia_core.py",
+    "src/desktop_manager/claude_sessions/wt_uia.py",
+    "src/desktop_manager/display_guard_windows.py",
+    "src/desktop_manager/jobs/session_windows.py",
+    "src/desktop_manager/service_installer.py",
+    "src/desktop_manager/win32/align_ports.py",
+    "src/desktop_manager/win32/inventory.py",
+]
 
 [tool.coverage.report]
+# The floor. A ratchet (rig.repo_governance.coverage_floor, run in CI) stops it falling and
+# makes it follow coverage up to [tool.rig.coverage_ratchet] target. See docs/testing.md.
+fail_under = 76
 show_missing = true
 skip_covered = true
 exclude_lines = [
@@ -403,6 +422,10 @@ exclude_lines = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
 ]
+
+[tool.rig.coverage_ratchet]
+target = 95  # the hard floor this ratchets towards
+slack = 2  # points coverage may sit above the floor before the floor must rise
 
 # Mutation testing: `uv run --with mutmut mutmut run`, then `... mutmut results`. Scoped to
 # pure, invariant-rich modules whose tests run in seconds; widen one module at a time and keep

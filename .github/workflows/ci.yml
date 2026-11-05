@@ -159,9 +159,21 @@ jobs:
         run: |
           uv run pytest -n auto --durations=15 --cov=src --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing
 
-      - name: Enforce overall coverage threshold (>=40%)
+      # Line + branch coverage. The floor is [tool.coverage.report] fail_under in pyproject.toml
+      # (pytest-cov already fails the run below it),
+      # and coverage_floor makes it a ratchet towards 95%: it never falls, and it must rise once
+      # coverage passes it by more than the slack. Coverage shows what runs, not what is
+      # checked; mutation score covers that (docs/testing.md).
+      - name: Fetch the base branch's coverage floor
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          uv run coverage report --fail-under=40
+          gh api "repos/${GITHUB_REPOSITORY}/contents/pyproject.toml?ref=${BASE_SHA}" \
+            -H "Accept: application/vnd.github.raw" > base-pyproject.toml
+      - name: Coverage floor ratchet
+        run: uv run python -m rig.repo_governance.coverage_floor coverage.json --base-pyproject base-pyproject.toml
 
       - name: Generate Sticky Coverage Comment Markdown
         if: github.event_name == 'pull_request'

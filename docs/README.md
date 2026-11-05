@@ -27,6 +27,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 |:------|:-------------|
 | [target-architecture.md](target-architecture.md) | Before restructuring code: the end state rig converges on, its layers and how they are enforced |
 | [development.md](development.md) | Before writing tests or touching CI: markers, Windows-safe test rules, every quality gate |
+| [testing.md](testing.md) | Choosing BDD, property or example tests, and measuring test quality with coverage and mutation score |
 | [python-types.md](python-types.md) | Before writing Python in `src/`: the banned shapes the type ratchet blocks and their replacements |
 | [feature-flags.md](feature-flags.md) | Switching a feature on or off across rig tools: `rig flags`, defaults and overrides in `rig.db` |
 | [observability.md](observability.md) | Adding or reading traces from the CLI tools |
