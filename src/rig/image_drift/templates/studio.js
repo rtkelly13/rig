@@ -55,9 +55,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     estateFilterBar: document.getElementById('estate-filter-bar'),
     estateRepoCount: document.getElementById('estate-repo-count'),
     btnRefreshEstate: document.getElementById('btn-refresh-estate'),
-    btnRunPeriodic: document.getElementById('btn-run-periodic'),
     btnBackupDb: document.getElementById('btn-backup-db'),
-    jobRunsList: document.getElementById('job-runs-list'),
 
     // 3D Optical Studio
     opticalCanvas: document.getElementById('optical-canvas'),
@@ -152,7 +150,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
       dom.viewEstate?.classList.add('active');
       if (dom.workbenchControlsGroup) dom.workbenchControlsGroup.style.display = 'none';
       fetchEstate();
-      fetchJobsHistory();
     } else if (tab === 'optical') {
       dom.tabBtnOptical?.classList.add('ds-btn-active');
       dom.viewOptical?.classList.add('active');
@@ -352,7 +349,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   });
 
   // -------------------------------------------------------------------------
-  // Server Status & Shared SQLite Jobs
+  // Server Status & Database Backup (jobs live in the SPA at /ops/jobs)
   // -------------------------------------------------------------------------
   async function fetchStatus() {
     try {
@@ -368,64 +365,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
       // Ignore background status failure
     }
   }
-
-  async function fetchJobsHistory() {
-    if (!dom.jobRunsList) return;
-    try {
-      const res = await fetch('/api/jobs');
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const data = await res.json();
-      const runs = data.runs || [];
-
-      dom.jobRunsList.innerHTML = '';
-      if (runs.length === 0) {
-        dom.jobRunsList.innerHTML = '<div class="empty-hint">No jobs executed yet. Trigger periodic tasks on-demand above.</div>';
-        return;
-      }
-
-      runs.forEach((r) => {
-        const item = document.createElement('div');
-        item.style.cssText = 'background: var(--ds-surface-raised, #141428); border-left: 3px solid #22d3ee; padding: 6px 12px; font-family: var(--ds-font-mono, monospace); font-size: 11px; display: flex; justify-content: space-between; align-items: center;';
-        if (r.status === 'failed') item.style.borderLeftColor = 'var(--ds-intent-danger, #f955a4)';
-        else if (r.status === 'success') item.style.borderLeftColor = 'var(--ds-intent-success, #39ff14)';
-
-        const timeStr = r.started_at ? new Date(r.started_at).toLocaleTimeString() : '-';
-        item.innerHTML = `
-          <div>
-            <strong>${r.job_name}</strong>
-            <span style="color: var(--ds-text-muted); margin-left: 8px;">[ ${r.trigger} · ${r.environment} ]</span>
-          </div>
-          <div>
-            <span style="color: ${r.status === 'success' ? '#39ff14' : r.status === 'failed' ? '#f955a4' : '#facc15'}; margin-right: 12px;">● ${r.status.toUpperCase()}</span>
-            <span style="color: var(--ds-text-muted);">${timeStr}</span>
-          </div>
-        `;
-        dom.jobRunsList.appendChild(item);
-      });
-    } catch (err) {
-      console.error('Failed to load jobs history:', err);
-    }
-  }
-
-  dom.btnRunPeriodic?.addEventListener('click', async () => {
-    setStatus('[ TRIGGERING PERIODIC TASKS ON DEMAND... ]');
-    try {
-      const res = await fetch('/api/jobs/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trigger: 'tick', job_name: 'periodic-tick' }),
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        setStatus('[ PERIODIC TASKS COMPLETED SUCCESSFULLY ]');
-      } else {
-        setStatus(`[ PERIODIC TASK FAILED: code ${data.exit_code} ]`, true);
-      }
-      fetchJobsHistory();
-    } catch (err) {
-      setStatus(`[ ERR: ${err.message} ]`, true);
-    }
-  });
 
   dom.btnBackupDb?.addEventListener('click', async () => {
     setStatus('[ CREATING SQLITE DATABASE BACKUP... ]');
@@ -1047,7 +986,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   function init() {
     fetchStatus();
     fetchEstate();
-    fetchJobsHistory();
     fetchProjects();
     checkLiveReload();
   }

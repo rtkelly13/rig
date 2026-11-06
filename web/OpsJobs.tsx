@@ -7,7 +7,9 @@ import {
   InlineAction,
   Select,
   Spinner,
+  ToastProvider,
   usePolledResource,
+  useToast,
 } from '@rtkelly-labs/design-system';
 import { useEffect, useState } from 'react';
 import { opsApi, traceLinks, type JobView, type RunOutput, type RunView } from './opsApi';
@@ -23,11 +25,53 @@ export function runsUrl(job = '', runId = ''): string {
   return `/ops/runs${query.size ? `?${query}` : ''}`;
 }
 
+// The "run every due job" request, as opposed to one named job.
+const DUE = '';
+
 export function OpsJobs() {
+  return (
+    <ToastProvider>
+      <JobsPage />
+    </ToastProvider>
+  );
+}
+
+function JobsPage() {
   const state = usePolledResource(opsApi.jobs);
+  const toast = useToast();
+  // A run starts in the background, so a button waits only for the server to accept it.
+  const [starting, setStarting] = useState<string | null>(null);
+
+  const start = (job: string) => {
+    setStarting(job);
+    opsApi
+      .startRun(job === DUE ? null : job)
+      .then(() =>
+        toast.show({
+          title: job === DUE ? 'Started a run of the due jobs' : `Started ${job}`,
+          description:
+            'It shows in Runs when it finishes. If a scheduled run is in progress, this one skips.',
+          intent: 'success',
+          action: { label: 'VIEW RUNS', onClick: () => navigate(runsUrl(job)) },
+        }),
+      )
+      .catch((reason: unknown) =>
+        toast.show({
+          title: 'Could not start the run',
+          description: reason instanceof Error ? reason.message : String(reason),
+          intent: 'danger',
+        }),
+      )
+      .finally(() => setStarting(null));
+  };
+
   return (
     <OpsPage title="Jobs" lede="The desktop coordinator's jobs and how each one last went.">
-      <Toolbar onRefresh={state.reload} loading={state.loading} />
+      <Toolbar onRefresh={state.reload} loading={state.loading}>
+        <Button size="sm" onClick={() => start(DUE)} disabled={starting !== null}>
+          Run due jobs
+        </Button>
+      </Toolbar>
       <PanelState state={state}>
         {(jobs) => (
           <DataTable<JobView>
@@ -72,6 +116,19 @@ export function OpsJobs() {
                   ),
                 enableSorting: true,
                 sortValue: (job) => job.last?.started ?? '',
+              },
+              {
+                header: 'Run',
+                accessor: (job) => (
+                  <Button
+                    size="sm"
+                    aria-label={`Run ${job.name} now`}
+                    onClick={() => start(job.name)}
+                    disabled={starting !== null}
+                  >
+                    Run now
+                  </Button>
+                ),
               },
             ]}
           />

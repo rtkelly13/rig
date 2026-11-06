@@ -3,6 +3,9 @@
 - `GET /api/ops/jobs`: every registered job with its last outcome from `state.json`.
 - `GET /api/ops/runs?job=<name>&limit=1..1000`: job runs from the run history, newest first.
 - `GET /api/ops/runs/<job>/<run_id>/output`: what one run printed; 404 for an unknown job or run.
+- `POST /api/ops/jobs/run` with `{"job": <name> | null}`: start `jobs run --trigger tick` in the background,
+  for one job (due or not) or for every due job, and answer at once. The coordinator's lock keeps it from
+  overlapping a scheduled run: if one is in progress, the started run skips.
 
 Runs made before the history existed are not lost: a job's last outcome in
 `state.json` that the history does not hold is listed too, with its output read
@@ -14,6 +17,7 @@ ever read from the paths the history recorded.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,10 +29,12 @@ from desktop_manager.jobs.history import JobRun
 from desktop_manager.jobs.registry import Cadence, Job, current_environment, default_jobs
 from desktop_manager.jobs.runner import named_log_path, run_output
 from desktop_manager.jobs.state import STATE_NAME, Outcome, jobs_dir, read_state
-from rig.typed_json import encode_json
-from rig.web_routes import Request, RouteNotFoundError, respond
+from rig.tracing import spawn_detached
+from rig.typed_json import decode_json, encode_json
+from rig.web_routes import Request, RouteNotFoundError, json_body, respond
 
 JOBS_PATH = "/api/ops/jobs"
+RUN_PATH = "/api/ops/jobs/run"
 RUNS_PATH = "/api/ops/runs"
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
@@ -197,18 +203,52 @@ def registered_jobs() -> tuple[Job, ...]:
 
 
 @dataclass(frozen=True, slots=True)
+class RunRequest:
+    #: One job to run whether or not it is due; None runs every job due on a tick.
+    job: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunStarted:
+    job: str | None
+    pid: int
+
+
+def run_command(job: str | None) -> list[str]:
+    """The coordinator's own CLI, run by this interpreter, as the scheduled tick runs it."""
+    command = [sys.executable, "-m", "desktop_manager.cli", "jobs", "run", "--trigger", "tick"]
+    return [*command, "--only", job] if job else command
+
+
+def start_run(jobs: Sequence[Job], body: str, start: Callable[[Sequence[str]], int]) -> RunStarted:
+    """Start a coordinator run for the request in `body`; `RouteNotFoundError` for a job the registry lacks."""
+    job = decode_json(RunRequest, body).job
+    if job is not None and job not in {item.name for item in jobs}:
+        raise RouteNotFoundError(f"No job named {job!r}")
+    return RunStarted(job=job, pid=start(run_command(job)))
+
+
+@dataclass(frozen=True, slots=True)
 class JobsRoute:
-    """The `/api/ops/jobs` and `/api/ops/runs` route; the registry and directory are injectable for tests."""
+    """The `/api/ops/jobs` and `/api/ops/runs` route; the registry, directory and spawner are injectable for tests."""
 
     jobs: Callable[[], Sequence[Job]] = registered_jobs
     directory: Callable[[], Path] = jobs_dir
+    start: Callable[[Sequence[str]], int] = spawn_detached
 
     def __call__(self, handler: BaseHTTPRequestHandler, request: Request, /) -> bool:
         path = request.path.rstrip("/")
         owned = (JOBS_PATH, RUNS_PATH)
         if path not in owned and not path.startswith(tuple(f"{prefix}/" for prefix in owned)):
             return False
+        if path == RUN_PATH:
+            return respond(handler, lambda: self._start(handler, request))
         return respond(handler, lambda: self._answer(request, path))
+
+    def _start(self, handler: BaseHTTPRequestHandler, request: Request) -> str:
+        if request.method != "POST":
+            raise ValueError(f"{request.method} is not supported here; POST to start a run")
+        return encode_json(RunStarted, start_run(self.jobs(), json_body(handler), self.start))
 
     def _answer(self, request: Request, path: str) -> str:
         if request.method != "GET":

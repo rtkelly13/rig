@@ -106,12 +106,6 @@ class Export3DRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class RunJobRequest:
-    trigger: StrictStr = "tick"
-    job_name: StrictStr = "periodic-tick"
-
-
-@dataclass(frozen=True, slots=True)
 class SavePresetRequest:
     name: StrictStr
     project: StrictStr
@@ -239,22 +233,6 @@ class StatusResponse(ResponseModel):
     port: int
     is_preview: bool
     db_path: str
-
-
-class JobRunResponseItem(ResponseModel):
-    id: int
-    job_name: str
-    trigger: str
-    environment: str
-    started_at: str
-    finished_at: str | None
-    status: str
-    exit_code: int | None
-    output: str | None
-
-
-class JobsHistoryResponse(ResponseModel):
-    runs: list[JobRunResponseItem]
 
 
 class BackupResponse(ResponseModel):

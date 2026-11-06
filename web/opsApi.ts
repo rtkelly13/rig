@@ -118,6 +118,11 @@ export interface TrimResult {
   freeable: number;
 }
 
+export interface RunStarted {
+  job: string | null;
+  pid: number;
+}
+
 export class OpsApiError extends Error {
   constructor(
     readonly status: number,
@@ -162,6 +167,7 @@ const query = (params: Record<string, string | number | undefined>): string => {
 export const opsApi = {
   jobs: () => get<JobView[]>('/api/ops/jobs'),
   runs: (job?: string, limit = 200) => get<RunView[]>(`/api/ops/runs${query({ job, limit })}`),
+  startRun: (job: string | null) => post<RunStarted>('/api/ops/jobs/run', { job }),
   runOutput: (job: string, runId: string) =>
     get<RunOutput>(`/api/ops/runs/${encodeURIComponent(job)}/${encodeURIComponent(runId)}/output`),
   telemetry: () => get<TelemetryView>('/api/ops/telemetry/status'),

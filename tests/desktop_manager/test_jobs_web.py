@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ import pytest
 from desktop_manager.jobs.history import JobRun, append_run, save_output
 from desktop_manager.jobs.registry import Cadence, Job, Trigger
 from desktop_manager.jobs.state import STATE_NAME, Outcome, jobs_dir, write_state
-from desktop_manager.jobs.web import JobsRoute, cadence_text, job_views, run_output_view, run_views
+from desktop_manager.jobs.web import JobsRoute, cadence_text, job_views, run_command, run_output_view, run_views
 from desktop_manager.web_cli import mounted_routes
 from rig.image_drift.server import StudioServer
 from rig.web_routes import RouteNotFoundError
@@ -136,7 +137,12 @@ class Reply:
 
 
 @pytest.fixture
-def base_url(tmp_path: Path) -> Iterator[str]:
+def started() -> list[list[str]]:
+    return []
+
+
+@pytest.fixture
+def base_url(tmp_path: Path, started: list[list[str]]) -> Iterator[str]:
     directory = tmp_path / "jobs"
     _seed(directory)
     templates = tmp_path / "templates"
@@ -148,7 +154,9 @@ def base_url(tmp_path: Path) -> Iterator[str]:
         db_path=tmp_path / "rig.db",
         assets_root=tmp_path / "assets",
         variations_root=tmp_path / "variations",
-        routes=(JobsRoute(jobs=lambda: JOBS, directory=lambda: directory),),
+        routes=(
+            JobsRoute(jobs=lambda: JOBS, directory=lambda: directory, start=lambda command: _record(started, command)),
+        ),
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -214,3 +222,58 @@ def test_bad_requests_get_the_shared_error_envelope(base_url: str, path: str, st
     reply = call(base_url + path)
     assert reply.status == status
     assert set(json.loads(reply.body)) == {"error"}
+
+
+def _record(started: list[list[str]], command: Sequence[str]) -> int:
+    started.append(list(command))
+    return 4242
+
+
+def post(url: str, body: str, *, content_type: str = "application/json", origin: str | None = None) -> Reply:
+    headers = {"Content-Type": content_type}
+    if origin is not None:
+        headers["Origin"] = origin
+    request = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - loopback test server
+            return Reply(response.status, response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        return Reply(error.code, error.read().decode("utf-8"))
+
+
+def test_run_now_starts_the_tick_for_one_job_or_every_due_one() -> None:
+    assert run_command("align")[-6:] == ["jobs", "run", "--trigger", "tick", "--only", "align"]
+    assert run_command(None)[-4:] == ["jobs", "run", "--trigger", "tick"]
+    assert run_command(None)[:3] == [sys.executable, "-m", "desktop_manager.cli"]
+
+
+def test_run_now_answers_at_once_with_the_started_process(base_url: str, started: list[list[str]]) -> None:
+    one = post(f"{base_url}/api/ops/jobs/run", '{"job": "align"}')
+    assert (one.status, json.loads(one.body)) == (200, {"job": "align", "pid": 4242})
+    due = post(f"{base_url}/api/ops/jobs/run", "{}")
+    assert (due.status, json.loads(due.body)) == (200, {"job": None, "pid": 4242})
+    assert [command[-2:] for command in started] == [["--only", "align"], ["--trigger", "tick"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type", "origin", "status"),
+    [
+        ('{"job": "nope"}', "application/json", None, 404),
+        ('{"job": 3}', "application/json", None, 400),
+        ("not json", "application/json", None, 400),
+        ('{"job": "align"}', "text/plain", None, 400),
+        ('{"job": "align"}', "application/json", "http://evil.example", 400),
+    ],
+)
+def test_run_now_refuses_what_it_cannot_trust(
+    base_url: str, started: list[list[str]], body: str, content_type: str, origin: str | None, status: int
+) -> None:
+    reply = post(f"{base_url}/api/ops/jobs/run", body, content_type=content_type, origin=origin)
+    assert reply.status == status
+    assert set(json.loads(reply.body)) == {"error"}
+    assert started == []
+
+
+def test_run_now_is_post_only(base_url: str, started: list[list[str]]) -> None:
+    assert call(f"{base_url}/api/ops/jobs/run").status == 400
+    assert started == []

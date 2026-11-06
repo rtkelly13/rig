@@ -6,8 +6,6 @@ import base64
 import json
 import logging
 import mimetypes
-import subprocess
-import sys
 import tempfile
 import urllib.parse
 from collections.abc import Sequence
@@ -37,8 +35,6 @@ from rig.image_drift.server_models import (
     Export3DRequest,
     FeedbackRequest,
     HotspotResponse,
-    JobRunResponseItem,
-    JobsHistoryResponse,
     MtimeResponse,
     OpticalPresetResponseItem,
     OrcaBadgeConfig,
@@ -48,7 +44,6 @@ from rig.image_drift.server_models import (
     ProjectQuery,
     ProjectsResponse,
     ReferenceResponse,
-    RunJobRequest,
     SavePresetRequest,
     SnapshotRequest,
     SnapshotStepResponse,
@@ -326,34 +321,6 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     port=self.env_port,
                     is_preview=self.env_is_preview,
                     db_path=str(self.env_db_path or default_db_path()),
-                ).model_dump(mode="json")
-            )
-            return
-
-        # 5d. REST API: /api/jobs
-        if path == "/api/jobs":
-            from rig.db.connection import get_db_connection
-            from rig.db.jobs_repo import get_recent_job_runs
-
-            conn = get_db_connection(self.env_db_path)
-            runs = get_recent_job_runs(conn, limit=25)
-            conn.close()
-            self._send_json(
-                JobsHistoryResponse(
-                    runs=[
-                        JobRunResponseItem(
-                            id=r.id,
-                            job_name=r.job_name,
-                            trigger=r.trigger,
-                            environment=r.environment,
-                            started_at=r.started_at,
-                            finished_at=r.finished_at,
-                            status=r.status,
-                            exit_code=r.exit_code,
-                            output=r.output,
-                        )
-                        for r in runs
-                    ]
                 ).model_dump(mode="json")
             )
             return
@@ -649,55 +616,6 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 logger.error("Export 3D render failed", exc_info=True)
                 self._send_json({"error": f"Failed to export 3D render: {exc}"}, status=500)
-            return
-
-        # 4. Trigger on-demand periodic jobs
-        if path == "/api/jobs/run":
-            from rig.db.connection import get_db_connection
-            from rig.db.jobs_repo import record_job_run, update_job_run
-
-            trigger = "tick"
-            job_name = "periodic-tick"
-            content_len = int(self.headers.get("Content-Length", 0))
-            if content_len > 0:
-                try:
-                    body = self.rfile.read(content_len).decode("utf-8")
-                    job_req = decode_json(RunJobRequest, body)
-                    trigger = str(job_req.trigger)
-                    job_name = str(job_req.job_name)
-                except (ValidationError, ValueError):
-                    pass
-
-            started_at = datetime.now(UTC).isoformat()
-            conn = get_db_connection(self.env_db_path)
-            run_id = record_job_run(
-                conn=conn,
-                job_name=job_name,
-                trigger=trigger,
-                environment=self.env_name,
-                started_at=started_at,
-                status="running",
-            )
-            conn.close()
-
-            cmd = [sys.executable, "-m", "desktop_manager.cli", "jobs", "run", "--trigger", trigger]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            finished_at = datetime.now(UTC).isoformat()
-            status = "success" if proc.returncode == 0 else "failed"
-            output = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
-
-            conn = get_db_connection(self.env_db_path)
-            update_job_run(conn, run_id, finished_at, status, proc.returncode, output)
-            conn.close()
-
-            self._send_json(
-                {
-                    "status": status,
-                    "run_id": run_id,
-                    "exit_code": proc.returncode,
-                    "output": output,
-                }
-            )
             return
 
         # 5. On-demand SQLite database backup

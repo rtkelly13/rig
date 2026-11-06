@@ -703,7 +703,7 @@ def test_estate_keeps_the_existing_operations_tools_in_the_spa(browser_app: Brow
     page.evaluate("window.rigOperationsDocument = 42")
     page.get_by_role("link", name="Operations", exact=True).click()
     expect(page).to_have_url(url + "/estate/operations")
-    expect(page.get_by_role("button", name=re.compile("RUN_PERIODIC_TASKS"))).to_be_visible()
+    expect(page.get_by_role("link", name=re.compile("JOBS"))).to_have_attribute("href", "/ops/jobs")
     expect(page.get_by_role("button", name=re.compile("BACKUP_DB"))).to_be_visible()
     assert page.evaluate("window.rigOperationsDocument") == 42
     page.set_viewport_size({"width": 390, "height": 844})

@@ -110,6 +110,7 @@ TRIM = {
 @dataclass
 class FakeOps:
     applied: list[object] = field(default_factory=list)
+    started: list[object] = field(default_factory=list)
 
     def __call__(self, handler: BaseHTTPRequestHandler, request: Request, /) -> bool:
         answers: dict[str, object] = {
@@ -139,6 +140,11 @@ class FakeOps:
             "/api/ops/estate/disk": {"path": "C:\\", "total": 1000, "used": 950, "free": 50},
             "/api/ops/estate/trim": TRIM,
         }
+        if request.method == "POST" and request.path == "/api/ops/jobs/run":
+            body = json.loads(json_body(handler))
+            self.started.append(body)
+            send_json(handler, json.dumps({"job": body["job"], "pid": 4242}))
+            return True
         if request.method == "POST" and request.path == "/api/ops/estate/trim/apply":
             body = json.loads(json_body(handler))
             self.applied.append(body)
@@ -201,7 +207,7 @@ def test_jobs_link_to_their_runs_and_runs_link_to_traces(ops_app: OpsApp) -> Non
     page.goto(f"{ops_app.url}/ops/jobs")
     expect(page.get_by_role("table")).to_contain_text("Fetch every managed repo")
     expect(page.get_by_role("table")).to_contain_text("never")
-    page.get_by_role("button", name="sync").click()
+    page.get_by_role("button", name="sync", exact=True).click()
     expect(page).to_have_url(f"{ops_app.url}/ops/runs?job=sync")
     trace = page.get_by_role("link", name="HyperDX")
     expect(trace).to_have_attribute("href", f"http://localhost:8080/trace/{TRACE}")
@@ -243,3 +249,13 @@ def test_unknown_ops_page_is_not_found(ops_app: OpsApp) -> None:
     page = ops_app.page
     page.goto(f"{ops_app.url}/ops/nope")
     expect(page.get_by_role("heading", name="Page not found")).to_be_visible()
+
+
+def test_jobs_start_one_job_or_every_due_job_in_the_background(ops_app: OpsApp) -> None:
+    page = ops_app.page
+    page.goto(f"{ops_app.url}/ops/jobs")
+    page.get_by_role("button", name="Run due jobs").click()
+    expect(page.get_by_text("Started a run of the due jobs")).to_be_visible()
+    page.get_by_role("button", name="Run sync now").click()
+    expect(page.get_by_text("Started sync")).to_be_visible()
+    assert ops_app.ops.started == [{"job": None}, {"job": "sync"}]

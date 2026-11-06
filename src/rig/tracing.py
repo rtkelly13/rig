@@ -56,6 +56,7 @@ import os
 import pathlib
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -336,6 +337,29 @@ def run(
         if done.returncode != 0 and stderr:
             s.set(**{"process.stderr_snippet": stderr.strip()[:_SNIPPET]})
         return done
+
+
+def spawn_detached(args: Sequence[str], *, scope: str = "rig.subprocess") -> int:
+    """Start a process that outlives the caller, with no console and no stdio, and return its pid.
+
+    The span records the launch only; the process is never waited on, so it must record its own
+    outcome. On Windows it gets no console window, and elsewhere its own session.
+    """
+    argv = [str(a) for a in args]
+    label = pathlib.Path(argv[0]).stem if argv else "?"
+    flags = (subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS) if sys.platform == "win32" else 0
+    with span(f"spawn: {label}", scope=scope) as s:
+        s.set(**{"process.command": " ".join(argv)[:1000]})
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            start_new_session=sys.platform != "win32",
+        )
+        s.set(**{"process.pid": process.pid})
+        return process.pid
 
 
 def submit[**P, R](pool: Executor, fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Future[R]:
