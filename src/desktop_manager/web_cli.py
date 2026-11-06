@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 import webbrowser
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+if TYPE_CHECKING:
+    from rig.web_routes import Route
+
 console = Console()
+
+
+def mounted_routes() -> tuple[Route, ...]:
+    """The JSON routes features contribute to `rig web`.
+
+    This is the composition root, so it is the one place that may import several features at once; the server
+    itself imports none of them.
+    """
+    return ()
+
 
 web_app = typer.Typer(
     name="web",
@@ -33,7 +47,7 @@ def web_main(
     effective_port = 8091 if (preview and port == 8090) else port
     from rig.image_drift.server import StudioServer
 
-    server = StudioServer(host=host, port=effective_port, is_preview=preview)
+    server = StudioServer(host=host, port=effective_port, is_preview=preview, routes=mounted_routes())
     url = f"http://{host}:{effective_port}"
     mode_str = "[bold magenta][PREVIEW MODE][/bold magenta]" if preview else "[bold green][PROD MODE][/bold green]"
     console.print(f"{mode_str} Rig Web Dashboard running at [cyan]{url}[/cyan]")

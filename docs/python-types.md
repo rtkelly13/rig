@@ -92,7 +92,7 @@ whole value (a wrong shape or a model-level check); `_decode` falls back to "exp
 | `uv run ratchet` `pyright-pragma` | file-level `# pyright:` comments that switch a rule off or the mode down (`reportX=false`, `basic`) | `[tool.repo-health.ratchet] pyright-pragma-allow` in `pyproject.toml`, empty today |
 | `uv run ratchet` `json-loads`, `yaml-load` | any reference to `json.load`/`json.loads` or a `yaml.*load*` function | `[tool.repo-health.ratchet] boundary-modules`: `typed_json.py` and `typed_yaml.py` |
 | `uv run ratchet` `isinstance-dict` | `isinstance(x, dict)`, alone or in a tuple | the same `boundary-modules` |
-| `uv run ratchet` `str-key-get`, `str-key-subscript` | reads by string literal: `x.get("k")` and a Load-context `x["k"]` | `os.environ`, and `[tool.repo-health.ratchet] str-key-receivers`: `self.headers` |
+| `uv run ratchet` `str-key-get`, `str-key-subscript` | reads by string literal: `x.get("k")` and a Load-context `x["k"]` | `os.environ`, and `[tool.repo-health.ratchet] str-key-receivers`: `self.headers`, `handler.headers` |
 | `uv run ratchet` `loose-dict` | `dict[str, object]`, `Mapping[str, object]`, `MutableMapping[str, object]` and the `loose-dict-aliases` (`JsonObject`) in any annotation, type alias or type argument (`try_decode(dict[str, object], ...)`) | the `boundary-modules`, and `[tool.repo-health.ratchet] loose-dict-allow`: the JSON output serializers and foreign-config round-trips |
 | ruff `BLE001` | `except Exception` | none |
 | ruff `DTZ`, `S602`, `PGH004` | naive datetimes, `shell=True`, blanket `noqa` | none |

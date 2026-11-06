@@ -8,7 +8,7 @@ import pytest
 import yaml
 from pydantic import StrictInt, StrictStr, ValidationError
 
-from rig.typed_json import Lenient, decode, decode_json, load_json, try_decode, try_decode_json
+from rig.typed_json import Lenient, decode, decode_json, encode_json, load_json, try_decode, try_decode_json
 from rig.typed_yaml import decode_yaml, load_yaml, try_decode_yaml
 
 
@@ -65,3 +65,10 @@ def test_yaml_helpers_parse_decode_and_reject() -> None:
     assert try_decode_yaml(_Point, "x: 1") is None
     with pytest.raises(yaml.YAMLError):
         decode_yaml(_Point, "x: [")
+
+
+@pytest.mark.ci
+def test_encode_json_round_trips_through_decode_json() -> None:
+    text = encode_json(_Point, _Point(x=3, y=4))
+    assert text == '{"x":3,"y":4}'
+    assert decode_json(_Point, text) == _Point(x=3, y=4)

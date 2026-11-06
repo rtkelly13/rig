@@ -64,6 +64,11 @@ def decode_json[T](kind: type[T], text: str | bytes) -> T:
     return _adapter(kind).validate_json(text)
 
 
+def encode_json[T](kind: type[T], value: T) -> str:
+    """Serialise ``value`` as ``kind`` to JSON text; the inverse of ``decode_json``."""
+    return _adapter(kind).dump_json(value).decode("utf-8")
+
+
 def try_decode_json[T](kind: type[T], text: str | bytes) -> T | None:
     """Parse and validate JSON ``text`` as ``kind``, or ``None`` when it is malformed or does not fit."""
     try:

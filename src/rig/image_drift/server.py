@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,7 +60,7 @@ from rig.image_drift.server_models import (
 from rig.image_drift.snapshots import SnapshotManager
 from rig.triage.web import handle as handle_triage
 from rig.typed_json import decode, decode_json, try_decode_json
-from rig.web_routes import frontend_files, serve_app
+from rig.web_routes import Route, dispatch, frontend_files, serve_app
 from rig.workspace.engine import config_file_path, load_managed_specs
 
 logger = logging.getLogger(__name__)
@@ -233,6 +234,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self) -> None:
+        if isinstance(self.server, StudioServer) and dispatch(self.server.routes, self, "GET"):
+            return
         if isinstance(self.server, StudioServer) and handle_triage(
             self, "GET", urllib.parse.urlparse(self.path).path, self.server.db_path
         ):
@@ -519,6 +522,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.send_error(404, f"Endpoint not found: {path}")
 
     def do_POST(self) -> None:
+        if isinstance(self.server, StudioServer) and dispatch(self.server.routes, self, "POST"):
+            return
         if isinstance(self.server, StudioServer) and handle_triage(
             self, "POST", urllib.parse.urlparse(self.path).path, self.server.db_path
         ):
@@ -756,6 +761,7 @@ class StudioServer(ThreadingHTTPServer):
         templates_dir: Path | None = None,
         feedback_file: Path | None = None,
         db_path: Path | None = None,
+        routes: Sequence[Route] = (),
     ) -> None:
         # Determine defaults relative to project structure
         module_dir = Path(__file__).parent
@@ -768,6 +774,7 @@ class StudioServer(ThreadingHTTPServer):
         self.is_preview: bool = is_preview
         self.environment: str = "PREVIEW" if is_preview else "PROD"
         self.server_port: int = port
+        self.routes: tuple[Route, ...] = tuple(routes)
 
         # Initialize and migrate SQLite database
         from rig.db import default_db_path, get_db_connection, run_migrations

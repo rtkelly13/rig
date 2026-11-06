@@ -459,7 +459,7 @@ boundary-modules = [
     "src/rig/typed_yaml.py",
     "packages/type-ratchet/src/type_ratchet/config.py",
 ]
-str-key-receivers = ["self.headers"]
+str-key-receivers = ["self.headers", "handler.headers"]
 loose-dict-aliases = ["JsonObject"]
 loose-dict-allow = [
     "src/desktop_manager/chrome/cli.py",
