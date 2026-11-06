@@ -210,6 +210,51 @@ def scan(
     return sorted(out, key=lambda t: -t.size.freeable)
 
 
+def _registration_refusal(worktree: pathlib.Path) -> str:
+    """Why git's registration of *worktree* now rules it out, as `idle_worktrees` would; empty when it does not.
+
+    A lock does not touch the activity files `last_activity` reads, so it has to be re-read here.
+    """
+    target = worktree.resolve()
+    tree = next((t for t in list_worktrees(worktree) if t.path.resolve() == target), None)
+    if tree is None:
+        return "worktree is no longer registered"
+    if tree.locked:
+        return "worktree is locked"
+    if tree.is_main or tree.bare or tree.prunable:
+        return "no longer a linked worktree"
+    return ""
+
+
+def recheck(item: Trimmable, *, idle_days: int = DEFAULT_IDLE_DAYS, now: float | None = None) -> str:
+    """Why *item*, found by an earlier `scan`, may no longer be removed; empty when it still may.
+
+    Runs every test `scan` ran against the disk as it is now, so a directory that
+    became a link, gained a checkout or tracked file, or whose worktree was locked,
+    unregistered or used again since the scan is refused rather than deleted.
+    """
+    path, worktree = item.path, item.worktree
+    if _is_link(path):
+        return "is a link"
+    if not path.is_dir():
+        return "no longer exists"
+    if reason := _registration_refusal(worktree):
+        return reason
+    if category_of(path) != item.category:
+        return "no longer regenerable output"
+    moment = time.time() if now is None else now
+    if moment - last_activity(worktree) < idle_days * 86400:
+        return "worktree is in use again"
+    if measure(path).holds_checkout:
+        return "holds a git checkout"
+    try:
+        rel = path.relative_to(worktree).as_posix()
+    except ValueError:
+        return "resolves outside the worktree"
+    ignored = _git_lines(worktree, ["check-ignore", "--", rel])
+    return refusal(worktree, path, ignored=ignored is not None and rel in ignored)
+
+
 def _clear_readonly(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
     """Retry a delete that failed on a read-only file, or on a file whose ACL denies delete."""
     with contextlib.suppress(PermissionError):

@@ -47,4 +47,8 @@ the personal root, `C:\code\sentric` and `C:\code\workspace`, and writes the
 feed to **`%LOCALAPPDATA%\shared-utilities\jobs\decisions.json`**, beside the
 coordinator's own state. The file is a JSON array of `Decision` objects,
 replaced in one step; its modified time is when it was collected.
-`shared_utilities.estate.decisions.read_feed` reads it back.
+`rig.estate.decisions.read_feed` reads it back.
+
+`rig web` serves it as `GET /api/ops/decisions` (`rig.estate.web`): the
+decisions, the file's modified time as `written` (UTC), and a `note` when the
+feed is missing, malformed or empty. A missing feed is not an error.

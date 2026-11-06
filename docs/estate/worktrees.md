@@ -38,6 +38,15 @@ code root beside the checkout its own code runs from. For the installed runtime
 copy that directory is `%LOCALAPPDATA%\shared-utilities\runtime`, which holds
 no clones.
 
+`rig web` offers the same trim (`rig.estate.web`). `GET /api/ops/estate/trim`
+returns the last finished scan at once, with `scanning: true` while a new one
+runs on a background thread (the first call, `?refresh=true`, or the first
+call after an apply starts one). `POST /api/ops/estate/trim/apply` with
+`{"paths": [...]}` removes only paths that scan offered and did not refuse,
+and re-runs every check above on each first (`trim.recheck`), so a directory
+that became a link or whose worktree was used again is refused, not deleted.
+`GET /api/ops/estate/disk` reports the drive holding the code root.
+
 ## Reclaiming merged work worktrees
 
 The scheduled `worktree-reclaim` job runs the workspace repo's
