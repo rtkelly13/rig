@@ -167,3 +167,19 @@ is scheduled on any platform.
 **HyperDX** is left out: it needs Docker and MongoDB. Query with
 `otel-stack clickhouse query`, or point any ClickHouse client at
 `http://127.0.0.1:18123`.
+
+## Recent traces in `rig web`
+
+`rig web` serves two read-only endpoints for its ops pages (`rig.otel_stack.web`):
+
+- `GET /api/ops/telemetry/status`: whether ClickHouse answers, and the explorer UIs with trace-link templates.
+- `GET /api/ops/telemetry/traces?days=1..30&limit=1..500&service=`: recent traces, newest first.
+
+Traces come from this ClickHouse when it answers (checked at most every 30 s). When it does not, they come from
+rig's own NDJSON day files (the roots backfill reads, only those dated within `days`) and the response's `note`
+says so. The always-on collector's `traces*.jsonl` are not read there: they run to gigabytes a day, so backfill
+them into ClickHouse to see them.
+
+Trace links go to HyperDX when `RIG_HYPERDX_URL` names one (unset: no HyperDX links) and to Aspire at
+`RIG_ASPIRE_URL` (default `http://localhost:18888`; set it empty to turn the link off). Each UI is probed at most
+every 30 s.

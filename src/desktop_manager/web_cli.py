@@ -21,7 +21,9 @@ def mounted_routes() -> tuple[Route, ...]:
     This is the composition root, so it is the one place that may import several features at once; the server
     itself imports none of them.
     """
-    return ()
+    from rig.otel_stack.web import telemetry_route
+
+    return (telemetry_route,)
 
 
 web_app = typer.Typer(
