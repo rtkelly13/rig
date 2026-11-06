@@ -336,3 +336,22 @@ def test_retained_archives_recognized_and_protected_from_clean(tmp_path: pathlib
         assert not outcome.ok
         assert "Refused" in outcome.message
         assert item.path.exists()
+
+
+@pytest.mark.ci
+def test_projects_in_the_archive_file_stay_retained_not_unmanaged(tmp_path: pathlib.Path):
+    # Arrange
+    config = tmp_path / "managed-projects.json"
+    _ = config.write_text(json.dumps({"projects": [{"name": "live", "repo": "git@github.com:o/live.git"}]}))
+    retired = {"projects": [{"name": "old", "repo": "git@github.com:o/old.git", "status": "archived"}]}
+    _ = (tmp_path / "archived-projects.json").write_text(json.dumps(retired))
+    estate_dir = tmp_path / "personal"
+    (estate_dir / "old" / ".git").mkdir(parents=True)
+
+    # Act
+    result = audit_estate(estate_dir, specs=load_managed_specs(config))
+
+    # Assert
+    assert [item.name for item in result.retained_archives] == ["old"], (
+        "a clone of a retired project must be a retained archive, never unmanaged and offered for deletion"
+    )

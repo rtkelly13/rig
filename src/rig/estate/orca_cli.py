@@ -47,7 +47,9 @@ def _archived(declared: list[orca.Declared], state: orca.Snapshot) -> frozenset[
     registered = [r.slug for r in state.registrations if r.slug and r.slug.split("/")[0] in orca.ESTATE_OWNERS]
     found = archived_slugs([p.slug for p in declared] + registered)
     if found is None:
-        err.print('[yellow]GitHub could not be asked which repos are archived; only "archived": true counts[/yellow]')
+        err.print(
+            "[yellow]GitHub could not be asked which repos are archived; only archived-projects.json counts[/yellow]"
+        )
         return frozenset()
     return found
 

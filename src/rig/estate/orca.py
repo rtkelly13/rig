@@ -28,7 +28,7 @@ registered on this machine and never reported as unregistered or missing a clone
 
 An archived repo is finished, so it never belongs in Orca, and it is never reported
 as unregistered or missing a clone. GitHub is asked which repos are archived
-(`github_archived`); when it cannot be asked, only `"archived": true` counts.
+(`github_archived`); when it cannot be asked, only `archived-projects.json` counts.
 
 Only the personal estate counts (`ESTATE_OWNERS`). Work repos keep their
 hand-made Orca layout, and the audit never reports them. On Windows the estate
@@ -116,13 +116,26 @@ class _Entry:
     name: str
     repo: str
     enabled: bool = True
-    archived: bool = False
     orca: _Placement | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Managed:
     projects: tuple[_Entry, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Retired:
+    name: str
+    repo: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Archive:
+    projects: tuple[_Retired, ...] = ()
+
+
+ARCHIVED_PROJECTS = roots.ARCHIVED_PROJECTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,23 +147,29 @@ class Declared:
     #: `owner/name` as written in the repo URL.
     slug: str
     group: str | None
-    #: Marked `"archived": true`; GitHub's own archive flag is checked separately.
+    #: Listed in archived-projects.json; GitHub's own archive flag is checked separately.
     archived: bool = False
 
 
 def load_declared(config: pathlib.Path) -> list[Declared]:
-    """The enabled GitHub projects in *config*, plus any marked archived. A malformed file raises `ValueError`.
+    """The enabled GitHub projects in *config*, plus those in the archived-projects.json beside it.
 
-    Archived entries are kept even when disabled, so a clone or registration left behind is still reported.
+    Archived projects are declared so a clone or registration left behind is still reported. A malformed
+    file raises `ValueError`.
     """
     managed = decode_json(_Managed, config.read_text(encoding="utf-8"))
     declared: list[Declared] = []
     for entry in managed.projects:
         parsed = RepoSlug.from_remote(entry.repo)
-        slug = parsed.full_name if parsed else None
-        if (entry.enabled or entry.archived) and slug is not None:
+        if entry.enabled and parsed is not None:
             group = entry.orca.group.strip("/") if entry.orca else None
-            declared.append(Declared(entry.name, entry.repo, slug, group, archived=entry.archived))
+            declared.append(Declared(entry.name, entry.repo, parsed.full_name, group))
+    archive = config.with_name(ARCHIVED_PROJECTS)
+    if archive.is_file():
+        for retired in decode_json(_Archive, archive.read_text(encoding="utf-8")).projects:
+            parsed = RepoSlug.from_remote(retired.repo)
+            if parsed is not None:
+                declared.append(Declared(retired.name, retired.repo, parsed.full_name, None, archived=True))
     return declared
 
 

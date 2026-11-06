@@ -92,8 +92,19 @@ class CleanOutcome:
 
 
 def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec]:
-    """Loads all managed repository specifications from JSON configuration."""
+    """Loads all managed repository specifications from JSON configuration.
+
+    Retired projects in the ``archived-projects.json`` beside it come back disabled, so their clones
+    stay retained archives and are never offered for cleanup.
+    """
     cfg = path or config_file_path()
+    if not cfg.is_file():
+        return []
+    retired = _decode_specs(cfg.with_name(roots.ARCHIVED_PROJECTS), retired=True)
+    return _decode_specs(cfg, retired=False) + retired
+
+
+def _decode_specs(cfg: pathlib.Path, *, retired: bool) -> list[ManagedRepoSpec]:
     if not cfg.is_file():
         return []
     try:
@@ -113,7 +124,7 @@ def load_managed_specs(path: pathlib.Path | None = None) -> list[ManagedRepoSpec
                     domain=entry.domain,
                     stack=entry.stack,
                     branch=entry.branch,
-                    enabled=entry.enabled,
+                    enabled=entry.enabled and not retired,
                     orca_group=entry.orca.group if entry.orca is not None else None,
                 )
             )

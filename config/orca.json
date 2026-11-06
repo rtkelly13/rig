@@ -45,15 +45,6 @@
       "color": "#f97316",
       "icon": "Shapes"
     },
-    "blobflags": {
-      "path": "~/code/personal/blobflags",
-      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ndotnet tool restore\ndotnet restore blobflags.slnx\n(cd src/BlobFlags.Client && npm ci)",
-      "external_worktree_visibility": "hide",
-      "base_ref": "main",
-      "worktree_base_path": "temp",
-      "color": "#8b5cf6",
-      "icon": "Rocket"
-    },
     "Parquet.SourceGenerator": {
       "path": "~/code/rtkelly-labs/Parquet.SourceGenerator",
       "color": "#0284c7",
@@ -126,11 +117,6 @@
       "path": "~/code/rtkelly-labs/github-actions",
       "color": "#64748b",
       "icon": "Cpu"
-    },
-    "the-vault-system": {
-      "path": "~/code/personal/the-vault-system",
-      "color": "#dc2626",
-      "icon": "emoji:🔐"
     },
     "oxbow": {
       "path": "~/code/rtkelly-labs/oxbow",

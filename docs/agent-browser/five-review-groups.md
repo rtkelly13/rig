@@ -10,7 +10,7 @@ records the applied audit.
 | --- | --- | --- | --- |
 | Data | Parquet.SourceGenerator, Arrow.SourceGenerator, Lake.NET, Parquet.TypeProvider, parquet-dotnet | Format correctness, interoperability, generated APIs, resource safety and releases | [#376](https://github.com/rtkelly13/rig/issues/376) |
 | Diffra | Diffra | Evidence/baseline protocol, architecture, integration and releases | [#363](https://github.com/rtkelly13/rig/issues/363) |
-| Developer Tooling & Design | design-system, mermaid-toolkit, rig, github-agentic-workflow-experimentation, blobflags, rtkelly-labs/.github, Resultful/Resultful, Resultful/FluentAssertions.Resultful | Design/accessibility, tooling/workflows, governance, Resultful APIs/compatibility and packaging | [#379](https://github.com/rtkelly13/rig/issues/379) |
+| Developer Tooling & Design | design-system, mermaid-toolkit, rig, github-agentic-workflow-experimentation, rtkelly-labs/.github, Resultful/Resultful, Resultful/FluentAssertions.Resultful | Design/accessibility, tooling/workflows, governance, Resultful APIs/compatibility and packaging | [#379](https://github.com/rtkelly13/rig/issues/379) |
 | Personal apps and infrastructure | blog, docs, hearth, obsidian-vault, ynab-budget-companion, ProceduralGeneration3DMazes, MySQLEFConcurrencyBug, AWSBatch-MapReduce | Software/configuration, maintainability, CI, deployment and practical next actions | [#378](https://github.com/rtkelly13/rig/issues/378) |
 
 Unqualified data/design/mermaid repositories are under rtkelly-labs; remaining

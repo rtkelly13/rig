@@ -38,11 +38,12 @@ disabled entries).
 | `skipped` | in Orca, but this machine's `tools.estate.skip_repos` lists it | nothing: remove it from Orca by hand |
 
 **Archived repos never belong in Orca.** Each run asks GitHub, in one GraphQL
-query, which of the listed and registered estate repos are archived. An entry can
-also say `"archived": true`; the run keeps that entry even when it's disabled, so
-a clone or registration left behind is still reported. An archived repo is never
-reported as `unregistered` or `no-clone`. When GitHub can't be asked, the run
-says so and only `"archived": true` counts.
+query, which of the listed and registered estate repos are archived. Retired
+projects (archived or deleted) move out of `managed-projects.json` into
+`config/archived-projects.json`, which the run also reads, so a clone or
+registration left behind is still reported. An archived repo is never reported
+as `unregistered` or `no-clone`. When GitHub can't be asked, the run says so and
+only `archived-projects.json` counts.
 
 Removing a project from Orca (`repo.rm`) only unregisters it and stops its
 terminals; Orca deletes no files. `--apply` still skips any archived project a

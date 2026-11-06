@@ -89,15 +89,6 @@
       }
     },
     {
-      "name": "the-vault-system",
-      "repo": "git@github.com:rtkelly13/the-vault-system.git",
-      "description": "Interactive vault workflows, triage, graph maintenance, search, and sync. Archived on GitHub.",
-      "domain": "Knowledge Management & Workflow Automation",
-      "stack": "TypeScript / Node",
-      "enabled": false,
-      "archived": true
-    },
-    {
       "name": "Parquet.SourceGenerator",
       "repo": "git@github.com:rtkelly-labs/Parquet.SourceGenerator.git",
       "description": "High-performance C# source generator for Apache Parquet serialization.",
@@ -234,16 +225,6 @@
       }
     },
     {
-      "name": "blobflags",
-      "repo": "git@github.com:rtkelly13/blobflags.git",
-      "description": "Self-hosted feature flagging system backed by blob storage.",
-      "domain": "Infrastructure & Feature Flagging",
-      "stack": ".NET 10 / C#",
-      "orca": {
-        "group": "personal/tooling"
-      }
-    },
-    {
       "name": "ynab-budget-companion",
       "repo": "git@github.com:rtkelly13/ynab-budget-companion.git",
       "description": "Local personal budget companion with FastAPI backend and React frontend.",
@@ -276,22 +257,6 @@
       "orca": {
         "group": "rtkelly-labs"
       }
-    },
-    {
-      "name": "notes-old-clone",
-      "repo": "git@github.com:rtkelly13/notes.git",
-      "description": "Legacy notes repository clone preserved for migration reference.",
-      "domain": "Knowledge Management (Archive)",
-      "stack": "Markdown",
-      "enabled": false
-    },
-    {
-      "name": "obsidian-backup-clean",
-      "repo": "local/obsidian-backup-clean",
-      "description": "Clean snapshot backup of Obsidian vault notes.",
-      "domain": "Knowledge Management (Backup)",
-      "stack": "Markdown",
-      "enabled": false
     },
     {
       "name": "MySQLEFConcurrencyBug",

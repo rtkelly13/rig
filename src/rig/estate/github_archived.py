@@ -1,7 +1,7 @@
 """Which estate repos GitHub reports as archived, in one GraphQL query for all of them.
 
 An archived repo is finished: it does not belong in Orca, and a local clone of it
-is something to clean up. `managed-projects.json` can say so (`"archived": true`),
+is something to clean up. `config/archived-projects.json` lists retired projects,
 but GitHub is the authority, so `estate orca` asks it too and a repo archived
 there is treated as archived here without a config change.
 

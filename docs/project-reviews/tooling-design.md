@@ -16,7 +16,6 @@ frequency, native identities, credentials or the allowed issue-write destination
 - `rtkelly-labs/.github`
 - `rtkelly13/rig`
 - `rtkelly13/github-agentic-workflow-experimentation`
-- `rtkelly13/blobflags`
 - `Resultful/Resultful`
 - `Resultful/FluentAssertions.Resultful`
 

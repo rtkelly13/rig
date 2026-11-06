@@ -126,7 +126,6 @@
       "repos": [
         "Resultful",
         "FluentAssertions.Resultful",
-        "blobflags",
         "blog",
         "ProceduralGeneration3DMazes"
       ],
@@ -347,11 +346,6 @@
     "ynab-budget-companion": {
       "required_checks": [
         "ci"
-      ]
-    },
-    "blobflags": {
-      "required_checks": [
-        "build"
       ]
     },
     "mermaid-toolkit": {

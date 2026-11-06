@@ -27,6 +27,8 @@ ORG_OWNERS: tuple[str, ...] = ("Resultful", "rtkelly-labs")
 _MARKER_FILE = "AGENTS.md"
 _PERSONAL = "personal"
 _MANAGED_PROJECTS = Path("config") / "managed-projects.json"
+#: Retired (archived or deleted) projects, kept beside managed-projects.json and never inside it.
+ARCHIVED_PROJECTS = "archived-projects.json"
 _CHECKOUT = Path(__file__).resolve().parents[2]
 
 

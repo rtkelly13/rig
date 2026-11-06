@@ -20,7 +20,7 @@ applied audit; target configuration alone is not provider verification.
 | Resultful | Retain Project/instructions/chats; independent task paused | Reviewed within Tooling & Design | [Historical #377](https://github.com/rtkelly13/rig/issues/377), reports [#379](https://github.com/rtkelly13/rig/issues/379) |
 | Personal | Manage distinct project | Eight personal application/infrastructure repositories | [#378](https://github.com/rtkelly13/rig/issues/378) |
 | c11n (configuration) | Preserve name, instructions, sources and tasks | Existing context | Unchanged |
-| Design System | Manage tooling/design context; preserve identity, name, chats and sources | design-system, mermaid-toolkit, rig, workflow experiments, blobflags, org governance and both Resultful repositories | [#379](https://github.com/rtkelly13/rig/issues/379) |
+| Design System | Manage tooling/design context; preserve identity, name, chats and sources | design-system, mermaid-toolkit, rig, workflow experiments, org governance and both Resultful repositories | [#379](https://github.com/rtkelly13/rig/issues/379) |
 
 The [index #375](https://github.com/rtkelly13/rig/issues/375) links memories; it
 has no shared review task. Rig is private. The full 155-repository access

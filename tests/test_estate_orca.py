@@ -12,7 +12,7 @@ import pytest
 from pydantic import Field, TypeAdapter
 from typer.testing import CliRunner
 
-from rig.estate import orca
+from rig.estate import orca, orca_cli
 from rig.estate.cli import app
 from rig.estate.orca import Declared, Kind
 from rig.estate.orca_runtime import OrcaRuntime, OrcaUnavailableError
@@ -117,6 +117,16 @@ def _repo(code: pathlib.Path, clone: str, owner: str, group_id: str | None) -> J
         "gitRemoteIdentity": {"canonicalKey": f"github.com/{owner}/{name}"},
         "badgeColor": "#737373",
     }
+
+
+@pytest.fixture(autouse=True)
+def no_archived_repos(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep GitHub out of the CLI tests: the fixture repo names are real, and one of them is archived."""
+
+    def none_archived(_slugs: object) -> frozenset[str]:
+        return frozenset()
+
+    monkeypatch.setattr(orca_cli, "archived_slugs", none_archived)
 
 
 @pytest.fixture
@@ -498,14 +508,24 @@ def test_an_unlisted_archived_estate_repo_is_archived_not_unmanaged(code: pathli
     assert (Kind.UNMANAGED.value, "Iceberg.NET") not in _kinds(findings)
 
 
-def test_load_declared_keeps_disabled_archived_entries(tmp_path: pathlib.Path) -> None:
+def test_load_declared_reads_archived_projects_from_their_own_file(tmp_path: pathlib.Path) -> None:
+    # Arrange
     config = tmp_path / "managed-projects.json"
-    projects = [
-        {"name": "old", "repo": "git@github.com:rtkelly13/old.git", "enabled": False, "archived": True},
+    live = [
+        {"name": "live", "repo": "git@github.com:rtkelly13/live.git"},
         {"name": "gone", "repo": "git@github.com:rtkelly13/gone.git", "enabled": False},
     ]
-    _ = config.write_text(json.dumps({"projects": projects}), encoding="utf-8")
-    assert [(d.name, d.archived) for d in orca.load_declared(config)] == [("old", True)]
+    _ = config.write_text(json.dumps({"projects": live}), encoding="utf-8")
+    old = [{"name": "old", "repo": "git@github.com:rtkelly13/old.git", "reason": "archived"}]
+    _ = (tmp_path / orca.ARCHIVED_PROJECTS).write_text(json.dumps({"projects": old}), encoding="utf-8")
+
+    # Act
+    declared = orca.load_declared(config)
+
+    # Assert
+    assert [(d.name, d.archived) for d in declared] == [("live", False), ("old", True)], (
+        "archived projects come only from archived-projects.json; disabled managed entries are dropped"
+    )
 
 
 # ---------------------------------------------------------------- review findings on #349
