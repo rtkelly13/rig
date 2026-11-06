@@ -22,6 +22,7 @@ from rig.agent_launcher.cli import agent_main
 from rig.devenv.cli import app as devenv_app
 from rig.estate.cli import app as estate_app
 from rig.flags.cli import app as flags_app
+from rig.gh_threads.cli import app as gh_app
 from rig.models.cli import app as models_app
 from rig.triage.cli import app as triage_app
 from rig.workspace.cli import app as workspace_app
@@ -43,6 +44,7 @@ app.add_typer(triage_app, name="triage")
 app.add_typer(web_app, name="web")
 app.add_typer(flags_app, name="flags")
 app.add_typer(browser_app, name="browser")
+app.add_typer(gh_app, name="gh")  # TEMPORARY: retire with rig.gh_threads once gh handles review threads
 
 
 @app.command("agent", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
