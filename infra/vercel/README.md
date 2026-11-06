@@ -25,23 +25,20 @@ settings**. Declaring `buildCommand` / `outputDirectory` / `framework` here as w
 would leave two sources of truth with a silent winner, so this stack deliberately
 declares none of them. Repos own how they build; this owns where they live.
 
-## Deploy Quota Governance (`ignoreCommand`)
+## Deploy quota: gate at creation
 
-On Vercel Hobby accounts, there is a hard limit of **100 deployments per 24 hours**.
-Repositories with high commit frequency or multi-project setups (like main site + Storybook)
-can easily exhaust this quota if every push triggers preview builds.
+Vercel's Hobby plan allows 100 deployments a day, account-wide, and the count is spent when a
+deployment is **created**, not when it builds. So `ignoreCommand` is not a gate: it cancels a
+deployment that has already used its share of the quota.
 
-To govern preview builds:
-1. **Repo-level (Preferred)**: Add `ignoreCommand` to the repo's `vercel.json`:
-   ```json
-   {
-     "ignoreCommand": "bash -c 'if [[ \"$VERCEL_GIT_COMMIT_REF\" == \"main\" || \"$VERCEL_GIT_COMMIT_REF\" =~ ^slot/[0-9]+$ || \"$VERCEL_GIT_COMMIT_MESSAGE\" =~ \\[(deploy|preview)\\] ]]; then exit 1; else exit 0; fi'"
-   }
-   ```
-   - **Exit code `1`** (or non-zero) proceeds with the build (`main`, `slot/*`, or `[deploy]`/`[preview]` tag in commit message).
-   - **Exit code `0`** skips the build (feature branches, docs PRs, drafts).
-2. **Project-level (IaC)**: For managed projects, `ignoreCommand` can also be declared in `SiteSpec` in `sites.ts`.
+Gate in the repo's `vercel.json` with `git.deploymentEnabled`: allow `main` and any preview
+slots (`slot/*`), and end with `"**": false` so every other branch creates nothing. Without the
+`**` fallback, unlisted branches still create. `ignoreCommand` (in `vercel.json`, or
+`ignoreCommand` on a `SiteSpec`) may still skip builds on refs the allowlist lets through, but
+it never saves quota.
 
+`uv run repo-governance vercel-gating --all` checks every linked project. The incident behind
+this, and the traps, are in [docs/repo-governance/vercel-gating.md](../../docs/repo-governance/vercel-gating.md).
 
 ## `manage` vs `adopt`
 

@@ -69,7 +69,8 @@ export interface SiteSpec {
   /**
    * Command to determine whether to skip a build (Ignored Build Step).
    * Exit code 1 proceeds with the build; exit code 0 skips/cancels it.
-   * Can also be declared inside each repo's `vercel.json` (recommended).
+   * Runs after the deployment is created, so it skips a build but saves no quota.
+   * Gate creation with `git.deploymentEnabled` in the repo's `vercel.json` instead.
    */
   ignoreCommand?: string;
 
