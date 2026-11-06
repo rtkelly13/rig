@@ -492,6 +492,12 @@ def audit(
     return run.findings
 
 
+def scoped(findings: Iterable[Finding], declared: Iterable[Declared], only: frozenset[str]) -> list[Finding]:
+    """The findings about the projects named in *only*, and any group they are declared in that Orca lacks."""
+    groups = {p.group for p in declared if p.name in only and p.group}
+    return [f for f in findings if f.repo in only or (f.kind == Kind.MISSING_GROUP and f.repo in groups)]
+
+
 # ---------------------------------------------------------------- applying it
 
 
@@ -521,8 +527,13 @@ def apply(
     archived: frozenset[str] = frozenset(),
     in_use: Callable[[pathlib.Path], bool | None] | None = None,
     skipped: frozenset[str] = frozenset(),
+    only: frozenset[str] | None = None,
 ) -> list[Finding]:
     """Register, create groups, move projects and drop archived ones until Orca matches what can be matched.
+
+    *only*, when given, names the managed projects to act on: only they are registered, removed
+    or moved, only their groups are created, and no empty group is deleted, so the rest of the
+    estate is left exactly as it was.
 
     Top-level projects move last, so each lands at the bottom of the top level.
     An archived project is removed from Orca (which only unregisters it; no file
@@ -541,6 +552,8 @@ def apply(
     state = snapshot(runtime)
     by_path = {r.path.as_posix(): r for r in state.registrations}
     for finding in audit(projects, state, code_root=code_root, exists=exists, archived=archived, skipped=skipped):
+        if only is not None and finding.repo not in only:
+            continue
         if finding.kind == Kind.UNREGISTERED:
             _ = runtime.add_repo(pathlib.Path(finding.path))
             log(f"registered {finding.repo}")
@@ -560,16 +573,17 @@ def apply(
             if found.slug not in {p.slug.lower() for p in projects} and exists(found.path):
                 carried.append(_archived_clone(finding.repo, found.path, found.slug or finding.repo))
 
+    scope = active if only is None else [p for p in active if p.name in only]
     state = snapshot(runtime)
     groups = state.groups
     for group in sorted(
-        {p.group for p in active if p.group and not p.archived and p.slug.lower() not in archived},
+        {p.group for p in scope if p.group and not p.archived and p.slug.lower() not in archived},
         key=lambda g: g.count("/"),
     ):
         groups = _ensure_group(runtime, groups, group, log)
 
     by_slug = {r.slug: r for r in state.registrations if r.slug is not None}
-    live = [p for p in active if not p.archived and p.slug.lower() not in archived]
+    live = [p for p in scope if not p.archived and p.slug.lower() not in archived]
     placed = [p for p in live if p.group is not None and p.slug.lower() in by_slug]
     for project in sorted(placed, key=lambda p: p.group == ""):
         found = by_slug[project.slug.lower()]
@@ -579,6 +593,8 @@ def apply(
         _ = runtime.move_repo(found.id, groups.id_of(target) if target else None)
         log(f"moved {project.name} to {target or 'the top level'}")
 
+    if only is not None:
+        return carried
     state = snapshot(runtime)
     for group in empty_groups(state, keep=_kept_paths(active, archived)):
         if runtime.delete_group(group.id):

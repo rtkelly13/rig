@@ -369,6 +369,23 @@ def test_apply_changes_nothing_when_orca_already_matches(fake: FakeOrca, code: p
     assert {method for method, _ in fake.calls[before:]} == {"repo.list", "projectGroup.list", "folderWorkspace.list"}
 
 
+def test_apply_with_only_registers_and_groups_the_named_projects_and_leaves_the_rest(
+    fake: FakeOrca, code: pathlib.Path
+) -> None:
+    fake.groups.append({"id": "g-empty", "name": "empty", "parentGroupId": None})
+    log: list[str] = []
+
+    orca.apply(fake.runtime(), LAYOUT, code_root=code, log=log.append, only=frozenset({"Diffra"}))
+
+    assert log == ["registered Diffra", "moved Diffra to rtkelly-labs"]
+    findings = orca.audit(LAYOUT, orca.snapshot(fake.runtime()), code_root=code)
+    assert _kinds(findings) == [
+        (Kind.WRONG_GROUP, "rig"),
+        (Kind.WRONG_GROUP, "Iceberg.NET"),
+        (Kind.EMPTY_GROUP, "empty"),
+    ]
+
+
 # ---------------------------------------------------------------- the command
 
 
@@ -451,6 +468,37 @@ def test_the_command_never_evicts_the_estate_when_both_profiles_are_one_folder(
     assert result.exit_code == 0, result.output
     assert connected == [tmp_path / "estate"]
     assert len(fake.repos) == len(LAYOUT)
+
+
+def test_the_command_with_repo_applies_and_reports_only_the_named_project(
+    tmp_path: pathlib.Path, code: pathlib.Path, fake: FakeOrca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "managed-projects.json"
+    entries = [{"name": d.name, "repo": d.repo, "orca": {"group": d.group}} for d in LAYOUT]
+    _ = config.write_text(json.dumps({"projects": entries}), encoding="utf-8")
+    work = FakeOrca(
+        repos=[_repo(code, "rtkelly-labs/Diffra", "rtkelly-labs", "g-labs")],
+        groups=[{"id": "g-labs", "name": "rtkelly-labs", "parentGroupId": None}],
+    )
+    profiles = {tmp_path / "estate": fake, tmp_path / "work": work}
+
+    def connect(user_data: pathlib.Path | None = None) -> OrcaRuntime:
+        assert user_data is not None
+        return profiles[user_data].runtime()
+
+    monkeypatch.setattr(OrcaRuntime, "connect", staticmethod(connect))
+    flags = ["--orca-data", str(tmp_path / "estate"), "--work-orca-data", str(tmp_path / "work")]
+    base = ["orca", "--config", str(config), "--code-root", str(code), *flags]
+
+    result = CliRunner().invoke(app, [*base, "--apply", "--repo", "Diffra", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert TypeAdapter(list[orca.Finding]).validate_json(result.stdout) == []
+    diffra = next(r for r in fake.repos if r["displayName"] == "Diffra")
+    iceberg = next(r for r in fake.repos if r["displayName"] == "Iceberg.NET")
+    assert (diffra["projectGroupId"], iceberg["projectGroupId"]) == ("g-labs", None)
+    assert len(work.repos) == 1
+    assert CliRunner().invoke(app, [*base, "--repo", "Difra"]).exit_code == 2
 
 
 def test_the_command_exits_2_when_orca_is_not_running(tmp_path: pathlib.Path) -> None:

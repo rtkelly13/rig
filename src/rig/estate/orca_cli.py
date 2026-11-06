@@ -84,6 +84,13 @@ def orca_layout(
         "--apply",
         help="Register, create, move and delete to match, and clear estate repos from the work profile.",
     ),
+    repos: list[str] | None = typer.Option(
+        None,
+        "--repo",
+        "-r",
+        help="Act on and report only this managed project (repeatable). With --apply, registers and groups only "
+        "the named projects, deletes no empty group and leaves the work profile alone.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Write the findings as JSON to stdout"),
 ) -> None:
     """Orca's projects and groups against the `orca.group` each managed project declares.
@@ -104,6 +111,10 @@ def orca_layout(
     work_dir = pathlib.Path(work_data).expanduser() if work_data else work_user_data()
     try:
         declared = orca.load_declared(pathlib.Path(config).resolve() if config else roots.managed_projects_config())
+        only = frozenset(repos) if repos else None
+        if only is not None and (unknown := sorted(only - {d.name for d in declared})):
+            err.print(f"[red]not a managed project: {', '.join(unknown)}[/red]")
+            raise typer.Exit(2)
         skipped = load_skip_repos()
         runtime = OrcaRuntime.connect(estate_dir)
         archived = _archived(declared, orca.snapshot(runtime))
@@ -116,13 +127,16 @@ def orca_layout(
                 log=lambda line: err.print(f"[green]{line}[/green]"),
                 archived=archived,
                 skipped=skipped,
+                only=only,
             )
         findings = orca.audit(declared, orca.snapshot(runtime), code_root=root, archived=archived, skipped=skipped)
         findings += [c for c in carried if c not in findings]
+        if only is not None:
+            findings = orca.scoped(findings, declared, only)
     except (OSError, ValueError, OrcaUnavailableError) as e:
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from e
-    if work_dir is not None and work_dir.resolve() != estate_dir.resolve():
+    if not repos and work_dir is not None and work_dir.resolve() != estate_dir.resolve():
         findings += _work_profile(work_dir, apply=apply)
 
     if as_json:

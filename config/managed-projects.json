@@ -414,6 +414,16 @@
       }
     },
     {
+      "name": "Diffra.Guardrails",
+      "repo": "git@github.com:rtkelly-labs/Diffra.Guardrails.git",
+      "description": "Constraints that steer people and AI agents toward well-structured tests, emitted as Diffra evidence.",
+      "domain": "Developer Tooling & Quality",
+      "stack": "Python / .NET 10 / TypeScript",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
       "name": "diffra-pro",
       "repo": "git@github.com:rtkelly-labs/diffra-pro.git",
       "description": "Diffra server implementations, hosted service, identity and commercial work (private while experimenting).",

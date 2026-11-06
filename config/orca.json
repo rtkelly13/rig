@@ -68,6 +68,11 @@
       "color": "#f59e0b",
       "icon": "Layers"
     },
+    "Diffra.Guardrails": {
+      "path": "~/code/rtkelly-labs/Diffra.Guardrails",
+      "color": "#fbbf24",
+      "icon": "emoji:🛡️"
+    },
     "docs": {
       "path": "~/code/rtkelly-labs/docs",
       "color": "#3b82f6",

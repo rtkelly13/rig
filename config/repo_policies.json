@@ -225,6 +225,7 @@
         "Parquet.SourceGenerator",
         "Parquet.TypeProvider",
         "Diffra",
+        "Diffra.Guardrails",
         "Lake.NET",
         "mermaid-toolkit"
       ]
@@ -318,6 +319,11 @@
           "scripts/generate_test_data.py"
         ]
       }
+    },
+    "Diffra.Guardrails": {
+      "required_checks": [
+        "lint"
+      ]
     },
     "Parquet.SourceGenerator": {
       "script_ban": {
