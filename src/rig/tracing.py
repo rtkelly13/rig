@@ -34,6 +34,7 @@ Public API
 - ``traced(name)``             -- decorator for a top-level operation
 - ``run(args, **kwargs)``      -- `subprocess.run`, traced as its own span
 - ``submit(pool, fn, *args)``  -- `pool.submit` that keeps span parentage
+- ``current_trace_id()``       -- the trace this process's spans belong to
 - ``trace_file()``             -- where this process is writing
 - ``set_trace_dir(path)``      -- write to this directory instead
 - ``flush_periodically(s)``    -- also flush every ``s`` seconds from a daemon thread
@@ -131,6 +132,11 @@ def init_tracing(tool: str) -> None:
     if not _state.registered:
         atexit.register(shutdown_tracing)
         _state.registered = True
+
+
+def current_trace_id() -> str:
+    """The id of the trace this process's spans belong to, so a record can link to them."""
+    return _state.trace_id
 
 
 @dataclass(frozen=True, slots=True)

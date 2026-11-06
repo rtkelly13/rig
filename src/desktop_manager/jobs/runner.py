@@ -13,6 +13,10 @@ end of its output, read from `Job.detail_log` when the job logs there instead of
 to stdout. `jobs status` and `jobs last` then show why a job failed without
 opening a log.
 
+Each job run also goes into the run history (`history`): one `JobRun` line in
+`runs.ndjson`, plus that run's slice of the job log as its own file. The job runs
+inside a `job <name>` span, whose trace and span ids the history line keeps.
+
 One run at a time holds `run.lock`. A logon run waits for a tick that got there
 first; a tick that finds a run in progress skips, because the next tick is soon.
 """
@@ -30,6 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from desktop_manager.jobs.history import JobRun, append_run, save_output
 from desktop_manager.jobs.registry import Job, Trigger
 from desktop_manager.jobs.state import (
     LOCK_NAME,
@@ -43,6 +48,7 @@ from desktop_manager.jobs.state import (
     write_run,
     write_state,
 )
+from rig import tracing
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +184,7 @@ def run(
             report(f"run  {item.job.name} ({item.reason})")
             # Recorded before the job starts, so a run killed part way still shows in `jobs last`.
             save(None)
-            outcome = _run_one(item.job, trigger, directory / "logs", execute, clock, run_id)
+            outcome = _run_one(item.job, trigger, directory, execute, clock, run_id)
             state[item.job.name] = outcome
             write_state(state_path, state)
             decisions.append(Decision(item.job.name, ran=True, reason=item.reason, outcome=outcome))
@@ -209,24 +215,41 @@ def machine_idle_seconds() -> float:
 
 
 def _run_one(
-    job: Job, trigger: Trigger, logs: Path, execute: Execute, clock: Callable[[], datetime], run_id: str
+    job: Job, trigger: Trigger, directory: Path, execute: Execute, clock: Callable[[], datetime], run_id: str
 ) -> Outcome:
+    """Run `job` in its own span, then record it in the run history; the outcome is for `state.json`."""
+    logs = directory / "logs"
+    log = log_path(logs, job)
+    _rotate(log)
+    offset = _size(log)
     started = clock()
     begun = time.monotonic()
     before = _modified(job.detail_log)
-    try:
-        returncode = execute(job, logs, run_id)
-        error = None
-    except Exception as exc:
-        logger.error("Job %s crashed", job.name, exc_info=True)
-        returncode = None
-        error = f"{type(exc).__name__}: {exc}"
-    printed = run_output(log_path(logs, job), run_id)
+    detail_offset = _size(job.detail_log) if job.detail_log is not None else 0
+    attributes: dict[str, tracing.AttributeValue] = {"job.trigger": str(trigger), "job.run_id": run_id}
+    with tracing.span(f"job {job.name}", scope="desktop_manager.jobs", **attributes) as span:
+        try:
+            returncode = execute(job, logs, run_id)
+            error = None
+        except Exception as exc:
+            logger.error("Job %s crashed", job.name, exc_info=True)
+            returncode = None
+            error = f"{type(exc).__name__}: {exc}"
+        span.set(**{"job.returncode": -1 if returncode is None else returncode})
+        if error or returncode != 0:
+            span.error = error or f"exit {returncode}"
+    printed = run_output(log, run_id)
     # Its own log's last section explains this run only if this run wrote to it.
     if job.detail_log is not None and not printed and _modified(job.detail_log) != before:
         printed = run_output(job.detail_log)
     failed = returncode != 0 or error is not None
-    return Outcome(
+    # A job that redirects its stdout (chrome-organise) leaves only markers in the coordinator log,
+    # so the saved output carries what this run added to its own log too.
+    detail = b""
+    if job.detail_log is not None and _modified(job.detail_log) != before:
+        # A log that shrank was rotated or rewritten during the run, so all of it is this run's.
+        detail = _read_from(job.detail_log, detail_offset if _size(job.detail_log) >= detail_offset else 0)
+    outcome = Outcome(
         started=started.isoformat(timespec="seconds"),
         seconds=round(time.monotonic() - begun, 1),
         returncode=returncode,
@@ -236,6 +259,48 @@ def _run_one(
         summary=printed[-1][:_SUMMARY_CHARS] if printed else None,
         detail=tuple(printed[-DETAIL_LINES:]) if failed else (),
     )
+    append_run(
+        directory,
+        JobRun(
+            job=job.name,
+            run_id=run_id,
+            started=outcome.started,
+            seconds=outcome.seconds,
+            returncode=returncode,
+            trigger=outcome.trigger,
+            error=error,
+            output=save_output(directory, job.name, run_id, _read_from(log, offset) + detail),
+            trace_id=tracing.current_trace_id(),
+            span_id=span.span_id,
+        ),
+    )
+    return outcome
+
+
+def _rotate(path: Path) -> None:
+    """Start a new generation of a job log once it passes `_LOG_LIMIT_BYTES`, keeping one previous."""
+    try:
+        if path.stat().st_size > _LOG_LIMIT_BYTES:
+            _ = path.replace(path.with_suffix(".log.1"))
+    except OSError:
+        return
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _read_from(path: Path, offset: int) -> bytes:
+    """What was appended to the log at `path` after it was `offset` bytes long."""
+    try:
+        with path.open("rb") as handle:
+            _ = handle.seek(offset)
+            return handle.read()
+    except OSError:
+        return b""
 
 
 def _modified(path: Path | None) -> int | None:
@@ -275,15 +340,20 @@ def _describe(outcome: Outcome) -> str:
 
 
 def log_path(logs: Path, job: Job) -> Path:
-    return logs / f"{job.name}.log"
+    return named_log_path(logs, job.name)
+
+
+def named_log_path(logs: Path, name: str) -> Path:
+    return logs / f"{name}.log"
 
 
 def execute_subprocess(job: Job, logs: Path, run_id: str) -> int:
-    """Run `job` with no console window, appending its output to its log under a header naming `run_id`."""
+    """Run `job` with no console window, appending its output to its log under a header naming `run_id`.
+
+    The coordinator rotates the log before calling this, so the run's output is everything appended here.
+    """
     path = log_path(logs, job)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.stat().st_size > _LOG_LIMIT_BYTES:
-        path.replace(path.with_suffix(".log.1"))
     with path.open("a", encoding="utf-8") as log:
         log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} [{run_id}] {' '.join(job.argv)}\n")
         log.flush()

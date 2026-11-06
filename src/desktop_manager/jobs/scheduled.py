@@ -4,6 +4,7 @@ Task Scheduler starts this under `pythonw.exe`, so nothing flashes up every
 `TICK_MINUTES`; pythonw has no stdout, so the run's own narrative goes to
 `jobs/coordinator.log` and each job's output to `jobs/logs/<job>.log`. Every
 coordinator line names the run's id, which also heads its sections of the job logs.
+Its spans, one per job, go to the `desktop-manager-jobs` trace files.
 
 A logon run first waits for Explorer's shell window, the precondition for the
 virtual-desktop APIs the restore uses, instead of a blind trigger delay. It also
@@ -34,7 +35,10 @@ def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     trigger = Trigger(arguments[0]) if arguments else Trigger.TICK
     from desktop_manager.jobs.runner import new_run_id
+    from rig import tracing
 
+    # Each job runs in a `job <name>` span; naming the tool also registers the exit flush that writes them.
+    tracing.init_tracing("desktop-manager-jobs")
     run_id = new_run_id(trigger, datetime.now().astimezone())
     directory = jobs_dir()
     log_path = directory / LOG_NAME

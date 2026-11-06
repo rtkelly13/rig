@@ -101,6 +101,17 @@ Every `coordinator.log` line names it, it heads that run's section of each job l
   latest run: every job it ran or skipped, with the reason, and each outcome. The
   record is saved after every job, so a run killed part-way shows as not finished.
   `jobs last` reads it.
+- **Run history.** Every job run also appends one line to `runs.ndjson`: job, run
+  id, start, duration, exit code, trigger, error, its output file, and the trace
+  and span ids it ran under. That run's slice of the job log is saved as
+  `runs\<job>\<run_id>.log`, capped at its last 256 KB. The history keeps the
+  newest 2,000 runs (trimmed once it passes 2,500) and each job its newest 50
+  outputs. `state.json` stays the scheduler's source of truth; the history is for
+  people, and a write failure there never fails a run.
+- **Spans.** Each job runs inside a `job <name>` span (scope
+  `desktop_manager.jobs`, attributes `job.trigger`, `job.run_id`,
+  `job.returncode`), written by the scheduled coordinator as the
+  `desktop-manager-jobs` tool. A failed job's span has error status.
 - **Traces.** Jobs run from a runtime copy write their spans to
   `%LOCALAPPDATA%\shared-utilities\traces\<tool>\`, outside every copy, so they
   outlive a `runtime install`. Each logon run deletes trace files there older than
@@ -115,5 +126,26 @@ Everything is under `%LOCALAPPDATA%\shared-utilities\jobs\`:
 - `state.json`: each job's last start, duration, exit code, error, summary and failure detail.
 - `last-logon.json`, `last-tick.json`: each trigger's latest run.
 
+- `runs.ndjson`: one line per job run, newest last (see **Run history**).
+- `runs\<job>\<run_id>.log`: each recorded run's own output.
+
 Restore still logs to `workspace-restore\logs`. Chrome organise still logs to
 `chrome-tabs\organise.log` and writes its traces to `chrome-tabs\traces`.
+
+## In `rig web`
+
+`src/desktop_manager/jobs/web.py` mounts three read-only endpoints into the rig
+web server (`mounted_routes()` in `web_cli.py`):
+
+| Endpoint | Answers |
+|:---------|:--------|
+| `GET /api/ops/jobs` | every registered job (name, description, cadence as text, triggers, timeout) with its last outcome from `state.json`, or `null` |
+| `GET /api/ops/runs?job=<name>&limit=1..1000` | job runs, newest first (default 200), optionally of one job |
+| `GET /api/ops/runs/<job>/<run_id>/output` | what that run printed; `output` is `null` when nothing was saved or it has been pruned |
+
+Runs made before the history existed still appear: a job's last outcome in
+`state.json` that the history does not hold is listed with an empty `trace_id`,
+and its output is read from its section of the job log. The output endpoint
+answers 404 unless the job is in the registry, the run id has the
+`<trigger>-<YYYYmmdd-HHMMSS>` shape, and the history or `state.json` records that
+run; files are only read from paths the history wrote.
