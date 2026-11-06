@@ -32,6 +32,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [python-types.md](python-types.md) | Before writing Python in `src/`: the banned shapes the type ratchet blocks and their replacements |
 | [feature-flags.md](feature-flags.md) | Switching a feature on or off across rig tools: `rig flags`, defaults and overrides in `rig.db` |
 | [web-routes.md](web-routes.md) | Serving JSON or a page from `rig web`: the `Route` protocol, error envelope, write guard and composition root |
+| [local-sites.md](local-sites.md) | Serving a built static site (the design system) from `rig web` by `Host`; the Vercel rules subset |
 | [observability.md](observability.md) | Adding or reading traces from the CLI tools |
 | [otel-stack.md](otel-stack.md) | The always-on local OTLP collector on 4317/4318: install, startup job, 7-day files, forwarding |
 | [mail.md](mail.md) | Gmail triage: where the untracked rules, their Drive backup and the Apps Script live; recovery |

@@ -228,6 +228,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             ],
         )
 
+    def do_HEAD(self) -> None:
+        if isinstance(self.server, StudioServer) and dispatch(self.server.routes, self, "HEAD"):
+            return
+        self.send_error(501, f"Unsupported method ({self.command!r})")
+
     def do_GET(self) -> None:
         if isinstance(self.server, StudioServer) and dispatch(self.server.routes, self, "GET"):
             return

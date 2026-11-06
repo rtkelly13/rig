@@ -1,0 +1,10 @@
+{
+  "sites": [
+    {
+      "name": "design-system",
+      "host": "design-system.localhost",
+      "root": "~/code/rtkelly-labs/design-system/deploy-output",
+      "rules": "~/code/rtkelly-labs/design-system/vercel.json"
+    }
+  ]
+}

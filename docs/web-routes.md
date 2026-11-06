@@ -20,6 +20,8 @@ server never imports a feature. A feature exposes a **route**, and one compositi
 1. In the feature, add a `web.py` holding a class or a module-level instance that satisfies `Route`.
    Claim only paths under `/api/ops/<feature>/...` and return False for everything else, so routes
    never fight over a path.
+   The one exception is `rig.local_sites`, which claims by `Host` and is mounted first
+   ([local-sites.md](local-sites.md)).
 2. Build the payload from typed view models (dataclasses) and serialise with
    `rig.typed_json.encode_json`. Do not build dicts: the ratchet bans string-key reads. The
    TypeScript types the SPA declares for the payload are the other half of the contract.

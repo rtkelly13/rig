@@ -188,6 +188,7 @@ modules = [
     "rig.image_drift",
     "rig.obsidian",
     "rig.devenv",
+    "rig.local_sites",
 ]
 ignore_imports = [
     "rig.image_drift.server -> rig.workspace.engine",  # G2

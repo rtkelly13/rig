@@ -23,9 +23,11 @@ def mounted_routes() -> tuple[Route, ...]:
     """
     from desktop_manager.jobs.web import JobsRoute
     from rig.estate.web import make_route as estate_route
+    from rig.local_sites.web import make_route as local_sites_route
     from rig.otel_stack.web import telemetry_route
 
-    return (telemetry_route, estate_route(), JobsRoute())
+    # Local sites first: that route claims by Host, so no path-claiming route may answer on a site's host.
+    return (local_sites_route(), telemetry_route, estate_route(), JobsRoute())
 
 
 web_app = typer.Typer(
