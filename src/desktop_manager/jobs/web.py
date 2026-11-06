@@ -220,9 +220,8 @@ def run_command(job: str | None) -> list[str]:
     return [*command, "--only", job] if job else command
 
 
-def start_run(jobs: Sequence[Job], body: str, start: Callable[[Sequence[str]], int]) -> RunStarted:
-    """Start a coordinator run for the request in `body`; `RouteNotFoundError` for a job the registry lacks."""
-    job = decode_json(RunRequest, body).job
+def start_job(jobs: Sequence[Job], job: str | None, start: Callable[[Sequence[str]], int]) -> RunStarted:
+    """Start a coordinator run of *job*, or of every due job; `RouteNotFoundError` for a job the registry lacks."""
     if job is not None and job not in {item.name for item in jobs}:
         raise RouteNotFoundError(f"No job named {job!r}")
     return RunStarted(job=job, pid=start(run_command(job)))
@@ -248,7 +247,8 @@ class JobsRoute:
     def _start(self, handler: BaseHTTPRequestHandler, request: Request) -> str:
         if request.method != "POST":
             raise ValueError(f"{request.method} is not supported here; POST to start a run")
-        return encode_json(RunStarted, start_run(self.jobs(), json_body(handler), self.start))
+        job = decode_json(RunRequest, json_body(handler)).job
+        return encode_json(RunStarted, start_job(self.jobs(), job, self.start))
 
     def _answer(self, request: Request, path: str) -> str:
         if request.method != "GET":

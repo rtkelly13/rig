@@ -31,3 +31,29 @@ replaces the standalone hub (port 4593) from PR #274: same panels, one server, o
 
 The pages live in `web/Ops*.tsx` with the client in `web/opsApi.ts`; `tests/test_web_ops_spa.py`
 drives them against a fake route that answers the same JSON contract.
+
+## For agents: `rig web mcp`
+
+`rig web mcp` serves the same data as an MCP server on stdio (`desktop_manager.web_mcp`).
+Each tool calls the view builder its `/api/ops` route calls, so an agent and the pages never
+disagree. It does not need `rig web` to be running.
+
+```bash
+claude mcp add rig-ops -- uv run --directory <rig checkout> rig web mcp
+```
+
+| Tool | Same as | Changes anything |
+|---|---|---|
+| `attention` | the Attention page | no |
+| `list_jobs`, `list_runs`, `run_output` | the jobs and runs routes | no |
+| `start_run` | `POST /api/ops/jobs/run` | starts a detached run |
+| `decisions`, `disk_usage` | the decisions and disk routes | no |
+| `trim_candidates` | `GET /api/ops/estate/trim` | no (may start a background scan) |
+| `apply_trim` | `POST /api/ops/estate/trim/apply` | deletes caches (destructive hint) |
+| `telemetry_status`, `list_traces` | the telemetry routes | no |
+
+Each tool carries MCP annotations (`readOnlyHint`, `destructiveHint`), so a client can auto-allow the
+reads and ask before `apply_trim`. An expected refusal (unknown job, malformed run id) is a `ToolError`,
+so the agent sees why; the routes answer the same with a 404 or 400. Like the trim page, `apply_trim`
+only removes what the server's own last finished scan offered: call `trim_candidates` until
+`scanning` is false first.
