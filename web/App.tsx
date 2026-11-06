@@ -7,7 +7,11 @@ import { Queue } from './Queue';
 import { Estate } from './Estate';
 import { References } from './References';
 import { inView } from './model';
-import { navigate, queueUrl, useRoute } from './router';
+import { OpsAttention } from './OpsAttention';
+import { OpsDecisions, OpsTrim } from './OpsEstate';
+import { OpsJobs, OpsRuns } from './OpsJobs';
+import { OpsTelemetry } from './OpsTelemetry';
+import { isOpsPage, navigate, OPS_TITLES, queueUrl, useRoute } from './router';
 import { useQueue } from './useQueue';
 
 let legacyLoaded: Promise<void> | undefined;
@@ -82,7 +86,7 @@ function App() {
     }
   }, [theme]);
   useEffect(() => {
-    document.title = `Rig / ${route.page === 'references' ? 'UI references' : route.page === 'estate' ? 'Estate' : legacy ? route.page : 'Triage'}`;
+    document.title = `Rig / ${route.page === 'references' ? 'UI references' : route.page === 'estate' ? 'Estate' : isOpsPage(route.page) ? `Operations / ${OPS_TITLES[route.page]}` : legacy ? route.page : 'Triage'}`;
     const workspace = document.getElementById('legacy-workspace');
     if (workspace) {
       workspace.hidden = !legacy;
@@ -178,7 +182,9 @@ function App() {
           Workspace<span>/</span>
           {route.page === 'estate'
             ? 'Estate'
-            : legacy
+            : isOpsPage(route.page)
+              ? 'Operations'
+              : legacy
               ? route.page === 'studio'
                 ? 'Asset studio'
                 : route.page
@@ -192,6 +198,12 @@ function App() {
           {route.page === 'references' ? (
             <>
               <span>/</span>References
+            </>
+          ) : null}
+          {isOpsPage(route.page) ? (
+            <>
+              <span>/</span>
+              {OPS_TITLES[route.page]}
             </>
           ) : null}
         </div>
@@ -262,6 +274,16 @@ function App() {
             ['done', 'history'].includes(route.page),
             count('done'),
           )}
+          <div className="nav-group-label">
+            <Icon name="alert" />
+            Operations
+          </div>
+          {sidebarNav('/ops', 'Attention', 'alert', route.page === 'ops')}
+          {sidebarNav('/ops/jobs', 'Jobs', 'clock', route.page === 'ops-jobs')}
+          {sidebarNav('/ops/runs', 'Runs', 'history', route.page === 'ops-runs')}
+          {sidebarNav('/ops/telemetry', 'Telemetry', 'search', route.page === 'ops-telemetry')}
+          {sidebarNav('/ops/decisions', 'Decisions', 'review', route.page === 'ops-decisions')}
+          {sidebarNav('/ops/trim', 'Trim', 'folder', route.page === 'ops-trim')}
           <div className="nav-section-label">Design library</div>
           {sidebarNav('/triage/references', 'UI references', 'book', route.page === 'references')}
         </nav>
@@ -304,7 +326,8 @@ function App() {
               launcher.current?.close();
           }}
         >
-          {nav('/triage/inbox', 'Triage', 'queue', !legacy)}
+          {nav('/triage/inbox', 'Triage', 'queue', !legacy && !isOpsPage(route.page))}
+          {nav('/ops', 'Operations', 'alert', isOpsPage(route.page))}
           {nav('/estate', 'Estate', 'grid', route.page === 'estate')}
           {nav('/estate/operations', 'Estate operations', 'clock', route.page === 'operations')}
           {nav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
@@ -327,6 +350,18 @@ function App() {
           <Estate route={route} state={state} />
         ) : route.page === 'references' ? (
           <References route={route} />
+        ) : route.page === 'ops' ? (
+          <OpsAttention />
+        ) : route.page === 'ops-jobs' ? (
+          <OpsJobs />
+        ) : route.page === 'ops-runs' ? (
+          <OpsRuns route={route} />
+        ) : route.page === 'ops-telemetry' ? (
+          <OpsTelemetry route={route} />
+        ) : route.page === 'ops-decisions' ? (
+          <OpsDecisions />
+        ) : route.page === 'ops-trim' ? (
+          <OpsTrim />
         ) : route.page === 'missing' ? (
           <div className="empty-state">
             <h1>Page not found</h1>

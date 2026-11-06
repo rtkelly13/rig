@@ -1,6 +1,6 @@
 # PR and issue triage
 
-`rig triage` maintains an estate-wide queue in rig's existing SQLite database and a transient local Markdown projection. `rig web` serves one SPA: triage, the reference catalogue, estate and the existing studios share the same document and navigation. The server uses its configured SQLite database, including explicit `StudioServer(db_path=...)` overrides.
+`rig triage` maintains an estate-wide queue in rig's existing SQLite database and a transient local Markdown projection. `rig web` serves one SPA: triage, the reference catalogue, estate, the operations pages ([web-ops.md](web-ops.md)) and the existing studios share the same document and navigation. The server uses its configured SQLite database, including explicit `StudioServer(db_path=...)` overrides.
 
 ```bash
 uv run rig triage refresh

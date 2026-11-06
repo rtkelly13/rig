@@ -1,8 +1,35 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 export type QueueView = 'inbox' | 'pulls' | 'issues' | 'waiting' | 'snoozed' | 'done' | 'history';
+export type OpsPage =
+  'ops' | 'ops-jobs' | 'ops-runs' | 'ops-telemetry' | 'ops-decisions' | 'ops-trim';
 export type Page =
-  QueueView | 'references' | 'estate' | 'operations' | 'studio' | 'optical' | 'missing';
+  | QueueView
+  | OpsPage
+  | 'references'
+  | 'estate'
+  | 'operations'
+  | 'studio'
+  | 'optical'
+  | 'missing';
+const OPS_PAGES: Record<string, OpsPage> = {
+  jobs: 'ops-jobs',
+  runs: 'ops-runs',
+  telemetry: 'ops-telemetry',
+  decisions: 'ops-decisions',
+  trim: 'ops-trim',
+};
+export const OPS_TITLES: Record<OpsPage, string> = {
+  ops: 'Attention',
+  'ops-jobs': 'Jobs',
+  'ops-runs': 'Runs',
+  'ops-telemetry': 'Telemetry',
+  'ops-decisions': 'Decisions',
+  'ops-trim': 'Trim',
+};
+export function isOpsPage(page: Page): page is OpsPage {
+  return page in OPS_TITLES;
+}
 export interface Route {
   page: Page;
   repository: string;
@@ -20,6 +47,10 @@ export function parseRoute(value: string): Route {
   }
   if (!parts.length || url.pathname === '/index.html')
     return { repository: '', page: 'inbox', selected: '', query: url.searchParams };
+  if (parts[0] === 'ops' && parts.length <= 2) {
+    const page = parts.length === 1 ? 'ops' : OPS_PAGES[parts[1] ?? ''];
+    return { page: page ?? 'missing', repository: '', selected: '', query: url.searchParams };
+  }
   if (parts.length === 2 && parts[0] === 'estate' && parts[1] === 'operations')
     return { page: 'operations', repository: '', selected: '', query: url.searchParams };
   if (['estate', 'studio', 'optical'].includes(parts[0] ?? '') && parts.length === 1) {

@@ -18,8 +18,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@rtkelly-labs/design-system':
-        specifier: 0.17.0
-        version: 0.17.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)
+        specifier: 0.19.0
+        version: 0.19.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)
       '@tailwindcss/cli':
         specifier: ^4.1.16
         version: 4.3.3
@@ -641,8 +641,8 @@ packages:
   '@pulumiverse/vercel@4.6.1':
     resolution: {integrity: sha512-5I0eP0UwN9W3xx8rlXXlut7OITEGSCnq5F4PrnvMDsnEUX7Uw34t/I3/cfnARxlFeZcARVtXND0t8sRxDvPh3Q==}
 
-  '@rtkelly-labs/design-system@0.17.0':
-    resolution: {integrity: sha512-YpHT0wJ/Th1waqyux6RZDPeAfWrT6GvO9K3iw/BsfFKlpbynv4ZAAxn9nRNOHfj6QQ2Tp8ZKixG3qXwNKa5JZQ==}
+  '@rtkelly-labs/design-system@0.19.0':
+    resolution: {integrity: sha512-c3HOfyOc3YDscUo/uokMKDnWbmbZc9LWKjao29jopiMJg/II7u0uuGNRxJJmzW1ZDJwS2nLp2M4sZOcpaBwJ4Q==}
     engines: {node: '>=22'}
     peerDependencies:
       '@tailwindcss/typography': ^0.5.16
@@ -2655,7 +2655,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@rtkelly-labs/design-system@0.17.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)':
+  '@rtkelly-labs/design-system@0.19.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)':
     dependencies:
       '@base-ui/react': 1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@fontsource-variable/inter': 5.3.0
