@@ -285,8 +285,11 @@ def _resolve_file(root: Path, pathname: str) -> Path | None:
         return None
     if target.is_file():
         return target
-    index = target / "index.html"
-    return index if target.is_dir() and index.is_file() else None
+    if not target.is_dir():
+        return None
+    # Resolve the index too: a symlinked index.html must not reach outside the root.
+    index = (target / "index.html").resolve()
+    return index if index.is_relative_to(root) and index.is_file() else None
 
 
 def resolve(site: StaticSite, rules: SiteRules, raw_path: str) -> Resolution:
@@ -302,7 +305,8 @@ def resolve(site: StaticSite, rules: SiteRules, raw_path: str) -> Resolution:
     query = f"?{parsed.query}" if parsed.query else ""
 
     if rules.trailing_slash is False and len(pathname) > 1 and pathname.endswith("/"):
-        return Redirect(location=(parsed.path.rstrip("/") or "/") + query)
+        # Built from the decoded path: stripping the raw one would leave an encoded slash (`%2F`) and loop.
+        return Redirect(location=urllib.parse.quote(pathname.rstrip("/") or "/") + query)
 
     file = _resolve_file(root, pathname)
     if file is None:

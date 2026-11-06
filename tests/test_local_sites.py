@@ -205,6 +205,14 @@ def test_trailing_slash_redirects_and_keeps_query(site: StaticSite, rules: SiteR
     assert resolve(site, rules, "/site/docs//") == Redirect(location="/site/docs")
 
 
+def test_encoded_trailing_slash_redirects_without_looping(site: StaticSite, rules: SiteRules) -> None:
+    assert resolve(site, rules, "/site/docs%2F") == Redirect(location="/site/docs")
+
+
+def test_redirect_location_is_percent_encoded(site: StaticSite, rules: SiteRules) -> None:
+    assert resolve(site, rules, "/a%20b/") == Redirect(location="/a%20b")
+
+
 def test_trailing_slash_unset_serves_both_forms(site: StaticSite) -> None:
     for path in ("/site/docs", "/site/docs/"):
         assert isinstance(resolve(site, SiteRules(), path), ServeFile)
@@ -228,6 +236,15 @@ def test_percent_encoded_paths_are_decoded(site: StaticSite, rules: SiteRules) -
 @pytest.mark.parametrize("path", ["/../secret.txt", "/%2e%2e/secret.txt", "/site/../../secret.txt", "/a%00b"])
 def test_traversal_and_nul_are_not_found(site: StaticSite, rules: SiteRules, path: str) -> None:
     assert resolve(site, rules, path) == NotFound()
+
+
+def test_symlinked_index_outside_root_is_not_found(site: StaticSite, rules: SiteRules, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.html"
+    _ = outside.write_text("secret")
+    linked = site.root / "linked"
+    linked.mkdir()
+    (linked / "index.html").symlink_to(outside)
+    assert resolve(site, rules, "/linked") == NotFound()
 
 
 def test_missing_root_is_not_built(tmp_path: Path, rules: SiteRules) -> None:
