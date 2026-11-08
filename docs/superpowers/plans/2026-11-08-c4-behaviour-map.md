@@ -132,8 +132,23 @@ the report can say where a number came from.
 - This replaces Parquet.SourceGenerator's `scripts/CallGraph.cs` input and the TypeScript compiler-API producer
   this plan used to propose. The Roslyn call-graph input stays accepted until the SCIP numbers match or beat
   it.
-- Verify each indexer's maintenance state and current version before relying on it, and record the version in
-  `source.inputs`.
+- Record each indexer's version in `source.inputs`.
+
+**What the indexers emit, checked against their source on 2026-11-08:**
+
+| Indexer | Latest | Caller ranges (`enclosing_range`) | Repo prerequisite |
+|---|---|---|---|
+| scip-typescript | v0.6.1, 2026-11-03 | emitted on definitions | design-system has no root tsconfig, so it needs `--pnpm-workspaces`, with `temp/` excluded |
+| scip-python | v0.6.8, 2026-10 | not emitted | finds packages through `pip`, which uv venvs lack, so pass `--environment` JSON built from `uv pip list` |
+| scip-dotnet | v0.2.14, 2026-05 (commits this week) | not emitted | reads `.slnx`; runs `dotnet restore` unless told not to |
+
+- All three emit `is_implementation` relationships, and Import/Read/Write roles where the language has them.
+- **Where SCIP doesn't give the caller, tree-sitter does.** A `calls` relation needs the function that makes
+  the reference. Without `enclosing_range`, the scanner maps each reference line to the innermost
+  definition range from the tags pass. SCIP then resolves *what* is referenced, and tree-sitter says *from
+  where*.
+- **Reading the index:** decode `index.scip` with a small protobuf wire decoder over only the fields used.
+  This avoids a `protobuf` dependency and generated bindings. `scip-code/scip` is the format's home now.
 
 ## Mapping each language onto C4
 
