@@ -134,21 +134,69 @@ the report can say where a number came from.
   it.
 - Record each indexer's version in `source.inputs`.
 
-**What the indexers emit, checked against their source on 2026-11-08:**
+**Experiment, 2026-11-08.** Each reference repo was indexed from a scratch clone, and the index was scored
+against the existing pathways. The scripts were kept out of the repo.
 
-| Indexer | Latest | Caller ranges (`enclosing_range`) | Repo prerequisite |
-|---|---|---|---|
-| scip-typescript | v0.6.1, 2026-11-03 | emitted on definitions | design-system has no root tsconfig, so it needs `--pnpm-workspaces`, with `temp/` excluded |
-| scip-python | v0.6.8, 2026-10 | not emitted | finds packages through `pip`, which uv venvs lack, so pass `--environment` JSON built from `uv pip list` |
-| scip-dotnet | v0.2.14, 2026-05 (commits this week) | not emitted | reads `.slnx`; runs `dotnet restore` unless told not to |
+| Indexer | Repo | Time | Index | Caller ranges (`enclosing_range`) |
+|---|---|---|---|---|
+| scip-dotnet v0.2.14 | Parquet.SourceGenerator `348590d` | 16-22 s | 285 docs, 101k occurrences, 8 MB | not emitted |
+| scip-typescript v0.6.1 | design-system `2eb0ec1` | 43 s | 560 docs, 132k occurrences, 13 MB | on functions, methods, types and modules; not on `const` arrow functions |
+| scip-python v0.6.8 | rig `src/` | 139 s | 421 docs, 102k references, 14 MB | not emitted |
 
-- All three emit `is_implementation` relationships, and Import/Read/Write roles where the language has them.
-- **Where SCIP doesn't give the caller, tree-sitter does.** A `calls` relation needs the function that makes
-  the reference. Without `enclosing_range`, the scanner maps each reference line to the innermost
-  definition range from the tags pass. SCIP then resolves *what* is referenced, and tree-sitter says *from
-  where*.
-- **Reading the index:** decode `index.scip` with a small protobuf wire decoder over only the fields used.
-  This avoids a `protobuf` dependency and generated bindings. `scip-code/scip` is the format's home now.
+**Results:**
+
+- **C#: SCIP matches both existing pathways and labels what they couldn't.**
+  - At namespace level it reproduces the checked-in bundle exactly: Parquet.SourceGenerator 16 edges and
+    Legacy 8. It covers every Roslyn call-graph edge (11 and 5).
+  - The 8 edges the bundle calls "type references only" are property and field reads on `Models` records:
+    530 such reads in Parquet.SourceGenerator alone. The Roslyn call graph sees only method calls, and
+    leaves 80-84% of call sites unresolved. SCIP lets these edges be typed as `reads`.
+  - So the phase 2 gate can hold with SCIP as a third pathway, and `CallGraph.cs` can retire once 4d lands.
+- **Python: SCIP covers 1,213 of grimp's 1,214 module edges and finds 251 more.**
+  - 81 of the extra edges touch 26 modules grimp cannot see. These are all of `rig.devenv`'s
+    `steps/`, `engine/`, `providers/`, `config/` and `doctor/`. They have no `__init__.py` under a regular
+    package, so **import-linter's contracts do not cover them today**. File that as its own fix.
+  - 57 go straight to the defining module through a re-export (`from rig.flags import FLAGS` lands on
+    `rig.flags.registry`). That is more precise than grimp.
+  - Most of the rest are a child referring to its parent package, via the first segment of
+    `from desktop_manager.win32 import ...`. grimp leaves those out by design, and the reader should too.
+- **TypeScript: workspace packages resolve only through source.**
+  - design-system's `exports` map points at an unbuilt `dist/`, so all 73 of the site's imports of
+    `@rtkelly-labs/design-system` came out unresolved.
+  - Mapping the package to `src/index.ts` through `paths` resolved 2,097 references into source.
+  - So the index is built with a source mapping: a `source` export condition with `customConditions`, or
+    `paths`. Propose that in the design-system repo. A `dist/` build would resolve to `.d.ts` symbols
+    instead.
+- **Caller attribution works without `enclosing_range`.** Mapping each rig reference line to the innermost
+  `def` places 82% of 19,022 cross-module references inside a function: 4,116 calls and 11,554 reads.
+  - The rest are module level: imports, decorators and constants.
+  - The experiment used `ast` ranges. The tags pass gives the same ranges for all three languages.
+
+**Rules the reader must follow, all learned from the run:**
+
+1. **scip-dotnet:** pass `--allow-global-symbol-definitions`.
+   - Otherwise source symbols get no package, and a namespace keeps only its last segment:
+     `Parquet.SourceGenerator.Emitter` and `...Legacy.Emitter` are both `Emitter/`.
+   - With the flag, the package is the assembly, which gives the container directly.
+   - A linked source file appears once per project that compiles it, so take a document's project from
+     its symbols, never from its path.
+2. **scip-python:**
+   - pass `--environment` with JSON from `importlib.metadata`, because uv venvs have no `pip`;
+   - put the venv's `bin/` first on `PATH`;
+   - ignore the version for the repo's own package, because references carry the installed version
+     (`rig 0.1.0`) while definitions carry `--project-version`;
+   - every reference is ReadAccess, so roles cannot tell reads from writes in Python;
+   - drop references to `../typings` stubs.
+3. **scip-dotnet's SourceLink:** it fails when `origin` is a local path, which only matters for a clone.
+   Projects that fail NuGet audit (Parquet.SourceGenerator's two AOT projects, `Microsoft.DotNet.ILCompiler`
+   8.0.31) are still indexed.
+4. **Relation types come from the symbol suffix:**
+   - `().` is `calls`;
+   - a term (`.`) is `reads`, or `writes` where the language sets WriteAccess;
+   - a type (`#`) is a mention. It counts towards an edge, but it is not a call.
+5. **Decoding:** `scip print --json` was used for the experiment. In rig, decode `index.scip` with a
+   small protobuf wire decoder over only the fields used, which avoids a `protobuf` dependency.
+   `scip-code/scip` (v0.10.0) is the format's home now.
 
 ## Mapping each language onto C4
 
