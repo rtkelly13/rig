@@ -33,6 +33,19 @@ scanner per language feeds it, and any external tool that writes the JSON can fe
    - flows;
    - word/name mismatches;
    - a lock with a fingerprint per module.
+3. A review of similar tools (2026-11-08). The model stays ours, because none of them carries both per-claim
+   evidence and a behaviour surface. Their facts are taken in as inputs:
+
+| Tool | Used as | What it supplies |
+|---|---|---|
+| tree-sitter `tags.scm` queries | **cheap pathway**, all languages | definitions and references from one engine, with a query file per language, instead of three regex scanners |
+| SCIP indexers (`scip-python`, `scip-typescript`, `scip-dotnet`) | **precise pathway**, optional input | compiler-resolved references with symbol and position, in one Protobuf format |
+| knip (TypeScript), vulture (Python) | cleanup signal | unused exports, files and functions |
+| `git log --numstat` (CodeScene's ideas, built in) | cleanup signal | hotspots (churn × size) and change coupling |
+| Backstage catalog vocabulary | schema shape | behaviours as elements, linked by `provides` and `consumes`; external state as resources |
+| LikeC4 | renderer | a `.c4` export gets LikeC4's layout, dynamic views, viewer and MCP server |
+| DuckDB (jQAssistant's idea) | query layer | architecture questions as SQL over the model |
+| PageRank (Aider's repo map) | view selection | picks the primary nodes when a view would be too large |
 
 ## The code model (language-neutral)
 
@@ -40,35 +53,87 @@ A model is one JSON document validated by `schema/code-model.schema.json`. Pydan
 `rig.c4_okf.model` generate that schema, and `--check` fails if the checked-in copy drifts.
 
 Any producer that writes the JSON is a scanner:
-- the Python and .NET scanners in rig;
+- the Python, C# and TypeScript scanners in rig;
 - a Roslyn tool in a .NET repo;
 - a TypeScript script in a Node repo.
 
 The renderers only ever read the model.
 
 ```
-scan_dotnet ─┐
-scan_python ─┤
-scan_ts     ─┼─> code-model.json ──> render_okf  (C4 concepts: levels 2-4, Dynamic views for flows)
-external    ─┘                   └─> render_surface (feature-surface report, cleanup signals)
+            tree-sitter tags (cheap) ─┐
+SCIP index, if given (precise) ───────┤
+manifests, Typer, exports map ────────┼─> scan_{python,dotnet,ts} ─> code-model.json
+knip / vulture JSON, git history ─────┘                                    │
+                                     ┌─────────────────────────────────────┤
+                                     ├─> render_okf     C4 concepts, levels 2-4; Dynamic views for flows
+                                     ├─> render_likec4  a .c4 workspace
+                                     ├─> render_surface the feature-surface report and cleanup signals
+                                     └─> rig c4 query   DuckDB over the model
 ```
 
 | Section | Fields | Notes |
 |---|---|---|
-| `source` | `repo`, `commit`, `date`, `dirty`, `web`, `scope[]`, `excluded[]`, `producer` | `date` is the commit date, so a re-run over one commit is byte-identical. |
-| `elements[]` | `id`, `kind`, `parent`, `name`, `language`, `path`, `symbol`, `summary`, `tests[]`, `aliases[]`, `facts{}`, `tags[]` | `kind`: `person`, `system`, `container`, `component`, `code`, `datastore`, `queue`, `external`. `parent` gives the C4 nesting. |
-| `relations[]` | `from`, `to`, `type`, `evidence[]`, `pathways[]`, `status` | `type` is closed: `imports`, `calls`, `reads`, `writes`, `publishes`, `subscribes`, `invokes`. `status` is `known` or `unknown`. A relation with no evidence must be `unknown`. |
-| `behaviours[]` | `id`, `kind`, `name`, `owner`, `handler{path,symbol}`, `params[]`, `help`, `touches[]`, `signals{}` | `kind`: `cli-command`, `http-route`, `scheduled-task`, `hook`, `mcp-tool`, `public-api`, `diagnostic`, `package-script`, `story`. This is the feature surface. |
-| `flows[]` | `id`, `trigger`, `steps[]`, `outcome` | `trigger` is a behaviour id. Every step must name an existing element id. |
+| `source` | `repo`, `commit`, `date`, `dirty`, `web`, `scope[]`, `excluded[]`, `producer`, `inputs[]` | `date` is the commit date, so a re-run over one commit is byte-identical. `inputs` lists each external input (a SCIP index, knip or vulture output) with its tool, version and sha256. |
+| `elements[]` | `id`, `kind`, `parent`, `name`, `language`, `path`, `symbol`, `summary`, `tests[]`, `aliases[]`, `facts{}`, `signals{}`, `tags[]` | `kind`: `person`, `system`, `container`, `component`, `code`, `behaviour`, `resource`, `external`. `parent` gives the C4 nesting. |
+| `relations[]` | `from`, `to`, `type`, `evidence[]`, `pathways[]`, `status` | `type` is closed: `imports`, `calls`, `reads`, `writes`, `publishes`, `subscribes`, `invokes`, `provides`, `consumes`. `status` is `known` or `unknown`. A relation with no evidence must be `unknown`. |
+| `flows[]` | `id`, `trigger`, `steps[]`, `outcome` | `trigger` is a behaviour element. Every step must name an existing element id. |
 | `mismatches[]` | `word`, `code_name`, `path`, `change` | Listed only. Nothing is renamed. |
 | `fingerprints{}` | element id → `sha256` over tracked paths and contents | Written to the lock, so a later run can name the stale elements. |
 
-**Evidence** is `{path, symbol, line, pathway}`. `pathway` names how a scanner saw the relation, for example
-`references`, `calls`, `imports` or `typer`. A relation seen by two pathways lists both. That keeps the
-README's "both / references only / calls only" scorecard computable from the model.
+**Behaviours are elements, in the Backstage style.**
+- A behaviour element has `facts.behaviour_kind`: one of `cli-command`, `http-route`, `scheduled-task`,
+  `hook`, `mcp-tool`, `public-api`, `diagnostic`, `package-script` or `story`.
+- It also has `facts.params` and `facts.help`, and its `symbol` is the handler.
+- The code that implements it `provides` it. Whatever calls it (a scheduled task, a hook, another command)
+  `consumes` it.
+- This puts behaviours in the same graph as everything else, so "who uses this command" is the same query as
+  "who imports this module".
+
+**Resources are external state.**
+- git, gh, `rig.db`, Chrome, win32, launchd and Orca are `resource` elements.
+- A module reaching one is a `reads` or `writes` relation, the same as Backstage's `dependsOn` on a resource.
+
+**Evidence** is `{path, symbol, line, pathway}`. `pathway` is one of:
+- `tags`: tree-sitter;
+- `scip`;
+- `imports`: grimp, or a resolved import specifier;
+- `typer`;
+- `manifest`: `.csproj`, `package.json` or `pyproject.toml`;
+- `history`: git.
+
+A relation seen by several pathways lists each one. The per-pathway scorecard (`tags` only, `scip` only, both)
+is computed from the model, as the `## Derivation` note already is for C#.
 
 **Aliases** are `{word, source: {kind, ref}}`, where `kind` is one of `readme`, `docs`, `help`, `route`,
 `issue` or `commit`. An alias that can't be found again in its source is dropped. Nothing is made up.
+
+**Signals** are per element, filled by the surface pass (see below). Each signal records its source tool, so
+the report can say where a number came from.
+
+## The two pathways
+
+**Cheap: tree-sitter tags.** One engine covers all three languages.
+- Each language has a `tags.scm` query, vendored from the upstream grammar and trimmed. Captures named
+  `definition.*` are definitions, and captures named `reference.*` are references.
+- References are resolved to definitions by name within the import scope, the same rule the C# regex scan uses
+  today.
+- Grammars come from the per-language wheels (`tree-sitter-python`, `tree-sitter-typescript`,
+  `tree-sitter-c-sharp`), pinned. These are the only new hard dependencies in this plan.
+- The C# scan keeps its regex pathway until the phase 2 gate passes on the model. Phase 4c then moves it to
+  tags, and the C# output must still pass `--check` or the difference is explained in the PR.
+
+**Precise: SCIP, optional.**
+- `--scip PATH` takes an index built in the target repo:
+  - `scip-python index`;
+  - `scip-typescript index`;
+  - `scip-dotnet index`.
+- rig reads the Protobuf and never runs Node or .NET itself. Each reference occurrence becomes evidence with
+  `pathway: scip`, its symbol and its line.
+- This replaces Parquet.SourceGenerator's `scripts/CallGraph.cs` input and the TypeScript compiler-API producer
+  this plan used to propose. The Roslyn call-graph input stays accepted until the SCIP numbers match or beat
+  it.
+- Verify each indexer's maintenance state and current version before relying on it, and record the version in
+  `source.inputs`.
 
 ## Mapping each language onto C4
 
@@ -77,9 +142,11 @@ README's "both / references only / calls only" scorecard computable from the mod
 | C4 level | rig source | Discovered by |
 |---|---|---|
 | Context (1) | hand-written `experiments/c4-okf/rig/system-context.md` | a person |
-| Container (2) | each `[project.scripts]` entry point and top package (`rig`, `desktop_manager`, `repo_health`), plus external state: GitHub, git, `rig.db`, Chrome, win32, launchd, Orca | `pyproject.toml`, plus the ports listed in `docs/target-architecture.md` |
+| Container (2) | each `[project.scripts]` entry point and top package (`rig`, `desktop_manager`, `repo_health`) | `pyproject.toml` |
 | Component (3) | Typer sub-apps and feature packages (`rig.estate`, `rig.devenv`, ...) | Typer introspection, package layout |
-| Code (4) | modules, with their commands and handlers | Typer introspection, `grimp` |
+| Code (4) | modules | tags, `grimp` |
+| Behaviour | each command, route, scheduled task and hook | Typer introspection, route tables, task XML, hook config |
+| Resource | git, gh, `rig.db`, Chrome, win32, launchd, Orca | the ports in `docs/target-architecture.md` |
 
 **Behaviours come from Typer itself, never from a regex.**
 - A subprocess imports each entry point's app.
@@ -89,19 +156,18 @@ README's "both / references only / calls only" scorecard computable from the mod
 Running this as a subprocess through `rig.proc` keeps `rig.c4_okf` self-contained, and keeps the four
 import-linter contracts intact. The scanner never imports the features it maps.
 
-**Relations come from `grimp`.** It is already installed by import-linter.
-- Imports are `imports` relations.
-- A module that reaches a port is `reads` or `writes` on that external element. The ports are `rig.proc` git
-  and gh, `rig.db`, the win32 adapters and the Chrome drivers.
-- Anything the scanner can't classify is `unknown`.
+**Imports come from `grimp`**, which is already installed by import-linter. Tags supply references between
+modules that grimp can't see, such as a callback passed by name.
 
 ### C# (Parquet.SourceGenerator)
 
-The existing scan stays as it is: `.csproj` files are containers, namespaces are components, types are code,
-and type references and the Roslyn call graph are the two pathways. On top of that:
+The existing scan's shape stays: `.csproj` files are containers, namespaces are components, types are code.
+On top of that:
 
 - **Behaviours:**
-  - public types and members of each packable project (`public-api`);
+  - public types and members of each packable project (`public-api`). Read `PublicAPI.Shipped.txt` where the
+    repo has adopted PublicApiAnalyzers; otherwise use tags over `public` declarations. Adopting the analyzer
+    is a change in that repo, proposed separately.
   - the generator's diagnostic IDs, read from `DiagnosticDescriptor` declarations (`diagnostic`);
   - the attributes users apply to opt in.
 - **Tests:** test projects that reference a project, and the test classes that name a type, become each
@@ -109,49 +175,67 @@ and type references and the Roslyn call graph are the two pathways. On top of th
 
 ### TypeScript (design-system)
 
-The scanner reads files and never runs Node, in the same way the C# scan never runs .NET.
+The scanner reads files and never runs Node.
 
 | C4 level | Source | Discovered by |
 |---|---|---|
-| Container (2) | each workspace package and app (`packages/*`, `apps/*` from `pnpm-workspace.yaml`) | `package.json` `name`, `dependencies` on `workspace:*` (`imports`) |
+| Container (2) | each workspace package and app (`packages/*`, `apps/*` from `pnpm-workspace.yaml`) | `package.json` `name`; `workspace:*` dependencies are `imports` |
 | Component (3) | top-level directories under each package's `src/`; a barrel `index.ts` names the public ones | the layout, plus the barrel re-exports |
-| Code (4) | modules (`.ts`, `.tsx`), with their exported symbols | `export` declarations |
+| Code (4) | modules (`.ts`, `.tsx`), with their exported symbols | tags |
+| Behaviour | the `exports` map's entries and their symbols (`public-api`), `package.json` scripts (`package-script`), Storybook stories (`story`) | manifests, tags |
 
 - **Relations:** `import` and `export ... from` specifiers. They are resolved through `tsconfig` `paths`, the
   `exports` map in `package.json`, and relative paths. A specifier that can't be resolved is `unknown`, never
   dropped.
-- **Behaviours:**
-  - the package `exports` map, and the symbols each entry exports (`public-api`);
-  - `package.json` scripts (`package-script`);
-  - Storybook stories (`story`), which double as each component's tests along with `*.test.ts(x)` files.
-- **Second pathway, optional:** a Node script in the design-system repo using the TypeScript compiler API can
-  emit the same model with resolved imports. Its counts are scored against the regex pathway, as the Roslyn
-  call graph is for C#. This is the "external producer" case, and it proves the schema stands on its own.
+- **Tests:** stories and `*.test.ts(x)` files.
 
 ## Cleanup signals (`render_surface`)
 
-The report gives one row per behaviour, sorted so the likeliest cuts come first:
+The report gives one row per behaviour, and per code element on request, sorted so the likeliest cuts come
+first:
 
 | Signal | Source | Why it matters |
 |---|---|---|
-| last changed | `git log -1 --format=%cs -- <handler file>` | The cheapest decisive signal: untouched for months, with no tests, is a candidate. |
-| tests | test functions that import or invoke the handler (grimp over `tests/`) | No test means behaviour nobody pins. |
+| last changed | `git log -1 --format=%cs -- <file>` | Untouched for months, with no tests, is a candidate. |
+| hotspot | commits × lines over a window (default 12 months), from `git log --numstat` | High churn in a large file is where cleanup pays off. Low churn in dead code is where it's safe. |
+| change coupling | files that change in the same commits, as a share of their changes | Two commands always edited together are candidates to merge. A coupling across containers is a hidden dependency. |
+| unused | knip JSON for TypeScript; vulture for Python, at confidence ≥ 80 | Exported or defined but never referenced. This is the strongest cut signal. |
+| tests | test elements linked to it | No test means behaviour nobody pins. |
 | documented | mentions in `docs/` and in the help index | An undocumented command is unknown to agents. |
 | allowlisted | `config/cli-allowlists.json` | Agents may run it unprompted, which suggests real use. |
-| invoked by | scheduled task XML, launchd plists, hooks, other commands | A command something else calls cannot simply go. |
+| consumed by | `consumes` relations: scheduled tasks, launchd, hooks, other commands | A behaviour something else consumes cannot simply go. |
 | overlaps | the same handler, or near-identical names, under several entry points | Candidates to merge, for example `help` and `status`, which rig and the standalone scripts both expose (G5 #56). |
 
-Rolled up per container: commands, lines, median age, share with tests. This becomes the scorecard for G5
-("One CLI root under rig", #56) and for cuts in the style of C5.
+- **knip** runs in the target repo (`pnpm dlx knip --reporter json`), and the scanner reads its output with
+  `--knip PATH`.
+- **vulture** is pure Python, so rig adds it as a dependency and runs it itself.
 
-## Richer C4 views
+Rolled up per container: behaviours, lines, median age, hotspot share, unused share, test share. This becomes
+the scorecard for G5 ("One CLI root under rig", #56) and for cuts in the style of C5.
 
-`render_okf` writes more than boxes:
-- **Element notes** list the role, entrypoints, tests, aliases with their sources, behaviours, and evidence
-  links (blob URLs at the commit).
+## Outputs
+
+**OKF concepts (`render_okf`)** write more than boxes:
+- **Element notes** list the role, tests, aliases with their sources, the behaviours it provides, its signals,
+  and evidence links (blob URLs at the commit).
 - **Relation labels** carry their type. The `## Derivation` note keeps the per-pathway counts.
 - **Flows** become C4 `Dynamic` concepts. Each step links to its element.
 - **Unknowns and mismatches** each get a findings section in `rig c4 check` and a panel in the viewer.
+- **Primary nodes by PageRank.** When a view has more than 20 elements, PageRank over its relations picks
+  the 20 most central. The rest fold into their parent with a count, and the view's notes list what was folded.
+
+**LikeC4 (`render_likec4`)** writes one `.c4` workspace per bundle: element kinds, relations with their type as
+the relationship kind, flows as dynamic views, and evidence links as element `link`s.
+- Viewing it needs Node in the target environment (`npx likec4 serve`). rig only writes the files.
+- If LikeC4's viewer and MCP server prove better than the hand-built OKF viewer, retiring that viewer becomes
+  a follow-up decision. This plan doesn't make it.
+
+**Queries (`rig c4 query`)** load a model into an in-memory DuckDB, with one table per section and evidence
+unnested, and run SQL. Saved queries live beside the bundle as `*.sql`, starting with:
+- behaviours with no tests and no consumers;
+- relations that are `unknown`;
+- change-coupled pairs that cross containers;
+- behaviours that are unused and haven't changed in more than six months.
 
 ## Phases
 
@@ -159,7 +243,8 @@ Rolled up per container: commands, lines, median age, share with tests. This bec
   - Branch `c4-behaviour-map` off `origin/main`.
   - Open an issue for this plan and rename the branch `<n>-c4-behaviour-map`.
 - [ ] **1. Schema.**
-  - Write the `rig.c4_okf.model` dataclasses (new module; `derive.py` is already 520 lines).
+  - Write the `rig.c4_okf.model` dataclasses (new module; `derive.py` is already 520 lines), with behaviours
+    and resources as element kinds and `provides`/`consumes` as relation types.
   - Generate `schema/code-model.schema.json` from them.
   - Add `rig c4 schema --check`.
 - [ ] **2. .NET onto the model.**
@@ -167,37 +252,53 @@ Rolled up per container: commands, lines, median age, share with tests. This bec
   - **Gate:** `rig c4 derive dotnet ... --check` passes on `experiments/c4-okf/parquet-sourcegenerator`, with
     Parquet.SourceGenerator at `348590d`. The output must be byte-identical. If it isn't, the schema lost
     something.
-- [ ] **3. Typer introspection.**
-  - Write a subprocess helper that emits behaviours as JSON.
-  - Test it on a small fixture package under `tests/` with two entry points and a nested group, not on rig.
+- [ ] **3. Tags engine and Typer introspection.**
+  - `rig.c4_okf.tags`: load a grammar and its `tags.scm`, and return definitions and references with lines.
+    Test it on one small fixture file per language.
+  - Write a subprocess helper that emits Typer behaviours as JSON. Test it on a small fixture package under
+    `tests/` with two entry points and a nested group, not on rig.
 - [ ] **4. Python scanner.**
-  - Elements from `pyproject.toml` and the package layout, relations from `grimp`, behaviours from phase 3.
+  - Elements from `pyproject.toml` and the package layout, imports from `grimp`, references from tags,
+    behaviours from Typer.
   - Add `rig c4 derive python REPO OUT`.
   - Fixture tests: determinism (a re-run writes nothing) and `unknown` marking.
 - [ ] **4b. TypeScript scanner.**
-  - Workspaces, the `exports` map, import resolution, and behaviours (exports, scripts, stories).
+  - Workspaces, the `exports` map, import resolution, tags, and behaviours (exports, scripts, stories).
   - Add `rig c4 derive ts REPO OUT`.
   - Test it on a small fixture workspace under `tests/`: two packages, a `workspace:*` dependency, a barrel
     export, and one unresolvable import that must come out as `unknown`.
-- [ ] **4c. C# behaviours.**
-  - Add public API, diagnostics and tests to the .NET scan.
-  - The phase 2 gate still holds for the C4 views. The new sections appear only in the model and in the
-    surface report until the baseline is regenerated on purpose.
-- [ ] **5. Surface report.**
+- [ ] **4c. C# onto tags, and C# behaviours.**
+  - Move the reference pathway from regex to tags. Explain any `--check` difference in the PR.
+  - Add public API, diagnostics and tests.
+- [ ] **4d. SCIP ingestion.**
+  - Add `--scip PATH` to all three `derive` commands.
+  - Score `tags` against `scip` per bundle. Build each index in its own repo, never from rig.
+  - Gate: on Parquet.SourceGenerator, the SCIP pathway finds at least what `CallGraph.cs` does.
+- [ ] **5. Signals and the surface report.**
+  - History pass: last changed, hotspot, and change coupling from `git log --numstat`.
+  - vulture for Python, run by rig. knip for TypeScript, read from `--knip PATH`.
   - Add `rig c4 surface MODEL`, which prints the table and the scorecard, with `--json`.
-- [ ] **6. The three reference bundles.**
+- [ ] **6. Outputs.**
+  - PageRank selection of primary nodes in `render_okf`.
+  - `render_likec4` and `rig c4 export likec4 MODEL OUT`.
+  - `rig c4 query MODEL SQL|FILE` over DuckDB, with the saved queries above.
+- [ ] **7. The three reference bundles.**
   - `rig/`: derive levels 2-4 beneath the hand-written context view.
   - `parquet-sourcegenerator/`: regenerate it with behaviours, pinned to a stated commit.
   - `design-system/`: write a context view by hand, then derive beneath it. Pin to `2eb0ec1` or the current
     main at the time.
-  - Each bundle gets a lock file and a surface report, and the viewer's bundle picker lists all three.
+  - Each bundle gets a lock file, a surface report and a `.c4` export, and the viewer's bundle picker lists all
+    three.
   - Update `experiments/c4-okf/README.md`.
-- [ ] **7. Cleanup proposals.**
-  - Read the report and propose cuts and merges as issues. Each issue cites its row.
+- [ ] **8. Cleanup proposals.**
+  - Read the reports and propose cuts and merges as issues. Each issue cites its row and the query that found
+    it.
   - Nothing is deleted in this plan.
 
 ## Not in scope
 
 - Renaming anything a mismatch names.
-- Deleting commands. Phase 7 proposes; each cut lands on its own.
-- Running Node or .NET from rig. Both scanners read files; compiler-backed producers live in their own repos.
+- Deleting commands. Phase 8 proposes; each cut lands on its own.
+- Running Node or .NET from rig. SCIP indexes and knip output are built in the target repo and passed in.
+- Adopting PublicApiAnalyzers in Parquet.SourceGenerator. Propose it there.
+- Retiring the OKF viewer in favour of LikeC4.
