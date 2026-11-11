@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "bootstrap_template": "docs/daily-orchestrator/bootstrap.md",
+  "automations": [
+    {
+      "key": "daily-estate",
+      "name": "Daily estate review",
+      "management": "manage",
+      "orca": {
+        "profile": "orca-personal",
+        "user_data_path": "%APPDATA%/orca-personal",
+        "automation_id": "737fbd58-555b-4837-b1d3-fe3ac24c32d8"
+      },
+      "trigger": {
+        "timezone": "Europe/London",
+        "rrule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=30",
+        "missed_run_policy": "run_once_within_grace",
+        "missed_run_grace_minutes": 720
+      },
+      "provider": {
+        "agent": "claude",
+        "reuse_session": false
+      },
+      "workspace": {
+        "project": "github:rtkelly13/rig",
+        "mode": "existing",
+        "path": "C:/code/personal/rig"
+      },
+      "policy_path": "docs/daily-orchestrator/policy.md",
+      "memory_issue": null
+    }
+  ]
+}

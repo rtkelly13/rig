@@ -51,6 +51,7 @@ convention (`rig.scopes`):
 | `estate doctor` | one clone, every finding, each with its fix. Defaults to the cwd's repo |  |
 | `estate sync` | `fetch --prune` everywhere, so `tidy` tells the truth about gone upstreams |  |
 | `estate clones` | the cached clone list and its age |  |
+| `estate daily-triage` | every open PR in owned repos, with signals and a lane (work, owner, wait). `--json` feeds the daily orchestrator | [→](../daily-orchestrator/policy.md#reading-estate-daily-triage) |
 | `estate prune-caches` | the tool caches that refill themselves: uv, pnpm, NuGet http, Claude temp, Docker build | [→](./caches.md) |
 | `estate decisions` | what only a human can decide: dubious ownership, unpushed or PR-less idle worktrees, leftovers | [→](./decisions.md) |
 | `estate orca` | Orca's projects and groups against the `orca.group` each managed project declares. `--apply` registers, creates groups and moves | [→](./orca.md) |

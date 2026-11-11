@@ -98,6 +98,7 @@ internal sealed class EstateCommand(
         estate.Subcommands.Add(new DownloadsCommand(new Downloads(disk), Downloads.DefaultFolder(host.Home), () => Downloads.DefaultCloudRoots(host.Home), output).Build());
         estate.Subcommands.Add(new VolumeCommand(
             host, new WizTreeExport(proc, time, (delay, token) => Task.Delay(delay, time, token)), Environment.GetEnvironmentVariable, DriveSpace.Of, output, error).Build());
+        estate.Subcommands.Add(DailyTriageCommand());
         return estate;
     }
 
@@ -406,6 +407,40 @@ internal sealed class EstateCommand(
     {
         var top = await git.OutAsync(path, "rev-parse", "--path-format=absolute", "--show-toplevel").ConfigureAwait(false);
         return top.Length > 0 ? PathResolution.Resolve(top) : null;
+    }
+
+    private Command DailyTriageCommand()
+    {
+        var root = RootOption();
+        var refresh = RefreshOption();
+        var json = JsonOption();
+        var owner = new Option<string[]>("--owner")
+        {
+            Description = "An owner whose repos may be written to; repeat it. Every other clone is report-only (default: "
+                + string.Join(", ", DailyTriage.DefaultOwners) + ")",
+        };
+        var staleDays = new Option<int>("--stale-days") { Description = "Days without activity before a PR is stale", DefaultValueFactory = _ => DailyTriage.DefaultStaleDays };
+        var command = new Command(
+            "daily-triage",
+            "Every open PR in every owned repo under the root, with its signals (failing checks, conflict, behind, unresolved "
+            + "threads, superseded, stale, ready) and a lane: work, owner or wait. Read-only; the daily orchestrator's input.")
+        {
+            root, refresh, json, owner, staleDays,
+        };
+        command.SetAction((parsed, cancellationToken) => DailyTriageAsync(
+            parsed.GetValue(root), parsed.GetValue(refresh), parsed.GetValue(json), parsed.GetValue(owner), parsed.GetValue(staleDays), cancellationToken));
+        return command;
+    }
+
+    private async Task<int> DailyTriageAsync(string? root, bool refresh, bool json, string[]? owners, int staleDays, CancellationToken cancellationToken)
+    {
+        var scanRoot = CodeRoot(root);
+        var clones = await ClonesAsync(scanRoot, refresh, quiet: json, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<string> writable = owners is { Length: > 0 } ? owners : DailyTriage.DefaultOwners;
+        var report = await new DailyTriage(git, github, time).ScanAsync(clones, writable, staleDays, cancellationToken).ConfigureAwait(false);
+        var text = json ? DailyTriageOutput.Json(report, scanRoot, writable, time.GetUtcNow()).ToJsonString(Indented) : DailyTriageOutput.Text(report);
+        await output.WriteLineAsync(text.AsMemory(), cancellationToken).ConfigureAwait(false);
+        return 0;
     }
 
     // Safety is per entry, not per clone: a commit is not endangered by deleting node_modules, so only a worktree

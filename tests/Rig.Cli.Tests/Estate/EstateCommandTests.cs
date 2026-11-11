@@ -690,4 +690,52 @@ public sealed class EstateCommandTests : IDisposable
         Assert.Equal(2, refused);
         Assert.Contains($"--repo {worktree}: cannot find the main working tree of this checkout.", error, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Daily_triage_json_asks_github_about_owned_repos_only()
+    {
+        await BuildEstateAsync();
+        _ = await Repos.GitAsync(Safe, "remote", "set-url", "origin", "git@github.com:rtkelly13/safe.git");
+        _ = _github.On("POST", "graphql", """
+            {"data":{"repository":{"pullRequests":{"nodes":[
+              {"number":7,"title":"t","url":"https://github.com/rtkelly13/safe/pull/7","isDraft":false,"headRefName":"fix",
+               "baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","updatedAt":"2026-11-10T09:00:00Z",
+               "author":{"login":"rtkelly13"},"reviewThreads":{"nodes":[]},"closingIssuesReferences":{"nodes":[]},
+               "commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}
+            ]}}}}
+            """);
+
+        var (code, output, error) = await RunAsync("daily-triage", "--json", "--root", Code);
+
+        Assert.Equal(0, code);
+        Assert.Empty(error);
+        var payload = JsonNode.Parse(output)!;
+        Assert.Equal(Code, payload["root"]!.GetValue<string>());
+        Assert.Equal("rtkelly13/safe", payload["repos"]![0]!["repo"]!.GetValue<string>());
+        Assert.Equal(Risky, payload["report_only"]![0]!["path"]!.GetValue<string>());
+        var pull = payload["pulls"]![0]!;
+        Assert.Equal("pr:rtkelly13/safe#7", pull["id"]!.GetValue<string>());
+        Assert.Equal("work", pull["lane"]!.GetValue<string>());
+        Assert.Equal("behind", pull["signals"]![0]!.GetValue<string>());
+        Assert.Single(_github.Calls);
+    }
+
+    [Fact]
+    public async Task Daily_triage_with_another_owner_reads_as_a_list_by_lane()
+    {
+        await BuildEstateAsync();
+        _ = await Repos.GitAsync(Safe, "remote", "set-url", "origin", "git@github.com:rtkelly13/safe.git");
+        _ = _github.Fail("POST", "graphql", 502);
+
+        var (code, output, _) = await RunAsync("daily-triage", "--owner", "nobody", "--root", Code);
+
+        Assert.Equal(0, code);
+        Assert.Contains("0 open PRs across 0 owned repos (2 clones report-only)", output, StringComparison.Ordinal);
+        Assert.Empty(_github.Calls);
+
+        (_, output, _) = await RunAsync("daily-triage", "--root", Code);
+
+        Assert.Contains("0 open PRs across 1 owned repos (1 clones report-only)", output, StringComparison.Ordinal);
+        Assert.Contains("! rtkelly13/safe: gh: HTTP 502", output, StringComparison.Ordinal);
+    }
 }
