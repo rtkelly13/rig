@@ -58,7 +58,7 @@ from rig.estate.prs import PullRequest
 from rig.estate.reclaim import human
 
 app = typer.Typer(add_completion=False, help="Manage the code assets cloned on this machine.")
-# audit, risk, doctor, sync, clones, reclaim and trim run on the C# CLI (src/Rig.Cli/Estate).
+# audit, risk, doctor, sync, clones, reclaim, trim, daily-triage and scopes run on the C# CLI (src/Rig.Cli/Estate).
 csharp_cli.add_group_stubs(app, "estate")
 console = Console()
 err = Console(stderr=True)
