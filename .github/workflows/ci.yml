@@ -446,7 +446,9 @@ jobs:
       - name: Build
         run: dotnet build rig.slnx --no-restore -c Release
       - name: Test with coverage
-        run: dotnet test --solution rig.slnx --no-build -c Release --coverlet --coverlet-output-format json
+        run: >-
+          dotnet test --solution rig.slnx --no-build -c Release --coverlet --coverlet-output-format json
+          --coverlet-exclude-by-file "**/Microsoft.Windows.CsWin32/**"
       # Same ratchet as the Python floor: never falls, must follow coverage up to 95%.
       - name: Fetch the base branch's coverage floor
         if: github.event_name == 'pull_request'
