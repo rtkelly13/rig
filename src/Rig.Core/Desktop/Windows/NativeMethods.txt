@@ -14,3 +14,11 @@ SafeArrayGetUBound
 SafeArrayGetElement
 SafeArrayDestroy
 CoCreateInstance
+SHGetPropertyStoreForWindow
+IPropertyStore
+PropVariantToStringAlloc
+PropVariantClear
+PKEY_AppUserModel_RelaunchCommand
+PKEY_AppUserModel_RelaunchDisplayNameResource
+GetWindowPlacement
+CoTaskMemFree
