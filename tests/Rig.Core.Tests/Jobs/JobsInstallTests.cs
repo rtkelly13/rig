@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using System.Xml.Linq;
 using Rig.Core.Jobs;
 using Rig.Core.Processes;
@@ -14,26 +13,28 @@ public sealed class JobsInstallTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
+    /// <summary>
+    /// Each task's XML as <see cref="JobsTaskXml.Render"/> writes it, kept in <c>Jobs/Tasks/&lt;task&gt;.xml</c> so a policy
+    /// change shows up as a reviewable diff. Set <c>RIG_UPDATE_SNAPSHOTS=1</c> to rewrite the files from the renderer.
+    /// </summary>
     [Theory]
-    [InlineData(CoordinatorTasks.Logon, "_LOGON", "logon")]
-    [InlineData(CoordinatorTasks.Tick, "_TICK", "tick")]
-    [InlineData(CoordinatorTasks.Guard, "_GUARD", null)]
-    public void Task_policy_matches_the_legacy_oracle_with_only_the_reviewed_action_cutover(string name, string key, string? trigger)
+    [InlineData(CoordinatorTasks.Logon, "logon")]
+    [InlineData(CoordinatorTasks.Tick, "tick")]
+    [InlineData(CoordinatorTasks.Guard, "display-guard")]
+    public void Task_xml_matches_its_snapshot(string name, string file)
     {
-        var target = new JobsInstallTarget(Path.Join(_temp.Path, "repo & tools"), Path.Join(_temp.Path, "plan & co.json"), Path.Join(_temp.Path, "rigw.exe"));
-        using var oracle = JsonDocument.Parse(File.ReadAllText(Path.Join(AppContext.BaseDirectory, "Jobs", "task-xml-oracle.json")));
-        var expected = XElement.Parse(oracle.RootElement.GetProperty(key).GetString()!);
-        var action = expected.Element(Ns + "Actions")!.Element(Ns + "Exec")!;
-        action.Element(Ns + "Command")!.Value = target.Rigw;
-        action.Element(Ns + "Arguments")!.Value = trigger is null
-            ? $"desktop workspace guard --config \"{target.Plan}\""
-            : $"jobs run --trigger {trigger} --scheduled";
-        action.SetElementValue(Ns + "WorkingDirectory", target.Root);
-
+        var target = new JobsInstallTarget("C:\\rig & tools", "C:\\rig & tools\\plan & co.json", "C:\\rig & tools\\rigw.exe");
         var actual = JobsTaskXml.Render(name, target, "CORP\\me & you", new DateTimeOffset(2026, 10, 10, 9, 0, 0, TimeSpan.FromHours(2)));
+        var path = Path.Join(Path.GetDirectoryName(RepoTemp.Root), "tests", "Rig.Core.Tests", "Jobs", "Tasks", file + ".xml");
+        if (Environment.GetEnvironmentVariable("RIG_UPDATE_SNAPSHOTS") == "1")
+        {
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, actual.ReplaceLineEndings("\n"));
+        }
 
-        Assert.True(XNode.DeepEquals(expected, XElement.Parse(actual)), actual);
+        Assert.Equal(File.ReadAllText(path).ReplaceLineEndings("\n"), actual.ReplaceLineEndings("\n"));
         Assert.StartsWith("<?xml version=\"1.0\" encoding=\"UTF-16\"?>", actual, StringComparison.Ordinal);
+        Assert.Equal("\\" + name, XElement.Parse(actual).Element(Ns + "RegistrationInfo")!.Element(Ns + "URI")!.Value);
     }
 
     [Fact]
