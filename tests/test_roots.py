@@ -87,7 +87,7 @@ def test_managed_projects_config_is_this_checkouts() -> None:
 def test_app_data_dir_honours_localappdata_on_every_platform(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
 
-    assert roots.app_data_dir() == tmp_path / "shared-utilities"
+    assert roots.app_data_dir() == tmp_path / "rig"
 
 
 def test_app_data_dir_uses_platformdirs_without_an_author_folder(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -95,9 +95,9 @@ def test_app_data_dir_uses_platformdirs_without_an_author_folder(monkeypatch: py
 
     found = roots.app_data_dir()
 
-    assert found == Path(platformdirs.user_data_dir("shared-utilities", appauthor=False))
-    assert found.name == "shared-utilities"
-    assert found.parent.name != "shared-utilities"
+    assert found == Path(platformdirs.user_data_dir("rig", appauthor=False))
+    assert found.name == "rig"
+    assert found.parent.name != "rig"
 
 
 def test_runtime_base_dir_delegates_to_app_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -3,7 +3,7 @@
 `rig runtime install` (C#, `Rig.Core.Runtime.RuntimeManager`) builds the copies and moves the
 `current` link; this module only finds them:
 
-    %LOCALAPPDATA%\\shared-utilities\\runtime\\
+    %LOCALAPPDATA%\\rig\\runtime\\
         <sha12>\\          one commit's files plus its own `.venv` and published `rig`
         current            directory junction to the copy in use
         state.json         current and previous copy, and the repo they came from

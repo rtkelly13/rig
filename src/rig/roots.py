@@ -23,7 +23,7 @@ import platformdirs
 
 CODE_ROOT_ENV = "CODE_ROOT"
 #: Per-user state (runtime copies, traces, ``rig.db``) lives in a folder with this name.
-APP_NAME = "shared-utilities"
+APP_NAME = "rig"
 
 _MARKER_FILE = "AGENTS.md"
 _PERSONAL = "personal"
