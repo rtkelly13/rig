@@ -437,6 +437,11 @@
         "ci"
       ]
     },
+    "obsidian-vault": {
+      "required_checks": [
+        "lint"
+      ]
+    },
     "mermaid-toolkit": {
       "required_checks": [
         "pr-checks"
