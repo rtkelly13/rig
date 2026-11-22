@@ -27,6 +27,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | Guide | When to read |
 |:------|:-------------|
 | [target-architecture.md](target-architecture.md) | Before restructuring code: the end state rig converges on, its layers and how they are enforced |
+| [architecture-analysis/spec.md](architecture-analysis/spec.md) | Specification for `rig arch`: language-agnostic dependency graphs, layering rules, cycle detection, web DAG view and Diffra integration |
 | [development.md](development.md) | Before writing tests or touching CI: which tests run where, Windows-safe test rules, every quality gate |
 | [csharp-quality-and-guardrails.md](csharp-quality-and-guardrails.md) | C# static analysis, banned APIs, performance mode, and functional coding guardrails |
 | [github-api.md](github-api.md) | The fluent REST and GraphQL GitHub client API, query building, and typed deserialization |
