@@ -1,6 +1,7 @@
 # Architecture Analysis Specification (`rig arch`)
 
 > **Status:** Design specification (no implementation).
+> **Tracking issue (graph schema & diffs):** [rtkelly-labs/Diffra#162](https://github.com/rtkelly-labs/Diffra/issues/162)
 > **Governing docs:** [AGENTS.md](../../AGENTS.md), [docs/target-architecture.md](../target-architecture.md), [docs/web-routes.md](../web-routes.md), and `rtkelly-labs/Diffra` (`docs/datasets.md`, `docs/protocol.md`).
 
 ## 1. Context, Goals, and Non-Goals
@@ -123,96 +124,124 @@ Every wrapped tool is classified by what its edges actually mean. This value is 
 
 ---
 
-## 3. Normalized Language-Neutral Graph Model
+## 3. Normalized Language-Neutral Graph Model (JGF v2.1 + SCIP Profile)
 
-Every adapter translates its tool's raw output once, at the boundary, into one immutable, deterministic record graph (`ArchGraph`).
+Rather than inventing an incompatible custom graph format, `rig arch` and `Diffra` co-opt **two established standards** at their natural seam (formalised in [rtkelly-labs/Diffra#162](https://github.com/rtkelly-labs/Diffra/issues/162)):
+
+1. **SCIP (`sourcegraph/scip`, `scip.proto`)** for **direct high-fidelity ingestion (`--from-scip <index.scip>`) and canonical vocabulary**: `Language` enum names (`CSharp`, `FSharp`, `Python`, `TypeScript`, `Rust`, `Go`), strict POSIX `relative_path`, `SymbolRole` bitflags (`Definition`, `Import`, `Test`, `Generated`), `Relationship` kinds (`reference`, `implementation`, `type_definition`), and SCIP symbol descriptor strings. Folding a `.scip` Protobuf into module edges maps each `Document` (or symbol `<namespace>/` prefix) to its node and rolls cross-module `Occurrence`s and `Relationship`s into bounded evidence-backed edges.
+2. **JSON Graph Format v2.1 (`jsongraph/json-graph-specification`, `json-graph-schema_v2.json`)** for the **formalised interchange schema (`arch-graph-v1.schema.json`)**: valid JGF v2.1 out of the box, with `{ "graphs": [...] }` for multi-language repos, `nodes` as a **keyed object** (matching Diffra's keyed-collection comparator directly), canonical edge IDs (`<source>-><target>`), and strictly typed `metadata` sub-schemas (`additionalProperties: false`) borrowing `dependency-cruiser`'s `typeOnly` and Robert Martin `instability` ($I = C_e / (C_a + C_e)$).
 
 ### Determinism and Canonicalization Rules
 
 To satisfy both `rig`'s strict JSON boundary and Diffra's JCS-compatible protocol (`Diffra/docs/protocol.md`, `Diffra/docs/datasets.md`):
 
-1. **Ordinal sorting everywhere:** `nodes`, `edges`, `cycles`, `evidence`, and `warnings` are sorted by `StringComparer.Ordinal` on their canonical IDs.
-2. **Repo-relative POSIX paths:** All paths use forward slashes (`/`), relative to the repository root, with no `.` or `..` segments. Paths outside the repo are rejected or normalized as `<outside>/<sha256[..12]>/<filename>`.
-3. **No binary floats or volatile fields in identity:** Counts are integers (or canonical decimal strings inside Diffra datasets). Machine paths and timestamps live outside the semantic graph hash (or in a separate envelope).
+1. **Ordinal sorting everywhere:** `nodes` keys, `edges`, `cycles`, `evidence`, and `warnings` are sorted by `StringComparer.Ordinal` on their canonical IDs.
+2. **Repo-relative POSIX paths:** All paths use forward slashes (`/`), relative to the repository root, with no `.` or `..` segments (matching SCIP's `Document.relative_path` contract). Paths outside the repo are rejected or normalized as `<outside>/<sha256[..12]>/<filename>`.
+3. **No binary floats or volatile fields in identity:** Counts are integers (or canonical decimal strings inside Diffra datasets; `instability` uses decimal strings). Machine paths and timestamps live outside the semantic graph hash.
 4. **Deterministic cycle IDs:** Strongly connected components (SCCs) are computed via Tarjan's algorithm over ordinal-sorted adjacency lists, reusing `cycle:<sha256[..12]>` over sorted member IDs joined by `|` — identical to `Rig.Core.Connectivity.Condensation.CycleId`.
-5. **Bounded evidence with exact counts:** Each edge stores `weight` (exact total number of distinct symbol/import references backing the edge) and `evidence` (up to `maxEvidencePerEdge`, default `20`, sorted by `sourceFile`, `line`, `sourceSymbol`, `targetSymbol`).
+5. **Bounded evidence with exact counts:** Each edge stores `weight` (exact total number of distinct symbol/import references backing the edge) and `evidence` (up to `maxEvidencePerEdge`, default `20`, sorted by `relativePath`, `line`, `sourceSymbol`, `targetSymbol`).
 
-### Core Schema (`arch-graph/v1`)
+### Core Schema (`arch-graph-v1.schema.json`, JGF v2.1 Profile)
 
 ```json
 {
-  "schema": "rig/arch-graph@1",
-  "repo": "rtkelly13/rig",
-  "commit": "ea4656e7...",
-  "analyzer": {
-    "id": "dotnet-archunit",
-    "tool": "TngTech.ArchUnitNET",
-    "toolVersion": "0.13.5",
-    "language": "dotnet",
-    "resolution": "il-symbol"
-  },
-  "granularity": "namespace",
-  "nodes": [
+  "graphs": [
     {
-      "id": "Rig.Core.Estate",
-      "label": "Estate",
-      "kind": "namespace",
-      "language": "dotnet",
-      "project": "Rig.Core",
-      "layer": "features",
-      "slice": "Estate",
-      "path": "src/Rig.Core/Estate",
-      "fileCount": 33,
-      "symbolCount": 64
-    },
-    {
-      "id": "Rig.Core.Text",
-      "label": "Text",
-      "kind": "namespace",
-      "language": "dotnet",
-      "project": "Rig.Core",
-      "layer": "leaves",
-      "slice": null,
-      "path": "src/Rig.Core/Text",
-      "fileCount": 8,
-      "symbolCount": 14
-    }
-  ],
-  "edges": [
-    {
-      "id": "Rig.Core.Estate->Rig.Core.Text",
-      "from": "Rig.Core.Estate",
-      "to": "Rig.Core.Text",
-      "kind": "symbol",
-      "weight": 9,
-      "evidence": [
-        {
-          "sourceFile": "src/Rig.Core/Estate/SyncRunner.cs",
-          "line": 42,
-          "sourceSymbol": "Rig.Core.Estate.SyncRunner",
-          "targetSymbol": "Rig.Core.Text.RepoSlug",
-          "referenceKind": "call"
+      "id": "dotnet",
+      "label": "rtkelly13/rig (dotnet)",
+      "directed": true,
+      "type": "rig/arch-graph@1",
+      "metadata": {
+        "repo": "rtkelly13/rig",
+        "commit": "ea4656e7...",
+        "analyzer": {
+          "id": "dotnet-archunit",
+          "tool": "TngTech.ArchUnitNET",
+          "toolVersion": "0.13.5",
+          "language": "CSharp",
+          "resolution": "il-symbol"
+        },
+        "granularity": "namespace",
+        "layers": ["composition", "features", "adapters", "domain", "leaves"],
+        "cycles": {
+          "cycle:a1b2c3d4e5f6": {
+            "members": ["Rig.Core.A", "Rig.Core.B"],
+            "edgeIds": ["Rig.Core.A->Rig.Core.B", "Rig.Core.B->Rig.Core.A"]
+          }
+        },
+        "summary": {
+          "nodeCount": 38,
+          "edgeCount": 94,
+          "cycleCount": 0,
+          "featureCrossEdgeCount": 0,
+          "layerViolationCount": 0,
+          "unassignedNodeCount": 0
+        },
+        "warnings": []
+      },
+      "nodes": {
+        "Rig.Core.Estate": {
+          "label": "Estate",
+          "metadata": {
+            "kind": "namespace",
+            "language": "CSharp",
+            "project": "Rig.Core",
+            "layer": "features",
+            "slice": "Estate",
+            "path": "src/Rig.Core/Estate",
+            "fileCount": 33,
+            "symbolCount": 64,
+            "fanIn": 2,
+            "fanOut": 6,
+            "instability": "0.750000"
+          }
+        },
+        "Rig.Core.Text": {
+          "label": "Text",
+          "metadata": {
+            "kind": "namespace",
+            "language": "CSharp",
+            "project": "Rig.Core",
+            "layer": "leaves",
+            "slice": null,
+            "path": "src/Rig.Core/Text",
+            "fileCount": 8,
+            "symbolCount": 14,
+            "fanIn": 14,
+            "fanOut": 0,
+            "instability": "0.000000"
+          }
         }
-      ],
-      "evidenceTruncated": false
+      },
+      "edges": [
+        {
+          "id": "Rig.Core.Estate->Rig.Core.Text",
+          "source": "Rig.Core.Estate",
+          "target": "Rig.Core.Text",
+          "relation": "symbol",
+          "directed": true,
+          "metadata": {
+            "weight": 9,
+            "layerRelation": "down",
+            "sameFeatureSlice": false,
+            "cyclic": false,
+            "typeOnly": false,
+            "evidence": [
+              {
+                "relativePath": "src/Rig.Core/Estate/SyncRunner.cs",
+                "line": 42,
+                "sourceSymbol": "Rig.Core.Estate.SyncRunner",
+                "targetSymbol": "Rig.Core.Text.RepoSlug",
+                "roles": ["ReadAccess"],
+                "relationship": "reference"
+              }
+            ],
+            "evidenceTruncated": false
+          }
+        }
+      ]
     }
-  ],
-  "cycles": [
-    {
-      "id": "cycle:a1b2c3d4e5f6",
-      "members": ["Rig.Core.A", "Rig.Core.B"],
-      "edgeIds": ["Rig.Core.A->Rig.Core.B", "Rig.Core.B->Rig.Core.A"]
-    }
-  ],
-  "summary": {
-    "nodeCount": 38,
-    "edgeCount": 94,
-    "cycleCount": 0,
-    "featureCrossEdgeCount": 0,
-    "layerViolationCount": 0,
-    "unassignedNodeCount": 0
-  },
-  "warnings": []
+  ]
 }
 ```
 
@@ -412,7 +441,7 @@ Mounts one new area `arch` under `RigApp.BuildRoot()` (parallel to `c4`, `estate
 
 | Command | Purpose | Key Flags | Exit Codes |
 | :--- | :--- | :--- | :--- |
-| `rig arch graph [path]` | Extract and emit the normalized dependency graph for a repo (or `--target <id>`) | `--json`, `--out <file>`, `--target <id>`, `--depth <n>`, `--slice <pattern>`, `--no-build` | `0` ok, `2` error (tool missing, build failed, untrusted path) |
+| `rig arch graph [path]` | Extract and emit the normalized JGF v2.1 dependency graph for a repo (or `--from-scip <file>`) | `--json`, `--out <file>`, `--from-scip <file>`, `--target <id>`, `--depth <n>`, `--slice <pattern>`, `--no-build` | `0` ok, `2` error (tool missing, build failed, untrusted path) |
 | `rig arch check [path]` | Evaluate `.rig-arch.json` rules and explicit exceptions against the extracted graph | `--json`, `--sarif <file>`, `--target <id>`, `--strict` (fails on warnings & stale exceptions), `--fail-on-stale-exceptions` | `0` clean, `1` violations/drift, `2` error |
 | `rig arch diff <base> <head>` | Compare two `ArchGraph` JSON files (or git commits via `--base-ref` / `--head-ref`) | `--json`, `--format table\|markdown`, `--fail-on-regression` | `0` clean (or report-only), `1` regressions with `--fail-on-regression`, `2` error |
 
@@ -432,14 +461,12 @@ Follows [docs/web-routes.md](../web-routes.md) conventions:
   - `GET /api/ops/arch/repos` — managed repos from `config/managed-projects.json`, detected languages, whether `.rig-arch.json` is present, and cached summary metrics (`nodes`, `edges`, `cycles`, `layer_violations`, `feature_cross_edges`).
   - `GET /api/ops/arch/graph?repo=<slug>&target=<id>&depth=<n>&refresh=true|false` — returns the normalized `ArchGraph` plus evaluated rule annotations (violation badges per edge/node, exception status) from a short-lived local cache (same caching model as `ConnectivityRoutes`).
 - **Frontend route (`web/router.ts`):** `/ops/arch` and `/ops/arch/<repo>` (already served by `FrontendRoutes` for all `/ops/` paths).
-- **Interactive Layered-DAG View (`web/OpsArch.tsx`):**
-  - Reuses `@rtkelly-labs/design-system`'s `layoutServiceGraph` and orthogonal edge-routing approach from `web/Estate.tsx` (`routeEstateEdges`), constrained to **explicit layer bands** (Composition → Features → Adapters → Pure domain → Leaves, plus an Unassigned band if any exist).
-  - **Visual encoding:**
-    - Nodes = namespaces/modules sized/badged by symbol or file count, tinted by layer.
-    - Downward edges = subtle neutral paths; upward edges (layer violations) = highlighted error paths; sibling feature-to-feature edges = distinct amber paths; excepted edges = dashed with exception tooltip.
-    - Cycles = red cycle badges on condensed SCCs with a toggle between **condensed DAG view** (clean layout) and **expanded cycle edges** (showing exact back-edges).
-  - **Header KPI strip:** `Nodes`, `Edges`, `Cycles`, `Layer violations`, `Feature-to-feature edges`, `Resolution fidelity` badge (`il-symbol`, `compiler-module`, `import-ast`, etc.), plus repo/target selector, depth slider, and search filter.
-  - **Evidence drawer:** Clicking any edge opens a side panel listing its `evidence` items (`sourceSymbol -> targetSymbol` at `sourceFile:line`), rule status (`ok` / `violation` / `excepted`), and exception metadata (`issue`, `reason`).
+- **Shared `@rtkelly-labs/design-system` primitive (`lib/layeredGraph.ts` + `components/ArchitectureMap.tsx`):**
+  - Generalizes `@rtkelly-labs/design-system`'s existing `lib/serviceGraph.ts` (`layoutServiceGraph`) and `components/ServiceMap.tsx` from OTLP service spans to pinned architectural layer bands (`Composition → Features → Adapters → Domain → Leaves → Unassigned`) with Sugiyama barycentre crossing minimization inside each band.
+  - Built static-safe throughout so the **exact same component** renders both live in `rig web` (`web/OpsArch.tsx`) and inside zero-JS `ds-report` HTML bundles (`@rtkelly-labs/design-system-report`, `sketch` & `midnight` themes) for Diffra PR reviews.
+  - **Two modes over one layout:**
+    - **Current System State mode:** full layered DAG, nodes tinted by layer with fan-in/fan-out and instability $I$, downward edges muted, upward layer violations in `intent-danger`, sibling feature-to-feature edges in `intent-warning`, excepted edges dotted, SCC cycles badged with a **Condensed SCC / Expanded Cycles** toggle, `StatCard` KPI strip, and click-to-dim neighbourhood + SCIP-shaped evidence drawer (`sourceSymbol -> targetSymbol` at `relativePath:line`).
+    - **System + Diff overlay mode:** keeps the full current system DAG visible at low contrast (`opacity: 0.25`) so the reviewer sees *where in the whole system* the change landed, then overlays added (`+`, `delta-added`), removed (`−`, dashed `delta-removed`), and re-layered (`→`, `delta-moved`) changes — strictly following `design-system`'s `components/review` rule (`delta` tokens for factual change, `intent` tokens only for policy status/violations). Includes *Whole system + diff* / *Changed 1-hop neighbourhood* / *Cycles & violations only* filters.
 
 ### Reaching Other Estate Repos (Config Ownership)
 
@@ -453,7 +480,7 @@ Following [docs/target-architecture.md](../target-architecture.md#one-shape-for-
 
 ## 6. Diffra Integration
 
-This design aligns directly with `rtkelly-labs/Diffra`'s dataset and protocol contracts (`Diffra/docs/datasets.md` and `Diffra/docs/protocol.md`):
+Formalised in [rtkelly-labs/Diffra#162](https://github.com/rtkelly-labs/Diffra/issues/162), aligning directly with `rtkelly-labs/Diffra`'s dataset and protocol contracts (`Diffra/docs/datasets.md` and `Diffra/docs/protocol.md`):
 
 - **Separation of facts and policy:** Diffra's Delta records **measured structural change only** ("surface, do not enforce"; never `pass`, `warn`, or `fail`). Policy verdicts, if desired, live in Diffra's Assessment layer or in `rig arch check` / SARIF (`diffra/findings@1`).
 - **Two complementary datasets:**
@@ -500,8 +527,8 @@ Comparing PR `head` against trusted `merge-base` produces a factual Delta contai
 
 #### Report Outputs
 
-- **HTML report (for people):** Summary delta strip (`+0 cycles`, `+1 feature edge`, `-3 edges`), interactive mini layered-DAG diff highlighting added edges (solid crimson/amber/blue by classification) and removed edges (dashed green), and a filterable table of changed edges with symbol/file evidence.
-- **Markdown report (for agents and PR comments):** Compact, deterministic sections ordered by severity — **Cycles**, **Layer violations**, **Feature-to-feature edges**, **Other added/removed edges** — each row citing `from -> to` and concrete `sourceSymbol -> targetSymbol (path:line)` so an agent can immediately locate and fix an unwanted dependency without re-running analysis.
+- **HTML report (for people, via `@rtkelly-labs/design-system` `ReviewReportPage` + `ds-report`):** `VerdictBand` (`no verdict` for Delta-only, or Assessment outcome) + `ProvenanceStrip` + headline `DeltaValue` strip (`cycles ↓`, `layer violations ↓`, `feature cross-edges ↓`, `edges`, `nodes`) + **`ArchitectureMap` in System + Diff overlay mode** (static-safe SVG, zero client JS required, `sketch` and `midnight` themes) + three `KeyedDiff` tables for **Cycles**, **Edges** (with `sampleEvidence`), and **Nodes** (layer, fan-in/fan-out, instability Δ).
+- **Markdown report (for agents and PR comments, `ReportFormat.Agent` / `ReportFormat.Comment`):** Compact, deterministic sections ordered by severity — **Cycles**, **Layer violations**, **Feature-to-feature edges**, **Other added/removed edges** — each row citing `from -> to` and concrete `sourceSymbol -> targetSymbol (path:line)` so an agent can immediately locate and fix an unwanted dependency without re-running analysis.
 
 ---
 
