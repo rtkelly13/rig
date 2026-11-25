@@ -45,17 +45,41 @@
       "delay_ms": 2200,
       "command": "rig tools ensure web \u0026\u0026 \u0022{chrome-path}\u0022 --user-data-dir=\u0022{chrome-user-data}\u0022 --profile-directory=\u0022{chrome-profile-personal}\u0022 --app=http://127.0.0.1:8090/triage/inbox",
       "cwd": "{rig-root}",
-      "summary": "The rig triage queue (\u0060rig triage\u0060) as a Chrome app window, full screen 3, a screen of its own: starts the rig web dashboard if it is not already answering, then opens its triage inbox. The triage window also gives the rest of the dashboard.",
+      "summary": "The rig triage queue (\u0060rig triage\u0060) as a Chrome app window, the left half of screen 3, beside the Rig links window: starts the rig web dashboard if it is not already answering, then opens its triage inbox. The triage window also gives the rest of the dashboard.",
       "placement": {
         "screen": 3,
         "layout": {
-          "mode": "full",
-          "slot": 1
+          "mode": "halves",
+          "slot": 1,
+          "orientation": "vertical"
         }
       },
       "window_title": "Rig // Estate Management",
       "window_process_name": "chrome.exe",
       "window_wait_timeout_ms": 45000
+    },
+    {
+      "name": "Rig Links",
+      "type": "app",
+      "delay_ms": 1400,
+      "path": "{chrome-path}",
+      "args": [
+        "--user-data-dir={chrome-user-data}",
+        "--profile-directory={chrome-profile-personal}",
+        "--new-window",
+        "--window-name=Rig links"
+      ],
+      "summary": "The Rig links Chrome window, the right half of screen 3: links clicked in the dashboard and pages \u0060rig open URL\u0060 opens land here, so they stay beside the dashboard instead of in whichever Chrome window was used last. Chrome\u0027s --window-name sets its title, which is how the link router and this entry find it.",
+      "placement": {
+        "screen": 3,
+        "layout": {
+          "mode": "halves",
+          "slot": 2,
+          "orientation": "vertical"
+        }
+      },
+      "window_title": "Rig links",
+      "window_process_name": "chrome.exe"
     }
   ]
 }
