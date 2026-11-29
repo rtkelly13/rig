@@ -23,8 +23,9 @@ one. They are built into rig and checked strictly when loaded.
 An **instance** is one owning process together with everything under it: one agent session, or one browser.
 A Chrome helper counts toward its Chrome, and an MCP server counts toward the session that started it.
 
-Footprint is the kernel's physical footprint, which is what Activity Monitor shows as Memory. It includes
-compressed and swapped pages. Processes belonging to other users cannot be read. The report counts them
+On macOS, footprint is the kernel's physical footprint, which is what Activity Monitor shows as Memory. It
+includes compressed and swapped pages. Other platforms report each process's working set instead, so their
+reports and history are not comparable with a Mac's. Processes belonging to other users cannot be read. The report counts them
 but does not size them.
 
 ## Findings

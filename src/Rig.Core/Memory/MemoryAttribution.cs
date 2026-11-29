@@ -106,7 +106,7 @@ public static class MemoryAttribution
         var byPid = snapshot.Processes.GroupBy(process => process.Pid).ToDictionary(group => group.Key, group => group.First());
         var own = byPid.Values.ToDictionary(process => process.Pid, process => OwnFamily(process, rules));
         var placed = byPid.Values
-            .Select(process => Place(process, snapshot.HasParents ? Chain(process, byPid) : [process], own))
+            .Select(process => snapshot.HasParents ? Place(process, Chain(process, byPid), own) : Alone(process, own[process.Pid]))
             .ToList();
         var families = placed
             .GroupBy(entry => entry.Family)
@@ -241,6 +241,10 @@ public static class MemoryAttribution
 
         return chain;
     }
+
+    // Without a process tree nothing is known about owners: a process is its own family and instance, never an orphan.
+    private static Placed Alone(ProcessUsage process, Own own) =>
+        new(process, own.Name, own.Source, process.Pid);
 
     private static Placed Place(ProcessUsage process, List<ProcessUsage> chain, Dictionary<int, Own> own)
     {

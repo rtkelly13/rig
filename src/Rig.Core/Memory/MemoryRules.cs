@@ -57,7 +57,8 @@ public sealed record MemoryRules(IReadOnlyList<FamilyRule> Families, MemoryThres
             var rules = JsonSerializer.Deserialize<MemoryRules>(text, Strict) ?? throw JsonProblem.Expected("$", "an object", "null");
             foreach (var (rule, index) in rules.Families.Select((rule, index) => (rule, index)))
             {
-                if (rule.Name.Length == 0 || rule.Match.Count == 0 || rule.Match.Any(match => match.Length == 0))
+                if (IsMissing(rule) || IsMissing(rule.Name) || rule.Name.Length == 0 || IsMissing(rule.Match) || rule.Match.Count == 0
+                    || rule.Match.Any(match => IsMissing(match) || match.Length == 0))
                 {
                     throw JsonProblem.Expected($"$.families[{index}]", "a name and at least one non-empty match", "an empty one");
                 }
@@ -69,6 +70,9 @@ public sealed record MemoryRules(IReadOnlyList<FamilyRule> Families, MemoryThres
                     ? throw JsonProblem.Expected("$", "retention_days and recorded_families of at least 1", "less")
                     : rules;
         });
+
+    // JSON can put null where the types say it cannot: inside a list, which nullable annotations do not check.
+    private static bool IsMissing(object? value) => value is null;
 
     /// <summary>The family rule <paramref name="process"/> matches, if any.</summary>
     public FamilyRule? RuleFor(ProcessUsage process)

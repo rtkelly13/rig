@@ -124,7 +124,7 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
             var pruning = pruned > 0 ? string.Create(CultureInfo.InvariantCulture, $"; pruned {pruned} old sample(s)") : "";
             output.Write(string.Create(
                 CultureInfo.InvariantCulture,
-                $"recorded: pressure {system.Pressure.ToString().ToLowerInvariant()}, {MemoryAttribution.Size(report.MeasuredBytes)} measured across {report.Processes} processes, {MemoryAttribution.Size(system.SwapUsedBytes)} swap, {report.Findings.Count} finding(s){pruning}\n"));
+                $"recorded: pressure {system.Pressure.ToString().ToLowerInvariant()}, {MemoryAttribution.Size(report.MeasuredBytes)} measured across {report.Processes} {(report.Processes == 1 ? "process" : "processes")}, {MemoryAttribution.Size(system.SwapUsedBytes)} swap, {report.Findings.Count} finding(s){pruning}\n"));
             return (int)ExitCode.Clean;
         });
     }
@@ -133,6 +133,8 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
     [CliCommand(Name = "history", Description = "One line per day of recorded samples: OS version, pressure, compressor, swap and the largest families.")]
     internal sealed class HistoryCommand(MemoryHost host, TextWriter output, TextWriter error)
     {
+        private const int MaxDays = 3650;
+
         /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
         internal HistoryCommand()
             : this(null!, TextWriter.Null, TextWriter.Null)
@@ -154,9 +156,9 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
         /// <summary>Prints the days.</summary>
         public int Run() => Guarded(error, () =>
         {
-            if (Days < 1 || Top < 1)
+            if (Days is < 1 or > MaxDays || Top < 1)
             {
-                error.WriteLine("rig memory history: --days and --top must be at least 1");
+                error.WriteLine($"rig memory history: --days must be 1 to {MaxDays} and --top at least 1");
                 return (int)ExitCode.Error;
             }
 

@@ -28,7 +28,7 @@ internal static class MemoryText
                 .Append(CultureInfo.InvariantCulture, $"  ({Count(family.Instances.Count, "instance")}, {Count(family.Processes, "process")})")
                 .Append(family.Source == FamilySource.Orphan ? "  orphaned" : "")
                 .Append('\n');
-            if (instances && family.Instances.Count > 1 || instances && family.Instances[0].Children.Count > 0)
+            if (instances)
             {
                 foreach (var instance in family.Instances)
                 {

@@ -22,7 +22,6 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
     private const int ShortBsdInfoBytes = 64;
     private const int ParentOffset = 4; // proc_bsdshortinfo: pbsi_pid, then pbsi_ppid
     private const int PathMax = 4096;
-    private const int ArgumentsLimit = 512;
 
     /// <inheritdoc/>
     public MemorySnapshot Read()
@@ -162,8 +161,7 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
             rest = end < 0 ? [] : rest[(end + 1)..];
         }
 
-        var joined = string.Join(' ', arguments);
-        return joined.Length > ArgumentsLimit ? joined[..ArgumentsLimit] : joined;
+        return string.Join(' ', arguments);
     }
 
     private static long? Integer(string name)

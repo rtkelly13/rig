@@ -93,6 +93,17 @@ public sealed class MemoryAttributionTests
     }
 
     [Fact]
+    public void Without_parents_a_child_rule_is_its_named_family_not_an_orphan()
+    {
+        var probe = new FakeMemoryProbe { HasParents = false }.Add(600, 0, "/usr/local/bin/obsidian-mcp", 40);
+
+        var report = MemoryAttribution.Attribute(probe.Read(), Rules);
+
+        Assert.Equal(FamilySource.Rule, Family(report, "Obsidian MCP").Source);
+        Assert.Empty(report.Findings);
+    }
+
+    [Fact]
     public void Pressure_swap_repeated_children_and_builds_are_findings()
     {
         var probe = new FakeMemoryProbe

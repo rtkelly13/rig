@@ -24,7 +24,7 @@ public sealed class MemoryCommandTests : IDisposable
     [Fact]
     public async Task A_clean_report_lists_families_and_exits_zero()
     {
-        _probe.Add(10, 1, "/Users/me/.local/share/claude/versions/2.1.332", 500).Add(11, 10, "/bin/zsh", 5);
+        _probe.Add(10, 1, "/Users/me/.local/share/claude/versions/2.1.332", 500).Add(11, 10, "/bin/zsh", 5).Add(50, 1, "/usr/bin/lone", 1);
 
         Assert.Equal(0, await Run("memory", "report", "--instances"));
 
@@ -32,6 +32,7 @@ public sealed class MemoryCommandTests : IDisposable
         Assert.Contains("macOS 27.2.1 (26B131): pressure normal", text, StringComparison.Ordinal);
         Assert.Contains("505 MB  Claude Code  (1 instance, 2 processes)", text, StringComparison.Ordinal);
         Assert.Contains("pid 10: zsh 5 MB", text, StringComparison.Ordinal);
+        Assert.Contains("pid 50\n", text, StringComparison.Ordinal);
         Assert.EndsWith("No findings.\n", text, StringComparison.Ordinal);
     }
 
@@ -54,7 +55,7 @@ public sealed class MemoryCommandTests : IDisposable
         _probe.Add(10, 1, "/Users/me/.local/share/claude/versions/2.1.332", 500);
 
         Assert.Equal(0, await Run("memory", "record"));
-        Assert.StartsWith("recorded: pressure normal, 500 MB measured across 1 processes", _out.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("recorded: pressure normal, 500 MB measured across 1 process", _out.ToString(), StringComparison.Ordinal);
         _out.GetStringBuilder().Clear();
 
         Assert.Equal(0, await Run("memory", "history"));
@@ -118,6 +119,7 @@ public sealed class MemoryCommandTests : IDisposable
     public async Task Invalid_rules_and_arguments_exit_two()
     {
         Assert.Equal(2, await Run("memory", "history", "--days", "0"));
+        Assert.Equal(2, await Run("memory", "history", "--days", "2147483647"));
 
         _rules = () => MemoryRules.Parse("memory.json", "null");
         Assert.Equal(2, await Run("memory", "report"));

@@ -106,8 +106,9 @@ public sealed class MemorySampleStore(string dbPath, TimeProvider? clock = null)
         var first = today.AddDays(1 - days);
         var cutoff = new DateTimeOffset(first.ToDateTime(TimeOnly.MinValue), zone.GetUtcOffset(first.ToDateTime(TimeOnly.MinValue)));
         using var connection = RigDatabase.Open(dbPath, _clock);
-        var samples = Samples(connection, cutoff.UtcDateTime.ToString(Stamp, CultureInfo.InvariantCulture), zone);
-        var families = Families(connection, [.. samples.Keys]);
+        using var snapshot = connection.BeginTransaction(deferred: true); // one read snapshot, so a concurrent prune cannot split it
+        var samples = Samples(snapshot, cutoff.UtcDateTime.ToString(Stamp, CultureInfo.InvariantCulture), zone);
+        var families = Families(snapshot, [.. samples.Keys]);
         return [.. samples.Values
             .GroupBy(sample => sample.Date)
             .OrderBy(day => day.Key)
@@ -132,9 +133,10 @@ public sealed class MemorySampleStore(string dbPath, TimeProvider? clock = null)
                 .ThenBy(family => family.Family, StringComparer.Ordinal)
                 .Take(top)]);
 
-    private static Dictionary<long, Sample> Samples(SqliteConnection connection, string cutoff, TimeZoneInfo zone)
+    private static Dictionary<long, Sample> Samples(SqliteTransaction snapshot, string cutoff, TimeZoneInfo zone)
     {
-        using var command = connection.CreateCommand();
+        using var command = snapshot.Connection!.CreateCommand();
+        command.Transaction = snapshot;
         command.CommandText =
             "SELECT id, at, os_version, compressed_bytes, swap_used_bytes, pressure, measured_bytes FROM memory_samples WHERE at >= $cutoff ORDER BY at";
         command.Parameters.AddWithValue("$cutoff", cutoff);
@@ -156,14 +158,15 @@ public sealed class MemorySampleStore(string dbPath, TimeProvider? clock = null)
         return samples;
     }
 
-    private static ILookup<long, (string Family, long Bytes)> Families(SqliteConnection connection, IReadOnlyList<long> ids)
+    private static ILookup<long, (string Family, long Bytes)> Families(SqliteTransaction snapshot, IReadOnlyList<long> ids)
     {
         if (ids.Count == 0)
         {
             return Array.Empty<(long, string, long)>().ToLookup(row => row.Item1, row => (row.Item2, row.Item3));
         }
 
-        using var command = connection.CreateCommand();
+        using var command = snapshot.Connection!.CreateCommand();
+        command.Transaction = snapshot;
         command.CommandText = "SELECT sample_id, family, footprint_bytes FROM memory_families WHERE sample_id >= $low";
         command.Parameters.AddWithValue("$low", ids.Min());
         using var reader = command.ExecuteReader();

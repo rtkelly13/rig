@@ -39,6 +39,8 @@ public sealed class MemoryRulesTests
     [InlineData("\"builds\": 2", "\"builds\": 1")]
     [InlineData("\"recorded_families\": 10", "\"recorded_families\": 0")]
     [InlineData("\"swap_used_gb\": 4", "\"swap_used_gb\": \"4\"")]
+    [InlineData("\"match\": [\"/agent\"]", "\"match\": [null]")]
+    [InlineData("\"families\": [", "\"families\": [ null,")]
     public void Invalid_rules_name_the_file(string from, string to)
     {
         var failure = Assert.Throws<JsonInputException>(() => MemoryRules.Parse("rules.json", Valid.Replace(from, to, StringComparison.Ordinal)));
