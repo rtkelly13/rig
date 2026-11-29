@@ -1410,15 +1410,16 @@ public sealed class RuntimeCommandTests : IDisposable
     public async Task Doctor_reports_an_old_launch_copy_at_once_once_its_job_exits()
     {
         Installed();
-        var mac = Mac(verdict: _ => "rig: Unrecognized command or argument 'accessibility'.\n");
+        // The clock passes the 30s deadline by its next reading, so only the exit check, which comes first, can end the wait
+        // with "exited"; a wait that ran out says "nothing within" instead.
+        var mac = Mac(verdict: _ => "rig: Unrecognized command or argument 'accessibility'.\n", clock: new JumpingClock());
         _ = mac.Proc.Answer(new(0, "gui/501/x = {\n\tstate = not running\n\truns = 1\n\tlast exit code = 1\n}\n", ""), "launchctl", "print");
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
         Assert.Equal(1, await RunOn(mac.Host, "doctor", "--json"));
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"waited {watch.Elapsed}");
         Assert.Equal(["accessibility-unknown"], Ids(_out.ToString()));
-        Assert.Contains("Unrecognized command", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("exited without one. rig: Unrecognized command", _out.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing within", _out.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1431,6 +1432,7 @@ public sealed class RuntimeCommandTests : IDisposable
 
         Assert.Equal(["accessibility-unknown"], Ids(_out.ToString()));
         Assert.Contains("Unrecognized command", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("nothing within 30s", _out.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

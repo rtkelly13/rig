@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Xml.Linq;
 using Rig.Core.Processes;
 using Rig.Core.Services;
 
@@ -85,23 +84,6 @@ public sealed class LaunchdJobsAgent(Func<CancellationToken, Task<Launchd>> laun
         });
     }
 
-    /// <summary>The <c>ProgramArguments</c> of the plist <paramref name="xml"/>; empty when it has none or is not a plist.</summary>
-    public static IReadOnlyList<string> ProgramArguments(string xml)
-    {
-        try
-        {
-            var dict = XDocument.Parse(xml).Root?.Element("dict");
-            var key = dict?.Elements("key").FirstOrDefault(element => element.Value == "ProgramArguments");
-            return key?.ElementsAfterSelf().FirstOrDefault() is { Name.LocalName: "array" } array
-                ? [.. array.Elements("string").Select(element => element.Value)]
-                : [];
-        }
-        catch (System.Xml.XmlException)
-        {
-            return [];
-        }
-    }
-
     /// <inheritdoc />
     public IReadOnlyList<(string Path, string Text)> Render(JobsAgentSpec spec) => [(PlistPath, new UTF8Encoding(false).GetString(Plist(spec)))];
 
@@ -114,7 +96,7 @@ public sealed class LaunchdJobsAgent(Func<CancellationToken, Task<Launchd>> laun
             return JobsAgentState.Missing;
         }
 
-        var installed = ProgramArguments(await File.ReadAllTextAsync(PlistPath, cancellationToken).ConfigureAwait(false));
+        var installed = Services.Plist.ProgramArguments(await File.ReadAllTextAsync(PlistPath, cancellationToken).ConfigureAwait(false));
         return installed.SequenceEqual(spec.Command, StringComparer.Ordinal) ? JobsAgentState.Current : JobsAgentState.Elsewhere;
     }
 

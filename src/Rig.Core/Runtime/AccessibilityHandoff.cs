@@ -5,7 +5,8 @@ namespace Rig.Core.Runtime;
 /// <summary>What the launchd-started rig reported, and everything it wrote.</summary>
 /// <param name="Trusted">Whether it is trusted; null when it exited without a verdict or reported nothing before the deadline.</param>
 /// <param name="Output">Its stdout and stderr, for a report that went wrong.</param>
-public sealed record AccessibilityReport(bool? Trusted, string Output);
+/// <param name="Exited">Whether the wait ended because the job exited, rather than on a verdict or the deadline.</param>
+public sealed record AccessibilityReport(bool? Trusted, string Output, bool Exited = false);
 
 /// <summary>
 /// Runs the hidden <c>rig runtime accessibility --check</c> or <c>--prompt</c> as a one-shot launchd job, so macOS sees the launch
@@ -95,7 +96,7 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
                 if (await launchd.ExitedAsync(label, cancellationToken).ConfigureAwait(false))
                 {
                     var last = File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : string.Empty;
-                    return new AccessibilityReport(Verdict(last), last);
+                    return new AccessibilityReport(Verdict(last), last, Exited: true);
                 }
 
                 if (clock.GetUtcNow() >= until)

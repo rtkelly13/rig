@@ -36,8 +36,8 @@ public sealed class AccessibilityHandoffTests : IDisposable
         },
     }.Answer(new(0, "", ""), "launchctl");
 
-    private Task<AccessibilityReport> Run(FakeProc proc, string mode, TimeSpan deadline) =>
-        new AccessibilityHandoff(new Launchd(proc, Path.Join(_temp.Path, "agents"), "gui/501"), TimeProvider.System, TimeSpan.FromMilliseconds(1))
+    private Task<AccessibilityReport> Run(FakeProc proc, string mode, TimeSpan deadline, TimeProvider? clock = null) =>
+        new AccessibilityHandoff(new Launchd(proc, Path.Join(_temp.Path, "agents"), "gui/501"), clock ?? TimeProvider.System, TimeSpan.FromMilliseconds(1))
             .RunAsync("/r/launch/rig/rig", mode, "/code", new Dictionary<string, string> { ["PATH"] = "/usr/bin" }, Folder, deadline, TestContext.Current.CancellationToken);
 
     [Fact]
@@ -77,6 +77,7 @@ public sealed class AccessibilityHandoffTests : IDisposable
         var report = await Run(proc, "--check", TimeSpan.Zero);
 
         Assert.Null(report.Trusted);
+        Assert.False(report.Exited);
         Assert.Equal("Unhandled exception\n", report.Output);
         Assert.Contains(proc.Requests, request => request.Argv is ["launchctl", "bootout", ..]);
         Assert.False(File.Exists(PlistPath));
@@ -103,11 +104,11 @@ public sealed class AccessibilityHandoffTests : IDisposable
     public async Task A_job_that_exits_without_a_verdict_ends_the_wait_at_once()
     {
         var proc = Launchctl("rig: Unrecognized command or argument 'accessibility'.\n", []).Answer(new(0, ExitedPrint, ""), "launchctl", "print");
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
-        var report = await Run(proc, "--check", TimeSpan.FromMinutes(2));
+        // The clock passes the 30s deadline by its next reading, so only the exit check, made first, can set Exited.
+        var report = await Run(proc, "--check", TimeSpan.FromSeconds(30), new JumpingClock());
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"waited {watch.Elapsed}");
+        Assert.True(report.Exited);
         Assert.Null(report.Trusted);
         Assert.Contains("Unrecognized command", report.Output, StringComparison.Ordinal);
         Assert.Contains(proc.Requests, request => request.Argv.SequenceEqual(["launchctl", "bootout", "gui/501", PlistPath]));
@@ -149,5 +150,13 @@ public sealed class AccessibilityHandoffTests : IDisposable
         _ = await Assert.ThrowsAsync<ProcException>(() => Run(proc, "--check", TimeSpan.FromSeconds(5)));
 
         Assert.False(File.Exists(PlistPath));
+    }
+
+    // Each reading is a minute after the last, so any deadline under that has passed by the second reading.
+    private sealed class JumpingClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow() => _now = _now.AddMinutes(1);
     }
 }

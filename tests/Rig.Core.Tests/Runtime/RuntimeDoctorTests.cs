@@ -1,5 +1,4 @@
 using System.Text;
-using Rig.Core.Estate;
 using Rig.Core.Jobs;
 using Rig.Core.Runtime;
 
@@ -31,7 +30,7 @@ public sealed class RuntimeDoctorTests : IDisposable
 
         var finding = Assert.Single(findings);
         Assert.Equal("runtime-missing", finding.Id);
-        Assert.Equal(Severity.Error, finding.Severity);
+        Assert.Equal(RuntimeSeverity.Error, finding.Severity);
         Assert.Equal(RuntimeDoctor.Install, finding.Fix);
         Assert.True(finding.Issue);
     }
@@ -64,7 +63,7 @@ public sealed class RuntimeDoctorTests : IDisposable
 
         var finding = Assert.Single(findings);
         Assert.Equal("launch-missing", finding.Id);
-        Assert.Equal(Severity.Error, finding.Severity);
+        Assert.Equal(RuntimeSeverity.Error, finding.Severity);
     }
 
     [Fact]
@@ -152,9 +151,9 @@ public sealed class RuntimeDoctorTests : IDisposable
     [Fact]
     public void Severity_names_match_estate_doctor()
     {
-        Assert.Equal("error", new RuntimeFinding("a", Severity.Error, "", "", "", false).SeverityName);
-        Assert.Equal("warn", new RuntimeFinding("a", Severity.Warn, "", "", "", false).SeverityName);
-        Assert.Equal("info", new RuntimeFinding("a", Severity.Info, "", "", "", false).SeverityName);
+        Assert.Equal("error", new RuntimeFinding("a", RuntimeSeverity.Error, "", "", "", false).SeverityName);
+        Assert.Equal("warn", new RuntimeFinding("a", RuntimeSeverity.Warn, "", "", "", false).SeverityName);
+        Assert.Equal("info", new RuntimeFinding("a", RuntimeSeverity.Info, "", "", "", false).SeverityName);
     }
 
     [Fact]
@@ -199,10 +198,10 @@ public sealed class RuntimeDoctorTests : IDisposable
         File.WriteAllText(Path.Join(dir, "com.rtkelly.rig.broken.plist"), "not xml");
         File.WriteAllText(Path.Join(dir, "com.example.other.plist"), Plist("/d/rig"));
 
-        var agents = RuntimeDoctor.InstalledAgents(dir);
+        var agents = RuntimeDoctor.InstalledAgents(dir, LaunchdJobsAgent.Label);
 
         Assert.Equal(["com.rtkelly.rig.web", LaunchdJobsAgent.Label], agents.Select(agent => agent.Label));
         Assert.Equal(["/b/rig"], agents[0].Arguments);
-        Assert.Empty(RuntimeDoctor.InstalledAgents(Path.Join(dir, "missing")));
+        Assert.Empty(RuntimeDoctor.InstalledAgents(Path.Join(dir, "missing"), LaunchdJobsAgent.Label));
     }
 }

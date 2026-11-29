@@ -360,7 +360,7 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         var rig = RuntimeManager.Published(RuntimeManager.LaunchFolder(host.Root), "rig", windows: false);
         var exists = File.Exists(rig);
         var launch = new LaunchCopy(rig, exists, exists ? Read(() => RuntimeManager.ReadInstalled(RuntimeManager.LaunchFolder(host.Root)).Sha) : null, exists && signing.Stable(rig));
-        var agents = Read(() => RuntimeDoctor.InstalledAgents(mac.AgentsDir)) ?? [];
+        var agents = Read(() => RuntimeDoctor.InstalledAgents(mac.AgentsDir, LaunchdJobsAgent.Label)) ?? [];
         return new RuntimeFacts(host.Root, current, MacOS: true, signing.State(), launch, agents);
     }
 
@@ -424,6 +424,7 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             {
                 true => (AccessibilityState.Trusted, string.Empty),
                 false => (AccessibilityState.Untrusted, string.Empty),
+                _ when report.Exited => (AccessibilityState.NoAnswer, $"it exited without one. {report.Output.Trim()}".Trim()),
                 _ => (AccessibilityState.NoAnswer, $"nothing within {deadline.TotalSeconds:0}s. {report.Output.Trim()}".Trim()),
             };
         }

@@ -1,6 +1,5 @@
 using System.Security;
-using Rig.Core.Estate;
-using Rig.Core.Jobs;
+using Rig.Core.Services;
 
 namespace Rig.Core.Runtime;
 
@@ -10,23 +9,39 @@ namespace Rig.Core.Runtime;
 /// PATH runs, say) report in this shape too, so <c>rig runtime doctor</c> can list them together.
 /// </summary>
 /// <param name="Id">The check's identifier, such as <c>launch-stale</c>.</param>
-/// <param name="Severity">How it should be treated; anything above <see cref="Severity.Info"/> is an open issue.</param>
+/// <param name="Severity">How it should be treated; anything but <see cref="RuntimeSeverity.Info"/> is an open issue.</param>
 /// <param name="Subject">The file, agent or identity it is about.</param>
 /// <param name="Message">What is wrong, in a sentence.</param>
 /// <param name="Fix">The command that resolves it, or what the human must do.</param>
 /// <param name="InstallFixes">Whether <c>rig runtime install</c> acts on it.</param>
-public sealed record RuntimeFinding(string Id, Severity Severity, string Subject, string Message, string Fix, bool InstallFixes)
+public sealed record RuntimeFinding(string Id, RuntimeSeverity Severity, string Subject, string Message, string Fix, bool InstallFixes)
 {
     /// <summary>Whether it needs fixing.</summary>
-    public bool Issue => Severity != Severity.Info;
+    public bool Issue => Severity != RuntimeSeverity.Info;
 
     /// <summary>The severity as reports spell it: <c>error</c>, <c>warn</c> or <c>info</c>.</summary>
     public string SeverityName => Severity switch
     {
-        Severity.Error => "error",
-        Severity.Warn => "warn",
+        RuntimeSeverity.Error => "error",
+        RuntimeSeverity.Warn => "warn",
         _ => "info",
     };
+}
+
+/// <summary>How a runtime finding should be treated, spelled as <c>rig estate doctor</c> spells its severities.</summary>
+public enum RuntimeSeverity
+{
+    /// <summary>Not set; no finding has it.</summary>
+    None = 0,
+
+    /// <summary>Something the scheduled tasks cannot run without.</summary>
+    Error = 1,
+
+    /// <summary>Worth acting on.</summary>
+    Warn = 2,
+
+    /// <summary>Worth knowing.</summary>
+    Info = 3,
 }
 
 /// <summary>What the Accessibility check found for the launch copy.</summary>
@@ -95,7 +110,7 @@ public static class RuntimeDoctor
         ArgumentNullException.ThrowIfNull(facts);
         if (facts.Current is not { Length: > 0 } current)
         {
-            return [new("runtime-missing", Severity.Error, facts.Root, "Nothing is installed, so the scheduled tasks have no copy to run.", Install, true)];
+            return [new("runtime-missing", RuntimeSeverity.Error, facts.Root, "Nothing is installed, so the scheduled tasks have no copy to run.", Install, true)];
         }
 
         return facts.MacOS
@@ -123,8 +138,11 @@ public static class RuntimeDoctor
         return close < 0 ? null : xml[..(open + "<string>".Length)] + SecurityElement.Escape(program) + xml[close..];
     }
 
-    /// <summary>The rig LaunchAgents under <paramref name="agentsDir"/>: the jobs tick and <c>rig tools install</c>'s services, previews left out.</summary>
-    public static IReadOnlyList<InstalledAgent> InstalledAgents(string agentsDir)
+    /// <summary>
+    /// The rig LaunchAgents under <paramref name="agentsDir"/>: the jobs tick, labelled <paramref name="jobsLabel"/>, and
+    /// <c>rig tools install</c>'s services, previews left out.
+    /// </summary>
+    public static IReadOnlyList<InstalledAgent> InstalledAgents(string agentsDir, string jobsLabel)
     {
         if (!Directory.Exists(agentsDir))
         {
@@ -133,9 +151,9 @@ public static class RuntimeDoctor
 
         return [.. Directory.GetFiles(agentsDir, "*.plist")
             .Select(plist => (Plist: plist, Label: Path.GetFileNameWithoutExtension(plist)))
-            .Where(agent => agent.Label == LaunchdJobsAgent.Label || agent.Label.StartsWith("com.rtkelly.rig.", StringComparison.Ordinal) && !agent.Label.EndsWith(".preview", StringComparison.Ordinal))
+            .Where(agent => agent.Label == jobsLabel || agent.Label.StartsWith("com.rtkelly.rig.", StringComparison.Ordinal) && !agent.Label.EndsWith(".preview", StringComparison.Ordinal))
             .Order()
-            .Select(agent => new InstalledAgent(agent.Label, agent.Plist, LaunchdJobsAgent.ProgramArguments(File.ReadAllText(agent.Plist))))
+            .Select(agent => new InstalledAgent(agent.Label, agent.Plist, Plist.ProgramArguments(File.ReadAllText(agent.Plist))))
             .Where(agent => agent.Arguments.Count > 0)];
     }
 
@@ -153,10 +171,10 @@ public static class RuntimeDoctor
 
     private static IEnumerable<RuntimeFinding> Signing(SigningState? state) => state switch
     {
-        SigningState.Missing => [new("signing-missing", Severity.Warn, CodeSigning.Identity,
+        SigningState.Missing => [new("signing-missing", RuntimeSeverity.Warn, CodeSigning.Identity,
             "There is no local code-signing identity, so each install is signed ad hoc and macOS treats it as a new program: an Accessibility grant lasts one install.",
             InstallFromTerminal + " (it creates the identity; macOS asks for your password once)", true)],
-        SigningState.Untrusted => [new("signing-untrusted", Severity.Warn, CodeSigning.Identity,
+        SigningState.Untrusted => [new("signing-untrusted", RuntimeSeverity.Warn, CodeSigning.Identity,
             "The local code-signing identity is not trusted for code signing, so codesign refuses it and installs are signed ad hoc.",
             InstallFromTerminal + " (it trusts the identity; macOS asks for your password once)", true)],
         _ => [],
@@ -171,20 +189,20 @@ public static class RuntimeDoctor
 
         if (!launch.Exists)
         {
-            return [new("launch-missing", Severity.Error, launch.Rig, "There is no launch copy, so LaunchAgents have no fixed rig to start.", Install, true)];
+            return [new("launch-missing", RuntimeSeverity.Error, launch.Rig, "There is no launch copy, so LaunchAgents have no fixed rig to start.", Install, true)];
         }
 
         var findings = new List<RuntimeFinding>();
         if (!Matches(launch.Sha, current))
         {
             var launched = launch.Sha is { Length: > 0 } sha ? sha[..Math.Min(sha.Length, RuntimeManager.ShortShaLength)] : "an unknown commit";
-            findings.Add(new("launch-stale", Severity.Warn, launch.Rig, $"The launch copy runs {launched}, not the current copy {current}.", Install, true));
+            findings.Add(new("launch-stale", RuntimeSeverity.Warn, launch.Rig, $"The launch copy runs {launched}, not the current copy {current}.", Install, true));
         }
 
         if (!launch.Stable)
         {
             var ready = facts.Signing == SigningState.Ready;
-            findings.Add(new("launch-unsigned", Severity.Warn, launch.Rig,
+            findings.Add(new("launch-unsigned", RuntimeSeverity.Warn, launch.Rig,
                 "The launch copy is signed ad hoc, so macOS ties any Accessibility grant to this one build.",
                 ready ? Install : "fix signing first (see signing-missing or signing-untrusted), then " + Install, ready));
         }
@@ -201,7 +219,7 @@ public static class RuntimeDoctor
 
         return (facts.Agents ?? []).Where(agent => Target(agent, facts.Root, launchExists: true) is not null).Select(agent => new RuntimeFinding(
             "agent-not-launch",
-            Severity.Warn,
+            RuntimeSeverity.Warn,
             agent.Label,
             $"It starts {agent.Arguments[0]}, not the launch copy {launch.Rig}, so a grant on the launch copy does not reach it.",
             Install,
@@ -210,13 +228,13 @@ public static class RuntimeDoctor
 
     private static IEnumerable<RuntimeFinding> Accessibility(RuntimeFacts facts, string current) => facts.Accessibility switch
     {
-        AccessibilityState.Untrusted => [new("accessibility-untrusted", Severity.Warn, facts.Launch?.Rig ?? "",
+        AccessibilityState.Untrusted => [new("accessibility-untrusted", RuntimeSeverity.Warn, facts.Launch?.Rig ?? "",
             "The launch copy does not have Accessibility, so the tick's Chrome and window jobs cannot work.",
             InstallFromTerminal + " (macOS asks; click Open System Settings and switch rig on)", true)],
-        AccessibilityState.NoAnswer => [new("accessibility-unknown", Severity.Warn, facts.Launch?.Rig ?? "",
+        AccessibilityState.NoAnswer => [new("accessibility-unknown", RuntimeSeverity.Warn, facts.Launch?.Rig ?? "",
             "The Accessibility check gave no verdict" + (OneLine(facts.AccessibilityDetail) is { Length: > 0 } detail ? $": {detail}" : "."),
             "rerun rig runtime doctor; if it persists, check the launch copy starts", false)],
-        AccessibilityState.NotChecked when facts.Launch is { Exists: true } launch && !Matches(launch.Sha, current) => [new("accessibility-unchecked", Severity.Info, launch.Rig,
+        AccessibilityState.NotChecked when facts.Launch is { Exists: true } launch && !Matches(launch.Sha, current) => [new("accessibility-unchecked", RuntimeSeverity.Info, launch.Rig,
             "Accessibility is checked once the launch copy is current; an older build cannot answer.", Install, true)],
         _ => [],
     };
