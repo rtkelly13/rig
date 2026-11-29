@@ -53,6 +53,28 @@ public sealed class Launchd(IProc proc, string agentsDir, string domain)
     public async Task<bool> LoadedAsync(string label, CancellationToken cancellationToken = default) =>
         (await proc.RunAsync(new ProcRequest(["launchctl", "print", $"{domain}/{label}"]), cancellationToken).ConfigureAwait(false)).Ok;
 
+    /// <summary>Whether the agent <paramref name="label"/> is loaded, has run, and is no longer running: a one-shot job that finished.</summary>
+    public async Task<bool> ExitedAsync(string label, CancellationToken cancellationToken = default)
+    {
+        var printed = await proc.RunAsync(new ProcRequest(["launchctl", "print", $"{domain}/{label}"]), cancellationToken).ConfigureAwait(false);
+        return printed.Ok && Exited(printed.Out);
+    }
+
+    /// <summary>
+    /// Whether <c>launchctl print</c>'s <paramref name="printed"/> describes a job that has run and stopped: its first
+    /// <c>state</c> is <c>not running</c> and its <c>runs</c> count is above zero. A job not yet started has run zero times.
+    /// </summary>
+    public static bool Exited(string printed)
+    {
+        ArgumentNullException.ThrowIfNull(printed);
+        var lines = printed.Split('\n').Select(line => line.Trim()).ToList();
+        var state = lines.FirstOrDefault(line => line.StartsWith("state = ", StringComparison.Ordinal));
+        var runs = lines.FirstOrDefault(line => line.StartsWith("runs = ", StringComparison.Ordinal));
+        return state == "state = not running"
+            && int.TryParse(runs?["runs = ".Length..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+            && count > 0;
+    }
+
     /// <summary>Starts the agent now; with <paramref name="restart"/>, kills a running instance first.</summary>
     /// <exception cref="ProcException"><c>launchctl kickstart</c> failed.</exception>
     public Task KickstartAsync(string label, bool restart = false, CancellationToken cancellationToken = default) =>

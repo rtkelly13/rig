@@ -117,6 +117,44 @@ public sealed class VtracerToolTests : IDisposable
         Assert.Contains("found 3: bad image", exception.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_freshly_written_binary_that_cannot_start_yet_is_run_again()
+    {
+        var archive = TarGz(Binary, "vtracer");
+        FakeProc? proc = null;
+        proc = new FakeProc
+        {
+            Unanswered = new Ran(Ran.NotFound, string.Empty, "vtracer is not on PATH"),
+            BeforeRun = request =>
+            {
+                if (proc!.Requests.Count == 2)
+                {
+                    proc.Unanswered = new Ran(0, string.Empty, string.Empty);
+                    File.WriteAllText(request.Argv[request.Argv.ToList().IndexOf("--output") + 1], Traced);
+                }
+            },
+        };
+        var tool = Tool(proc, Pin("vtracer.tar.gz", archive, Binary), archive);
+
+        var svg = await tool.TraceAsync("ref.png", new VtracerConfig(), TestContext.Current.CancellationToken);
+
+        Assert.Contains("viewBox", svg, StringComparison.Ordinal);
+        Assert.Equal(2, proc.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_binary_that_never_starts_fails_after_its_retries()
+    {
+        var archive = TarGz(Binary, "vtracer");
+        var proc = new FakeProc { Unanswered = new Ran(Ran.NotFound, string.Empty, "vtracer is not on PATH") };
+        var tool = Tool(proc, Pin("vtracer.tar.gz", archive, Binary), archive);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => tool.TraceAsync("ref.png", new VtracerConfig(), TestContext.Current.CancellationToken));
+
+        Assert.Contains("found 127", exception.Message, StringComparison.Ordinal);
+        Assert.Equal(5, proc.Requests.Count);
+    }
+
     private static FakeProc ProcWritingTrace() => new()
     {
         Unanswered = new Ran(0, string.Empty, string.Empty),

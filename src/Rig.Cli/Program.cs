@@ -282,7 +282,17 @@ internal static class Program
                         OperatingSystem.IsWindows(),
                         proc,
                         TimeProvider.System,
-                        OperatingSystem.IsMacOS()),
+                        OperatingSystem.IsMacOS(),
+                        OperatingSystem.IsMacOS()
+                            ? new RuntimeMac(
+                                async ct => new Launchd(proc, Launchd.AgentsDirUnder(home), Launchd.GuiDomain(await KnowledgeServerCommand.UserIdAsync(proc, ct).ConfigureAwait(false))),
+                                () => JobsAgentSpecFor(codeRoot, home),
+                                new Rig.Core.Runtime.NativeAccessibilityTrust(),
+                                TimeSpan.FromSeconds(1),
+                                TimeSpan.FromMinutes(2),
+                                Launchd.AgentsDirUnder(home),
+                                () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
+                            : null),
                     Console.Out).Build,
                 () => tools.Build(),
                 new MailCommand(

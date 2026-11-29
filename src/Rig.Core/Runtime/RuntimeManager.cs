@@ -55,7 +55,19 @@ public sealed class RuntimeInstallException : Exception
 /// <param name="Changed">Whether <c>current</c> moved.</param>
 /// <param name="Previous">The copy kept for rollback.</param>
 /// <param name="Removed">The old copies removed.</param>
-public sealed record RuntimeInstallResult(string Sha, string Copy, bool Changed, string? Previous, IReadOnlyList<string> Removed);
+/// <param name="SigningProblem">Why the identity, which exists, did not sign the copy; null when it signed or there is none.</param>
+/// <param name="KeptLaunch">
+/// The sha of the signed launch folder left in place because the new copy could not be signed; null when the launch folder
+/// was refreshed or there is none.
+/// </param>
+public sealed record RuntimeInstallResult(
+    string Sha,
+    string Copy,
+    bool Changed,
+    string? Previous,
+    IReadOnlyList<string> Removed,
+    string? SigningProblem = null,
+    string? KeptLaunch = null);
 
 /// <summary>What <c>rig runtime status</c> shows.</summary>
 /// <param name="Root">The runtime folder.</param>
@@ -257,8 +269,14 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
         {
             if (fixedLaunch && (ReadInstalled(LaunchFolder(root)).Sha != sha || Unsigned(LaunchFolder(root))))
             {
-                Sign(copy, progress);
-                RefreshLaunch(copy, progress);
+                var refused = Sign(copy, progress);
+                var kept = KeepSignedLaunch(refused, progress);
+                if (kept is null)
+                {
+                    RefreshLaunch(copy, progress);
+                }
+
+                return new RuntimeInstallResult(sha, copy, Changed: false, state.Previous, [], refused, kept);
             }
 
             return new RuntimeInstallResult(sha, copy, Changed: false, state.Previous, []);
@@ -284,7 +302,7 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
             }
         }
 
-        Sign(copy, progress);
+        var signingProblem = Sign(copy, progress);
         progress?.Invoke("Checking it runs");
         var problems = Check(copy);
         if (problems.Count > 0)
@@ -313,9 +331,14 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
             throw;
         }
 
-        RefreshLaunch(copy, progress);
+        var keptLaunch = KeepSignedLaunch(signingProblem, progress);
+        if (keptLaunch is null)
+        {
+            RefreshLaunch(copy, progress);
+        }
+
         var removed = Prune(previous is null ? [name, LaunchName] : [name, previous, LaunchName]);
-        return new RuntimeInstallResult(sha, copy, Changed: true, previous, removed);
+        return new RuntimeInstallResult(sha, copy, Changed: true, previous, removed, signingProblem, keptLaunch);
     }
 
     /// <summary>Points <c>current</c> at the copy kept for rollback and makes the copy it replaces the new previous.</summary>
@@ -525,23 +548,46 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
         return problems;
     }
 
-    // Signing replaces the apphost's ad-hoc signature, so it runs before the checks: what is checked is what runs.
-    private void Sign(string copy, Action<string>? progress)
+    // Signing replaces the apphost's ad-hoc signature, so it runs before the checks: what is checked is what runs. Returns why
+    // the identity, which exists, did not sign; null when it signed or there is no identity to sign with.
+    private string? Sign(string copy, Action<string>? progress)
     {
         if (signing is null)
         {
-            return;
+            return null;
         }
 
         var executable = Published(copy, "rig", windows: false);
         if (signing.State() != SigningState.Ready)
         {
-            progress?.Invoke("Not signed: no trusted local identity, so macOS treats this build as a new program (`rig runtime signing-setup`)");
-            return;
+            progress?.Invoke("Not signed: no trusted local identity, so macOS treats this build as a new program; rerun `rig runtime install` from a terminal to set one up");
+            return null;
         }
 
         var failure = signing.Sign(executable);
-        progress?.Invoke(failure.Length == 0 ? $"Signed rig as {CodeSigning.Identifier}" : $"Not signed, left ad-hoc: {failure}");
+        if (failure.Length == 0)
+        {
+            progress?.Invoke($"Signed rig as {CodeSigning.Identifier}");
+            return null;
+        }
+
+        progress?.Invoke($"Not signed, left ad-hoc: {failure}");
+        return failure;
+    }
+
+    // An ad-hoc copy in the launch folder would lose the Accessibility grant the signed one holds, so a signing failure keeps
+    // a signed launch folder where it is. Returns the kept folder's sha, or null when the launch folder should be refreshed.
+    private string? KeepSignedLaunch(string? signingProblem, Action<string>? progress)
+    {
+        var launch = LaunchFolder(root);
+        if (signingProblem is null || !fixedLaunch || !Directory.Exists(launch) || signing?.Stable(Published(launch, "rig", windows: false)) != true)
+        {
+            return null;
+        }
+
+        var kept = ReadInstalled(launch).Sha is { Length: > 0 } sha ? sha[..Math.Min(sha.Length, ShortShaLength)] : "?";
+        progress?.Invoke($"Kept the signed launch folder ({kept}) so its Accessibility grant holds: {launch}");
+        return kept;
     }
 
     // A launch folder built before the identity existed: signing it now is what lets a grant survive the next install.

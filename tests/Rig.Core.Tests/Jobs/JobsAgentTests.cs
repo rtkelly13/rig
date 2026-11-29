@@ -32,7 +32,7 @@ public sealed class JobsAgentTests : IDisposable
     {
         var xml = Encoding.UTF8.GetString(LaunchdJobsAgent.Plist(Spec()));
 
-        Assert.Equal(Spec().Command, LaunchdJobsAgent.ProgramArguments(xml));
+        Assert.Equal(Spec().Command, Rig.Core.Services.Plist.ProgramArguments(xml));
         Assert.Contains("<key>Label</key>\n\t<string>dev.rtkelly.rig.jobs</string>", xml, StringComparison.Ordinal);
         Assert.Contains("<key>StartInterval</key>\n\t<integer>900</integer>", xml, StringComparison.Ordinal);
         Assert.Contains("<key>RunAtLoad</key>\n\t<true/>", xml, StringComparison.Ordinal);
@@ -49,7 +49,7 @@ public sealed class JobsAgentTests : IDisposable
     [InlineData("<plist><dict><key>ProgramArguments</key><string>x</string></dict></plist>")]
     public void A_plist_without_program_arguments_reads_as_none(string xml)
     {
-        Assert.Empty(LaunchdJobsAgent.ProgramArguments(xml));
+        Assert.Empty(Rig.Core.Services.Plist.ProgramArguments(xml));
     }
 
     [Fact]

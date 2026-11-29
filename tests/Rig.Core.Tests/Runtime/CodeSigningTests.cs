@@ -116,6 +116,16 @@ public sealed class CodeSigningTests : IDisposable
         Assert.Contains("codesign exited 1: no identity found", Signing(new FakeProc().Answer(new(1, "", "no identity found"), "codesign")).Sign("rig"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Sign_that_times_out_says_the_keychain_is_waiting_for_approval()
+    {
+        var proc = new FakeProc().Answer(new(Ran.TimedOut, "", "codesign timed out after 60s"), "codesign");
+
+        Assert.Equal(
+            "codesign is waiting for keychain approval: click Always Allow, then rerun `rig runtime install` (no answer in 60s)",
+            Signing(proc).Sign("rig"));
+    }
+
     [Theory]
     [InlineData("designated => identifier \"dev.rtkelly.rig\" and certificate root = H\"39c2\"", true)]
     [InlineData("designated => identifier \"dev.rtkelly.rig\" and certificate leaf = H\"39c2\"", true)]

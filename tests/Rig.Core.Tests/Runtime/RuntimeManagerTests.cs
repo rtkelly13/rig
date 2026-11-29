@@ -1143,6 +1143,60 @@ public sealed class RuntimeManagerTests : IDisposable
 
         Assert.True(result.Changed);
         Assert.Contains("Not signed, left ad-hoc: codesign exited 1: errSecInternalComponent", lines);
+        Assert.Equal("codesign exited 1: errSecInternalComponent", result.SigningProblem);
+        Assert.Null(result.KeptLaunch);
+    }
+
+    [Fact]
+    public void A_signing_failure_keeps_the_signed_launch_folder_until_signing_works_again()
+    {
+        var repo = NewRepo();
+        var first = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" })[..RuntimeManager.ShortShaLength];
+        _ = Launching(new Tools(_system), ReadySigner()).Install(repo, "HEAD", fetch: false);
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "2\n" });
+        var refusing = new FakeProc()
+            .Answer(new(0, ReadyIdentity, ""), "security", "find-identity", "-v")
+            .Answer(new(Ran.TimedOut, "", "codesign timed out after 60s"), "codesign")
+            .Answer(new(0, $"designated => identifier \"{CodeSigning.Identifier}\" and certificate root = H\"39c2\"\n", ""), "codesign", "--display");
+        var lines = new List<string>();
+
+        var failed = Launching(new Tools(_system), refusing).Install(repo, "HEAD", fetch: false, lines.Add);
+
+        Assert.True(failed.Changed);
+        Assert.Equal(first, failed.KeptLaunch);
+        Assert.StartsWith("codesign is waiting for keychain approval", failed.SigningProblem, StringComparison.Ordinal);
+        Assert.Contains($"Kept the signed launch folder ({first}) so its Accessibility grant holds: {RuntimeManager.LaunchFolder(Root)}", lines);
+        Assert.Equal("1\n", LaunchText());
+
+        var again = Launching(new Tools(_system), refusing).Install(repo, "HEAD", fetch: false);
+
+        Assert.False(again.Changed);
+        Assert.Equal(first, again.KeptLaunch);
+        Assert.Equal("1\n", LaunchText());
+
+        var healed = Launching(new Tools(_system), ReadySigner()).Install(repo, "HEAD", fetch: false);
+
+        Assert.Null(healed.KeptLaunch);
+        Assert.Null(healed.SigningProblem);
+        Assert.Equal("2\n", LaunchText());
+    }
+
+    [Fact]
+    public void A_signing_failure_refreshes_a_launch_folder_that_was_never_signed()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "2\n" });
+        var refusing = new FakeProc()
+            .Answer(new(0, ReadyIdentity, ""), "security", "find-identity", "-v")
+            .Answer(new(1, "", "errSecInternalComponent"), "codesign");
+
+        var result = Launching(new Tools(_system), refusing).Install(repo, "HEAD", fetch: false);
+
+        Assert.Null(result.KeptLaunch);
+        Assert.NotNull(result.SigningProblem);
+        Assert.Equal("2\n", LaunchText());
     }
 
     [Fact]
