@@ -141,6 +141,18 @@ public sealed class ChromeReliefCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task An_unreadable_ledger_counts_as_a_spent_day()
+    {
+        Directory.CreateDirectory(Path.Join(_temp.Path, "rig.db")); // a directory where the database should be
+        Free(10);
+
+        Assert.Equal(0, await Relieve());
+
+        Assert.Empty(_actions.Closed);
+        Assert.StartsWith("Could not read today's closes from rig.db", _lines[^2], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Calm_must_sit_below_distress()
     {
         Free(10);

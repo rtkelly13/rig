@@ -471,15 +471,17 @@ It stops at `--target-percent` (30), and the gap between the two keeps runs from
 flapping. Elsewhere there is no free-memory figure, so it does nothing.
 
 It also starts on distress: when the machine is writing memory out to swap
-fast, whatever the free level says. On macOS the free level sits between 28% and
-41% even while the machine swaps gigabytes a minute, so the free trigger alone
-rarely fires. The rate is swap-outs in MB per awake minute, from the paging
-counters the `memory-sample` job stores (`docs/memory.md`) and one fresh reading
-taken by the run itself. Distress starts at `--distress-mb-per-minute` (1500)
-since the last stored sample and ends when the rate falls below
-`--calm-mb-per-minute` (600) or is unknown; between the two the previous
-interval's state carries on. Measured on a 16 GB Mac, a quiet machine swaps out
-250 to 900 MB a minute, and a build or test run 3 to 7.5 GB a minute.
+fast, whatever the free level says. On one 8 GB Mac the free level read 28% to
+41% through a day of heavy swapping, so the free trigger alone seldom fired
+there. The rate is swap-outs in MB per awake minute, from the paging counters
+the `memory-sample` job stores (`docs/memory.md`) and one fresh reading taken by
+the run itself, at least a minute after the last sample. Distress starts at
+`--distress-mb-per-minute` (1500) since the last stored sample and ends when the
+rate falls below `--calm-mb-per-minute` (600) or is unknown; between the two the
+previous interval's state carries on. The defaults are provisional: on that Mac,
+one-minute readings ran 250 to 900 MB a minute with nothing heavy running and 3
+to 7.5 GB a minute during a .NET build, but a tick's rate averages about 15
+minutes, which dilutes a short burst.
 
 A distress run ignores the target and the shortfall, because free memory is not
 what is wrong. It closes up to `--distress-closes` (4) tabs, and the next tick's

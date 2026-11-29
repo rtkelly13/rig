@@ -77,10 +77,12 @@ public sealed class CpuRatesTests
                 At(420, 64 * 1100),
                 At(4100, 64 * 1200), // past an hour
                 At(4160, 64 * 1100), // the counter went backwards
+                At(4220, 64 * 1200), // 100 MB in a minute
+                At(4250, 64 * 1300), // half a minute: too short to say
             ],
             Page);
 
-        Assert.Equal([300.0, 300.0, null, null, null, null, null, null], rates);
+        Assert.Equal([300.0, 300.0, null, null, null, null, null, null, 100.0, null], rates);
         Assert.Empty(CpuRates.SwapOutMbPerMinute([At(0, 0)], Page));
     }
 

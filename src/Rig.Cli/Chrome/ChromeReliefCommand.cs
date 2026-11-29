@@ -1,5 +1,6 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
+using Microsoft.Data.Sqlite;
 using Rig.Core.Chrome;
 using Rig.Core.GitHub;
 
@@ -172,15 +173,41 @@ internal sealed class ChromeReliefCommand(
             () => settle(wait),
             say)
         {
-            ClosedInLastDay = ledger is null ? () => 0 : ledger.ClosedInLastDay,
+            ClosedInLastDay = ledger is null ? () => 0 : () => ClosedInLastDay(ledger, options),
         };
         var outcome = PressureRelief.Run(ports, options, dryRun);
-        if (!dryRun)
+        if (!dryRun && ledger is not null)
         {
-            ledger?.Record(outcome.Closed, outcome.Trigger);
+            Record(ledger, outcome);
         }
 
         return outcome.Failed > 0 ? 1 : 0;
+    }
+
+    // A cap that cannot be read counts as spent: a run on a locked or broken rig.db closes nothing rather than run uncapped.
+    private int ClosedInLastDay(ReliefLedger ledger, ReliefOptions options)
+    {
+        try
+        {
+            return ledger.ClosedInLastDay();
+        }
+        catch (Exception error) when (error is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            say($"Could not read today's closes from rig.db ({error.Message}); closing nothing");
+            return options.DailyCloses;
+        }
+    }
+
+    private void Record(ReliefLedger ledger, ReliefOutcome outcome)
+    {
+        try
+        {
+            ledger.Record(outcome.Closed, outcome.Trigger);
+        }
+        catch (Exception error) when (error is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            say($"Could not record {outcome.Closed} closes in rig.db ({error.Message})");
+        }
     }
 
     // Every window's active tab; every PR tab GitHub did not resolve (it would rank as neutral, though it may be

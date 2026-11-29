@@ -55,6 +55,12 @@ public static class CpuRates
     /// <summary>The longest interval a rate is worth averaging over; beyond it (a job that has not run for hours) there is no rate.</summary>
     public static readonly TimeSpan MaxInterval = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// The shortest interval a swap-out rate is taken over: a manual run seconds after a sample would turn one short burst
+    /// into a huge per-minute figure.
+    /// </summary>
+    public static readonly TimeSpan MinSwapInterval = TimeSpan.FromMinutes(1);
+
     private const long TickWrap = 1L << 32; // the kernel's tick counters are 32-bit
 
     /// <summary>
@@ -78,7 +84,8 @@ public static class CpuRates
     /// <summary>
     /// What the machine wrote to swap per awake minute, in MB, over each interval between consecutive
     /// <paramref name="readings"/> (oldest first), so one fewer than the readings; null for an interval without paging
-    /// counters on both ends or without an interval (a reboot, a gap past <see cref="MaxInterval"/>).
+    /// counters on both ends, without an interval (a reboot, a gap past <see cref="MaxInterval"/>) or with one shorter than
+    /// <see cref="MinSwapInterval"/>.
     /// </summary>
     /// <param name="readings">Readings oldest first; null for one taken without counters.</param>
     /// <param name="pageBytes">The size of a page the counters count, 16 KiB on Apple silicon.</param>
@@ -88,7 +95,7 @@ public static class CpuRates
         return
         [
             .. readings.Zip(readings.Skip(1), (before, now) =>
-                now?.Paging is { } paging && before?.Paging is { } earlier && Between(now, before) is { } interval && paging.SwapOuts >= earlier.SwapOuts
+                now?.Paging is { } paging && before?.Paging is { } earlier && Between(now, before) is { } interval && interval >= MinSwapInterval.Ticks * 100 && paging.SwapOuts >= earlier.SwapOuts
                     ? (paging.SwapOuts - earlier.SwapOuts) * (double)pageBytes / (1 << 20) / (interval / 60e9)
                     : (double?)null),
         ];
