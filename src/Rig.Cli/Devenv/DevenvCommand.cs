@@ -145,20 +145,22 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     private async Task<int> GhAsync(bool dryRun, bool check, bool outdated, string home, CancellationToken cancellationToken)
     {
         var target = GhScopes.Target(home, home == host.Home ? host.ConfigHome : null);
-        var overlay = check ? CheckOverlay(target) : WriteOverlay(target, dryRun);
+        var overlay = check ? CheckOverlay(target, home) : WriteOverlay(target, dryRun);
         var extensions = check
             ? await CheckExtensionsAsync(outdated, cancellationToken).ConfigureAwait(false)
             : await InstallExtensionsAsync(dryRun, cancellationToken).ConfigureAwait(false);
         return overlay && extensions ? 0 : 1;
     }
 
-    private bool CheckOverlay(string target)
+    // The repair names a --home other than the default, so it fixes the overlay that was checked and no other.
+    private bool CheckOverlay(string target, string home)
     {
         var state = GhScopes.State(target);
         output.WriteLine($"gh scope overlay ({target}): {state.Describe()}");
         if (state != OverlayState.InSync)
         {
-            output.WriteLine("  Run 'rig devenv gh' to install it.");
+            var repair = home == host.Home ? "rig devenv gh" : $"rig devenv gh --home \"{home}\"";
+            output.WriteLine($"  Run '{repair}' to install it.");
         }
 
         return state == OverlayState.InSync;

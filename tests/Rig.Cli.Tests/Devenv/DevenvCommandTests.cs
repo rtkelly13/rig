@@ -504,7 +504,7 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal(1, missing);
         Assert.Equal(
-            $"gh scope overlay ({Overlay}): not installed\n  Run 'rig devenv gh' to install it.\ngh extensions:\n"
+            $"gh scope overlay ({Overlay}): not installed\n  Run 'rig devenv gh --home \"{_home.Path}\"' to install it.\ngh extensions:\n"
             + "  ✗ gh is not on the PATH. Install it with 'rig devenv tools', then run 'rig devenv gh'.\n",
             report);
 
