@@ -57,7 +57,7 @@ internal sealed class OrcaWorktreesCommand(EstateHost host, OrcaHost orca, Git g
             + "command runs in are always kept. Each is re-checked just before removal. --apply removes through Orca's own "
             + "delete, which stops the worktree's terminals and keeps any branch git calls unmerged. Exit code 1 when any "
             + "removal failed, with or without --json. Exit code 2 for a missing or unmatched scope, and 3 when the estate's "
-            + "Orca is not running.")
+            + "Orca is not running or stops answering mid-removal.")
         {
             repos, every, userData, workData, personalOnly, idleDays, kept, apply, json,
         };

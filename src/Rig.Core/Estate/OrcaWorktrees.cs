@@ -744,18 +744,23 @@ public sealed class OrcaWorktrees(Git git, IProc proc, PrLookup? prs = null)
         }
         catch (OrcaUnavailableException e)
         {
-            return await GoneAsync(runtime, worktree.Id, cancellationToken).ConfigureAwait(false)
-                ? "removed (git had already dropped it from Orca)"
-                : $"{OrcaWentAway}{e.Message}";
+            // An Orca that still answers the listing refused this removal, which a retry will not change; only one that
+            // has stopped answering is worth trying again.
+            return await GoneAsync(runtime, worktree.Id, cancellationToken).ConfigureAwait(false) switch
+            {
+                true => "removed (git had already dropped it from Orca)",
+                false => $"failed: {e.Message}",
+                null => $"{OrcaWentAway}{e.Message}",
+            };
         }
 
-        return confirmed || await GoneAsync(runtime, worktree.Id, cancellationToken).ConfigureAwait(false)
+        return confirmed || await GoneAsync(runtime, worktree.Id, cancellationToken).ConfigureAwait(false) == true
             ? "removed"
             : "failed: Orca accepted the removal but still lists the worktree";
     }
 
-    // True when Orca no longer lists the worktree; a failed listing proves nothing.
-    private static async Task<bool> GoneAsync(OrcaRuntime runtime, string worktreeId, CancellationToken cancellationToken)
+    // Whether Orca no longer lists the worktree; null when the listing failed, which proves nothing.
+    private static async Task<bool?> GoneAsync(OrcaRuntime runtime, string worktreeId, CancellationToken cancellationToken)
     {
         try
         {
@@ -763,7 +768,7 @@ public sealed class OrcaWorktrees(Git git, IProc proc, PrLookup? prs = null)
         }
         catch (OrcaUnavailableException)
         {
-            return false;
+            return null;
         }
     }
 

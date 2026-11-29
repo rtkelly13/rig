@@ -286,6 +286,20 @@ public sealed class OrcaCommandsTests : IDisposable
     }
 
     [Fact]
+    public async Task Worktrees_exits_1_when_a_running_orca_refuses_a_removal()
+    {
+        var estate = Running(Estate, Project());
+        var id = estate.AddWorktree(Path.Join(_root, "gone"), "feature");
+        _ = estate.Refuses.Add(id);
+
+        var (code, output, _) = await RunAsync(["estate", "orca-worktrees", "--repo", "app", "--orca-data", Estate, "--apply", "--json"]);
+
+        Assert.Equal(1, code);
+        var outcome = (string)Assert.Single(JsonNode.Parse(output)!.AsArray())!["outcome"]!;
+        Assert.Equal("failed: Orca refused worktree.rm: busy the worktree has a running terminal", outcome);
+    }
+
+    [Fact]
     public async Task Worktrees_exits_1_when_a_removal_fails()
     {
         var estate = Running(Estate, Project());

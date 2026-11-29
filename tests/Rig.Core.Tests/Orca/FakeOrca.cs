@@ -62,6 +62,9 @@ public sealed class FakeOrca : IOrcaExchange
     /// <summary>Worktree ids whose removal Orca quits during: from then on every request fails as unavailable.</summary>
     public HashSet<string> QuitsOnRemove { get; } = [];
 
+    /// <summary>Worktree ids whose removal Orca refuses with an error, while it keeps answering everything else.</summary>
+    public HashSet<string> Refuses { get; } = [];
+
     private bool _quit;
 
     /// <summary>A client for this fake.</summary>
@@ -117,6 +120,17 @@ public sealed class FakeOrca : IOrcaExchange
         var method = (string)frame["method"]!;
         var parameters = frame["params"] as JsonObject;
         Calls.Add((method, parameters?.DeepClone().AsObject()));
+        if (method == "worktree.rm" && Refuses.Contains(Selector(parameters ?? [], "worktree")))
+        {
+            yield return new JsonObject
+            {
+                ["id"] = frame["id"]!.DeepClone(),
+                ["ok"] = false,
+                ["error"] = new JsonObject { ["code"] = "busy", ["message"] = "the worktree has a running terminal" },
+            }.ToJsonString();
+            yield break;
+        }
+
         var result = Answer(method, parameters ?? []);
         yield return """{"_keepalive": true}""";
         yield return """{"id": "someone-else", "ok": true, "result": {}}""";

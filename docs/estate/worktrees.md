@@ -103,7 +103,8 @@ belong to its project and still be clean. If any of these fails, the row says
 `skipped: …` and nothing is touched. This shrinks the window for a race to the gap between
 the last check and the delete; it cannot close it, because no portable way exists to lock a
 folder against writes. A removal counts only when Orca confirms it, or stops listing the
-worktree. Otherwise the row says `failed`, and the command exits 1, with or without `--json`.
+worktree. Otherwise the row says `failed`, and the command exits 1, with or without `--json`;
+when Orca stopped answering during the removal it exits 3 instead, so the scheduled job retries.
 
 **Removal goes through Orca, not `rm -rf`.** `worktree.rm` is Orca's own delete. It stops the
 worktree's terminals, runs `git worktree remove` without `--force`, so a dirty tree is
