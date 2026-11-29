@@ -20,6 +20,9 @@ internal sealed class RigLinks(Func<Func<Uri, LinkOutcome>?> route, Action<Uri> 
 {
     private readonly Lazy<Func<Uri, LinkOutcome>?> _route = new(route);
 
+    /// <summary>One route at a time: the router tells its tab from the tabs that were already open.</summary>
+    private readonly Lock _gate = new();
+
     /// <summary>The desktop-plan alias naming the profile a new companion window opens with.</summary>
     public const string ProfileAlias = "chrome-profile-personal";
 
@@ -34,7 +37,12 @@ internal sealed class RigLinks(Func<Func<Uri, LinkOutcome>?> route, Action<Uri> 
         {
             try
             {
-                var outcome = routeTo(page);
+                LinkOutcome outcome;
+                lock (_gate)
+                {
+                    outcome = routeTo(page);
+                }
+
                 if (!outcome.Landed)
                 {
                     log.WriteLine($"rig links: {outcome.Detail}");
@@ -42,7 +50,7 @@ internal sealed class RigLinks(Func<Func<Uri, LinkOutcome>?> route, Action<Uri> 
 
                 return outcome;
             }
-            catch (Exception e) when (e is ChromeReadException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+            catch (Exception e) when (e is ChromeReadException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException or Rig.Core.Windows.Uia.UiaException)
             {
                 log.WriteLine($"rig links: could not route {page}: {e.Message}; using the default browser.");
             }

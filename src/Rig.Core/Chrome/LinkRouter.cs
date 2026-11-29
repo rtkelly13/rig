@@ -13,7 +13,8 @@ public sealed record LinkOutcome(bool Landed, string Detail);
 /// <remarks>
 /// Chrome's command line opens a URL in the profile's most recently active window, so the router brings the companion
 /// window to the front, launches the URL with that window's profile, then reads the windows again to check where the
-/// new tab went. A tab that landed elsewhere is moved into the companion window with the tab driver. Without a
+/// new tab went. A tab that landed elsewhere is moved into the companion window with the tab driver, but only when it
+/// is the one tab that appeared: a tab carries no address, so with several the router cannot tell which it launched. Without a
 /// companion window, it opens one named <see cref="WindowName"/>, which the Work desktop's plan places on screen 3.
 /// </remarks>
 /// <param name="readWindows">Reads every Chrome window and its tabs.</param>
@@ -68,19 +69,20 @@ public sealed class LinkRouter(
         for (var check = 0; check < Checks; check++)
         {
             pause(CheckInterval);
-            var opened = readWindows()
-                .SelectMany(window => window.Tabs)
-                .Where(tab => !before.Contains(tab.RuntimeId))
-                .OrderByDescending(tab => tab.Selected)
-                .FirstOrDefault();
-            if (opened is null)
+            List<ChromeTab> fresh = [.. readWindows().SelectMany(window => window.Tabs).Where(tab => !before.Contains(tab.RuntimeId))];
+            if (fresh.Count == 0)
             {
                 continue;
             }
 
-            if (opened.WindowHandle == companion.Handle)
+            if (fresh.Exists(tab => tab.WindowHandle == companion.Handle))
             {
                 return new LinkOutcome(true, $"opened in {WindowName}");
+            }
+
+            if (fresh is not [var opened])
+            {
+                return new LinkOutcome(false, $"{fresh.Count} tabs opened at once and a tab carries no address to tell them apart; none was moved");
             }
 
             var moved = actions.MoveToWindow(opened, companion.Handle);

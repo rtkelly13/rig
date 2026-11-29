@@ -244,6 +244,20 @@ public sealed partial record WindowProfile(string? Directory, string? Name)
 public static class TabMenus
 {
     /// <summary>
+    /// Whether a "Move tab to another window" entry (lower-cased) names the companion window
+    /// (<see cref="LinkRouter.WindowName"/>) titled <paramref name="windowTitle"/>. Chromium lists a window that has a
+    /// name (<c>--window-name</c>) by that name alone, without its active tab or count. Only the companion's name is
+    /// trusted, since rig gave it.
+    /// </summary>
+    public static bool NamesCompanionWindow(string entry, string windowTitle)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(windowTitle);
+        return entry == UnicodeText.Lower(LinkRouter.WindowName)
+            && windowTitle.Contains(LinkRouter.WindowName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Whether a "Move tab to another window" entry (lower-cased) names the window whose active tab is
     /// <paramref name="activeTitle"/> and which holds <paramref name="tabCount"/> tabs. Chrome elides a long title
     /// with an ellipsis.

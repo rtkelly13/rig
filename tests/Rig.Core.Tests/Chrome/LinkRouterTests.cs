@@ -69,6 +69,24 @@ public sealed class LinkRouterTests
         Assert.Contains("drag refused", outcome.Detail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Several_new_tabs_elsewhere_are_left_where_they_are()
+    {
+        _windows.Add(Window(1000, "Inbox - Google Chrome"));
+        _windows.Add(Window(2000, "Rig links - Google Chrome"));
+        _onLaunch = () =>
+        {
+            AddTab(1000);
+            AddTab(1000);
+        };
+
+        var outcome = Router().Open(Page, "Profile 1");
+
+        Assert.False(outcome.Landed);
+        Assert.StartsWith("2 tabs opened at once", outcome.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(_actions.Log, entry => entry.StartsWith("move", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false, "launched, but the new tab never showed up")]
     [InlineData(true, "Rig links would not come to the front; Chrome chose the window")]
