@@ -90,7 +90,7 @@ public sealed class JobsCommandTests : IDisposable
         _out.GetStringBuilder().Clear();
 
         Assert.Equal(1, await Run(null, "uninstall"));
-        Assert.Equal("jobs uninstall requires Windows.\n", _out.ToString());
+        Assert.Equal("jobs uninstall has no scheduler here: it supports Windows, macOS and Linux.\n", _out.ToString());
     }
 
     [Theory]
@@ -193,7 +193,7 @@ public sealed class JobsCommandTests : IDisposable
     public async Task Install_requires_windows()
     {
         Assert.Equal(1, await Run(null, "install"));
-        Assert.Equal("jobs install requires Windows.\n", _out.ToString());
+        Assert.Equal("jobs install has no scheduler here: it supports Windows, macOS and Linux.\n", _out.ToString());
     }
 
     [Fact]
@@ -443,6 +443,84 @@ public sealed class JobsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Install_on_macos_or_linux_installs_the_tick_agent_and_ignores_windows_tasks()
+    {
+        var agent = new FakeAgent();
+        await File.WriteAllTextAsync(AgentRig, string.Empty, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, await RunAgent(agent, "install"));
+
+        Assert.Equal([AgentRig], agent.Installed.Select(spec => spec.Rig));
+        Assert.Equal(
+            $"Installed fake.timer: every 15 minutes and at sign-in, it runs {AgentRig} jobs run --trigger tick --scheduled\nLogs: {_temp.Path}\n",
+            _out.ToString());
+    }
+
+    [Fact]
+    public async Task Install_dry_run_prints_the_agent_files_and_installs_nothing()
+    {
+        var agent = new FakeAgent();
+
+        Assert.Equal(0, await RunAgent(agent, "install", "--dry-run"));
+
+        Assert.Empty(agent.Installed);
+        Assert.Equal($"/units/fake.timer:\nExecStart={AgentRig}\n\n", _out.ToString());
+    }
+
+    [Fact]
+    public async Task Install_refuses_the_agent_when_the_runtime_rig_is_missing()
+    {
+        var agent = new FakeAgent();
+
+        Assert.Equal(1, await RunAgent(agent, "install"));
+
+        Assert.Empty(agent.Installed);
+        Assert.Equal($"jobs install refuses: {AgentRig} is missing. Run `rig runtime install`. Nothing was changed.\n", _out.ToString());
+    }
+
+    [Fact]
+    public async Task Install_reports_a_refusing_scheduler_and_fails()
+    {
+        var agent = new FakeAgent { Refusal = new IOException("units folder is read-only") };
+        await File.WriteAllTextAsync(AgentRig, string.Empty, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, await RunAgent(agent, "install"));
+
+        Assert.Equal("units folder is read-only\n", _out.ToString());
+    }
+
+    [Theory]
+    [InlineData(JobsAgentState.Missing, "Not installed: fake.timer. Run `rig jobs install`.")]
+    [InlineData(JobsAgentState.Elsewhere, "fake.timer starts something other than {rig}. Run `rig jobs install`.")]
+    public async Task Status_reports_a_missing_or_stale_tick_agent(JobsAgentState state, string finding)
+    {
+        Assert.Equal(0, await RunAgent(new FakeAgent { State = state }, "status"));
+
+        Assert.Contains(finding.Replace("{rig}", AgentRig, StringComparison.Ordinal), _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Status_says_nothing_of_a_current_tick_agent()
+    {
+        Assert.Equal(0, await RunAgent(new FakeAgent { State = JobsAgentState.Current }, "status"));
+
+        Assert.DoesNotContain("fake.timer", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "Removed fake.timer\n")]
+    [InlineData(false, "Not installed fake.timer\n")]
+    public async Task Uninstall_removes_the_tick_agent(bool installed, string said)
+    {
+        var agent = new FakeAgent { Present = installed };
+
+        Assert.Equal(0, await RunAgent(agent, "uninstall"));
+
+        Assert.Equal(said, _out.ToString());
+        Assert.Equal(1, agent.Removals);
+    }
+
+    [Fact]
     public void The_scheduled_flag_is_hidden_from_help()
     {
         var run = new JobsCommand(Host(null), _out).Build().Subcommands.Single(command => command.Name == "run");
@@ -502,6 +580,18 @@ public sealed class JobsCommandTests : IDisposable
         new JobsCommand(Host(tasks), _out).Build().Parse(args)
             .InvokeAsync(new InvocationConfiguration { Output = _out, Error = _out }, TestContext.Current.CancellationToken);
 
+    private string AgentRig => Path.Join(_temp.Path, "rig");
+
+    private Task<int> RunAgent(IJobsAgent agent, params string[] args) =>
+        new JobsCommand(
+            Host(null) with
+            {
+                Agent = agent,
+                AgentSpec = () => new JobsAgentSpec(AgentRig, _temp.Path, _temp.Path, new Dictionary<string, string>(StringComparer.Ordinal)),
+            },
+            _out).Build().Parse(args)
+            .InvokeAsync(new InvocationConfiguration { Output = _out, Error = _out }, TestContext.Current.CancellationToken);
+
     private void BigCoordinatorLog() => File.WriteAllBytes(CoordinatorLog, new byte[ScheduledRun.LogLimitBytes + 1]);
 
     private static string[] Lines(string path) => File.ReadAllLines(path);
@@ -548,6 +638,38 @@ public sealed class JobsCommandTests : IDisposable
             Directory.CreateDirectory(logsDir);
             File.AppendAllText(JobState.LogPath(logsDir, job.Name), $"--- 2026-11-12 09:00:00 [{runId}] x\n{job.Name} done\n--- exit {code}\n");
             return code;
+        }
+    }
+
+    private sealed class FakeAgent : IJobsAgent
+    {
+        public List<JobsAgentSpec> Installed { get; } = [];
+        public JobsAgentState State { get; init; }
+        public bool Present { get; init; }
+        public Exception? Refusal { get; init; }
+        public int Removals { get; private set; }
+
+        public string Name => "fake.timer";
+
+        public IReadOnlyList<(string Path, string Text)> Render(JobsAgentSpec spec) => [("/units/fake.timer", $"ExecStart={spec.Rig}\n")];
+
+        public Task<JobsAgentState> StateAsync(JobsAgentSpec spec, CancellationToken cancellationToken = default) => Task.FromResult(State);
+
+        public Task InstallAsync(JobsAgentSpec spec, CancellationToken cancellationToken = default)
+        {
+            if (Refusal is { } refusal)
+            {
+                throw refusal;
+            }
+
+            Installed.Add(spec);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> RemoveAsync(CancellationToken cancellationToken = default)
+        {
+            Removals++;
+            return Task.FromResult(Present);
         }
     }
 

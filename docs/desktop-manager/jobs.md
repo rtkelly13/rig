@@ -13,7 +13,8 @@ rig jobs last --trigger tick
 rig jobs log chrome-organise
 rig jobs run --dry-run                 # what a tick would run now
 rig jobs run --only estate-risk        # one job, due or not
-rig jobs install                       # register the tasks (run from the runtime copy)
+rig jobs install                       # register the tasks (Windows) or the tick agent (macOS, Linux)
+rig jobs install --dry-run             # macOS and Linux: print the agent files, change nothing
 ```
 
 All `rig jobs` subcommands run in C# (`src/Rig.Cli/Jobs`, over `src/Rig.Core/Jobs`).
@@ -57,6 +58,28 @@ Runtime installations always register paths through `current` and use its bundle
 `jobs install` also refuses, changing no tasks, when the published `rig` the tasks run (`<checkout>/rig/rig`) is
 missing, as it is under `dotnet run` or a dev `RIG_HOME`; run `rig runtime install`. `jobs status` reports the same
 as a finding without failing.
+
+## macOS and Linux
+
+There is one scheduler entry, for the tick. The sign-in run and the display guard are Windows tasks.
+`jobs install` writes the entry and loads it, replacing an earlier one, whichever `rig` runs it. The
+entry starts the runtime's `rig` at its fixed path, not the copy that ran install:
+
+| Platform | Entry | Starts |
+|:---------|:------|:-------|
+| macOS | LaunchAgent `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist` (`RunAtLoad`, `StartInterval` 900, `Nice` 10, background) | `runtime/launch/rig/rig`, so an Accessibility grant survives installs ([runtime.md](runtime.md)) |
+| Linux | `~/.config/systemd/user/rig-jobs.timer` (a minute after the user manager starts, then 15 minutes after each run began) and the oneshot `rig-jobs.service` | `runtime/current/rig/rig` |
+
+Both run `jobs run --trigger tick --scheduled` with `CODE_ROOT`, `HOME`, `SHARED_UTILITIES_TRACE_HOME`
+and the installing shell's `PATH`, because the scheduler's own environment is nearly empty. Reinstall
+after `PATH` changes. The scheduler's own stdout and stderr go to `launchd.log` and `launchd-error.log`
+(macOS) or `systemd.log` and `systemd-error.log` (Linux) in the jobs folder; the run's narrative is
+in `coordinator.log` as on Windows.
+
+`install` refuses, changing nothing, when that `rig` is missing; run `rig runtime install` first.
+`--dry-run` prints the files instead. `jobs status` reports a missing entry, or one that starts a
+different command, as a finding. `jobs uninstall` stops and deletes it. The Windows options
+(`--launcher`, `--pythonw`, `--start`, `--no-start`) do nothing here.
 
 ### Launchers
 
