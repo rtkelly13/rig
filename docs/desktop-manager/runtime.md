@@ -103,7 +103,13 @@ again. Two changes keep one grant valid:
   `dev.rtkelly.rig`, so the requirement stays the same from build to build. The command checks this
   by signing a throwaway file. Never recreate the certificate: its hash is part of the requirement,
   so a new certificate means granting again. With no trusted identity, install still works. It says
-  the build is ad-hoc signed and goes on.
+  the build is ad-hoc signed and goes on. The first signature may make macOS ask whether `codesign`
+  may use the key: click **Always Allow**. Plain Allow lets one signature through, and every later
+  install then waits on the same dialog until `codesign` times out after 60 seconds. Setup signs a
+  second time to show the answer stuck.
+- **A loud signing failure.** When the identity exists but `codesign` fails or times out, install
+  still makes the new copy current, but it leaves a signed launch folder on the build it already
+  runs, so the grant holds. It says so and exits 1. The next install that signs refreshes the folder.
 - **A fixed path.** `runtime/launch/` is a real folder that holds an APFS clone of the current copy.
   Install and rollback refresh it, and pruning never removes it. `current` is a symlink, and macOS
   resolves it to the copy's own `<sha12>` path. Reinstalling the current commit rebuilds a missing
@@ -119,7 +125,18 @@ pointing at the launch folder, and reloads it. Its `ProgramArguments[0]` and `Wo
 
 `rig jobs install --dry-run` prints the plist without writing it. `rig jobs status` reports an agent
 that starts any other `rig`. After installing, grant Accessibility once to the `rig` in the launch
-folder. Programs a job starts, such as `chrome-tabs organise`, inherit the job's responsible
+folder. Install prints a hint, because a tick never asks.
+
+`rig runtime accessibility` says whether that `rig` is trusted and names the binary. It cannot ask
+from the terminal, since macOS credits a terminal's children to the terminal. So it writes a one-shot
+plist next to the jobs state, never in `~/Library/LaunchAgents`, and bootstraps it. launchd then
+starts the launch folder's `rig runtime accessibility --check`, and the command reads the verdict
+from the job's output and boots the job out. `--request` runs `--prompt` the same way. That calls
+`AXIsProcessTrustedWithOptions` with the prompt option, which adds `rig` to the Accessibility list
+and offers to open System Settings, then waits up to two minutes for the switch. Exit 0 means
+trusted.
+
+Programs a job starts, such as `chrome-tabs organise`, inherit the job's responsible
 process, so they need no grant of their own. `rig web` stays on `current` because it needs no grant.
 
 A tick that starts while the launch folder is being swapped can load files from two versions. The

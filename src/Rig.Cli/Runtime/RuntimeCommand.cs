@@ -1,8 +1,10 @@
 using System.CommandLine;
 using System.Text.Json;
+using Rig.Core.Jobs;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Runtime;
+using Rig.Core.Services;
 
 namespace Rig.Cli.Runtime;
 
@@ -14,7 +16,21 @@ namespace Rig.Cli.Runtime;
 /// <param name="Proc">Runs git, uv, dotnet and the copy's own checks.</param>
 /// <param name="Clock">The clock <c>installed.json</c> stamps its time with.</param>
 /// <param name="MacOS">Whether copies are signed with the local identity and cloned to the fixed launch folder.</param>
-internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false);
+/// <param name="Mac">What <c>runtime accessibility</c> needs on macOS; null elsewhere.</param>
+internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false, RuntimeMac? Mac = null);
+
+/// <summary>What <c>rig runtime accessibility</c> uses on macOS.</summary>
+/// <param name="Launchd">Resolves the user's GUI launchd domain, once it is needed.</param>
+/// <param name="LaunchSpec">What the tick agent starts: the launch folder's rig, its folder and its variables.</param>
+/// <param name="Trust">Asks this process's own Accessibility trust; only the launchd-started rig calls it.</param>
+/// <param name="Poll">How often a wait looks again.</param>
+/// <param name="PromptWait">How long <c>--prompt</c> waits for the user to switch rig on.</param>
+internal sealed record RuntimeMac(
+    Func<CancellationToken, Task<Launchd>> Launchd,
+    Func<JobsAgentSpec> LaunchSpec,
+    IAccessibilityTrust Trust,
+    TimeSpan Poll,
+    TimeSpan PromptWait);
 
 /// <summary>
 /// <c>rig runtime</c>: the pinned copy of one commit that the scheduled tasks run from. Exit codes: 0 success, 1 the install, rollback or
@@ -24,6 +40,15 @@ internal sealed record RuntimeHost(string Root, string Checkout, string Home, bo
 /// <param name="output">Where the report goes.</param>
 internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
 {
+    /// <summary>Where Accessibility lives in System Settings, for <c>open</c>.</summary>
+    internal const string AccessibilitySettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+    // The default report only reads trust, so launchd's job answers at once.
+    private static readonly TimeSpan CheckWait = TimeSpan.FromSeconds(30);
+
+    // Beyond the prompt's own wait: launchd starting the job, and rig starting.
+    private static readonly TimeSpan HandoffSlack = TimeSpan.FromSeconds(30);
+
     /// <summary>The <c>runtime</c> command, with install, rollback and status.</summary>
     public Command Build()
     {
@@ -58,12 +83,40 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             + "Safe to rerun; it never replaces the certificate, since a new one means granting again.");
         signingSetup.SetAction(_ => SigningSetup());
 
+        var request = new Option<bool>("--request")
+        {
+            Description = "Ask macOS to add the launch folder's rig to Accessibility and offer to open System Settings. "
+                + "The request comes from a rig launchd starts, so the grant lands on that rig, not on this terminal.",
+        };
+        var prompt = new Option<bool>("--prompt")
+        {
+            Description = "Prompt as this process and wait for the grant; what --request has launchd run.",
+            Hidden = true,
+        };
+        var check = new Option<bool>("--check")
+        {
+            Description = "Report this process's own trust; what the default report has launchd run.",
+            Hidden = true,
+        };
+        var accessibility = new Command(
+            "accessibility",
+            "macOS: whether the launch folder's rig, the one the jobs agent starts, has Accessibility, and which binary needs it. "
+            + "Exit codes: 0 trusted, 1 not trusted or the check failed. Scheduled ticks never prompt; --request is the only way rig asks.")
+        {
+            request,
+            prompt,
+            check,
+        };
+        accessibility.SetAction((parsed, cancellationToken) =>
+            Accessibility(parsed.GetValue(request), parsed.GetValue(prompt), parsed.GetValue(check), cancellationToken));
+
         return new Command("runtime", "The pinned copy of this repo that the scheduled tasks run from.")
         {
             status,
             install,
             rollback,
             signingSetup,
+            accessibility,
         };
     }
 
@@ -142,13 +195,29 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             }
 
             ReportShim();
-            return 0;
+            return ReportSigning(result, sha);
         }
         catch (Exception error) when (error is RuntimeInstallException or IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             output.WriteLine($"Install failed: {error.Message}");
             return 1;
         }
+    }
+
+    // The identity exists but did not sign: the copy is installed, yet the launch folder is not what it should be, so the
+    // install exits 1 rather than leave a grant silently tied to an old build or lost to an ad-hoc one.
+    private int ReportSigning(RuntimeInstallResult result, string sha)
+    {
+        if (result.SigningProblem is not { } problem)
+        {
+            return 0;
+        }
+
+        output.WriteLine(result.KeptLaunch is { } kept
+            ? $"Installed {sha}, but signing failed, so the launch folder still runs {kept}: {problem}"
+            : $"Installed {sha}, but signing failed, so the launch folder runs an ad-hoc build macOS treats as a new program: {problem}");
+        output.WriteLine("Answer the keychain prompt with Always Allow (or rerun `rig runtime signing-setup`), then rerun `rig runtime install`.");
+        return 1;
     }
 
     private int Rollback()
@@ -210,10 +279,21 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             }
 
             output.WriteLine($"Identity ready: \"{CodeSigning.Identity}\"");
+            output.WriteLine("Trial signing: if macOS asks whether codesign may use the key, click Always Allow. "
+                + "Allow lets this one signature through and every later install waits on the same question.");
             var trial = TrialSign(signing);
             if (trial.Length > 0)
             {
                 output.WriteLine($"Signing setup failed: a trial signature did not hold: {trial}");
+                return 1;
+            }
+
+            // A second signature shows whether the answer stuck: it should pass without a dialog.
+            output.WriteLine("Signing once more: this one should not ask. If it does, click Always Allow this time.");
+            var again = TrialSign(signing);
+            if (again.Length > 0)
+            {
+                output.WriteLine($"Signing setup failed: the second trial signature did not hold: {again}");
                 return 1;
             }
 
@@ -227,6 +307,105 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             output.WriteLine($"Signing setup failed: {error.Message}");
             return 1;
         }
+    }
+
+    private async Task<int> Accessibility(bool request, bool prompt, bool check, CancellationToken cancellationToken)
+    {
+        if (host.Mac is not { } mac)
+        {
+            await output.WriteLineAsync("Accessibility is a macOS permission; nothing to do here.", cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        if (check)
+        {
+            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()), cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        if (prompt)
+        {
+            return await Prompt(mac, cancellationToken).ConfigureAwait(false);
+        }
+
+        var spec = mac.LaunchSpec();
+        if (!File.Exists(spec.Rig))
+        {
+            await output.WriteLineAsync($"No launch copy at {spec.Rig}: run `rig runtime install` first.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        await output.WriteLineAsync($"Binary: {spec.Rig}", cancellationToken).ConfigureAwait(false);
+        if (Signing?.Stable(spec.Rig) != true)
+        {
+            await output.WriteLineAsync("It is not signed with the local identity, so a grant lasts only until the next install: "
+                + "run `rig runtime signing-setup`, then `rig runtime install`.", cancellationToken).ConfigureAwait(false);
+        }
+
+        if (request)
+        {
+            await output.WriteLineAsync("Asking macOS from a rig that launchd starts, so the request names that rig rather than this terminal. "
+                + "When the dialog appears, click Open System Settings and switch rig on.", cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var handoff = new AccessibilityHandoff(await mac.Launchd(cancellationToken).ConfigureAwait(false), host.Clock, mac.Poll);
+            var deadline = request ? mac.PromptWait + HandoffSlack : CheckWait;
+            var report = await handoff.RunAsync(
+                spec.Rig, request ? "--prompt" : "--check", spec.WorkingDirectory, spec.Environment, spec.LogDir, deadline, cancellationToken).ConfigureAwait(false);
+            return ReportAccessibility(report, request, deadline);
+        }
+        catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)
+        {
+            await output.WriteLineAsync($"Accessibility check failed: {error.Message}", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+    }
+
+    private int ReportAccessibility(AccessibilityReport report, bool request, TimeSpan deadline)
+    {
+        switch (report.Trusted)
+        {
+            case true:
+                output.WriteLine("Trusted: it has Accessibility.");
+                return 0;
+            case false when request:
+                output.WriteLine("Not trusted yet. In System Settings > Privacy & Security > Accessibility, switch rig on "
+                    + $"(`open \"{AccessibilitySettings}\"` opens it), then run `rig runtime accessibility` to check.");
+                return 1;
+            case false:
+                output.WriteLine("Not trusted: it needs Accessibility. Run `rig runtime accessibility --request`; scheduled ticks never ask.");
+                return 1;
+            default:
+                output.WriteLine($"No answer from the launchd job within {deadline.TotalSeconds:0}s.");
+                if (report.Output.Trim() is { Length: > 0 } text)
+                {
+                    output.WriteLine(text);
+                }
+
+                return 1;
+        }
+    }
+
+    // Runs as the launchd job: prompts once, then waits for the switch so the verdict reflects the user's answer.
+    private async Task<int> Prompt(RuntimeMac mac, CancellationToken cancellationToken)
+    {
+        if (mac.Trust.Prompt())
+        {
+            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(true), cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        await output.WriteLineAsync($"Asked macOS; waiting up to {mac.PromptWait.TotalSeconds:0}s for rig to be switched on.", cancellationToken).ConfigureAwait(false);
+        var until = host.Clock.GetUtcNow() + mac.PromptWait;
+        while (!mac.Trust.Trusted() && host.Clock.GetUtcNow() < until)
+        {
+            await Task.Delay(mac.Poll, host.Clock, cancellationToken).ConfigureAwait(false);
+        }
+
+        await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()), cancellationToken).ConfigureAwait(false);
+        return 0;
     }
 
     // Signs a scratch copy of a system binary while the user is here, so any keychain prompt appears now, not mid-install.

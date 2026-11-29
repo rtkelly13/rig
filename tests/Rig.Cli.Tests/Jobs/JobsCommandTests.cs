@@ -1,7 +1,9 @@
 using System.CommandLine;
 using Rig.Cli.Jobs;
 using Rig.Core.Jobs;
+using Rig.Core.Services;
 using Rig.Core.Tests;
+using Rig.Core.Tests.Fakes;
 
 namespace Rig.Cli.Tests.Jobs;
 
@@ -467,6 +469,23 @@ public sealed class JobsCommandTests : IDisposable
         Assert.Equal(
             $"Installed fake.timer: every 15 minutes and at sign-in, it runs {AgentRig} jobs run --trigger tick --scheduled\nLogs: {_temp.Path}\n",
             _out.ToString());
+    }
+
+    [Fact]
+    public async Task Install_of_the_launch_agent_offers_the_accessibility_request()
+    {
+        var agents = _temp.Folder("LaunchAgents");
+        var proc = new FakeProc().Answer(new(0, "", ""), "launchctl");
+        var agent = new LaunchdJobsAgent(_ => Task.FromResult(new Launchd(proc, agents, "gui/501")), agents);
+        await File.WriteAllTextAsync(AgentRig, string.Empty, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, await RunAgent(agent, "install"));
+
+        Assert.EndsWith(
+            $"Accessibility: the tick's Chrome and window jobs need it for {AgentRig}, and a tick never asks. "
+                + "Run `rig runtime accessibility --request` to have macOS add it, or `rig runtime accessibility` to check.\n",
+            _out.ToString(),
+            StringComparison.Ordinal);
     }
 
     [Fact]

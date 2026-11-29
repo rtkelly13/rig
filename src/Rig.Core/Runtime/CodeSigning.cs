@@ -139,7 +139,15 @@ public sealed class CodeSigning(IProc proc, string home)
     {
         string[] sign = ["codesign", "--force", "--sign", Identity, "--identifier", Identifier, "--timestamp=none", executable];
         var ran = proc.Run(new ProcRequest(sign) { Timeout = SignTimeout });
-        return ran.Ok ? "" : $"codesign exited {ran.Code}: {(ran.Err + ran.Out).Trim()}";
+        if (ran.Ok)
+        {
+            return "";
+        }
+
+        // The key's access dialog, unanswered or answered with "Allow" (once), holds codesign until it is killed.
+        return ran.Code == Ran.TimedOut
+            ? $"codesign is waiting for keychain approval: click Always Allow, or rerun `rig runtime signing-setup` (no answer in {SignTimeout.TotalSeconds:0}s)"
+            : $"codesign exited {ran.Code}: {(ran.Err + ran.Out).Trim()}";
     }
 
     /// <summary>Whether <paramref name="executable"/>'s designated requirement names a certificate rather than a build hash.</summary>

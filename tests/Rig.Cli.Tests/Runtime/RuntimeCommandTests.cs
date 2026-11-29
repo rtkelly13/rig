@@ -1024,4 +1024,244 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Equal(1, await SigningSetup(proc));
         Assert.Contains("Signing setup failed: security import failed (1): MAC verification failed", _out.ToString(), StringComparison.Ordinal);
     }
+
+    private const string StableRequirement = "designated => identifier \"dev.rtkelly.rig\" and certificate root = H\"39c2\"\n";
+
+    [Fact]
+    public async Task Signing_setup_signs_twice_and_asks_for_Always_Allow()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The trial signs a copy of /usr/bin/true.");
+        var proc = new FakeProc()
+            .Answer(new(0, Identity, ""), "security", "find-identity", "-v")
+            .Answer(new(0, "", ""), "codesign", "--force")
+            .Answer(new(0, StableRequirement, ""), "codesign", "--display");
+
+        Assert.Equal(0, await SigningSetup(proc));
+
+        Assert.Equal(2, proc.Requests.Count(request => request.Argv is ["codesign", "--force", ..]));
+        Assert.Contains("click Always Allow", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Signing_setup_fails_when_the_second_trial_signature_waits_again()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The trial signs a copy of /usr/bin/true.");
+        FakeProc? proc = null;
+        var signed = 0;
+        proc = new FakeProc
+        {
+            BeforeRun = request =>
+            {
+                if (request.Argv is ["codesign", "--force", ..] && ++signed == 2)
+                {
+                    _ = proc!.Answer(new(Ran.TimedOut, "", "codesign timed out after 60s"), "codesign", "--force");
+                }
+            },
+        }
+            .Answer(new(0, Identity, ""), "security", "find-identity", "-v")
+            .Answer(new(0, "", ""), "codesign", "--force")
+            .Answer(new(0, StableRequirement, ""), "codesign", "--display");
+
+        Assert.Equal(1, await SigningSetup(proc));
+        Assert.Contains(
+            "Signing setup failed: the second trial signature did not hold: codesign is waiting for keychain approval",
+            _out.ToString(),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Install_whose_signing_fails_keeps_the_signed_launch_folder_and_exits_1()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symlinks needs developer mode on Windows.");
+        var sha = "1111222233334444555566667777888899990000";
+        var shortSha = sha[..RuntimeManager.ShortShaLength];
+        var copy = Path.Join(Root, shortSha);
+        _ = Directory.CreateDirectory(copy);
+        await File.WriteAllTextAsync(Path.Join(copy, RuntimeManager.InstalledName), "{}", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Join(Root, RuntimeManager.StateName),
+            $$"""{"current": "{{shortSha}}", "previous": null, "repo": "/repo"}""",
+            TestContext.Current.CancellationToken);
+        Directory.CreateSymbolicLink(RuntimeManager.CurrentLink(Root), copy);
+        var launch = Directory.CreateDirectory(RuntimeManager.LaunchFolder(Root)).FullName;
+        await File.WriteAllTextAsync(
+            Path.Join(launch, RuntimeManager.InstalledName),
+            """{"sha": "aaaaaaaaaaaabbbb", "ref": "origin/main", "repo": "r", "installed_at": "2026-11-14T10:00:00+00:00"}""",
+            TestContext.Current.CancellationToken);
+        var proc = new FakeProc()
+            .Answer(new(0, sha + "\n", ""), "git")
+            .Answer(new(0, Identity, ""), "security", "find-identity", "-v")
+            .Answer(new(Ran.TimedOut, "", "codesign timed out after 60s"), "codesign", "--force")
+            .Answer(new(0, StableRequirement, ""), "codesign", "--display");
+
+        var exit = await RunOn(new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, TimeProvider.System, MacOS: true), "install", "--repo", _temp.Folder("repo"), "--ref", "HEAD", "--no-fetch");
+
+        var output = _out.ToString();
+        Assert.Equal(1, exit);
+        Assert.Contains("Already current", output, StringComparison.Ordinal);
+        Assert.Contains($"Installed {shortSha}, but signing failed, so the launch folder still runs aaaaaaaaaaaa: codesign is waiting for keychain approval", output, StringComparison.Ordinal);
+        Assert.Contains("Always Allow", output, StringComparison.Ordinal);
+        Assert.Contains("aaaaaaaaaaaabbbb", await File.ReadAllTextAsync(Path.Join(launch, RuntimeManager.InstalledName), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    private async Task<int> RunOn(RuntimeHost host, params string[] args)
+    {
+        var root = new RootCommand { new RuntimeCommand(host, _out).Build() };
+        return await root.Parse(["runtime", .. args]).InvokeAsync(
+            new InvocationConfiguration { Output = _out, Error = _error },
+            TestContext.Current.CancellationToken);
+    }
+
+    // A launch rig, a jobs folder, and a launchctl whose bootstrap writes `log` as the launchd job's output.
+    private (RuntimeHost Host, FakeProc Proc) Mac(FakeTrust trust, string? log, bool launchRig = true)
+    {
+        var rig = Path.Join(_temp.Folder("launch"), "rig");
+        if (launchRig)
+        {
+            File.WriteAllText(rig, "");
+        }
+
+        var jobs = _temp.Folder("jobs");
+        var proc = new FakeProc
+        {
+            BeforeRun = request =>
+            {
+                if (log is not null && request.Argv is ["launchctl", "bootstrap", ..])
+                {
+                    File.WriteAllText(Path.Join(jobs, AccessibilityHandoff.Label + ".log"), log);
+                }
+            },
+        }.Answer(new(0, "", ""), "launchctl");
+        var mac = new RuntimeMac(
+            _ => Task.FromResult(new Rig.Core.Services.Launchd(proc, jobs, "gui/501")),
+            () => new Rig.Core.Jobs.JobsAgentSpec(rig, _temp.Path, jobs, new Dictionary<string, string>()),
+            trust,
+            TimeSpan.FromMilliseconds(1),
+            TimeSpan.FromMilliseconds(50));
+        return (new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, TimeProvider.System, MacOS: true, mac), proc);
+    }
+
+    [Fact]
+    public async Task Accessibility_off_macOS_does_nothing()
+    {
+        Assert.Equal(0, await RunOn(new RuntimeHost(Root, _temp.Path, _temp.Path, false, new FakeProc(), TimeProvider.System), "accessibility"));
+        Assert.Contains("nothing to do here", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_without_a_launch_copy_says_to_install()
+    {
+        var (host, _) = Mac(new FakeTrust(), log: null, launchRig: false);
+
+        Assert.Equal(1, await RunOn(host, "accessibility"));
+        Assert.Contains("run `rig runtime install` first", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_check_reports_this_process_without_asking()
+    {
+        var trust = new FakeTrust { IsTrusted = true };
+        var (host, proc) = Mac(trust, log: null);
+
+        Assert.Equal(0, await RunOn(host, "accessibility", "--check"));
+        Assert.Equal("accessibility: trusted\n", _out.ToString());
+        Assert.Equal(0, trust.Prompts);
+        Assert.Empty(proc.Requests);
+    }
+
+    [Fact]
+    public async Task Accessibility_prompt_when_already_trusted_answers_at_once()
+    {
+        var trust = new FakeTrust { IsTrusted = true };
+        var (host, _) = Mac(trust, log: null);
+
+        Assert.Equal(0, await RunOn(host, "accessibility", "--prompt"));
+        Assert.Equal("accessibility: trusted\n", _out.ToString());
+        Assert.Equal(1, trust.Prompts);
+    }
+
+    [Fact]
+    public async Task Accessibility_prompt_waits_for_rig_to_be_switched_on()
+    {
+        var trust = new FakeTrust { TrustedAfter = 3 };
+        var (host, _) = Mac(trust, log: null);
+
+        Assert.Equal(0, await RunOn(host, "accessibility", "--prompt"));
+        Assert.EndsWith("accessibility: trusted\n", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Asked macOS", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_prompt_that_is_never_answered_reports_not_trusted()
+    {
+        var (host, _) = Mac(new FakeTrust(), log: null);
+
+        Assert.Equal(0, await RunOn(host, "accessibility", "--prompt"));
+        Assert.EndsWith("accessibility: not trusted\n", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_asks_the_launchd_started_rig_and_reports_it_trusted()
+    {
+        var (host, proc) = Mac(new FakeTrust(), AccessibilityHandoff.ResultLine(true) + "\n");
+
+        Assert.Equal(0, await RunOn(host, "accessibility"));
+
+        var output = _out.ToString();
+        Assert.Contains($"Binary: {Path.Join(_temp.Path, "launch", "rig")}", output, StringComparison.Ordinal);
+        Assert.Contains("not signed with the local identity", output, StringComparison.Ordinal);
+        Assert.EndsWith("Trusted: it has Accessibility.\n", output, StringComparison.Ordinal);
+        Assert.Contains(proc.Requests, request => request.Argv is ["launchctl", "bootstrap", "gui/501", _]);
+    }
+
+    [Fact]
+    public async Task Accessibility_untrusted_points_at_the_request()
+    {
+        var (host, _) = Mac(new FakeTrust(), AccessibilityHandoff.ResultLine(false) + "\n");
+
+        Assert.Equal(1, await RunOn(host, "accessibility"));
+        Assert.Contains("Run `rig runtime accessibility --request`", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_request_that_is_not_switched_on_says_where_to_switch_it()
+    {
+        var (host, _) = Mac(new FakeTrust(), AccessibilityHandoff.ResultLine(false) + "\n");
+
+        Assert.Equal(1, await RunOn(host, "accessibility", "--request"));
+
+        var output = _out.ToString();
+        Assert.Contains("click Open System Settings", output, StringComparison.Ordinal);
+        Assert.Contains(RuntimeCommand.AccessibilitySettings, output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_reports_a_refused_bootstrap()
+    {
+        var (host, proc) = Mac(new FakeTrust(), log: null);
+        _ = proc.Answer(new(5, "", "Bootstrap failed: 5: Input/output error"), "launchctl", "bootstrap");
+
+        Assert.Equal(1, await RunOn(host, "accessibility"));
+        Assert.Contains("Accessibility check failed:", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>An Accessibility trust that is false until asked <see cref="TrustedAfter"/> times.</summary>
+    private sealed class FakeTrust : IAccessibilityTrust
+    {
+        private int _asked;
+
+        public bool IsTrusted { get; init; }
+
+        public int TrustedAfter { get; init; } = int.MaxValue;
+
+        public int Prompts { get; private set; }
+
+        public bool Trusted() => IsTrusted || ++_asked >= TrustedAfter;
+
+        public bool Prompt()
+        {
+            Prompts++;
+            return IsTrusted;
+        }
+    }
 }
