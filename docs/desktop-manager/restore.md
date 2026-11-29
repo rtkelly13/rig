@@ -42,7 +42,7 @@ rig desktop workspace restore --desktop Work   # restore one desktop in place
   the check.
 - The same phase installs a staged Orca update while no Orca is running, so the
   restore then launches both Orca profiles on the new build. With Orca running it
-  stays staged for `workspace update-orca` (see [Orca updates](../orca.md#updates)).
+  stays staged for `workspace update-orca` (see [Orca updates](../orca-setup.md#updates)).
 
 ## One app or one window
 

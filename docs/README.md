@@ -41,7 +41,10 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [mail.md](mail.md) | Gmail triage: where the untracked rules, their Drive backup and the Apps Script live; recovery |
 | [forks.md](forks.md) | Managed forks: a repo tracking an upstream we don't own, with our changes on top |
 | [triage.md](triage.md) | `rig triage`: the estate-wide PR and issue queue and its `rig web` page |
+| [triage-signals.md](triage-signals.md) | The action signals and groups `rig triage` sorts the queue by |
 | [web-ops.md](web-ops.md) | The Operations pages under `/ops` in `rig web` |
 | [orca.md](orca.md) | `workspace orca doctor/sync/lost-tabs`: agent launch flags, worktree folders and per-repo setup |
+| [orca-setup.md](orca-setup.md) | Orca repo icons, per-repo setup and archive scripts, and updates |
+| [orca-driving.md](orca-driving.md) | Recovering agent tabs after a Windows shutdown, and driving Orca from outside |
 | [obs-recording.md](obs-recording.md) | Recording a live talk with OBS |
 | [bootable-usb-windows.md](bootable-usb-windows.md) | Rewriting an Ubuntu LTS install stick from Windows |
