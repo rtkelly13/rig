@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -6,6 +7,7 @@ using DotMake.CommandLine;
 using Rig.Cli.Commands;
 using Rig.Core;
 using Rig.Core.Memory;
+using Rig.Core.Otel;
 using Rig.Core.Text;
 
 namespace Rig.Cli.Memory;
@@ -14,7 +16,9 @@ namespace Rig.Cli.Memory;
 /// <param name="Probe">Reads the machine's memory.</param>
 /// <param name="Rules">Loads the family rules and thresholds; throws <see cref="JsonInputException"/> when they are invalid.</param>
 /// <param name="Store">The sample history in <c>rig.db</c>.</param>
-internal sealed record MemoryHost(IMemoryProbe Probe, Func<MemoryRules> Rules, MemorySampleStore Store);
+/// <param name="Telemetry">Where <c>record</c> sends each sample as OTLP metrics and a log record; null sends nothing.</param>
+/// <param name="Clock">Stamps what <c>record</c> sends; the system clock when null.</param>
+internal sealed record MemoryHost(IMemoryProbe Probe, Func<MemoryRules> Rules, MemorySampleStore Store, IOtlpSender? Telemetry = null, TimeProvider? Clock = null);
 
 /// <summary>
 /// <c>rig memory</c>: where the machine's memory goes, grouped into families (an agent session with its MCP servers, a
@@ -54,15 +58,18 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
     /// <summary>A group named without one of its verbs is the parser's error.</summary>
     public int Run() => DeclarativeCommand.RequireSubcommand(error);
 
-    private static int Guarded(TextWriter error, Func<int> run)
+    private static int Guarded(TextWriter error, Func<int> run) =>
+        GuardedAsync(error, () => Task.FromResult(run())).GetAwaiter().GetResult();
+
+    private static async Task<int> GuardedAsync(TextWriter error, Func<Task<int>> run)
     {
         try
         {
-            return run();
+            return await run().ConfigureAwait(false);
         }
         catch (Exception failure) when (failure is JsonInputException or Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
         {
-            error.WriteLine($"rig memory: {failure.Message}");
+            await error.WriteLineAsync($"rig memory: {failure.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
     }
@@ -95,7 +102,9 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
         /// <summary>Prints the report; exits 1 when there are findings.</summary>
         public int Run() => Guarded(error, () =>
         {
-            var report = MemoryAttribution.Attribute(host.Probe.Read(), host.Rules());
+            var rules = host.Rules();
+            var previous = host.Store.Baseline();
+            var report = MemoryAttribution.Attribute(host.Probe.Read(), rules, previous);
             output.Write(AsJson ? JsonSerializer.Serialize(report, Json) + "\n" : MemoryText.Report(report, Top, Instances));
             return (int)(report.Findings.Count > 0 ? ExitCode.Drift : ExitCode.Clean);
         });
@@ -114,19 +123,56 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
         {
         }
 
-        /// <summary>Stores the sample and says what it stored.</summary>
-        public int Run() => Guarded(error, () =>
+        /// <summary>Send nothing to the collector.</summary>
+        [CliOption(Name = "--no-otel", Description = "Store the sample only; send nothing to the local OTel collector.")]
+        public bool NoOtel { get; set; }
+
+        /// <summary>Stores the sample, sends it to the collector, and says what it stored.</summary>
+        public Task<int> RunAsync() => GuardedAsync(error, async () =>
         {
+            var clock = host.Clock ?? TimeProvider.System;
+            var started = Stopwatch.GetTimestamp();
             var rules = host.Rules();
-            var report = MemoryAttribution.Attribute(host.Probe.Read(), rules);
-            var pruned = host.Store.Record(report, rules.RecordedFamilies, rules.RetentionDays);
-            var system = report.System;
-            var pruning = pruned > 0 ? string.Create(CultureInfo.InvariantCulture, $"; pruned {pruned} old sample(s)") : "";
-            output.Write(string.Create(
-                CultureInfo.InvariantCulture,
-                $"recorded: pressure {system.Pressure.ToString().ToLowerInvariant()}, {MemoryAttribution.Size(report.MeasuredBytes)} measured across {report.Processes} {(report.Processes == 1 ? "process" : "processes")}, {MemoryAttribution.Size(system.SwapUsedBytes)} swap, {report.Findings.Count} finding(s){pruning}\n"));
+            var previous = host.Store.Baseline();
+            var snapshot = host.Probe.Read();
+            var at = clock.GetUtcNow();
+            var report = MemoryAttribution.Attribute(snapshot, rules, previous);
+            var pruned = host.Store.Record(snapshot, report, rules.RecordedFamilies, rules.RetentionDays);
+            var summary = Summary(report, pruned);
+            var sent = NoOtel || host.Telemetry is not { } telemetry
+                ? ""
+                : await Send(telemetry, report, rules, snapshot, previous, at, summary, new SamplerCost(Stopwatch.GetElapsedTime(started), Environment.CpuUsage.TotalTime))
+                    .ConfigureAwait(false);
+            await output.WriteAsync($"{summary}{sent}\n").ConfigureAwait(false);
             return (int)ExitCode.Clean;
         });
+
+        private static string Summary(MemoryReport report, int pruned)
+        {
+            var system = report.System;
+            var cpu = report.Cpu is { } usage ? string.Create(CultureInfo.InvariantCulture, $", cpu {usage.Busy:P0} busy") : "";
+            var pruning = pruned > 0 ? string.Create(CultureInfo.InvariantCulture, $"; pruned {pruned} old sample(s)") : "";
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"recorded: pressure {system.Pressure.ToString().ToLowerInvariant()}, {MemoryAttribution.Size(report.MeasuredBytes)} measured across {report.Processes} {(report.Processes == 1 ? "process" : "processes")}, {MemoryAttribution.Size(system.SwapUsedBytes)} swap{cpu}, {report.Findings.Count} finding(s){pruning}");
+        }
+
+        // The sample is already stored, so a collector that is down costs a note in the output, never the job.
+        private static async Task<string> Send(
+            IOtlpSender telemetry,
+            MemoryReport report,
+            MemoryRules rules,
+            MemorySnapshot snapshot,
+            CpuBaseline? previous,
+            DateTimeOffset at,
+            string summary,
+            SamplerCost cost)
+        {
+            var families = MemorySampleStore.Recorded(report.Families, rules.RecordedFamilies);
+            var problem = await telemetry.SendAsync("metrics", MemoryTelemetry.Metrics(report, families, snapshot.Counters, previous, at, cost)).ConfigureAwait(false)
+                ?? await telemetry.SendAsync("logs", MemoryTelemetry.Log(report, summary, at)).ConfigureAwait(false);
+            return problem is null ? "" : $"; not sent to the collector: {problem}";
+        }
     }
 
     /// <summary><c>rig memory history</c>.</summary>

@@ -106,6 +106,8 @@ internal static class Program
         using var downloads = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
         using var clickhouseHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         using var otlp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // `memory record` sends each sample to the local collector; a loopback POST that takes longer is a collector to skip.
+        using var sampleOtlp = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         // The Vercel API, read by `repo-governance vercel-gating` and `vercel-projects`; the token is resolved on first use.
         using var vercelHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var vercel = new Rig.Core.Governance.VercelApi(vercelHttp, new Rig.Core.Governance.VercelToken(Environment.GetEnvironmentVariable, home, proc, TimeProvider.System).ResolveAsync);
@@ -235,7 +237,8 @@ internal static class Program
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
                         Rig.Core.Memory.MemoryRules.Default,
-                        new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db"))),
+                        new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db")),
+                        new OtlpSender(sampleOtlp, new Uri($"http://{CollectorConfig.Host}:{CollectorConfig.HttpPort}"))),
                     Console.Out,
                     Console.Error).Build,
                 new C4Command(
