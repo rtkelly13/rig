@@ -1,9 +1,9 @@
 # Image stack evaluation
 
-The measurements behind [ADR 0024](../adr/0024-image-pipeline-in-csharp.md), which decided to port `image_drift` to C#
+The measurements behind [ADR 0024](adr/0024-image-pipeline-in-csharp.md), which decided to port `image_drift` to C#
 with two renderers that cross-check each other. The harness is
-[`experiments/image-stack-eval/`](../../experiments/image-stack-eval/README.md); every number below is in its generated
-[`results/results.md`](../../experiments/image-stack-eval/results/results.md).
+[`experiments/image-stack-eval/`](../experiments/image-stack-eval/README.md); every number below is in its generated
+[`results/results.md`](../experiments/image-stack-eval/results/results.md).
 
 ## Results
 
@@ -69,7 +69,7 @@ pixel-identical stack. The reasons stand and are why Chromium is authoritative.
   renderer is the same Chromium. That covers the render path. The ICO path is not yet bit-exact: ImageSharp's
   Lanczos3 resize is within 2 levels of Pillow's, so `favicon.ico` entries below 48 px would change by a
   rounding step unless the resize is matched exactly. The harness compares decoded RGBA pixels, not encoded PNG
-  bytes, so [ADR 0009](../adr/0009-deterministic-svg-render-pipeline.md)'s byte-identical guarantee is not yet shown for
+  bytes, so [ADR 0009](adr/0009-deterministic-svg-render-pipeline.md)'s byte-identical guarantee is not yet shown for
   renders or for the 32 and 16 px icon entries.
 - Svg.Skia is a different renderer. It differs on 3 to 14% of pixels (up to 76 levels at 180 px) and reproduces
   none of the committed cuts. No promotion verdict flips, so it would pass the current gate, but every production

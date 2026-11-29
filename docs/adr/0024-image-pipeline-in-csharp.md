@@ -10,7 +10,7 @@
 reproduces those bytes". Issue #317 asks whether that is still true by measuring three C# stacks against the
 Python/Playwright pipeline. The harness is [`experiments/image-stack-eval/`](../../experiments/image-stack-eval/README.md)
 (not in `rig.slnx` or CI); its results, the vtracer checksums, the evaluation's own recommendation and what was not
-measured are in [the image stack evaluation](../brand-assets/image-stack-evaluation.md).
+measured are in [the image stack evaluation](../image-stack-evaluation.md).
 
 Two axes were separated: the renderer (Chromium or Svg.Skia) and the raster library that decodes, resizes and
 encodes (ImageSharp or SkiaSharp). Stacks 2 and 3 share Svg.Skia pixels and differ only in the raster library.
@@ -50,7 +50,7 @@ The owner decided to support **both** renderers and use each to cross-check the 
    measurement record and the seed code (`Metrics.cs`, `Stacks.cs`, `IcoFile.cs`); once the port has absorbed it,
    the folder goes ([ADR 0022](0022-csharp-is-rigs-primary-language.md) deletes replaced code). The slice first
    moves `results/results.md` beside the evaluation page, so the evidence outlives the folder.
-7. **vtracer stays a pinned process**, release 0.6.4 ([checksums](../brand-assets/image-stack-evaluation.md#vtracer)).
+7. **vtracer stays a pinned process**, release 0.6.4 ([checksums](../image-stack-evaluation.md#vtracer)).
 
 This supersedes item 7 of [ADR 0022](0022-csharp-is-rigs-primary-language.md): `image_drift` moves to C#.
 
