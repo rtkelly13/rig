@@ -116,7 +116,7 @@ public sealed class JobsAgentTests : IDisposable
     public void The_timer_starts_after_sign_in_and_repeats_every_tick()
     {
         Assert.Equal(
-            "[Unit]\nDescription=rig jobs tick every 15 minutes\n\n[Timer]\nOnStartupSec=1min\nOnUnitActiveSec=15min\n\n[Install]\nWantedBy=timers.target\n",
+            "[Unit]\nDescription=rig jobs tick every 15 minutes\n\n[Timer]\nOnStartupSec=1min\nOnUnitInactiveSec=15min\n\n[Install]\nWantedBy=timers.target\n",
             SystemdJobsAgent.Timer());
     }
 
@@ -194,8 +194,40 @@ public sealed class JobsAgentTests : IDisposable
         Assert.False(File.Exists(Path.Join(units, "rig-jobs.service")));
         Assert.False(File.Exists(Path.Join(units, "rig-jobs.timer")));
         Assert.Equal(
-            [["systemctl", "--user", "disable", "--now", "rig-jobs.timer"], ["systemctl", "--user", "daemon-reload"]],
+            [
+                ["systemctl", "--user", "disable", "--now", "rig-jobs.timer"],
+                ["systemctl", "--user", "stop", "rig-jobs.service"],
+                ["systemctl", "--user", "daemon-reload"],
+            ],
             proc.Requests.Select(request => request.Argv.ToArray()));
-        Assert.Equal(Path.Join("/home/u", ".config", "systemd", "user"), SystemdJobsAgent.UnitsDirUnder("/home/u"));
+    }
+
+    [Fact]
+    public async Task A_refused_service_stop_keeps_the_units()
+    {
+        var units = Path.Join(_temp.Path, "units");
+        var proc = new FakeProc().Answer(new Ran(0, string.Empty, string.Empty), "systemctl");
+        var agent = new SystemdJobsAgent(proc, units);
+        await agent.InstallAsync(Spec(), Token);
+        proc.Answer(new Ran(1, string.Empty, "Access denied"), "systemctl", "--user", "stop");
+
+        _ = await Assert.ThrowsAsync<ProcException>(() => agent.RemoveAsync(Token));
+
+        Assert.True(File.Exists(Path.Join(units, "rig-jobs.service")));
+        Assert.True(File.Exists(Path.Join(units, "rig-jobs.timer")));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void The_units_folder_defaults_to_dot_config(string? xdgConfigHome)
+    {
+        Assert.Equal(Path.Join("/home/u", ".config", "systemd", "user"), SystemdJobsAgent.UnitsDir(xdgConfigHome, "/home/u"));
+    }
+
+    [Fact]
+    public void The_units_folder_follows_xdg_config_home()
+    {
+        Assert.Equal(Path.Join("/cfg", "systemd", "user"), SystemdJobsAgent.UnitsDir("/cfg", "/home/u"));
     }
 }

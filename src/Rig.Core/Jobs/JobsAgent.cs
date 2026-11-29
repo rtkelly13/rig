@@ -149,8 +149,9 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
     /// <inheritdoc />
     public string Name => Unit + ".timer";
 
-    /// <summary>The user units folder under <paramref name="home"/>.</summary>
-    public static string UnitsDirUnder(string home) => Path.Join(home, ".config", "systemd", "user");
+    /// <summary>The user units folder systemd reads: under <c>XDG_CONFIG_HOME</c> when set, else <c>~/.config</c>.</summary>
+    public static string UnitsDir(string? xdgConfigHome, string home) =>
+        Path.Join(xdgConfigHome is { Length: > 0 } config ? config : Path.Join(home, ".config"), "systemd", "user");
 
     /// <summary>
     /// The oneshot service: one tick, niced, at idle IO priority, appending to the jobs folder's logs. Command arguments are
@@ -171,12 +172,13 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
     }
 
     /// <summary>
-    /// The timer: once a minute after the user's manager starts (at once when that has passed, as on install), then every
-    /// <see cref="Job.TickMinutes"/> after the last run began. The service has no [Install]; the timer is what is enabled.
+    /// The timer: once a minute after the user's manager starts (at once when that has passed, as on install), then
+    /// <see cref="Job.TickMinutes"/> after the last run finished, so a long tick never shortens the gap to the next. The
+    /// service has no [Install]; the timer is what is enabled.
     /// </summary>
     public static string Timer() =>
         "[Unit]\nDescription=rig jobs tick every " + Job.TickMinutes.ToString(CultureInfo.InvariantCulture) + " minutes\n\n"
-        + "[Timer]\nOnStartupSec=1min\nOnUnitActiveSec=" + Job.TickMinutes.ToString(CultureInfo.InvariantCulture) + "min\n\n"
+        + "[Timer]\nOnStartupSec=1min\nOnUnitInactiveSec=" + Job.TickMinutes.ToString(CultureInfo.InvariantCulture) + "min\n\n"
         + "[Install]\nWantedBy=timers.target\n";
 
     /// <summary>
@@ -232,7 +234,10 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
             return false;
         }
 
+        // A timer that systemd has already forgotten fails to disable, which is fine; stopping the timer leaves a running
+        // tick alone, so the service is stopped too, and a failure there stops removal.
         _ = await proc.RunAsync(new ProcRequest(["systemctl", "--user", "disable", "--now", Name]), cancellationToken).ConfigureAwait(false);
+        await SystemctlAsync(["stop", Unit + ".service"], cancellationToken).ConfigureAwait(false);
         File.Delete(TimerPath);
         File.Delete(ServicePath);
         await SystemctlAsync(["daemon-reload"], cancellationToken).ConfigureAwait(false);

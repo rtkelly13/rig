@@ -69,17 +69,17 @@ entry starts the runtime's `rig` at its fixed path, not the copy that ran instal
 | Platform | Entry | Starts |
 |:---------|:------|:-------|
 | macOS | LaunchAgent `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist` (`RunAtLoad`, `StartInterval` 900, `Nice` 10, background) | `runtime/launch/rig/rig`, so an Accessibility grant survives installs ([runtime.md](runtime.md)) |
-| Linux | `~/.config/systemd/user/rig-jobs.timer` (a minute after the user manager starts, then 15 minutes after each run began) and the oneshot `rig-jobs.service` | `runtime/current/rig/rig` |
+| Linux | `rig-jobs.timer` in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`) (a minute after the user manager starts, then 15 minutes after each run finishes) and the oneshot `rig-jobs.service` | `runtime/current/rig/rig` |
 
 Both run `jobs run --trigger tick --scheduled` with `CODE_ROOT`, `HOME`, `SHARED_UTILITIES_TRACE_HOME`
-and the installing shell's `PATH`, because the scheduler's own environment is nearly empty. Reinstall
-after `PATH` changes. The scheduler's own stdout and stderr go to `launchd.log` and `launchd-error.log`
+and the installing shell's `PATH`, `LOCALAPPDATA` and `XDG_DATA_HOME` (when set), because the scheduler's own environment is nearly empty. Reinstall
+after any of them changes. The scheduler's own stdout and stderr go to `launchd.log` and `launchd-error.log`
 (macOS) or `systemd.log` and `systemd-error.log` (Linux) in the jobs folder; the run's narrative is
 in `coordinator.log` as on Windows.
 
 `install` refuses, changing nothing, when that `rig` is missing; run `rig runtime install` first.
 `--dry-run` prints the files instead; on Windows it refuses. `jobs status` reports a missing entry, or one that starts a
-different command, as a finding. `jobs uninstall` stops and deletes it. The Windows options
+different command, as a finding. `jobs uninstall` stops and deletes it, and on Linux stops a tick that is running. The Windows options
 (`--launcher`, `--pythonw`, `--start`, `--no-start`) do nothing here.
 
 ### Launchers
