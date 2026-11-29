@@ -62,6 +62,9 @@ public sealed record WorktreeRow(string Profile, string Project, string Path, st
 
     /// <summary>Its removal failed.</summary>
     public bool Failed => Outcome.StartsWith("failed", StringComparison.Ordinal);
+
+    /// <summary>Its removal failed because Orca stopped answering, so a later run may succeed.</summary>
+    public bool OrcaUnavailable => Outcome.StartsWith(OrcaWorktrees.OrcaWentAway, StringComparison.Ordinal);
 }
 
 /// <summary>Whether a leftover folder matches its branch, and if not, why.</summary>
@@ -148,6 +151,9 @@ public sealed class OrcaWorktrees(Git git, IProc proc, PrLookup? prs = null)
 
     /// <summary>GitHub could not list the branch's PRs.</summary>
     public const string PrUnknown = "pr-unknown";
+
+    /// <summary>The start of the outcome of a removal Orca stopped answering during; a later run may finish it.</summary>
+    public const string OrcaWentAway = "failed: Orca became unavailable: ";
 
     /// <summary>Days a worktree holding nothing beyond the default branch must sit untouched to count as landed.</summary>
     public const double DefaultIdleDays = 2.0;
@@ -740,7 +746,7 @@ public sealed class OrcaWorktrees(Git git, IProc proc, PrLookup? prs = null)
         {
             return await GoneAsync(runtime, worktree.Id, cancellationToken).ConfigureAwait(false)
                 ? "removed (git had already dropped it from Orca)"
-                : $"failed: {e.Message}";
+                : $"{OrcaWentAway}{e.Message}";
         }
 
         return confirmed || await GoneAsync(runtime, worktree.Id, cancellationToken).ConfigureAwait(false)

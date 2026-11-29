@@ -135,7 +135,8 @@ A run takes its jobs in registry order, one at a time:
   `restore` and `claude-sessions` both exit 4 when fewer screens are live than the
   plan needs, so they run once the screens are back.
   `estate-orca`, `estate-orca-worktrees` and `orca-sync` exit 3 when Orca is not
-  running, so they run on the first tick after it starts. All three target the
+  running, so they run on the first tick after it starts; `estate-orca-worktrees`
+  also exits 3 when Orca stops answering mid-removal. All three target the
   default Orca profile, which holds the work repos and the estate alike.
 - **One run at a time.** A run holds `run.lock`. A logon run waits up to 30 minutes
   for a tick that started first. A tick that finds another run in progress skips.

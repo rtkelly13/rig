@@ -59,6 +59,11 @@ public sealed class FakeOrca : IOrcaExchange
     /// <summary>Worktree ids whose removal Orca accepts but does not finish: it answers <c>removed: false</c> and keeps listing them.</summary>
     public HashSet<string> Stuck { get; } = [];
 
+    /// <summary>Worktree ids whose removal Orca quits during: from then on every request fails as unavailable.</summary>
+    public HashSet<string> QuitsOnRemove { get; } = [];
+
+    private bool _quit;
+
     /// <summary>A client for this fake.</summary>
     public OrcaRuntime Runtime() => new(Listening, Token, this);
 
@@ -120,6 +125,11 @@ public sealed class FakeOrca : IOrcaExchange
 
     private JsonObject Answer(string method, JsonObject parameters)
     {
+        if (_quit)
+        {
+            throw new IOException("connection refused");
+        }
+
         switch (method)
         {
             case "repo.list":
@@ -136,6 +146,12 @@ public sealed class FakeOrca : IOrcaExchange
                 {
                     var id = Selector(parameters, "worktree");
                     Removed.Add(id);
+                    if (QuitsOnRemove.Contains(id))
+                    {
+                        _quit = true;
+                        throw new IOException("connection reset");
+                    }
+
                     var done = !Stuck.Contains(id);
                     if (done)
                     {

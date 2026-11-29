@@ -272,6 +272,20 @@ public sealed class OrcaCommandsTests : IDisposable
     }
 
     [Fact]
+    public async Task Worktrees_exits_unavailable_when_orca_quits_during_a_removal()
+    {
+        var estate = Running(Estate, Project());
+        var id = estate.AddWorktree(Path.Join(_root, "gone"), "feature");
+        _ = estate.QuitsOnRemove.Add(id);
+
+        var (code, output, _) = await RunAsync(["estate", "orca-worktrees", "--repo", "app", "--orca-data", Estate, "--apply", "--json"]);
+
+        Assert.Equal(OrcaCommand.Unavailable, code);
+        var row = Assert.Single(JsonNode.Parse(output)!.AsArray())!.AsObject();
+        Assert.StartsWith(OrcaWorktrees.OrcaWentAway, (string)row["outcome"]!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Worktrees_exits_1_when_a_removal_fails()
     {
         var estate = Running(Estate, Project());

@@ -162,6 +162,12 @@ internal sealed class OrcaWorktreesCommand(EstateHost host, OrcaHost orca, Git g
         }
 
         await ReportAsync(rows, args, cancellationToken).ConfigureAwait(false);
+        if (args.Apply && rows.Any(r => r.OrcaUnavailable))
+        {
+            // Orca went away mid-removal: exit as unavailable so the job retries what is left.
+            return OrcaCommand.Unavailable;
+        }
+
         return (args.Apply && rows.Any(r => r.Failed)) || profileFailed ? 1 : 0;
     }
 

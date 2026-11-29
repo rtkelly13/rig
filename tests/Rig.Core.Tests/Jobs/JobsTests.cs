@@ -128,7 +128,7 @@ public sealed class JobsTests : IDisposable
 
         var job = Assert.Single(jobs, candidate => candidate.Name == "estate-orca-worktrees");
         Assert.Equal(
-            ["/rig/bin/rig", "estate", "orca-worktrees", "--all", "--apply", "--orca-data", "/orca"],
+            [Path.Join("/rig/bin", "rig"), "estate", "orca-worktrees", "--all", "--apply", "--orca-data", "/orca"],
             job.Argv);
         Assert.Equal([JobTrigger.Logon, JobTrigger.Tick], job.Triggers.Order());
         Assert.Equal(JobCadence.Daily, job.Cadence);
