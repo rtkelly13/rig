@@ -865,56 +865,6 @@ jobs:
         continue-on-error: true
         run: dotnet run --project tools/loc-report --no-build -- . --markdown | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # TEMPORARY (AOT evaluation PR): publishes rig with NativeAOT on an arm64 Mac and reports the trim and AOT
-  # warnings. Not required by `ci`; removed before the PR is final unless rig adopts AOT.
-  aot-probe:
-    name: aot-probe
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    env:
-      DOTNET_NOLOGO: "true"
-      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          global-json-file: global.json
-      - name: Restore .NET tools (Paket)
-        run: dotnet tool restore
-      - name: Publish rig with NativeAOT
-        continue-on-error: true
-        run: |
-          set +e
-          /usr/bin/time -l dotnet publish src/Rig.Cli -c Release -r osx-arm64 -p:PublishAot=true -p:TreatWarningsAsErrors=false -o aot-out > aot.log 2>&1
-          echo "exit $?" >> aot.log
-      - name: Summarise the warnings
-        if: always()
-        run: |
-          {
-            echo "## NativeAOT publish"
-            tail -25 aot.log | grep -E "exit|real|maximum resident" || true
-            echo "### Distinct trim/AOT warning codes"
-            grep -oE "warning IL[0-9]{4}" aot.log | sort | uniq -c | sort -rn || true
-            echo "### Distinct warnings (first 200)"
-            echo '```'
-            grep -E "warning IL[0-9]{4}" aot.log | sed -E 's/ \[[^]]*\]$//' | sort -u | head -200 || true
-            echo '```'
-            ls -la aot-out/rig 2>/dev/null || echo "no binary"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Upload the log
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: aot-log
-          path: aot.log
-          retention-days: 7
-
   ci:
     name: ci
     if: always()

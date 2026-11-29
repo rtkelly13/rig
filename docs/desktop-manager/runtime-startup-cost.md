@@ -6,7 +6,7 @@ ReadyToRun or NativeAOT would save, what they would cost to build, and what brea
 2026-11-29 from `main` at e5992634.
 
 **Recommendation.** Leave the copy on JIT for now and don't adopt NativeAOT: it saves about a minute of
-CPU a day, and rig would first need around 180 call sites made trim-safe. ReadyToRun is the cheap option
+CPU a day, and rig would first need about 100 call sites made trim-safe. ReadyToRun is the cheap option
 if tick CPU matters later: one publish flag, and about 0.4 s less CPU per calm tick.
 
 ## How it was measured
@@ -77,17 +77,18 @@ process ends, so every command exits 134 after doing its work. Turning reflectio
 **`memory record` and `memory report` still fail.** The trimmer removed `MemoryRules`' constructor, which
 JSON needs to deserialise it.
 
-The NativeAOT publish reports 356 distinct trim and AOT warnings, about 178 call sites, since IL2026 and
-IL3050 come in pairs:
+**Warnings.** A clean NativeAOT publish on CI's arm64 Mac (`macos-latest`) succeeded in 341 s from a cold
+checkout and produced the same 55 MB `rig`. It logs 356 trim and AOT warnings, 200 of them distinct by
+source line. That is about 100 call sites, because IL2026 and IL3050 come in pairs. By project:
 
-- **Rig.Core (149) and Rig.Cli (52):** `JsonSerializer.Serialize/Deserialize<T>` and `JsonArray.Add<T>`
+- **Rig.Core (69) and Rig.Cli (52):** `JsonSerializer.Serialize/Deserialize<T>` and `JsonArray.Add<T>`
   with no `JsonTypeInfo`, plus `JsonStringEnumConverter`. Each one needs a source-generated
   `JsonSerializerContext` entry. Rig has one context today.
-- **Rig.Web (148):** minimal-API `MapGet`, `MapPost` and `MapMethods` with reflection-bound delegates. The
+- **Rig.Web (74):** minimal-API `MapGet`, `MapPost` and `MapMethods` with reflection-bound delegates. The
   request delegate generator would cover these. The background copy never serves the web app, but it ships
   in the same binary.
-- **Playwright and Rig.Paket (7):** `Assembly.Location` (IL3000), which is empty in a single-file
-  native binary.
+- **Playwright (5) and `Program.cs`:** `Assembly.Location` (IL3000), which is empty in a single-file
+  native binary, plus Playwright's own trim warnings, reported once for the package.
 
 **Signing.** A NativeAOT `rig` is one Mach-O, so it can be signed the same way, with the identity and
 `dev.rtkelly.rig`. The Accessibility grant is tied to the designated requirement, and that would stay the
