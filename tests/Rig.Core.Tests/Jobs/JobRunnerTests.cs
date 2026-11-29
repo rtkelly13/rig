@@ -78,6 +78,35 @@ public sealed class JobRunnerTests : IDisposable
     }
 
     [Fact]
+    public void A_run_keeps_the_cpu_its_children_spent_across_the_job_and_none_when_unmeasured()
+    {
+        var counter = new Queue<double?>([10.0, 11.234, null, null]);
+        var job = new Job("busy", string.Empty, ["x"], new HashSet<JobTrigger> { JobTrigger.Tick }, JobCadence.EveryRun, 5);
+        var runner = new JobRunner(new JobRunnerSeams(new ScriptExecutor(), () => double.PositiveInfinity, new FixedClock(), _ => { }, (_, _) => new MemoryStream())
+        {
+            ChildCpuSeconds = counter.Dequeue,
+        });
+
+        _ = runner.Run([job], JobTrigger.Tick, _temp.Path, Booted, new Dictionary<string, bool>());
+        _ = runner.Run([job], JobTrigger.Tick, _temp.Path, Booted, new Dictionary<string, bool>());
+
+        var runs = RunHistory.ReadRuns(_temp.Path, "busy");
+        Assert.Equal(new double?[] { 1.23, null }.Order(), runs.Select(run => run.CpuSeconds).Order());
+        Assert.DoesNotContain("cpu_seconds", File.ReadAllLines(Path.Join(_temp.Path, RunHistory.HistoryName))[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_child_cpu_counter_grows_once_a_child_is_waited_for_and_is_absent_on_windows()
+    {
+        var before = ChildCpu.Seconds();
+
+        _ = new ProcessJobExecutor(new FixedClock()).Execute(Git("version", "--version"), Path.Join(_temp.Path, "logs"), "tick-20261112-090000");
+
+        Assert.Equal(OperatingSystem.IsWindows(), before is null);
+        Assert.True(OperatingSystem.IsWindows() || ChildCpu.Seconds() > before);
+    }
+
+    [Fact]
     public void A_job_waiting_for_idle_is_skipped_while_someone_is_at_the_keyboard()
     {
         var report = new List<string>();

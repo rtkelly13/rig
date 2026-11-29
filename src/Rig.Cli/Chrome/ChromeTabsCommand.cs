@@ -242,7 +242,8 @@ internal sealed class ChromeTabsCommand(
         var waitMinutes = NotNegative(new Option<double>("--wait-minutes")
         {
             Description = "With --unattended: how long to keep waiting for the machine to go idle before leaving grouping "
-                + "to the next run. 0 gives up at once.",
+                + "to the next run, and the most a retry waits after input stops grouping. 0 never waits: grouping runs only "
+                + "if the machine is idle already, and input leaves the rest to the next run. The scheduled job passes 0.",
             DefaultValueFactory = _ => ChromeInstall.DefaultWaitMinutes,
         });
         var thisDesktop = new Option<bool>("--this-desktop") { Description = "Group only windows on the current desktop; never bring others over." };

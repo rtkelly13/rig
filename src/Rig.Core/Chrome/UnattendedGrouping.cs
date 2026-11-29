@@ -137,12 +137,17 @@ public sealed class UnattendedGrouping(
     /// <param name="replan">Plans afresh, for a phase named in the trace.</param>
     /// <param name="unattended">Nobody asked for this run, so the user's input stops it.</param>
     /// <param name="showPausedNote">Opens the note asking to be left alone.</param>
+    /// <param name="retryWaitMinutes">
+    /// How long a retry waits for the idle spell, at most <see cref="RetryWaitMinutes"/>; 0 never retries, so input
+    /// leaves the rest to the next run at once and no process sits waiting.
+    /// </param>
     public GroupingResult GroupUntilLeftAlone(
         GroupPlan plan,
         Func<string, IReadOnlyList<ChromeWindow>> readWindows,
         Func<string, GroupPlan> replan,
         bool unattended,
-        Action showPausedNote)
+        Action showPausedNote,
+        double retryWaitMinutes = RetryWaitMinutes)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(readWindows);
@@ -160,7 +165,7 @@ public sealed class UnattendedGrouping(
             created = created || (ran.Moved > 0 && plan.Moves.Any(move => move.New));
             var byInput = stop is { Fired: true };
             var result = new GroupingResult(planned, moved, created, ran.Stopped, byInput, retries);
-            if (ran.Stopped is null || !byInput)
+            if (ran.Stopped is null || !byInput || retryWaitMinutes <= 0)
             {
                 return result;
             }
@@ -170,11 +175,12 @@ public sealed class UnattendedGrouping(
                 return result with { Stopped = $"{ran.Stopped} again after {retries} retries" };
             }
 
+            var waitMinutes = Math.Min(retryWaitMinutes, RetryWaitMinutes);
             showPausedNote();
             say(
                 $"Paused grouping: {ran.Stopped}; goes again after {Whole(RetryIdleMinutes * 60)}s idle " +
-                $"(waits up to {Short(RetryWaitMinutes)} min)");
-            var wait = Await(() => readWindows("wait_check"), RetryIdleMinutes, RetryWaitMinutes);
+                $"(waits up to {Short(waitMinutes)} min)");
+            var wait = Await(() => readWindows("wait_check"), RetryIdleMinutes, waitMinutes);
             if (wait.Deferred is not null)
             {
                 return result with { Stopped = $"{ran.Stopped}, then {wait.Deferred}" };

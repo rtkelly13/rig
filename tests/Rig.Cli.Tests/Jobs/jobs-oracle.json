@@ -41,7 +41,7 @@
   },
   {
    "name": "chrome-relieve",
-   "description": "Close the lowest-tier Chrome tabs when free memory runs low (macOS), before organise waits for idle.",
+   "description": "Close the lowest-tier Chrome tabs when free memory runs low or the machine swaps hard (macOS), before organise.",
    "argv": [
     "/rig/.venv/bin/rig",
     "chrome-tabs",
@@ -60,7 +60,7 @@
   },
   {
    "name": "chrome-organise",
-   "description": "Close merged, duplicate and superseded Chrome tabs, and group the rest, once idle.",
+   "description": "Close merged, duplicate and superseded Chrome tabs, and group the rest if the machine is idle; never waits for it.",
    "argv": [
     "/rig/.venv/bin/rig",
     "chrome-tabs",
@@ -70,13 +70,13 @@
     "--trigger",
     "scheduled",
     "--wait-minutes",
-    "10"
+    "0"
    ],
    "triggers": [
     "tick"
    ],
    "cadence": "every-run",
-   "timeout_minutes": 20,
+   "timeout_minutes": 10,
    "requires": [],
    "idle_minutes": 0,
    "retry_exit_codes": [],

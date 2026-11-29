@@ -34,8 +34,8 @@ public sealed class UnattendedGroupingTests
         return Windows;
     }
 
-    private GroupingResult Run(GroupPlan plan, Func<string, GroupPlan> replan, bool unattended = true) =>
-        Grouping().GroupUntilLeftAlone(plan, Read, replan, unattended, () => _notes++);
+    private GroupingResult Run(GroupPlan plan, Func<string, GroupPlan> replan, bool unattended = true, double retryWaitMinutes = UnattendedGrouping.RetryWaitMinutes) =>
+        Grouping().GroupUntilLeftAlone(plan, Read, replan, unattended, () => _notes++, retryWaitMinutes);
 
     // The user touches the machine during the first `times` group steps.
     private void InputDuring(int times)
@@ -150,6 +150,31 @@ public sealed class UnattendedGroupingTests
         Assert.Equal(1, _notes);
         Assert.Equal(["wait_check"], _reads.Distinct());
         Assert.StartsWith("Paused grouping: keyboard or mouse input; goes again after 30s idle (waits up to 5 min)", _said[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_a_retry_wait_input_leaves_the_rest_at_once_with_no_note()
+    {
+        InputDuring(1);
+        var started = _presence.Now;
+
+        var result = Run(Plan(3), _ => throw new InvalidOperationException("no replan"), retryWaitMinutes: 0);
+
+        Assert.Equal(new GroupingResult(3, 1, true, "keyboard or mouse input", true), result);
+        Assert.Equal(0, _notes);
+        Assert.Empty(_reads);
+        Assert.Equal(started + 1000, _presence.Now); // the input's second, and no wait
+    }
+
+    [Fact]
+    public void A_retry_waits_no_longer_than_asked()
+    {
+        InputDuring(1);
+        _actions.DuringGroup += () => _presence.Locked = true;
+
+        var result = Run(Plan(2), _ => throw new InvalidOperationException("no replan"), retryWaitMinutes: 1);
+
+        Assert.StartsWith("keyboard or mouse input, then still not clear after 1 min", result.Stopped, StringComparison.Ordinal);
     }
 
     [Fact]

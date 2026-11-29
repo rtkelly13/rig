@@ -68,8 +68,8 @@ public static class JobRegistry
     /// <summary>When <c>chrome-relieve</c> is killed: three batches with their settling take about a minute.</summary>
     public const int ChromeRelieveLimitMinutes = 5;
 
-    /// <summary>When <c>chrome-organise</c> is killed: five minutes after its idle wait, which ends five before the next tick.</summary>
-    public const int ChromeOrganiseLimitMinutes = Job.TickMinutes + 5;
+    /// <summary>When <c>chrome-organise</c> is killed: it never waits for idle, and a full prune and group takes under a minute.</summary>
+    public const int ChromeOrganiseLimitMinutes = 10;
 
     /// <summary>An Orca command found no running Orca to talk to.</summary>
     public const int OrcaUnavailable = 3;
@@ -130,10 +130,10 @@ public static class JobRegistry
         List<Job> jobs =
         [
             .. restore,
-            new("chrome-relieve", "Close the lowest-tier Chrome tabs when free memory runs low (macOS), before organise waits for idle.",
+            new("chrome-relieve", "Close the lowest-tier Chrome tabs when free memory runs low or the machine swaps hard (macOS), before organise.",
                 [rig, "chrome-tabs", "relieve", "--unattended"], Tick, JobCadence.EveryRun, ChromeRelieveLimitMinutes),
-            new("chrome-organise", "Close merged, duplicate and superseded Chrome tabs, and group the rest, once idle.",
-                [rig, "chrome-tabs", "organise", "--unattended", "--consolidate-saved", "--trigger", "scheduled", "--wait-minutes", $"{Job.TickMinutes - 5}"],
+            new("chrome-organise", "Close merged, duplicate and superseded Chrome tabs, and group the rest if the machine is idle; never waits for it.",
+                [rig, "chrome-tabs", "organise", "--unattended", "--consolidate-saved", "--trigger", "scheduled", "--wait-minutes", "0"],
                 Tick, JobCadence.EveryRun, ChromeOrganiseLimitMinutes),
             .. align,
             new("estate-sync", "`git fetch --prune` across every clone in the estate, so later checks see gone branches.",

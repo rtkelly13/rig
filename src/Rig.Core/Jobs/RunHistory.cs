@@ -19,6 +19,7 @@ namespace Rig.Core.Jobs;
 /// <param name="Output">Its saved output, relative to the jobs folder; empty when nothing was captured.</param>
 /// <param name="TraceId">The trace its <c>job &lt;name&gt;</c> span belongs to; empty when nothing traced it.</param>
 /// <param name="SpanId">That span; empty when nothing traced it.</param>
+/// <remarks><see cref="CpuSeconds"/> is written only when known, so lines from before it and from Windows have none.</remarks>
 public sealed record JobRun(
     string Job,
     string RunId,
@@ -29,7 +30,11 @@ public sealed record JobRun(
     string? Error,
     string Output,
     string TraceId = "",
-    string SpanId = "");
+    string SpanId = "")
+{
+    /// <summary>The CPU seconds, user plus system, the job and the children it waited for spent; null when not measured.</summary>
+    public double? CpuSeconds { get; init; }
+}
 
 /// <summary>
 /// Every job run the coordinator made: one <see cref="JobRun"/> line in <c>runs.ndjson</c> and the run's slice of the
@@ -208,8 +213,13 @@ public static partial class RunHistory
             .Append(",\"error\":").Append(run.Error is null ? "null" : Quote(run.Error))
             .Append(",\"output\":").Append(Quote(run.Output))
             .Append(",\"trace_id\":").Append(Quote(run.TraceId))
-            .Append(",\"span_id\":").Append(Quote(run.SpanId))
-            .Append('}');
+            .Append(",\"span_id\":").Append(Quote(run.SpanId));
+        if (run.CpuSeconds is { } cpu)
+        {
+            text.Append(",\"cpu_seconds\":").Append(JsonOutput.Number(cpu));
+        }
+
+        text.Append('}');
         return text.ToString();
     }
 
@@ -236,6 +246,7 @@ public static partial class RunHistory
         {
             TraceId = OptionalText(stored, "trace_id") ?? string.Empty,
             SpanId = OptionalText(stored, "span_id") ?? string.Empty,
+            CpuSeconds = Present(stored, "cpu_seconds") is null ? null : Number(stored, "cpu_seconds"),
         };
     }
 
@@ -247,6 +258,11 @@ public static partial class RunHistory
 
     private static string? OptionalText(JsonElement stored, string key) =>
         Present(stored, key) is null ? null : JsonProblem.OptionalString(stored, key, "$");
+
+    private static double Number(JsonElement stored, string key) =>
+        stored.GetProperty(key) is { ValueKind: JsonValueKind.Number } value && value.TryGetDouble(out var number)
+            ? number
+            : throw JsonProblem.Expected(JsonProblem.Child("$", key), "a number", JsonProblem.Describe(stored.GetProperty(key)));
 
     private static double Seconds(JsonElement stored) =>
         Present(stored, "seconds") is { ValueKind: JsonValueKind.Number } value && value.TryGetDouble(out var seconds)

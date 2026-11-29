@@ -20,6 +20,16 @@ public sealed class RunHistoryTests : IDisposable
         Assert.Equal(run, Assert.Single(RunHistory.ReadRuns(_temp.Path)));
     }
 
+    [Fact]
+    public void A_measured_cpu_time_is_written_last_and_reads_back()
+    {
+        var run = new JobRun("tick", "tick-20261011-080201", "2026-10-11T08:02:01Z", 1.5, 0, "timer", null, string.Empty) { CpuSeconds = 0.42 };
+        RunHistory.Append(_temp.Path, run);
+
+        Assert.EndsWith(",\"span_id\":\"\",\"cpu_seconds\":0.42}", RunHistory.Line(run), StringComparison.Ordinal);
+        Assert.Equal(run, Assert.Single(RunHistory.ReadRuns(_temp.Path)));
+    }
+
     [Theory]
     [InlineData("""{"job":"tick","run_id":"r","started":"s","seconds":"1.5","trigger":"timer"}""", "$.seconds: expected a number, found the string \"1.5\"")]
     [InlineData("""{"job":"tick","run_id":"r","started":"s","seconds":1,"returncode":"0","trigger":"timer"}""", "$.returncode: expected a whole number, found the string \"0\"")]
@@ -28,6 +38,7 @@ public sealed class RunHistoryTests : IDisposable
     [InlineData("""{"job":7,"run_id":"r","started":"s","seconds":1,"trigger":"timer"}""", "$.job: expected a string, found the number 7")]
     [InlineData("""{"run_id":"r","started":"s","seconds":1,"trigger":"timer"}""", "$.job: expected a string, found nothing")]
     [InlineData("""{"job":"tick","run_id":"r","started":"s","seconds":1,"trigger":"timer","output":[]}""", "$.output: expected a string, found a list")]
+    [InlineData("""{"job":"tick","run_id":"r","started":"s","seconds":1,"trigger":"timer","cpu_seconds":"0.4"}""", "$.cpu_seconds: expected a number, found the string \"0.4\"")]
     [InlineData("""[1]""", "$: expected an object, found a list")]
     public void A_line_with_a_wrongly_typed_field_is_skipped_and_reported_with_file_line_path_and_what_was_found(string bad, string detail)
     {

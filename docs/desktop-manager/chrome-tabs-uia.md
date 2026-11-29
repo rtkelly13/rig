@@ -149,8 +149,14 @@ With `--unattended`, which is what the scheduled task runs:
   steps. It then opens a Notepad note, `chrome-tidy-paused.txt`, asking you to
   leave the machine alone. Once the keyboard and mouse have been idle for 30
   seconds it plans again and carries on. It waits up to 5 minutes for that,
-  and retries at most twice. After that the rest is left for the next run. A
-  run opens the note once, however often it is interrupted.
+  or `--wait-minutes` if that is shorter, and retries at most twice. After that
+  the rest is left for the next run. A run opens the note once, however often
+  it is interrupted.
+
+The scheduled `chrome-organise` job passes `--wait-minutes 0`, so no process
+sits through a wait: grouping runs only on a tick that finds the machine idle
+already, and the first key press during grouping leaves the rest for the next
+tick, with no note.
 
 Closing, grouping and saved-group deletes each note the virtual desktop you are
 on before they start. If bringing a window forward, or sending one home, took
@@ -487,7 +493,8 @@ A distress run ignores the target and the shortfall, because free memory is not
 what is wrong. It closes up to `--distress-closes` (4) tabs, and the next tick's
 rate decides whether to close more. Every run, free or distress, counts towards
 `--daily-closes` (36) over a rolling 24 hours, kept in the `relief_closes`
-table of `rig.db`. At that cap a run closes nothing.
+table of `rig.db`. At that cap a run closes nothing, and opens neither Chrome
+nor GitHub to find that out.
 
 Tabs fall in five tiers by their `rank` score: 1 spent (−2 or lower), 2 low
 (−1), 3 neutral (0), 4 useful (+1), 5 valuable (+2 or higher). Protected tabs

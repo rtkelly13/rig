@@ -380,7 +380,7 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
 
         using var tracing = host.Trace();
         int RunJobs(string? runId, Action<string> report) =>
-            new JobRunner(new JobRunnerSeams(host.Executor, host.IdleSeconds, host.Clock, report, host.Hold))
+            new JobRunner(new JobRunnerSeams(host.Executor, host.IdleSeconds, host.Clock, report, host.Hold) { ChildCpuSeconds = ChildCpu.Seconds })
                 .Run(jobs, trigger, host.JobsDir, host.Booted(host.Clock.GetLocalNow()), host.Flags(), named, force, runId);
 
         return scheduled
