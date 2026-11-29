@@ -45,6 +45,11 @@ public sealed class MemoryTelemetryTests
         Assert.Equal(["2", "5"], paging["dataPoints"]!.AsArray().Select(point => (string?)point!["asInt"]));
         Assert.Equal(1, (int)paging["aggregationTemporality"]!);
         Assert.Equal("1795175700000000000", (string?)paging["dataPoints"]![0]!["startTimeUnixNano"]);
+
+        var log = JsonNode.Parse(MemoryTelemetry.Log(report, "recorded", At))!;
+        var busy = log["resourceLogs"]![0]!["scopeLogs"]![0]!["logRecords"]![0]!["attributes"]!.AsArray()
+            .Single(attribute => (string?)attribute!["key"] == "cpu.busy")!;
+        Assert.Equal(0.4, (double)busy["value"]!["doubleValue"]!, 9);
     }
 
     [Fact]

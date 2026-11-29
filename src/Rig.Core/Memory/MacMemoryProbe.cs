@@ -11,7 +11,7 @@ namespace Rig.Core.Memory;
 /// that exits mid-scan or belongs to another user is counted as unreadable, never fatal.
 /// </summary>
 [SupportedOSPlatform("macos")]
-[ExcludeFromCodeCoverage(Justification = "macOS libproc and sysctl interop; no CI job runs macOS. The logic lives in MemoryAttribution, tested through a fake probe; offsets were checked by hand against footprint(1) and ps.")]
+[ExcludeFromCodeCoverage(Justification = "macOS libproc, sysctl and host_statistics interop; no CI job runs macOS. The logic lives in MemoryAttribution, tested through a fake probe; offsets were checked by hand against footprint(1) and ps.")]
 public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
 {
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";

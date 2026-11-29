@@ -103,11 +103,23 @@ internal sealed class MemoryCommand(MemoryHost host, TextWriter output, TextWrit
         public int Run() => Guarded(error, () =>
         {
             var rules = host.Rules();
-            var previous = host.Store.Baseline();
-            var report = MemoryAttribution.Attribute(host.Probe.Read(), rules, previous);
+            var report = MemoryAttribution.Attribute(host.Probe.Read(), rules, StoredBaseline());
             output.Write(AsJson ? JsonSerializer.Serialize(report, Json) + "\n" : MemoryText.Report(report, Top, Instances));
             return (int)(report.Findings.Count > 0 ? ExitCode.Drift : ExitCode.Clean);
         });
+
+        // A starved machine is when the report matters most, so a database that cannot be read costs the CPU rates, not the report.
+        private CpuBaseline? StoredBaseline()
+        {
+            try
+            {
+                return host.Store.Baseline();
+            }
+            catch (Exception failure) when (failure is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
     }
 
     /// <summary><c>rig memory record</c>.</summary>

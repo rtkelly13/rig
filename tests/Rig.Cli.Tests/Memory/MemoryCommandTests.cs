@@ -153,6 +153,21 @@ public sealed class MemoryCommandTests : IDisposable
         Assert.Equal(0, await Run("memory", "report"));
         Assert.Contains("40 % busy of", _out.ToString(), StringComparison.Ordinal);
         Assert.Contains("0.20 cores  Claude Code", _out.ToString(), StringComparison.Ordinal);
+
+        _out.GetStringBuilder().Clear();
+        Assert.Equal(0, await Run("memory", "history"));
+        Assert.Contains(", cpu 40 % busy (10 % kernel, peak 40 %)", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("cpu: Claude Code 0.20 cores", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_report_still_reads_when_the_database_cannot_be_opened()
+    {
+        _probe.Add(10, 1, "/Users/me/.local/share/claude/versions/2.1.332", 500);
+        Directory.CreateDirectory(Path.Join(_temp.Path, "rig.db")); // a folder where the database should be
+
+        Assert.Equal(0, await Run("memory", "report"));
+        Assert.Contains("CPU: no rate yet", _out.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
