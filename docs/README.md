@@ -33,6 +33,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [testing.md](testing.md) | Choosing BDD, property or example tests, and the C# coverage floor |
 | [test-quality.md](test-quality.md) | What the research says about measuring test quality, and the scorecard for each type of test |
 | [feature-flags.md](feature-flags.md) | Switching a feature on or off across rig tools: `rig flags`, defaults and overrides in `rig.db` |
+| [memory.md](memory.md) | `rig memory`: where memory goes by family and process tree, its findings and the sampled history |
 | [web-routes.md](web-routes.md) | Serving JSON or a page from `rig web`: the `Route` protocol, error envelope, write guard and composition root |
 | [observability.md](observability.md) | Adding or reading traces from the CLI tools |
 | [otel-stack.md](otel-stack.md) | The always-on local OTLP collector on 4317/4318: install, startup job, 7-day files, forwarding |

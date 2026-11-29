@@ -244,6 +244,24 @@
    "feature": null
   },
   {
+   "name": "memory-sample",
+   "description": "Record a memory sample: pressure, swap and the largest process families, for `rig memory history`.",
+   "argv": [
+    "/rig/.venv/bin/rig",
+    "memory",
+    "record"
+   ],
+   "triggers": [
+    "tick"
+   ],
+   "cadence": "every-run",
+   "timeout_minutes": 2,
+   "requires": [],
+   "idle_minutes": 0,
+   "retry_exit_codes": [],
+   "feature": null
+  },
+  {
    "name": "worktree-reclaim",
    "description": "Remove merged worktrees across every work repo (`workspace worktree reclaim`).",
    "argv": [
@@ -330,6 +348,7 @@
   "orca-sync",
   "otel-collector",
   "estate-prune-caches",
+  "memory-sample",
   "estate-decisions"
  ],
  "state_writes": [
