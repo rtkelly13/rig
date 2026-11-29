@@ -142,9 +142,12 @@ the only check is whether anything is installed.
 | `launch-stale`: the launch copy is not the current commit | warn | `rig runtime install` |
 | `launch-unsigned`: the launch copy is ad-hoc signed | warn | `rig runtime install`, once signing is fixed |
 | `agent-not-launch`: an installed rig LaunchAgent starts an installed copy other than the launch copy | warn | `rig runtime install` |
+| `agent-workdir-copy`: an installed rig LaunchAgent's `WorkingDirectory` is a runtime copy install prunes | warn | `rig runtime install` |
+| `agent-unreadable`: a rig LaunchAgent's plist cannot be read or parsed; the others are still checked | warn | check the plist, or reinstall the agent |
 | `accessibility-untrusted` | warn | `rig runtime install`, from a terminal |
 | `accessibility-unknown`: the check gave no verdict | warn | rerun the doctor; check the launch copy starts |
 | `accessibility-unchecked`: the launch copy is too old to answer | info | `rig runtime install` |
+| `accessibility-job-lingering`: booting the check's job out took over 10s | warn | the `launchctl bootout` it names |
 
 The doctor is read-only, and the command policy lets agents run it without asking. It never signs,
 writes a LaunchAgent or prompts. Its Accessibility check only reads trust.
@@ -157,8 +160,10 @@ leaves alone anything already right:
 1. With no trusted signing identity, it sets one up as above, but only from a terminal.
 2. It signs and refreshes the launch folder, and fails loudly when signing does.
 3. It points installed rig LaunchAgents (`dev.rtkelly.rig.jobs` and `com.rtkelly.rig.*`) that start
-   another installed copy at the launch copy, by the rule `jobs install` and `tools install` follow. Only
-   `ProgramArguments[0]` changes; every other byte of the plist stays. A loaded agent is reloaded. An
+   another installed copy at the launch copy, by the rule `jobs install` and `tools install` follow. An
+   agent whose `WorkingDirectory` is a runtime copy (a `<sha>` folder or `current`) moves to the launch
+   folder in the same write, since pruning that copy would leave launchd unable to start it. Only
+   `ProgramArguments[0]` and `WorkingDirectory` change; every other byte of the plist stays. A loaded agent is reloaded. An
    agent that is not loaded only has its plist changed, so install never starts one that was stopped.
    It never installs an agent. An agent that runs a checkout or `dotnet` is left alone.
 4. When the launch copy lacks Accessibility, an install from a terminal has macOS ask (below) and waits
@@ -175,7 +180,8 @@ Instead, each writes a one-shot plist next to the jobs state, never in `~/Librar
 bootstraps it under a unique label. launchd then starts the launch folder's hidden
 `rig runtime accessibility --check`, or `--prompt`. The caller reads the verdict from the job's output
 as soon as it is written or the job exits (`launchctl print` shows it not running after a run), then
-boots the job out and deletes its plist and log. A job that exits without a verdict, such as an older
+boots the job out and deletes its plist and log. The bootout gets 10 seconds; the files are deleted
+either way, and a bootout that ran over is reported as `accessibility-job-lingering`. A job that exits without a verdict, such as an older
 copy without the command, is reported at once as `accessibility-unknown`. The doctor only ever runs `--check`, which reads trust and never shows a dialog.
 Install runs `--prompt` only from a terminal. That calls `AXIsProcessTrustedWithOptions` with the prompt
 option, which adds `rig` to the Accessibility list and offers to open System Settings, then waits up to

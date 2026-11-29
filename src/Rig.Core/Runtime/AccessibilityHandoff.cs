@@ -6,7 +6,11 @@ namespace Rig.Core.Runtime;
 /// <param name="Trusted">Whether it is trusted; null when it exited without a verdict or reported nothing before the deadline.</param>
 /// <param name="Output">Its stdout and stderr, for a report that went wrong.</param>
 /// <param name="Exited">Whether the wait ended because the job exited, rather than on a verdict or the deadline.</param>
-public sealed record AccessibilityReport(bool? Trusted, string Output, bool Exited = false);
+/// <param name="Lingering">
+/// The job's label when <c>launchctl bootout</c> did not finish within <see cref="AccessibilityHandoff.UnloadWait"/>: its
+/// plist and log are gone, but launchd may still hold the job. Null when it was booted out.
+/// </param>
+public sealed record AccessibilityReport(bool? Trusted, string Output, bool Exited = false, string? Lingering = null);
 
 /// <summary>
 /// Runs the hidden <c>rig runtime accessibility --check</c> or <c>--prompt</c> as a one-shot launchd job, so macOS sees the launch
@@ -27,6 +31,9 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
 
     /// <summary>The mode that has macOS ask, then waits for the switch: only an interactive <c>rig runtime install</c> uses it.</summary>
     public const string PromptMode = "--prompt";
+
+    /// <summary>How long removing the job may take before the plist and log are deleted regardless.</summary>
+    public static readonly TimeSpan UnloadWait = TimeSpan.FromSeconds(10);
 
     /// <summary>The line the job ends with: this prefix, then <see cref="TrustedWord"/> or <see cref="UntrustedWord"/>.</summary>
     public const string ResultPrefix = "accessibility: ";
@@ -79,37 +86,65 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
         var output = Path.Join(folder, label + ".log");
         Directory.CreateDirectory(folder);
         File.Delete(output);
+        AccessibilityReport report;
+        bool booted;
         try
         {
             await launchd.LoadAsync(plist, Plist(label, rig, mode, workingDirectory, environment, output), cancellationToken).ConfigureAwait(false);
-            var until = clock.GetUtcNow() + deadline;
-            while (true)
-            {
-                var text = File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : string.Empty;
-                if (Verdict(text) is { } trusted)
-                {
-                    return new AccessibilityReport(trusted, text);
-                }
-
-                // A job that has exited writes nothing more: read what it left once and stop, rather than wait out the
-                // deadline. An older launch copy that has no such command ends here at once.
-                if (await launchd.ExitedAsync(label, cancellationToken).ConfigureAwait(false))
-                {
-                    var last = File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : string.Empty;
-                    return new AccessibilityReport(Verdict(last), last, Exited: true);
-                }
-
-                if (clock.GetUtcNow() >= until)
-                {
-                    return new AccessibilityReport(null, text);
-                }
-
-                await Task.Delay(poll, clock, cancellationToken).ConfigureAwait(false);
-            }
+            report = await WaitAsync(label, output, deadline, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            await launchd.UnloadAsync(plist, CancellationToken.None).ConfigureAwait(false);
+            booted = await RemoveAsync(plist, output).ConfigureAwait(false);
+        }
+
+        return booted ? report : report with { Lingering = label };
+    }
+
+    private async Task<AccessibilityReport> WaitAsync(string label, string output, TimeSpan deadline, CancellationToken cancellationToken)
+    {
+        var until = clock.GetUtcNow() + deadline;
+        while (true)
+        {
+            var text = File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : string.Empty;
+            if (Verdict(text) is { } trusted)
+            {
+                return new AccessibilityReport(trusted, text);
+            }
+
+            // A job that has exited writes nothing more: read what it left once and stop, rather than wait out the
+            // deadline. An older launch copy that has no such command ends here at once.
+            if (await launchd.ExitedAsync(label, cancellationToken).ConfigureAwait(false))
+            {
+                var last = File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : string.Empty;
+                return new AccessibilityReport(Verdict(last), last, Exited: true);
+            }
+
+            if (clock.GetUtcNow() >= until)
+            {
+                return new AccessibilityReport(null, text);
+            }
+
+            await Task.Delay(poll, clock, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Boots the job out, giving up after UnloadWait so a hung launchctl cannot hang the doctor, and deletes the plist and
+    // log either way; false when the bootout did not finish in time.
+    private async Task<bool> RemoveAsync(string plist, string output)
+    {
+        using var unload = new CancellationTokenSource(UnloadWait, clock);
+        try
+        {
+            await launchd.UnloadAsync(plist, unload.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (unload.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
             File.Delete(plist);
             File.Delete(output);
         }

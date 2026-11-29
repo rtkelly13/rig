@@ -36,8 +36,8 @@ public sealed class AccessibilityHandoffTests : IDisposable
         },
     }.Answer(new(0, "", ""), "launchctl");
 
-    private Task<AccessibilityReport> Run(FakeProc proc, string mode, TimeSpan deadline, TimeProvider? clock = null) =>
-        new AccessibilityHandoff(new Launchd(proc, Path.Join(_temp.Path, "agents"), "gui/501"), clock ?? TimeProvider.System, TimeSpan.FromMilliseconds(1))
+    private Task<AccessibilityReport> Run(FakeProc proc, string mode, TimeSpan deadline, TimeProvider? clock = null, IProc? through = null) =>
+        new AccessibilityHandoff(new Launchd(through ?? proc, Path.Join(_temp.Path, "agents"), "gui/501"), clock ?? TimeProvider.System, TimeSpan.FromMilliseconds(1))
             .RunAsync("/r/launch/rig/rig", mode, "/code", new Dictionary<string, string> { ["PATH"] = "/usr/bin" }, Folder, deadline, TestContext.Current.CancellationToken);
 
     [Fact]
@@ -150,6 +150,56 @@ public sealed class AccessibilityHandoffTests : IDisposable
         _ = await Assert.ThrowsAsync<ProcException>(() => Run(proc, "--check", TimeSpan.FromSeconds(5)));
 
         Assert.False(File.Exists(PlistPath));
+    }
+
+    [Fact]
+    public async Task A_bootout_that_hangs_is_given_up_on_and_the_files_still_go()
+    {
+        var proc = new HungBootout(Launchctl(AccessibilityHandoff.ResultLine(true) + "\n", []));
+
+        var report = await Run(proc.Inner, "--check", TimeSpan.FromSeconds(5), new InstantTimers(), proc);
+
+        Assert.True(report.Trusted);
+        Assert.Equal(Path.GetFileNameWithoutExtension(PlistPath), report.Lingering);
+        Assert.False(File.Exists(PlistPath));
+        Assert.False(File.Exists(LogPath));
+    }
+
+    [Fact]
+    public async Task A_finished_bootout_leaves_nothing_lingering()
+    {
+        var report = await Run(Launchctl(AccessibilityHandoff.ResultLine(true) + "\n", []), "--check", TimeSpan.FromSeconds(5));
+
+        Assert.Null(report.Lingering);
+    }
+
+    // A launchctl whose bootout, once the job is bootstrapped, never returns until it is cancelled; everything else goes
+    // to the fake. The bootout LoadAsync runs before bootstrapping answers at once.
+    private sealed class HungBootout(FakeProc inner) : IProc
+    {
+        private bool _bootstrapped;
+
+        public FakeProc Inner => inner;
+
+        public Ran Run(ProcRequest request) => inner.Run(request);
+
+        public async Task<Ran> RunAsync(ProcRequest request, CancellationToken cancellationToken = default)
+        {
+            _bootstrapped |= request.Argv is ["launchctl", "bootstrap", ..];
+            if (_bootstrapped && request.Argv is ["launchctl", "bootout", ..])
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await inner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Every timer fires at once, so the bootout's time limit passes without a real wait.
+    private sealed class InstantTimers : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(callback, state, TimeSpan.Zero, period);
     }
 
     // Each reading is a minute after the last, so any deadline under that has passed by the second reading.

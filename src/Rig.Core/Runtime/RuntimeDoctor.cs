@@ -1,4 +1,7 @@
 using System.Security;
+using System.Xml;
+using System.Xml.Linq;
+using Rig.Core.Roots;
 using Rig.Core.Services;
 
 namespace Rig.Core.Runtime;
@@ -70,8 +73,10 @@ public sealed record LaunchCopy(string Rig, bool Exists, string? Sha, bool Stabl
 /// <summary>A rig LaunchAgent installed in <c>~/Library/LaunchAgents</c>.</summary>
 /// <param name="Label">Its launchd label.</param>
 /// <param name="Plist">Its plist.</param>
-/// <param name="Arguments">Its <c>ProgramArguments</c>.</param>
-public sealed record InstalledAgent(string Label, string Plist, IReadOnlyList<string> Arguments);
+/// <param name="Arguments">Its <c>ProgramArguments</c>; empty when it could not be read.</param>
+/// <param name="WorkingDirectory">Its <c>WorkingDirectory</c>, or null when it sets none.</param>
+/// <param name="Unreadable">Why its plist could not be read, or null when it was.</param>
+public sealed record InstalledAgent(string Label, string Plist, IReadOnlyList<string> Arguments, string? WorkingDirectory = null, string? Unreadable = null);
 
 /// <summary>Everything <see cref="RuntimeDoctor.Plan"/> reads, gathered by the caller through its ports.</summary>
 /// <param name="Root">The runtime folder.</param>
@@ -82,6 +87,7 @@ public sealed record InstalledAgent(string Label, string Plist, IReadOnlyList<st
 /// <param name="Agents">The rig LaunchAgents installed; empty off macOS.</param>
 /// <param name="Accessibility">The launch copy's Accessibility trust.</param>
 /// <param name="AccessibilityDetail">What the check wrote when it gave no verdict.</param>
+/// <param name="LingeringJob">The Accessibility job's label when its bootout did not finish in time.</param>
 public sealed record RuntimeFacts(
     string Root,
     string? Current,
@@ -90,7 +96,8 @@ public sealed record RuntimeFacts(
     LaunchCopy? Launch = null,
     IReadOnlyList<InstalledAgent>? Agents = null,
     AccessibilityState Accessibility = AccessibilityState.NotChecked,
-    string AccessibilityDetail = "");
+    string AccessibilityDetail = "",
+    string? LingeringJob = null);
 
 /// <summary>
 /// Turns <see cref="RuntimeFacts"/> into findings: <c>rig runtime doctor</c> lists them, and <c>rig runtime install</c>
@@ -114,7 +121,7 @@ public static class RuntimeDoctor
         }
 
         return facts.MacOS
-            ? [.. Signing(facts.Signing), .. Launch(facts, current), .. Agents(facts), .. Accessibility(facts, current)]
+            ? [.. Signing(facts.Signing), .. Launch(facts, current), .. Agents(facts), .. Accessibility(facts, current), .. Lingering(facts)]
             : [];
     }
 
@@ -126,16 +133,15 @@ public static class RuntimeDoctor
     }
 
     /// <summary>
-    /// The plist <paramref name="xml"/> with <c>ProgramArguments[0]</c> replaced by <paramref name="program"/>, every other
-    /// byte kept; null when it has no <c>ProgramArguments</c> string to replace.
+    /// The plist <paramref name="xml"/> with <c>ProgramArguments[0]</c> replaced by <paramref name="program"/> and the
+    /// <c>WorkingDirectory</c> by <paramref name="workingDirectory"/>, each only when given, every other byte kept; null
+    /// when it has no such string to replace.
     /// </summary>
-    public static string? Repoint(string xml, string program)
+    public static string? Repoint(string xml, string? program, string? workingDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(xml);
-        var key = xml.IndexOf("<key>ProgramArguments</key>", StringComparison.Ordinal);
-        var open = key < 0 ? -1 : xml.IndexOf("<string>", key, StringComparison.Ordinal);
-        var close = open < 0 ? -1 : xml.IndexOf("</string>", open, StringComparison.Ordinal);
-        return close < 0 ? null : xml[..(open + "<string>".Length)] + SecurityElement.Escape(program) + xml[close..];
+        var pointed = program is null ? xml : ReplaceString(xml, "ProgramArguments", program);
+        return workingDirectory is null || pointed is null ? pointed : ReplaceString(pointed, "WorkingDirectory", workingDirectory);
     }
 
     /// <summary>
@@ -153,8 +159,8 @@ public static class RuntimeDoctor
             .Select(plist => (Plist: plist, Label: Path.GetFileNameWithoutExtension(plist)))
             .Where(agent => agent.Label == jobsLabel || agent.Label.StartsWith("com.rtkelly.rig.", StringComparison.Ordinal) && !agent.Label.EndsWith(".preview", StringComparison.Ordinal))
             .Order()
-            .Select(agent => new InstalledAgent(agent.Label, agent.Plist, Plist.ProgramArguments(File.ReadAllText(agent.Plist))))
-            .Where(agent => agent.Arguments.Count > 0)];
+            .Select(agent => Read(agent.Label, agent.Plist))
+            .Where(agent => agent.Arguments.Count > 0 || agent.Unreadable is not null)];
     }
 
     /// <summary>
@@ -164,9 +170,58 @@ public static class RuntimeDoctor
     public static string? Target(InstalledAgent agent, string root, bool launchExists)
     {
         ArgumentNullException.ThrowIfNull(agent);
-        var program = agent.Arguments[0];
+        if (agent.Arguments is not [var program, ..])
+        {
+            return null;
+        }
+
         var target = RuntimeManager.AgentCommand([program], root, macOs: true, _ => launchExists)[0];
         return target == program ? null : target;
+    }
+
+    /// <summary>
+    /// The folder <paramref name="agent"/> should start in: the launch folder when it starts inside a runtime copy that
+    /// install prunes (one named for its commit, or <c>current</c>, which points at one); null otherwise. launchd cannot
+    /// start an agent whose working folder is gone.
+    /// </summary>
+    public static string? WorkingTarget(InstalledAgent agent, string root)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        if (agent.WorkingDirectory is not { Length: > 0 } folder)
+        {
+            return null;
+        }
+
+        var resolved = PathResolution.Resolve(folder);
+        var runtime = PathResolution.Resolve(root);
+        var launch = RuntimeManager.LaunchFolder(root);
+        var prunable = PathResolution.IsUnder(resolved, runtime)
+            && !PathResolution.Same(resolved, runtime)
+            && !PathResolution.IsUnder(resolved, PathResolution.Resolve(launch));
+        return prunable ? launch : null;
+    }
+
+    // One agent's plist; a file that cannot be read or parsed is kept, with why, rather than hiding the others.
+    private static InstalledAgent Read(string label, string plist)
+    {
+        try
+        {
+            var parsed = XDocument.Parse(File.ReadAllText(plist));
+            return new InstalledAgent(label, plist, Plist.ProgramArguments(parsed), Plist.Text(parsed, "WorkingDirectory"));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or XmlException)
+        {
+            return new InstalledAgent(label, plist, [], Unreadable: error.Message);
+        }
+    }
+
+    // The first <string> after the top-level <key>key</key>, replaced; null when there is none.
+    private static string? ReplaceString(string xml, string key, string value)
+    {
+        var at = xml.IndexOf($"<key>{key}</key>", StringComparison.Ordinal);
+        var open = at < 0 ? -1 : xml.IndexOf("<string>", at, StringComparison.Ordinal);
+        var close = open < 0 ? -1 : xml.IndexOf("</string>", open, StringComparison.Ordinal);
+        return close < 0 ? null : xml[..(open + "<string>".Length)] + SecurityElement.Escape(value) + xml[close..];
     }
 
     private static IEnumerable<RuntimeFinding> Signing(SigningState? state) => state switch
@@ -212,19 +267,41 @@ public static class RuntimeDoctor
 
     private static IEnumerable<RuntimeFinding> Agents(RuntimeFacts facts)
     {
+        var agents = facts.Agents ?? [];
+        var unreadable = agents.Where(agent => agent.Unreadable is not null).Select(agent => new RuntimeFinding(
+            "agent-unreadable",
+            RuntimeSeverity.Warn,
+            agent.Label,
+            $"Its plist could not be read ({agent.Unreadable}), so what it starts is unknown.",
+            $"check {agent.Plist}, or reinstall it (rig jobs install, or rig tools install)",
+            false));
         if (facts.Launch is not { Exists: true } launch)
         {
-            return [];
+            return unreadable;
         }
 
-        return (facts.Agents ?? []).Where(agent => Target(agent, facts.Root, launchExists: true) is not null).Select(agent => new RuntimeFinding(
+        var program = agents.Where(agent => Target(agent, facts.Root, launchExists: true) is not null).Select(agent => new RuntimeFinding(
             "agent-not-launch",
             RuntimeSeverity.Warn,
             agent.Label,
             $"It starts {agent.Arguments[0]}, not the launch copy {launch.Rig}, so a grant on the launch copy does not reach it.",
             Install,
             true));
+        var folder = agents.Where(agent => WorkingTarget(agent, facts.Root) is not null).Select(agent => new RuntimeFinding(
+            "agent-workdir-copy",
+            RuntimeSeverity.Warn,
+            agent.Label,
+            $"It starts in {agent.WorkingDirectory}, a runtime copy install prunes, so launchd cannot start it once that copy is gone.",
+            Install,
+            true));
+        return [.. unreadable, .. program, .. folder];
     }
+
+    private static IEnumerable<RuntimeFinding> Lingering(RuntimeFacts facts) => facts.LingeringJob is { } label
+        ? [new("accessibility-job-lingering", RuntimeSeverity.Warn, label,
+            $"launchctl bootout did not finish within {AccessibilityHandoff.UnloadWait.TotalSeconds:0}s; its plist and log are deleted, but launchd may still hold the job.",
+            $"launchctl bootout gui/$(id -u)/{label}", false)]
+        : [];
 
     private static IEnumerable<RuntimeFinding> Accessibility(RuntimeFacts facts, string current) => facts.Accessibility switch
     {

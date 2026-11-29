@@ -5,6 +5,7 @@ using Rig.Core.Jobs;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Runtime;
+using Rig.Core.Skills;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 
@@ -989,7 +990,9 @@ public sealed class RuntimeCommandTests : IDisposable
         _ = Directory.CreateDirectory(copy);
         File.WriteAllText(Path.Join(copy, RuntimeManager.InstalledName), "{}");
         File.WriteAllText(Path.Join(Root, RuntimeManager.StateName), $$"""{"current": "{{Short}}", "previous": null, "repo": "/repo"}""");
-        Directory.CreateSymbolicLink(RuntimeManager.CurrentLink(Root), copy);
+
+        // A junction on Windows, which needs no Developer Mode.
+        new SystemDirectoryLinker().Link(RuntimeManager.CurrentLink(Root), copy);
         var launch = RuntimeManager.LaunchFolder(Root);
         _ = Directory.CreateDirectory(RuntimeManager.PublishedFolder(launch));
         File.WriteAllText(LaunchRig, "");
@@ -997,7 +1000,7 @@ public sealed class RuntimeCommandTests : IDisposable
     }
 
     /// <summary>A rig LaunchAgent plist, as <c>tools install</c> writes one, starting <paramref name="program"/>.</summary>
-    private static string Agent(MacRig mac, string label, string program)
+    private static string Agent(MacRig mac, string label, string program, string workingDirectory = "/code")
     {
         var plist = Path.Join(mac.Agents, label + ".plist");
         File.WriteAllText(plist, $"""
@@ -1012,6 +1015,8 @@ public sealed class RuntimeCommandTests : IDisposable
                 <string>{program}</string>
                 <string>web</string>
               </array>
+              <key>WorkingDirectory</key>
+              <string>{workingDirectory}</string>
             </dict>
             </plist>
             """);
@@ -1243,6 +1248,26 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Contains(mac.Proc.Requests, request => request.Argv is ["launchctl", "bootstrap", _, var path] && path == plist);
         Assert.Contains($"Pointed com.rtkelly.rig.web at {LaunchRig} and reloaded it.", output, StringComparison.Ordinal);
         Assert.Contains("Fixed: agent-not-launch (com.rtkelly.rig.web)", output, StringComparison.Ordinal);
+        Assert.EndsWith("Runtime: no open findings.\n", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Install_moves_an_agent_out_of_a_copy_it_would_prune_in_the_same_write()
+    {
+        Installed();
+        var mac = Mac();
+        var old = Path.Join(Root, "aaaaaaaaaaaa");
+        var launch = RuntimeManager.LaunchFolder(Root);
+        var plist = Agent(mac, LaunchdJobsAgent.Label, LaunchRig, old);
+        var before = await File.ReadAllTextAsync(plist, TestContext.Current.CancellationToken);
+
+        var exit = await Install(mac);
+
+        var output = _out.ToString();
+        Assert.True(exit == 0, output);
+        Assert.Equal(before.Replace($"<string>{old}</string>", $"<string>{launch}</string>", StringComparison.Ordinal), await File.ReadAllTextAsync(plist, TestContext.Current.CancellationToken));
+        Assert.Contains($"Pointed {LaunchdJobsAgent.Label} at the working folder {launch} and reloaded it.", output, StringComparison.Ordinal);
+        Assert.Contains($"Fixed: agent-workdir-copy ({LaunchdJobsAgent.Label})", output, StringComparison.Ordinal);
         Assert.EndsWith("Runtime: no open findings.\n", output, StringComparison.Ordinal);
     }
 

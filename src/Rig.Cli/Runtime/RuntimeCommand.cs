@@ -233,13 +233,18 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         }
 
         await RepointAsync(mac, found, cancellationToken).ConfigureAwait(false);
-        var accessibility = (found.Accessibility, found.AccessibilityDetail);
+        var accessibility = new AccessibilityAnswer(found.Accessibility, found.AccessibilityDetail, found.LingeringJob);
         if (found.Accessibility == AccessibilityState.Untrusted && found.Launch is { } launch)
         {
             accessibility = await RequestAccessibilityAsync(mac, launch.Rig, cancellationToken).ConfigureAwait(false);
         }
 
-        var remaining = RuntimeDoctor.Plan(Gather() with { Accessibility = accessibility.Item1, AccessibilityDetail = accessibility.Item2 });
+        var remaining = RuntimeDoctor.Plan(Gather() with
+        {
+            Accessibility = accessibility.State,
+            AccessibilityDetail = accessibility.Detail,
+            LingeringJob = accessibility.Lingering,
+        });
         return (acted, remaining);
     }
 
@@ -386,17 +391,17 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             return facts;
         }
 
-        var (state, detail) = await HandoffAsync(mac, launch.Rig, AccessibilityHandoff.CheckMode, CheckWait, cancellationToken).ConfigureAwait(false);
-        return facts with { Accessibility = state, AccessibilityDetail = detail };
+        var answer = await HandoffAsync(mac, launch.Rig, AccessibilityHandoff.CheckMode, CheckWait, cancellationToken).ConfigureAwait(false);
+        return facts with { Accessibility = answer.State, AccessibilityDetail = answer.Detail, LingeringJob = answer.Lingering };
     }
 
     // From a terminal, has macOS ask on the launch copy's behalf and waits for the switch; otherwise says how to.
-    private async Task<(AccessibilityState, string)> RequestAccessibilityAsync(RuntimeMac mac, string rig, CancellationToken cancellationToken)
+    private async Task<AccessibilityAnswer> RequestAccessibilityAsync(RuntimeMac mac, string rig, CancellationToken cancellationToken)
     {
         if (!mac.Interactive())
         {
             await output.WriteLineAsync("Accessibility: the launch copy is not trusted; rerun `rig runtime install` from a terminal and macOS will ask.".AsMemory(), cancellationToken).ConfigureAwait(false);
-            return (AccessibilityState.Untrusted, string.Empty);
+            return new(AccessibilityState.Untrusted, string.Empty, null);
         }
 
         var deadline = mac.PromptWait + HandoffSlack;
@@ -406,36 +411,38 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             cancellationToken).ConfigureAwait(false);
         var answer = await HandoffAsync(mac, rig, AccessibilityHandoff.PromptMode, deadline, cancellationToken).ConfigureAwait(false);
         await output.WriteLineAsync(
-            (answer.Item1 == AccessibilityState.Trusted
+            (answer.State == AccessibilityState.Trusted
                 ? "Accessibility: granted."
                 : $"Accessibility: not granted yet. Switch rig on in System Settings > Privacy & Security > Accessibility (`open \"{AccessibilitySettings}\"`).").AsMemory(),
             cancellationToken).ConfigureAwait(false);
         return answer;
     }
 
-    private async Task<(AccessibilityState, string)> HandoffAsync(RuntimeMac mac, string rig, string mode, TimeSpan deadline, CancellationToken cancellationToken)
+    private async Task<AccessibilityAnswer> HandoffAsync(RuntimeMac mac, string rig, string mode, TimeSpan deadline, CancellationToken cancellationToken)
     {
         try
         {
             var spec = mac.LaunchSpec();
             var handoff = new AccessibilityHandoff(await mac.Launchd(cancellationToken).ConfigureAwait(false), host.Clock, mac.Poll);
             var report = await handoff.RunAsync(rig, mode, spec.WorkingDirectory, spec.Environment, spec.LogDir, deadline, cancellationToken).ConfigureAwait(false);
-            return report.Trusted switch
+            var (state, detail) = report.Trusted switch
             {
                 true => (AccessibilityState.Trusted, string.Empty),
                 false => (AccessibilityState.Untrusted, string.Empty),
                 _ when report.Exited => (AccessibilityState.NoAnswer, $"it exited without one. {report.Output.Trim()}".Trim()),
                 _ => (AccessibilityState.NoAnswer, $"nothing within {deadline.TotalSeconds:0}s. {report.Output.Trim()}".Trim()),
             };
+            return new(state, detail, report.Lingering);
         }
         catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)
         {
-            return (AccessibilityState.NoAnswer, error.Message);
+            return new(AccessibilityState.NoAnswer, error.Message, null);
         }
     }
 
-    // Points each installed rig agent that starts another copy at the launch copy. A loaded agent is reloaded; one the user
-    // unloaded only has its plist changed, so this never starts an agent that was stopped.
+    // Points each installed rig agent that starts another copy, or starts in one install prunes, at the launch copy, program
+    // and working folder in one write. A loaded agent is reloaded; one the user unloaded only has its plist changed, so this
+    // never starts an agent that was stopped.
     private async Task RepointAsync(RuntimeMac mac, RuntimeFacts facts, CancellationToken cancellationToken)
     {
         if (facts.Launch is not { Exists: true })
@@ -443,20 +450,29 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             return;
         }
 
-        var due = (facts.Agents ?? []).Select(agent => (Agent: agent, Target: RuntimeDoctor.Target(agent, host.Root, launchExists: true))).Where(pair => pair.Target is not null).ToList();
+        var due = (facts.Agents ?? [])
+            .Select(agent => (Agent: agent, Program: RuntimeDoctor.Target(agent, host.Root, launchExists: true), Folder: RuntimeDoctor.WorkingTarget(agent, host.Root)))
+            .Where(pair => pair.Program is not null || pair.Folder is not null)
+            .ToList();
         if (due.Count == 0)
         {
             return;
         }
 
         var launchd = await mac.Launchd(cancellationToken).ConfigureAwait(false);
-        foreach (var (agent, target) in due)
+        foreach (var (agent, program, folder) in due)
         {
+            var target = (program, folder) switch
+            {
+                (null, _) => $"the working folder {folder}",
+                (_, null) => program,
+                _ => $"{program}, starting in {folder}",
+            };
             try
             {
-                if (RuntimeDoctor.Repoint(await File.ReadAllTextAsync(agent.Plist, cancellationToken).ConfigureAwait(false), target!) is not { } updated)
+                if (RuntimeDoctor.Repoint(await File.ReadAllTextAsync(agent.Plist, cancellationToken).ConfigureAwait(false), program, folder) is not { } updated)
                 {
-                    await output.WriteLineAsync($"Left {agent.Label} alone: its plist has no ProgramArguments to change.".AsMemory(), cancellationToken).ConfigureAwait(false);
+                    await output.WriteLineAsync($"Left {agent.Label} alone: its plist has no ProgramArguments or WorkingDirectory to change.".AsMemory(), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -698,4 +714,10 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
 
         return null;
     }
+
+    /// <summary>What one Accessibility handoff found.</summary>
+    /// <param name="State">The launch copy's trust.</param>
+    /// <param name="Detail">What the job wrote when it gave no verdict.</param>
+    /// <param name="Lingering">The job's label when its bootout did not finish in time.</param>
+    private sealed record AccessibilityAnswer(AccessibilityState State, string Detail, string? Lingering);
 }

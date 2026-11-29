@@ -187,12 +187,12 @@ public sealed class RuntimeDoctorTests : IDisposable
     }
 
     [Fact]
-    public void Installed_agents_are_rig_agents_with_arguments_previews_left_out()
+    public void Installed_agents_are_rig_agents_with_arguments_or_unreadable_previews_left_out()
     {
         var dir = _temp.Folder("agents");
         static string Plist(string program) =>
             $"<?xml version=\"1.0\"?><plist><dict><key>ProgramArguments</key><array><string>{program}</string></array></dict></plist>";
-        File.WriteAllText(Path.Join(dir, "com.rtkelly.rig.web.plist"), Plist("/b/rig"));
+        File.WriteAllText(Path.Join(dir, "com.rtkelly.rig.web.plist"), Plist("/b/rig").Replace("</dict>", "<key>WorkingDirectory</key><string>/b</string></dict>", StringComparison.Ordinal));
         File.WriteAllText(Path.Join(dir, LaunchdJobsAgent.Label + ".plist"), Plist("/a/rig"));
         File.WriteAllText(Path.Join(dir, "com.rtkelly.rig.web.preview.plist"), Plist("/c/rig"));
         File.WriteAllText(Path.Join(dir, "com.rtkelly.rig.broken.plist"), "not xml");
@@ -200,8 +200,75 @@ public sealed class RuntimeDoctorTests : IDisposable
 
         var agents = RuntimeDoctor.InstalledAgents(dir, LaunchdJobsAgent.Label);
 
-        Assert.Equal(["com.rtkelly.rig.web", LaunchdJobsAgent.Label], agents.Select(agent => agent.Label));
-        Assert.Equal(["/b/rig"], agents[0].Arguments);
+        Assert.Equal(["com.rtkelly.rig.broken", "com.rtkelly.rig.web", LaunchdJobsAgent.Label], agents.Select(agent => agent.Label));
+        Assert.Empty(agents[0].Arguments);
+        Assert.NotNull(agents[0].Unreadable);
+        Assert.Equal(["/b/rig"], agents[1].Arguments);
+        Assert.Equal("/b", agents[1].WorkingDirectory);
+        Assert.Null(agents[1].Unreadable);
+        Assert.Null(agents[2].WorkingDirectory);
         Assert.Empty(RuntimeDoctor.InstalledAgents(Path.Join(dir, "missing"), LaunchdJobsAgent.Label));
+    }
+
+    [Fact]
+    public void An_unreadable_agent_is_reported_without_hiding_the_others()
+    {
+        var broken = new InstalledAgent("com.rtkelly.rig.broken", "broken.plist", [], Unreadable: "Data at the root level is invalid.");
+        var copy = new InstalledAgent("com.rtkelly.rig.web", "web.plist", [CopyRig, "web"]);
+
+        var findings = RuntimeDoctor.Plan(Healthy(broken, copy));
+
+        Assert.Equal(["agent-unreadable", "agent-not-launch"], findings.Select(finding => finding.Id));
+        Assert.Contains("Data at the root level is invalid.", findings[0].Message, StringComparison.Ordinal);
+        Assert.False(findings[0].InstallFixes);
+        Assert.Null(RuntimeDoctor.Target(broken, Root, launchExists: true));
+    }
+
+    [Fact]
+    public void An_agent_starting_in_a_prunable_copy_should_start_in_the_launch_folder()
+    {
+        var launch = RuntimeManager.LaunchFolder(Root);
+        var old = new InstalledAgent(LaunchdJobsAgent.Label, "jobs.plist", [LaunchRig, "jobs"], Path.Join(Root, "aaaaaaaaaaaa"));
+        var current = new InstalledAgent("com.rtkelly.rig.web", "web.plist", [LaunchRig, "web"], RuntimeManager.CurrentLink(Root));
+        var fine = new InstalledAgent("com.rtkelly.rig.ok", "ok.plist", [LaunchRig, "ok"], launch);
+        var elsewhere = new InstalledAgent("com.rtkelly.rig.code", "code.plist", [LaunchRig, "code"], "/code");
+
+        var findings = RuntimeDoctor.Plan(Healthy(old, current, fine, elsewhere));
+
+        Assert.Equal(["agent-workdir-copy", "agent-workdir-copy"], findings.Select(finding => finding.Id));
+        Assert.Equal([LaunchdJobsAgent.Label, "com.rtkelly.rig.web"], findings.Select(finding => finding.Subject));
+        Assert.True(findings[0].InstallFixes);
+        Assert.Equal(launch, RuntimeDoctor.WorkingTarget(old, Root));
+        Assert.Null(RuntimeDoctor.WorkingTarget(fine, Root));
+        Assert.Null(RuntimeDoctor.WorkingTarget(elsewhere, Root));
+        Assert.Null(RuntimeDoctor.WorkingTarget(old with { WorkingDirectory = Root }, Root));
+        Assert.Null(RuntimeDoctor.WorkingTarget(old with { WorkingDirectory = null }, Root));
+    }
+
+    [Fact]
+    public void Repoint_changes_the_working_folder_with_the_program_or_alone()
+    {
+        var old = new JobsAgentSpec(CopyRig, Path.Join(Root, Short), _temp.Path, new Dictionary<string, string> { ["PATH"] = "/usr/bin" });
+        var xml = new UTF8Encoding(false).GetString(LaunchdJobsAgent.Plist(old));
+        var launch = RuntimeManager.LaunchFolder(Root);
+
+        var both = RuntimeDoctor.Repoint(xml, LaunchRig, launch);
+        var folderOnly = RuntimeDoctor.Repoint(xml, null, launch);
+
+        Assert.Equal(xml.Replace($"<string>{CopyRig}</string>", $"<string>{LaunchRig}</string>", StringComparison.Ordinal)
+            .Replace($"<string>{old.WorkingDirectory}</string>", $"<string>{launch}</string>", StringComparison.Ordinal), both);
+        Assert.Equal(xml.Replace($"<string>{old.WorkingDirectory}</string>", $"<string>{launch}</string>", StringComparison.Ordinal), folderOnly);
+        Assert.Null(RuntimeDoctor.Repoint("<plist><dict><key>Label</key><string>x</string></dict></plist>", null, launch));
+    }
+
+    [Fact]
+    public void A_lingering_accessibility_job_is_reported_with_its_bootout()
+    {
+        var finding = Assert.Single(RuntimeDoctor.Plan(Healthy() with { LingeringJob = "dev.rtkelly.rig.accessibility.abc" }));
+
+        Assert.Equal("accessibility-job-lingering", finding.Id);
+        Assert.Equal("dev.rtkelly.rig.accessibility.abc", finding.Subject);
+        Assert.EndsWith("/dev.rtkelly.rig.accessibility.abc", finding.Fix, StringComparison.Ordinal);
+        Assert.False(finding.InstallFixes);
     }
 }
