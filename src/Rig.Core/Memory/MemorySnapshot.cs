@@ -48,6 +48,12 @@ public sealed record SystemMemory(
     PressureLevel Pressure,
     string OsVersion);
 
+/// <summary>The kernel's pressure figures alone, read without a process scan.</summary>
+/// <param name="TotalBytes">Installed memory.</param>
+/// <param name="FreePercent">The kernel's free-memory percentage; null when it cannot be read.</param>
+/// <param name="Pressure">The kernel's pressure level.</param>
+public sealed record KernelPressure(long TotalBytes, int? FreePercent, PressureLevel Pressure);
+
 /// <summary>Everything one probe read: the machine figures and every process it could measure.</summary>
 /// <param name="System">The machine-wide figures.</param>
 /// <param name="Processes">The processes whose footprint was readable.</param>

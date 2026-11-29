@@ -596,8 +596,8 @@ public sealed class ChromeTabsCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true, "list rank prune group saved-groups install uninstall")]
-    [InlineData(true, false, "list rank prune group")]
+    [InlineData(true, true, "list rank prune group relieve saved-groups install uninstall")]
+    [InlineData(true, false, "list rank prune group relieve")]
     [InlineData(false, false, "")]
     public void Traces_and_organise_are_always_here_and_the_driver_commands_only_with_a_driver(bool driver, bool windows, string more)
     {
