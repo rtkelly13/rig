@@ -248,6 +248,7 @@
     {"Id": "cs:runtime","Capability": "runtime","Owner": "cs:runtime","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:runtime install","Capability": "runtime install","Owner": "cs:runtime install","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:runtime rollback","Capability": "runtime rollback","Owner": "cs:runtime rollback","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:runtime signing-setup","Capability": "runtime signing-setup","Owner": "cs:runtime signing-setup","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:runtime status","Capability": "runtime status","Owner": "cs:runtime status","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:skills","Capability": "skills","Owner": "cs:skills","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:skills activate","Capability": "skills activate","Owner": "cs:skills activate","Platforms": ["linux","macos","windows"],"AliasTo": null},
