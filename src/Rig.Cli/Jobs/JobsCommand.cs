@@ -24,6 +24,8 @@ namespace Rig.Cli.Jobs;
 /// <param name="InstallTarget">Resolves and validates the stable task targets before registration, for a launcher and an optional pythonw.</param>
 /// <param name="UserId">The interactive identity used by the tasks.</param>
 /// <param name="MissingRig">The published <c>rig</c> the tasks would point at when it does not exist, else null.</param>
+/// <param name="Agent">The tick agent on macOS or Linux; null on Windows, which has <paramref name="Tasks"/>.</param>
+/// <param name="AgentSpec">What <paramref name="Agent"/> should run; read only when there is an agent.</param>
 internal sealed record JobsHost(
     string JobsDir,
     Func<IReadOnlyList<Job>> Jobs,
@@ -39,7 +41,9 @@ internal sealed record JobsHost(
     string TracesDir,
     Func<JobsLauncher, string?, CancellationToken, Task<JobsInstallTarget>> InstallTarget,
     Func<string> UserId,
-    Func<string?> MissingRig);
+    Func<string?> MissingRig,
+    IJobsAgent? Agent = null,
+    Func<JobsAgentSpec>? AgentSpec = null);
 
 /// <summary>
 /// <c>rig jobs</c>: the coordinator's runs and task installation. The table is padded to its widest cell rather than wrapped at 80 columns.
@@ -82,20 +86,28 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
             parsed.GetValue(dryRun),
             parsed.GetValue(scheduled)));
 
-        var uninstall = new Command("uninstall", "Remove the coordinator's scheduled tasks.");
+        var uninstall = new Command("uninstall", "Remove the coordinator's scheduled tasks (Windows), LaunchAgent (macOS) or timer (Linux).");
         uninstall.SetAction((_, cancellationToken) => Uninstall(cancellationToken));
 
-        var noStart = new Option<bool>("--no-start") { Description = "Do not start the display guard now." };
-        var start = new Option<bool>("--start") { Description = "Start the display guard now as well as at logon (the default)." };
+        var noStart = new Option<bool>("--no-start") { Description = "Windows: do not start the display guard now." };
+        var start = new Option<bool>("--start") { Description = "Windows: start the display guard now as well as at logon (the default)." };
         var launcher = new Option<string>("--launcher")
         {
-            Description = "How the tasks start rig: pythonw opens no window; direct needs no Python but flashes a console briefly.",
+            Description = "Windows: how the tasks start rig: pythonw opens no window; direct needs no Python but flashes a console briefly.",
             DefaultValueFactory = _ => "pythonw",
         };
         launcher.AcceptOnlyFromAmong("pythonw", "direct");
-        var pythonw = new Option<string?>("--pythonw") { Description = "The pythonw.exe that starts rig. Default: uv's managed Python." };
-        var install = new Command("install", "Register the Logon, Tick and Display Guard tasks, and retire the separate tasks they replace.") { noStart, start, launcher, pythonw };
-        install.SetAction((parsed, cancellationToken) => Install(
+        var pythonw = new Option<string?>("--pythonw") { Description = "Windows: the pythonw.exe that starts rig. Default: uv's managed Python." };
+        var installDryRun = new Option<bool>("--dry-run") { Description = "macOS and Linux: print the files install would write, and change nothing." };
+        var install = new Command(
+            "install",
+            "Windows: register the Logon, Tick and Display Guard tasks, and retire the separate tasks they replace. "
+            + "macOS: load the tick LaunchAgent, which starts the runtime launch folder's rig so an Accessibility grant survives installs. "
+            + "Linux: enable a systemd user timer for the tick.") { noStart, start, launcher, pythonw, installDryRun };
+        install.SetAction((parsed, cancellationToken) => host.Agent is { } agent
+            ? InstallAgent(agent, parsed.GetValue(installDryRun), cancellationToken)
+            : Install(
+            parsed.GetValue(installDryRun),
             !parsed.GetValue(noStart),
             parsed.GetRequiredValue(launcher) == "direct" ? JobsLauncher.Direct : JobsLauncher.Pythonw,
             parsed.GetValue(pythonw),
@@ -121,11 +133,17 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
 
     private string LogsDir => JobState.LogsDir(host.JobsDir);
 
-    private async Task<int> Install(bool start, JobsLauncher launcher, string? pythonw, CancellationToken cancellationToken)
+    private async Task<int> Install(bool dryRun, bool start, JobsLauncher launcher, string? pythonw, CancellationToken cancellationToken)
     {
+        if (dryRun)
+        {
+            await output.WriteLineAsync("jobs install --dry-run is macOS and Linux only. Nothing was changed.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
         if (host.Tasks is not { } tasks)
         {
-            await output.WriteLineAsync("jobs install requires Windows.", cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync("jobs install has no scheduler here: it supports Windows, macOS and Linux.", cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
@@ -180,11 +198,54 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
         (refuse ? "jobs install refuses: " : "Finding: ") + $"the published rig is missing: {path}. The tasks would point at it. Run `rig runtime install`."
         + (refuse ? " No tasks were changed." : string.Empty);
 
+    // macOS and Linux: one agent for the tick, always at the runtime's fixed path whichever rig runs install.
+    private async Task<int> InstallAgent(IJobsAgent agent, bool dryRun, CancellationToken cancellationToken)
+    {
+        var spec = host.AgentSpec!();
+        if (dryRun)
+        {
+            foreach (var (path, text) in agent.Render(spec))
+            {
+                await output.WriteAsync($"{path}:\n{text}\n", cancellationToken).ConfigureAwait(false);
+            }
+
+            return 0;
+        }
+
+        if (!File.Exists(spec.Rig))
+        {
+            await output.WriteLineAsync(
+                $"jobs install refuses: {spec.Rig} is missing. Run `rig runtime install`. Nothing was changed.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        try
+        {
+            await agent.InstallAsync(spec, cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync(
+                $"Installed {agent.Name}: every {Job.TickMinutes} minutes and at sign-in, it runs {string.Join(' ', spec.Command)}\nLogs: {spec.LogDir}",
+                cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)
+        {
+            await output.WriteLineAsync(error.Message, cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+    }
+
     private async Task<int> Uninstall(CancellationToken cancellationToken)
     {
+        if (host.Agent is { } agent)
+        {
+            var removed = await agent.RemoveAsync(cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync($"{(removed ? "Removed" : "Not installed")} {agent.Name}", cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
         if (host.Tasks is not { } tasks)
         {
-            await output.WriteLineAsync("jobs uninstall requires Windows.", cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync("jobs uninstall has no scheduler here: it supports Windows, macOS and Linux.", cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
@@ -242,6 +303,17 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
             {
                 text.Append("Not registered: ").AppendJoin(", ", missing).Append(". Run `rig jobs install`.\n");
             }
+        }
+
+        if (host.Agent is { } agent)
+        {
+            var spec = host.AgentSpec!();
+            _ = await agent.StateAsync(spec, cancellationToken).ConfigureAwait(false) switch
+            {
+                JobsAgentState.Missing => text.Append("Not installed: ").Append(agent.Name).Append(". Run `rig jobs install`.\n"),
+                JobsAgentState.Elsewhere => text.Append(agent.Name).Append(" starts something other than ").Append(spec.Rig).Append(". Run `rig jobs install`.\n"),
+                _ => text,
+            };
         }
 
         if (host.MissingRig() is { } missingRig)

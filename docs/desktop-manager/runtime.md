@@ -109,18 +109,18 @@ again. Two changes keep one grant valid:
   resolves it to the copy's own `<sha12>` path. Reinstalling the current commit rebuilds a missing
   launch folder and re-signs one that is unsigned.
 
-Point the jobs launch agent at the launch folder. Both `ProgramArguments[0]` and `WorkingDirectory`
-in `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist` should use it:
+`rig jobs install` writes the jobs LaunchAgent, `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist`,
+pointing at the launch folder, and reloads it. Its `ProgramArguments[0]` and `WorkingDirectory` are:
 
 ```text
 ~/Library/Application Support/rig/runtime/launch/rig/rig   jobs run --trigger tick --scheduled
 ~/Library/Application Support/rig/runtime/launch           (WorkingDirectory)
 ```
 
-Reload the agent with `launchctl bootout` and then `launchctl bootstrap`. After that, grant
-Accessibility once to the `rig` in the launch folder. Programs a job starts, such as
-`chrome-tabs organise`, inherit the job's responsible process, so they need no grant of their own.
-`rig web` stays on `current` because it needs no grant.
+`rig jobs install --dry-run` prints the plist without writing it. `rig jobs status` reports an agent
+that starts any other `rig`. After installing, grant Accessibility once to the `rig` in the launch
+folder. Programs a job starts, such as `chrome-tabs organise`, inherit the job's responsible
+process, so they need no grant of their own. `rig web` stays on `current` because it needs no grant.
 
 A tick that starts while the launch folder is being swapped can load files from two versions. The
 swap is a pair of renames, so the window is short. The next tick, 15 minutes later, runs cleanly.

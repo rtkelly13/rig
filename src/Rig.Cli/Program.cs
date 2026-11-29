@@ -493,6 +493,42 @@ internal static class Program
             Path.Join(AppData.Current(), "traces"),
             (launcher, pythonw, ct) => JobsInstallTarget.ResolveAsync(checkout, AppData.Current(), JobRegistry.DefaultPlanPath(Environment.GetEnvironmentVariable("APPDATA"), home, windows), proc, launcher, pythonw, ct),
             WindowsUserId,
-            () => File.Exists(environment.Script("rig")) ? null : environment.Script("rig"));
+            () => File.Exists(environment.Script("rig")) ? null : environment.Script("rig"),
+            JobsAgentFor(home, proc),
+            () => JobsAgentSpecFor(codeRoot, home));
+    }
+
+    // macOS and Linux schedule the tick themselves; Windows has its Task Scheduler tasks. The launchd domain needs `id -u`,
+    // so it is looked up only when the agent is installed or removed, never on a tick.
+    private static IJobsAgent? JobsAgentFor(string home, IProc proc) =>
+        OperatingSystem.IsMacOS()
+            ? new LaunchdJobsAgent(
+                async ct => new Launchd(proc, Launchd.AgentsDirUnder(home), Launchd.GuiDomain(await KnowledgeServerCommand.UserIdAsync(proc, ct).ConfigureAwait(false))),
+                Launchd.AgentsDirUnder(home))
+            : OperatingSystem.IsLinux() ? new SystemdJobsAgent(proc, SystemdJobsAgent.UnitsDir(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"), home)) : null;
+
+    private static readonly string[] AgentInheritedVariables = ["PATH", "LOCALAPPDATA", "XDG_DATA_HOME"];
+
+    // The agent starts the runtime's rig at a path that never changes: on macOS the signed launch folder, so one
+    // Accessibility grant outlives installs; on Linux `current`. The runtime copy sits outside the code tree, so CODE_ROOT
+    // is passed explicitly, and launchd's PATH is too bare for git, gh and uv, so the installer's PATH goes with it. The
+    // app-data overrides go too, so the tick resolves the same runtime and state folder that install did.
+    private static JobsAgentSpec JobsAgentSpecFor(string codeRoot, string home)
+    {
+        var appData = AppData.Current();
+        var runtime = Path.Join(appData, JobsSite.RuntimeFolder);
+        var copy = OperatingSystem.IsMacOS() ? Rig.Core.Runtime.RuntimeManager.LaunchFolder(runtime) : Rig.Core.Runtime.RuntimeManager.CurrentLink(runtime);
+        KeyValuePair<string, string>[] fixedVariables =
+        [
+            new("CODE_ROOT", codeRoot),
+            new("HOME", home),
+            new(JobsSite.TraceHomeVariable, Path.Join(appData, "traces")),
+        ];
+        var inherited = AgentInheritedVariables
+            .Select(name => new KeyValuePair<string, string>(name, Environment.GetEnvironmentVariable(name) ?? string.Empty))
+            .Where(variable => variable.Value.Length > 0);
+        var environment = new Dictionary<string, string>([.. fixedVariables, .. inherited], StringComparer.Ordinal);
+
+        return new JobsAgentSpec(Path.Join(copy, JobsSite.PublishFolder, "rig"), copy, JobState.JobsDir(appData), environment);
     }
 }
