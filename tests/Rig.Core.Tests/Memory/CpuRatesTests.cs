@@ -61,6 +61,32 @@ public sealed class CpuRatesTests
     }
 
     [Fact]
+    public void Swap_out_rates_are_mb_per_awake_minute_between_consecutive_readings()
+    {
+        const long Page = 16384; // 64 pages to the MB
+        static MachineCounters? At(long seconds, long swapOuts) => new MachineCounters(seconds * Second, null, new PagingCounters(0, swapOuts, 0, 0));
+
+        var rates = CpuRates.SwapOutMbPerMinute(
+            [
+                At(0, 0),
+                At(60, 64 * 300), // 300 MB in a minute
+                At(180, 64 * 900), // 600 MB more in two minutes
+                null, // stored without counters
+                At(300, 64 * 1000),
+                Counters(360), // no paging counters
+                At(420, 64 * 1100),
+                At(4100, 64 * 1200), // past an hour
+                At(4160, 64 * 1100), // the counter went backwards
+                At(4220, 64 * 1200), // 100 MB in a minute
+                At(4250, 64 * 1300), // half a minute: too short to say
+            ],
+            Page);
+
+        Assert.Equal([300.0, 300.0, null, null, null, null, null, null, 100.0, null], rates);
+        Assert.Empty(CpuRates.SwapOutMbPerMinute([At(0, 0)], Page));
+    }
+
+    [Fact]
     public void A_snapshot_without_counters_leaves_no_baseline()
     {
         var system = new SystemMemory(1, 0, 0, 0, 0, PressureLevel.Normal, "test");

@@ -76,6 +76,27 @@ public sealed class MemorySampleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Recent_counters_come_oldest_first_with_a_null_for_a_sample_stored_without_them()
+    {
+        var store = new MemorySampleStore(Db, _clock);
+        Assert.Empty(store.RecentCounters(8));
+        var probe = Probe(PressureLevel.Normal, 0, chromeMb: 400, "macOS 27.2.1");
+        Record(store, probe, families: 1, retentionDays: 90);
+        probe.Counters = new MachineCounters(100 * Second, new CpuTicks(1, 1, 1, 1), new PagingCounters(1, 2, 3, 4));
+        Record(store, probe, families: 1, retentionDays: 90);
+        probe.Counters = new MachineCounters(200 * Second, new CpuTicks(1, 1, 1, 1), new PagingCounters(5, 6, 7, 8));
+        Record(store, probe, families: 1, retentionDays: 90);
+
+        var recent = store.RecentCounters(8);
+
+        Assert.Equal(3, recent.Count);
+        Assert.Null(recent[0]);
+        Assert.Equal(new MachineCounters(100 * Second, null, new PagingCounters(1, 2, 3, 4)), recent[1]);
+        Assert.Equal(200 * Second, recent[2]!.AwakeNanoseconds);
+        Assert.Equal([recent[1], recent[2]], store.RecentCounters(2));
+    }
+
+    [Fact]
     public void The_next_sample_diffs_against_the_stored_baseline_and_history_carries_its_cpu()
     {
         var store = new MemorySampleStore(Db, _clock);

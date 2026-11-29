@@ -22,7 +22,7 @@ public sealed class RigDatabaseTests : IDisposable
 
         var state = RigDatabase.Inspect(Db);
         Assert.Equal(RigDatabase.CurrentVersion, state.Version);
-        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_cpu_samples"], state.Applied.Select(m => m.Name));
+        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_cpu_samples", "007_relief_closes"], state.Applied.Select(m => m.Name));
         Assert.All(state.Applied, m => Assert.EndsWith("2026-11-16T10:00:00.000000+00:00", m.AppliedAt, StringComparison.Ordinal));
 
         Assert.Equal(0, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 11, 17, 10, 0, 0, TimeSpan.Zero))));

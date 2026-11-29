@@ -28,6 +28,7 @@ namespace Rig.Cli.Chrome;
 /// <param name="extension">Builds <c>extension</c>, the Linux driver's install and host; null elsewhere.</param>
 /// <param name="pressure">Reads memory for <c>relieve</c>; null where there is no free-memory figure.</param>
 /// <param name="settle">Waits between a <c>relieve</c> batch and the next reading; <see cref="Thread.Sleep(TimeSpan)"/> when null.</param>
+/// <param name="reliefLedger">The tabs <c>relieve</c> closed, for its daily cap; null caps nothing across runs.</param>
 internal sealed class ChromeTabsCommand(
     Func<string, string?> environment,
     string home,
@@ -40,7 +41,8 @@ internal sealed class ChromeTabsCommand(
     TextWriter? error = null,
     Func<Command>? extension = null,
     Func<PressureReading?>? pressure = null,
-    Action<TimeSpan>? settle = null)
+    Action<TimeSpan>? settle = null,
+    ReliefLedger? reliefLedger = null)
 {
     /// <summary>The group's name, shared with the forwarding row.</summary>
     public const string Name = "chrome-tabs";
@@ -74,7 +76,7 @@ internal sealed class ChromeTabsCommand(
             command.Subcommands.Add(Rank(driver));
             command.Subcommands.Add(Prune(driver));
             command.Subcommands.Add(Group(driver));
-            command.Subcommands.Add(new ChromeReliefCommand(driver, pressure, windows, settle ?? Thread.Sleep, Say).Build());
+            command.Subcommands.Add(new ChromeReliefCommand(driver, pressure, windows, settle ?? Thread.Sleep, Say, reliefLedger).Build());
             if (windows)
             {
                 command.Subcommands.Add(SavedGroupsCommand(driver));

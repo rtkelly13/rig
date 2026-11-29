@@ -125,6 +125,33 @@ public sealed class MemorySampleStore(string dbPath, TimeProvider? clock = null)
         return new CpuBaseline(at, counters, processes);
     }
 
+    /// <summary>
+    /// The machine counters of the latest <paramref name="count"/> samples, oldest first; null for a sample stored without
+    /// them. Swap rates over recent intervals come from these.
+    /// </summary>
+    public IReadOnlyList<MachineCounters?> RecentCounters(int count)
+    {
+        using var connection = RigDatabase.Open(dbPath, _clock);
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT awake_ns, swap_ins, swap_outs, compressions, decompressions FROM memory_samples ORDER BY id DESC LIMIT $count";
+        command.Parameters.AddWithValue("$count", count);
+        using var reader = command.ExecuteReader();
+        var counters = new List<MachineCounters?>();
+        while (reader.Read())
+        {
+            counters.Add(reader.IsDBNull(0)
+                ? null
+                : new MachineCounters(
+                    reader.GetInt64(0),
+                    null,
+                    reader.IsDBNull(1) ? null : new PagingCounters(reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4))));
+        }
+
+        counters.Reverse();
+        return counters;
+    }
+
     /// <summary>The last <paramref name="days"/> local days that hold samples, oldest first, each with its <paramref name="top"/> largest and busiest families.</summary>
     public IReadOnlyList<MemoryDay> History(int days, int top)
     {

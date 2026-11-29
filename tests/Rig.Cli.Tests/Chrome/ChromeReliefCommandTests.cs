@@ -11,7 +11,7 @@ namespace Rig.Cli.Tests.Chrome;
 /// <c>rig chrome-tabs relieve</c> over a fake session and a fixed memory reading. <see cref="PressureRelief"/>'s own tests
 /// hold the policy; these check the wiring: when Chrome is opened, what an unattended run holds, the exit codes.
 /// </summary>
-public sealed class ChromeReliefCommandTests
+public sealed class ChromeReliefCommandTests : IDisposable
 {
     // One 10 GB machine; one window whose active tab is protected and whose other three tabs are title-only (tier 2), biggest last.
     private static readonly ChromeWindow Window = new(
@@ -34,6 +34,7 @@ public sealed class ChromeReliefCommandTests
     private readonly List<string> _lines = [];
     private readonly List<TimeSpan> _settles = [];
     private readonly Queue<PressureReading?> _readings = new();
+    private readonly TempDir _temp = new();
     private ChromeWindow _window = Window;
     private int _opens;
     private long _foreground;
@@ -59,6 +60,8 @@ public sealed class ChromeReliefCommandTests
             new FakeGitHub(),
             () => UrlOwners.None);
 
+    public void Dispose() => _temp.Dispose();
+
     private PressureReading? Next() => _readings.Count > 1 ? _readings.Dequeue() : _readings.Peek();
 
     private void Free(params int[] percents)
@@ -69,8 +72,10 @@ public sealed class ChromeReliefCommandTests
         }
     }
 
+    private ReliefLedger Ledger => new(Path.Join(_temp.Path, "rig.db"));
+
     private async Task<int> Relieve(bool pressure = true, bool holdForeground = false, params string[] args) =>
-        await new ChromeReliefCommand(Driver(), pressure ? Next : null, holdForeground, _settles.Add, _lines.Add)
+        await new ChromeReliefCommand(Driver(), pressure ? Next : null, holdForeground, _settles.Add, _lines.Add, Ledger)
             .Build()
             .Parse(args)
             .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
@@ -107,6 +112,55 @@ public sealed class ChromeReliefCommandTests
         Assert.Equal([TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3)], _settles);
         Assert.Equal(1, _opens);
         Assert.Equal("Back at the target. Closed 3 tabs, 1.07 GB", _lines[^1]);
+    }
+
+    [Fact]
+    public async Task Distress_opens_chrome_at_a_healthy_free_level_closes_its_budget_and_records_it()
+    {
+        // 40% free is above the target, but the machine wrote 2 GB a minute to swap since the last sample.
+        _readings.Enqueue(new PressureReading(10_000, 40, false, [300, 2000]));
+
+        Assert.Equal(0, await Relieve(args: ["--unattended", "--distress-closes", "2"]));
+
+        Assert.Equal(1, _opens);
+        Assert.Equal(["Large", "Medium"], _actions.Closed.Select(tab => tab.Name));
+        Assert.Equal(2, Ledger.ClosedInLastDay());
+        Assert.StartsWith("Closed this tick's 2 tabs for distress", _lines[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Once_the_day_is_spent_a_run_closes_nothing()
+    {
+        Ledger.Record(36, ReliefTrigger.Free);
+        Free(10);
+
+        Assert.Equal(0, await Relieve());
+
+        Assert.Empty(_actions.Closed);
+        Assert.Equal("Reached the cap of 36 tabs a day (36 closed in the last 24 hours)", _lines[^1]);
+    }
+
+    [Fact]
+    public async Task An_unreadable_ledger_counts_as_a_spent_day()
+    {
+        Directory.CreateDirectory(Path.Join(_temp.Path, "rig.db")); // a directory where the database should be
+        Free(10);
+
+        Assert.Equal(0, await Relieve());
+
+        Assert.Empty(_actions.Closed);
+        Assert.StartsWith("Could not read today's closes from rig.db", _lines[^2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Calm_must_sit_below_distress()
+    {
+        Free(10);
+
+        Assert.Equal(2, await Relieve(args: ["--distress-mb-per-minute", "500", "--calm-mb-per-minute", "500"]));
+
+        Assert.Equal(["--calm-mb-per-minute must be below --distress-mb-per-minute."], _lines);
+        Assert.Equal(0, _opens);
     }
 
     [Fact]
@@ -187,6 +241,10 @@ public sealed class ChromeReliefCommandTests
     [InlineData("--batch", "0")]
     [InlineData("--max-closes", "201")]
     [InlineData("--settle-seconds", "121")]
+    [InlineData("--distress-mb-per-minute", "0")]
+    [InlineData("--calm-mb-per-minute", "-1")]
+    [InlineData("--distress-closes", "0")]
+    [InlineData("--daily-closes", "1001")]
     public void Out_of_range_options_are_refused(string option, string value)
     {
         var command = new ChromeReliefCommand(Driver(), Next, false, _settles.Add, _lines.Add).Build();

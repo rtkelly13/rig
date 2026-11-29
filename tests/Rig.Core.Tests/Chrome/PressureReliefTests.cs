@@ -12,6 +12,9 @@ public sealed class PressureReliefTests
 
     private static PressureReading Free(int? percent, bool critical = false) => new(TotalMb, percent, critical);
 
+    // A healthy free level (above the target) with the machine swapping out at these rates, oldest first.
+    private static PressureReading Swapping(params double?[] rates) => new(TotalMb, 35, false, rates);
+
     private static RankedTab Item(int id, int score, double mb, string protectedBy = "", bool selected = false, long age = 1, IReadOnlyList<string>? alerts = null) =>
         new(
             new ChromeTab(new RuntimeId([id]), 100, id, $"tab {id}", $"tab {id}", selected, false, true, false) { MemoryMb = mb, Alerts = alerts ?? [] },
@@ -54,6 +57,28 @@ public sealed class PressureReliefTests
     public void Shortfall_starts_at_the_start_and_runs_to_the_target(int? free, bool critical, bool started, double expected)
     {
         Assert.Equal(expected, PressureRelief.Shortfall(Free(free, critical), Options, started));
+    }
+
+    [Theory]
+    [InlineData(new double[0], false)] // no rates: never distress
+    [InlineData(new[] { 1500.0 }, true)] // at the distress threshold
+    [InlineData(new[] { 1499.0 }, false)]
+    [InlineData(new[] { 2000.0, 700.0 }, true)] // between the thresholds after a distress: carries on
+    [InlineData(new[] { 500.0, 700.0 }, false)] // between them from calm: does not start
+    [InlineData(new[] { 2000.0, 700.0, 599.0 }, false)] // below calm: ends
+    [InlineData(new[] { 2000.0, 599.0, 700.0 }, false)] // and stays ended until the threshold again
+    [InlineData(new[] { 2000.0, -1.0, 700.0 }, false)] // a missing rate (-1 here) ends it too
+    public void Distress_starts_at_its_threshold_and_ends_below_calm(double[] rates, bool expected)
+    {
+        Assert.Equal(expected, PressureRelief.Distressed(Swapping([.. rates.Select(rate => rate < 0 ? (double?)null : rate)]), Options));
+    }
+
+    [Fact]
+    public void A_missing_rate_now_is_never_distress()
+    {
+        Assert.False(PressureRelief.Distressed(Swapping(5000, null), Options));
+        Assert.False(PressureRelief.Distressed(Free(35), Options));
+        Assert.Null(Free(35).SwapOutNow);
     }
 
     [Fact]
@@ -103,6 +128,55 @@ public sealed class PressureReliefTests
     {
         Assert.Equal("free 18% of 9.77 GB, critical", PressureRelief.Describe(Free(18, critical: true)));
         Assert.Equal("free unknown of 9.77 GB", PressureRelief.Describe(Free(null)));
+        Assert.Equal("free 35% of 9.77 GB, swapping out 1.46 GB/min", PressureRelief.Describe(Swapping(100, 1500)));
+    }
+
+    [Fact]
+    public void Without_distress_the_line_says_how_fast_the_machine_is_swapping()
+    {
+        var run = new Run(Swapping(400));
+
+        var outcome = run.Go();
+
+        Assert.Equal("Not under pressure (free 35%, starts at 20% or critical; swapping out 400 MB/min, distress at 1500 MB/min); nothing to close", outcome.Stop);
+        Assert.Equal(ReliefTrigger.None, outcome.Trigger);
+        Assert.Equal(0, run.Reads);
+    }
+
+    [Fact]
+    public void Distress_closes_one_budget_of_tabs_though_free_memory_is_above_the_target()
+    {
+        var run = new Run(Swapping(2000), tabs: [.. Enumerable.Range(1, 9).Select(id => Item(id, -2, 10 * id))]) { Options = Options with { BatchSize = 2, DistressCloses = 3 } };
+
+        var outcome = run.Go();
+
+        Assert.Equal(ReliefTrigger.Distress, outcome.Trigger);
+        Assert.Equal([9, 8, 7], run.Closed); // biggest first; the reading never reaches a target, the budget stops it
+        Assert.Equal("Closed this tick's 3 tabs for distress; the next sample's rate decides whether to go on", outcome.Stop);
+        Assert.Contains("In distress: swapping out at or above 1500 MB/min since the last sample", run.Lines);
+        Assert.Contains("Closing up to tier 3, at most 3 tabs", run.Lines);
+    }
+
+    [Fact]
+    public void A_distress_dry_run_plans_its_budget()
+    {
+        var run = new Run(Swapping(2000), tabs: [.. Enumerable.Range(1, 9).Select(id => Item(id, -2, 10))]);
+
+        Assert.Equal("Dry run: would close 4 tabs, 40 MB", run.Go(dryRun: true).Stop);
+    }
+
+    [Fact]
+    public void The_daily_cap_holds_across_runs_and_triggers()
+    {
+        var spent = new Run(Free(5), tabs: [Item(1, -2, 10)]) { ClosedToday = 36 };
+        var outcome = spent.Go();
+        Assert.Equal("Reached the cap of 36 tabs a day (36 closed in the last 24 hours)", outcome.Stop);
+        Assert.Equal(ReliefTrigger.Free, outcome.Trigger);
+        Assert.Equal(0, spent.Reads);
+
+        var nearly = new Run(Free(5), Free(5), tabs: [.. Enumerable.Range(1, 9).Select(id => Item(id, -2, 10))]) { ClosedToday = 34 };
+        Assert.Equal("Reached the cap of 2 tabs this run", nearly.Go().Stop);
+        Assert.Equal(2, nearly.Closed.Count);
     }
 
     [Fact]
@@ -280,6 +354,8 @@ public sealed class PressureReliefTests
 
         public bool HoldSelected { get; init; }
 
+        public int ClosedToday { get; init; }
+
         public List<string> Lines { get; } = [];
 
         public List<int> Closed { get; } = [];
@@ -304,7 +380,10 @@ public sealed class PressureReliefTests
                     _ => Block,
                     (batch, _) => [.. batch.Closes.Select(Close)],
                     () => Settled++,
-                    Lines.Add),
+                    Lines.Add)
+                {
+                    ClosedInLastDay = () => ClosedToday,
+                },
                 Options,
                 dryRun);
 

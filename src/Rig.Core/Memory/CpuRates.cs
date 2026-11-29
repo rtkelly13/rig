@@ -55,21 +55,50 @@ public static class CpuRates
     /// <summary>The longest interval a rate is worth averaging over; beyond it (a job that has not run for hours) there is no rate.</summary>
     public static readonly TimeSpan MaxInterval = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// The shortest interval a swap-out rate is taken over: a manual run seconds after a sample would turn one short burst
+    /// into a huge per-minute figure.
+    /// </summary>
+    public static readonly TimeSpan MinSwapInterval = TimeSpan.FromMinutes(1);
+
     private const long TickWrap = 1L << 32; // the kernel's tick counters are 32-bit
 
     /// <summary>
     /// The awake interval from <paramref name="previous"/> to <paramref name="now"/>; null when there is no previous reading, the
     /// clock went backwards (a reboot) or the gap is past <see cref="MaxInterval"/>.
     /// </summary>
-    public static long? Interval(MachineCounters? now, CpuBaseline? previous)
+    public static long? Interval(MachineCounters? now, CpuBaseline? previous) => Between(now, previous?.Counters);
+
+    /// <summary>The awake interval between two readings, on the same terms as the baseline overload.</summary>
+    public static long? Between(MachineCounters? now, MachineCounters? before)
     {
-        if (now is null || previous is null)
+        if (now is null || before is null)
         {
             return null;
         }
 
-        var interval = now.AwakeNanoseconds - previous.Counters.AwakeNanoseconds;
+        var interval = now.AwakeNanoseconds - before.AwakeNanoseconds;
         return interval > 0 && interval <= MaxInterval.Ticks * 100 ? interval : null;
+    }
+
+    /// <summary>
+    /// What the machine wrote to swap per awake minute, in MB, over each interval between consecutive
+    /// <paramref name="readings"/> (oldest first), so one fewer than the readings; null for an interval without paging
+    /// counters on both ends, without an interval (a reboot, a gap past <see cref="MaxInterval"/>) or with one shorter than
+    /// <see cref="MinSwapInterval"/>.
+    /// </summary>
+    /// <param name="readings">Readings oldest first; null for one taken without counters.</param>
+    /// <param name="pageBytes">The size of a page the counters count, 16 KiB on Apple silicon.</param>
+    public static IReadOnlyList<double?> SwapOutMbPerMinute(IReadOnlyList<MachineCounters?> readings, long pageBytes)
+    {
+        ArgumentNullException.ThrowIfNull(readings);
+        return
+        [
+            .. readings.Zip(readings.Skip(1), (before, now) =>
+                now?.Paging is { } paging && before?.Paging is { } earlier && Between(now, before) is { } interval && interval >= MinSwapInterval.Ticks * 100 && paging.SwapOuts >= earlier.SwapOuts
+                    ? (paging.SwapOuts - earlier.SwapOuts) * (double)pageBytes / (1 << 20) / (interval / 60e9)
+                    : (double?)null),
+        ];
     }
 
     /// <summary>

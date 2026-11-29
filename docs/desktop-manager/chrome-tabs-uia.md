@@ -470,6 +470,25 @@ does not start it, because macOS reports one through long, ordinary stretches.
 It stops at `--target-percent` (30), and the gap between the two keeps runs from
 flapping. Elsewhere there is no free-memory figure, so it does nothing.
 
+It also starts on distress: when the machine is writing memory out to swap
+fast, whatever the free level says. On one 8 GB Mac the free level read 28% to
+41% through a day of heavy swapping, so the free trigger alone seldom fired
+there. The rate is swap-outs in MB per awake minute, from the paging counters
+the `memory-sample` job stores (`docs/memory.md`) and one fresh reading taken by
+the run itself, at least a minute after the last sample. Distress starts at
+`--distress-mb-per-minute` (1500) since the last stored sample and ends when the
+rate falls below `--calm-mb-per-minute` (600) or is unknown; between the two the
+previous interval's state carries on. The defaults are provisional: on that Mac,
+one-minute readings ran 250 to 900 MB a minute with nothing heavy running and 3
+to 7.5 GB a minute during a .NET build, but a tick's rate averages about 15
+minutes, which dilutes a short burst.
+
+A distress run ignores the target and the shortfall, because free memory is not
+what is wrong. It closes up to `--distress-closes` (4) tabs, and the next tick's
+rate decides whether to close more. Every run, free or distress, counts towards
+`--daily-closes` (36) over a rolling 24 hours, kept in the `relief_closes`
+table of `rig.db`. At that cap a run closes nothing.
+
 Tabs fall in five tiers by their `rank` score: 1 spent (−2 or lower), 2 low
 (−1), 3 neutral (0), 4 useful (+1), 5 valuable (+2 or higher). Protected tabs
 are never closed: calls, audible tabs, pinned and active tabs, unidentified
@@ -484,7 +503,8 @@ the tabs again. It stops at the first of these:
 - the closed tabs' reported memory covers the shortfall (the kernel's figures
   lag the closes);
 - nothing is left to close at this pressure;
-- it has closed `--max-closes` (12) tabs.
+- it has closed `--max-closes` (12) tabs, or `--distress-closes` (4) in
+  distress, or whatever is left of the day's `--daily-closes`.
 
 `--unattended` (the `chrome-relieve` job) closes nothing while a call is live
 and holds every window's active tab, plus every PR tab GitHub could not

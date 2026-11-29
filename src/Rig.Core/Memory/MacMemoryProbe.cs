@@ -55,7 +55,7 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
             }
         }
 
-        var pageSize = Integer("hw.pagesize") ?? 4096;
+        var pageSize = PageBytes();
         var kernel = Kernel();
         var system = new SystemMemory(
             kernel.TotalBytes,
@@ -67,6 +67,12 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
             $"macOS {Text("kern.osproductversion") ?? "?"} ({Text("kern.osversion") ?? "?"})");
         return new MemorySnapshot(system, processes, unreadable, HasParents: true, Counters(timebase));
     }
+
+    /// <summary>The awake clock, CPU ticks and paging counters alone, without scanning processes: cheap enough for every tick.</summary>
+    public static MachineCounters Machine() => Counters(Timebase());
+
+    /// <summary>The size of the pages <see cref="PagingCounters"/> counts.</summary>
+    public static long PageBytes() => Integer("hw.pagesize") ?? 4096;
 
     // The awake clock, the CPU ticks and the paging counters: one call each, read once the process scan is done.
     private static MachineCounters Counters((uint Numer, uint Denom) timebase)

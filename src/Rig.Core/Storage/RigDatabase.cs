@@ -73,6 +73,12 @@ public static class RigDatabase
                 pid INTEGER NOT NULL, started_ns INTEGER NOT NULL, cpu_ns INTEGER NOT NULL, PRIMARY KEY (pid, started_ns)
             );
             """),
+        new(7, "007_relief_closes", """
+            CREATE TABLE IF NOT EXISTS relief_closes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, closed INTEGER NOT NULL, trigger TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS relief_close_at ON relief_closes(at);
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>
