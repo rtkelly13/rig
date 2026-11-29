@@ -1113,7 +1113,7 @@ public sealed class RuntimeCommandTests : IDisposable
     }
 
     // A launch rig, a jobs folder, and a launchctl whose bootstrap writes `log` as the launchd job's output.
-    private (RuntimeHost Host, FakeProc Proc) Mac(FakeTrust trust, string? log, bool launchRig = true)
+    private (RuntimeHost Host, FakeProc Proc) Mac(FakeTrust trust, string? log, bool launchRig = true, TimeProvider? clock = null)
     {
         var rig = Path.Join(_temp.Folder("launch"), "rig");
         if (launchRig)
@@ -1138,7 +1138,7 @@ public sealed class RuntimeCommandTests : IDisposable
             trust,
             TimeSpan.FromMilliseconds(1),
             TimeSpan.FromMilliseconds(50));
-        return (new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, TimeProvider.System, MacOS: true, mac), proc);
+        return (new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, clock ?? TimeProvider.System, MacOS: true, mac), proc);
     }
 
     [Fact]
@@ -1243,6 +1243,34 @@ public sealed class RuntimeCommandTests : IDisposable
 
         Assert.Equal(1, await RunOn(host, "accessibility"));
         Assert.Contains("Accessibility check failed:", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Accessibility_warns_that_a_kept_older_launch_build_may_not_answer()
+    {
+        var (host, proc) = Mac(new FakeTrust(), "rig: Unrecognized command or argument 'accessibility'.\n", clock: new JumpingClock());
+        _ = proc.Answer(new(0, StableRequirement, ""), "codesign", "--display");
+        _ = Directory.CreateDirectory(RuntimeManager.LaunchFolder(Root));
+        await File.WriteAllTextAsync(
+            Path.Join(RuntimeManager.LaunchFolder(Root), RuntimeManager.InstalledName),
+            """{"sha": "aaaaaaaaaaaabbbb"}""",
+            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Join(Root, RuntimeManager.StateName), """{"current": "cccccccccccc"}""", TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, await RunOn(host, "accessibility"));
+
+        var output = _out.ToString();
+        Assert.Contains("The launch folder runs aaaaaaaaaaaa, not the current copy cccccccccccc", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("not signed with the local identity", output, StringComparison.Ordinal);
+        Assert.Contains("No answer from the launchd job within 30s.\nrig: Unrecognized command", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>A clock that moves a minute every time it is read, so any wait ends at its first look.</summary>
+    private sealed class JumpingClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow() => _now = _now.AddMinutes(1);
     }
 
     /// <summary>An Accessibility trust that is false until asked <see cref="TrustedAfter"/> times.</summary>

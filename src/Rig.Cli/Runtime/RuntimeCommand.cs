@@ -342,6 +342,12 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
                 + "run `rig runtime signing-setup`, then `rig runtime install`.", cancellationToken).ConfigureAwait(false);
         }
 
+        if (StaleLaunch() is { } stale)
+        {
+            await output.WriteLineAsync($"The launch folder runs {stale.Launched}, not the current copy {stale.Current}; a build from before "
+                + "this command cannot answer it. Fix signing (`rig runtime signing-setup`), then rerun `rig runtime install`.", cancellationToken).ConfigureAwait(false);
+        }
+
         if (request)
         {
             await output.WriteLineAsync("Asking macOS from a rig that launchd starts, so the request names that rig rather than this terminal. "
@@ -360,6 +366,23 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         {
             await output.WriteLineAsync($"Accessibility check failed: {error.Message}", cancellationToken).ConfigureAwait(false);
             return 1;
+        }
+    }
+
+    // A launch folder kept on an older build after a signing failure: it may predate `runtime accessibility` itself.
+    private (string Launched, string Current)? StaleLaunch()
+    {
+        try
+        {
+            var current = Manager.ReadState().Current;
+            var launched = RuntimeManager.ReadInstalled(RuntimeManager.LaunchFolder(host.Root)).Sha;
+            return current is { Length: > 0 } && launched is { Length: > 0 } && !launched.StartsWith(current, StringComparison.Ordinal)
+                ? (launched[..Math.Min(launched.Length, RuntimeManager.ShortShaLength)], current)
+                : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            return null;
         }
     }
 

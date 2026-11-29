@@ -80,6 +80,14 @@ public sealed class AccessibilityHandoffTests : IDisposable
     }
 
     [Fact]
+    public async Task A_line_with_the_prefix_but_neither_verdict_is_no_verdict()
+    {
+        var report = await Run(Launchctl(AccessibilityHandoff.ResultPrefix + "trusted?\n", []), "--check", TimeSpan.Zero);
+
+        Assert.Null(report.Trusted);
+    }
+
+    [Fact]
     public async Task A_refused_bootstrap_throws_and_removes_the_plist()
     {
         var proc = Launchctl(null, []).Answer(new(5, "", "Bootstrap failed: 5: Input/output error"), "launchctl", "bootstrap");

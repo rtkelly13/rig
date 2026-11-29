@@ -99,11 +99,12 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
         }
     }
 
-    // The verdict line, once the job has written it.
+    // The verdict line, once the job has written it; anything else after the prefix is no verdict at all.
     private static bool? Verdict(string text) =>
-        text.Split('\n').Select(line => line.Trim()).LastOrDefault(line => line.StartsWith(ResultPrefix, StringComparison.Ordinal)) switch
+        text.Split('\n').Select(line => line.Trim()).LastOrDefault(line => line.StartsWith(ResultPrefix, StringComparison.Ordinal))?[ResultPrefix.Length..] switch
         {
-            null => null,
-            var line => line[ResultPrefix.Length..] == TrustedWord,
+            TrustedWord => true,
+            UntrustedWord => false,
+            _ => null,
         };
 }
