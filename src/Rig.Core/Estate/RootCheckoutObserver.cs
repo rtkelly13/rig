@@ -18,8 +18,8 @@ internal sealed class RootCheckoutObserver(Git git)
     /// <summary>How long one fetch may take.</summary>
     public static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(120);
 
-    /// <summary>The fallback remote default when <c>origin/HEAD</c> is absent.</summary>
-    public const string FallbackDefaultBranch = "main";
+    /// <summary>The remote defaults tried, in order, when <c>origin/HEAD</c> is absent and the remote cannot be asked.</summary>
+    public static readonly IReadOnlyList<string> FallbackDefaultBranches = ["main", "master"];
 
     /// <summary>Reads everything the planner needs about <paramref name="repo"/>.</summary>
     /// <param name="repo">The candidate root checkout.</param>
@@ -91,7 +91,7 @@ internal sealed class RootCheckoutObserver(Git git)
                 Operation: operation);
         }
 
-        var defaultBranch = await DefaultBranchAsync(resolved, cancellationToken).ConfigureAwait(false);
+        var defaultBranch = await DefaultBranchAsync(resolved, hasOrigin && refreshRemote, cancellationToken).ConfigureAwait(false);
         var target = $"origin/{defaultBranch}";
         var (hasTarget, ahead, behind, trackError) = await TrackAsync(resolved, state, target, hasOrigin, cancellationToken).ConfigureAwait(false);
         if (trackError.Length > 0)
@@ -154,16 +154,40 @@ internal sealed class RootCheckoutObserver(Git git)
         return (PathResolution.Same(gitDir, commonDir) && PathResolution.Same(top, repo), gitDir, string.Empty);
     }
 
-    private async Task<string> DefaultBranchAsync(string repo, CancellationToken cancellationToken)
+    // origin/HEAD is only cached by clone: a `git init` + `git remote add` checkout lacks it. Having just fetched, ask the
+    // remote for it; otherwise take the first fallback the remote has a branch for.
+    private async Task<string> DefaultBranchAsync(string repo, bool refreshed, CancellationToken cancellationToken)
+    {
+        if (await CachedDefaultAsync(repo, cancellationToken).ConfigureAwait(false) is { Length: > 0 } cached)
+        {
+            return cached;
+        }
+
+        if (refreshed)
+        {
+            var setHead = await git.RunAsync(repo, ["remote", "set-head", "origin", "--auto"], FetchTimeout, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (setHead.Ok && await CachedDefaultAsync(repo, cancellationToken).ConfigureAwait(false) is { Length: > 0 } asked)
+            {
+                return asked;
+            }
+        }
+
+        var known = await git.RunAsync(
+            repo,
+            ["for-each-ref", "--format=%(refname:lstrip=3)", .. FallbackDefaultBranches.Select(name => $"refs/remotes/origin/{name}")],
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var present = known.OutOrEmpty.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return FallbackDefaultBranches.FirstOrDefault(present.Contains) ?? FallbackDefaultBranches[0];
+    }
+
+    private async Task<string> CachedDefaultAsync(string repo, CancellationToken cancellationToken)
     {
         var head = await git.RunAsync(
             repo,
             ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var symbolic = head.OutOrEmpty;
-        return symbolic.StartsWith("origin/", StringComparison.Ordinal)
-            ? symbolic["origin/".Length..]
-            : FallbackDefaultBranch;
+        return symbolic.StartsWith("origin/", StringComparison.Ordinal) ? symbolic["origin/".Length..] : string.Empty;
     }
 
     // One status call answers ahead/behind when the branch tracks the remote default; only another upstream, or no

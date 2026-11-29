@@ -261,6 +261,21 @@ public sealed class EstateCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task FastForward_repo_naming_a_linked_worktree_refuses_it_rather_than_moving_the_main_checkout()
+    {
+        await BuildEstateAsync();
+        var worktree = Path.Join(Code, "safe-wt");
+        _ = await Repos.GitAsync(Safe, "worktree", "add", "-q", "-b", "wt", worktree);
+
+        var (code, output, _) = await RunAsync("ff", "--root", Code, "--repo", worktree, "--json");
+
+        Assert.Equal(0, code);
+        var change = Assert.Single(JsonNode.Parse(output)!["changes"]!.AsArray())!;
+        Assert.Equal(PathResolution.Resolve(worktree), change["subject"]!.GetValue<string>());
+        Assert.Equal("refused", change["kind"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Git_in_a_clone_under_the_code_roots_external_folder_runs_hardened()
     {
         var external = PathResolution.Resolve(await Repos.InitAsync(Path.Join(Code, "external", "upstream")));

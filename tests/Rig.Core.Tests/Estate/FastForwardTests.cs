@@ -122,6 +122,29 @@ public sealed class FastForwardTests
     }
 
     [Fact]
+    public async Task A_checkout_without_a_cached_origin_head_follows_the_remotes_default()
+    {
+        using var root = new TempDir();
+        var origin = Path.Join(root.Path, "origin.git");
+        _ = await Repos.GitAsync(root.Path, "init", "-q", "--bare", "-b", "master", origin);
+        var seed = await Repos.InitAsync(root.Folder("seed"), origin);
+        _ = await Repos.GitAsync(seed, "push", "-q", "origin", "HEAD:master");
+        var checkout = Path.Join(root.Path, "checkout");
+        _ = await Repos.GitAsync(root.Path, "init", "-q", "-b", "master", checkout);
+        _ = await Repos.GitAsync(checkout, "remote", "add", "origin", origin);
+        _ = await Repos.GitAsync(checkout, "fetch", "-q", "origin");
+        _ = await Repos.GitAsync(checkout, "checkout", "-q", "-B", "master", "origin/master");
+        await Repos.CommitAsync(seed, "second");
+        _ = await Repos.GitAsync(seed, "push", "-q", "origin", "HEAD:master");
+
+        var plan = await FastForwardAt(root).PlanAsync(new FastForwardTarget([checkout]), Token);
+
+        var change = Assert.Single(plan.Changes);
+        Assert.Equal(ChangeKind.WouldChange, change.Kind);
+        Assert.Equal("origin/master", change.Target);
+    }
+
+    [Fact]
     public async Task A_checkout_under_an_untrusted_folder_is_refused()
     {
         using var root = new TempDir();

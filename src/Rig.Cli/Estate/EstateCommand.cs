@@ -356,7 +356,9 @@ internal sealed class EstateCommand(
 
     // The clones --repo names: a path to a checkout skips discovery; a name matches a clone's folder name, or its path
     // relative to the root, ignoring case. Null, with the reason on stderr, when a value names no clone or several.
-    private async Task<IReadOnlyList<string>?> SelectedClonesAsync(string root, string[] wanted, bool refresh, CancellationToken cancellationToken)
+    // A path normally resolves to its main checkout; with keepWorktree it stays the worktree named, so a command that
+    // refuses linked worktrees sees the one asked for rather than acting on another.
+    private async Task<IReadOnlyList<string>?> SelectedClonesAsync(string root, string[] wanted, bool refresh, CancellationToken cancellationToken, bool keepWorktree = false)
     {
         var chosen = new List<string>();
         var names = new List<string>();
@@ -371,9 +373,11 @@ internal sealed class EstateCommand(
                 continue;
             }
 
-            if (await MainCheckoutAsync(candidate).ConfigureAwait(false) is not { } found)
+            var checkout = keepWorktree ? await TopLevelAsync(candidate).ConfigureAwait(false) : await MainCheckoutAsync(candidate).ConfigureAwait(false);
+            if (checkout is not { } found)
             {
-                await error.WriteLineAsync($"--repo {value}: cannot find the main working tree of this checkout.".AsMemory(), cancellationToken).ConfigureAwait(false);
+                var what = keepWorktree ? "working tree" : "main working tree";
+                await error.WriteLineAsync($"--repo {value}: cannot find the {what} of this checkout.".AsMemory(), cancellationToken).ConfigureAwait(false);
                 return null;
             }
 
@@ -788,7 +792,7 @@ internal sealed class EstateCommand(
         IReadOnlyList<string> clones;
         if (repos.Length > 0)
         {
-            if (await SelectedClonesAsync(scanRoot, repos, refresh, cancellationToken).ConfigureAwait(false) is not { } selected)
+            if (await SelectedClonesAsync(scanRoot, repos, refresh, cancellationToken, keepWorktree: true).ConfigureAwait(false) is not { } selected)
             {
                 return (int)ExitCode.Error;
             }
