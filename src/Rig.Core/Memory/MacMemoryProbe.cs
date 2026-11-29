@@ -47,22 +47,33 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
         }
 
         var pageSize = Integer("hw.pagesize") ?? 4096;
+        var kernel = Kernel();
         var system = new SystemMemory(
-            Integer("hw.memsize") ?? 0,
+            kernel.TotalBytes,
             (Integer("vm.page_free_count") ?? 0) * pageSize,
             Integer("vm.compressor_bytes_used") ?? 0,
             Integer("vm.compressor.swapper.used_bytes") ?? 0,
             Integer("vm.compressor.swapper.allocated_bytes") ?? 0,
+            kernel.Pressure,
+            $"macOS {Text("kern.osproductversion") ?? "?"} ({Text("kern.osversion") ?? "?"})");
+        return new MemorySnapshot(system, processes, unreadable, HasParents: true);
+    }
+
+    /// <summary>
+    /// The kernel's own view of memory, without scanning processes: installed memory, <c>kern.memorystatus_level</c> (the
+    /// free percentage the kernel's memory-status thresholds use) and the pressure level. Cheap enough for every tick.
+    /// </summary>
+    public static KernelPressure Kernel() =>
+        new(
+            Integer("hw.memsize") ?? 0,
+            Integer("kern.memorystatus_level") is { } level and >= 0 and <= 100 ? (int)level : null,
             (Integer("kern.memorystatus_vm_pressure_level") ?? 0) switch
             {
                 1 => PressureLevel.Normal,
                 2 => PressureLevel.Warning,
                 4 => PressureLevel.Critical, // the kernel's level is 1, 2 or 4
                 _ => PressureLevel.Unknown,
-            },
-            $"macOS {Text("kern.osproductversion") ?? "?"} ({Text("kern.osversion") ?? "?"})");
-        return new MemorySnapshot(system, processes, unreadable, HasParents: true);
-    }
+            });
 
     private static int[] Pids()
     {

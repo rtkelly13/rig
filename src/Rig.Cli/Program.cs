@@ -224,7 +224,8 @@ internal static class Program
                             Path.Join(AppContext.BaseDirectory, "chrome-extension"),
                             ExtensionPlaces.SocketFolder(Environment.GetEnvironmentVariable, home),
                             Console.Out).Build
-                        : null).Build,
+                        : null,
+                    pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
                 new FlagsCommand(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error).Build,
                 new Rig.Cli.Memory.MemoryCommand(
                     new Rig.Cli.Memory.MemoryHost(
@@ -413,6 +414,14 @@ internal static class Program
             // An exception leaves spans open: write them as they stand, then Dispose writes the finished ones.
             traces.Flush(includeOpen: true);
         }
+    }
+
+    // What `chrome-tabs relieve` reads: the kernel's free percentage and whether pressure is critical.
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static Rig.Core.Chrome.PressureReading MacPressure()
+    {
+        var kernel = Rig.Core.Memory.MacMemoryProbe.Kernel();
+        return new(kernel.TotalBytes / 1048576.0, kernel.FreePercent, kernel.Pressure == Rig.Core.Memory.PressureLevel.Critical);
     }
 
     // The default browser: the shell opens the URL.

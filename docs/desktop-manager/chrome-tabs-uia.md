@@ -27,6 +27,7 @@ rig chrome-tabs prune --no-sites     # PR rules only
 rig chrome-tabs prune --no-github    # no GitHub calls: site dedupe only
 rig chrome-tabs prune --dry-run --max-memory 5   # also fit tabs into 5 GB
 rig chrome-tabs rank [--limit 20] [--no-github] [--json]
+rig chrome-tabs relieve --dry-run    # memory, tiers and what a run would close (macOS)
 rig chrome-tabs group --dry-run      # print the grouping plan
 rig chrome-tabs group [--min-size 2] # group; takes the mouse briefly
 rig chrome-tabs group --this-desktop # leave windows on other desktops alone
@@ -458,6 +459,40 @@ strip, so `rank` prints the order instead.
 Call titles: Meet's (`Meet – <meeting>`, `Google Meet`, `Meet`) come from
 history. The patterns for Zoom, Teams, Slack huddles, Webex, Jitsi and Whereby
 use each service's documented web-client titles and have not been seen live.
+
+## Relief under memory pressure
+
+`relieve` closes tabs when the whole machine runs short of memory, not when
+Chrome passes a budget. It reads the kernel's free-memory level
+(`kern.memorystatus_level` on macOS) and starts when that is at or below
+`--start-percent` (20) or the kernel reports critical pressure. A plain warning
+does not start it, because macOS reports one through long, ordinary stretches.
+It stops at `--target-percent` (30), and the gap between the two keeps runs from
+flapping. Elsewhere there is no free-memory figure, so it does nothing.
+
+Tabs fall in five tiers by their `rank` score: 1 spent (−2 or lower), 2 low
+(−1), 3 neutral (0), 4 useful (+1), 5 valuable (+2 or higher). Protected tabs
+are never closed: calls, audible tabs, pinned and active tabs, unidentified
+tabs, and tabs whose audio state is unknown. A run closes tiers 1 to
+`--max-tier` (3). Under critical pressure it goes one tier higher. Within that
+range it closes the lowest tier first and the biggest tab first within a tier.
+
+It closes `--batch` (4) tabs at a time, waits 10 seconds, then reads memory and
+the tabs again. It stops at the first of these:
+
+- free memory is back at the target;
+- the closed tabs' reported memory covers the shortfall (the kernel's figures
+  lag the closes);
+- nothing is left to close at this pressure;
+- it has closed `--max-closes` (12) tabs.
+
+`--unattended` (the `chrome-relieve` job) closes nothing while a call is live
+and holds every window's active tab, plus every PR tab GitHub could not
+resolve: unresolved, it would rank as neutral though it may be your own open PR.
+On Windows it also holds the foreground window. A batch stops at the tab that
+covers what is still short, so a run never closes more than it needs.
+A dry run prints the reading, the tiers and the closes. When there is no
+pressure, it plans as if free memory sat at the start threshold.
 
 ## macOS smoke check
 

@@ -92,6 +92,7 @@ A run takes its jobs in registry order, one at a time:
 |:----|:---------|:--------|:-------------|
 | `restore` | logon | every run | `workspace restore --defer-logon-commands` against the plan |
 | `claude-sessions` | logon | every run, flag `claude-session-restore` | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
+| `chrome-relieve` | tick | every run | `chrome-tabs relieve --unattended`: close the lowest-tier tabs when free memory is at or below 20%, back to 30% (macOS; a no-op elsewhere) |
 | `chrome-organise` | tick | every run | `chrome-tabs organise --unattended`, waiting up to 10 minutes for an idle machine |
 | `align` | tick | every run, idle 3 min | `workspace align`: put open plan windows back on their desktop and slot, launching nothing |
 | `estate-sync` | logon, tick | daily | `estate sync`: fetch and prune every clone under the code root (`C:\code`: personal, the org and work folders, external) |

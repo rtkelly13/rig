@@ -13,7 +13,7 @@ namespace Rig.Cli.Chrome;
 /// <summary>
 /// <c>rig chrome-tabs</c>: <c>traces</c> runs everywhere, and <c>organise</c>
 /// is registered everywhere because the scheduled job runs it on every platform, refusing where there is no driver;
-/// <c>list</c>, <c>rank</c>, <c>prune</c>, <c>group</c>, <c>saved-groups</c>, <c>install</c> and <c>uninstall</c> only where
+/// <c>list</c>, <c>rank</c>, <c>prune</c>, <c>group</c>, <c>relieve</c>, <c>saved-groups</c>, <c>install</c> and <c>uninstall</c> only where
 /// there is one. Every message goes to stdout.
 /// </summary>
 /// <param name="environment">Reads an environment variable (<c>LOCALAPPDATA</c> places the traces).</param>
@@ -26,6 +26,8 @@ namespace Rig.Cli.Chrome;
 /// <param name="notes">Writes and opens the note an interrupted unattended run leaves; <see cref="ChromeNotes.Default"/> when null.</param>
 /// <param name="error">Where a span skipped as malformed is reported; the process's standard error when null.</param>
 /// <param name="extension">Builds <c>extension</c>, the Linux driver's install and host; null elsewhere.</param>
+/// <param name="pressure">Reads memory for <c>relieve</c>; null where there is no free-memory figure.</param>
+/// <param name="settle">Waits between a <c>relieve</c> batch and the next reading; <see cref="Thread.Sleep(TimeSpan)"/> when null.</param>
 internal sealed class ChromeTabsCommand(
     Func<string, string?> environment,
     string home,
@@ -36,7 +38,9 @@ internal sealed class ChromeTabsCommand(
     bool windows = true,
     ChromeNotes? notes = null,
     TextWriter? error = null,
-    Func<Command>? extension = null)
+    Func<Command>? extension = null,
+    Func<PressureReading?>? pressure = null,
+    Action<TimeSpan>? settle = null)
 {
     /// <summary>The group's name, shared with the forwarding row.</summary>
     public const string Name = "chrome-tabs";
@@ -70,6 +74,7 @@ internal sealed class ChromeTabsCommand(
             command.Subcommands.Add(Rank(driver));
             command.Subcommands.Add(Prune(driver));
             command.Subcommands.Add(Group(driver));
+            command.Subcommands.Add(new ChromeReliefCommand(driver, pressure, windows, settle ?? Thread.Sleep, Say).Build());
             if (windows)
             {
                 command.Subcommands.Add(SavedGroupsCommand(driver));
