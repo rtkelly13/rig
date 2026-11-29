@@ -110,8 +110,9 @@ managed repositories, including private `rig`, `obsidian-vault` and `hearth`. Th
 private-repository exclusions recorded in the original rollout. The two demonstration repositories
 (`MySQLEFConcurrencyBug` and `AWSBatch-MapReduce`) received the missing rulesets too. The vault and
 hearth got only the conversation rule at first, because the profile's `build` and `pr-title` match no
-job of theirs, so `enforce` refused the checks and every vault PR could merge red. The vault now
-overrides them with `lint`, its OKF frontmatter check, which runs on every PR: a path-filtered
+job of theirs, so `enforce` refused the checks and every vault PR could merge red. The vault's policy
+now overrides them with `lint`, its OKF frontmatter check; the live ruleset requires it only once
+`rig repo-governance plan --apply` has run after this change. `lint` runs on every PR: a path-filtered
 required check never starts on the PRs it skips, and those PRs then wait forever. Hearth has no
 `pull_request` workflow yet, so it is still ungated.
 
