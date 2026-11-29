@@ -1036,6 +1036,22 @@ public sealed class RuntimeManagerTests : IDisposable
     }
 
     [Fact]
+    public void A_launch_folder_that_cannot_be_promoted_still_installs_and_says_so()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Directory.CreateDirectory(Root);
+        File.WriteAllText(RuntimeManager.LaunchFolder(Root), "a file in the way");
+        var lines = new List<string>();
+
+        var result = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false, lines.Add);
+
+        Assert.True(result.Changed);
+        Assert.Contains(lines, line => line.StartsWith($"Could not refresh {RuntimeManager.LaunchFolder(Root)}", StringComparison.Ordinal));
+        Assert.Equal("a file in the way", File.ReadAllText(RuntimeManager.LaunchFolder(Root)));
+    }
+
+    [Fact]
     public void Rollback_points_the_launch_folder_back_too()
     {
         var repo = NewRepo();

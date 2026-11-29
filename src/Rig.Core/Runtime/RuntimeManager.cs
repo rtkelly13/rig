@@ -564,6 +564,25 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             progress?.Invoke($"Could not refresh {launch}; launch agents keep the copy they had: {error.Message}");
+            RestoreLaunch(launch, old, progress);
+        }
+    }
+
+    // A failed promotion after the old folder moved aside would leave launch agents nothing to start: put it back.
+    private static void RestoreLaunch(string launch, string old, Action<string>? progress)
+    {
+        if (Directory.Exists(launch) || File.Exists(launch) || !Directory.Exists(old))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.Move(old, launch);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            progress?.Invoke($"Could not put {old} back at {launch}, so launch agents cannot start until the next install: {error.Message}");
         }
     }
 
