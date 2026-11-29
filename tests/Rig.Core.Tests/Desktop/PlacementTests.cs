@@ -109,6 +109,17 @@ public sealed class PlacementTests
     }
 
     [Fact]
+    public void Screen_scope_selects_the_connected_screen_a_folded_window_shares()
+    {
+        var plan = Placement.FoldScreens(Plan(Desktop("Work", Entry("Orca", 1), Entry("Chrome", 2), Entry("Rig", 3))), 2);
+
+        string[] Scoped(int screen) => [.. WorkspaceScope.ToScreen(plan, screen).Desktops[0].Launch.Select(entry => entry.Name)];
+
+        Assert.Equal(["Chrome", "Rig"], Scoped(2));
+        Assert.Empty(Scoped(3));
+    }
+
+    [Fact]
     public void One_screen_holds_three_planned_screens_as_thirds()
     {
         var plan = Plan(Desktop("Admin", Entry("Google", 1), Entry("Slack", 2), Entry("1Password", 3)));

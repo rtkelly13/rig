@@ -56,6 +56,8 @@ An app entry, here Chrome with explicit profile flags:
   as thirds. `restore` and `align` print `fewer screens than planned: screens 2-3
   share screen 2`. The plan file is never rewritten, so the next `align` tick after
   the screen comes back puts every window back where the plan says.
+  `--screen N` always means connected screen N, so while screens fold, `--screen 2`
+  takes the windows planned for 2 and 3 and `--screen 3` takes none.
 - `disabled: true` keeps an entry in the plan but skips it.
 - `feature` ties an entry to a [feature flag](feature-flags.md).
 - `"command_at_logon": "deferred"` (terminal entries with shell `wt-pwsh` only)

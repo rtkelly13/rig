@@ -13,7 +13,7 @@ internal sealed partial class DesktopWorkspaceCommand
     {
         var config = ConfigOption("Path to the workspace JSON plan. Defaults to the platform default.");
         var desktop = DesktopOption("Only restore a single desktop by name (e.g. Personal, Work, Admin).");
-        var screen = ScreenOption("Only restore entries placed on the specified screen.");
+        var screen = ScreenOption("Only restore entries placed on the specified connected screen, folded screens included.");
         var enable = EnableOption("Turn a plan feature on for this run. Repeatable.");
         var disable = DisableOption("Turn a plan feature off for this run. Repeatable.");
         var close = new Option<bool>("--close") { Description = "Close existing windows before restoring." };
@@ -71,7 +71,7 @@ internal sealed partial class DesktopWorkspaceCommand
     {
         var config = ConfigOption("Path to the workspace JSON plan. Defaults to the platform default.");
         var desktop = DesktopOption("Only audit a single desktop by name.");
-        var screen = ScreenOption("Only audit entries placed on the specified screen.");
+        var screen = ScreenOption("Only audit entries placed on the specified connected screen, folded screens included.");
         var enable = EnableOption("Audit against the plan with this feature on. Repeatable.");
         var disable = DisableOption("Audit against the plan with this feature off. Repeatable.");
         var command = new Command("audit", "Compare the saved workspace plan to the live desktop state without changing anything.")
