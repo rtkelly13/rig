@@ -24,6 +24,9 @@ public sealed class CommandPolicyTests : IDisposable
     [InlineData("git branch -D old-branch", CommandRisk.Denied)]
     [InlineData("unknown-tool do-something", CommandRisk.Denied)]
     [InlineData("git   status    -s", CommandRisk.Safe)]
+    [InlineData("rig runtime doctor", CommandRisk.Safe)]
+    [InlineData("rig runtime doctor --json", CommandRisk.Safe)]
+    [InlineData("rig runtime install", CommandRisk.Denied)]
     public void Classifies_validation_and_dangerous_commands(string command, CommandRisk risk) =>
         Assert.Equal(risk, PolicyFiles.Load().Check(command));
 

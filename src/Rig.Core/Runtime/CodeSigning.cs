@@ -7,7 +7,7 @@ namespace Rig.Core.Runtime;
 /// <summary>How far the local code-signing identity is set up.</summary>
 public enum SigningState
 {
-    /// <summary>No certificate in the keychain: <c>rig runtime signing-setup</c> creates one.</summary>
+    /// <summary>No certificate in the keychain: <c>rig runtime install</c>, run from a terminal, creates one.</summary>
     Missing = 0,
 
     /// <summary>The certificate is in the keychain but not trusted for code signing, so <c>codesign</c> refuses it.</summary>
@@ -146,7 +146,7 @@ public sealed class CodeSigning(IProc proc, string home)
 
         // The key's access dialog, unanswered or answered with "Allow" (once), holds codesign until it is killed.
         return ran.Code == Ran.TimedOut
-            ? $"codesign is waiting for keychain approval: click Always Allow, or rerun `rig runtime signing-setup` (no answer in {SignTimeout.TotalSeconds:0}s)"
+            ? $"codesign is waiting for keychain approval: click Always Allow, then rerun `rig runtime install` (no answer in {SignTimeout.TotalSeconds:0}s)"
             : $"codesign exited {ran.Code}: {(ran.Err + ran.Out).Trim()}";
     }
 

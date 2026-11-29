@@ -5,6 +5,7 @@
     "safe": [
       {"pattern": "rig help", "rationale": "Read command documentation."},
       {"pattern": "rig status*", "rationale": "Inspect repository health."},
+      {"pattern": "rig runtime doctor*", "rationale": "Lists runtime findings (signing, launch copy, agents, Accessibility); read-only."},
       {"pattern": "dotnet test*", "rationale": "Run validation tests."},
       {"pattern": "rig gh threads list *", "rationale": "Lists a PR's unresolved review threads; read-only. Runs on the C# CLI (src/Rig.Cli/Gh/Threads); temporary until gh resolves threads itself."},
       {"pattern": "rig gh pr wait *", "rationale": "Polls a PR until it merges or cannot land without action; read-only. Runs on the C# CLI (src/Rig.Cli/Gh/Pr)."},

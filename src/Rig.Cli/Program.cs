@@ -289,7 +289,9 @@ internal static class Program
                                 () => JobsAgentSpecFor(codeRoot, home),
                                 new Rig.Core.Runtime.NativeAccessibilityTrust(),
                                 TimeSpan.FromSeconds(1),
-                                TimeSpan.FromMinutes(2))
+                                TimeSpan.FromMinutes(2),
+                                Launchd.AgentsDirUnder(home),
+                                () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
                             : null),
                     Console.Out).Build,
                 () => tools.Build(),

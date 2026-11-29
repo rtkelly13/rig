@@ -8,7 +8,7 @@ namespace Rig.Core.Runtime;
 public sealed record AccessibilityReport(bool? Trusted, string Output);
 
 /// <summary>
-/// Runs <c>rig runtime accessibility --check</c> or <c>--prompt</c> as a one-shot launchd job, so macOS sees the launch
+/// Runs the hidden <c>rig runtime accessibility --check</c> or <c>--prompt</c> as a one-shot launchd job, so macOS sees the launch
 /// folder's rig itself rather than the terminal that asked: TCC credits a terminal's children to the terminal. The plist
 /// lives beside the jobs state, never in <c>~/Library/LaunchAgents</c>, so a crash cannot leave it to run at every sign-in,
 /// and it is booted out and deleted however the wait ends.
@@ -20,6 +20,12 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
 {
     /// <summary>The prefix of every job label; each handoff appends its own id, so two at once never replace each other.</summary>
     public const string Label = "dev.rtkelly.rig.accessibility";
+
+    /// <summary>The mode that only reads trust and never shows a dialog: all <c>rig runtime doctor</c> uses.</summary>
+    public const string CheckMode = "--check";
+
+    /// <summary>The mode that has macOS ask, then waits for the switch: only an interactive <c>rig runtime install</c> uses it.</summary>
+    public const string PromptMode = "--prompt";
 
     /// <summary>The line the job ends with: this prefix, then <see cref="TrustedWord"/> or <see cref="UntrustedWord"/>.</summary>
     public const string ResultPrefix = "accessibility: ";

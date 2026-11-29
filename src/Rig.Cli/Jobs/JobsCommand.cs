@@ -225,15 +225,6 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
             await output.WriteLineAsync(
                 $"Installed {agent.Name}: every {Job.TickMinutes} minutes and at sign-in, it runs {string.Join(' ', spec.Command)}\nLogs: {spec.LogDir}",
                 cancellationToken).ConfigureAwait(false);
-            if (agent is LaunchdJobsAgent)
-            {
-                // The Chrome and window jobs need Accessibility, and a scheduled tick never asks for it.
-                await output.WriteLineAsync(
-                    $"Accessibility: the tick's Chrome and window jobs need it for {spec.Rig}, and a tick never asks. "
-                    + "Run `rig runtime accessibility --request` to have macOS add it, or `rig runtime accessibility` to check.",
-                    cancellationToken).ConfigureAwait(false);
-            }
-
             return 0;
         }
         catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)

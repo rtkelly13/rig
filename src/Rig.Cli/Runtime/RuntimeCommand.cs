@@ -1,10 +1,14 @@
 using System.CommandLine;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rig.Cli.Rendering;
 using Rig.Core.Jobs;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Runtime;
 using Rig.Core.Services;
+using Rig.Core.Text;
 
 namespace Rig.Cli.Runtime;
 
@@ -16,25 +20,29 @@ namespace Rig.Cli.Runtime;
 /// <param name="Proc">Runs git, uv, dotnet and the copy's own checks.</param>
 /// <param name="Clock">The clock <c>installed.json</c> stamps its time with.</param>
 /// <param name="MacOS">Whether copies are signed with the local identity and cloned to the fixed launch folder.</param>
-/// <param name="Mac">What <c>runtime accessibility</c> needs on macOS; null elsewhere.</param>
+/// <param name="Mac">What signing, LaunchAgents and Accessibility need on macOS; null elsewhere.</param>
 internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false, RuntimeMac? Mac = null);
 
-/// <summary>What <c>rig runtime accessibility</c> uses on macOS.</summary>
+/// <summary>What <c>rig runtime</c> uses on macOS.</summary>
 /// <param name="Launchd">Resolves the user's GUI launchd domain, once it is needed.</param>
 /// <param name="LaunchSpec">What the tick agent starts: the launch folder's rig, its folder and its variables.</param>
 /// <param name="Trust">Asks this process's own Accessibility trust; only the launchd-started rig calls it.</param>
 /// <param name="Poll">How often a wait looks again.</param>
-/// <param name="PromptWait">How long <c>--prompt</c> waits for the user to switch rig on.</param>
+/// <param name="PromptWait">How long the prompting job waits for the user to switch rig on.</param>
+/// <param name="AgentsDir">Where installed LaunchAgents' plists live, <c>~/Library/LaunchAgents</c>.</param>
+/// <param name="Interactive">Whether a person is at the terminal (stdin and stdout both a terminal), so install may ask.</param>
 internal sealed record RuntimeMac(
     Func<CancellationToken, Task<Launchd>> Launchd,
     Func<JobsAgentSpec> LaunchSpec,
     IAccessibilityTrust Trust,
     TimeSpan Poll,
-    TimeSpan PromptWait);
+    TimeSpan PromptWait,
+    string AgentsDir,
+    Func<bool> Interactive);
 
 /// <summary>
 /// <c>rig runtime</c>: the pinned copy of one commit that the scheduled tasks run from. Exit codes: 0 success, 1 the install, rollback or
-/// status failed, 2 there is no checkout to install from.
+/// status failed (or, for <c>doctor</c>, an issue is open), 2 there is no checkout to install from.
 /// </summary>
 /// <param name="host">Where the copies live and which checkout they come from.</param>
 /// <param name="output">Where the report goes.</param>
@@ -43,13 +51,13 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
     /// <summary>Where Accessibility lives in System Settings, for <c>open</c>.</summary>
     internal const string AccessibilitySettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
-    // The default report only reads trust, so launchd's job answers at once.
+    // Checking only reads trust, so launchd's job answers at once.
     private static readonly TimeSpan CheckWait = TimeSpan.FromSeconds(30);
 
     // Beyond the prompt's own wait: launchd starting the job, and rig starting.
     private static readonly TimeSpan HandoffSlack = TimeSpan.FromSeconds(30);
 
-    /// <summary>The <c>runtime</c> command, with install, rollback and status.</summary>
+    /// <summary>The <c>runtime</c> command, with install, rollback, status and doctor.</summary>
     public Command Build()
     {
         var statusRef = RefOption("Ref to compare against, as of the repo's last fetch.");
@@ -70,52 +78,41 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             "install",
             "Build a copy of one commit, check it runs, then make it the one the scheduled tasks use.\n\n"
             + "Built from the commit itself, never the working tree, so uncommitted edits and the checked-out branch have no effect. "
-            + "The copy it replaces is kept for rollback.") { installRef, repo, fetch, noFetch };
-        install.SetAction(parsed => Install(parsed.GetValue(installRef)!, parsed.GetValue(repo), !parsed.GetValue(noFetch)));
+            + "The copy it replaces is kept for rollback.\n\n"
+            + "On macOS it then fixes what `rig runtime doctor` finds that it can: from a terminal it sets up the local signing identity "
+            + "(macOS asks for your password once) and has macOS ask for Accessibility; it signs the launch copy, and points installed rig "
+            + "LaunchAgents at it. Anything already right is left alone. It ends with what it fixed and what remains.") { installRef, repo, fetch, noFetch };
+        install.SetAction((parsed, cancellationToken) => InstallAsync(parsed.GetValue(installRef)!, parsed.GetValue(repo), !parsed.GetValue(noFetch), cancellationToken));
 
         var rollback = new Command("rollback", "Point the scheduled tasks back at the previous copy (and keep the current one as the new previous).");
         rollback.SetAction(_ => Rollback());
 
-        var signingSetup = new Command(
-            "signing-setup",
-            "macOS: create the local code-signing certificate and trust it for code signing, so each install's rig keeps the same "
-            + "signature and an Accessibility grant survives reinstalls. Run it yourself: macOS asks for your password once. "
-            + "Safe to rerun; it never replaces the certificate, since a new one means granting again.");
-        signingSetup.SetAction(_ => SigningSetup());
+        var json = new Option<bool>("--json") { Description = "Print the findings as JSON." };
+        var doctor = new Command(
+            "doctor",
+            "Every runtime finding, each with the command that resolves it. Read-only: it never signs, prompts or reloads anything. "
+            + "On macOS: the signing identity, the launch copy, installed rig LaunchAgents and the launch copy's Accessibility. "
+            + "Exit codes: 0 no open issues, 1 an issue is open.") { json };
+        doctor.SetAction((parsed, cancellationToken) => DoctorAsync(parsed.GetValue(json), cancellationToken));
 
-        var request = new Option<bool>("--request")
-        {
-            Description = "Ask macOS to add the launch folder's rig to Accessibility and offer to open System Settings. "
-                + "The request comes from a rig launchd starts, so the grant lands on that rig, not on this terminal.",
-        };
-        var prompt = new Option<bool>("--prompt")
-        {
-            Description = "Prompt as this process and wait for the grant; what --request has launchd run.",
-            Hidden = true,
-        };
-        var check = new Option<bool>("--check")
-        {
-            Description = "Report this process's own trust; what the default report has launchd run.",
-            Hidden = true,
-        };
+        var prompt = new Option<bool>("--prompt") { Description = "Prompt as this process and wait for the grant.", Hidden = true };
+        var check = new Option<bool>("--check") { Description = "Report this process's own trust.", Hidden = true };
         var accessibility = new Command(
             "accessibility",
-            "macOS: whether the launch folder's rig, the one the jobs agent starts, has Accessibility, and which binary needs it. "
-            + "Exit codes: 0 trusted, 1 not trusted or the check failed. Scheduled ticks never prompt; --request is the only way rig asks.")
+            "Internal: what `rig runtime doctor` and `rig runtime install` have launchd run, so macOS sees the launch copy rather than the terminal.")
         {
-            request,
             prompt,
             check,
         };
-        accessibility.SetAction((parsed, cancellationToken) =>
-            Accessibility(parsed.GetValue(request), parsed.GetValue(prompt), parsed.GetValue(check), cancellationToken));
+        accessibility.Hidden = true;
+        accessibility.SetAction((parsed, cancellationToken) => AccessibilityAsync(parsed.GetValue(prompt), parsed.GetValue(check), cancellationToken));
 
         return new Command("runtime", "The pinned copy of this repo that the scheduled tasks run from.")
         {
             status,
             install,
             rollback,
-            signingSetup,
+            doctor,
             accessibility,
         };
     }
@@ -129,6 +126,8 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
 
     /// <summary>Where the public certificate is kept for trusting: beside the runtime folder, in app data.</summary>
     private string CertificatePath => Path.Join(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(host.Root)) ?? host.Root, "signing", "rig-code-signing.pem");
+
+    private string Platform => host.Windows ? "windows" : host.MacOS ? "macos" : "linux";
 
     private int Status(string refName)
     {
@@ -162,17 +161,34 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         }
     }
 
-    private int Install(string refName, string? explicitRepo, bool fetch)
+    private async Task<int> InstallAsync(string refName, string? explicitRepo, bool fetch, CancellationToken cancellationToken)
+    {
+        var (exit, before) = InstallCopy(refName, explicitRepo, fetch);
+        if (before is null)
+        {
+            return exit;
+        }
+
+        var after = await ConvergeAsync(cancellationToken).ConfigureAwait(false);
+        ReportOutcome([.. before, .. after.Acted], after.Remaining);
+        return exit;
+    }
+
+    // Builds and points to the copy, setting up signing first when a person is here. The exit code, and the findings from
+    // before it acted; no findings when it stopped short.
+    private (int Exit, IReadOnlyList<RuntimeFinding>? Before) InstallCopy(string refName, string? explicitRepo, bool fetch)
     {
         try
         {
             if (ResolveRepo(explicitRepo) is not { } repo)
             {
                 output.WriteLine("No repo to install from: pass --repo <rig checkout>.");
-                return 2;
+                return (2, null);
             }
 
             ReportMigration();
+            var before = RuntimeDoctor.Plan(Gather());
+            var setupFailed = host.Mac is { } mac && Signing is { } signing && signing.State() != SigningState.Ready && mac.Interactive() && !SetUpSigning(signing);
             var result = Manager.Install(repo, refName, fetch, line => output.WriteLine(line));
             var link = RuntimeManager.CurrentLink(host.Root);
             var sha = result.Sha[..Math.Min(result.Sha.Length, RuntimeManager.ShortShaLength)];
@@ -195,29 +211,72 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             }
 
             ReportShim();
-            return ReportSigning(result, sha);
+            var signingFailed = ReportSigning(result, sha);
+            return (setupFailed || signingFailed ? 1 : 0, before);
         }
         catch (Exception error) when (error is RuntimeInstallException or IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             output.WriteLine($"Install failed: {error.Message}");
-            return 1;
+            return (1, null);
         }
+    }
+
+    // After the copy is in place: points installed agents at the launch copy and, from a terminal, has macOS ask for
+    // Accessibility. Returns what it found before acting, and what remains.
+    private async Task<(IReadOnlyList<RuntimeFinding> Acted, IReadOnlyList<RuntimeFinding> Remaining)> ConvergeAsync(CancellationToken cancellationToken)
+    {
+        var found = await WithAccessibilityAsync(Gather(), cancellationToken).ConfigureAwait(false);
+        var acted = RuntimeDoctor.Plan(found);
+        if (host.Mac is not { } mac)
+        {
+            return (acted, acted);
+        }
+
+        await RepointAsync(mac, found, cancellationToken).ConfigureAwait(false);
+        var accessibility = (found.Accessibility, found.AccessibilityDetail);
+        if (found.Accessibility == AccessibilityState.Untrusted && found.Launch is { } launch)
+        {
+            accessibility = await RequestAccessibilityAsync(mac, launch.Rig, cancellationToken).ConfigureAwait(false);
+        }
+
+        var remaining = RuntimeDoctor.Plan(Gather() with { Accessibility = accessibility.Item1, AccessibilityDetail = accessibility.Item2 });
+        return (acted, remaining);
     }
 
     // The identity exists but did not sign: the copy is installed, yet the launch folder is not what it should be, so the
     // install exits 1 rather than leave a grant silently tied to an old build or lost to an ad-hoc one.
-    private int ReportSigning(RuntimeInstallResult result, string sha)
+    private bool ReportSigning(RuntimeInstallResult result, string sha)
     {
         if (result.SigningProblem is not { } problem)
         {
-            return 0;
+            return false;
         }
 
         output.WriteLine(result.KeptLaunch is { } kept
             ? $"Installed {sha}, but signing failed, so the launch folder still runs {kept}: {problem}"
             : $"Installed {sha}, but signing failed, so the launch folder runs an ad-hoc build macOS treats as a new program: {problem}");
-        output.WriteLine("Answer the keychain prompt with Always Allow (or rerun `rig runtime signing-setup`), then rerun `rig runtime install`.");
-        return 1;
+        output.WriteLine("Answer the keychain prompt with Always Allow, then rerun `rig runtime install`.");
+        return true;
+    }
+
+    private void ReportOutcome(IReadOnlyList<RuntimeFinding> before, IReadOnlyList<RuntimeFinding> remaining)
+    {
+        var open = remaining.Select(finding => (finding.Id, finding.Subject)).ToHashSet();
+        var fixedOnes = before.Where(finding => finding.Issue && !open.Contains((finding.Id, finding.Subject))).DistinctBy(finding => (finding.Id, finding.Subject)).ToList();
+        foreach (var finding in fixedOnes)
+        {
+            output.WriteLine($"Fixed: {finding.Id} ({finding.Subject})");
+        }
+
+        var issues = remaining.Where(finding => finding.Issue).ToList();
+        if (issues.Count == 0)
+        {
+            output.WriteLine("Runtime: no open findings.");
+            return;
+        }
+
+        output.WriteLine($"Remaining ({issues.Count}):");
+        output.Write(Table(issues));
     }
 
     private int Rollback()
@@ -235,20 +294,200 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         }
     }
 
-    private int SigningSetup()
+    private async Task<int> DoctorAsync(bool json, CancellationToken cancellationToken)
     {
-        if (Signing is not { } signing)
+        var findings = RuntimeDoctor.Plan(await WithAccessibilityAsync(Gather(), cancellationToken).ConfigureAwait(false));
+        var issues = findings.Count(finding => finding.Issue);
+        if (json)
         {
-            output.WriteLine("Code signing is only needed on macOS; nothing to do.");
+            var payload = new JsonObject
+            {
+                ["root"] = host.Root,
+                ["platform"] = Platform,
+                ["issues"] = issues,
+                ["findings"] = new JsonArray([.. findings.Select(finding => (JsonNode)new JsonObject
+                {
+                    ["id"] = finding.Id,
+                    ["severity"] = finding.SeverityName,
+                    ["subject"] = finding.Subject,
+                    ["message"] = finding.Message,
+                    ["fix"] = finding.Fix,
+                    ["install_fixes"] = finding.InstallFixes,
+                })]),
+            };
+            await output.WriteLineAsync(payload.ToJsonString(JsonOutputOptions.Indented).AsMemory(), cancellationToken).ConfigureAwait(false);
+            return issues > 0 ? 1 : 0;
+        }
+
+        await output.WriteLineAsync($"Runtime doctor ({Platform})  {host.Root}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        if (findings.Count == 0)
+        {
+            await output.WriteLineAsync("✓ No findings.".AsMemory(), cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
+        await output.WriteAsync(Table(findings).AsMemory(), cancellationToken).ConfigureAwait(false);
+        if (findings.Any(finding => finding.Issue && finding.InstallFixes))
+        {
+            await output.WriteLineAsync($"`{RuntimeDoctor.Install}` fixes the findings whose fix names it.".AsMemory(), cancellationToken).ConfigureAwait(false);
+        }
+
+        return issues > 0 ? 1 : 0;
+    }
+
+    private static string Table(IEnumerable<RuntimeFinding> findings)
+    {
+        var table = new TextTable(null, [("severity", false), ("check", false), ("subject", false), ("finding", false)]);
+        foreach (var finding in findings.OrderBy(finding => finding.Severity))
+        {
+            _ = table.Add(finding.SeverityName, finding.Id, finding.Subject, finding.Message);
+            _ = table.Add(string.Empty, string.Empty, string.Empty, $"fix: {finding.Fix}");
+        }
+
+        return table.Render();
+    }
+
+    // What the planner reads that needs no launchd job: the current copy, and on macOS the identity, the launch copy and
+    // the installed agents.
+    private RuntimeFacts Gather()
+    {
+        var current = Read(() => Manager.ReadState().Current);
+        if (host.Mac is not { } mac || Signing is not { } signing)
+        {
+            return new RuntimeFacts(host.Root, current, MacOS: false);
+        }
+
+        var rig = RuntimeManager.Published(RuntimeManager.LaunchFolder(host.Root), "rig", windows: false);
+        var exists = File.Exists(rig);
+        var launch = new LaunchCopy(rig, exists, exists ? Read(() => RuntimeManager.ReadInstalled(RuntimeManager.LaunchFolder(host.Root)).Sha) : null, exists && signing.Stable(rig));
+        var agents = Read(() => RuntimeDoctor.InstalledAgents(mac.AgentsDir)) ?? [];
+        return new RuntimeFacts(host.Root, current, MacOS: true, signing.State(), launch, agents);
+    }
+
+    private static T? Read<T>(Func<T?> read)
+        where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // Adds the launch copy's Accessibility trust, asked through the non-prompting `--check` job. Only a current launch copy
+    // is asked: an older build may not have the command.
+    private async Task<RuntimeFacts> WithAccessibilityAsync(RuntimeFacts facts, CancellationToken cancellationToken)
+    {
+        if (host.Mac is not { } mac || facts.Launch is not { Exists: true } launch || !RuntimeDoctor.LaunchCurrent(facts))
+        {
+            return facts;
+        }
+
+        var (state, detail) = await HandoffAsync(mac, launch.Rig, AccessibilityHandoff.CheckMode, CheckWait, cancellationToken).ConfigureAwait(false);
+        return facts with { Accessibility = state, AccessibilityDetail = detail };
+    }
+
+    // From a terminal, has macOS ask on the launch copy's behalf and waits for the switch; otherwise says how to.
+    private async Task<(AccessibilityState, string)> RequestAccessibilityAsync(RuntimeMac mac, string rig, CancellationToken cancellationToken)
+    {
+        if (!mac.Interactive())
+        {
+            await output.WriteLineAsync("Accessibility: the launch copy is not trusted; rerun `rig runtime install` from a terminal and macOS will ask.".AsMemory(), cancellationToken).ConfigureAwait(false);
+            return (AccessibilityState.Untrusted, string.Empty);
+        }
+
+        var deadline = mac.PromptWait + HandoffSlack;
+        await output.WriteLineAsync(
+            ($"Accessibility: asking macOS for {rig}, from a rig launchd starts so the request names it rather than this terminal. "
+            + $"Click Open System Settings and switch rig on; waiting up to {deadline.TotalSeconds:0}s.").AsMemory(),
+            cancellationToken).ConfigureAwait(false);
+        var answer = await HandoffAsync(mac, rig, AccessibilityHandoff.PromptMode, deadline, cancellationToken).ConfigureAwait(false);
+        await output.WriteLineAsync(
+            (answer.Item1 == AccessibilityState.Trusted
+                ? "Accessibility: granted."
+                : $"Accessibility: not granted yet. Switch rig on in System Settings > Privacy & Security > Accessibility (`open \"{AccessibilitySettings}\"`).").AsMemory(),
+            cancellationToken).ConfigureAwait(false);
+        return answer;
+    }
+
+    private async Task<(AccessibilityState, string)> HandoffAsync(RuntimeMac mac, string rig, string mode, TimeSpan deadline, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var spec = mac.LaunchSpec();
+            var handoff = new AccessibilityHandoff(await mac.Launchd(cancellationToken).ConfigureAwait(false), host.Clock, mac.Poll);
+            var report = await handoff.RunAsync(rig, mode, spec.WorkingDirectory, spec.Environment, spec.LogDir, deadline, cancellationToken).ConfigureAwait(false);
+            return report.Trusted switch
+            {
+                true => (AccessibilityState.Trusted, string.Empty),
+                false => (AccessibilityState.Untrusted, string.Empty),
+                _ => (AccessibilityState.NoAnswer, $"nothing within {deadline.TotalSeconds:0}s. {report.Output.Trim()}".Trim()),
+            };
+        }
+        catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)
+        {
+            return (AccessibilityState.NoAnswer, error.Message);
+        }
+    }
+
+    // Points each installed rig agent that starts another copy at the launch copy. A loaded agent is reloaded; one the user
+    // unloaded only has its plist changed, so this never starts an agent that was stopped.
+    private async Task RepointAsync(RuntimeMac mac, RuntimeFacts facts, CancellationToken cancellationToken)
+    {
+        if (facts.Launch is not { Exists: true })
+        {
+            return;
+        }
+
+        var due = (facts.Agents ?? []).Select(agent => (Agent: agent, Target: RuntimeDoctor.Target(agent, host.Root, launchExists: true))).Where(pair => pair.Target is not null).ToList();
+        if (due.Count == 0)
+        {
+            return;
+        }
+
+        var launchd = await mac.Launchd(cancellationToken).ConfigureAwait(false);
+        foreach (var (agent, target) in due)
+        {
+            try
+            {
+                if (RuntimeDoctor.Repoint(await File.ReadAllTextAsync(agent.Plist, cancellationToken).ConfigureAwait(false), target!) is not { } updated)
+                {
+                    await output.WriteLineAsync($"Left {agent.Label} alone: its plist has no ProgramArguments to change.".AsMemory(), cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                var bytes = new UTF8Encoding(false).GetBytes(updated);
+                if (await launchd.LoadedAsync(agent.Label, cancellationToken).ConfigureAwait(false))
+                {
+                    await launchd.LoadAsync(agent.Plist, bytes, cancellationToken).ConfigureAwait(false);
+                    await output.WriteLineAsync($"Pointed {agent.Label} at {target} and reloaded it.".AsMemory(), cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await File.WriteAllBytesAsync(agent.Plist, bytes, cancellationToken).ConfigureAwait(false);
+                    await output.WriteLineAsync($"Pointed {agent.Label} at {target}; it is not loaded, so it starts there when it next loads.".AsMemory(), cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)
+            {
+                await output.WriteLineAsync($"Could not point {agent.Label} at the launch copy: {error.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // Creates and trusts the identity while a person is here, then signs twice so any keychain question is answered now,
+    // not mid-install. Never replaces an existing certificate.
+    private bool SetUpSigning(CodeSigning signing)
+    {
         try
         {
             var state = signing.State();
             if (state == SigningState.Missing)
             {
-                output.WriteLine($"Creating \"{CodeSigning.Identity}\" in {signing.Keychain}");
+                output.WriteLine($"Signing: creating \"{CodeSigning.Identity}\" in {signing.Keychain}");
                 signing.Create(CertificatePath);
                 state = signing.State();
             }
@@ -258,15 +497,15 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
                 if (!File.Exists(CertificatePath) && !signing.Export(CertificatePath))
                 {
                     output.WriteLine($"Signing setup failed: the certificate is listed but could not be exported to {CertificatePath}.");
-                    return 1;
+                    return false;
                 }
 
-                output.WriteLine("Trusting it for code signing only: macOS asks for your password.");
+                output.WriteLine("Signing: trusting it for code signing only; macOS asks for your password.");
                 var refused = signing.Trust(CertificatePath);
                 if (refused.Length > 0)
                 {
                     output.WriteLine($"Signing setup failed: {refused}");
-                    return 1;
+                    return false;
                 }
 
                 state = signing.State();
@@ -275,17 +514,16 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             if (state != SigningState.Ready)
             {
                 output.WriteLine($"Signing setup failed: codesign still does not accept \"{CodeSigning.Identity}\" ({state}).");
-                return 1;
+                return false;
             }
 
-            output.WriteLine($"Identity ready: \"{CodeSigning.Identity}\"");
-            output.WriteLine("Trial signing: if macOS asks whether codesign may use the key, click Always Allow. "
+            output.WriteLine("Signing: a trial signature. If macOS asks whether codesign may use the key, click Always Allow. "
                 + "Allow lets this one signature through and every later install waits on the same question.");
             var trial = TrialSign(signing);
             if (trial.Length > 0)
             {
                 output.WriteLine($"Signing setup failed: a trial signature did not hold: {trial}");
-                return 1;
+                return false;
             }
 
             // A second signature shows whether the answer stuck: it should pass without a dialog.
@@ -294,32 +532,31 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             if (again.Length > 0)
             {
                 output.WriteLine($"Signing setup failed: the second trial signature did not hold: {again}");
-                return 1;
+                return false;
             }
 
-            output.WriteLine("Trial signature holds: the requirement names the certificate, not the build.");
-            output.WriteLine($"Next: `rig runtime install` signs the copy and clones it to {RuntimeManager.LaunchFolder(host.Root)}; "
-                + "launch agents that need Accessibility start rig from there, and you grant it once.");
-            return 0;
+            output.WriteLine($"Signing: \"{CodeSigning.Identity}\" is ready and the trial signature holds.");
+            return true;
         }
         catch (Exception error) when (error is RuntimeInstallException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
         {
             output.WriteLine($"Signing setup failed: {error.Message}");
-            return 1;
+            return false;
         }
     }
 
-    private async Task<int> Accessibility(bool request, bool prompt, bool check, CancellationToken cancellationToken)
+    // The launchd-started half of the Accessibility check: the job's own process answers, so TCC sees the launch copy.
+    private async Task<int> AccessibilityAsync(bool prompt, bool check, CancellationToken cancellationToken)
     {
         if (host.Mac is not { } mac)
         {
-            await output.WriteLineAsync("Accessibility is a macOS permission; nothing to do here.", cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync("Accessibility is a macOS permission; nothing to do here.".AsMemory(), cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
         if (check)
         {
-            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()), cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()).AsMemory(), cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
@@ -328,87 +565,8 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             return await Prompt(mac, cancellationToken).ConfigureAwait(false);
         }
 
-        var spec = mac.LaunchSpec();
-        if (!File.Exists(spec.Rig))
-        {
-            await output.WriteLineAsync($"No launch copy at {spec.Rig}: run `rig runtime install` first.", cancellationToken).ConfigureAwait(false);
-            return 1;
-        }
-
-        await output.WriteLineAsync($"Binary: {spec.Rig}", cancellationToken).ConfigureAwait(false);
-        if (Signing?.Stable(spec.Rig) != true)
-        {
-            await output.WriteLineAsync("It is not signed with the local identity, so a grant lasts only until the next install: "
-                + "run `rig runtime signing-setup`, then `rig runtime install`.", cancellationToken).ConfigureAwait(false);
-        }
-
-        if (StaleLaunch() is { } stale)
-        {
-            await output.WriteLineAsync($"The launch folder runs {stale.Launched}, not the current copy {stale.Current}; a build from before "
-                + "this command cannot answer it. Fix signing (`rig runtime signing-setup`), then rerun `rig runtime install`.", cancellationToken).ConfigureAwait(false);
-        }
-
-        if (request)
-        {
-            await output.WriteLineAsync("Asking macOS from a rig that launchd starts, so the request names that rig rather than this terminal. "
-                + "When the dialog appears, click Open System Settings and switch rig on.", cancellationToken).ConfigureAwait(false);
-        }
-
-        try
-        {
-            var handoff = new AccessibilityHandoff(await mac.Launchd(cancellationToken).ConfigureAwait(false), host.Clock, mac.Poll);
-            var deadline = request ? mac.PromptWait + HandoffSlack : CheckWait;
-            var report = await handoff.RunAsync(
-                spec.Rig, request ? "--prompt" : "--check", spec.WorkingDirectory, spec.Environment, spec.LogDir, deadline, cancellationToken).ConfigureAwait(false);
-            return ReportAccessibility(report, request, deadline);
-        }
-        catch (Exception error) when (error is ProcException or IOException or UnauthorizedAccessException)
-        {
-            await output.WriteLineAsync($"Accessibility check failed: {error.Message}", cancellationToken).ConfigureAwait(false);
-            return 1;
-        }
-    }
-
-    // A launch folder kept on an older build after a signing failure: it may predate `runtime accessibility` itself.
-    private (string Launched, string Current)? StaleLaunch()
-    {
-        try
-        {
-            var current = Manager.ReadState().Current;
-            var launched = RuntimeManager.ReadInstalled(RuntimeManager.LaunchFolder(host.Root)).Sha;
-            return current is { Length: > 0 } && launched is { Length: > 0 } && !launched.StartsWith(current, StringComparison.Ordinal)
-                ? (launched[..Math.Min(launched.Length, RuntimeManager.ShortShaLength)], current)
-                : null;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-        {
-            return null;
-        }
-    }
-
-    private int ReportAccessibility(AccessibilityReport report, bool request, TimeSpan deadline)
-    {
-        switch (report.Trusted)
-        {
-            case true:
-                output.WriteLine("Trusted: it has Accessibility.");
-                return 0;
-            case false when request:
-                output.WriteLine("Not trusted yet. In System Settings > Privacy & Security > Accessibility, switch rig on "
-                    + $"(`open \"{AccessibilitySettings}\"` opens it), then run `rig runtime accessibility` to check.");
-                return 1;
-            case false:
-                output.WriteLine("Not trusted: it needs Accessibility. Run `rig runtime accessibility --request`; scheduled ticks never ask.");
-                return 1;
-            default:
-                output.WriteLine($"No answer from the launchd job within {deadline.TotalSeconds:0}s.");
-                if (report.Output.Trim() is { Length: > 0 } text)
-                {
-                    output.WriteLine(text);
-                }
-
-                return 1;
-        }
+        await output.WriteLineAsync("This is what launchd runs for `rig runtime doctor` and `rig runtime install`; run those instead.".AsMemory(), cancellationToken).ConfigureAwait(false);
+        return 1;
     }
 
     // Runs as the launchd job: prompts once, then waits for the switch so the verdict reflects the user's answer.
@@ -416,18 +574,18 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
     {
         if (mac.Trust.Prompt())
         {
-            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(true), cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(true).AsMemory(), cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
-        await output.WriteLineAsync($"Asked macOS; waiting up to {mac.PromptWait.TotalSeconds:0}s for rig to be switched on.", cancellationToken).ConfigureAwait(false);
+        await output.WriteLineAsync($"Asked macOS; waiting up to {mac.PromptWait.TotalSeconds:0}s for rig to be switched on.".AsMemory(), cancellationToken).ConfigureAwait(false);
         var until = host.Clock.GetUtcNow() + mac.PromptWait;
         while (!mac.Trust.Trusted() && host.Clock.GetUtcNow() < until)
         {
             await Task.Delay(mac.Poll, host.Clock, cancellationToken).ConfigureAwait(false);
         }
 
-        await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()), cancellationToken).ConfigureAwait(false);
+        await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()).AsMemory(), cancellationToken).ConfigureAwait(false);
         return 0;
     }
 

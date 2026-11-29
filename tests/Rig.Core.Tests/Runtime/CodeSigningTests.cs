@@ -122,7 +122,7 @@ public sealed class CodeSigningTests : IDisposable
         var proc = new FakeProc().Answer(new(Ran.TimedOut, "", "codesign timed out after 60s"), "codesign");
 
         Assert.Equal(
-            "codesign is waiting for keychain approval: click Always Allow, or rerun `rig runtime signing-setup` (no answer in 60s)",
+            "codesign is waiting for keychain approval: click Always Allow, then rerun `rig runtime install` (no answer in 60s)",
             Signing(proc).Sign("rig"));
     }
 

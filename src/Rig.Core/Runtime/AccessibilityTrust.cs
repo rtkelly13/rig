@@ -6,7 +6,7 @@ namespace Rig.Core.Runtime;
 
 /// <summary>
 /// Whether macOS trusts this process for Accessibility, and the one call that asks the user to grant it. Kept apart from
-/// <see cref="Chrome.MacOS.IAxApi.Trusted"/>, which never prompts, so only <c>rig runtime accessibility --prompt</c> can
+/// <see cref="Chrome.MacOS.IAxApi.Trusted"/>, which never prompts, so only the hidden <c>rig runtime accessibility --prompt</c>, which an interactive <c>rig runtime install</c> has launchd run, can
 /// show the dialog: a scheduled tick never does.
 /// </summary>
 public interface IAccessibilityTrust
@@ -24,7 +24,7 @@ public interface IAccessibilityTrust
 
 /// <summary><see cref="IAccessibilityTrust"/> through <c>AXIsProcessTrustedWithOptions</c>.</summary>
 [SupportedOSPlatform("macos")]
-[ExcludeFromCodeCoverage(Justification = "macOS TCC interop; prompting shows a system dialog and no CI job runs macOS, so no test calls it. Checked by hand with `rig runtime accessibility`.")]
+[ExcludeFromCodeCoverage(Justification = "macOS TCC interop; prompting shows a system dialog and no CI job runs macOS, so no test calls it. Checked by hand with `rig runtime doctor` and `rig runtime install`.")]
 public sealed unsafe partial class NativeAccessibilityTrust : IAccessibilityTrust
 {
     private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";

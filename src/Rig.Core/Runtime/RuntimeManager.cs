@@ -560,7 +560,7 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
         var executable = Published(copy, "rig", windows: false);
         if (signing.State() != SigningState.Ready)
         {
-            progress?.Invoke("Not signed: no trusted local identity, so macOS treats this build as a new program (`rig runtime signing-setup`)");
+            progress?.Invoke("Not signed: no trusted local identity, so macOS treats this build as a new program; rerun `rig runtime install` from a terminal to set one up");
             return null;
         }
 
