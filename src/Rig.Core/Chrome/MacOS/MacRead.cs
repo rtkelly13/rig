@@ -29,6 +29,9 @@ public static partial class MacRead
     // The app menu that follows the profile avatar in Chrome's toolbar.
     private static readonly string[] AppMenuNames = ["Customize and control Google Chrome", "Chrome"];
 
+    // What a guest window's avatar reads.
+    private const string GuestName = "Guest";
+
     /// <summary><paramref name="node"/> and every element below it, depth first, never entering a skipped role.</summary>
     public static IEnumerable<AxNode> Walk(AxNode node)
     {
@@ -58,8 +61,9 @@ public static partial class MacRead
 
         // Chrome's toolbar places the avatar immediately before its app menu. Some macOS builds omit AXIdentifier, so
         // that structure is the evidence. These are particular elements, so they are held by reference.
+        var toolbars = Walk(node).Where(item => item.Role == "AXToolbar").ToList();
         var toolbarAvatars = new HashSet<AxNode>(ReferenceEqualityComparer.Instance);
-        foreach (var toolbar in Walk(node).Where(item => item.Role == "AXToolbar"))
+        foreach (var toolbar in toolbars)
         {
             foreach (var parent in Walk(toolbar))
             {
@@ -71,6 +75,13 @@ public static partial class MacRead
                     }
                 }
             }
+        }
+
+        // The app menu's name follows Chrome's update state ("Finish update" while one waits), so the main toolbar, the
+        // one holding the address bar, is also read by position: its last control is the app menu, whatever it says.
+        foreach (var toolbar in toolbars.Where(MainToolbar))
+        {
+            _ = toolbarAvatars.Add(toolbar.Children[^2]);
         }
 
         var matches = new HashSet<ProfileMatch>();
@@ -102,8 +113,20 @@ public static partial class MacRead
             }
         }
 
+        if (matches.Count == 0 && !toolbarAvatars.Any(avatar => avatar.Name == GuestName))
+        {
+            // With one profile, a normal window can belong to no other; a guest window says so on its avatar.
+            var named = profiles.Where(profile => !string.IsNullOrEmpty(profile.Value.Name)).ToList();
+            return named.Count == 1 ? new ProfileMatch(named[0].Key, named[0].Value.Name!) : null;
+        }
+
         return matches.Count == 1 ? matches.Single() : null;
     }
+
+    // The toolbar with the address bar (a text field) that ends with a pop-up button after the avatar.
+    private static bool MainToolbar(AxNode toolbar) =>
+        toolbar.Children is [.., _, { Role: "AXPopUpButton" }]
+        && Walk(toolbar).Any(item => item.Role == "AXTextField");
 
     /// <summary>
     /// The tab slots in <paramref name="node"/>'s strip, each group header preceding its sibling tabs. Chromium exposes

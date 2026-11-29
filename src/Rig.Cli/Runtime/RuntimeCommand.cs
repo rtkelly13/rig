@@ -409,7 +409,15 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             $"Accessibility: asking macOS for {rig}, from a rig launchd starts so the request names it rather than this terminal.".AsMemory(),
             cancellationToken).ConfigureAwait(false);
         var asked = await HandoffAsync(mac, rig, AccessibilityHandoff.PromptMode, CheckWait, cancellationToken).ConfigureAwait(false);
-        var answer = asked.State == AccessibilityState.Trusted ? asked : await AwaitGrantAsync(mac, rig, cancellationToken).ConfigureAwait(false);
+
+        // Only a job that answered "not trusted" showed the dialog; one that gave no verdict asked nobody, so waiting is futile.
+        var answer = asked;
+        if (asked.State == AccessibilityState.Untrusted)
+        {
+            var waited = await AwaitGrantAsync(mac, rig, cancellationToken).ConfigureAwait(false);
+            answer = waited with { Lingering = waited.Lingering ?? asked.Lingering };
+        }
+
         await output.WriteLineAsync(
             (answer.State == AccessibilityState.Trusted
                 ? "Accessibility: granted."

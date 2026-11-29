@@ -940,7 +940,7 @@ public sealed class RuntimeCommandTests : IDisposable
     /// A macOS host whose identity is ready and whose launch copy is signed. launchctl succeeds; bootstrapping an
     /// Accessibility job writes what <paramref name="verdict"/> returns for that job's plist as the job's output.
     /// While install waits for the switch it reads <paramref name="input"/> (none by default) and checks every
-    /// <paramref name="recheck"/> (a millisecond by default).
+    /// <paramref name="recheck"/> (a millisecond by default), for up to <paramref name="promptWait"/> (50ms by default).
     /// </summary>
     private MacRig Mac(
         FakeTrust? trust = null,
@@ -949,7 +949,8 @@ public sealed class RuntimeCommandTests : IDisposable
         TimeProvider? clock = null,
         Action<ProcRequest>? also = null,
         TextReader? input = null,
-        TimeSpan? recheck = null)
+        TimeSpan? recheck = null,
+        TimeSpan? promptWait = null)
     {
         verdict ??= _ => AccessibilityHandoff.ResultLine(true) + "\n";
         var jobs = _temp.Folder("jobs");
@@ -980,7 +981,7 @@ public sealed class RuntimeCommandTests : IDisposable
             () => new JobsAgentSpec(LaunchRig, _temp.Path, jobs, new Dictionary<string, string>()),
             trust ?? new FakeTrust(),
             TimeSpan.FromMilliseconds(1),
-            TimeSpan.FromMilliseconds(50),
+            promptWait ?? TimeSpan.FromMilliseconds(50),
             agents,
             () => interactive,
             input ?? TextReader.Null,
@@ -1328,7 +1329,7 @@ public sealed class RuntimeCommandTests : IDisposable
     public async Task Install_from_a_terminal_has_the_launch_copy_ask_then_sees_the_grant_from_a_fresh_check()
     {
         Installed();
-        var mac = Mac(verdict: SwitchedOnAfterChecks(2), interactive: true);
+        var mac = Mac(verdict: SwitchedOnAfterChecks(2), interactive: true, promptWait: TimeSpan.FromMinutes(1));
 
         Assert.Equal(0, await Install(mac));
 
@@ -1348,7 +1349,7 @@ public sealed class RuntimeCommandTests : IDisposable
         Installed();
 
         // A recheck far beyond any test's life: only Enter can bring the second look forward.
-        var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: new StringReader("\n"), recheck: TimeSpan.FromHours(1));
+        var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: new StringReader("\n"), recheck: TimeSpan.FromHours(1), promptWait: TimeSpan.FromMinutes(1));
 
         Assert.Equal(0, await Install(mac).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
 
@@ -1368,6 +1369,25 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Contains(RuntimeCommand.AccessibilitySettings, output, StringComparison.Ordinal);
         Assert.Contains("accessibility-untrusted", output, StringComparison.Ordinal);
         Assert.Equal(1, Modes(mac).Count(mode => mode == AccessibilityHandoff.PromptMode));
+    }
+
+    // A prompting job that gave no verdict showed no dialog, so install does not wait for a switch nobody was offered.
+    [Fact]
+    public async Task Install_whose_prompting_job_gives_no_verdict_does_not_wait_for_the_switch()
+    {
+        Installed();
+        var mac = Mac(
+            verdict: plist => plist.Contains(AccessibilityHandoff.PromptMode, StringComparison.Ordinal) ? "" : AccessibilityHandoff.ResultLine(false) + "\n",
+            interactive: true,
+            promptWait: TimeSpan.FromMinutes(1),
+            clock: new JumpingClock());
+
+        Assert.Equal(0, await Install(mac).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+        var output = _out.ToString();
+        Assert.DoesNotContain("press Enter", output, StringComparison.Ordinal);
+        Assert.Contains("Accessibility: not granted yet.", output, StringComparison.Ordinal);
+        Assert.Equal(AccessibilityHandoff.PromptMode, Modes(mac)[^1]);
     }
 
     /// <summary>
