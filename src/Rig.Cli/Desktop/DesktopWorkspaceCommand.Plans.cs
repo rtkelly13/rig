@@ -13,7 +13,7 @@ internal sealed partial class DesktopWorkspaceCommand
     {
         var config = ConfigOption("Path to the workspace JSON plan. Defaults to the platform default.");
         var desktop = DesktopOption("Only restore a single desktop by name (e.g. Personal, Work, Admin).");
-        var screen = ScreenOption("Only restore entries placed on the specified screen.");
+        var screen = ScreenOption("Only restore entries placed on the specified connected screen, folded screens included.");
         var enable = EnableOption("Turn a plan feature on for this run. Repeatable.");
         var disable = DisableOption("Turn a plan feature off for this run. Repeatable.");
         var close = new Option<bool>("--close") { Description = "Close existing windows before restoring." };
@@ -71,7 +71,7 @@ internal sealed partial class DesktopWorkspaceCommand
     {
         var config = ConfigOption("Path to the workspace JSON plan. Defaults to the platform default.");
         var desktop = DesktopOption("Only audit a single desktop by name.");
-        var screen = ScreenOption("Only audit entries placed on the specified screen.");
+        var screen = ScreenOption("Only audit entries placed on the specified connected screen, folded screens included.");
         var enable = EnableOption("Audit against the plan with this feature on. Repeatable.");
         var disable = DisableOption("Audit against the plan with this feature off. Repeatable.");
         var command = new Command("audit", "Compare the saved workspace plan to the live desktop state without changing anything.")
@@ -185,19 +185,9 @@ internal sealed partial class DesktopWorkspaceCommand
             return 2;
         }
 
-        var liveScreens = machine.Win32.Monitors().Count;
-        if (!dryRun && desktop is null && screen is null
-            && Placement.FindMonitorShortfall(plan, liveScreens) is { } shortfall)
+        if (Placement.DescribeFold(plan) is { } fold)
         {
-            var note = Path.Join(host.LogsDirectory(path), "monitor-shortfall.txt");
-            Directory.CreateDirectory(host.LogsDirectory(path));
-            await File.WriteAllTextAsync(
-                note,
-                $"Workspace restore skipped: plan needs {shortfall.Required} screens, only {shortfall.Live} detected.\n",
-                cancellationToken).ConfigureAwait(false);
-            await host.Output.WriteLineAsync(
-                $"Workspace restore skipped: plan needs {shortfall.Required} screens, only {shortfall.Live} detected. Note: {note}.", cancellationToken).ConfigureAwait(false);
-            return RestoreDeferred;
+            await host.Output.WriteLineAsync($"Fewer screens than planned: {fold}.", cancellationToken).ConfigureAwait(false);
         }
 
         var scoped = WorkspaceScope.For(plan, desktop, screen);
