@@ -143,6 +143,13 @@ public sealed class ChromeModelTests
         Assert.Equal(names, TabMenus.NamesWindow(entry, active, count));
 
     [Theory]
+    [InlineData("rig links", "Rig links - Google Chrome", true)]
+    [InlineData("rig links", "Inbox - Google Chrome", false)]
+    [InlineData("inbox", "Inbox - Google Chrome", false)]
+    public void The_companion_window_is_listed_by_its_name(string entry, string title, bool names) =>
+        Assert.Equal(names, TabMenus.NamesCompanionWindow(entry, title));
+
+    [Theory]
     [InlineData("add tab to new group", true)]
     [InlineData("add tab to group", true)]
     [InlineData("add tab to new split view", false)]

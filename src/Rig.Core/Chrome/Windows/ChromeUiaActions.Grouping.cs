@@ -269,7 +269,7 @@ public sealed partial class ChromeUiaActions : IChromeGroupActions
         }
 
         var chosen = Poll(
-            () => MenuItems(pid, name => TabMenus.NamesWindow(name, active.Title, target.Tabs.Count)) is { Count: > 0 } items ? items : null,
+            () => MenuItems(pid, name => TabMenus.NamesWindow(name, active.Title, target.Tabs.Count) || TabMenus.NamesCompanionWindow(name, target.Title)) is { Count: > 0 } items ? items : null,
             wait);
         if (chosen is not [var only])
         {
