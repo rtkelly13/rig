@@ -28,7 +28,7 @@ public sealed class QueueStoreTests : IDisposable
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(oracle.RootElement.GetProperty("payload").GetString()!), JsonNode.Parse(QueueJson.EncodeItem(entries[0].Item))));
         Store.Update(writer => writer.Save([entries[0].Item]));
         Assert.Equal(3, Store.Read()[0].Events.Count);
-        Assert.Equal(5L, Scalar("SELECT COUNT(*) FROM schema_migrations"));
+        Assert.Equal((long)RigDatabase.CurrentVersion, Scalar("SELECT COUNT(*) FROM schema_migrations"));
         Assert.Equal(1L, Scalar("SELECT enabled FROM feature_flags WHERE name='legacy-flag'"));
         Assert.Equal("legacy-job", Scalar("SELECT job_name FROM job_runs"));
     }
