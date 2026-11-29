@@ -261,7 +261,7 @@ export function Detail({
           <dt>{item.kind === 'pr' ? 'Changed lines' : 'Priority'}</dt>
           <dd>
             {item.kind === 'pr'
-              ? <LineDelta item={item} />
+              ? <LineDelta item={item} as="span" />
               : item.priority < 4
                 ? `P${item.priority}`
                 : 'Unlabelled'}

@@ -262,6 +262,8 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         await Expect(delta).ToHaveTextAsync("+1,200−40");
         var colours = await delta.EvaluateAsync<string[]>("d => [...d.children].map(c => getComputedStyle(c).color)");
         Assert.NotEqual(colours[0], colours[1]);
+        await Page.Locator(".queue-row", new() { HasText = "Bump the tool" }).ClickAsync();
+        await Expect(Page.Locator(".detail-metrics").GetByLabel("1,200 lines added, 40 lines deleted")).ToBeVisibleAsync();
     }
 
     [Fact]
