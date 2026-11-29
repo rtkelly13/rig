@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Rig.Core.Processes;
 using Rig.Core.Services;
 using Rig.Core.Tests.Fakes;
@@ -51,6 +52,10 @@ public sealed class KnowledgeServerTests : IDisposable
         Assert.Equal(Path.Join(Places.AppData, "open-knowledge"), Places.Prefix);
         Assert.Equal(Path.Join(Places.AppData, "logs", "open-knowledge.log"), Places.LogPath);
         Assert.Equal(Path.Join(Places.Home, ".claude.json"), Places.ClaudeJson);
+        Assert.Equal(Path.Join(Places.ProjectRoot, ".mcp.json"), Places.ProjectMcpJson);
+        Assert.Equal(
+            [Path.Join(Places.ProjectRoot, ".claude", "settings.local.json"), Path.Join(Places.ProjectRoot, ".claude", "settings.json")],
+            Places.ProjectSettings);
         Assert.Equal(Path.Join(Agents, "dev.rtkelly.rig.open-knowledge.plist"), Server().PlistPath);
         Assert.Same(Places, Server().Places);
         Assert.Equal("http://127.0.0.1:8080/mcp", KnowledgeServer.McpUrl(8080));
@@ -233,6 +238,102 @@ public sealed class KnowledgeServerTests : IDisposable
     }
 
     [Fact]
+    public void Local_entries_shadow_unless_they_are_the_shared_server()
+    {
+        var claudeJson = Json(new
+        {
+            projects = new Dictionary<string, object>
+            {
+                ["/a"] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } },
+                ["/b"] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Shared } },
+                ["/c"] = new { mcpServers = new Dictionary<string, object> { ["other"] = Stdio } },
+                ["/d"] = "not an object",
+            },
+        });
+
+        var shadow = Assert.Single(KnowledgeServer.FindShadows(claudeJson, [], [], "/vault"));
+
+        Assert.Equal(new Shadow("/a", new Registration("stdio", "/bin/sh"), Local: true), shadow);
+    }
+
+    [Fact]
+    public void The_committed_mcp_json_shadows_unless_it_is_shared_turned_off_or_outranked()
+    {
+        var committed = Json(new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } });
+        var off = Json(Off("open-knowledge"));
+        var offInClaudeJson = Json(new { projects = new Dictionary<string, object> { ["/vault"] = Off("open-knowledge") } });
+        var sharedLocal = Json(new
+        {
+            projects = new Dictionary<string, object> { ["/vault"] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Shared } } },
+        });
+
+        Assert.Equal([new Shadow("/vault", new Registration("stdio", "/bin/sh"), Local: false)], KnowledgeServer.FindShadows([], committed, [[], "{}"u8.ToArray()], "/vault"));
+        Assert.Empty(KnowledgeServer.FindShadows([], Json(new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Shared } }), [], "/vault"));
+        Assert.Empty(KnowledgeServer.FindShadows([], committed, [[], off], "/vault"));
+        Assert.Empty(KnowledgeServer.FindShadows(offInClaudeJson, committed, [], "/vault"));
+        Assert.Empty(KnowledgeServer.FindShadows(sharedLocal, committed, [], "/vault"));
+        Assert.Single(KnowledgeServer.FindShadows([], committed, [Json(Off("something-else"))], "/vault"));
+    }
+
+    [Fact]
+    public void A_local_entry_in_the_vault_is_reported_once_not_twice()
+    {
+        var claudeJson = Json(new
+        {
+            projects = new Dictionary<string, object> { ["/vault"] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } } },
+        });
+        var committed = Json(new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } });
+
+        Assert.True(Assert.Single(KnowledgeServer.FindShadows(claudeJson, committed, [], "/vault")).Local);
+    }
+
+    [Fact]
+    public void Shadow_fixes_add_a_local_shared_entry_in_each_folder_removing_a_local_one_first()
+    {
+        Shadow[] shadows = [new("/a", new Registration("stdio", "ok"), Local: true), new("/vault", new Registration("stdio", "ok"), Local: false)];
+
+        var fixes = KnowledgeServer.ShadowFixes(shadows, "/bin/claude");
+
+        string[] add = ["/bin/claude", "mcp", "add", "--scope", "local", "--transport", "http", "open-knowledge", "http://127.0.0.1:47311/mcp"];
+        Assert.Equal(
+            [
+                ("/a", "/bin/claude mcp remove --scope local open-knowledge"),
+                ("/a", string.Join(' ', add)),
+                ("/vault", string.Join(' ', add)),
+            ],
+            fixes.Select(f => (f.WorkingDirectory, string.Join(' ', f.Argv))));
+    }
+
+    [Fact]
+    public async Task Current_shadows_read_the_vault_and_skip_folders_that_are_gone()
+    {
+        Assert.Empty(Server().CurrentShadows());
+
+        var here = temp.Folder("here");
+        var gone = Path.Join(temp.Path, "gone");
+        await File.WriteAllBytesAsync(
+            Places.ClaudeJson,
+            Json(new
+            {
+                projects = new Dictionary<string, object>
+                {
+                    [here] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } },
+                    [gone] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } },
+                },
+            }),
+            Token);
+        Directory.CreateDirectory(Places.ProjectRoot);
+        await File.WriteAllBytesAsync(Places.ProjectMcpJson, Json(new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = Stdio } }), Token);
+
+        Assert.Equal([(here, true), (Places.ProjectRoot, false)], Server().CurrentShadows().Select(s => (s.Project, s.Local)));
+
+        Directory.CreateDirectory(Path.Join(Places.ProjectRoot, ".claude"));
+        await File.WriteAllBytesAsync(Places.ProjectSettings[0], Json(Off("open-knowledge")), Token);
+
+        Assert.Equal(here, Assert.Single(Server().CurrentShadows()).Project);
+    }
+
+    [Fact]
     public void A_manifest_that_cannot_be_read_has_no_version()
     {
         Directory.CreateDirectory(Path.Join(temp.Path, "p", "node_modules", "@inkeep", "open-knowledge", "package.json"));
@@ -240,6 +341,14 @@ public sealed class KnowledgeServerTests : IDisposable
         Assert.Null(KnowledgeServer.InstalledVersion(Path.Join(temp.Path, "p")));
         Assert.Null(KnowledgeServer.InstalledVersion(Path.Join(temp.Path, "missing")));
     }
+
+    private static object Stdio => new { command = "/bin/sh", args = new[] { "-l", "-c", "exec ok mcp" } };
+
+    private static object Shared => new { type = "http", url = "http://127.0.0.1:47311/mcp" };
+
+    private static object Off(string name) => new { disabledMcpjsonServers = new[] { name } };
+
+    private static byte[] Json(object value) => JsonSerializer.SerializeToUtf8Bytes(value);
 
     private KnowledgeServer Server() =>
         new(proc, new Launchd(proc, Agents, "gui/501"), Places, onPath.GetValueOrDefault, http);
