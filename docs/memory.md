@@ -76,6 +76,10 @@ family's cores. `kernel_task`'s compressor and swap work shows only in the kerne
 own process cannot be read. Off macOS there are no machine ticks; families still get CPU, measured
 against the wall clock.
 
+`chrome-tabs relieve` reads the swap-out counts of the last stored samples plus one fresh reading, and
+treats 1500 MB or more a minute as distress (see `docs/desktop-manager/chrome-tabs-uia.md`). The same
+rules apply: a pair with no interval gives no rate, and no rate is never distress.
+
 ## Telemetry
 
 After storing a sample, `record` sends it to the local collector (`rig otel-stack`, OTLP/HTTP on

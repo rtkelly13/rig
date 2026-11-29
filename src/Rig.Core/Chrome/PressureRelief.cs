@@ -28,7 +28,29 @@ public enum CloseTier
 /// <param name="TotalMb">Installed memory.</param>
 /// <param name="FreePercent">The kernel's free-memory level (macOS <c>kern.memorystatus_level</c>); null when unreadable.</param>
 /// <param name="Critical">The kernel reports critical pressure.</param>
-public sealed record PressureReading(double TotalMb, int? FreePercent, bool Critical);
+/// <param name="SwapOutRates">
+/// MB written to swap per awake minute over each interval between the latest memory samples, oldest first, the last
+/// ending now; null for an interval with no rate (a sample without counters, a reboot, a long gap). Null or empty where
+/// there are none.
+/// </param>
+public sealed record PressureReading(double TotalMb, int? FreePercent, bool Critical, IReadOnlyList<double?>? SwapOutRates = null)
+{
+    /// <summary>The swap-out rate over the interval ending now; null when there is none.</summary>
+    public double? SwapOutNow => SwapOutRates is [.., var now] ? now : null;
+}
+
+/// <summary>What started a relief run.</summary>
+public enum ReliefTrigger
+{
+    /// <summary>Nothing: the run closed nothing.</summary>
+    None = 0,
+
+    /// <summary>Free memory at or below the start, or critical pressure.</summary>
+    Free = 1,
+
+    /// <summary>The machine writing to swap faster than <see cref="ReliefOptions.DistressMbPerMinute"/>.</summary>
+    Distress = 2,
+}
 
 /// <summary>When relief starts and stops, and how much one run may close.</summary>
 /// <param name="StartPercent">Start when free memory is at or below this percentage, or pressure is critical.</param>
@@ -36,8 +58,27 @@ public sealed record PressureReading(double TotalMb, int? FreePercent, bool Crit
 /// <param name="MaxTier">The highest tier closed under ordinary pressure; one more under critical pressure.</param>
 /// <param name="MaxCloses">Most tabs one run closes.</param>
 /// <param name="BatchSize">Tabs closed between two readings.</param>
-public sealed record ReliefOptions(int StartPercent = 20, int TargetPercent = 30, int MaxTier = 3, int MaxCloses = 12, int BatchSize = 4)
+/// <param name="DistressMbPerMinute">Swap written per awake minute at or above which the machine is in distress, whatever free memory reads.</param>
+/// <param name="CalmMbPerMinute">Below this a distress ends; between the two it carries on from the interval before.</param>
+/// <param name="DistressCloses">Most tabs a run started by distress closes: one batch, then the next tick's rate decides.</param>
+/// <param name="DailyCloses">Most tabs relief closes in any 24 hours, every trigger together.</param>
+public sealed record ReliefOptions(
+    int StartPercent = 20,
+    int TargetPercent = 30,
+    int MaxTier = 3,
+    int MaxCloses = 12,
+    int BatchSize = 4,
+    int DistressMbPerMinute = ReliefOptions.DefaultDistressMbPerMinute,
+    int CalmMbPerMinute = ReliefOptions.DefaultCalmMbPerMinute,
+    int DistressCloses = 4,
+    int DailyCloses = 36)
 {
+    /// <summary>The default distress threshold, in MB written to swap per awake minute.</summary>
+    public const int DefaultDistressMbPerMinute = 1500;
+
+    /// <summary>The default calm threshold.</summary>
+    public const int DefaultCalmMbPerMinute = 600;
+
     /// <summary>The highest tier closed at <paramref name="reading"/>.</summary>
     public CloseTier Ceiling(PressureReading reading)
     {
@@ -71,7 +112,8 @@ public sealed record ReliefBatch(IReadOnlyList<ReliefClose> Closes) : IClosePlan
 /// <param name="FreedMb">What Chrome reported those tabs used.</param>
 /// <param name="Failed">Closes the driver could not make.</param>
 /// <param name="Stop">Why it stopped, for people.</param>
-public sealed record ReliefOutcome(int Closed, double FreedMb, int Failed, string Stop);
+/// <param name="Trigger">What started it; <see cref="ReliefTrigger.None"/> when nothing did.</param>
+public sealed record ReliefOutcome(int Closed, double FreedMb, int Failed, string Stop, ReliefTrigger Trigger = ReliefTrigger.None);
 
 /// <summary>What a relief run needs from the machine and from Chrome.</summary>
 /// <param name="Pressure">Reads memory now.</param>
@@ -90,7 +132,11 @@ public sealed record ReliefPorts(
     Func<IReadOnlyList<ChromeWindow>, string?> Blocked,
     Func<ReliefBatch, IReadOnlyList<ChromeWindow>, IReadOnlyList<AppliedClose>> Apply,
     Action Settle,
-    Action<string> Say);
+    Action<string> Say)
+{
+    /// <summary>How many tabs relief closed in the last 24 hours, for <see cref="ReliefOptions.DailyCloses"/>; none when not set.</summary>
+    public Func<int> ClosedInLastDay { get; init; } = () => 0;
+}
 
 /// <summary>
 /// Closes Chrome tabs when the machine runs short of memory: the lowest tier first and the biggest tab first within it,
@@ -98,11 +144,20 @@ public sealed record ReliefPorts(
 /// account for the shortfall, or the run's cap is reached.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Starting at <see cref="ReliefOptions.StartPercent"/> and stopping only at the higher
 /// <see cref="ReliefOptions.TargetPercent"/> is the hysteresis: a run that brings memory back to the target leaves the
 /// next run nothing to do until memory falls past the start again. The kernel's own pressure level is not a trigger on
 /// its own: macOS reports a warning for long, ordinary stretches. The memory the closed tabs reported is a second stop,
 /// because the kernel's figures lag the closes and a run waiting for them alone would close up to its cap.
+/// </para>
+/// <para>
+/// Distress is the second trigger: a machine writing to swap fast is thrashing even while its free level reads healthy,
+/// and swap in use says nothing (it stays high long after the pressure that filled it). It is a rate between memory
+/// samples, with its own hysteresis (<see cref="Distressed"/>), so it has no target to stop at: a distress run closes
+/// one budget of tabs (<see cref="ReliefOptions.DistressCloses"/>) and the next tick's rate decides whether to go on.
+/// <see cref="ReliefOptions.DailyCloses"/> caps both triggers together over any 24 hours.
+/// </para>
 /// </remarks>
 public static class PressureRelief
 {
@@ -133,6 +188,20 @@ public static class PressureRelief
 
         var pressed = started || free <= options.StartPercent || reading.Critical;
         return pressed && free < options.TargetPercent ? (options.TargetPercent - free) * reading.TotalMb / 100 : 0;
+    }
+
+    /// <summary>
+    /// Whether the machine is in distress now: the swap-out rates folded oldest first, where a rate at or above
+    /// <see cref="ReliefOptions.DistressMbPerMinute"/> starts a distress, one below <see cref="ReliefOptions.CalmMbPerMinute"/>
+    /// or a missing rate ends it, and one between carries on whatever the interval before was. No rate now is never distress.
+    /// </summary>
+    public static bool Distressed(PressureReading reading, ReliefOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+        ArgumentNullException.ThrowIfNull(options);
+        return (reading.SwapOutRates ?? []).Aggregate(
+            false,
+            (distressed, rate) => rate is { } mb && (mb >= options.DistressMbPerMinute || (distressed && mb >= options.CalmMbPerMinute)));
     }
 
     /// <summary>
@@ -199,7 +268,8 @@ public static class PressureRelief
     {
         ArgumentNullException.ThrowIfNull(reading);
         var free = reading.FreePercent is { } percent ? string.Create(CultureInfo.InvariantCulture, $"{percent}%") : "unknown";
-        return $"free {free} of {TabRank.FormatSize(reading.TotalMb)}{(reading.Critical ? ", critical" : "")}";
+        var swap = reading.SwapOutNow is { } rate ? $", swapping out {TabRank.FormatSize(rate)}/min" : "";
+        return $"free {free} of {TabRank.FormatSize(reading.TotalMb)}{(reading.Critical ? ", critical" : "")}{swap}";
     }
 
     /// <summary>Runs relief: reads memory, then closes batches until one of the stops in the class remarks.</summary>
@@ -213,16 +283,41 @@ public static class PressureRelief
         }
 
         var shortfall = Shortfall(reading, options, started: false);
+        var trigger = shortfall > 0 ? ReliefTrigger.Free : Distressed(reading, options) ? ReliefTrigger.Distress : ReliefTrigger.None;
         ports.Say($"Memory: {Describe(reading)}; start at {options.StartPercent}%, target {options.TargetPercent}%");
-        if (shortfall <= 0 && !dryRun)
+        if (trigger == ReliefTrigger.None && !dryRun)
         {
             return Stop(ports, 0, 0, 0, NotPressed(reading, options));
+        }
+
+        var cap = trigger == ReliefTrigger.Distress ? Math.Min(options.DistressCloses, options.MaxCloses) : options.MaxCloses;
+        if (!dryRun)
+        {
+            var closedToday = ports.ClosedInLastDay();
+            if (closedToday >= options.DailyCloses)
+            {
+                return Stop(
+                    ports,
+                    0,
+                    0,
+                    0,
+                    string.Create(CultureInfo.InvariantCulture, $"Reached the cap of {options.DailyCloses} tabs a day ({closedToday} closed in the last 24 hours)"),
+                    trigger);
+            }
+
+            cap = Math.Min(cap, options.DailyCloses - closedToday);
         }
 
         var ceiling = options.Ceiling(reading);
         var windows = ports.ReadWindows();
         var ranked = ports.Rank(windows);
-        if (shortfall <= 0)
+        if (trigger == ReliefTrigger.Distress)
+        {
+            // Distress has no target to cover: its budget is a count of tabs, and the next tick's rate says whether to go on.
+            shortfall = double.PositiveInfinity;
+            ports.Say(string.Create(CultureInfo.InvariantCulture, $"In distress: swapping out at or above {options.DistressMbPerMinute} MB/min since the last sample"));
+        }
+        else if (shortfall <= 0)
         {
             // A dry run with no pressure plans for memory at the start threshold, so it still shows what a run would close.
             shortfall = (options.TargetPercent - options.StartPercent) * reading.TotalMb / 100;
@@ -233,7 +328,7 @@ public static class PressureRelief
             ports.Say($"Short by {TabRank.FormatSize(shortfall)}");
         }
 
-        ports.Say($"Closing up to tier {(int)ceiling}, at most {options.MaxCloses} tabs");
+        ports.Say($"Closing up to tier {(int)ceiling}, at most {cap} tabs");
         foreach (var line in TierLines(ranked, ceiling))
         {
             ports.Say(line);
@@ -241,7 +336,7 @@ public static class PressureRelief
 
         if (dryRun)
         {
-            var planned = Covering(Batch(ranked, ceiling, options.MaxCloses, ports.Hold?.Invoke(windows)), shortfall).Closes;
+            var planned = Covering(Batch(ranked, ceiling, cap, ports.Hold?.Invoke(windows)), shortfall).Closes;
             foreach (var close in planned)
             {
                 ports.Say(TabPlanText.PlanLine(close.Item, close.Reason));
@@ -250,17 +345,18 @@ public static class PressureRelief
             return Stop(ports, 0, 0, 0, $"Dry run: would close {planned.Count} tabs, {TabRank.FormatSize(planned.Sum(close => close.Item.MemoryMb))}");
         }
 
-        return Batches(ports, options, reading, shortfall, windows, ranked);
+        return Batches(ports, options, new ReliefGoal(trigger, shortfall, cap), reading, windows, ranked);
     }
 
     private static ReliefOutcome Batches(
         ReliefPorts ports,
         ReliefOptions options,
+        ReliefGoal goal,
         PressureReading reading,
-        double shortfall,
         IReadOnlyList<ChromeWindow> windows,
         IReadOnlyList<RankedTab> ranked)
     {
+        var shortfall = goal.ShortfallMb;
         var closed = 0;
         var failed = 0;
         var freed = 0.0;
@@ -272,15 +368,15 @@ public static class PressureRelief
         {
             if (ports.Blocked(windows) is { } block)
             {
-                return Stop(ports, closed, freed, failed, $"Stopped: {block}");
+                return Stop(ports, closed, freed, failed, $"Stopped: {block}", goal.Trigger);
             }
 
             var batch = Covering(
-                Batch(ranked, options.Ceiling(reading), Math.Min(options.BatchSize, options.MaxCloses - closed), ports.Hold?.Invoke(windows)),
+                Batch(ranked, options.Ceiling(reading), Math.Min(options.BatchSize, goal.Cap - closed), ports.Hold?.Invoke(windows)),
                 need);
             if (batch.Closes.Count == 0)
             {
-                return Stop(ports, closed, freed, failed, "Nothing left to close at this pressure");
+                return Stop(ports, closed, freed, failed, "Nothing left to close at this pressure", goal.Trigger);
             }
 
             var applied = ports.Apply(batch, windows);
@@ -295,26 +391,38 @@ public static class PressureRelief
             freed += done.Sum(result => ((ReliefClose)result.Planned).Item.MemoryMb);
             if (done.Count == 0)
             {
-                return Stop(ports, closed, freed, failed, "Stopped: no tab in the batch closed");
+                return Stop(ports, closed, freed, failed, "Stopped: no tab in the batch closed", goal.Trigger);
             }
 
             ports.Settle();
             reading = ports.Pressure() ?? reading;
             ports.Say($"Memory: {Describe(reading)} after closing {closed} tabs ({TabRank.FormatSize(freed)})");
+            if (goal.Trigger == ReliefTrigger.Distress)
+            {
+                if (closed >= goal.Cap)
+                {
+                    return Stop(ports, closed, freed, failed, $"Closed this tick's {goal.Cap} tabs for distress; the next sample's rate decides whether to go on", goal.Trigger);
+                }
+
+                windows = ports.ReadWindows();
+                ranked = ports.Rank(windows);
+                continue;
+            }
+
             var measured = Shortfall(reading, options, started: true);
             if (measured <= 0)
             {
-                return Stop(ports, closed, freed, failed, "Back at the target");
+                return Stop(ports, closed, freed, failed, "Back at the target", goal.Trigger);
             }
 
             if (freed >= shortfall)
             {
-                return Stop(ports, closed, freed, failed, "Closed tabs account for the shortfall; the system will catch up");
+                return Stop(ports, closed, freed, failed, "Closed tabs account for the shortfall; the system will catch up", goal.Trigger);
             }
 
-            if (closed >= options.MaxCloses)
+            if (closed >= goal.Cap)
             {
-                return Stop(ports, closed, freed, failed, $"Reached the cap of {options.MaxCloses} tabs this run");
+                return Stop(ports, closed, freed, failed, $"Reached the cap of {goal.Cap} tabs this run", goal.Trigger);
             }
 
             need = Math.Min(shortfall - freed, measured);
@@ -333,14 +441,20 @@ public static class PressureRelief
         ArgumentNullException.ThrowIfNull(reading);
         ArgumentNullException.ThrowIfNull(options);
         var free = reading.FreePercent is { } percent ? string.Create(CultureInfo.InvariantCulture, $"{percent}%") : "unknown";
+        var swap = reading.SwapOutNow is { } rate
+            ? string.Create(CultureInfo.InvariantCulture, $"; swapping out {TabRank.FormatSize(rate)}/min, distress at {options.DistressMbPerMinute} MB/min")
+            : "";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"Not under pressure (free {free}, starts at {options.StartPercent}% or critical); nothing to close");
+            $"Not under pressure (free {free}, starts at {options.StartPercent}% or critical{swap}); nothing to close");
     }
 
-    private static ReliefOutcome Stop(ReliefPorts ports, int closed, double freed, int failed, string why)
+    private static ReliefOutcome Stop(ReliefPorts ports, int closed, double freed, int failed, string why, ReliefTrigger trigger = ReliefTrigger.None)
     {
         ports.Say(closed > 0 ? $"{why}. Closed {closed} tabs, {TabRank.FormatSize(freed)}" : why);
-        return new ReliefOutcome(closed, freed, failed, why);
+        return new ReliefOutcome(closed, freed, failed, why, trigger);
     }
+
+    // What a run is after: the trigger that started it, the memory to cover (infinite for distress, which counts tabs) and its cap.
+    private sealed record ReliefGoal(ReliefTrigger Trigger, double ShortfallMb, int Cap);
 }

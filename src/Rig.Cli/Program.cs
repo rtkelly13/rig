@@ -231,7 +231,8 @@ internal static class Program
                             ExtensionPlaces.SocketFolder(Environment.GetEnvironmentVariable, home),
                             Console.Out).Build
                         : null,
-                    pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
+                    pressure: OperatingSystem.IsMacOS() ? MacPressure : null,
+                    reliefLedger: new Rig.Core.Chrome.ReliefLedger(Path.Join(AppData.Current(), "rig.db"))).Build,
                 new FlagsCommand(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error).Build,
                 new Rig.Cli.Memory.MemoryCommand(
                     new Rig.Cli.Memory.MemoryHost(
@@ -433,12 +434,29 @@ internal static class Program
         }
     }
 
-    // What `chrome-tabs relieve` reads: the kernel's free percentage and whether pressure is critical.
+    // What `chrome-tabs relieve` reads: the kernel's free percentage, whether pressure is critical, and the swap-out rate over
+    // each interval between the latest memory samples and now, from the counters the memory-sample job stores.
     [System.Runtime.Versioning.SupportedOSPlatform("macos")]
     private static Rig.Core.Chrome.PressureReading MacPressure()
     {
         var kernel = Rig.Core.Memory.MacMemoryProbe.Kernel();
-        return new(kernel.TotalBytes / 1048576.0, kernel.FreePercent, kernel.Pressure == Rig.Core.Memory.PressureLevel.Critical);
+        var rates = Rig.Core.Memory.CpuRates.SwapOutMbPerMinute(
+            [.. StoredCounters(), Rig.Core.Memory.MacMemoryProbe.Machine()],
+            Rig.Core.Memory.MacMemoryProbe.PageBytes());
+        return new(kernel.TotalBytes / 1048576.0, kernel.FreePercent, kernel.Pressure == Rig.Core.Memory.PressureLevel.Critical, rates);
+    }
+
+    // Enough samples to fold distress's hysteresis over the last two hours; a database that cannot be read costs the rate, never the reading.
+    private static IReadOnlyList<Rig.Core.Memory.MachineCounters?> StoredCounters()
+    {
+        try
+        {
+            return new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db")).RecentCounters(8);
+        }
+        catch (Exception failure) when (failure is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     // The default browser: the shell opens the URL.
