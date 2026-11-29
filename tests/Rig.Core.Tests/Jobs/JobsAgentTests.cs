@@ -102,6 +102,17 @@ public sealed class JobsAgentTests : IDisposable
     }
 
     [Fact]
+    public void Exec_start_arguments_are_quoted_with_dollars_doubled_and_the_working_directory_is_taken_whole()
+    {
+        var spec = new JobsAgentSpec("/My Code/$rig", "/My Code/100%", "/logs", new Dictionary<string, string>(StringComparer.Ordinal));
+
+        var service = SystemdJobsAgent.Service(spec);
+
+        Assert.Contains("ExecStart=\"/My Code/$$rig\" jobs run --trigger tick --scheduled\n", service, StringComparison.Ordinal);
+        Assert.Contains("WorkingDirectory=/My Code/100%%\n", service, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_timer_starts_after_sign_in_and_repeats_every_tick()
     {
         Assert.Equal(

@@ -1,7 +1,8 @@
 # Machine jobs (`rig jobs`)
 
 Everything that keeps this machine aligned runs from one registry
-(`src/Rig.Core/Jobs/JobRegistry.cs`). Two scheduled tasks drive it, so there
+(`src/Rig.Core/Jobs/JobRegistry.cs`). Scheduled tasks drive it on Windows, and a tick agent on macOS
+and Linux ([below](#macos-and-linux)), so there
 is one place to see what runs at logon, what runs every 15 minutes, and what runs
 daily.
 
@@ -77,7 +78,7 @@ after `PATH` changes. The scheduler's own stdout and stderr go to `launchd.log` 
 in `coordinator.log` as on Windows.
 
 `install` refuses, changing nothing, when that `rig` is missing; run `rig runtime install` first.
-`--dry-run` prints the files instead. `jobs status` reports a missing entry, or one that starts a
+`--dry-run` prints the files instead; on Windows it refuses. `jobs status` reports a missing entry, or one that starts a
 different command, as a finding. `jobs uninstall` stops and deletes it. The Windows options
 (`--launcher`, `--pythonw`, `--start`, `--no-start`) do nothing here.
 

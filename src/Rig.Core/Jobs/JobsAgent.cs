@@ -152,14 +152,17 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
     /// <summary>The user units folder under <paramref name="home"/>.</summary>
     public static string UnitsDirUnder(string home) => Path.Join(home, ".config", "systemd", "user");
 
-    /// <summary>The oneshot service: one tick, niced, at idle IO priority, appending to the jobs folder's logs.</summary>
+    /// <summary>
+    /// The oneshot service: one tick, niced, at idle IO priority, appending to the jobs folder's logs. Command arguments are
+    /// quoted and their <c>$</c> doubled, as systemd expands variables there; paths taken whole only have <c>%</c> doubled.
+    /// </summary>
     public static string Service(JobsAgentSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
         return new StringBuilder()
             .Append("[Unit]\nDescription=rig jobs tick\n\n[Service]\nType=oneshot\n")
-            .Append(ExecStart).AppendJoin(' ', spec.Command.Select(Quote)).Append('\n')
-            .Append("WorkingDirectory=").Append(Quote(spec.WorkingDirectory)).Append('\n')
+            .Append(ExecStart).AppendJoin(' ', spec.Command.Select(argument => Quote(argument).Replace("$", "$$", StringComparison.Ordinal))).Append('\n')
+            .Append("WorkingDirectory=").Append(Escape(spec.WorkingDirectory)).Append('\n')
             .AppendJoin(string.Empty, spec.Environment.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"Environment={Quote($"{pair.Key}={pair.Value}")}\n"))
             .Append("Nice=10\nIOSchedulingClass=idle\n")
             .Append("StandardOutput=append:").Append(Escape(Path.Join(spec.LogDir, "systemd.log"))).Append('\n')
@@ -189,7 +192,7 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
             : escaped;
     }
 
-    // Specifiers only: a path after `append:` is taken whole, so it is not quoted.
+    // Specifiers only: a path after `append:` or `WorkingDirectory=` is taken whole, so it is not quoted.
     private static string Escape(string value) => value.Replace("%", "%%", StringComparison.Ordinal);
 
     /// <inheritdoc />

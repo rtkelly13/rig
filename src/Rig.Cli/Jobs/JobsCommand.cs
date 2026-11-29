@@ -107,6 +107,7 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
         install.SetAction((parsed, cancellationToken) => host.Agent is { } agent
             ? InstallAgent(agent, parsed.GetValue(installDryRun), cancellationToken)
             : Install(
+            parsed.GetValue(installDryRun),
             !parsed.GetValue(noStart),
             parsed.GetRequiredValue(launcher) == "direct" ? JobsLauncher.Direct : JobsLauncher.Pythonw,
             parsed.GetValue(pythonw),
@@ -132,8 +133,14 @@ internal sealed class JobsCommand(JobsHost host, TextWriter output)
 
     private string LogsDir => JobState.LogsDir(host.JobsDir);
 
-    private async Task<int> Install(bool start, JobsLauncher launcher, string? pythonw, CancellationToken cancellationToken)
+    private async Task<int> Install(bool dryRun, bool start, JobsLauncher launcher, string? pythonw, CancellationToken cancellationToken)
     {
+        if (dryRun)
+        {
+            await output.WriteLineAsync("jobs install --dry-run is macOS and Linux only. Nothing was changed.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
         if (host.Tasks is not { } tasks)
         {
             await output.WriteLineAsync("jobs install has no scheduler here: it supports Windows, macOS and Linux.", cancellationToken).ConfigureAwait(false);

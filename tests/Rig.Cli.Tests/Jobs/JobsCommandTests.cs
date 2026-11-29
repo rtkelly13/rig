@@ -190,6 +190,19 @@ public sealed class JobsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Install_dry_run_on_windows_refuses_and_changes_no_tasks()
+    {
+        var tasks = new FakeTasks();
+
+        Assert.Equal(1, await Run(tasks, "install", "--dry-run"));
+
+        Assert.Empty(tasks.Registered);
+        Assert.Empty(tasks.Deleted);
+        Assert.Empty(tasks.Started);
+        Assert.Equal("jobs install --dry-run is macOS and Linux only. Nothing was changed.\n", _out.ToString());
+    }
+
+    [Fact]
     public async Task Install_requires_windows()
     {
         Assert.Equal(1, await Run(null, "install"));
