@@ -136,12 +136,17 @@ public sealed class FastForwardTests
         _ = await Repos.GitAsync(checkout, "checkout", "-q", "-B", "master", "origin/master");
         await Repos.CommitAsync(seed, "second");
         _ = await Repos.GitAsync(seed, "push", "-q", "origin", "HEAD:master");
+        _ = await Repos.GitAsync(checkout, "fetch", "-q", "origin");
 
-        var plan = await FastForwardAt(root).PlanAsync(new FastForwardTarget([checkout]), Token);
+        // git 2.48+ caches origin/HEAD on fetch; drop it so only the fallback can name the default.
+        _ = await Repos.GitAsync(checkout, "remote", "set-head", "origin", "-d");
+        var offline = Assert.Single((await FastForwardAt(root).PlanAsync(new FastForwardTarget([checkout], RefreshRemote: false), Token)).Changes);
 
-        var change = Assert.Single(plan.Changes);
-        Assert.Equal(ChangeKind.WouldChange, change.Kind);
-        Assert.Equal("origin/master", change.Target);
+        _ = await Repos.GitAsync(checkout, "remote", "set-head", "origin", "-d");
+        var refreshed = Assert.Single((await FastForwardAt(root).PlanAsync(new FastForwardTarget([checkout]), Token)).Changes);
+
+        Assert.Equal(("origin/master", ChangeKind.WouldChange), (offline.Target, offline.Kind));
+        Assert.Equal(("origin/master", ChangeKind.WouldChange), (refreshed.Target, refreshed.Kind));
     }
 
     [Fact]
