@@ -291,7 +291,9 @@ internal static class Program
                                 TimeSpan.FromSeconds(1),
                                 TimeSpan.FromMinutes(2),
                                 Launchd.AgentsDirUnder(home),
-                                () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
+                                () => !Console.IsInputRedirected && !Console.IsOutputRedirected,
+                                Console.In,
+                                TimeSpan.FromSeconds(3))
                             : null),
                     Console.Out).Build,
                 () => tools.Build(),

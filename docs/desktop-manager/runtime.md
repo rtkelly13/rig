@@ -184,9 +184,13 @@ boots the job out and deletes its plist and log. The bootout gets 10 seconds; th
 either way, and a bootout that ran over is reported as `accessibility-job-lingering`. A job that exits without a verdict, such as an older
 copy without the command, is reported at once as `accessibility-unknown`. The doctor only ever runs `--check`, which reads trust and never shows a dialog.
 Install runs `--prompt` only from a terminal. That calls `AXIsProcessTrustedWithOptions` with the prompt
-option, which adds `rig` to the Accessibility list and offers to open System Settings, then waits up to
-two minutes for the switch. Only a launch copy built from the current commit is asked; an older one may
-not have the command.
+option, which adds `rig` to the Accessibility list and offers to open System Settings, and the job
+reports its trust and exits at once. It never waits for the switch: macOS caches a process's trust for
+the life of the process, so a job that asked would not see the grant. Install waits instead, for up to
+two minutes. It prints `switch rig on, then press Enter (or wait; checking every 3s ...)` and runs a fresh
+`--check` job every 3 seconds, or at once when Enter is pressed. Each check is a new process, so it sees
+the switch. Only a launch copy built from the current commit is asked; an older one may not have the
+command.
 
 Programs a job starts, such as `chrome-tabs organise`, inherit the job's responsible
 process, so they need no grant of their own. `rig tools install` points the services it installs,

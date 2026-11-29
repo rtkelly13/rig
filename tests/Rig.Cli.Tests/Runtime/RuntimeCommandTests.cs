@@ -939,13 +939,17 @@ public sealed class RuntimeCommandTests : IDisposable
     /// <summary>
     /// A macOS host whose identity is ready and whose launch copy is signed. launchctl succeeds; bootstrapping an
     /// Accessibility job writes what <paramref name="verdict"/> returns for that job's plist as the job's output.
+    /// While install waits for the switch it reads <paramref name="input"/> (none by default) and checks every
+    /// <paramref name="recheck"/> (a millisecond by default).
     /// </summary>
     private MacRig Mac(
         FakeTrust? trust = null,
         Func<string, string?>? verdict = null,
         bool interactive = false,
         TimeProvider? clock = null,
-        Action<ProcRequest>? also = null)
+        Action<ProcRequest>? also = null,
+        TextReader? input = null,
+        TimeSpan? recheck = null)
     {
         verdict ??= _ => AccessibilityHandoff.ResultLine(true) + "\n";
         var jobs = _temp.Folder("jobs");
@@ -978,7 +982,9 @@ public sealed class RuntimeCommandTests : IDisposable
             TimeSpan.FromMilliseconds(1),
             TimeSpan.FromMilliseconds(50),
             agents,
-            () => interactive);
+            () => interactive,
+            input ?? TextReader.Null,
+            recheck ?? TimeSpan.FromMilliseconds(1));
         var host = new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, clock ?? TimeProvider.System, MacOS: true, mac);
         return new MacRig(host, proc, bootstrapped, agents);
     }
@@ -1316,19 +1322,37 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Contains("accessibility-untrusted", output, StringComparison.Ordinal);
     }
 
+    // macOS caches a process's trust for its life, so the prompting job never sees the switch: it answers at once, and
+    // install sees the grant only through a fresh --check job.
     [Fact]
-    public async Task Install_from_a_terminal_has_the_launch_copy_ask_and_reports_the_grant()
+    public async Task Install_from_a_terminal_has_the_launch_copy_ask_then_sees_the_grant_from_a_fresh_check()
     {
         Installed();
-        var mac = Mac(verdict: plist => AccessibilityHandoff.ResultLine(plist.Contains(AccessibilityHandoff.PromptMode, StringComparison.Ordinal)) + "\n", interactive: true);
+        var mac = Mac(verdict: SwitchedOnAfterChecks(2), interactive: true);
 
         Assert.Equal(0, await Install(mac));
 
         var output = _out.ToString();
-        Assert.Contains("Click Open System Settings and switch rig on", output, StringComparison.Ordinal);
+        Assert.Contains("switch rig on, then press Enter (or wait; checking every 0s", output, StringComparison.Ordinal);
         Assert.Contains("Accessibility: granted.", output, StringComparison.Ordinal);
         Assert.Contains("Fixed: accessibility-untrusted", output, StringComparison.Ordinal);
         Assert.EndsWith("Runtime: no open findings.\n", output, StringComparison.Ordinal);
+        var modes = Modes(mac);
+        Assert.Equal(1, modes.Count(mode => mode == AccessibilityHandoff.PromptMode));
+        Assert.True(modes.SkipWhile(mode => mode != AccessibilityHandoff.PromptMode).Count(mode => mode == AccessibilityHandoff.CheckMode) >= 2);
+    }
+
+    [Fact]
+    public async Task Install_waiting_for_the_switch_checks_again_at_once_when_Enter_is_pressed()
+    {
+        Installed();
+
+        // A recheck far beyond any test's life: only Enter can bring the second look forward.
+        var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: new StringReader("\n"), recheck: TimeSpan.FromHours(1));
+
+        Assert.Equal(0, await Install(mac).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+        Assert.Contains("Accessibility: granted.", _out.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1343,7 +1367,33 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Contains("Accessibility: not granted yet.", output, StringComparison.Ordinal);
         Assert.Contains(RuntimeCommand.AccessibilitySettings, output, StringComparison.Ordinal);
         Assert.Contains("accessibility-untrusted", output, StringComparison.Ordinal);
+        Assert.Equal(1, Modes(mac).Count(mode => mode == AccessibilityHandoff.PromptMode));
     }
+
+    /// <summary>
+    /// A verdict that is never trusted for the prompting job, and trusted for a --check job only once
+    /// <paramref name="checks"/> of them have run since the prompt, as if rig were switched on meanwhile.
+    /// </summary>
+    private static Func<string, string?> SwitchedOnAfterChecks(int checks)
+    {
+        var asked = false;
+        var since = 0;
+        return plist =>
+        {
+            var prompting = plist.Contains(AccessibilityHandoff.PromptMode, StringComparison.Ordinal);
+            asked |= prompting;
+            since += asked && !prompting ? 1 : 0;
+            return AccessibilityHandoff.ResultLine(!prompting && since >= checks) + "\n";
+        };
+    }
+
+    /// <summary>The mode of each Accessibility job launchd was asked to bootstrap, in order.</summary>
+    private static List<string> Modes(MacRig mac) =>
+    [
+        .. mac.Bootstrapped
+            .Where(plist => plist.Contains(AccessibilityHandoff.Label, StringComparison.Ordinal))
+            .Select(plist => plist.Contains(AccessibilityHandoff.PromptMode, StringComparison.Ordinal) ? AccessibilityHandoff.PromptMode : AccessibilityHandoff.CheckMode),
+    ];
 
     [Fact]
     public async Task Doctor_off_macOS_with_an_install_has_no_findings()
@@ -1509,19 +1559,15 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Equal(1, trust.Prompts);
     }
 
+    // This process would never see the switch, since macOS caches its trust, so it asks once and answers without waiting.
     [Fact]
-    public async Task Accessibility_prompt_waits_for_rig_to_be_switched_on()
+    public async Task Accessibility_prompt_asks_once_and_answers_without_waiting()
     {
-        Assert.Equal(0, await RunOn(Mac(new FakeTrust { TrustedAfter = 3 }).Host, "accessibility", "--prompt"));
-        Assert.EndsWith("accessibility: trusted\n", _out.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Asked macOS", _out.ToString(), StringComparison.Ordinal);
-    }
+        var trust = new FakeTrust();
 
-    [Fact]
-    public async Task Accessibility_prompt_that_is_never_answered_reports_not_trusted()
-    {
-        Assert.Equal(0, await RunOn(Mac().Host, "accessibility", "--prompt"));
-        Assert.EndsWith("accessibility: not trusted\n", _out.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await RunOn(Mac(trust).Host, "accessibility", "--prompt"));
+        Assert.Equal("accessibility: not trusted\n", _out.ToString());
+        Assert.Equal(1, trust.Prompts);
     }
 
     /// <summary>A clock that moves a minute every time it is read, so any wait ends at its first look.</summary>
@@ -1532,18 +1578,14 @@ public sealed class RuntimeCommandTests : IDisposable
         public override DateTimeOffset GetUtcNow() => _now = _now.AddMinutes(1);
     }
 
-    /// <summary>An Accessibility trust that is false until asked <see cref="TrustedAfter"/> times.</summary>
+    /// <summary>An Accessibility trust fixed at <see cref="IsTrusted"/>, counting its prompts.</summary>
     private sealed class FakeTrust : IAccessibilityTrust
     {
-        private int _asked;
-
         public bool IsTrusted { get; init; }
-
-        public int TrustedAfter { get; init; } = int.MaxValue;
 
         public int Prompts { get; private set; }
 
-        public bool Trusted() => IsTrusted || ++_asked >= TrustedAfter;
+        public bool Trusted() => IsTrusted;
 
         public bool Prompt()
         {
