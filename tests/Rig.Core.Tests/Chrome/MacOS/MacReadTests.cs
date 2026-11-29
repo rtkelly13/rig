@@ -463,6 +463,14 @@ public sealed class MacReadTests
     }
 
     [Fact]
+    public void A_nameless_second_profile_keeps_a_window_without_an_avatar_unknown()
+    {
+        var profiles = new Dictionary<string, ProfileInfo>(WorkProfile) { ["Profile 9"] = new ProfileInfo() };
+        var node = AxWindow() with { Children = [CapturedToolbar(avatar: null), AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], profiles).ProfileDir);
+    }
+
+    [Fact]
     public void With_one_profile_a_guest_window_is_still_unknown()
     {
         var node = AxWindow() with { Children = [CapturedToolbar("Guest"), AxWindow().Children[1]] };

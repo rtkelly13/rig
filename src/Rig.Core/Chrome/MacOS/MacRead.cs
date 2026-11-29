@@ -115,9 +115,9 @@ public static partial class MacRead
 
         if (matches.Count == 0 && !toolbarAvatars.Any(avatar => avatar.Name == GuestName))
         {
-            // With one profile, a normal window can belong to no other; a guest window says so on its avatar.
-            var named = profiles.Where(profile => !string.IsNullOrEmpty(profile.Value.Name)).ToList();
-            return named.Count == 1 ? new ProfileMatch(named[0].Key, named[0].Value.Name!) : null;
+            // With one profile, a normal window can belong to no other; a guest window says so on its avatar. A profile
+            // without a name still counts as another one.
+            return profiles.Count == 1 && profiles.Single() is { Value.Name: { Length: > 0 } name } only ? new ProfileMatch(only.Key, name) : null;
         }
 
         return matches.Count == 1 ? matches.Single() : null;
