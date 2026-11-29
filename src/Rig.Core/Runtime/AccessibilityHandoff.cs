@@ -18,7 +18,7 @@ public sealed record AccessibilityReport(bool? Trusted, string Output);
 /// <param name="poll">How often the job's output is read.</param>
 public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, TimeSpan poll)
 {
-    /// <summary>The job's label.</summary>
+    /// <summary>The prefix of every job label; each handoff appends its own id, so two at once never replace each other.</summary>
     public const string Label = "dev.rtkelly.rig.accessibility";
 
     /// <summary>The line the job ends with: this prefix, then <see cref="TrustedWord"/> or <see cref="UntrustedWord"/>.</summary>
@@ -33,14 +33,14 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
     /// <summary>The line the job ends with.</summary>
     public static string ResultLine(bool trusted) => ResultPrefix + (trusted ? TrustedWord : UntrustedWord);
 
-    /// <summary>The one-shot plist: <paramref name="rig"/> <c>runtime accessibility</c> <paramref name="mode"/>, run once at load.</summary>
-    public static byte[] Plist(string rig, string mode, string workingDirectory, IReadOnlyDictionary<string, string> environment, string output)
+    /// <summary>The one-shot plist for job <paramref name="label"/>: <paramref name="rig"/> <c>runtime accessibility</c> <paramref name="mode"/>, run once at load.</summary>
+    public static byte[] Plist(string label, string rig, string mode, string workingDirectory, IReadOnlyDictionary<string, string> environment, string output)
     {
         ArgumentNullException.ThrowIfNull(environment);
         return Services.Plist.Render(new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["EnvironmentVariables"] = environment.ToDictionary(pair => pair.Key, object (pair) => pair.Value, StringComparer.Ordinal),
-            ["Label"] = Label,
+            ["Label"] = label,
             ["ProgramArguments"] = new[] { rig, "runtime", "accessibility", mode },
             ["RunAtLoad"] = true,
             ["StandardErrorPath"] = output,
@@ -67,13 +67,14 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
         TimeSpan deadline,
         CancellationToken cancellationToken = default)
     {
-        var plist = Path.Join(folder, Label + ".plist");
-        var output = Path.Join(folder, Label + ".log");
+        var label = $"{Label}.{Guid.NewGuid():N}";
+        var plist = Path.Join(folder, label + ".plist");
+        var output = Path.Join(folder, label + ".log");
         Directory.CreateDirectory(folder);
         File.Delete(output);
         try
         {
-            await launchd.LoadAsync(plist, Plist(rig, mode, workingDirectory, environment, output), cancellationToken).ConfigureAwait(false);
+            await launchd.LoadAsync(plist, Plist(label, rig, mode, workingDirectory, environment, output), cancellationToken).ConfigureAwait(false);
             var until = clock.GetUtcNow() + deadline;
             while (true)
             {

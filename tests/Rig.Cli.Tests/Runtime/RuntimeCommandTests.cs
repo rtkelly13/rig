@@ -1128,7 +1128,7 @@ public sealed class RuntimeCommandTests : IDisposable
             {
                 if (log is not null && request.Argv is ["launchctl", "bootstrap", ..])
                 {
-                    File.WriteAllText(Path.Join(jobs, AccessibilityHandoff.Label + ".log"), log);
+                    File.WriteAllText(Path.ChangeExtension(request.Argv[^1], ".log"), log);
                 }
             },
         }.Answer(new(0, "", ""), "launchctl");

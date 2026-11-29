@@ -14,9 +14,10 @@ public sealed class AccessibilityHandoffTests : IDisposable
 
     private string Folder => Path.Join(_temp.Path, "jobs");
 
-    private string PlistPath => Path.Join(Folder, AccessibilityHandoff.Label + ".plist");
+    // The plist the last bootstrap was handed; each handoff names its own.
+    private string PlistPath { get; set; } = "";
 
-    private string LogPath => Path.Join(Folder, AccessibilityHandoff.Label + ".log");
+    private string LogPath => Path.ChangeExtension(PlistPath, ".log");
 
     // A launchctl whose bootstrap writes `log` as the job's output, and records the plist it was handed.
     private FakeProc Launchctl(string? log, List<string> plists) => new FakeProc
@@ -25,7 +26,8 @@ public sealed class AccessibilityHandoffTests : IDisposable
         {
             if (request.Argv is ["launchctl", "bootstrap", ..])
             {
-                plists.Add(File.ReadAllText(request.Argv[^1]));
+                PlistPath = request.Argv[^1];
+                plists.Add(File.ReadAllText(PlistPath));
                 if (log is not null)
                 {
                     File.WriteAllText(LogPath, log);
@@ -51,6 +53,7 @@ public sealed class AccessibilityHandoffTests : IDisposable
         Assert.Contains(proc.Requests, request => request.Argv.SequenceEqual(["launchctl", "bootout", "gui/501", PlistPath]));
         Assert.False(File.Exists(PlistPath));
         Assert.False(File.Exists(LogPath));
+        Assert.StartsWith(AccessibilityHandoff.Label + ".", Path.GetFileName(PlistPath), StringComparison.Ordinal);
         var plist = Assert.Single(plists);
         var arguments = plist.Split('\n').Select(line => line.Trim()).SkipWhile(line => line != "<key>ProgramArguments</key>").Skip(2).Take(4);
         Assert.Equal(["<string>/r/launch/rig/rig</string>", "<string>runtime</string>", "<string>accessibility</string>", "<string>--check</string>"], arguments);
@@ -77,6 +80,20 @@ public sealed class AccessibilityHandoffTests : IDisposable
         Assert.Equal("Unhandled exception\n", report.Output);
         Assert.Contains(proc.Requests, request => request.Argv is ["launchctl", "bootout", ..]);
         Assert.False(File.Exists(PlistPath));
+    }
+
+    [Fact]
+    public async Task Two_handoffs_at_once_use_their_own_label_and_files()
+    {
+        var plists = new List<string>();
+        var first = Launchctl(AccessibilityHandoff.ResultLine(true) + "\n", plists);
+
+        _ = await Run(first, "--check", TimeSpan.FromSeconds(5));
+        var firstPlist = PlistPath;
+        _ = await Run(Launchctl(AccessibilityHandoff.ResultLine(true) + "\n", plists), "--prompt", TimeSpan.FromSeconds(5));
+
+        Assert.NotEqual(firstPlist, PlistPath);
+        Assert.NotEqual(plists[0].Split("<key>Label</key>")[1].Split('\n')[1], plists[1].Split("<key>Label</key>")[1].Split('\n')[1]);
     }
 
     [Fact]
