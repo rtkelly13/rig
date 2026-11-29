@@ -117,7 +117,7 @@ A run takes its jobs in registry order, one at a time:
 | `restore` | logon | every run | `workspace restore --defer-logon-commands` against the plan |
 | `claude-sessions` | logon | every run, flag `claude-session-restore` | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
 | `chrome-relieve` | tick | every run | `chrome-tabs relieve --unattended`: close the lowest-tier tabs when free memory is at or below 20% (back to 30%), or up to 4 a tick while the machine swaps out 1500 MB a minute or more; at most 36 a day (macOS; a no-op elsewhere) |
-| `chrome-organise` | tick | every run | `chrome-tabs organise --unattended`, waiting up to 10 minutes for an idle machine |
+| `chrome-organise` | tick | every run | `chrome-tabs organise --unattended --wait-minutes 0`: prune, and group only if the machine is idle already; it never waits |
 | `align` | tick | every run, idle 3 min | `workspace align`: put open plan windows back on their desktop and slot, launching nothing |
 | `estate-sync` | logon, tick | daily | `estate sync`: fetch and prune every clone under the code root (`C:\code`: personal, the org and work folders, external) |
 | `estate-risk` | logon, tick | daily | `estate risk`: report uncommitted or unpushed work across the code root |
@@ -147,8 +147,8 @@ A run takes its jobs in registry order, one at a time:
   timeout. A failing or hung job does not stop the jobs after it.
 - **Idle-gated jobs.** A job with `idle_minutes` is skipped, with no outcome
   recorded, unless the keyboard and mouse have been untouched that long when its
-  turn comes. `align` follows `chrome-organise`, which waits for an idle machine, so
-  it usually runs on the same tick. `jobs run --only align` runs it regardless.
+  turn comes. `align` runs only on a tick that finds the machine idle that long, so
+  on a busy day it may skip several ticks. `jobs run --only align` runs it regardless.
 - **Exit codes.** Any non-zero exit is recorded as a failure. `claude-sessions`
   exits 3 when sessions were left over (run `claude-sessions recover`). `align`
   exits 3 when it could not move a window, such as one running as administrator,
@@ -186,7 +186,11 @@ Every `coordinator.log` line names it, it heads that run's section of each job l
   `rig jobs last` reads it.
 - **Run history.** Every job run also appends one line to `runs.ndjson`: job, run
   id, start, duration, exit code, trigger, error, its output file, and the trace
-  and span ids it ran under. That run's slice of the job log is saved as
+  and span ids it ran under. On macOS and Linux it also keeps `cpu_seconds`: the
+  user plus system CPU of the job's process and the children it waited for
+  (`getrusage(RUSAGE_CHILDREN)` across the job, which works because jobs run one
+  at a time), also set on the span as `job.cpu_seconds`. Windows lines and lines
+  from before it have none. That run's slice of the job log is saved as
   `runs\<job>\<run_id>.log`, capped at its last 256 KB. The history keeps the
   newest 2,000 runs (trimmed once it passes 2,500) and each job its newest 50
   outputs. `state.json` stays the scheduler's source of truth; the history is for

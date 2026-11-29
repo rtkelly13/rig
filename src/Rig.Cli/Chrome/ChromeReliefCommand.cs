@@ -137,14 +137,17 @@ internal sealed class ChromeReliefCommand(
         }
 
         // The first reading decides whether Chrome and GitHub are opened at all; Run is handed it again rather than a second reading.
+        // A spent day opens neither: the ledger is read once, here or in Run, so its warning shows once.
         var first = pressure?.Invoke();
+        var closedToday = new Lazy<int>(() => ledger is null ? 0 : ClosedInLastDay(ledger, options));
         var readings = 0;
         PressureReading? Pressure() => readings++ == 0 ? first : pressure!.Invoke();
         var session = new Lazy<ChromeSession>(chrome.Open);
         IReadOnlyList<ChromeWindow>? opening = null;
         var resolution = Resolution.Empty;
         if (first is { FreePercent: not null }
-            && (dryRun || PressureRelief.Shortfall(first, options, started: false) > 0 || PressureRelief.Distressed(first, options)))
+            && (dryRun || PressureRelief.Shortfall(first, options, started: false) > 0 || PressureRelief.Distressed(first, options))
+            && (dryRun || closedToday.Value < options.DailyCloses))
         {
             opening = ChromeTabsCommand.FilterProfile(session.Value.ReadWindows(), profile);
             resolution = github
@@ -173,7 +176,7 @@ internal sealed class ChromeReliefCommand(
             () => settle(wait),
             say)
         {
-            ClosedInLastDay = ledger is null ? () => 0 : () => ClosedInLastDay(ledger, options),
+            ClosedInLastDay = () => closedToday.Value,
         };
         var outcome = PressureRelief.Run(ports, options, dryRun);
         if (!dryRun && ledger is not null)

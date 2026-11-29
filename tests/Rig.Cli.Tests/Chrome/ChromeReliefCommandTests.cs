@@ -137,6 +137,7 @@ public sealed class ChromeReliefCommandTests : IDisposable
         Assert.Equal(0, await Relieve());
 
         Assert.Empty(_actions.Closed);
+        Assert.Equal(0, _opens); // neither Chrome nor GitHub is opened for a run that can close nothing
         Assert.Equal("Reached the cap of 36 tabs a day (36 closed in the last 24 hours)", _lines[^1]);
     }
 
@@ -149,7 +150,9 @@ public sealed class ChromeReliefCommandTests : IDisposable
         Assert.Equal(0, await Relieve());
 
         Assert.Empty(_actions.Closed);
-        Assert.StartsWith("Could not read today's closes from rig.db", _lines[^2], StringComparison.Ordinal);
+        Assert.Equal(0, _opens);
+        Assert.Single(_lines, line => line.StartsWith("Could not read today's closes from rig.db", StringComparison.Ordinal));
+        Assert.StartsWith("Reached the cap of 36 tabs a day", _lines[^1], StringComparison.Ordinal);
     }
 
     [Fact]

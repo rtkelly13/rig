@@ -29,7 +29,14 @@ public sealed record JobRunnerSeams(
     Func<double> IdleSeconds,
     TimeProvider Clock,
     Action<string> Report,
-    Func<string, TimeSpan, IDisposable?> Hold);
+    Func<string, TimeSpan, IDisposable?> Hold)
+{
+    /// <summary>
+    /// The CPU seconds of the children this process has waited for (<see cref="ChildCpu.Seconds"/>); the difference
+    /// across a job is its CPU. Null, the default, records none.
+    /// </summary>
+    public Func<double?> ChildCpuSeconds { get; init; } = () => null;
+}
 
 /// <summary>
 /// One coordinator run: takes the run lock, runs each due job in turn, and records every decision in
@@ -167,6 +174,7 @@ public sealed class JobRunner(JobRunnerSeams seams)
         var offset = JobLog.Size(log);
         var started = seams.Clock.GetLocalNow();
         var begun = seams.Clock.GetTimestamp();
+        var cpuBefore = seams.ChildCpuSeconds();
         long? returnCode;
         string? error = null;
         using var span = Source.StartActivity($"job {job.Name}");
@@ -183,7 +191,13 @@ public sealed class JobRunner(JobRunnerSeams seams)
             error = $"{crash.GetType().Name}: {crash.Message}";
         }
 
+        var cpu = seams.ChildCpuSeconds() - cpuBefore is { } spent ? Math.Round(spent, 2, MidpointRounding.ToEven) : (double?)null;
         _ = span?.SetTag("job.returncode", returnCode ?? -1);
+        if (cpu is { } cpuSeconds)
+        {
+            _ = span?.SetTag("job.cpu_seconds", cpuSeconds);
+        }
+
         if (error is not null || returnCode != 0)
         {
             _ = span?.SetStatus(ActivityStatusCode.Error, error ?? string.Create(CultureInfo.InvariantCulture, $"exit {returnCode}"));
@@ -214,7 +228,10 @@ public sealed class JobRunner(JobRunnerSeams seams)
                 error,
                 output,
                 span?.TraceId.ToHexString() ?? string.Empty,
-                span?.SpanId.ToHexString() ?? string.Empty));
+                span?.SpanId.ToHexString() ?? string.Empty)
+            {
+                CpuSeconds = cpu,
+            });
         return outcome;
     }
 

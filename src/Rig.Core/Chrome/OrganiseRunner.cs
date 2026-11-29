@@ -261,7 +261,8 @@ public sealed class OrganiseRunner(
                     phase => ReadOrdered(options.Profile, current, phase),
                     phase => PlanGrouping(ReadOrdered(options.Profile, current, phase), current, options, phase),
                     options.Unattended,
-                    showPausedNote);
+                    showPausedNote,
+                    options.WaitMinutes);
             }
         }
 
