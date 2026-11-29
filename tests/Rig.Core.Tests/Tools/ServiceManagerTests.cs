@@ -232,6 +232,14 @@ public sealed class ServiceManagerTests : IDisposable
     }
 
     [Fact]
+    public void A_unit_quotes_its_command_as_the_jobs_unit_does()
+    {
+        var unit = ServiceManager.RenderUnit(Host(ServicePlatform.Linux), ServiceTarget.Web, preview: false, ["/My Apps/rig", "50%", "$HOME", @"a\b"]);
+
+        Assert.Contains("ExecStart=\"/My Apps/rig\" 50%% $$HOME \"a\\\\b\"\n", unit, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Linux_long_lived_targets_restart_and_report_their_port()
     {
         var proc = new FakeProc().Answer(new Ran(0, string.Empty, string.Empty), "systemctl");

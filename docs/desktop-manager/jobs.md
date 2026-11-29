@@ -140,7 +140,9 @@ A run takes its jobs in registry order, one at a time:
   `worktree-reclaim` and `workspace-maintain` run the work workspace repo's own
   CLI, and are registered only when `tools.estate.workspace_repo` in
   `~/.workspace/config.json` names that checkout (a folder under the code root, or
-  a path). Without it, those two jobs are not listed at all.
+  a path). Without it, those two jobs are not listed at all. `restore` and `align`
+  place windows through the Windows desktop API, so they are registered only on
+  Windows; on macOS and Linux they are not listed.
 - **Isolation.** Each job is a subprocess with no console window and its own
   timeout. A failing or hung job does not stop the jobs after it.
 - **Idle-gated jobs.** A job with `idle_minutes` is skipped, with no outcome

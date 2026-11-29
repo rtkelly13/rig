@@ -416,8 +416,7 @@ public sealed class ServiceManager(ServiceHost host)
             ? '"' + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + '"'
             : argument));
 
+    // The jobs unit's quoting: specifiers, backslashes and quotes escaped, and `$` doubled so systemd expands nothing.
     private static string QuoteUnit(string argument) =>
-        argument.Contains(' ', StringComparison.Ordinal) || argument.Contains('"', StringComparison.Ordinal)
-            ? '"' + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + '"'
-            : argument;
+        SystemdJobsAgent.Quote(argument).Replace("$", "$$", StringComparison.Ordinal);
 }

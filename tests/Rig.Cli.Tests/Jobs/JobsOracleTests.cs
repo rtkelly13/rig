@@ -299,7 +299,7 @@ public sealed class JobsOracleTests : IDisposable
             [.. env.GetProperty("work_roots").EnumerateArray().Select(root => root.GetString()!)],
             Text("decisions_feed"),
             Text("orca_user_data"),
-            OperatingSystem.IsWindows());
+            Windows: true);
     }
 
     private static JsonObject Record(Job job) => new()

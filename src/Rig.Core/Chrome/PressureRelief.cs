@@ -216,7 +216,7 @@ public static class PressureRelief
         ports.Say($"Memory: {Describe(reading)}; start at {options.StartPercent}%, target {options.TargetPercent}%");
         if (shortfall <= 0 && !dryRun)
         {
-            return Stop(ports, 0, 0, 0, "Not under pressure; nothing to close");
+            return Stop(ports, 0, 0, 0, NotPressed(reading, options));
         }
 
         var ceiling = options.Ceiling(reading);
@@ -322,6 +322,20 @@ public static class PressureRelief
             windows = ports.ReadWindows();
             ranked = ports.Rank(windows);
         }
+    }
+
+    /// <summary>
+    /// Why a run closed nothing: the reading against the start, and that a kernel warning alone does not start relief, so
+    /// the line reads plainly beside the memory sample's "pressure warning".
+    /// </summary>
+    public static string NotPressed(PressureReading reading, ReliefOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+        ArgumentNullException.ThrowIfNull(options);
+        var free = reading.FreePercent is { } percent ? string.Create(CultureInfo.InvariantCulture, $"{percent}%") : "unknown";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Not under pressure (free {free}, starts at {options.StartPercent}% or critical); nothing to close");
     }
 
     private static ReliefOutcome Stop(ReliefPorts ports, int closed, double freed, int failed, string why)

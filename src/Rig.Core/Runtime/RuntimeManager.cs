@@ -115,6 +115,19 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
     public static bool RunningCopy(string path, string root) =>
         PathResolution.IsUnder(PathResolution.Resolve(path), PathResolution.Resolve(root));
 
+    /// <summary>
+    /// The command a macOS LaunchAgent starts in place of <paramref name="self"/>: the launch copy's <c>rig</c> when
+    /// <paramref name="self"/> is an installed copy's and the launch copy exists, so the agent keeps one signed identity
+    /// across installs; otherwise <paramref name="self"/> unchanged (a checkout, <c>dotnet</c> and a DLL, or another OS).
+    /// </summary>
+    public static IReadOnlyList<string> AgentCommand(IReadOnlyList<string> self, string root, bool macOs, Func<string, bool> exists)
+    {
+        ArgumentNullException.ThrowIfNull(self);
+        ArgumentNullException.ThrowIfNull(exists);
+        var launch = Path.Join(PublishedFolder(LaunchFolder(root)), "rig");
+        return macOs && self is [var executable] && RunningCopy(executable, root) && exists(launch) ? [launch] : self;
+    }
+
     /// <summary>The folder <c>dotnet publish</c> writes a copy's <c>rig</c> into.</summary>
     public static string PublishedFolder(string copy) => Path.Join(copy, "rig");
 
