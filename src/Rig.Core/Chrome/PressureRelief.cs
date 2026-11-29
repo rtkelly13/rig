@@ -160,6 +160,22 @@ public static class PressureRelief
         ]);
     }
 
+    /// <summary>
+    /// The front of <paramref name="batch"/> that covers <paramref name="needMb"/>: each tab is taken while the ones before
+    /// it report less than that, so a run never closes a tab the earlier ones already made unnecessary.
+    /// </summary>
+    public static ReliefBatch Covering(ReliefBatch batch, double needMb)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        return new ReliefBatch(
+        [
+            .. batch.Closes
+                .Select((close, index) => (Close: close, Before: batch.Closes.Take(index).Sum(earlier => earlier.Item.MemoryMb)))
+                .TakeWhile(pair => pair.Before < needMb)
+                .Select(pair => pair.Close),
+        ]);
+    }
+
     /// <summary>Per tier, how many tabs could close and what Chrome reports they use: the summary a run prints first.</summary>
     public static IReadOnlyList<string> TierLines(IEnumerable<RankedTab> ranked, CloseTier ceiling)
     {
@@ -225,8 +241,7 @@ public static class PressureRelief
 
         if (dryRun)
         {
-            var plan = Batch(ranked, ceiling, options.MaxCloses, ports.Hold?.Invoke(windows));
-            var planned = plan.Closes.TakeWhile((_, index) => plan.Closes.Take(index).Sum(close => close.Item.MemoryMb) < shortfall).ToList();
+            var planned = Covering(Batch(ranked, ceiling, options.MaxCloses, ports.Hold?.Invoke(windows)), shortfall).Closes;
             foreach (var close in planned)
             {
                 ports.Say(TabPlanText.PlanLine(close.Item, close.Reason));
@@ -256,7 +271,9 @@ public static class PressureRelief
                 return Stop(ports, closed, freed, failed, $"Stopped: {block}");
             }
 
-            var batch = Batch(ranked, options.Ceiling(reading), Math.Min(options.BatchSize, options.MaxCloses - closed), ports.Hold?.Invoke(windows));
+            var batch = Covering(
+                Batch(ranked, options.Ceiling(reading), Math.Min(options.BatchSize, options.MaxCloses - closed), ports.Hold?.Invoke(windows)),
+                shortfall - freed);
             if (batch.Closes.Count == 0)
             {
                 return Stop(ports, closed, freed, failed, "Nothing left to close at this pressure");

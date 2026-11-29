@@ -167,6 +167,22 @@ public sealed class PressureReliefTests
     }
 
     [Fact]
+    public void A_batch_stops_at_the_tab_that_covers_what_is_still_short()
+    {
+        // 500 MB short (25% free mid-run would not start it; 25% at critical does): the first 600 MB tab covers it, so the
+        // rest of the batch of four stays open, as the dry run says.
+        var run = new Run(Free(25, critical: true), tabs: [Item(1, -2, 600), Item(2, -2, 400), Item(3, -2, 300), Item(4, -2, 200)]);
+
+        var dry = run.Go(dryRun: true);
+        var outcome = run.Go();
+
+        Assert.Equal("Dry run: would close 1 tabs, 600 MB", dry.Stop);
+        Assert.Equal([1], run.Closed);
+        Assert.Equal("Closed tabs account for the shortfall; the system will catch up", outcome.Stop);
+        Assert.Equal(["tab 2", "tab 3"], PressureRelief.Covering(PressureRelief.Batch(run.Ranked, CloseTier.Spent, 4), 601).Closes.Select(close => close.Item.Label));
+    }
+
+    [Fact]
     public void Relief_reads_and_ranks_again_between_batches_and_stops_at_the_cap()
     {
         var run = new Run(Free(5), Free(5), Free(5), tabs: [.. Enumerable.Range(1, 9).Select(id => Item(id, -2, 10))])
@@ -255,6 +271,8 @@ public sealed class PressureReliefTests
         public int Reads { get; private set; }
 
         public int Settled { get; private set; }
+
+        public IReadOnlyList<RankedTab> Ranked => _tabs;
 
         public ReliefOutcome Go(bool dryRun = false) =>
             PressureRelief.Run(

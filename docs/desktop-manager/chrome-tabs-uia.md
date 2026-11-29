@@ -487,8 +487,11 @@ the tabs again. It stops at the first of these:
 - it has closed `--max-closes` (12) tabs.
 
 `--unattended` (the `chrome-relieve` job) closes nothing while a call is live
-and holds every window's active tab. On Windows it also holds the foreground
-window. A dry run prints the reading, the tiers and the closes. When there is no
+and holds every window's active tab, plus every PR tab GitHub could not
+resolve: unresolved, it would rank as neutral though it may be your own open PR.
+On Windows it also holds the foreground window. A batch stops at the tab that
+covers what is still short, so a run never closes more than it needs.
+A dry run prints the reading, the tiers and the closes. When there is no
 pressure, it plans as if free memory sat at the start threshold.
 
 ## macOS smoke check

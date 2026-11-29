@@ -43,7 +43,8 @@ internal sealed class ChromeReliefCommand(
         var noGithub = new Option<bool>("--no-github") { Description = "Skip the GitHub lookups, so PR tabs rank on their titles alone." };
         var unattended = new Option<bool>("--unattended")
         {
-            Description = "For scheduled runs: close nothing while a call is live, and hold back every window's active tab.",
+            Description = "For scheduled runs: close nothing while a call is live, and hold back every window's active tab "
+                + "and every PR tab GitHub did not resolve.",
         };
         var start = Percent("--start-percent", defaults.StartPercent, "Start at or below this much free memory.");
         var target = Percent("--target-percent", defaults.TargetPercent, "Free memory to get back to; above --start-percent.");
@@ -103,6 +104,10 @@ internal sealed class ChromeReliefCommand(
             resolution = github
                 ? await PrResolver.ResolveAsync(chrome.GitHub, PrPrune.PrTabs(opening).Select(item => item.Pr).Distinct(), cancellationToken: cancellationToken).ConfigureAwait(false)
                 : Resolution.Empty;
+            foreach (var error in resolution.Errors)
+            {
+                say($"GitHub: {error}");
+            }
         }
 
         IReadOnlyList<ChromeWindow> Read()
@@ -116,7 +121,7 @@ internal sealed class ChromeReliefCommand(
             Pressure,
             Read,
             windows => TabRank.Rank(windows, resolution),
-            unattended ? windows => Held(windows, session.Value) : null,
+            unattended ? windows => Held(windows, session.Value, resolution) : null,
             windows => unattended ? Unattended.LiveCall(session.Value.Presence, windows) : null,
             (batch, windows) => Apply(batch, windows, session.Value),
             () => settle(wait),
@@ -124,11 +129,19 @@ internal sealed class ChromeReliefCommand(
         return PressureRelief.Run(ports, options, dryRun).Failed > 0 ? 1 : 0;
     }
 
-    // Every window's active tab, and with holdForeground the whole foreground window.
-    private HashSet<RuntimeId> Held(IReadOnlyList<ChromeWindow> windows, ChromeSession session)
+    // Every window's active tab; every PR tab GitHub did not resolve (it would rank as neutral, though it may be
+    // your own PR); and with holdForeground the whole foreground window.
+    private HashSet<RuntimeId> Held(IReadOnlyList<ChromeWindow> windows, ChromeSession session, Resolution resolution)
     {
         var foreground = holdForeground ? session.Foreground() : (long?)null;
-        return [.. windows.SelectMany(window => window.Tabs).Where(tab => tab.Selected || tab.WindowHandle == foreground).Select(tab => tab.RuntimeId)];
+        var unresolved = PrPrune.PrTabs(windows)
+            .Where(item => resolution.States.GetValueOrDefault(item.Pr) is not { Status: not PrStatus.Unknown })
+            .Select(item => item.Tab.RuntimeId);
+        return
+        [
+            .. windows.SelectMany(window => window.Tabs).Where(tab => tab.Selected || tab.WindowHandle == foreground).Select(tab => tab.RuntimeId),
+            .. unresolved,
+        ];
     }
 
     private static IReadOnlyList<AppliedClose> Apply(ReliefBatch batch, IReadOnlyList<ChromeWindow> windows, ChromeSession session)

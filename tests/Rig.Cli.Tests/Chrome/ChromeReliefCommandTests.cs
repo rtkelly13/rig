@@ -34,12 +34,13 @@ public sealed class ChromeReliefCommandTests
     private readonly List<string> _lines = [];
     private readonly List<TimeSpan> _settles = [];
     private readonly Queue<PressureReading?> _readings = new();
+    private ChromeWindow _window = Window;
     private int _opens;
     private long _foreground;
 
     private ChromeSession Session() =>
         new(
-            () => [Window with { Tabs = [.. Window.Tabs.Where(tab => !_actions.Closed.Contains(tab))] }],
+            () => [_window with { Tabs = [.. _window.Tabs.Where(tab => !_actions.Closed.Contains(tab))] }],
             _actions,
             new FakeChromeGroupActions(),
             new FakeChromeSavedGroupActions(),
@@ -142,6 +143,20 @@ public sealed class ChromeReliefCommandTests
 
         Assert.Empty(_actions.Closed);
         Assert.Equal("Nothing left to close at this pressure", _lines[^1]);
+    }
+
+    [Fact]
+    public async Task An_unattended_run_holds_a_pr_tab_github_did_not_resolve()
+    {
+        // The fake GitHub answers every lookup with a 404, so the biggest tab, a PR, stays unresolved and is held.
+        const string pr = "Fix it · Pull Request #12 · Owner/Repo";
+        _window = Window with { Tabs = [.. Window.Tabs.Select(tab => tab.Name == "Large" ? tab with { Name = pr, Title = pr } : tab)] };
+        Free(15, 31);
+
+        Assert.Equal(0, await Relieve(args: ["--unattended"]));
+
+        Assert.Equal(["Medium", "Small"], _actions.Closed.Select(tab => tab.Name));
+        Assert.Contains(_lines, line => line.StartsWith("GitHub: ", StringComparison.Ordinal));
     }
 
     [Fact]
