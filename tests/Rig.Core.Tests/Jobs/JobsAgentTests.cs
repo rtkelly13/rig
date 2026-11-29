@@ -32,7 +32,7 @@ public sealed class JobsAgentTests : IDisposable
     {
         var xml = Encoding.UTF8.GetString(LaunchdJobsAgent.Plist(Spec()));
 
-        Assert.Equal(Spec().Command, LaunchdJobsAgent.ProgramArguments(xml));
+        Assert.Equal(Spec().Command, Rig.Core.Services.Plist.ProgramArguments(xml));
         Assert.Contains("<key>Label</key>\n\t<string>dev.rtkelly.rig.jobs</string>", xml, StringComparison.Ordinal);
         Assert.Contains("<key>StartInterval</key>\n\t<integer>900</integer>", xml, StringComparison.Ordinal);
         Assert.Contains("<key>RunAtLoad</key>\n\t<true/>", xml, StringComparison.Ordinal);
@@ -49,7 +49,7 @@ public sealed class JobsAgentTests : IDisposable
     [InlineData("<plist><dict><key>ProgramArguments</key><string>x</string></dict></plist>")]
     public void A_plist_without_program_arguments_reads_as_none(string xml)
     {
-        Assert.Empty(LaunchdJobsAgent.ProgramArguments(xml));
+        Assert.Empty(Rig.Core.Services.Plist.ProgramArguments(xml));
     }
 
     [Fact]
@@ -102,13 +102,13 @@ public sealed class JobsAgentTests : IDisposable
     }
 
     [Fact]
-    public void Exec_start_arguments_are_quoted_with_dollars_doubled_and_the_working_directory_is_taken_whole()
+    public void Exec_start_takes_the_executable_literally_and_the_working_directory_whole()
     {
         var spec = new JobsAgentSpec("/My Code/$rig", "/My Code/100%", "/logs", new Dictionary<string, string>(StringComparer.Ordinal));
 
         var service = SystemdJobsAgent.Service(spec);
 
-        Assert.Contains("ExecStart=\"/My Code/$$rig\" jobs run --trigger tick --scheduled\n", service, StringComparison.Ordinal);
+        Assert.Contains("ExecStart=\"/My Code/$rig\" jobs run --trigger tick --scheduled\n", service, StringComparison.Ordinal);
         Assert.Contains("WorkingDirectory=/My Code/100%%\n", service, StringComparison.Ordinal);
     }
 

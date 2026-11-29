@@ -91,7 +91,7 @@ public sealed class ChromeReliefCommandTests
 
         Assert.Equal(0, await Relieve());
 
-        Assert.Equal("Not under pressure; nothing to close", _lines[^1]);
+        Assert.Equal("Not under pressure (free 25%, starts at 20% or critical); nothing to close", _lines[^1]);
         Assert.Equal(0, _opens);
     }
 

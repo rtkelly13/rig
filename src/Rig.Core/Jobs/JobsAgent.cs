@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Xml.Linq;
 using Rig.Core.Processes;
 using Rig.Core.Services;
 
@@ -85,23 +84,6 @@ public sealed class LaunchdJobsAgent(Func<CancellationToken, Task<Launchd>> laun
         });
     }
 
-    /// <summary>The <c>ProgramArguments</c> of the plist <paramref name="xml"/>; empty when it has none or is not a plist.</summary>
-    public static IReadOnlyList<string> ProgramArguments(string xml)
-    {
-        try
-        {
-            var dict = XDocument.Parse(xml).Root?.Element("dict");
-            var key = dict?.Elements("key").FirstOrDefault(element => element.Value == "ProgramArguments");
-            return key?.ElementsAfterSelf().FirstOrDefault() is { Name.LocalName: "array" } array
-                ? [.. array.Elements("string").Select(element => element.Value)]
-                : [];
-        }
-        catch (System.Xml.XmlException)
-        {
-            return [];
-        }
-    }
-
     /// <inheritdoc />
     public IReadOnlyList<(string Path, string Text)> Render(JobsAgentSpec spec) => [(PlistPath, new UTF8Encoding(false).GetString(Plist(spec)))];
 
@@ -114,7 +96,7 @@ public sealed class LaunchdJobsAgent(Func<CancellationToken, Task<Launchd>> laun
             return JobsAgentState.Missing;
         }
 
-        var installed = ProgramArguments(await File.ReadAllTextAsync(PlistPath, cancellationToken).ConfigureAwait(false));
+        var installed = Services.Plist.ProgramArguments(await File.ReadAllTextAsync(PlistPath, cancellationToken).ConfigureAwait(false));
         return installed.SequenceEqual(spec.Command, StringComparer.Ordinal) ? JobsAgentState.Current : JobsAgentState.Elsewhere;
     }
 
@@ -154,15 +136,15 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
         Path.Join(xdgConfigHome is { Length: > 0 } config ? config : Path.Join(home, ".config"), "systemd", "user");
 
     /// <summary>
-    /// The oneshot service: one tick, niced, at idle IO priority, appending to the jobs folder's logs. Command arguments are
-    /// quoted and their <c>$</c> doubled, as systemd expands variables there; paths taken whole only have <c>%</c> doubled.
+    /// The oneshot service: one tick, niced, at idle IO priority, appending to the jobs folder's logs. The command is
+    /// <see cref="ExecLine"/>; paths taken whole only have <c>%</c> doubled.
     /// </summary>
     public static string Service(JobsAgentSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
         return new StringBuilder()
             .Append("[Unit]\nDescription=rig jobs tick\n\n[Service]\nType=oneshot\n")
-            .Append(ExecStart).AppendJoin(' ', spec.Command.Select(argument => Quote(argument).Replace("$", "$$", StringComparison.Ordinal))).Append('\n')
+            .Append(ExecStart).Append(ExecLine(spec.Command)).Append('\n')
             .Append("WorkingDirectory=").Append(Escape(spec.WorkingDirectory)).Append('\n')
             .AppendJoin(string.Empty, spec.Environment.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"Environment={Quote($"{pair.Key}={pair.Value}")}\n"))
             .Append("Nice=10\nIOSchedulingClass=idle\n")
@@ -180,6 +162,17 @@ public sealed class SystemdJobsAgent(IProc proc, string unitsDir) : IJobsAgent
         "[Unit]\nDescription=rig jobs tick every " + Job.TickMinutes.ToString(CultureInfo.InvariantCulture) + " minutes\n\n"
         + "[Timer]\nOnStartupSec=1min\nOnUnitInactiveSec=" + Job.TickMinutes.ToString(CultureInfo.InvariantCulture) + "min\n\n"
         + "[Install]\nWantedBy=timers.target\n";
+
+    /// <summary>
+    /// An <c>ExecStart=</c> command line: every word <see cref="Quote"/>d, and <c>$</c> doubled in the arguments only.
+    /// systemd expands variables in the arguments but takes the executable path literally, so a doubled <c>$</c> there would
+    /// name a path that does not exist.
+    /// </summary>
+    public static string ExecLine(IReadOnlyList<string> command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return string.Join(' ', command.Select((word, index) => index == 0 ? Quote(word) : Quote(word).Replace("$", "$$", StringComparison.Ordinal)));
+    }
 
     /// <summary>
     /// A value as systemd reads it: <c>%</c> doubled (a specifier otherwise), and double-quoted with <c>\</c> and <c>"</c>

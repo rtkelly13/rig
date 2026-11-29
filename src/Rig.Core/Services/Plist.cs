@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text;
+using System.Xml.Linq;
 
 namespace Rig.Core.Services;
 
 /// <summary>
 /// Writes an XML property list byte for byte: keys sorted, tab indents, and only
-/// the value kinds a LaunchAgent uses (strings, whole numbers, booleans, string lists and nested dictionaries).
+/// the value kinds a LaunchAgent uses (strings, whole numbers, booleans, string lists and nested dictionaries); reads back
+/// the entries rig checks, such as <c>ProgramArguments</c> and <c>WorkingDirectory</c>.
 /// </summary>
 public static class Plist
 {
@@ -28,6 +30,35 @@ public static class Plist
 
         xml.Append("</dict>\n</plist>\n");
         return new UTF8Encoding(false).GetBytes(xml.ToString());
+    }
+
+    /// <summary>The <c>ProgramArguments</c> of the plist <paramref name="xml"/>; empty when it has none or is not a plist.</summary>
+    public static IReadOnlyList<string> ProgramArguments(string xml)
+    {
+        try
+        {
+            return ProgramArguments(XDocument.Parse(xml));
+        }
+        catch (System.Xml.XmlException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The <c>ProgramArguments</c> of the parsed plist <paramref name="plist"/>; empty when it has none.</summary>
+    public static IReadOnlyList<string> ProgramArguments(XDocument plist) =>
+        Value(plist, "ProgramArguments") is { Name.LocalName: "array" } array ? [.. array.Elements("string").Select(element => element.Value)] : [];
+
+    /// <summary>The top-level string <paramref name="key"/> of the parsed plist <paramref name="plist"/>; null when it has none.</summary>
+    public static string? Text(XDocument plist, string key) =>
+        Value(plist, key) is { Name.LocalName: "string" } text ? text.Value : null;
+
+    // The element after the top-level <key>key</key>.
+    private static XElement? Value(XDocument plist, string key)
+    {
+        ArgumentNullException.ThrowIfNull(plist);
+        var dict = plist.Root?.Element("dict");
+        return dict?.Elements("key").FirstOrDefault(element => element.Value == key)?.ElementsAfterSelf().FirstOrDefault();
     }
 
     private static void Value(StringBuilder xml, object value, int depth)
