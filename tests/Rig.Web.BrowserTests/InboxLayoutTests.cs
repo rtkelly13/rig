@@ -242,6 +242,18 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
     }
 
     [Fact]
+    public async Task Scoping_to_a_repository_drops_the_organisation_filter()
+    {
+        Save(new QueueItem("acme/tool", 4, "pr", "Bump the tool", "OPEN", "2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z", new string('d', 40), 1, 0, 6));
+        await Page.GotoAsync(Origin + "/triage/inbox?org=acme");
+        await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
+        await Page.Combobox("Queue scope").ClickAsync();
+        await Page.Option("owner/repo").ClickAsync();
+        await Expect(Page).ToHaveURLAsync(Origin + "/repos/owner/repo/triage/inbox");
+        await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(2);
+    }
+
+    [Fact]
     public async Task Filter_selects_keep_the_parent_open_and_fit_both_themes()
     {
         await Page.GotoAsync(Origin + "/triage/inbox/owner/repo/1");

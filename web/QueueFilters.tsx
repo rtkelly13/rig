@@ -7,6 +7,8 @@ import type { Route } from './router';
 import type { QueueState } from './useQueue';
 import { actionNames } from './attention';
 
+/** No GitHub owner contains a slash, so this cannot collide with an organisation named `all`. */
+const allOrganisations = '/';
 export function QueueFilters({
   route,
   state,
@@ -84,10 +86,10 @@ export function QueueFilters({
               <Select
                 label="Organisation"
                 className="filter-select"
-                value={selectedOrg || 'all'}
-                onValueChange={(value) => chooseOrganisation(value === 'all' ? '' : value)}
+                value={selectedOrg || allOrganisations}
+                onValueChange={(value) => chooseOrganisation(value === allOrganisations ? '' : value)}
                 options={[
-                  { value: 'all', label: 'All organisations' },
+                  { value: allOrganisations, label: 'All organisations' },
                   ...organisationOptions.map((org) => ({ value: org, label: org })),
                 ]}
               />
