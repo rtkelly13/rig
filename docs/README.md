@@ -20,7 +20,6 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [brand-assets/](brand-assets/README.md) | **Authoritative** for brand asset layout, thresholds and the promotion gate |
 | [vault/](vault/README.md) | Maintaining the Obsidian vault with the `vault` CLI |
 | [adr/](adr/) | Architecture decision records |
-| [superpowers/plans/](superpowers/plans/README.md) | Implementation plans, kept as history |
 
 ## Single guides
 

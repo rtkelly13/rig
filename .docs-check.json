@@ -1,0 +1,3 @@
+{
+  "ignore": ["tests/Rig.Web.Tests/Recorded/**"]
+}

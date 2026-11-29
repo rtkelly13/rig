@@ -1,7 +1,7 @@
 # C# port: command ownership and retirement
 
 Tracking: [#85](https://github.com/rtkelly13/rig/issues/85), ADR 0022, and
-[#30 G5](../superpowers/plans/2026-10-29-rig-simplification-stack.md#pr-g5-one-cli-root).
+[#30](https://github.com/rtkelly13/rig/issues/30) (G5).
 This is the enforcement part of the port, alongside the platform acceptance proposal on #85.
 Each port slice updates dispatch, removes its obsolete implementation and keeps the ownership gate aligned.
 The completed trace-report retirement below records the source cutover separately from pending native acceptance.
