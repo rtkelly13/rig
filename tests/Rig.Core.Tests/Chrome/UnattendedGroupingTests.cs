@@ -59,6 +59,13 @@ public sealed class UnattendedGroupingTests
     }
 
     [Fact]
+    public void A_clear_machine_groups_at_once_with_no_wait_as_the_scheduled_job_asks()
+    {
+        Assert.Equal(new GroupingWait(null, "clear_at_once"), Grouping().Await(() => [], 0.5, 0));
+        Assert.Empty(_said);
+    }
+
+    [Fact]
     public void A_blocked_machine_with_no_wait_defers()
     {
         _presence.Locked = true;
