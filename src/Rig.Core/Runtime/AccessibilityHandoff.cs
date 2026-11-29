@@ -3,7 +3,7 @@ using Rig.Core.Services;
 namespace Rig.Core.Runtime;
 
 /// <summary>What the launchd-started rig reported, and everything it wrote.</summary>
-/// <param name="Trusted">Whether it is trusted; null when it reported nothing before the deadline.</param>
+/// <param name="Trusted">Whether it is trusted; null when it exited without a verdict or reported nothing before the deadline.</param>
 /// <param name="Output">Its stdout and stderr, for a report that went wrong.</param>
 public sealed record AccessibilityReport(bool? Trusted, string Output);
 
@@ -55,7 +55,7 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
         });
     }
 
-    /// <summary>Starts the job, waits up to <paramref name="deadline"/> for its verdict, then removes it.</summary>
+    /// <summary>Starts the job, waits for its verdict until it exits or <paramref name="deadline"/> passes, then removes it.</summary>
     /// <param name="rig">The launch folder's rig, the one the tick agent starts.</param>
     /// <param name="mode"><c>--check</c> or <c>--prompt</c>.</param>
     /// <param name="workingDirectory">The folder the job runs in.</param>
@@ -88,6 +88,14 @@ public sealed class AccessibilityHandoff(Launchd launchd, TimeProvider clock, Ti
                 if (Verdict(text) is { } trusted)
                 {
                     return new AccessibilityReport(trusted, text);
+                }
+
+                // A job that has exited writes nothing more: read what it left once and stop, rather than wait out the
+                // deadline. An older launch copy that has no such command ends here at once.
+                if (await launchd.ExitedAsync(label, cancellationToken).ConfigureAwait(false))
+                {
+                    var last = File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : string.Empty;
+                    return new AccessibilityReport(Verdict(last), last);
                 }
 
                 if (clock.GetUtcNow() >= until)

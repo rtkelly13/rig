@@ -174,7 +174,9 @@ macOS credits a terminal's children to the terminal, so neither command asks fro
 Instead, each writes a one-shot plist next to the jobs state, never in `~/Library/LaunchAgents`, and
 bootstraps it under a unique label. launchd then starts the launch folder's hidden
 `rig runtime accessibility --check`, or `--prompt`. The caller reads the verdict from the job's output
-and boots the job out. The doctor only ever runs `--check`, which reads trust and never shows a dialog.
+as soon as it is written or the job exits (`launchctl print` shows it not running after a run), then
+boots the job out and deletes its plist and log. A job that exits without a verdict, such as an older
+copy without the command, is reported at once as `accessibility-unknown`. The doctor only ever runs `--check`, which reads trust and never shows a dialog.
 Install runs `--prompt` only from a terminal. That calls `AXIsProcessTrustedWithOptions` with the prompt
 option, which adds `rig` to the Accessibility list and offers to open System Settings, then waits up to
 two minutes for the switch. Only a launch copy built from the current commit is asked; an older one may

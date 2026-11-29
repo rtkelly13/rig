@@ -1396,6 +1396,29 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Equal(before, await File.ReadAllTextAsync(plist, TestContext.Current.CancellationToken));
         Assert.DoesNotContain(mac.Proc.Requests, request => request.Argv.Contains(plist));
         Assert.DoesNotContain(mac.Proc.Requests, request => request.Argv is ["codesign", "--force", ..] or ["security", "import" or "add-trusted-cert", ..]);
+
+        // The one-shot job is booted out, and its plist and log are gone from the jobs folder.
+        var jobs = _temp.Folder("jobs");
+        var handoff = Assert.Single(mac.Proc.Requests, request => request.Argv is ["launchctl", "bootstrap", ..]).Argv[^1];
+        Assert.Equal(jobs, Path.GetDirectoryName(handoff));
+        Assert.Contains(mac.Proc.Requests, request => request.Argv.SequenceEqual(["launchctl", "bootout", "gui/501", handoff]));
+        Assert.Empty(Directory.GetFiles(jobs, AccessibilityHandoff.Label + "*"));
+        Assert.Empty(Directory.GetFiles(mac.Agents, AccessibilityHandoff.Label + "*"));
+    }
+
+    [Fact]
+    public async Task Doctor_reports_an_old_launch_copy_at_once_once_its_job_exits()
+    {
+        Installed();
+        var mac = Mac(verdict: _ => "rig: Unrecognized command or argument 'accessibility'.\n");
+        _ = mac.Proc.Answer(new(0, "gui/501/x = {\n\tstate = not running\n\truns = 1\n\tlast exit code = 1\n}\n", ""), "launchctl", "print");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Equal(1, await RunOn(mac.Host, "doctor", "--json"));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"waited {watch.Elapsed}");
+        Assert.Equal(["accessibility-unknown"], Ids(_out.ToString()));
+        Assert.Contains("Unrecognized command", _out.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

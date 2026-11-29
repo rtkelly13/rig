@@ -96,6 +96,43 @@ public sealed class AccessibilityHandoffTests : IDisposable
         Assert.NotEqual(plists[0].Split("<key>Label</key>")[1].Split('\n')[1], plists[1].Split("<key>Label</key>")[1].Split('\n')[1]);
     }
 
+    // What `launchctl print` shows for a one-shot job that ran and stopped; nested endpoints have their own state lines.
+    private const string ExitedPrint = "gui/501/x = {\n\tstate = not running\n\truns = 1\n\tlast exit code = 1\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n";
+
+    [Fact]
+    public async Task A_job_that_exits_without_a_verdict_ends_the_wait_at_once()
+    {
+        var proc = Launchctl("rig: Unrecognized command or argument 'accessibility'.\n", []).Answer(new(0, ExitedPrint, ""), "launchctl", "print");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var report = await Run(proc, "--check", TimeSpan.FromMinutes(2));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"waited {watch.Elapsed}");
+        Assert.Null(report.Trusted);
+        Assert.Contains("Unrecognized command", report.Output, StringComparison.Ordinal);
+        Assert.Contains(proc.Requests, request => request.Argv.SequenceEqual(["launchctl", "bootout", "gui/501", PlistPath]));
+        Assert.False(File.Exists(PlistPath));
+        Assert.False(File.Exists(LogPath));
+    }
+
+    [Fact]
+    public async Task A_job_that_exits_after_its_verdict_still_gives_the_verdict()
+    {
+        var proc = Launchctl(AccessibilityHandoff.ResultLine(false) + "\n", []).Answer(new(0, ExitedPrint, ""), "launchctl", "print");
+
+        var report = await Run(proc, "--check", TimeSpan.FromMinutes(2));
+
+        Assert.False(report.Trusted);
+    }
+
+    [Theory]
+    [InlineData(ExitedPrint, true)]
+    [InlineData("gui/501/x = {\n\tstate = not running\n\truns = 0\n\tlast exit code = (never exited)\n}\n", false)]
+    [InlineData("gui/501/x = {\n\tstate = running\n\truns = 1\n}\n", false)]
+    [InlineData("gui/501/x = {\n\tstate = not running\n}\n", false)]
+    [InlineData("", false)]
+    public void Exited_needs_a_finished_run(string printed, bool exited) => Assert.Equal(exited, Launchd.Exited(printed));
+
     [Fact]
     public async Task A_line_with_the_prefix_but_neither_verdict_is_no_verdict()
     {
