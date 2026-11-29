@@ -135,6 +135,8 @@ public static class JobRegistry
                 [rig, "otel-stack", "collector", "ensure"], Both, JobCadence.EveryRun, 5),
             new("estate-prune-caches", "Prune the uv, pnpm, NuGet http and Docker build caches, and Claude temp idle 7+ days.",
                 [rig, "estate", "prune-caches", "--apply"], Both, JobCadence.Daily, 60),
+            new("memory-sample", "Record a memory sample: pressure, swap and the largest process families, for `rig memory history`.",
+                [rig, "memory", "record"], Tick, JobCadence.EveryRun, 2),
         ];
         if (env.WorkspaceRoot is not null)
         {

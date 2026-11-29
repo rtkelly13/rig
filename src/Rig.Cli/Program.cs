@@ -226,6 +226,13 @@ internal static class Program
                             Console.Out).Build
                         : null).Build,
                 new FlagsCommand(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error).Build,
+                new Rig.Cli.Memory.MemoryCommand(
+                    new Rig.Cli.Memory.MemoryHost(
+                        OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
+                        Rig.Core.Memory.MemoryRules.Default,
+                        new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db"))),
+                    Console.Out,
+                    Console.Error).Build,
                 new C4Command(
                     new C4Host(Path.Join(checkout, "experiments", "c4-okf", "rig"), (directory, arguments) => git.OutAsync(directory, [.. arguments])),
                     Console.Out,

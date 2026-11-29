@@ -1,0 +1,23 @@
+{
+  "families": [
+    { "name": "Claude Code", "match": ["/claude/versions/"] },
+    { "name": "OpenKnowledge MCP", "match": ["@inkeep/open-knowledge", "open-knowledge mcp", "ok-mcp", "/.bin/ok mcp"], "child": true },
+    { "name": "Obsidian MCP", "match": ["obsidian-mcp", "mcp-obsidian"], "child": true },
+    { "name": "Playwright MCP", "match": ["@playwright/mcp"], "child": true },
+    { "name": "MCP server", "match": ["mcp-server", "-mcp ", " mcp"], "child": true },
+    { "name": "Chrome", "match": ["/Google Chrome.app/", "/com.google.Chrome.code_sign_clone/"] },
+    { "name": "Chrome for Testing", "match": ["/Google Chrome for Testing.app/"] },
+    { "name": "agent-browser", "match": ["agent-browser"] },
+    { "name": "opencode", "match": ["/opencode"] },
+    { "name": "Codex", "match": ["/codex/codex", "@openai/codex"] },
+    { "name": "dotnet build servers", "match": ["MSBuild.dll", "VBCSCompiler", "Roslyn/bincore"] },
+    { "name": "rig", "match": ["/runtime/current/rig/rig", "Rig.Cli"] }
+  ],
+  "thresholds": {
+    "swap_used_gb": 4,
+    "repeated_child_instances": 3,
+    "builds": 2
+  },
+  "retention_days": 90,
+  "recorded_families": 25
+}

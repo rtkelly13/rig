@@ -41,6 +41,20 @@ public static class RigDatabase
             );
             """),
         new(4, "004_drop_optical_presets", "DROP TABLE IF EXISTS optical_presets;"),
+        new(5, "005_memory_samples", """
+            CREATE TABLE IF NOT EXISTS memory_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, os_version TEXT NOT NULL,
+                total_bytes INTEGER NOT NULL, free_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL,
+                swap_used_bytes INTEGER NOT NULL, swap_total_bytes INTEGER NOT NULL, pressure INTEGER NOT NULL,
+                processes INTEGER NOT NULL, unreadable INTEGER NOT NULL, measured_bytes INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS memory_sample_at ON memory_samples(at);
+            CREATE TABLE IF NOT EXISTS memory_families (
+                sample_id INTEGER NOT NULL REFERENCES memory_samples(id) ON DELETE CASCADE,
+                family TEXT NOT NULL, instances INTEGER NOT NULL, processes INTEGER NOT NULL, footprint_bytes INTEGER NOT NULL,
+                PRIMARY KEY (sample_id, family)
+            );
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

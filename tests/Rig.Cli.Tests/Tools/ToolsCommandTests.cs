@@ -221,16 +221,16 @@ public sealed class ToolsCommandTests : IDisposable
         var root = ToolsRoot();
 
         Assert.Equal(0, await Run(root, "tools", "db", "migrate"));
-        Assert.Equal($"Migrations applied: 4 on {Db}\n", _out.ToString());
+        Assert.Equal($"Migrations applied: 5 on {Db}\n", _out.ToString());
 
         _out.GetStringBuilder().Clear();
         Assert.Equal(0, await Run(root, "tools", "db", "status"));
         var text = _out.ToString();
-        Assert.Contains($"Database Path: {Db}\nCurrent Schema Version: 4\nApplied Schema Migrations\n", text, StringComparison.Ordinal);
+        Assert.Contains($"Database Path: {Db}\nCurrent Schema Version: 5\nApplied Schema Migrations\n", text, StringComparison.Ordinal);
         Assert.Contains("Version  Name", text, StringComparison.Ordinal);
         Assert.Contains("Applied At", text, StringComparison.Ordinal);
         Assert.Contains("1        001_initial_schema", text, StringComparison.Ordinal);
-        Assert.Contains("4        004_drop_optical_presets", text, StringComparison.Ordinal);
+        Assert.Contains("5        005_memory_samples", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -307,7 +307,7 @@ public sealed class ToolsCommandTests : IDisposable
 
         _out.GetStringBuilder().Clear();
         Assert.Equal(0, await Run(root, "web", "migrate"));
-        Assert.Equal($"Migrations applied: 4 on {Db}\n", _out.ToString());
+        Assert.Equal($"Migrations applied: 5 on {Db}\n", _out.ToString());
 
         _out.GetStringBuilder().Clear();
         Assert.Equal(0, await Run(root, "web", "backup"));
