@@ -264,6 +264,10 @@ public static class PressureRelief
         var closed = 0;
         var failed = 0;
         var freed = 0.0;
+
+        // What the next batch must cover: the opening shortfall less what closed, or the latest reading if that says less,
+        // since memory freed elsewhere (or the kernel catching up) shrinks the gap too.
+        var need = shortfall;
         while (true)
         {
             if (ports.Blocked(windows) is { } block)
@@ -273,7 +277,7 @@ public static class PressureRelief
 
             var batch = Covering(
                 Batch(ranked, options.Ceiling(reading), Math.Min(options.BatchSize, options.MaxCloses - closed), ports.Hold?.Invoke(windows)),
-                shortfall - freed);
+                need);
             if (batch.Closes.Count == 0)
             {
                 return Stop(ports, closed, freed, failed, "Nothing left to close at this pressure");
@@ -297,7 +301,8 @@ public static class PressureRelief
             ports.Settle();
             reading = ports.Pressure() ?? reading;
             ports.Say($"Memory: {Describe(reading)} after closing {closed} tabs ({TabRank.FormatSize(freed)})");
-            if (Shortfall(reading, options, started: true) <= 0)
+            var measured = Shortfall(reading, options, started: true);
+            if (measured <= 0)
             {
                 return Stop(ports, closed, freed, failed, "Back at the target");
             }
@@ -311,6 +316,8 @@ public static class PressureRelief
             {
                 return Stop(ports, closed, freed, failed, $"Reached the cap of {options.MaxCloses} tabs this run");
             }
+
+            need = Math.Min(shortfall - freed, measured);
 
             windows = ports.ReadWindows();
             ranked = ports.Rank(windows);

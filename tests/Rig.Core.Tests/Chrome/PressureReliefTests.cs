@@ -183,6 +183,22 @@ public sealed class PressureReliefTests
     }
 
     [Fact]
+    public void A_later_batch_covers_only_what_the_latest_reading_says_is_short()
+    {
+        // 2000 MB short; the first batch frees 1100 MB, but the next reading is only 200 MB short (memory came back from
+        // elsewhere too), so the second batch stops at the 400 MB tab rather than covering the 900 MB the closes alone suggest.
+        var run = new Run(Free(10), Free(28), Free(31), tabs: [Item(1, -2, 600), Item(2, -2, 500), Item(3, -2, 400), Item(4, -2, 300), Item(5, -2, 200)])
+        {
+            Options = Options with { BatchSize = 2 },
+        };
+
+        var outcome = run.Go();
+
+        Assert.Equal([1, 2, 3], run.Closed);
+        Assert.Equal("Back at the target", outcome.Stop);
+    }
+
+    [Fact]
     public void Relief_reads_and_ranks_again_between_batches_and_stops_at_the_cap()
     {
         var run = new Run(Free(5), Free(5), Free(5), tabs: [.. Enumerable.Range(1, 9).Select(id => Item(id, -2, 10))])
