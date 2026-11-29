@@ -1,3 +1,6 @@
 {
-  "ignore": ["tests/Rig.Web.Tests/Recorded/**"]
+  "ignore": [
+    "tests/Rig.Web.Tests/Recorded/**",
+    "skills/disk-cleanup/phases/**"
+  ]
 }
