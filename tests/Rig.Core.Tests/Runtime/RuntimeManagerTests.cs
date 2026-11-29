@@ -1003,6 +1003,150 @@ public sealed class RuntimeManagerTests : IDisposable
     }
 
     /// <summary>Real git; uv, dotnet and the copy's commands are recorded and answered here.</summary>
+    private const string ReadyIdentity = "  1) 39C27D1B \"rig local code signing\"\n";
+
+    private RuntimeManager Launching(Tools tools, FakeProc? signing = null) =>
+        new(tools, Root, TimeProvider.System, signing is null ? null : new CodeSigning(signing, _temp.Path), fixedLaunch: true);
+
+    private static FakeProc ReadySigner() => new FakeProc()
+        .Answer(new(0, ReadyIdentity, ""), "security", "find-identity", "-v")
+        .Answer(new(0, "", ""), "codesign");
+
+    private string LaunchText() => File.ReadAllText(Path.Join(RuntimeManager.LaunchFolder(Root), "app.txt"));
+
+    [Fact]
+    public void Install_clones_the_copy_to_the_fixed_launch_folder_and_refreshes_it_on_the_next()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+        Assert.Equal("1\n", LaunchText());
+        Assert.False(RuntimeManager.IsLink(RuntimeManager.LaunchFolder(Root)));
+
+        var second = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "2\n" });
+        var lines = new List<string>();
+        var result = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false, lines.Add);
+
+        Assert.Equal("2\n", LaunchText());
+        Assert.Equal(second, RuntimeManager.ReadInstalled(RuntimeManager.LaunchFolder(Root)).Sha);
+        Assert.DoesNotContain(RuntimeManager.LaunchName, result.Removed);
+        Assert.Contains($"Launch folder: {RuntimeManager.LaunchFolder(Root)}", lines);
+        Assert.False(Directory.Exists(RuntimeManager.LaunchFolder(Root) + ".old"));
+        Assert.False(Directory.Exists(RuntimeManager.LaunchFolder(Root) + ".partial"));
+    }
+
+    [Fact]
+    public void Rollback_points_the_launch_folder_back_too()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "2\n" });
+        var manager = Launching(new Tools(_system));
+        _ = manager.Install(repo, "HEAD", fetch: false);
+
+        _ = manager.Rollback();
+
+        Assert.Equal("1\n", LaunchText());
+    }
+
+    [Fact]
+    public void Install_without_a_fixed_launch_leaves_no_launch_folder()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+
+        _ = Manager(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+
+        Assert.False(Directory.Exists(RuntimeManager.LaunchFolder(Root)));
+    }
+
+    [Fact]
+    public void Install_signs_the_published_rig_before_checking_it()
+    {
+        var repo = NewRepo();
+        var sha = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        var signer = ReadySigner();
+        var lines = new List<string>();
+
+        _ = Launching(new Tools(_system), signer).Install(repo, "HEAD", fetch: false, lines.Add);
+
+        var sign = Assert.Single(signer.Requests, request => request.Argv[0] == "codesign").Argv;
+        Assert.Equal(RuntimeManager.Published(Path.Join(Root, sha[..RuntimeManager.ShortShaLength]), "rig", windows: false), sign[^1]);
+        Assert.True(lines.IndexOf($"Signed rig as {CodeSigning.Identifier}") < lines.IndexOf("Checking it runs"));
+    }
+
+    [Fact]
+    public void Install_without_a_trusted_identity_says_the_build_stays_ad_hoc()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        var signer = new FakeProc();
+        var lines = new List<string>();
+
+        var result = Launching(new Tools(_system), signer).Install(repo, "HEAD", fetch: false, lines.Add);
+
+        Assert.True(result.Changed);
+        Assert.Contains(lines, line => line.StartsWith("Not signed: no trusted local identity", StringComparison.Ordinal));
+        Assert.DoesNotContain(signer.Requests, request => request.Argv[0] == "codesign");
+    }
+
+    [Fact]
+    public void Install_that_cannot_sign_still_installs_and_says_why()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        var signer = new FakeProc()
+            .Answer(new(0, ReadyIdentity, ""), "security", "find-identity", "-v")
+            .Answer(new(1, "", "errSecInternalComponent"), "codesign");
+        var lines = new List<string>();
+
+        var result = Launching(new Tools(_system), signer).Install(repo, "HEAD", fetch: false, lines.Add);
+
+        Assert.True(result.Changed);
+        Assert.Contains("Not signed, left ad-hoc: codesign exited 1: errSecInternalComponent", lines);
+    }
+
+    [Fact]
+    public void Reinstalling_the_current_commit_builds_a_missing_launch_folder()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Manager(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+
+        var result = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+
+        Assert.False(result.Changed);
+        Assert.Equal("1\n", LaunchText());
+    }
+
+    [Fact]
+    public void Reinstalling_the_current_commit_signs_a_launch_folder_built_before_the_identity()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+        var signer = ReadySigner();
+
+        _ = Launching(new Tools(_system), signer).Install(repo, "HEAD", fetch: false);
+
+        Assert.Contains(signer.Requests, request => request.Argv[0] == "codesign" && request.Argv[1] == "--force");
+    }
+
+    [Fact]
+    public void Reinstalling_a_signed_current_commit_changes_nothing()
+    {
+        var repo = NewRepo();
+        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        _ = Launching(new Tools(_system)).Install(repo, "HEAD", fetch: false);
+        var signer = ReadySigner().Answer(
+            new(0, $"designated => identifier \"{CodeSigning.Identifier}\" and certificate root = H\"39c2\"\n", ""), "codesign", "--display");
+
+        _ = Launching(new Tools(_system), signer).Install(repo, "HEAD", fetch: false);
+
+        Assert.DoesNotContain(signer.Requests, request => request.Argv[0] == "codesign" && request.Argv[1] == "--force");
+    }
+
     private sealed class Tools(IProc system) : IProc
     {
         public List<ProcRequest> Calls { get; } = [];

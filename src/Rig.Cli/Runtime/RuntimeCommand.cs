@@ -13,7 +13,8 @@ namespace Rig.Cli.Runtime;
 /// <param name="Windows">Whether the shim is <c>rig.cmd</c> and links are junctions.</param>
 /// <param name="Proc">Runs git, uv, dotnet and the copy's own checks.</param>
 /// <param name="Clock">The clock <c>installed.json</c> stamps its time with.</param>
-internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock);
+/// <param name="MacOS">Whether copies are signed with the local identity and cloned to the fixed launch folder.</param>
+internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false);
 
 /// <summary>
 /// <c>rig runtime</c>: the pinned copy of one commit that the scheduled tasks run from. Exit codes: 0 success, 1 the install, rollback or
@@ -50,18 +51,31 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         var rollback = new Command("rollback", "Point the scheduled tasks back at the previous copy (and keep the current one as the new previous).");
         rollback.SetAction(_ => Rollback());
 
+        var signingSetup = new Command(
+            "signing-setup",
+            "macOS: create the local code-signing certificate and trust it for code signing, so each install's rig keeps the same "
+            + "signature and an Accessibility grant survives reinstalls. Run it yourself: macOS asks for your password once. "
+            + "Safe to rerun; it never replaces the certificate, since a new one means granting again.");
+        signingSetup.SetAction(_ => SigningSetup());
+
         return new Command("runtime", "The pinned copy of this repo that the scheduled tasks run from.")
         {
             status,
             install,
             rollback,
+            signingSetup,
         };
     }
 
     private static Option<string> RefOption(string description) =>
         new("--ref") { Description = description, DefaultValueFactory = _ => "origin/main" };
 
-    private RuntimeManager Manager => new(host.Proc, host.Root, host.Clock);
+    private RuntimeManager Manager => new(host.Proc, host.Root, host.Clock, Signing, fixedLaunch: host.MacOS);
+
+    private CodeSigning? Signing => host.MacOS ? new CodeSigning(host.Proc, host.Home) : null;
+
+    /// <summary>Where the public certificate is kept for trusting: beside the runtime folder, in app data.</summary>
+    private string CertificatePath => Path.Join(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(host.Root)) ?? host.Root, "signing", "rig-code-signing.pem");
 
     private int Status(string refName)
     {
@@ -141,7 +155,7 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
     {
         try
         {
-            var state = Manager.Rollback();
+            var state = Manager.Rollback(line => output.WriteLine(line));
             output.WriteLine($"Current: {state.Current} (previous: {state.Previous})");
             return 0;
         }
@@ -149,6 +163,85 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         {
             output.WriteLine($"Rollback failed: {error.Message}");
             return 1;
+        }
+    }
+
+    private int SigningSetup()
+    {
+        if (Signing is not { } signing)
+        {
+            output.WriteLine("Code signing is only needed on macOS; nothing to do.");
+            return 0;
+        }
+
+        try
+        {
+            var state = signing.State();
+            if (state == SigningState.Missing)
+            {
+                output.WriteLine($"Creating \"{CodeSigning.Identity}\" in {signing.Keychain}");
+                signing.Create(CertificatePath);
+                state = signing.State();
+            }
+
+            if (state == SigningState.Untrusted)
+            {
+                if (!File.Exists(CertificatePath) && !signing.Export(CertificatePath))
+                {
+                    output.WriteLine($"Signing setup failed: the certificate is listed but could not be exported to {CertificatePath}.");
+                    return 1;
+                }
+
+                output.WriteLine("Trusting it for code signing only: macOS asks for your password.");
+                var refused = signing.Trust(CertificatePath);
+                if (refused.Length > 0)
+                {
+                    output.WriteLine($"Signing setup failed: {refused}");
+                    return 1;
+                }
+
+                state = signing.State();
+            }
+
+            if (state != SigningState.Ready)
+            {
+                output.WriteLine($"Signing setup failed: codesign still does not accept \"{CodeSigning.Identity}\" ({state}).");
+                return 1;
+            }
+
+            output.WriteLine($"Identity ready: \"{CodeSigning.Identity}\"");
+            var trial = TrialSign(signing);
+            if (trial.Length > 0)
+            {
+                output.WriteLine($"Signing setup failed: a trial signature did not hold: {trial}");
+                return 1;
+            }
+
+            output.WriteLine("Trial signature holds: the requirement names the certificate, not the build.");
+            output.WriteLine($"Next: `rig runtime install` signs the copy and clones it to {RuntimeManager.LaunchFolder(host.Root)}; "
+                + "launch agents that need Accessibility start rig from there, and you grant it once.");
+            return 0;
+        }
+        catch (Exception error) when (error is RuntimeInstallException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            output.WriteLine($"Signing setup failed: {error.Message}");
+            return 1;
+        }
+    }
+
+    // Signs a scratch copy of a system binary while the user is here, so any keychain prompt appears now, not mid-install.
+    private static string TrialSign(CodeSigning signing)
+    {
+        var scratch = Path.Join(Path.GetTempPath(), $"rig-signing-trial-{Guid.NewGuid():N}");
+        try
+        {
+            File.Copy("/usr/bin/true", scratch);
+            var failure = signing.Sign(scratch);
+            return failure.Length > 0 ? failure : signing.Stable(scratch) ? "" : "codesign reports a hash-based requirement";
+        }
+        finally
+        {
+            File.Delete(scratch);
         }
     }
 

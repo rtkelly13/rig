@@ -914,4 +914,114 @@ public sealed class RuntimeCommandTests : IDisposable
             new InvocationConfiguration { Output = _out, Error = _error },
             TestContext.Current.CancellationToken);
     }
+
+    private const string Identity = "  1) 39C27D1B \"rig local code signing\"\n";
+
+    private async Task<int> SigningSetup(IProc proc, bool macOS = true)
+    {
+        var host = new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, TimeProvider.System, macOS);
+        var root = new RootCommand { new RuntimeCommand(host, _out).Build() };
+        return await root.Parse(["runtime", "signing-setup"]).InvokeAsync(
+            new InvocationConfiguration { Output = _out, Error = _error },
+            TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Signing_setup_off_macOS_does_nothing()
+    {
+        var proc = new FakeProc();
+
+        Assert.Equal(0, await SigningSetup(proc, macOS: false));
+        Assert.Contains("only needed on macOS", _out.ToString(), StringComparison.Ordinal);
+        Assert.Empty(proc.Requests);
+    }
+
+    [Fact]
+    public async Task Signing_setup_creates_trusts_and_trial_signs_the_identity()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The trial signs a copy of /usr/bin/true.");
+        FakeProc? proc = null;
+        proc = new FakeProc
+        {
+            BeforeRun = request =>
+            {
+                if (request.Argv[1] == "import")
+                {
+                    _ = proc!.Answer(new(0, Identity.TrimEnd() + " (CSSMERR_TP_NOT_TRUSTED)\n", ""), "security", "find-identity", "-p");
+                }
+                else if (request.Argv[1] == "add-trusted-cert")
+                {
+                    _ = proc!.Answer(new(0, Identity, ""), "security", "find-identity", "-v");
+                }
+            },
+        }
+            .Answer(new(0, "", ""), "security", "import")
+            .Answer(new(0, "", ""), "security", "add-trusted-cert")
+            .Answer(new(0, "", ""), "codesign", "--force")
+            .Answer(new(0, $"designated => identifier \"{CodeSigning.Identifier}\" and certificate root = H\"39c2\"\n", ""), "codesign", "--display");
+
+        var exit = await SigningSetup(proc);
+
+        var output = _out.ToString();
+        Assert.True(exit == 0, output);
+        Assert.Contains("Trusting it for code signing only", output, StringComparison.Ordinal);
+        Assert.Contains("Trial signature holds", output, StringComparison.Ordinal);
+        Assert.Contains(RuntimeManager.LaunchFolder(Root), output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Join(_temp.Path, "signing", "rig-code-signing.pem")));
+    }
+
+    [Fact]
+    public async Task Signing_setup_reports_a_refused_trust()
+    {
+        var proc = new FakeProc()
+            .Answer(new(0, Identity.TrimEnd() + " (CSSMERR_TP_NOT_TRUSTED)\n", ""), "security", "find-identity", "-p")
+            .Answer(new(0, "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n", ""), "security", "find-certificate")
+            .Answer(new(1, "", "authorization was denied"), "security", "add-trusted-cert");
+
+        Assert.Equal(1, await SigningSetup(proc));
+        Assert.Contains("Signing setup failed: security add-trusted-cert exited 1: authorization was denied", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Signing_setup_fails_when_an_untrusted_certificate_cannot_be_exported()
+    {
+        var proc = new FakeProc().Answer(new(0, Identity.TrimEnd() + " (CSSMERR_TP_NOT_TRUSTED)\n", ""), "security", "find-identity", "-p");
+
+        Assert.Equal(1, await SigningSetup(proc));
+        Assert.Contains("could not be exported", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Signing_setup_fails_when_trust_does_not_take()
+    {
+        var proc = new FakeProc()
+            .Answer(new(0, Identity.TrimEnd() + " (CSSMERR_TP_NOT_TRUSTED)\n", ""), "security", "find-identity", "-p")
+            .Answer(new(0, "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n", ""), "security", "find-certificate")
+            .Answer(new(0, "", ""), "security", "add-trusted-cert");
+
+        Assert.Equal(1, await SigningSetup(proc));
+        Assert.Contains("codesign still does not accept", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Signing_setup_fails_when_the_trial_signature_is_hash_based()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The trial signs a copy of /usr/bin/true.");
+        var proc = new FakeProc()
+            .Answer(new(0, Identity, ""), "security", "find-identity", "-v")
+            .Answer(new(0, "", ""), "codesign", "--force")
+            .Answer(new(0, "designated => cdhash H\"7630\"\n", ""), "codesign", "--display");
+
+        Assert.Equal(1, await SigningSetup(proc));
+        Assert.Contains("a trial signature did not hold: codesign reports a hash-based requirement", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Signing_setup_reports_a_failed_import()
+    {
+        var proc = new FakeProc().Answer(new(1, "", "MAC verification failed"), "security", "import");
+
+        Assert.Equal(1, await SigningSetup(proc));
+        Assert.Contains("Signing setup failed: security import failed (1): MAC verification failed", _out.ToString(), StringComparison.Ordinal);
+    }
 }

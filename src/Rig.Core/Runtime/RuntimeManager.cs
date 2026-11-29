@@ -73,13 +73,21 @@ public sealed record RuntimeStatus(string Root, string Link, RuntimeState State,
 /// <param name="proc">Runs git, dotnet and, on Windows, <c>mklink</c>.</param>
 /// <param name="root">The runtime folder, normally <c>&lt;app data&gt;/runtime</c>.</param>
 /// <param name="clock">The clock <c>installed.json</c> stamps its time with.</param>
-public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
+/// <param name="signing">Signs each copy's <c>rig</c> with the local identity before its checks; null leaves the build's ad-hoc signature.</param>
+/// <param name="fixedLaunch">
+/// Whether to keep <see cref="LaunchFolder"/>, a clone of the current copy at a path that never changes, for macOS: an
+/// Accessibility grant is keyed on the executable's resolved path, and <c>current</c> resolves to a new folder every install.
+/// </param>
+public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, CodeSigning? signing = null, bool fixedLaunch = false)
 {
     /// <summary>The length of a copy's folder name.</summary>
     public const int ShortShaLength = 12;
 
     /// <summary>The link the tasks and the shim follow.</summary>
     public const string LinkName = "current";
+
+    /// <summary>The fixed-path clone of the current copy that macOS launch agents needing Accessibility start from.</summary>
+    public const string LaunchName = "launch";
 
     /// <summary>The file recording current and previous.</summary>
     public const string StateName = "state.json";
@@ -99,6 +107,9 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
 
     /// <summary>The <c>current</c> link under <paramref name="root"/>.</summary>
     public static string CurrentLink(string root) => Path.Join(root, LinkName);
+
+    /// <summary>The fixed-path clone of the current copy under <paramref name="root"/>.</summary>
+    public static string LaunchFolder(string root) => Path.Join(root, LaunchName);
 
     /// <summary>Whether <paramref name="path"/> belongs to an installed copy rather than a checkout.</summary>
     public static bool RunningCopy(string path, string root) =>
@@ -231,6 +242,12 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
         var copy = Path.Join(root, name);
         if (state.Current == name && Path.Exists(CurrentLink(root)))
         {
+            if (fixedLaunch && (ReadInstalled(LaunchFolder(root)).Sha != sha || Unsigned(LaunchFolder(root))))
+            {
+                Sign(copy, progress);
+                RefreshLaunch(copy, progress);
+            }
+
             return new RuntimeInstallResult(sha, copy, Changed: false, state.Previous, []);
         }
 
@@ -254,6 +271,7 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
             }
         }
 
+        Sign(copy, progress);
         progress?.Invoke("Checking it runs");
         var problems = Check(copy);
         if (problems.Count > 0)
@@ -282,13 +300,15 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
             throw;
         }
 
-        var removed = Prune(previous is null ? [name] : [name, previous]);
+        RefreshLaunch(copy, progress);
+        var removed = Prune(previous is null ? [name, LaunchName] : [name, previous, LaunchName]);
         return new RuntimeInstallResult(sha, copy, Changed: true, previous, removed);
     }
 
     /// <summary>Points <c>current</c> at the copy kept for rollback and makes the copy it replaces the new previous.</summary>
     /// <exception cref="RuntimeInstallException">There is no previous copy to roll back to.</exception>
-    public RuntimeState Rollback()
+    /// <param name="progress">Reports a launch folder that could not be refreshed.</param>
+    public RuntimeState Rollback(Action<string>? progress = null)
     {
         var state = ReadState();
         if (state.Previous is not { Length: > 0 } previous || !File.Exists(Path.Join(root, previous, InstalledName)))
@@ -308,6 +328,7 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
             throw;
         }
 
+        RefreshLaunch(Path.Join(root, previous), progress);
         return swapped;
     }
 
@@ -491,6 +512,61 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
         return problems;
     }
 
+    // Signing replaces the apphost's ad-hoc signature, so it runs before the checks: what is checked is what runs.
+    private void Sign(string copy, Action<string>? progress)
+    {
+        if (signing is null)
+        {
+            return;
+        }
+
+        var executable = Published(copy, "rig", windows: false);
+        if (signing.State() != SigningState.Ready)
+        {
+            progress?.Invoke("Not signed: no trusted local identity, so macOS treats this build as a new program (`rig runtime signing-setup`)");
+            return;
+        }
+
+        var failure = signing.Sign(executable);
+        progress?.Invoke(failure.Length == 0 ? $"Signed rig as {CodeSigning.Identifier}" : $"Not signed, left ad-hoc: {failure}");
+    }
+
+    // A launch folder built before the identity existed: signing it now is what lets a grant survive the next install.
+    private bool Unsigned(string copy) =>
+        signing is not null && signing.State() == SigningState.Ready && !signing.Stable(Published(copy, "rig", windows: false));
+
+    // Clones the copy beside the old launch folder and renames it into place, so the path is missing only between two renames.
+    // A command already running from the old folder may load later files from the new one; the next tick runs whole.
+    private void RefreshLaunch(string copy, Action<string>? progress)
+    {
+        if (!fixedLaunch)
+        {
+            return;
+        }
+
+        var launch = LaunchFolder(root);
+        var staging = launch + ".partial";
+        var old = launch + ".old";
+        try
+        {
+            TryRemoveTree(staging);
+            CopyDirectory(copy, staging);
+            TryRemoveTree(old);
+            if (Directory.Exists(launch))
+            {
+                Directory.Move(launch, old);
+            }
+
+            Directory.Move(staging, launch);
+            TryRemoveTree(old);
+            progress?.Invoke($"Launch folder: {launch}");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            progress?.Invoke($"Could not refresh {launch}; launch agents keep the copy they had: {error.Message}");
+        }
+    }
+
     private static string Tail(string text, int length) => text.Length <= length ? text : text[^length..];
 
     private static void WriteInstalled(string copy, InstalledInfo installed)
@@ -630,7 +706,7 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock)
         }
     }
 
-    [ExcludeFromCodeCoverage(Justification = "Windows junction fallback")]
+    // File.Copy clones on APFS, so a copy of a runtime copy costs almost no disk on macOS.
     internal static void CopyDirectory(string source, string destination)
     {
         _ = Directory.CreateDirectory(destination);

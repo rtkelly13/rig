@@ -276,7 +276,8 @@ internal static class Program
                         home,
                         OperatingSystem.IsWindows(),
                         proc,
-                        TimeProvider.System),
+                        TimeProvider.System,
+                        OperatingSystem.IsMacOS()),
                     Console.Out).Build,
                 () => tools.Build(),
                 new MailCommand(

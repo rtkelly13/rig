@@ -88,3 +88,39 @@ including an agent's shell in another repo's worktree, which is where
 The shim carries a `Written by desktop-manager runtime install` line. A file at that path without it
 belongs to something else: install leaves it alone and says so. `~/.local/bin` must be on `PATH`, and
 a shell function or alias named `rig` takes precedence over it.
+
+## macOS: keeping the Accessibility grant across installs
+
+macOS stores an Accessibility grant for a bare executable against its real path and its designated
+requirement. A .NET apphost is ad-hoc signed, so its requirement is the build's hash. Every install
+then has a new path and a new hash, macOS treats it as a new program, and the grant has to be given
+again. Two changes keep one grant valid:
+
+- **A stable signature.** `rig runtime signing-setup`, run once, creates a self-signed certificate
+  called `rig local code signing` in the login keychain. The key is usable only by `codesign`. It then
+  trusts that certificate for code signing and nothing else. macOS asks for your password in a dialog.
+  From then on every install signs the copy's `rig` with that certificate and the fixed identifier
+  `dev.rtkelly.rig`, so the requirement stays the same from build to build. The command checks this
+  by signing a throwaway file. Never recreate the certificate: its hash is part of the requirement,
+  so a new certificate means granting again. With no trusted identity, install still works. It says
+  the build is ad-hoc signed and goes on.
+- **A fixed path.** `runtime/launch/` is a real folder that holds an APFS clone of the current copy.
+  Install and rollback refresh it, and pruning never removes it. `current` is a symlink, and macOS
+  resolves it to the copy's own `<sha12>` path. Reinstalling the current commit rebuilds a missing
+  launch folder and re-signs one that is unsigned.
+
+Point the jobs launch agent at the launch folder. Both `ProgramArguments[0]` and `WorkingDirectory`
+in `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist` should use it:
+
+```text
+~/Library/Application Support/rig/runtime/launch/rig/rig   jobs run --trigger tick --scheduled
+~/Library/Application Support/rig/runtime/launch           (WorkingDirectory)
+```
+
+Reload the agent with `launchctl bootout` and then `launchctl bootstrap`. After that, grant
+Accessibility once to the `rig` in the launch folder. Programs a job starts, such as
+`chrome-tabs organise`, inherit the job's responsible process, so they need no grant of their own.
+`rig web` stays on `current` because it needs no grant.
+
+A tick that starts while the launch folder is being swapped can load files from two versions. The
+swap is a pair of renames, so the window is short. The next tick, 15 minutes later, runs cleanly.
