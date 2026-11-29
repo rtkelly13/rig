@@ -120,6 +120,20 @@ public sealed class JobsTests : IDisposable
         Assert.Equal(Path.Join("/rig/bin", "rig"), env.Script("rig"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Restore_and_align_are_scheduled_only_on_windows(bool windows)
+    {
+        var env = new JobsEnvironment("/rig/bin", "plan", null, "/code/personal", [], "feed", "orca", windows);
+
+        var names = JobRegistry.Default(env).Select(job => job.Name).ToList();
+
+        Assert.Equal(windows, names.Contains("restore"));
+        Assert.Equal(windows, names.Contains("align"));
+        Assert.Contains("chrome-relieve", names);
+    }
+
     [Fact]
     public void The_workspace_paths_need_a_workspace_repo()
     {

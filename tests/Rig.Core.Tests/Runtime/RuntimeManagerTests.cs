@@ -303,6 +303,28 @@ public sealed class RuntimeManagerTests : IDisposable
     }
 
     [Fact]
+    public void A_macos_agent_runs_the_launch_copy_in_place_of_an_installed_copy()
+    {
+        string[] self = [Path.Join(Root, "current", "rig", "rig")];
+        var launch = Path.Join(Root, "launch", "rig", "rig");
+
+        Assert.Equal([launch], RuntimeManager.AgentCommand(self, Root, macOs: true, _ => true));
+    }
+
+    [Fact]
+    public void An_agent_keeps_its_own_command_off_macos_outside_the_runtime_or_without_a_launch_copy()
+    {
+        string[] installed = [Path.Join(Root, "current", "rig", "rig")];
+        string[] checkout = [Path.Join(_temp.Path, "repo", "rig")];
+        string[] dotnet = ["dotnet", Path.Join(Root, "current", "rig", "rig.dll")];
+
+        Assert.Same(installed, RuntimeManager.AgentCommand(installed, Root, macOs: false, _ => true));
+        Assert.Same(installed, RuntimeManager.AgentCommand(installed, Root, macOs: true, _ => false));
+        Assert.Same(checkout, RuntimeManager.AgentCommand(checkout, Root, macOs: true, _ => true));
+        Assert.Same(dotnet, RuntimeManager.AgentCommand(dotnet, Root, macOs: true, _ => true));
+    }
+
+    [Fact]
     public void RuntimeInstallException_constructors_are_covered()
     {
         var e1 = new RuntimeInstallException();

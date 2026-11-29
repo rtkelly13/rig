@@ -137,7 +137,11 @@ internal static class Program
             new ServiceHost(
                 home,
                 Environment.CurrentDirectory,
-                SelfArgv(),
+                Rig.Core.Runtime.RuntimeManager.AgentCommand(
+                    SelfArgv(),
+                    Rig.Core.Runtime.RuntimeManager.RuntimeRoot(AppData.Current()),
+                    servicePlatform == ServicePlatform.MacOS,
+                    File.Exists),
                 servicePlatform,
                 proc,
                 probe,

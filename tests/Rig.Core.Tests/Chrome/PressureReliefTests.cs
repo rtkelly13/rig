@@ -123,7 +123,7 @@ public sealed class PressureReliefTests
 
         var outcome = run.Go();
 
-        Assert.Equal("Not under pressure; nothing to close", outcome.Stop);
+        Assert.Equal("Not under pressure (free 25%, starts at 20% or critical); nothing to close", outcome.Stop);
         Assert.Equal(0, run.Reads);
     }
 
