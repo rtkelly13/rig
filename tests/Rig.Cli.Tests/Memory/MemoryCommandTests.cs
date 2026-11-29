@@ -63,6 +63,50 @@ public sealed class MemoryCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Families_past_top_fold_into_one_line_and_many_children_into_a_count()
+    {
+        _probe.Unreadable = 3;
+        _probe.Add(10, 1, "/Users/me/.local/share/claude/versions/2.1.332", 500);
+        foreach (var child in Enumerable.Range(0, 6))
+        {
+            _probe.Add(20 + child, 10, $"/usr/bin/tool{child}", 10);
+        }
+
+        _probe.Add(40, 1, "/usr/bin/other-a", 7).Add(41, 1, "/usr/bin/other-b", 3);
+
+        Assert.Equal(0, await Run("memory", "report", "--top", "1", "--instances"));
+
+        var text = _out.ToString();
+        Assert.Contains("(3 unreadable, not counted)", text, StringComparison.Ordinal);
+        Assert.Contains(", +2 more", text, StringComparison.Ordinal);
+        Assert.Contains("10 MB  2 other families", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_process_tree_the_report_says_so_and_history_has_json()
+    {
+        _probe.HasParents = false;
+        _probe.Add(10, 0, "node", 50);
+
+        Assert.Equal(0, await Run("memory", "report"));
+        Assert.Contains("no process tree on this platform", _out.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Run("memory", "record"));
+        _out.GetStringBuilder().Clear();
+
+        Assert.Equal(0, await Run("memory", "history", "--json", "--top", "1"));
+        using var json = JsonDocument.Parse(_out.ToString());
+        var day = Assert.Single(json.RootElement.EnumerateArray().ToList());
+        Assert.Equal(1, day.GetProperty("samples").GetInt32());
+        Assert.Equal("node", day.GetProperty("families")[0].GetProperty("family").GetString());
+    }
+
+    [Fact]
+    public async Task A_group_named_alone_is_the_parsers_missing_subcommand_error()
+    {
+        Assert.Equal(2, await Run("memory"));
+    }
+
+    [Fact]
     public async Task An_empty_history_says_how_to_start_one()
     {
         Assert.Equal(0, await Run("memory", "history"));
