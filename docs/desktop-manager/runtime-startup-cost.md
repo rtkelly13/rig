@@ -5,9 +5,9 @@ copy is published framework-dependent and JIT-compiled (`RuntimeManager.Publish`
 ReadyToRun or NativeAOT would save, what they would cost to build, and what breaks. It was measured on
 2026-11-29 from `main` at e5992634.
 
-**Recommendation.** Leave the copy on JIT for now and don't adopt NativeAOT: it saves about a minute of
-CPU a day, and rig would first need about 100 call sites made trim-safe. ReadyToRun is the cheap option
-if tick CPU matters later: one publish flag, and about 0.4 s less CPU per calm tick.
+**Recommendation.** Leave the copy on JIT for now and don't adopt NativeAOT: it saves about a minute and
+a half of CPU a day, and rig would first need about 100 call sites made trim-safe. ReadyToRun is the cheap
+option if tick CPU matters later: one publish flag, and about 0.4 s less CPU per calm tick.
 
 ## How it was measured
 
@@ -106,5 +106,5 @@ same.
   - Replace `Assembly.Location` with `AppContext.BaseDirectory`.
   - Gate CI on zero IL warnings, so that new code stays trim-safe.
 
-  All that work buys about a minute of CPU a day on this Mac. Re-measure if the tick ever runs many more
-  rig processes, or if `rig` becomes the PATH command that people run constantly.
+  All that work buys about a minute and a half of CPU a day on this Mac. Re-measure if the tick ever runs
+  many more rig processes, or if `rig` becomes the PATH command that people run constantly.
