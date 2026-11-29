@@ -117,120 +117,9 @@ and external repositories are a separate rollout inventory, not inferred from CI
 
 ## Evidence and native acceptance
 
-The initial ledger contains **460 inspected surfaces**. Local validation on macOS at the PR's source state:
-the full C# solution run passed 4,625 tests with 25 explicit skips; the final CLI rerun passed 918/918 and the
-final discovery rerun passed 9/9. Combined line/branch coverage holds the unchanged **95%** floor with
-only CI's existing generated-interop filters (exact final measurement on the PR). The focused Python suite passed
-112/112, including all organise trace-consumer assertions after removing their dependency on the retired reader.
-The published trace artifact
-passed eight smoke cases with an empty PATH and an unavailable Python checkout, including destructive pruning
-only inside `temp/acceptance`. Strict types, import contracts, the ratchet, lint/format, security, workflow audit
-and documentation audit passed. Windows CI and interactive procedures remain separately recorded on #85.
-
-The trace slice preserves the C# `ChromeTracesTests` parity assertions and `ChromeTabsCommandTests` argument,
-JSON, ordering, errors, exit codes and retention cases. The Python tests retain writer/exporter/daily-retention
-behavior and exercise whole-line alias dispatch, including unknown arguments and help. The ownership suites test
-duplicate/unregistered/retired refusals, disjoint ports, thin aliases, baseline expansion, dynamic C# registrations,
-new executable sources, unsupported discovery and stale fallback. No coverage exclusions or lowered gates are added.
-
-Record passing commands, commit, coverage and skips in the PR and #85. A built/published trace-report smoke run
-must use a fixture directory and an empty PATH with Python forwarding unavailable. No interactive desktop is
-required for reports; native actions are outside this slice. Compilation and skipped native tests are not acceptance.
-
-Read-only local rollout observation on 2026-11-13: `~/.local/bin/rig` resolves to the native .NET tool at
-`~/.dotnet/tools/rig`. There is no `desktop-manager` or `chrome-tabs` on this shell's PATH. The two rig LaunchAgents
-are `dev.rtkelly.rig.open-knowledge` (Node/open-knowledge) and `dev.rtkelly.rig.otelcol` (native collector);
-their plist arguments do not launch core Python. This does not prove all estate configs or other machines migrated.
-No installed tool, LaunchAgent or scheduled task was modified for this PR.
-
-Jobs progression validation on macOS, 2026-11-14: `dotnet build rig.slnx -m:2 --no-restore` passed with
-no warnings; `dotnet test --solution rig.slnx --no-build --coverlet --coverlet-output-format json` with the
-existing generated-interop filters passed 4,689 tests with 25 explicit skips. The five fresh reports measured
-95.58% combined line/branch coverage against the unchanged 95% floor. The ownership gate against `origin/main`
-passed with 461 inspected surfaces, ten unchanged overlaps and zero violations. Focused Python forwarding tests,
-Ruff, both type checkers, import contracts and the ratchet passed. Built `rig` and `rigw` uninstall help produced
-root traces; `rigw` also passed with an empty PATH and an unavailable Python checkout. These checks did not
-install or remove any real tasks and do not supply `WIN-JOBS` native acceptance.
-
-C4 cutover validation on macOS, 2026-11-14: the full C# build passed with zero warnings. The full solution
-test run passed 4,970 tests with 14 existing platform skips. `rig c4 check|model|tree|expand` and
-`rig c4 derive dotnet` produced byte-identical JSON, Mermaid and derived bundle files to the Python command
-they replaced, including the sample bundles and the analyzer/call-graph fixture. Ruff, both Python type
-checkers, import contracts, the ratchet and `dotnet format --verify-no-changes` passed. The ownership gate
-against `origin/main` passed with 439 inspected surfaces, no overlaps and zero violations. The Python
-viewer routes remain owned and tested; no installed runtime, task or LaunchAgent was changed.
-
-Installer and scheduled-entry cutover validation on macOS, 2026-11-14: the full C# build passed with
-zero warnings and errors. The full solution coverage run passed 4,712 tests with 25 existing skips and
-zero failures. Five fresh reports in `temp/jobs-coverage` measured **95.50% combined line/branch
-coverage**, passing `scripts/coverage-floor.cs` against the unchanged 95% floor and `origin/main`'s
-props. The ownership gate against `origin/main` passed with 464 inspected surfaces, ten unchanged
-overlaps and zero violations. Focused Python checks passed 73 tests plus 24 web tests; the forwarding
-and scheduled-entry adapters measured 100% line/branch coverage. Ruff, strict types, import contracts,
-the ratchet and C# whitespace checks passed. Built `rigw jobs install --help` also passed with an empty
-PATH and an unavailable Python checkout. The task XML oracle covers all three tasks, preserving
-interactive identity, timing and restart policy while changing Logon/Tick to the native launcher.
-No real tasks were installed or removed; `WIN-JOBS` and rollout remain pending.
-
-Runtime cutover validation on macOS, 2026-11-14: `dotnet build rig.slnx -m:2` passed with zero
-warnings and errors, and `dotnet test rig.slnx -c Release` ran 4,946 tests: 4,932 passed with 14 existing
-skips and zero failures. The ownership gate against `origin/main` passed with 457 inspected surfaces, zero
-pre-existing overlaps and zero violations. Focused Python runtime and forwarding tests passed 25 cases;
-Ruff passed on the new forwarders. The Python `rig_shim` module and its test were retired in favour of
-`RigShim`, and the three legacy runtime spellings dispatch whole-line to C#. `runtime.py` remains for the
-scheduled Python callers that still use its path and state helpers. No real runtime copy, shim or
-scheduled task was installed or removed for this source cutover, so native runtime installation remains
-a rollout check rather than evidence recorded here.
-
-Triage retirement validation on macOS, 2026-11-16: the full C# Release build passed with zero warnings and
-errors. `Rig.Web.Tests` passed 120/120 and `Rig.CommandOwnership.Tests` 10/10. The ownership gate against
-`origin/main` passed with 398 inspected surfaces, zero overlaps and zero violations. The remaining `src/rig/triage`
-modules and their GitHub/Markdown/queue tests are deleted; the browser suite passed 21/21 against the C# host with
-its seed builders moved to `tests/triage_seed.py`. Ruff, basedpyright, `ty`, import contracts and the ratchet
-passed. No installed runtime, task or LaunchAgent was changed.
-
-Desktop workspace cutover validation on macOS, 2026-11-15: the full C# Release build and solution test run
-passed, and the ownership gate against `origin/main` passed with **423 inspected surfaces**, zero overlaps and
-zero violations. The Python Typer `workspace` group, its five command modules and the align-port adapter were
-deleted; `rig desktop workspace` owns restore, audit, status, validation, features, export, machine wiring,
-align, desktop naming, the display guard and the per-entry commands. Core tests cover the reconciler, the
-guard's state machine, align decisions and plan loading; the native Win32/COM/registry adapters are compile-
-and smoke-tested only on Windows. `WIN-DESKTOP` remains the interactive acceptance procedure.
-
-Organise orchestration core validation on macOS, 2026-11-16: `dotnet build rig.slnx -c Release`
-passed with zero warnings and errors. `OrganiseRunnerTests` passed 23/23 over the shared fakes; the
-Chrome suites passed 792/796 (4 platform skips) in Core and 63/63 in the CLI. The full solution run
-passed 5,626 of 5,656 with 30 skips and zero failures. The ownership gate against `origin/main` passed with
-398 inspected surfaces, zero pre-existing overlaps and zero violations. `dotnet format --verify-no-changes` was clean, and `uv run status` passed every check except the expected dirty
-worktree. The Python `test_chrome_organise.py` oracle passed 19/19, so the surface is unchanged; the
-orchestration core is `implemented`, not switched.
-
-Named remaining acceptance procedures, all run from a reviewed/published artifact in a disposable environment:
-
-| Procedure | Runnable entry and required environment | Evidence/expected result |
-| --- | --- | --- |
-| `WIN-DESKTOP` | Interactive Windows, disposable plan/windows: `rig desktop workspace validate-plan --config <plan>` then `rig desktop workspace restore --config <plan> --dry-run`, then an explicitly scoped restore/audit/align | Record Windows build, permissions, before/after layout, exact command, logs and restored state. Real Win32/UIA placement is pending, not a hosted-runner pass |
-| `WIN-JOBS` | #209's reviewed runtime in a disposable Windows account: `rig jobs install --help`, `rig jobs status`, its named task-install/logon acceptance | Record task XML, target artifact, due/skip behavior, background console behavior and uninstall/cleanup; no production task changes merely to test source |
-| `WIN-CHROME` | Interactive Windows, dedicated dev Chrome profile: `rig chrome-tabs list --profile <dev> --json`; `rig chrome-tabs prune --profile <dev> --dry-run`; controlled prune/group/saved-groups on disposable tabs | Record actual UI effects, focus restoration and cleanup. #217 removed the seven losing Python registrations while this acceptance is still pending; see the acceptance/caller gap note below |
-| `MAC-CHROME` | #226 artifact (`ChromeMac`), repository dev browser profile: `rig chrome-tabs list --profile <dev> --json`, controlled prune/group with disposable windows/tabs | Record Accessibility/Automation grants, native calls, actual changes, cleanup and restored focus. No daily Chrome profile |
-| `MAC-JOBS` | A macOS account with no production agents, a reviewed runtime copy: `rig jobs install --help`, `rig jobs status`, `rig jobs install`, `launchctl print gui/<uid>/com.rtkelly13.rig.jobs.tick`, `rig jobs last --trigger tick`, then `rig jobs uninstall` | Record the two plists at `~/Library/LaunchAgents` (`ProgramArguments`, `StartInterval` 900, `RunAtLoad`, `PATH`), the `launchctl bootstrap`/`bootout` result, that only the macOS-applicable jobs run (no `restore`/`align`/display guard), the coordinator log and one tick's job logs, `jobs status` before and after uninstall, and that uninstall leaves no plist or loaded label. A compile or `--help` run is not acceptance; do not change production agents merely to test source |
-| `CHROME-ORGANISE` | macOS and Windows, dedicated dev Chrome profile, disposable windows/tabs: `rig chrome-tabs organise --profile <dev> --dry-run`, then a controlled `rig chrome-tabs organise --profile <dev> --unattended --wait-minutes <n>` run, then `rig chrome-tabs traces runs` and `traces show <run_id>` for the run's spans | Record the dry-run plan, the actual prune/group moves, the trace run and span output, that no other profile was touched, the refusal path (live call, locked session or a key press leaving grouping unfinished), restored virtual desktop and focus, that the `chrome-organise` scheduled entry invokes the same command (`rig jobs status`, `rig jobs last chrome-organise`), and cleanup. No daily Chrome profile |
-| `SHARED-LINUX` | A Linux host or container without a Windows or macOS desktop session, reviewed artifact: `dotnet build rig.slnx -c Release`, `dotnet test --solution rig.slnx -c Release`, then the shared capability's own `--help`, `--json` or fixture run | Record distro and kernel, .NET SDK/runtime versions, artifact SHA, exact commands and test totals/skips. Proves the third platform's shared core and non-interactive CLI; it does not accept Win32/UIA, macOS Chrome or an installed service |
-| `WIN-NONINTERACTIVE` | A Windows host in a non-interactive session, reviewed artifact: `dotnet build rig.slnx -c Release`, `dotnet test --solution rig.slnx -c Release`, then each Windows-relevant command's `--help` and `--json` path | Record Windows version, .NET versions, artifact SHA, test totals/skips, command output and exit codes. Hosted CI or a label-triggered run never substitutes; interactive UI effects stay with `WIN-DESKTOP`, `WIN-JOBS` and `WIN-CHROME` |
-| `WEB-MCP` | Disposable DB/ports, no production service: `rig web --port <free> --no-open`; `rig web mcp` over stdio | Browser → route → data → response and real initialize/tools exchange; the MCP server is C# on both transports, so the check is that each remaining Python child is still identified and protocol stdout stays clean |
-| `SERVICE-LIFECYCLE` | A disposable macOS, Windows or Linux host with no production service, reviewed artifact: `rig tools install <target> --preview`, then the real install, `rig tools ensure <target>`, `rig tools status <target>`, `rig tools uninstall <target> --preview`, then the real uninstall | Record the artifact SHA, the installed launchd plist/Task Scheduler task/systemd user unit, the PID and listener before and after `ensure`, the `status` output and exit codes, and that uninstall leaves no unit, plist, task, runtime copy or orphan process. Repeat per target and platform; a compile or `--help` run is not lifecycle evidence |
-| `ROLLOUT` | After platform acceptance: inspect runtime/PATH/task/LaunchAgent/agent-config/estate-repo callers; use the documented installer for that slice | Record machine and artifact SHA. Keep the last working deployed runtime until replacement acceptance. Source deletion alone never establishes rollout |
-
-Windows CI can be triggered from this Mac by the `ci:windows` label. It supplies compilation/noninteractive
-evidence only, recorded under `WIN-NONINTERACTIVE`. These procedures remain pending until a native run is
-recorded. Do not close #85 on this PR.
-
-**#217 acceptance/caller gaps.** Removing the seven losing Windows Chrome registrations is a source-ownership
-change only. No native `WIN-CHROME` run is recorded from this Mac, so `rig chrome-tabs group|list|prune|rank|saved-groups|install|uninstall` is now the sole Windows path while the real UI
-effects, focus restoration and cleanup remain to be accepted. Any caller still spelling
-`desktop-manager chrome-tabs ...` on Windows must migrate to the `rig` spelling; this PR updates the
-repository's own callers and the ledger, not installed runtimes, tasks or other machines. The `WIN-CHROME`
-and `ROLLOUT` rows above stay open until that evidence is recorded.
+Each slice records its passing commands, merge commit, coverage and skips in its own PR and on #85, and its ledger row
+copies them. The named native procedures, and the known gaps they leave open, are in
+[acceptance-procedures.md](acceptance-procedures.md).
 
 ## Sunset the migration gate
 
@@ -240,6 +129,6 @@ as a small permanent check: each registration needs a reviewed ledger row, and t
 tombstones keep a deleted surface from coming back. Tombstones are permanent by rule (`OwnershipRules.Check`), so
 the lists only grow; collapsing them would mean changing that rule, which is a separate decision.
 
-What remains of the port is evidence, not code: the named native acceptance procedures above and the estate rollout
+What remains of the port is evidence, not code: the [named native acceptance procedures](acceptance-procedures.md) and the estate rollout
 records stay `pending` in [acceptance.md](acceptance.md) until someone records a run. ADR 0022's isolated
 `tools/image-drift` exception stays Python.
