@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Rig.Core.Processes;
 using Rig.Core.Services;
 using Rig.Core.Tests.Fakes;
@@ -121,6 +122,16 @@ public sealed class KnowledgeServerTests : IDisposable
         Assert.True(Directory.Exists(Path.GetDirectoryName(Places.LogPath)));
         Assert.Equal([["launchctl", "bootout", "gui/501", path], ["launchctl", "bootstrap", "gui/501", path]], proc.Requests.Select(r => r.Argv));
         Assert.True(server.ServiceInstalled);
+    }
+
+    [Fact]
+    public void The_service_runs_with_the_config_repair_sweep_off()
+    {
+        var plist = XDocument.Parse(Encoding.UTF8.GetString(Server().Render("/bin/node", "/x/cli.mjs", Places.ProjectRoot)));
+        var top = plist.Root!.Element("dict")!.Elements().ToList();
+        var environment = top[top.FindIndex(e => e.Value == "EnvironmentVariables") + 1];
+
+        Assert.Equal(["OK_RECLAIM_DISABLE", "1"], environment.Elements().Select(e => e.Value));
     }
 
     [Fact]
