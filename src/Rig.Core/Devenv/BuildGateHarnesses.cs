@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Rig.Core.Devenv;
@@ -55,7 +56,34 @@ public static class BuildGateHarnesses
     /// Adds the gate to Codex's <paramref name="hooks"/> in place unless one is wired, and returns the change lines. The
     /// group goes last, because Codex keys its trust records by group position and an insert would move Orca's.
     /// </summary>
-    public static IReadOnlyList<string> MergeCodex(JsonObject hooks, string command) => BuildGateHook.Hook.Merge(hooks, command);
+    /// <exception cref="InvalidDataException">
+    /// <c>$.hooks</c> is present but not an object, or <c>$.hooks.PreToolUse</c> is present but not a list: nothing could
+    /// be wired, so the file is left alone and the error names the path, what was expected and what was found.
+    /// </exception>
+    public static IReadOnlyList<string> MergeCodex(JsonObject hooks, string command)
+    {
+        ArgumentNullException.ThrowIfNull(hooks);
+        var problem = Unexpected(hooks, "hooks", JsonValueKind.Object, "$.hooks")
+            ?? (hooks["hooks"] is JsonObject events ? Unexpected(events, BuildGateHook.Hook.Event, JsonValueKind.Array, $"$.hooks.{BuildGateHook.Hook.Event}") : null);
+        return problem is null ? BuildGateHook.Hook.Merge(hooks, command) : throw new InvalidDataException(problem);
+    }
+
+    // What is wrong with parent[key] when present but not of the expected kind; null when absent or right.
+    private static string? Unexpected(JsonObject parent, string key, JsonValueKind expected, string path)
+    {
+        var found = !parent.TryGetPropertyValue(key, out var node) ? expected : node?.GetValueKind() ?? JsonValueKind.Null;
+        return found == expected ? null : $"{path} is {Kind(found)}, expected {Kind(expected)}";
+    }
+
+    private static string Kind(JsonValueKind kind) => kind switch
+    {
+        JsonValueKind.Object => "an object",
+        JsonValueKind.Array => "a list",
+        JsonValueKind.String => "a string",
+        JsonValueKind.Number => "a number",
+        JsonValueKind.True or JsonValueKind.False => "a boolean",
+        _ => "null",
+    };
 
     /// <summary>Whether the gate is wired into Codex's <paramref name="hooks"/> and the script is current.</summary>
     public static HookScriptState CodexState(JsonObject hooks, string scriptPath) => BuildGateHook.Hook.State(hooks, scriptPath);

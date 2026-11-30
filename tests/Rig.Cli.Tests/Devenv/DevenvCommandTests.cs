@@ -409,6 +409,23 @@ public sealed class DevenvCommandTests : IDisposable
         Assert.Equal((0, "✓ Codex build gate up to date\n", string.Empty), await InvokeAsync(null, ["codex"]));
     }
 
+    [Theory]
+    [InlineData("""{"hooks":null}""", "$.hooks is null, expected an object")]
+    [InlineData("""{"hooks":[]}""", "$.hooks is a list, expected an object")]
+    [InlineData("""{"hooks":{"PreToolUse":{}}}""", "$.hooks.PreToolUse is an object, expected a list")]
+    public async Task A_codex_hooks_file_of_the_wrong_shape_fails_and_is_left_alone(string content, string problem)
+    {
+        var hooks = _home.File(".codex/hooks.json");
+        await File.WriteAllTextAsync(hooks, content, TestContext.Current.CancellationToken);
+
+        var (code, output, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal((1, string.Empty), (code, output));
+        Assert.Equal($"! {hooks}: {problem}; fix it by hand, then re-run.\n", error);
+        Assert.Equal(content, await File.ReadAllTextAsync(hooks, TestContext.Current.CancellationToken));
+        Assert.False(File.Exists(BuildGateHarnesses.CodexScriptPath(_home.Path)));
+    }
+
     [Fact]
     public async Task Codex_is_skipped_where_it_is_not_set_up()
     {

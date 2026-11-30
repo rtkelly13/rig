@@ -495,7 +495,15 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
                 return 1;
             }
 
-            changes = merge(settings);
+            try
+            {
+                changes = merge(settings);
+            }
+            catch (InvalidDataException e)
+            {
+                error.WriteLine($"! {config}: {e.Message}; fix it by hand, then re-run.");
+                return 1;
+            }
         }
 
         if (stale.Count == 0 && changes.Count == 0)
