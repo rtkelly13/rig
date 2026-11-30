@@ -208,13 +208,27 @@ public sealed record BuildGateRules(int BuildSlots, int GraceSeconds, IReadOnlyL
         return _processes.Any(pattern => pattern.IsMatch(line));
     }
 
-    /// <summary>The builds in <paramref name="processes"/>, each once: a build whose parent is also a build is part of it.</summary>
+    /// <summary>
+    /// The builds in <paramref name="processes"/>, each once: a build with another build anywhere above it is part of that
+    /// one, even through processes that are not builds, such as a test host between <c>dotnet test</c> and a build it starts.
+    /// </summary>
     public IReadOnlyList<ProcessUsage> RunningBuilds(IReadOnlyList<ProcessUsage> processes)
     {
         ArgumentNullException.ThrowIfNull(processes);
+        var parents = processes.GroupBy(process => process.Pid).ToDictionary(group => group.Key, group => group.First().ParentPid);
         var builds = processes.Where(IsBuild).ToList();
         var pids = builds.Select(build => build.Pid).ToHashSet();
-        return [.. builds.Where(build => !pids.Contains(build.ParentPid))];
+        return [.. builds.Where(build => !Ancestors(build.Pid, parents).Any(pids.Contains))];
+    }
+
+    // The processes above pid, nearest first, stopping at the root, an unknown parent or a loop.
+    private static IEnumerable<int> Ancestors(int pid, Dictionary<int, int> parents)
+    {
+        var seen = new HashSet<int> { pid };
+        for (var at = pid; parents.TryGetValue(at, out var parent) && parent > 0 && seen.Add(parent); at = parent)
+        {
+            yield return parent;
+        }
     }
 
     // The segment with its leading assignments and wrappers removed, so what is left starts with the command that runs.
