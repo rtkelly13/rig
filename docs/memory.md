@@ -91,5 +91,6 @@ OS version and the largest `recorded_families` families in `rig.db` (migration `
 Samples older than `retention_days` are pruned. `history` averages each local day and lists every OS
 version seen that day, so the day of an upgrade shows both.
 
-Process trees and pressure need macOS. On other platforms, each process is its own instance and pressure
-is unknown.
+Process trees and pressure need macOS. On other platforms, memory reports treat each process as its own
+instance and pressure is unknown. The build gate still sees each process's parent and arguments there: rig
+reads them from `/proc` on Linux and from the kernel on Windows.
