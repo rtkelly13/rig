@@ -277,11 +277,14 @@ internal sealed partial class OtelStackCommand(OtelHost host, OtelParts parts, T
 
     // The agent runs another binary or config (an earlier tool's, or an earlier pin's): stop it, bring the data it wrote
     // into rig's folder under the 7-day retention, then load the agent rig would write. The data moves before the load, so
-    // a failed bootstrap leaves the old plist in place and the next tick tries again.
+    // it is in place even when bootstrap fails; the plist is rig's by then, so the next tick finds it not loaded and loads
+    // it. Only a fully qualified config names an earlier folder: a relative one would point wherever rig happens to run.
     private async Task RewriteAgentAsync(Launchd launchd, IReadOnlyList<string> earlier, string binary, string config, CancellationToken ct)
     {
         await launchd.UnloadAsync(OtelService.PlistPath(launchd), ct).ConfigureAwait(false);
-        var earlierHome = OtelService.ConfigOf(earlier) is { } earlierConfig ? Path.GetDirectoryName(earlierConfig) : null;
+        var earlierHome = OtelService.ConfigOf(earlier) is { } earlierConfig && Path.IsPathFullyQualified(earlierConfig)
+            ? Path.GetDirectoryName(earlierConfig)
+            : null;
         var migrated = earlierHome is null ? Migrated.None : OtelMigration.Migrate(Path.Join(earlierHome, "data"), host.Paths.Data, host.Clock.GetUtcNow());
         _ = await OtelService.InstallAsync(launchd, host.Paths, binary, config, ct).ConfigureAwait(false);
         await output.WriteLineAsync(

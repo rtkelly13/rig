@@ -343,6 +343,18 @@ public sealed class OtelStackCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Ensure_migrates_nothing_for_an_agent_with_a_relative_config()
+    {
+        SeedCollector();
+        SeedPlist(OtelService.Render(Binary, "otelcol.yaml", paths.Log));
+        Launchctl(loaded: true);
+
+        Assert.Equal(0, await Run("collector", "ensure"));
+
+        Assert.Equal($"rewrote the LaunchAgent: it ran {Binary} --config otelcol.yaml; now it runs {Binary} --config {paths.Config}\n", Output);
+    }
+
+    [Fact]
     public async Task Status_names_an_agent_running_another_collector()
     {
         SeedCollector();
