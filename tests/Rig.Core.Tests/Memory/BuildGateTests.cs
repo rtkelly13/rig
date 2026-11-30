@@ -116,6 +116,25 @@ public sealed class BuildGateTests
         Assert.Equal(1, Gate(slots: 2).Ask(Ask("a")).Running);
     }
 
+    [Fact]
+    public void A_build_started_under_a_test_host_counts_with_the_test_run_that_started_it()
+    {
+        _ = _probe.Add(40, 1, Dotnet, 100, "test --project tests/Rig.Core.Tests")
+            .Add(41, 40, "/repo/bin/testhost", 300, "--port 5000")
+            .Add(42, 41, Dotnet, 200, "build fixture.csproj")
+            .Add(50, 1, Dotnet, 100, "build other.csproj");
+
+        Assert.Equal(2, Gate(slots: 3).Ask(Ask("a")).Running);
+    }
+
+    [Fact]
+    public void A_loop_in_parent_links_ends_the_walk()
+    {
+        _ = _probe.Add(60, 61, Dotnet, 100, "build a.csproj").Add(61, 60, "/bin/sh", 10, "");
+
+        Assert.Equal(1, Gate(slots: 3).Ask(Ask("a")).Running);
+    }
+
     [Theory]
     [InlineData("/opt/homebrew/bin/node", "/usr/local/bin/claude --resume run pytest then dotnet build")]
     [InlineData("/bin/zsh", "-c uv run pytest")]
