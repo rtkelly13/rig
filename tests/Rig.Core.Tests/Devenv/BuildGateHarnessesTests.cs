@@ -22,6 +22,32 @@ public sealed class BuildGateHarnessesTests
         Assert.Equal(("run_command", Command, 660), ((string?)group["matcher"], (string?)group["hooks"]![0]!["command"], (int?)group["hooks"]![0]!["timeout"]));
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("\"\"", true)]
+    [InlineData("\"*\"", true)]
+    [InlineData("\"Bash\"", true)]
+    [InlineData("\"Edit|Bash\"", true)]
+    [InlineData("\"Ba.*\"", true)]
+    [InlineData("\"Read\"", false)]
+    [InlineData("\"Bash2\"", false)]
+    [InlineData("\"[\"", false)]
+    [InlineData("3", false)]
+    public void Only_a_group_whose_matcher_covers_bash_counts_as_the_gate(string? matcher, bool wired)
+    {
+        var group = new JsonObject { ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = Command }) };
+        if (matcher is not null)
+        {
+            group["matcher"] = JsonNode.Parse(matcher);
+        }
+
+        var settings = new JsonObject { ["hooks"] = new JsonObject { ["PreToolUse"] = new JsonArray(group) } };
+
+        Assert.Equal(wired, BuildGateHook.Hook.HasHook(settings["hooks"]!["PreToolUse"]!.AsArray()));
+        Assert.Equal(wired ? [] : [$"+ hooks.PreToolUse: {Command}"], BuildGateHook.Hook.Merge(settings, Command));
+        Assert.NotEqual(HookScriptState.NotWired, BuildGateHook.Hook.State(settings, "/nowhere/build-gate.mjs"));
+    }
+
     [Fact]
     public void Agy_entry_that_drifted_is_put_back()
     {

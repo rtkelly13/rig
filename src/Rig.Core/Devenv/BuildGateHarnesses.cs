@@ -111,17 +111,20 @@ public static class BuildGateHarnesses
     {
         ArgumentNullException.ThrowIfNull(hooks);
         var groups = hooks[AgyName] is JsonObject entry && entry["PreToolUse"] is JsonArray found ? found : null;
-        return groups is null || !BuildGateHook.Hook.HasHook(groups) ? HookScriptState.NotWired
+        return groups is null || !BuildGateHook.Hook.HasHook(groups, AgyTool) ? HookScriptState.NotWired
             : !File.Exists(scriptPath) ? HookScriptState.ScriptMissing
             : !BuildGateHook.Hook.ScriptCurrent(scriptPath) ? HookScriptState.ScriptOutdated
             : HookScriptState.Current;
     }
 
+    // Antigravity's shell tool, which its PreToolUse matcher names.
+    private const string AgyTool = "run_command";
+
     private static JsonObject AgyEntry(string command) => new()
     {
         ["PreToolUse"] = new JsonArray(new JsonObject
         {
-            ["matcher"] = "run_command",
+            ["matcher"] = AgyTool,
             ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = command, ["timeout"] = BuildGateHook.TimeoutSeconds }),
         }),
     };
