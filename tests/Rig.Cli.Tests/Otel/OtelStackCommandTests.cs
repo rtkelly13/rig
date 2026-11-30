@@ -60,6 +60,8 @@ public sealed class OtelStackCommandTests : IDisposable
 
     private string Binary => OtelPins.BinaryPath(paths.Home, Key);
 
+    private string EarlierHome => Path.Join(temp.Path, "shared-utilities", "otel");
+
     private string Output => output.ToString().ReplaceLineEndings("\n");
 
     private string Error => error.ToString().ReplaceLineEndings("\n");
@@ -277,6 +279,84 @@ public sealed class OtelStackCommandTests : IDisposable
         Assert.Equal(0, await Run("collector", "ensure"));
 
         Assert.Equal("listening on 4318\n", Output);
+    }
+
+    [Fact]
+    public async Task Ensure_rewrites_an_agent_running_another_collector_and_moves_its_data_in_once()
+    {
+        SeedCollector();
+        var earlier = SeedEarlierPlist();
+        Launchctl(loaded: true);
+        var active = EarlierFile("traces.jsonl", days: 1);
+        var rotated = EarlierFile("logs-2026-11-10T08-00-00.000.jsonl", days: 1);
+        var expired = EarlierFile("metrics-2026-11-01T08-00-00.000.jsonl", days: 8);
+        var taken = EarlierFile("traces-2026-11-09T08-00-00.000.jsonl", days: 2);
+        _ = DataFile("traces-2026-11-09T08-00-00.000.jsonl", days: 2);
+
+        Assert.Equal(0, await Run("collector", "ensure"));
+
+        var from = Path.Join(EarlierHome, "data");
+        Assert.Equal(
+            $"rewrote the LaunchAgent: it ran {string.Join(' ', earlier)}; now it runs {Binary} --config {paths.Config}\n"
+            + $"moved 2 files from {from} into {paths.Data}, pruned 1 older than 7 days, left 1 whose names rig's folder already has\n"
+            + $"{EarlierHome} keeps the earlier binaries and config; delete it when you no longer need them\n",
+            Output);
+        Assert.Equal(OtelService.Render(Binary, paths.Config, paths.Log), await File.ReadAllBytesAsync(Plist, Ct));
+        var launchctl = proc.Requests.Select(request => request.Argv).Where(argv => argv[0] == "launchctl" && argv[1] != "print").Select(argv => argv[1]).ToList();
+        Assert.Equal(["bootout", "bootout", "bootstrap"], launchctl);
+        Assert.All([active, rotated, expired], path => Assert.False(File.Exists(path)));
+        Assert.True(File.Exists(taken));
+        Assert.True(File.Exists(Path.Join(paths.Data, "logs-2026-11-10T08-00-00.000.jsonl")));
+        Assert.Single(Directory.GetFiles(paths.Data, "traces-2026-11-10T*.jsonl"));
+
+        output.GetStringBuilder().Clear();
+        probe.Listening.Add(CollectorConfig.HttpPort);
+        Assert.Equal(0, await Run("collector", "ensure"));
+
+        Assert.Equal("listening on 4318\n", Output);
+        Assert.Single(proc.Requests, request => request.Argv.SequenceEqual(["launchctl", "bootstrap", "gui/501", Plist]));
+    }
+
+    [Fact]
+    public async Task Ensure_rewrites_an_agent_whose_earlier_folder_holds_no_data()
+    {
+        SeedCollector();
+        var earlier = SeedEarlierPlist();
+        Launchctl(loaded: false);
+
+        Assert.Equal(0, await Run("collector", "ensure"));
+
+        Assert.Equal($"rewrote the LaunchAgent: it ran {string.Join(' ', earlier)}; now it runs {Binary} --config {paths.Config}\n", Output);
+    }
+
+    [Fact]
+    public async Task Ensure_rewrites_an_agent_it_cannot_read()
+    {
+        SeedCollector();
+        SeedPlist("<plist/>"u8.ToArray());
+        Launchctl(loaded: true);
+
+        Assert.Equal(0, await Run("collector", "ensure"));
+
+        Assert.Equal($"rewrote the LaunchAgent: it ran nothing rig can read; now it runs {Binary} --config {paths.Config}\n", Output);
+        Assert.Equal(OtelService.Render(Binary, paths.Config, paths.Log), await File.ReadAllBytesAsync(Plist, Ct));
+    }
+
+    [Fact]
+    public async Task Status_names_an_agent_running_another_collector()
+    {
+        SeedCollector();
+        var earlier = SeedEarlierPlist();
+        Launchctl(loaded: true);
+
+        Assert.Equal(0, await Run("collector", "status"));
+
+        Assert.Contains(
+            $"service: loaded ({Plist})\n"
+            + $"agent: runs {string.Join(' ', earlier)}, not {Binary} --config {paths.Config}; `otel-stack collector ensure` rewrites it\n",
+            Output,
+            StringComparison.Ordinal);
+        Assert.Equal(earlier, global::Rig.Core.Services.Plist.ProgramArguments(await File.ReadAllTextAsync(Plist, Ct)));
     }
 
     [Fact]
@@ -725,10 +805,31 @@ public sealed class OtelStackCommandTests : IDisposable
         File.WriteAllText(Path.Join(folder, ".sha256"), sha256 + "\n");
     }
 
-    private void SeedPlist()
+    // The agent rig writes: its pinned binary with its config.
+    private void SeedPlist() => SeedPlist(OtelService.Render(Binary, paths.Config, paths.Log));
+
+    private void SeedPlist(byte[] plist)
     {
         _ = Directory.CreateDirectory(Agents);
-        File.WriteAllText(Plist, "<plist/>");
+        File.WriteAllBytes(Plist, plist);
+    }
+
+    // An agent an earlier tool wrote, running its own binary with a config in EarlierHome; returns what it runs.
+    private string[] SeedEarlierPlist()
+    {
+        var arguments = OtelService.Arguments(Path.Join(EarlierHome, "bin", "0.162.0", "otelcol"), Path.Join(EarlierHome, "otelcol.yaml"));
+        SeedPlist(OtelService.Render(arguments[0], arguments[2], paths.Log));
+        return arguments;
+    }
+
+    private string EarlierFile(string name, int days)
+    {
+        var folder = Path.Join(EarlierHome, "data");
+        _ = Directory.CreateDirectory(folder);
+        var path = Path.Join(folder, name);
+        File.WriteAllText(path, "{}");
+        File.SetLastWriteTimeUtc(path, clock.GetUtcNow().UtcDateTime.AddDays(-days));
+        return path;
     }
 
     private string DataFile(string name, int days, int bytes = 0, string? text = null)

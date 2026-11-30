@@ -101,7 +101,7 @@ internal sealed partial class OtelStackCommand(OtelHost host, OtelParts parts, T
             config,
             Leaf("start", "Start the collector now (via its LaunchAgent when one is loaded).", StartAsync),
             Leaf("stop", "Stop it. On macOS this unloads the agent until `ensure` or `service install` loads it again.", StopAsync),
-            Leaf("ensure", "Install if missing, prune rotated files past 7 days, and make sure it is listening. Safe to run every tick.", EnsureAsync),
+            Leaf("ensure", "Install if missing, prune rotated files past 7 days, rewrite a LaunchAgent running another binary or config (moving its data in), and make sure it is listening. Safe to run every tick.", EnsureAsync),
             Leaf("status", "Install state, ports, process memory, and what the data folder holds.", StatusAsync),
             ServiceCommand(),
             ForwardCommand(),
@@ -240,6 +240,12 @@ internal sealed partial class OtelStackCommand(OtelHost host, OtelParts parts, T
         if (host.MacOs && OtelService.Installed(await parts.Launchd(ct).ConfigureAwait(false)))
         {
             var launchd = await parts.Launchd(ct).ConfigureAwait(false);
+            if (OtelService.Mismatched(launchd, binary, config) is { } earlier)
+            {
+                await RewriteAgentAsync(launchd, earlier, binary, config, ct).ConfigureAwait(false);
+                return 0;
+            }
+
             if (!await OtelService.LoadedAsync(launchd, ct).ConfigureAwait(false))
             {
                 _ = await OtelService.InstallAsync(launchd, host.Paths, binary, config, ct).ConfigureAwait(false);
@@ -267,6 +273,31 @@ internal sealed partial class OtelStackCommand(OtelHost host, OtelParts parts, T
         return 0;
     }
 
+    private static string Shown(IReadOnlyList<string> arguments) => arguments.Count > 0 ? string.Join(' ', arguments) : "nothing rig can read";
+
+    // The agent runs another binary or config (an earlier tool's, or an earlier pin's): stop it, bring the data it wrote
+    // into rig's folder under the 7-day retention, then load the agent rig would write. The data moves before the load, so
+    // a failed bootstrap leaves the old plist in place and the next tick tries again.
+    private async Task RewriteAgentAsync(Launchd launchd, IReadOnlyList<string> earlier, string binary, string config, CancellationToken ct)
+    {
+        await launchd.UnloadAsync(OtelService.PlistPath(launchd), ct).ConfigureAwait(false);
+        var earlierHome = OtelService.ConfigOf(earlier) is { } earlierConfig ? Path.GetDirectoryName(earlierConfig) : null;
+        var migrated = earlierHome is null ? Migrated.None : OtelMigration.Migrate(Path.Join(earlierHome, "data"), host.Paths.Data, host.Clock.GetUtcNow());
+        _ = await OtelService.InstallAsync(launchd, host.Paths, binary, config, ct).ConfigureAwait(false);
+        await output.WriteLineAsync(
+            $"rewrote the LaunchAgent: it ran {Shown(earlier)}; now it runs {Shown(OtelService.Arguments(binary, config))}", ct).ConfigureAwait(false);
+        if (earlierHome is null || migrated.Empty)
+        {
+            return;
+        }
+
+        var from = Path.Join(earlierHome, "data");
+        await output.WriteLineAsync(
+            $"moved {Text(migrated.Moved.Count)} files from {from} into {host.Paths.Data}, pruned {Text(migrated.Pruned.Count)} older than "
+            + $"{Text(Retention.KeepDays)} days, left {Text(migrated.Skipped.Count)} whose names rig's folder already has", ct).ConfigureAwait(false);
+        await output.WriteLineAsync($"{earlierHome} keeps the earlier binaries and config; delete it when you no longer need them", ct).ConfigureAwait(false);
+    }
+
     private async Task<int> ListeningAsync(CancellationToken ct)
     {
         if (await ForeignListenerAsync(ct).ConfigureAwait(false))
@@ -292,6 +323,12 @@ internal sealed partial class OtelStackCommand(OtelHost host, OtelParts parts, T
                 ? "loaded"
                 : OtelService.Installed(launchd) ? "installed, not loaded" : "not installed";
             await output.WriteLineAsync($"service: {state} ({OtelService.PlistPath(launchd)})", ct).ConfigureAwait(false);
+            if (OtelService.Mismatched(launchd, binary, host.Paths.Config) is { } earlier)
+            {
+                await output.WriteLineAsync(
+                    $"agent: runs {Shown(earlier)}, not {Shown(OtelService.Arguments(binary, host.Paths.Config))}; `otel-stack collector ensure` rewrites it",
+                    ct).ConfigureAwait(false);
+            }
         }
 
         foreach (var port in new[] { CollectorConfig.GrpcPort, CollectorConfig.HttpPort })
