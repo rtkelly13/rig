@@ -21,7 +21,11 @@ namespace Rig.Cli.Runtime;
 /// <param name="Clock">The clock <c>installed.json</c> stamps its time with.</param>
 /// <param name="MacOS">Whether copies are signed with the local identity and cloned to the fixed launch folder.</param>
 /// <param name="Mac">What signing, LaunchAgents and Accessibility need on macOS; null elsewhere.</param>
-internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false, RuntimeMac? Mac = null);
+/// <param name="SearchPath">This process's <c>PATH</c>, checked for every <c>rig</c> after install; null skips the check.</param>
+/// <param name="PathExtensions">The <c>PATHEXT</c> value on Windows; null elsewhere.</param>
+/// <param name="UserPath">The Windows User PATH install may fix; null (off Windows) reports only.</param>
+/// <param name="Expand">Expands a User PATH entry's <c>%VARIABLE%</c>s (default: unchanged).</param>
+internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false, RuntimeMac? Mac = null, string? SearchPath = null, string? PathExtensions = null, IUserPath? UserPath = null, Func<string, string>? Expand = null);
 
 /// <summary>What <c>rig runtime</c> uses on macOS.</summary>
 /// <param name="Launchd">Resolves the user's GUI launchd domain, once it is needed.</param>
@@ -211,6 +215,7 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             }
 
             ReportShim();
+            ReportCopies();
             var signingFailed = ReportSigning(result, sha);
             return (setupFailed || signingFailed ? 1 : 0, before);
         }
@@ -674,6 +679,48 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             output.WriteLine($"rig on PATH: could not write {shown}: {error.Message}");
+        }
+    }
+
+    // Every other rig on this process's PATH that could shadow the shim, as `rig doctor` reports them. Then the safe fixes,
+    // on the Windows User PATH only: drop Python venv folders holding a rig and put the shim's folder first when neither it
+    // nor `current` is there. The Machine PATH, shell profiles and other builds are only reported.
+    internal void ReportCopies()
+    {
+        if (host.SearchPath is not { } searchPath)
+        {
+            return;
+        }
+
+        foreach (var finding in RigCopies.Check(searchPath, host.PathExtensions, host.Home, host.Root, host.Windows).Findings)
+        {
+            output.WriteLine($"{(finding.Issue ? "!" : "-")} {finding.Message}");
+        }
+
+        if (host.UserPath is not { } userPath)
+        {
+            return;
+        }
+
+        try
+        {
+            var plan = UserPathFix.Plan(userPath.Read(), host.Expand ?? (entry => entry), host.PathExtensions, host.Home, host.Root);
+            if (plan.Value is not { } value)
+            {
+                return;
+            }
+
+            userPath.Write(value);
+            foreach (var change in plan.Changes)
+            {
+                output.WriteLine(change);
+            }
+
+            output.WriteLine("Open a new shell to pick up the new PATH.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            output.WriteLine($"Could not update your User PATH: {error.Message}");
         }
     }
 

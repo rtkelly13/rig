@@ -295,7 +295,11 @@ internal static class Program
                                 TimeSpan.FromMinutes(2),
                                 Launchd.AgentsDirUnder(home),
                                 () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
-                            : null),
+                            : null,
+                        SearchPath: Environment.GetEnvironmentVariable("PATH") ?? string.Empty,
+                        PathExtensions: OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable("PATHEXT") : null,
+                        UserPath: OperatingSystem.IsWindows() ? new WindowsUserPath() : null,
+                        Expand: Environment.ExpandEnvironmentVariables),
                     Console.Out).Build,
                 () => tools.Build(),
                 new MailCommand(
