@@ -11,8 +11,9 @@ publishes plain IL and prints why, because a slower `rig` beats no install. The 
 the tick never runs it. ReadyToRun takes about 0.3–0.4 s of CPU off a calm tick, for one publish flag and no
 code changes.
 
-**NativeAOT is rejected.** It would save about 1 s a tick against JIT (0.6 s against ReadyToRun), but every command crashes at exit until rig's
-reflection JSON is replaced, and about 100 call sites would need to be made trim-safe first (see below).
+**NativeAOT is rejected.** It would save about 1 s a tick against JIT (0.6 s against ReadyToRun), but every
+command crashes at exit until rig's reflection JSON is replaced, and about 100 call sites would need to be made
+trim-safe first (see below).
 
 ## ReadyToRun as installed
 
