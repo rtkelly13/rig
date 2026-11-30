@@ -941,6 +941,7 @@ public sealed class RuntimeCommandTests : IDisposable
     /// Accessibility job writes what <paramref name="verdict"/> returns for that job's plist as the job's output.
     /// While install waits for the switch it reads <paramref name="input"/> (none by default) and checks every
     /// <paramref name="recheck"/> (a millisecond by default), for up to <paramref name="promptWait"/> (50ms by default).
+    /// <paramref name="wrap"/> stands between rig and the fake processes, to delay or fail particular calls.
     /// </summary>
     private MacRig Mac(
         FakeTrust? trust = null,
@@ -950,7 +951,8 @@ public sealed class RuntimeCommandTests : IDisposable
         Action<ProcRequest>? also = null,
         TextReader? input = null,
         TimeSpan? recheck = null,
-        TimeSpan? promptWait = null)
+        TimeSpan? promptWait = null,
+        Func<FakeProc, IProc>? wrap = null)
     {
         verdict ??= _ => AccessibilityHandoff.ResultLine(true) + "\n";
         var jobs = _temp.Folder("jobs");
@@ -976,8 +978,9 @@ public sealed class RuntimeCommandTests : IDisposable
             .Answer(new(0, Sha + "\n", ""), "git")
             .Answer(new(0, Identity, ""), "security", "find-identity", "-v")
             .Answer(new(0, StableRequirement, ""), "codesign", "--display");
+        var used = wrap?.Invoke(proc) ?? proc;
         var mac = new RuntimeMac(
-            _ => Task.FromResult(new Rig.Core.Services.Launchd(proc, agents, "gui/501")),
+            _ => Task.FromResult(new Rig.Core.Services.Launchd(used, agents, "gui/501")),
             () => new JobsAgentSpec(LaunchRig, _temp.Path, jobs, new Dictionary<string, string>()),
             trust ?? new FakeTrust(),
             TimeSpan.FromMilliseconds(1),
@@ -986,7 +989,7 @@ public sealed class RuntimeCommandTests : IDisposable
             () => interactive,
             input ?? TextReader.Null,
             recheck ?? TimeSpan.FromMilliseconds(1));
-        var host = new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, proc, clock ?? TimeProvider.System, MacOS: true, mac);
+        var host = new RuntimeHost(Root, _temp.Path, _temp.Folder("home"), false, used, clock ?? TimeProvider.System, MacOS: true, mac);
         return new MacRig(host, proc, bootstrapped, agents);
     }
 
@@ -1349,7 +1352,7 @@ public sealed class RuntimeCommandTests : IDisposable
         Installed();
 
         // A recheck far beyond any test's life: only Enter can bring the second look forward.
-        var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: new StringReader("\n"), recheck: TimeSpan.FromHours(1), promptWait: TimeSpan.FromMinutes(1));
+        var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: new StringReader("\n"), recheck: TimeSpan.FromHours(1), promptWait: TimeSpan.FromMinutes(10));
 
         Assert.Equal(0, await Install(mac));
 
@@ -1369,6 +1372,55 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Contains(RuntimeCommand.AccessibilitySettings, output, StringComparison.Ordinal);
         Assert.Contains("accessibility-untrusted", output, StringComparison.Ordinal);
         Assert.Equal(1, Modes(mac).Count(mode => mode == AccessibilityHandoff.PromptMode));
+    }
+
+    // A terminal that fails to read ends input; install still waits on the clock and sees the grant.
+    [Fact]
+    public async Task Install_whose_terminal_cannot_be_read_waits_on_the_clock()
+    {
+        Installed();
+        var input = new StringReader("\n");
+        input.Dispose();
+        var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: input, promptWait: TimeSpan.FromMinutes(1));
+
+        Assert.Equal(0, await Install(mac));
+
+        Assert.Contains("Accessibility: granted.", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    // Each look at the clock moves it a minute: the wait starts with 30s left, so after one delay the time is up and
+    // install launches no further check.
+    [Fact]
+    public async Task Install_launches_no_check_once_the_switch_wait_has_run_out()
+    {
+        Installed();
+        var mac = Mac(verdict: _ => AccessibilityHandoff.ResultLine(false) + "\n", interactive: true, promptWait: TimeSpan.FromSeconds(90), clock: new JumpingClock());
+
+        Assert.Equal(0, await Install(mac));
+
+        Assert.Contains("Accessibility: not granted yet.", _out.ToString(), StringComparison.Ordinal);
+        Assert.Equal(AccessibilityHandoff.PromptMode, Modes(mac)[^1]);
+    }
+
+    // The first check after the prompt leaves its job behind; the second is clean and trusted. The lingering job is
+    // still reported.
+    [Fact]
+    public async Task Install_keeps_a_lingering_check_job_a_later_check_does_not_report()
+    {
+        Installed();
+        var clock = new UnloadOnDemandClock();
+        var mac = Mac(
+            verdict: SwitchedOnAfterChecks(2),
+            interactive: true,
+            promptWait: TimeSpan.FromMinutes(1),
+            clock: clock,
+            wrap: proc => new FirstCheckAfterPromptHangs(proc, clock));
+
+        Assert.Equal(0, await Install(mac));
+
+        var output = _out.ToString();
+        Assert.Contains("Accessibility: granted.", output, StringComparison.Ordinal);
+        Assert.Contains("accessibility-job-lingering", output, StringComparison.Ordinal);
     }
 
     // A prompting job that gave no verdict showed no dialog, so install does not wait for a switch nobody was offered.
@@ -1588,6 +1640,61 @@ public sealed class RuntimeCommandTests : IDisposable
         Assert.Equal(0, await RunOn(Mac(trust).Host, "accessibility", "--prompt"));
         Assert.Equal("accessibility: not trusted\n", _out.ToString());
         Assert.Equal(1, trust.Prompts);
+    }
+
+    /// <summary>System time, except that the bootout time limit passes only when <see cref="GiveUpOnBootout"/> says.</summary>
+    private sealed class UnloadOnDemandClock : TimeProvider
+    {
+        private (TimerCallback Callback, object? State)? _unload;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime != AccessibilityHandoff.UnloadWait)
+            {
+                return base.CreateTimer(callback, state, dueTime, period);
+            }
+
+            _unload = (callback, state);
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);
+        }
+
+        public void GiveUpOnBootout()
+        {
+            if (_unload is var (callback, state))
+            {
+                callback(state);
+            }
+        }
+    }
+
+    /// <summary>Hangs the bootout of the first --check job started after the prompting one, until its time limit passes.</summary>
+    private sealed class FirstCheckAfterPromptHangs(FakeProc inner, UnloadOnDemandClock clock) : IProc
+    {
+        private bool _prompted;
+        private bool _armed;
+        private bool _hung;
+
+        public Ran Run(ProcRequest request) => inner.Run(request);
+
+        public async Task<Ran> RunAsync(ProcRequest request, CancellationToken cancellationToken = default)
+        {
+            if (request.Argv is ["launchctl", "bootstrap", _, var plist])
+            {
+                var text = await File.ReadAllTextAsync(plist, cancellationToken).ConfigureAwait(false);
+                _armed = _prompted && !_hung && text.Contains(AccessibilityHandoff.CheckMode, StringComparison.Ordinal);
+                _prompted |= text.Contains(AccessibilityHandoff.PromptMode, StringComparison.Ordinal);
+            }
+
+            if (_armed && request.Argv is ["launchctl", "bootout", ..])
+            {
+                _armed = false;
+                _hung = true;
+                clock.GiveUpOnBootout();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return await inner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>A clock that moves a minute every time it is read, so any wait ends at its first look.</summary>
