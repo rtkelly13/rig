@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -35,8 +36,14 @@ public sealed record BuildGateRules(int BuildSlots, int GraceSeconds, IReadOnlyL
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
-    // Where a shell command starts another: separators, subshells and the keywords a command follows.
-    private static readonly Regex Separators = new(@"&&|\|\||[;|&\n(){}`]|\$\(|\b(?:then|do|else)\b", RegexOptions.CultureInvariant, MatchTimeout);
+    // The keywords a command follows within one shell segment, such as the then in `if x; then dotnet build; fi`.
+    private static readonly Regex Keyword = new(@"^(?:then|do|else|if|while|until|!)\s+", RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A shell run on a command string (`bash -lc "..."`): the string is checked as a command of its own.
+    private static readonly Regex ShellString = new(@"^(?:\S*/)?(?:ba|z|da|k)?sh(?:\.exe)?\s+(?:-\w+\s+)*-\w*c\w*\s+(?<rest>.+)$", RegexOptions.CultureInvariant | RegexOptions.Singleline, MatchTimeout);
+
+    // How deep shell strings inside shell strings are followed.
+    private const int ShellDepth = 3;
 
     private static readonly Regex Assignment = new(@"^\w+=(?:'[^']*'|""[^""]*""|\S*)\s+", RegexOptions.CultureInvariant, MatchTimeout);
 
@@ -73,8 +80,125 @@ public sealed record BuildGateRules(int BuildSlots, int GraceSeconds, IReadOnlyL
     public bool IsHeavy(string command)
     {
         ArgumentNullException.ThrowIfNull(command);
-        return Separators.Split(command).Select(Unwrap).Any(segment => _heavy.Any(pattern => pattern.IsMatch(segment)));
+        return IsHeavy(command, ShellDepth);
     }
+
+    private bool IsHeavy(string command, int depth) =>
+        Segments(command).Select(Unwrap).Any(segment =>
+            _heavy.Any(pattern => pattern.IsMatch(segment))
+            || (depth > 0 && ShellString.Match(segment) is { Success: true } shell && IsHeavy(FirstWord(shell.Groups["rest"].Value), depth - 1)));
+
+    /// <summary>
+    /// Where <paramref name="command"/> starts one command after another, read the way a shell reads it: at <c>;</c>, <c>&amp;&amp;</c>,
+    /// <c>||</c>, pipes, newlines, subshells and braces outside quotes, and around a command substitution even inside double
+    /// quotes. Text in quotes stays in its segment, quotes included, so <c>echo "a; dotnet build"</c> is one command.
+    /// Unbalanced quotes run to the end rather than fail.
+    /// </summary>
+    public static IReadOnlyList<string> Segments(string command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var segments = new List<string>();
+        var current = new StringBuilder();
+        // Where the scanner is: N plain text, S in '...', D in "...", C in $(...) and B in `...` inside double quotes, P in $(...)
+        // or a nested (...) elsewhere.
+        var context = new Stack<char>([ 'N' ]);
+        void Flush()
+        {
+            segments.Add(current.ToString());
+            _ = current.Clear();
+        }
+
+        for (var at = 0; at < command.Length; at++)
+        {
+            var c = command[at];
+            var next = at + 1 < command.Length ? command[at + 1] : '\0';
+            switch (context.Peek())
+            {
+                case 'S':
+                    _ = current.Append(c);
+                    if (c == '\'')
+                    {
+                        _ = context.Pop();
+                    }
+
+                    break;
+                case 'D' when c == '\\':
+                    _ = current.Append(c).Append(next);
+                    at++;
+                    break;
+                case 'D' when c == '"':
+                    _ = current.Append(c);
+                    _ = context.Pop();
+                    break;
+                case 'D' when c == '$' && next == '(':
+                    Flush();
+                    context.Push('C');
+                    at++;
+                    break;
+                case 'D' when c == '`':
+                    Flush();
+                    context.Push('B');
+                    break;
+                case 'D':
+                    _ = current.Append(c);
+                    break;
+                default:
+                    at = Plain(command, at, context, current, Flush);
+                    break;
+            }
+        }
+
+        Flush();
+        return [.. segments.Select(segment => segment.Trim()).Where(segment => segment.Length > 0)];
+    }
+
+    // One character outside quotes: a quote opens, a separator ends the segment, and the end of a substitution returns to
+    // the double quotes around it. Where the scan goes on from.
+    private static int Plain(string command, int at, Stack<char> context, StringBuilder current, Action flush)
+    {
+        var c = command[at];
+        var next = at + 1 < command.Length ? command[at + 1] : '\0';
+        var inside = context.Peek();
+        switch (c)
+        {
+            case '\\':
+                _ = current.Append(c).Append(next);
+                return at + 1;
+            case '\'':
+                _ = current.Append(c);
+                context.Push('S');
+                return at;
+            case '"':
+                _ = current.Append(c);
+                context.Push('D');
+                return at;
+            case '$' when next == '(':
+                flush();
+                context.Push('P');
+                return at + 1;
+            case '(' when inside is 'C' or 'P':
+                flush();
+                context.Push('P');
+                return at;
+            case ')' when inside is 'C' or 'P':
+            case '`' when inside == 'B':
+                flush();
+                _ = context.Pop();
+                return at;
+            case '&' or '|' or ';' or '\n' or '(' or ')' or '{' or '}' or '`':
+                flush();
+                return next == c && c is '&' or '|' ? at + 1 : at;
+            default:
+                _ = current.Append(c);
+                return at;
+        }
+    }
+
+    // The first shell word of text: a quoted string without its quotes, or the text as it is.
+    private static string FirstWord(string text) =>
+        text.Length > 0 && text[0] is '\'' or '"' && text.AsSpan(1).IndexOf(text[0]) is var end
+            ? end < 0 ? text[1..] : text[1..(end + 1)]
+            : text;
 
     /// <summary>Whether <paramref name="process"/> is a running build.</summary>
     public bool IsBuild(ProcessUsage process)
@@ -106,7 +230,8 @@ public sealed record BuildGateRules(int BuildSlots, int GraceSeconds, IReadOnlyL
     }
 
     private string StripOne(string text) =>
-        Assignment.Match(text) is { Success: true } assignment ? text[assignment.Length..].TrimStart()
+        Keyword.Match(text) is { Success: true } keyword ? text[keyword.Length..].TrimStart()
+        : Assignment.Match(text) is { Success: true } assignment ? text[assignment.Length..].TrimStart()
         : _wrapper.Match(text) is { Success: true } wrapper ? text[wrapper.Length..].TrimStart()
         : text;
 
