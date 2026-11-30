@@ -22,6 +22,7 @@ namespace Rig.Cli.Runtime;
 /// <param name="MacOS">Whether copies are signed with the local identity and cloned to the fixed launch folder.</param>
 /// <param name="Mac">What signing, LaunchAgents and Accessibility need on macOS; null elsewhere.</param>
 /// <param name="ReadWeb">Asks the production web host which copy it runs; null when nothing answers. Null to not ask.</param>
+/// <param name="WebInstalled">Whether the web service is registered, so install may restart it. Null never restarts it.</param>
 internal sealed record RuntimeHost(
     string Root,
     string Checkout,
@@ -31,7 +32,8 @@ internal sealed record RuntimeHost(
     TimeProvider Clock,
     bool MacOS = false,
     RuntimeMac? Mac = null,
-    Func<CancellationToken, Task<RunningWeb?>>? ReadWeb = null);
+    Func<CancellationToken, Task<RunningWeb?>>? ReadWeb = null,
+    Func<CancellationToken, Task<bool>>? WebInstalled = null);
 
 /// <summary>What <c>rig runtime</c> uses on macOS.</summary>
 /// <param name="Launchd">Resolves the user's GUI launchd domain, once it is needed.</param>
@@ -202,7 +204,9 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
     private async Task<bool> RefreshAsync(RuntimeFacts found, CancellationToken cancellationToken)
     {
         var rig = RuntimeManager.Published(RuntimeManager.CurrentLink(host.Root), "rig", host.Windows);
-        var restart = RuntimeDoctor.Plan(found).Any(finding => finding.Id == RuntimeDoctor.WebStale);
+        // Only a registered web service is restarted: a host started by hand is left to its owner, never turned into one.
+        var restart = RuntimeDoctor.Plan(found).Any(finding => finding.Id == RuntimeDoctor.WebStale)
+            && host.WebInstalled is { } installed && await installed(cancellationToken).ConfigureAwait(false);
         IReadOnlyList<string[]> lines = [.. Harnesses.Select(harness => new[] { "devenv", harness }), .. restart ? [new[] { "tools", "install", "web" }] : Array.Empty<string[]>()];
         var refreshed = true;
         foreach (var line in lines)

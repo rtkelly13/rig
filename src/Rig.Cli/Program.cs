@@ -135,8 +135,7 @@ internal static class Program
         var servicePlatform = exportWindowsTree || (!exportTree && OperatingSystem.IsWindows())
             ? ServicePlatform.Windows
             : macOs ? ServicePlatform.MacOS : ServicePlatform.Linux;
-        var tools = new ToolsCommand(
-            new ServiceHost(
+        var services = new ServiceHost(
                 home,
                 Environment.CurrentDirectory,
                 Rig.Core.Runtime.RuntimeManager.AgentCommand(
@@ -153,7 +152,9 @@ internal static class Program
                 Environment.GetEnvironmentVariable("PATH"),
                 WindowsUserId(),
                 Path.Join(JobState.JobsDir(AppData.Current()), "temp"),
-                async ct => await JobsInstallTarget.ManagedPythonwAsync(proc, AppData.Current(), ct).ConfigureAwait(false)),
+                async ct => await JobsInstallTarget.ManagedPythonwAsync(proc, AppData.Current(), ct).ConfigureAwait(false));
+        var tools = new ToolsCommand(
+            services,
             new DatabaseToolHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(AppData.Current(), "backups"), TimeProvider.System),
             Console.Out,
             Console.Error);
@@ -295,7 +296,8 @@ internal static class Program
                                 Launchd.AgentsDirUnder(home),
                                 () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
                             : null,
-                        new WebStatusProbe(webStatus, Rig.Core.Tools.ServiceTarget.Web.DefaultPort ?? 8090).ReadAsync),
+                        new WebStatusProbe(webStatus, Rig.Core.Tools.ServiceTarget.Web.DefaultPort ?? 8090).ReadAsync,
+                        async ct => (await new ServiceManager(services).StatusAsync(Rig.Core.Tools.ServiceTarget.Web, false, null, ct).ConfigureAwait(false)).Installed),
                     Console.Out).Build,
                 () => tools.Build(),
                 new MailCommand(

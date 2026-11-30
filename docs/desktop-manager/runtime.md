@@ -75,7 +75,8 @@ rig tools install web # only when the web host runs an older copy
 
 Each prints under a `── rig <command>` line. The web host reads its copy's sha once at startup and
 reports it in `GET /api/status`, so a host that is still running an older copy (or a host too old to
-report one) is restarted through `tools install web`. A host started from a checkout reports a null
+report one) is restarted through `tools install web`, but only when the web service is registered: a
+host started by hand is never turned into a service. A host started from a checkout reports a null
 sha and is left alone, as is a port nobody answers on.
 
 A step that fails is printed with its exit code and error, and the install exits 1, but the new copy
