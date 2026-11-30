@@ -24,8 +24,8 @@ public enum PressureLevel
 /// <param name="FootprintBytes">Its physical footprint: the memory it costs, compressed and swapped pages included.</param>
 public sealed record ProcessUsage(int Pid, int ParentPid, string Path, string Arguments, long FootprintBytes)
 {
-    /// <summary>The executable's file name.</summary>
-    public string Name => System.IO.Path.GetFileName(Path) is { Length: > 0 } name ? name : Path;
+    /// <summary>The executable's file name, after either separator, so a Windows path reads the same on every OS.</summary>
+    public string Name => Path[(Path.AsSpan().LastIndexOfAny('/', '\\') + 1)..] is { Length: > 0 } name ? name : Path;
 
     /// <summary>The path and arguments, which family rules match against.</summary>
     public string CommandLine => Arguments.Length == 0 ? Path : $"{Path} {Arguments}";

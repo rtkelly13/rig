@@ -152,6 +152,8 @@ public sealed class BuildGateTests
     [InlineData("/usr/local/bin/node", "/repo/node_modules/.bin/vitest run")]
     [InlineData("/Users/me/.cargo/bin/cargo", "test --release")]
     [InlineData("dotnet.exe", "test --project tests/Rig.Core.Tests")]
+    [InlineData("C:\\Program Files\\dotnet\\dotnet.exe", "build rig.slnx -m:2")]
+    [InlineData("C:\\Users\\me\\.cargo\\bin\\cargo.exe", "test")]
     public void Build_processes_are_recognised_by_their_executable(string path, string arguments) =>
         Assert.True(BuildGateRules.Default().IsBuild(new ProcessUsage(1, 0, path, arguments, 0)));
 
