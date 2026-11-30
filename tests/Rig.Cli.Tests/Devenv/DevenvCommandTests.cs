@@ -185,21 +185,32 @@ public sealed class DevenvCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Check_reports_the_gate_in_each_other_harness_set_up_here_without_failing_on_it()
+    public async Task Each_other_harness_checks_its_gate_and_passes_when_it_is_not_set_up_here()
     {
-        _ = await RunAsync();
-        _ = Directory.CreateDirectory(Path.Join(_home.Path, ".codex"));
-        _ = Directory.CreateDirectory(Path.Join(_home.Path, ".gemini"));
+        var codex = Path.Join(_home.Path, ".codex");
+        Assert.Equal((0, $"Codex build gate: not set up here ({codex} is missing)\n", string.Empty), await InvokeAsync(null, ["codex", "--check"]));
 
-        Assert.Equal(
-            (0, "Session-ledger hook: installed\nBuild-gate hook: installed\n" +
-                "Codex build gate: not wired (run 'rig devenv codex')\n" +
-                "Antigravity build gate: not wired (run 'rig devenv agy')\n", string.Empty),
-            await RunAsync("--check"));
+        _ = Directory.CreateDirectory(codex);
+        _ = Directory.CreateDirectory(Path.Join(_home.Path, ".gemini"));
+        Assert.Equal((1, "Codex build gate: not wired (run 'rig devenv codex')\n", string.Empty), await InvokeAsync(null, ["codex", "--check"]));
+        Assert.Equal((1, "Antigravity build gate: not wired (run 'rig devenv agy')\n", string.Empty), await InvokeAsync(null, ["agy", "--check"]));
 
         _ = await InvokeAsync(null, ["codex"]);
+        Assert.Equal((0, "Codex build gate: installed\n", string.Empty), await InvokeAsync(null, ["codex", "--check"]));
+        Assert.False(File.Exists(Path.Join(_home.Path, ".gemini", "config", "hooks.json")));
+    }
 
-        Assert.Contains("Codex build gate: installed\n", (await RunAsync("--check")).Out, StringComparison.Ordinal);
+    [Fact]
+    public async Task Opencode_check_tells_an_out_of_date_plugin_from_a_missing_one()
+    {
+        _ = Directory.CreateDirectory(Path.Join(_home.Path, ".config", "opencode"));
+        Assert.Equal((1, "OpenCode build gate: script missing (run 'rig devenv opencode')\n", string.Empty), await InvokeAsync(null, ["opencode", "--check"]));
+
+        _ = await InvokeAsync(null, ["opencode"]);
+        Assert.Equal((0, "OpenCode build gate: installed\n", string.Empty), await InvokeAsync(null, ["opencode", "--check"]));
+
+        await File.WriteAllTextAsync(BuildGateHarnesses.OpencodeFiles(_home.Path)[0].Path, "// an older plugin\n", TestContext.Current.CancellationToken);
+        Assert.Equal((1, "OpenCode build gate: script out of date (run 'rig devenv opencode')\n", string.Empty), await InvokeAsync(null, ["opencode", "--check"]));
     }
 
     private string Opencode => OpencodeDefaults.ConfigPath(_home.Path);

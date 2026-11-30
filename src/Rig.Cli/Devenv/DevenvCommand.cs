@@ -51,14 +51,15 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var dryRun = new Option<bool>("--dry-run") { Description = "Show what would change without writing it." };
         var home = new Option<string>("--home") { Description = "Home folder to set up (default: yours).", DefaultValueFactory = _ => host.Home };
         var check = new Option<bool>("--check") { Description = "Report whether the session-ledger and build-gate hooks are wired and current, changing nothing; exit 1 when either is not." };
-        var agy = new Command("agy", "Install or refresh the global rig context block in ~/.gemini/GEMINI.md and wire the build gate into Antigravity's hooks.") { dryRun, home };
-        agy.SetAction(parsed => Agy(parsed.GetValue(dryRun), parsed.GetValue(home)!));
+        var gateCheck = new Option<bool>("--check") { Description = "Report whether the build gate is wired and current, changing nothing; exit 1 when the harness is set up here and it is not." };
+        var agy = new Command("agy", "Install or refresh the global rig context block in ~/.gemini/GEMINI.md and wire the build gate into Antigravity's hooks.") { dryRun, home, gateCheck };
+        agy.SetAction(parsed => parsed.GetValue(gateCheck) ? AgyCheck(parsed.GetValue(home)!) : Agy(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var claude = new Command("claude", "Merge the Claude Code settings baseline and install the session-ledger and build-gate hooks.") { dryRun, home, check };
         claude.SetAction(parsed => parsed.GetValue(check) ? Check(parsed.GetValue(home)!) : Claude(parsed.GetValue(dryRun), parsed.GetValue(home)!));
-        var opencode = new Command("opencode", "Merge OpenCode's default config, project the estate command policy into it and install the build-gate plugin.") { dryRun, home };
-        opencode.SetAction(parsed => Opencode(parsed.GetValue(dryRun), parsed.GetValue(home)!));
-        var codex = new Command("codex", "Wire the build gate into Codex's ~/.codex/hooks.json.") { dryRun, home };
-        codex.SetAction(parsed => Codex(parsed.GetValue(dryRun), parsed.GetValue(home)!));
+        var opencode = new Command("opencode", "Merge OpenCode's default config, project the estate command policy into it and install the build-gate plugin.") { dryRun, home, gateCheck };
+        opencode.SetAction(parsed => parsed.GetValue(gateCheck) ? OpencodeCheck(parsed.GetValue(home)!) : Opencode(parsed.GetValue(dryRun), parsed.GetValue(home)!));
+        var codex = new Command("codex", "Wire the build gate into Codex's ~/.codex/hooks.json.") { dryRun, home, gateCheck };
+        codex.SetAction(parsed => parsed.GetValue(gateCheck) ? CodexCheck(parsed.GetValue(home)!) : Codex(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var rules = new Command("estate-rules", "Install or refresh the estate-wide AGENTS.md in the code root's personal/ folder.") { dryRun, home };
         rules.SetAction(parsed => Rules(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var vault = new Option<string?>("--vault") { Description = "Vault to set up (default: personal/obsidian-vault in the code root under --home)." };
@@ -275,10 +276,6 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var gate = settings is null ? HookScriptState.NotWired : BuildGateHook.Hook.State(settings, BuildGateHook.Hook.HookPath(home));
         output.WriteLine($"Session-ledger hook: {ledger.Describe()}");
         output.WriteLine($"Build-gate hook: {gate.Describe()}");
-        foreach (var line in OtherGates(home))
-        {
-            output.WriteLine(line);
-        }
 
         return ledger == HookScriptState.Current && gate == HookScriptState.Current ? 0 : 1;
     }
@@ -286,33 +283,44 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     // The gate hook's command line, aimed at the production web host, which owns the build queue.
     private static string GateCommand(string script) => BuildGateHook.Command(script, ServiceTarget.Web.DefaultPort ?? 8090);
 
-    // The build gate in each other harness set up here, so doctor shows when Orca rewrites a hooks file and drops it.
-    // Informational: the exit code is Claude's alone, since `rig devenv claude` cannot fix these.
-    private static IEnumerable<string> OtherGates(string home)
+    // `rig devenv codex --check`: the gate in Codex's hooks.json, so doctor shows when Orca rewrites the file and drops it.
+    private int CodexCheck(string home)
     {
-        var codex = BuildGateHarnesses.CodexHooksPath(home);
-        if (Directory.Exists(Path.GetDirectoryName(codex)))
+        var config = BuildGateHarnesses.CodexHooksPath(home);
+        return GateCheck("Codex", "codex", Path.Join(home, ".codex"), () =>
+            SettingsFile.Load(config) is { } hooks ? BuildGateHarnesses.CodexState(hooks, BuildGateHarnesses.CodexScriptPath(home)) : HookScriptState.NotWired);
+    }
+
+    // `rig devenv agy --check`: the rig-build-gate entry in Antigravity's hooks.json.
+    private int AgyCheck(string home) =>
+        GateCheck("Antigravity", "agy", Path.Join(home, ".gemini"), () =>
+            SettingsFile.Load(BuildGateHarnesses.AgyHooksPath(home)) is { } hooks ? BuildGateHarnesses.AgyState(hooks, BuildGateHarnesses.AgyScriptPath(home)) : HookScriptState.NotWired);
+
+    // `rig devenv opencode --check`: the plugin and the script it imports, each matching this copy of rig.
+    private int OpencodeCheck(string home) =>
+        GateCheck("OpenCode", "opencode", Path.Join(home, ".config", "opencode"), () =>
+            BuildGateHarnesses.OpencodeFiles(home) switch
+            {
+                var files when files.All(file => file.Source.Current(file.Path)) => HookScriptState.Current,
+                var files when files.All(file => File.Exists(file.Path)) => HookScriptState.ScriptOutdated,
+                _ => HookScriptState.ScriptMissing,
+            });
+
+    // Prints the gate's state in one harness; 1 when the harness is set up here and its gate is not current. A harness
+    // whose folder is absent is not used on this machine, so it passes.
+    private int GateCheck(string harness, string command, string folder, Func<HookScriptState> state)
+    {
+        if (!Directory.Exists(folder))
         {
-            var state = SettingsFile.Load(codex) is { } hooks ? BuildGateHarnesses.CodexState(hooks, BuildGateHarnesses.CodexScriptPath(home)) : HookScriptState.NotWired;
-            yield return Gate("Codex", "codex", state);
+            output.WriteLine($"{harness} build gate: not set up here ({folder} is missing)");
+            return 0;
         }
 
-        if (Directory.Exists(Path.Join(home, ".gemini")))
-        {
-            var state = SettingsFile.Load(BuildGateHarnesses.AgyHooksPath(home)) is { } hooks ? BuildGateHarnesses.AgyState(hooks, BuildGateHarnesses.AgyScriptPath(home)) : HookScriptState.NotWired;
-            yield return Gate("Antigravity", "agy", state);
-        }
-
-        if (Directory.Exists(Path.Join(home, ".config", "opencode")))
-        {
-            var current = BuildGateHarnesses.OpencodeFiles(home).All(file => file.Source.Current(file.Path));
-            yield return Gate("OpenCode", "opencode", current ? HookScriptState.Current : HookScriptState.ScriptMissing);
-        }
-
-        static string Gate(string harness, string command, HookScriptState state) =>
-            state == HookScriptState.Current
-                ? $"{harness} build gate: installed"
-                : $"{harness} build gate: {(state == HookScriptState.NotWired ? "not wired" : state.Describe())} (run 'rig devenv {command}')";
+        var found = state();
+        output.WriteLine(found == HookScriptState.Current
+            ? $"{harness} build gate: installed"
+            : $"{harness} build gate: {(found == HookScriptState.NotWired ? "not wired" : found.Describe())} (run 'rig devenv {command}')");
+        return found == HookScriptState.Current ? 0 : 1;
     }
 
     // Merge the baseline and hook, then project the policy; 1 when the settings are unreadable or a write fails.
