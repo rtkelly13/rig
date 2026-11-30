@@ -1,0 +1,169 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rig.Core.Policy;
+
+namespace Rig.Core.Devenv;
+
+/// <summary>Whether a hook script is wired into Claude Code's settings and the installed copy is current.</summary>
+public enum HookScriptState
+{
+    /// <summary>Wired, and the installed script matches the bundled one.</summary>
+    Current = 0,
+
+    /// <summary>No hook of the event runs the script.</summary>
+    NotWired = 1,
+
+    /// <summary>Wired, but the script is not installed.</summary>
+    ScriptMissing = 2,
+
+    /// <summary>Wired, but the installed script differs from the bundled one.</summary>
+    ScriptOutdated = 3,
+}
+
+/// <summary>
+/// A Node hook script bundled in Rig.Core, copied to <c>~/.claude/hooks/</c> and wired into <c>~/.claude/settings.json</c>
+/// under one hook event. An existing install is recognised by the script's file name, from any folder.
+/// </summary>
+/// <param name="Marker">The script's file name, which is also how an existing install is recognised.</param>
+/// <param name="Resource">The script's manifest resource name in Rig.Core.</param>
+/// <param name="Event">The hook event, e.g. <c>SessionEnd</c>.</param>
+/// <param name="Matcher">The tool matcher for tool events, e.g. <c>Bash</c>; null for none.</param>
+/// <param name="TimeoutSeconds">The hook's timeout.</param>
+public sealed class ClaudeHookScript(string Marker, string Resource, string Event, string? Matcher, int TimeoutSeconds)
+{
+    private static readonly HashSet<string> NodeExecutables = new(["node", "node.exe"], StringComparer.Ordinal);
+
+    private readonly BundledScript _bundled = new(Resource);
+
+    /// <summary>The script's file name, which is also how an existing install is recognised.</summary>
+    public string Marker { get; } = Marker;
+
+    /// <summary>The hook event the script is wired under.</summary>
+    public string Event { get; } = Event;
+
+    /// <summary>The hook's timeout in seconds.</summary>
+    public int TimeoutSeconds { get; } = TimeoutSeconds;
+
+    /// <summary>The bundled script, with LF line endings.</summary>
+    public ReadOnlySpan<byte> Script => _bundled.Bytes;
+
+    /// <summary>The bundled script itself, to install somewhere other than Claude Code's hooks folder.</summary>
+    public BundledScript Bundled => _bundled;
+
+    /// <summary>Where the hook script is installed under <paramref name="home"/>.</summary>
+    public string HookPath(string home) => Path.Join(home, ".claude", "hooks", Marker);
+
+    /// <summary>The hook command line: forward slashes, so Git Bash and PowerShell agree, then any <paramref name="arguments"/>.</summary>
+    public static string Command(string hookPath, params string[] arguments)
+    {
+        ArgumentNullException.ThrowIfNull(hookPath);
+        ArgumentNullException.ThrowIfNull(arguments);
+        return string.Join(' ', [$"node \"{hookPath.Replace('\\', '/')}\"", .. arguments]);
+    }
+
+    /// <summary>Whether the script at <paramref name="hookPath"/> matches the bundled one, line endings aside.</summary>
+    public bool ScriptCurrent(string hookPath) => _bundled.Current(hookPath);
+
+    /// <summary>Copies the bundled script to <paramref name="hookPath"/>; throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when it cannot.</summary>
+    public void InstallScript(string hookPath) => _bundled.Install(hookPath);
+
+    /// <summary>
+    /// Whether <paramref name="command"/> executes this script, from any folder: <c>node [flags] &lt;path&gt; [args]</c> or
+    /// the script path alone, quoted or not, with Windows or POSIX separators. A command that only passes the file name
+    /// as an argument (<c>echo session-ledger.mjs</c>) does not count.
+    /// </summary>
+    public bool Runs(string command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        IReadOnlyList<string> tokens;
+        try
+        {
+            tokens = Shlex.Split(command.Replace('\\', '/'));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        if (tokens.Count == 0)
+        {
+            return false;
+        }
+
+        var script = NodeExecutables.Contains(BaseName(tokens[0]).ToLowerInvariant())
+            ? tokens.Skip(1).FirstOrDefault(t => !t.StartsWith('-', StringComparison.Ordinal)) ?? string.Empty
+            : tokens[0];
+        return BaseName(script) == Marker;
+    }
+
+    /// <summary>
+    /// Adds the hook to <paramref name="settings"/> in place unless one is already wired, and returns the change lines. A
+    /// <c>hooks</c> value that isn't an object, or an event value that isn't a list, is the user's own shape: it is left
+    /// alone rather than overwritten.
+    /// </summary>
+    public IReadOnlyList<string> Merge(JsonObject settings, string command)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var hooks = settings.ContainsKey("hooks") ? settings["hooks"] as JsonObject : [];
+        var groups = hooks is null ? null : hooks.ContainsKey(Event) ? hooks[Event] as JsonArray : [];
+        if (hooks is null || groups is null || HasHook(groups))
+        {
+            return [];
+        }
+
+        hooks[Event] ??= groups;
+        settings["hooks"] ??= hooks;
+        var group = new JsonObject();
+        if (Matcher is not null)
+        {
+            group["matcher"] = Matcher;
+        }
+
+        group["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = command, ["timeout"] = TimeoutSeconds });
+        groups.Add(group);
+        return [$"+ hooks.{Event}: {command}"];
+    }
+
+    /// <summary>Whether the hook is wired into <paramref name="settings"/> and the script at <paramref name="hookPath"/> is current.</summary>
+    public HookScriptState State(JsonObject settings, string hookPath)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var groups = settings["hooks"] is JsonObject hooks && hooks[Event] is JsonArray found ? found : null;
+        if (groups is null || !HasHook(groups))
+        {
+            return HookScriptState.NotWired;
+        }
+
+        return !File.Exists(hookPath) ? HookScriptState.ScriptMissing
+            : !ScriptCurrent(hookPath) ? HookScriptState.ScriptOutdated
+            : HookScriptState.Current;
+    }
+
+    /// <summary>Whether any hook group in <paramref name="groups"/> already runs this script.</summary>
+    public bool HasHook(JsonArray groups)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+        return groups
+            .OfType<JsonObject>()
+            .Select(group => group["hooks"])
+            .OfType<JsonArray>()
+            .SelectMany(hooks => hooks.OfType<JsonObject>())
+            .Select(hook => hook["command"])
+            .Any(command => command is JsonValue value && value.GetValueKind() == JsonValueKind.String && Runs(value.GetValue<string>()));
+    }
+
+    private static string BaseName(string path) => path[(path.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
+}
+
+/// <summary>How <c>devenv doctor</c> and <c>devenv claude --check</c> word a <see cref="HookScriptState"/>.</summary>
+public static class HookScriptStates
+{
+    /// <summary>How <c>devenv doctor</c> and <c>devenv claude --check</c> describe <paramref name="state"/>.</summary>
+    public static string Describe(this HookScriptState state) => state switch
+    {
+        HookScriptState.Current => "installed",
+        HookScriptState.NotWired => "not wired in settings.json",
+        HookScriptState.ScriptMissing => "script missing",
+        _ => "script out of date",
+    };
+}

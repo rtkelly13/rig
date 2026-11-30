@@ -75,7 +75,7 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
         await output.WriteLineAsync($"  {"Claude Code Settings",-20} {(seeded ? "✓ Configured" : "- Not seeded")}", cancellationToken).ConfigureAwait(false);
         if (await FailsAsync(root, ["devenv", "claude", "--check"], cancellationToken).ConfigureAwait(false) > 0)
         {
-            await output.WriteLineAsync("  Run 'rig devenv claude' to install the session-ledger hook.", cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync("  Run 'rig devenv claude' to install the session-ledger and build-gate hooks.", cancellationToken).ConfigureAwait(false);
             issues++;
         }
 

@@ -29,6 +29,8 @@ public sealed class DevenvCommandTests : IDisposable
 
     private string Hook => SessionLedger.HookPath(_home.Path);
 
+    private string GateHook => BuildGateHook.Hook.HookPath(_home.Path);
+
     private Command Build(TextWriter output, TextWriter error, string? policy = null) =>
         new DevenvCommand(
             new DevenvHost(Path.Join(_home.Path, "not-this-home"), policy ?? PolicyFiles.Real, false, Checkout, Path.Join(_home.Path, "not-this-root"), "/bin/zsh", p => p == "claude" ? "/bin/claude" : null),
@@ -57,7 +59,7 @@ public sealed class DevenvCommandTests : IDisposable
 
     [Fact]
     public void Devenv_offers_the_ported_subcommands() =>
-        Assert.Equal(["doctor", "agent-launcher", "agents", "agy", "claude", "estate-rules", "fonts", "gh", "obsidian-plugins", "opencode", "setup", "ai", "tools", "runtimes", "update", "git", "terminal"], Build(TextWriter.Null, TextWriter.Null).Subcommands.Select(c => c.Name));
+        Assert.Equal(["doctor", "agent-launcher", "agents", "agy", "claude", "codex", "estate-rules", "fonts", "gh", "obsidian-plugins", "opencode", "setup", "ai", "tools", "runtimes", "update", "git", "terminal"], Build(TextWriter.Null, TextWriter.Null).Subcommands.Select(c => c.Name));
 
     [Fact]
     public async Task Claude_applies_the_baseline_and_hook_then_reports_up_to_date()
@@ -67,13 +69,16 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Empty(error);
-        Assert.Contains($"Applying 14 baseline updates to {Settings}:\n  + permissions.defaultMode: 'acceptEdits'\n", output, StringComparison.Ordinal);
+        Assert.Contains($"Applying 15 baseline updates to {Settings}:\n  + permissions.defaultMode: 'acceptEdits'\n", output, StringComparison.Ordinal);
         Assert.Contains($"✓ Session-ledger hook script installed at {Hook}\n", output, StringComparison.Ordinal);
+        Assert.Contains($"✓ Build-gate hook script installed at {GateHook}\n", output, StringComparison.Ordinal);
+        Assert.Contains($"  + hooks.PreToolUse: {BuildGateHook.Command(GateHook, 8090)}\n", output, StringComparison.Ordinal);
         Assert.Contains($"✓ Successfully updated Claude Code settings at {Settings}\n", output, StringComparison.Ordinal);
         Assert.Contains($"✓ Successfully updated Claude Code rules at {rulesPath}\n", output, StringComparison.Ordinal);
         Assert.Contains("\nclaude: ", output, StringComparison.Ordinal);
         Assert.True(SessionLedger.ScriptCurrent(Hook));
-        Assert.Equal(LedgerHookState.Current, SessionLedger.State(SettingsFile.Load(Settings)!, Hook));
+        Assert.Equal(HookScriptState.Current, SessionLedger.State(SettingsFile.Load(Settings)!, Hook));
+        Assert.Equal(HookScriptState.Current, BuildGateHook.Hook.State(SettingsFile.Load(Settings)!, GateHook));
         Assert.True(File.Exists(rulesPath));
         Assert.Contains(ClaudeRules.Begin, await File.ReadAllTextAsync(rulesPath, TestContext.Current.CancellationToken), StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Join(_home.Path, "not-this-home")));
@@ -91,6 +96,7 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Contains($"Installing the session-ledger hook script at {Hook}\n", output, StringComparison.Ordinal);
+        Assert.Contains($"Installing the build-gate hook script at {GateHook}\n", output, StringComparison.Ordinal);
         Assert.Contains("Dry run: no changes written.\n", output, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Join(_home.Path, ".claude")));
     }
@@ -162,25 +168,46 @@ public sealed class DevenvCommandTests : IDisposable
     [Fact]
     public async Task Check_walks_the_hook_states_and_changes_nothing()
     {
-        Assert.Equal((1, "Session-ledger hook: not wired in settings.json\n", string.Empty), await RunAsync("--check"));
+        Assert.Equal((1, "Session-ledger hook: not wired in settings.json\nBuild-gate hook: not wired in settings.json\n", string.Empty), await RunAsync("--check"));
         Assert.False(Directory.Exists(Path.Join(_home.Path, ".claude")));
 
         _ = await RunAsync();
-        Assert.Equal((0, "Session-ledger hook: installed\n", string.Empty), await RunAsync("--check"));
+        Assert.Equal((0, "Session-ledger hook: installed\nBuild-gate hook: installed\n", string.Empty), await RunAsync("--check"));
 
         await File.WriteAllTextAsync(Hook, "// an older script\n", TestContext.Current.CancellationToken);
-        Assert.Equal((1, "Session-ledger hook: script out of date\n", string.Empty), await RunAsync("--check"));
+        Assert.Equal((1, "Session-ledger hook: script out of date\nBuild-gate hook: installed\n", string.Empty), await RunAsync("--check"));
 
         File.Delete(Hook);
-        Assert.Equal((1, "Session-ledger hook: script missing\n", string.Empty), await RunAsync("--check"));
+        Assert.Equal((1, "Session-ledger hook: script missing\nBuild-gate hook: installed\n", string.Empty), await RunAsync("--check"));
 
         await File.WriteAllTextAsync(Settings, "not json", TestContext.Current.CancellationToken);
-        Assert.Equal((1, "Session-ledger hook: not wired in settings.json\n", string.Empty), await RunAsync("--check"));
+        Assert.Equal((1, "Session-ledger hook: not wired in settings.json\nBuild-gate hook: not wired in settings.json\n", string.Empty), await RunAsync("--check"));
+    }
+
+    [Fact]
+    public async Task Check_reports_the_gate_in_each_other_harness_set_up_here_without_failing_on_it()
+    {
+        _ = await RunAsync();
+        _ = Directory.CreateDirectory(Path.Join(_home.Path, ".codex"));
+        _ = Directory.CreateDirectory(Path.Join(_home.Path, ".gemini"));
+
+        Assert.Equal(
+            (0, "Session-ledger hook: installed\nBuild-gate hook: installed\n" +
+                "Codex build gate: not wired (run 'rig devenv codex')\n" +
+                "Antigravity build gate: not wired (run 'rig devenv agy')\n", string.Empty),
+            await RunAsync("--check"));
+
+        _ = await InvokeAsync(null, ["codex"]);
+
+        Assert.Contains("Codex build gate: installed\n", (await RunAsync("--check")).Out, StringComparison.Ordinal);
     }
 
     private string Opencode => OpencodeDefaults.ConfigPath(_home.Path);
 
     private string Rules => Path.Join(_home.Path, "code", "personal", "AGENTS.md");
+
+    private string OpencodeGateInstalled =>
+        string.Concat(BuildGateHarnesses.OpencodeFiles(_home.Path).Select(file => $"Installing the OpenCode build-gate file at {file.Path}\n")) + "✓ OpenCode build gate wired\n";
 
     [Fact]
     public async Task Opencode_merges_the_defaults_then_reports_them_configured()
@@ -188,7 +215,7 @@ public sealed class DevenvCommandTests : IDisposable
         var (code, output, error) = await InvokeAsync(null, ["opencode"]);
 
         Assert.Equal((0, string.Empty), (code, error));
-        Assert.StartsWith($"✓ Configured OpenCode default settings at {Opencode}\nopencode: ", output, StringComparison.Ordinal);
+        Assert.StartsWith($"✓ Configured OpenCode default settings at {Opencode}\n{OpencodeGateInstalled}opencode: ", output, StringComparison.Ordinal);
         var written = SettingsFile.Load(Opencode)!;
         Assert.Null(OpencodeDefaults.Merge(written)); // the defaults, plus the policy the projection added
         Assert.True(written.ContainsKey("permission"));
@@ -196,7 +223,7 @@ public sealed class DevenvCommandTests : IDisposable
         var (again, second, _) = await InvokeAsync(null, ["opencode"]);
 
         Assert.Equal(0, again);
-        Assert.StartsWith($"✓ OpenCode config already configured: {Opencode}\nopencode: ", second, StringComparison.Ordinal);
+        Assert.StartsWith($"✓ OpenCode config already configured: {Opencode}\n✓ OpenCode build gate up to date\nopencode: ", second, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -208,7 +235,7 @@ public sealed class DevenvCommandTests : IDisposable
         var (code, output, error) = await InvokeAsync(null, ["opencode"]);
 
         Assert.Equal((0, string.Empty), (code, error));
-        Assert.StartsWith($"✓ Configured OpenCode default settings at {path}\nopencode: ", output, StringComparison.Ordinal);
+        Assert.StartsWith($"✓ Configured OpenCode default settings at {path}\n{OpencodeGateInstalled}opencode: ", output, StringComparison.Ordinal);
         Assert.True(SettingsFile.Load(path)!.ContainsKey("agents"));
         Assert.False(File.Exists(Path.Join(_home.Path, ".config", "opencode", "opencode.json")));
     }
@@ -224,6 +251,7 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal((0, string.Empty), (code, error));
         Assert.Contains("apply by hand", output, StringComparison.Ordinal);
+        Assert.Contains(OpencodeGateInstalled, output, StringComparison.Ordinal);
         Assert.Equal(original, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
     }
 
@@ -323,11 +351,15 @@ public sealed class DevenvCommandTests : IDisposable
         var (code, output, _) = await InvokeAsync(null, ["agy"]);
 
         Assert.Equal(0, code);
-        Assert.Equal($"Created AGY global context at {target}\n", output);
+        var script = BuildGateHarnesses.AgyScriptPath(_home.Path);
+        Assert.Equal(
+            $"Created AGY global context at {target}\nInstalling the Antigravity build-gate file at {script}\n  + rig-build-gate.PreToolUse: {BuildGateHook.Command(script, 8090)}\n✓ Antigravity build gate wired\n",
+            output);
         Assert.True(File.Exists(target));
         Assert.Contains(AgyRules.Begin, await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Equal(HookScriptState.Current, BuildGateHarnesses.AgyState(SettingsFile.Load(BuildGateHarnesses.AgyHooksPath(_home.Path))!, script));
 
-        Assert.Equal((0, $"✓ AGY global context up to date: {target}\n", string.Empty), await InvokeAsync(null, ["agy"]));
+        Assert.Equal((0, $"✓ AGY global context up to date: {target}\n✓ Antigravity build gate up to date\n", string.Empty), await InvokeAsync(null, ["agy"]));
     }
 
     [Fact]
@@ -337,8 +369,50 @@ public sealed class DevenvCommandTests : IDisposable
         var (code, output, _) = await InvokeAsync(null, ["agy", "--dry-run"]);
 
         Assert.Equal(0, code);
-        Assert.Equal($"Created AGY global context at {target}\nDry run: no changes written.\n", output);
+        Assert.Equal(
+            $"Created AGY global context at {target}\nDry run: no changes written.\nAntigravity is not set up here ({Path.Join(_home.Path, ".gemini")} is missing), so the build gate is skipped\n",
+            output);
         Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task Agy_keeps_other_hooks_in_its_hooks_file()
+    {
+        var hooks = _home.File(".gemini/config/hooks.json");
+        await File.WriteAllTextAsync(hooks, """{"orca-status":{"Stop":[]}}""", TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, (await InvokeAsync(null, ["agy"])).Code);
+
+        Assert.Equal(["orca-status", BuildGateHarnesses.AgyName], SettingsFile.Load(hooks)!.Select(entry => entry.Key));
+    }
+
+    [Fact]
+    public async Task Codex_gets_the_gate_after_its_existing_hooks_and_is_told_to_approve_it()
+    {
+        var hooks = _home.File(".codex/hooks.json");
+        await File.WriteAllTextAsync(hooks, """{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"orca"}]}]}}""", TestContext.Current.CancellationToken);
+        var script = BuildGateHarnesses.CodexScriptPath(_home.Path);
+
+        var (code, output, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal((0, string.Empty), (code, error));
+        Assert.Equal(
+            $"Installing the Codex build-gate file at {script}\n  + hooks.PreToolUse: {BuildGateHook.Command(script, 8090)}\n✓ Codex build gate wired\n" +
+            "Codex skips a new hook until it is approved: start codex and approve the build-gate hook when it asks.\n",
+            output);
+        var groups = SettingsFile.Load(hooks)!["hooks"]!["PreToolUse"]!.AsArray();
+        Assert.Equal(["orca", BuildGateHook.Command(script, 8090)], groups.Select(group => (string?)group!["hooks"]![0]!["command"]));
+        Assert.Equal("Bash", (string?)groups[1]!["matcher"]);
+        Assert.Equal((0, "✓ Codex build gate up to date\n", string.Empty), await InvokeAsync(null, ["codex"]));
+    }
+
+    [Fact]
+    public async Task Codex_is_skipped_where_it_is_not_set_up()
+    {
+        var (code, output, _) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal((0, $"Codex is not set up here ({Path.Join(_home.Path, ".codex")} is missing), so the build gate is skipped\n"), (code, output));
+        Assert.False(Directory.Exists(Path.Join(_home.Path, ".codex")));
     }
 
     private string Vault => ObsidianPlugins.DefaultVault(EstateLayout.Isolated(_home.Path).Personal);

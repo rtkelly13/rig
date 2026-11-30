@@ -112,6 +112,7 @@ ______________________________________________________________________
 Hooks allow headless monitoring and system prioritization without modifying the agent's internal reasoning loop:
 
 - **Session End (`session-ledger.mjs`)**: Configured under `hooks.SessionEnd` in `~/.claude/settings.json`. Records session exit codes and reasons to `~/.claude/session-ends/<id>.json` for estate discovery and desktop managers without blocking the agent.
+- **Pre Tool Use (`build-gate.mjs`)**: Configured under `hooks.PreToolUse` on `Bash`. Holds back a build or test run while the machine's build slots are taken, then blocks it with a reason after ten minutes. It fails open. Codex, Antigravity and OpenCode run the same script through their own hooks; see [memory.md](../memory.md#build-gate).
 - **Session Start (`low-priority.mjs`)**: Configured under `hooks.SessionStart`. Sets the process and its child build tools to below-normal CPU priority (`nice 10` on macOS/Linux, `BELOW_NORMAL` on Windows) so agent compilation does not freeze the developer's foreground desktop.
 
 ______________________________________________________________________

@@ -41,6 +41,49 @@ but does not size them.
   else the version in its path, else its path. Old sessions still running on an older CLI version show up
   here.
 
+## Build gate
+
+Many agent sessions starting builds at once can push an 8 GB machine into swap until it freezes. The build
+gate stops that by giving builds a fixed number of slots. Each agent harness runs a pre-tool-call hook
+(`build-gate.mjs`) before every shell command, and the hook asks the `rig web` host
+(`POST /api/gate/build`). The host owns the queue, so separate agent processes share one lock.
+
+- **What counts.** A command is a build when one of its shell segments starts with a `heavy_commands`
+  pattern from `config/build-gate.json`, once leading `VAR=value` assignments and `wrappers` such as
+  `nice` or `uv run` are removed. So `cd x && dotnet test` is a build; `grep 'dotnet build' docs` is not.
+  Every other command passes at once.
+- **What takes a slot.** A running build process (`build_processes`; a build's own children count with
+  it, and lingering MSBuild nodes and compiler servers do not), or a grant from the last `grace_seconds`.
+  The hook cannot say when its build ends, so the host derives that from the process list.
+- **Waiting.** While every slot is taken, or memory pressure is critical, the hook asks again every five
+  seconds and keeps its place in the queue. A waiter that stops asking for 20 seconds loses its place.
+  After ten minutes the hook blocks the command, with a reason that names what holds the slots.
+- **Slots per machine.** `build_slots` in `config/build-gate.json` is the default (1). A machine overrides
+  it with `tools.gate.build_slots` in `~/.workspace/config.json`. `GET /api/gate` shows what holds the
+  slots now.
+- **Fails open.** If the host is not running, does not have the route yet, or answers slowly, the command
+  runs.
+
+| Harness | Wired by | Mechanism |
+|---|---|---|
+| Claude Code | `rig devenv claude` | `hooks.PreToolUse` on `Bash` in `~/.claude/settings.json` |
+| Codex | `rig devenv codex` | `PreToolUse` on `Bash` in `~/.codex/hooks.json`; Codex runs it only once you approve the new hook |
+| Antigravity | `rig devenv agy` | the `rig-build-gate` entry in `~/.gemini/config/hooks.json`, `PreToolUse` on `run_command` |
+| OpenCode | `rig devenv opencode` | the `plugins/rig-build-gate.js` plugin, whose `execute.before` imports the script |
+
+`rig devenv claude --check`, which `rig doctor` runs, reports the gate in every harness set up on the machine.
+Only Claude's state sets its exit code. Orca rewrites the Codex and Antigravity hooks files, so this is where a
+dropped gate shows up; rerun the named command to put it back. "Installed" means wired in the file, not trusted:
+Codex skips a hook nobody has approved, and keys approvals by the hook's position, so a gate re-added after an
+Orca rewrite may need approving again in the Codex TUI.
+
+`pnpm run build` and `npm test` are gated, but no process pattern recognises what they run, so their slot is
+held only for `grace_seconds`: they are staggered rather than serialised.
+
+A process counts as a running build when its executable is the build tool (`build_processes`), not when a
+build command merely appears in its arguments, so an agent session whose prompt mentions `pytest` does not
+take a slot.
+
 ## History
 
 The `memory-sample` job runs `rig memory record` on every tick. Each sample stores the machine figures, the
