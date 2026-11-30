@@ -1,13 +1,31 @@
 # Startup cost of the background copy: JIT, ReadyToRun and NativeAOT
 
-The tick agent starts a fresh `rig` for the coordinator and for every job it runs, every 15 minutes. That
-copy is published framework-dependent and JIT-compiled (`RuntimeManager.Publish`). This page records what
-ReadyToRun or NativeAOT would save, what they would cost to build, and what breaks. It was measured on
-2026-11-29 from `main` at e5992634.
+The tick agent starts a fresh `rig` for the coordinator and for every job it runs, every 15 minutes. This page
+is why `runtime install` publishes that copy ReadyToRun: it records what ReadyToRun and NativeAOT save against
+plain JIT, what they cost to build, and what breaks. The evaluation was measured on 2026-11-29 from `main` at
+e5992634.
 
-**Recommendation.** Leave the copy on JIT for now and don't adopt NativeAOT: it saves about a minute and
-a half of CPU a day, and rig would first need about 100 call sites made trim-safe. ReadyToRun is the cheap
-option if tick CPU matters later: one publish flag, and about 0.4 s less CPU per calm tick.
+**Decision: ReadyToRun.** `RuntimeManager` publishes `rig` with `-r <host RID> --self-contained false
+-p:PublishReadyToRun=true`, still framework-dependent, and signs it as before. When that publish fails, it
+publishes plain IL and prints why, because a slower `rig` beats no install. The Paket sidecar stays plain IL:
+the tick never runs it. ReadyToRun takes about 0.3–0.4 s of CPU off a calm tick, for one publish flag and no
+code changes.
+
+**NativeAOT is rejected.** It would save about 1 s a tick against JIT (0.6 s against ReadyToRun), but every command crashes at exit until rig's
+reflection JSON is replaced, and about 100 call sites would need to be made trim-safe first (see below).
+
+## ReadyToRun as installed
+
+Measured from the implementation's own publish (the `RuntimeManager` arguments, run in a scratch copy of the
+commit, with a scratch `XDG_DATA_HOME`; the live install was not touched):
+
+- **Publish:** 53 s, peak tree RSS 450 MB (`crossgen2` 337 MB), 211 MB folder. The sidecar adds 10 s.
+- **Checks:** `chrome-tabs organise --help`, `jobs run --help`, `jobs install --help` and the sidecar's
+  `--check` all pass.
+- **Per command (CPU seconds, median of 7):** startup 0.09, relieve 0.09, organise dry run 1.50, otel status
+  0.19, `memory record` 0.12.
+- **Calm tick:** about 2.0 s of CPU, against 2.3 s on JIT. Organise's share varies by a tenth of a second
+  between runs, because most of it is osascript and the network.
 
 ## How it was measured
 
@@ -94,17 +112,13 @@ source line. That is about 100 call sites, because IL2026 and IL3050 come in pai
 `dev.rtkelly.rig`. The Accessibility grant is tied to the designated requirement, and that would stay the
 same.
 
-## What adopting either would take
+## What NativeAOT would still take
 
-- **ReadyToRun:** pass `-r <rid> --self-contained false -p:PublishReadyToRun=true` to the `rig` publish in
-  `RuntimeManager`, with the RID chosen per platform. Then re-check that the Paket sidecar still finds
-  `rig.deps.json` natives, and that the signed requirement still matches. Nothing in rig's code changes.
-- **NativeAOT:**
-  - Move every reflection-JSON call to a source-generated context, and make the records it reads
-    constructor-bindable.
-  - Turn on the request delegate generator for Rig.Web, or keep Rig.Web out of the background binary.
-  - Replace `Assembly.Location` with `AppContext.BaseDirectory`.
-  - Gate CI on zero IL warnings, so that new code stays trim-safe.
+- Move every reflection-JSON call to a source-generated context, and make the records it reads
+  constructor-bindable.
+- Turn on the request delegate generator for Rig.Web, or keep Rig.Web out of the background binary.
+- Replace `Assembly.Location` with `AppContext.BaseDirectory`.
+- Gate CI on zero IL warnings, so that new code stays trim-safe.
 
-  All that work buys about a minute and a half of CPU a day on this Mac. Re-measure if the tick ever runs
-  many more rig processes, or if `rig` becomes the PATH command that people run constantly.
+On top of ReadyToRun, all that work buys about a minute of CPU a day on this Mac. Re-measure if the tick ever
+runs many more rig processes, or if `rig` becomes the PATH command that people run constantly.
