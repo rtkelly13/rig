@@ -10,7 +10,8 @@ namespace Rig.Core.Tests.Vault;
 /// A frozen recorded baseline whose generator is gone; it holds <see cref="KnowledgeServer"/> and <see cref="AppData"/> to the recording. <c>knowledge-server-oracle.json</c> records what was made of <c>~/.claude.json</c>
 /// and <c>package.json</c> texts (lenient pydantic decodes), the <c>claude mcp</c> commands it would run, its LaunchAgent
 /// plists byte for byte, and its app-data folder for macOS and Linux. Top-level <c>NaN</c> and <c>Infinity</c>, which
-/// pydantic's parser accepted, are a deliberate difference; <see cref="KnowledgeServerTests"/> holds it.
+/// pydantic's parser accepted, are a deliberate difference; <see cref="KnowledgeServerTests"/> holds it. The plists were
+/// re-recorded once to add the <c>EnvironmentVariables</c> dictionary holding <c>OK_RECLAIM_DISABLE=1</c>, the only change.
 /// </summary>
 public sealed class KnowledgeServerOracleTests
 {
