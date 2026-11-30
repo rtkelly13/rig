@@ -821,13 +821,16 @@ public sealed class RuntimeCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Install_leaves_a_web_host_alone_when_it_runs_the_current_copy_or_nothing_answers()
+    public async Task Install_leaves_a_web_host_alone_when_it_runs_the_current_copy_nothing_answers_or_no_service_runs_it()
     {
         var (current, _) = await InstallCurrentAsync(new RunningWeb("http://127.0.0.1:8090", true, Sha));
         var (absent, _) = await InstallCurrentAsync(null);
+        var (byHand, byHandExit) = await InstallCurrentAsync(new RunningWeb("http://127.0.0.1:8090", true, "0123456789ab"), serviceInstalled: false);
 
         Assert.DoesNotContain(current.Requests, request => request.Argv.Contains("web"));
         Assert.DoesNotContain(absent.Requests, request => request.Argv.Contains("web"));
+        Assert.DoesNotContain(byHand.Requests, request => request.Argv.Contains("web"));
+        Assert.Equal(0, byHandExit);
     }
 
     [Fact]
@@ -852,8 +855,8 @@ public sealed class RuntimeCommandTests : IDisposable
     }
 
     // Runs install against a copy that is already current, so it goes straight to converging, with the web host
-    // answering web; answer adds to the fake. The fake, and the exit code.
-    private async Task<(FakeProc Proc, int Exit)> InstallCurrentAsync(RunningWeb? web, Func<FakeProc, FakeProc>? answer = null)
+    // answering web and its service registered or not; answer adds to the fake. The fake, and the exit code.
+    private async Task<(FakeProc Proc, int Exit)> InstallCurrentAsync(RunningWeb? web, Func<FakeProc, FakeProc>? answer = null, bool serviceInstalled = true)
     {
         var repo = PathResolution.Resolve(_temp.Folder("repo-current"));
         var copy = Path.Join(Root, Short);
@@ -866,7 +869,7 @@ public sealed class RuntimeCommandTests : IDisposable
         }
 
         var proc = (answer ?? (fake => fake))(Refreshing(new FakeProc().Answer(new(0, Sha + "\n", ""), "git", "-C", repo, "rev-parse")));
-        var host = new RuntimeHost(Root, repo, _temp.Path, false, proc, TimeProvider.System, ReadWeb: _ => Task.FromResult(web));
+        var host = new RuntimeHost(Root, repo, _temp.Path, false, proc, TimeProvider.System, ReadWeb: _ => Task.FromResult(web), WebInstalled: _ => Task.FromResult(serviceInstalled));
         return (proc, await RunOn(host, "install", "--ref", "HEAD", "--no-fetch"));
     }
 
