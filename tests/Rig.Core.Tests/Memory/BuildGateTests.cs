@@ -32,6 +32,7 @@ public sealed class BuildGateTests
     [InlineData("git commit -m 'fix: dotnet test && cargo build'")]
     [InlineData("echo \"unbalanced; dotnet build")]
     [InlineData("bash -lc 'echo dotnet build'")]
+    [InlineData("uv run --project tools ruff check .")]
     public void Commands_that_are_not_builds_pass_without_a_slot(string command)
     {
         _ = _probe.Add(10, 1, Dotnet, 900, "build other.slnx");
@@ -60,6 +61,9 @@ public sealed class BuildGateTests
     [InlineData("x=$(dotnet test)")]
     [InlineData("if true; then dotnet build; fi")]
     [InlineData("echo 'a' && dotnet build")]
+    [InlineData("uv run --project tools pytest")]
+    [InlineData("uv run --directory=tools/image-drift --frozen pytest -q")]
+    [InlineData("uv run -p 3.12 --with pytest-xdist python -m pytest")]
     public void Builds_and_test_runs_are_heavy(string command) => Assert.True(BuildGateRules.Default().IsHeavy(command));
 
     [Fact]

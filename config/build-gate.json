@@ -7,7 +7,7 @@
     "env",
     "command",
     "exec",
-    "uv\\s+run(\\s+--?[\\w-]+(=\\S+)?)*",
+    "uv\\s+run(\\s+(--(project|directory|with|with-editable|with-requirements|python|package|extra|no-extra|group|no-group|only-group|env-file|index|default-index|index-url|extra-index-url|find-links|index-strategy|keyring-provider|resolution|prerelease|fork-strategy|exclude-newer|exclude-newer-package|no-sources-package|reinstall-package|upgrade-package|link-mode|config-setting|config-settings-package|no-build-isolation-package|no-build-package|no-binary-package|cache-dir|refresh-package|python-platform|color|allow-insecure-host|config-file)(\\s+|=)(\"[^\"]*\"|'[^']*'|\\S+)|-[wifPCp]\\s*\\S+|--?[\\w-]+(=\\S+)?))*",
     "npx",
     "(pnpm|npm|yarn|bun)\\s+exec"
   ],
