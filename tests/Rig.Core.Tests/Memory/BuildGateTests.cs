@@ -188,6 +188,38 @@ public sealed class BuildGateTests
     }
 
     [Fact]
+    public void A_grant_ends_when_its_build_appears_so_the_build_is_not_counted_twice()
+    {
+        _ = _probe.Add(10, 1, Dotnet, 900, "build other.slnx");
+        var gate = Gate(slots: 3);
+        _ = gate.Ask(Ask("a"));
+        Assert.Equal((1, 1), (gate.Status().Running, gate.Status().Starting));
+
+        _ = _probe.Add(11, 1, Dotnet, 900, "build rig.slnx -m:2");
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        var status = gate.Status();
+
+        Assert.Equal((2, 0), (status.Running, status.Starting));
+        Assert.Equal(GateVerdict.Granted, gate.Ask(Ask("b")).Verdict);
+    }
+
+    [Fact]
+    public void One_new_build_ends_only_the_oldest_grant()
+    {
+        var gate = Gate(slots: 2);
+        _ = gate.Ask(Ask("a"));
+        _ = gate.Ask(Ask("b"));
+
+        _ = _probe.Add(11, 1, Dotnet, 900, "build rig.slnx -m:2");
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        var status = gate.Status();
+
+        Assert.Equal((1, 1), (status.Running, status.Starting));
+        Assert.Contains("session-b", status.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("session-a", status.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_waiter_that_stops_asking_loses_its_place()
     {
         var gate = Gate();
