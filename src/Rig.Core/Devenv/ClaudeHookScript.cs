@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using Rig.Core.Policy;
 
@@ -139,17 +140,53 @@ public sealed class ClaudeHookScript(string Marker, string Resource, string Even
             : HookScriptState.Current;
     }
 
-    /// <summary>Whether any hook group in <paramref name="groups"/> already runs this script.</summary>
-    public bool HasHook(JsonArray groups)
+    /// <summary>Whether a hook group in <paramref name="groups"/> whose matcher covers this script's tool already runs it.</summary>
+    public bool HasHook(JsonArray groups) => HasHook(groups, Matcher);
+
+    /// <summary>
+    /// Whether a hook group in <paramref name="groups"/> whose matcher covers <paramref name="tool"/> runs this script. A
+    /// group covers a tool when it has no matcher, an empty one or <c>*</c>, or a matcher pattern the tool name matches in
+    /// full, as Claude Code reads it; a null <paramref name="tool"/> is an event without tools, which every group covers.
+    /// </summary>
+    public bool HasHook(JsonArray groups, string? tool)
     {
         ArgumentNullException.ThrowIfNull(groups);
         return groups
             .OfType<JsonObject>()
+            .Where(group => Covers(group["matcher"], tool))
             .Select(group => group["hooks"])
             .OfType<JsonArray>()
             .SelectMany(hooks => hooks.OfType<JsonObject>())
             .Select(hook => hook["command"])
             .Any(command => command is JsonValue value && value.GetValueKind() == JsonValueKind.String && Runs(value.GetValue<string>()));
+    }
+
+    private static bool Covers(JsonNode? matcher, string? tool)
+    {
+        if (tool is null || matcher is null)
+        {
+            return true;
+        }
+
+        if (matcher is not JsonValue value || value.GetValueKind() != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var pattern = value.GetValue<string>();
+        if (pattern.Length == 0 || pattern == "*" || pattern == tool)
+        {
+            return true;
+        }
+
+        try
+        {
+            return Regex.IsMatch(tool, $"^(?:{pattern})$", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static string BaseName(string path) => path[(path.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
