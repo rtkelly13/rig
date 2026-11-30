@@ -14,7 +14,7 @@ public static class BuildGateHook
     public const int TimeoutSeconds = 660;
 
     /// <summary>The hook script, wired for Claude Code's <c>Bash</c> tool.</summary>
-    public static readonly ClaudeHookScript Hook = new("build-gate.mjs", "Rig.Core.Devenv.build-gate.mjs", "PreToolUse", "Bash", TimeoutSeconds);
+    public static readonly ClaudeHookScript Hook = new("build-gate.mjs", "Rig.Core.Devenv.build-gate.mjs", "PreToolUse", "Bash", TimeoutSeconds, OwnsPath: true);
 
     /// <summary>The hook command line, pointing the script at the web host on <paramref name="port"/>.</summary>
     public static string Command(string hookPath, int port) =>

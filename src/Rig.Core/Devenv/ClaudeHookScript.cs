@@ -25,12 +25,18 @@ public enum HookScriptState
 /// A Node hook script bundled in Rig.Core, copied to <c>~/.claude/hooks/</c> and wired into <c>~/.claude/settings.json</c>
 /// under one hook event. An existing install is recognised by the script's file name, from any folder.
 /// </summary>
+/// <remarks>
+/// A script rig alone installs (<paramref name="OwnsPath"/>) is checked where the registered command runs it, and setup
+/// points a command that runs a copy elsewhere back at rig's. Another script, which other tools may also install, is
+/// left where it was registered and checked at rig's own path.
+/// </remarks>
 /// <param name="Marker">The script's file name, which is also how an existing install is recognised.</param>
 /// <param name="Resource">The script's manifest resource name in Rig.Core.</param>
 /// <param name="Event">The hook event, e.g. <c>SessionEnd</c>.</param>
 /// <param name="Matcher">The tool matcher for tool events, e.g. <c>Bash</c>; null for none.</param>
 /// <param name="TimeoutSeconds">The hook's timeout.</param>
-public sealed class ClaudeHookScript(string Marker, string Resource, string Event, string? Matcher, int TimeoutSeconds)
+/// <param name="OwnsPath">Whether only rig installs the script, so a registered copy elsewhere is replaced by rig's.</param>
+public sealed class ClaudeHookScript(string Marker, string Resource, string Event, string? Matcher, int TimeoutSeconds, bool OwnsPath = false)
 {
     private static readonly HashSet<string> NodeExecutables = new(["node", "node.exe"], StringComparer.Ordinal);
 
@@ -76,6 +82,13 @@ public sealed class ClaudeHookScript(string Marker, string Resource, string Even
     public bool Runs(string command)
     {
         ArgumentNullException.ThrowIfNull(command);
+        return ScriptOf(command) is { } script && BaseName(script) == Marker;
+    }
+
+    // The script a hook command executes, with forward slashes: the first non-flag argument after node, else the command
+    // itself; null when the command does not split.
+    private static string? ScriptOf(string command)
+    {
         IReadOnlyList<string> tokens;
         try
         {
@@ -83,33 +96,45 @@ public sealed class ClaudeHookScript(string Marker, string Resource, string Even
         }
         catch (FormatException)
         {
-            return false;
+            return null;
         }
 
         if (tokens.Count == 0)
         {
-            return false;
+            return null;
         }
 
-        var script = NodeExecutables.Contains(BaseName(tokens[0]).ToLowerInvariant())
+        return NodeExecutables.Contains(BaseName(tokens[0]).ToLowerInvariant())
             ? tokens.Skip(1).FirstOrDefault(t => !t.StartsWith('-', StringComparison.Ordinal)) ?? string.Empty
             : tokens[0];
-        return BaseName(script) == Marker;
     }
 
     /// <summary>
     /// Adds the hook to <paramref name="settings"/> in place unless one is already wired, and returns the change lines. A
     /// <c>hooks</c> value that isn't an object, or an event value that isn't a list, is the user's own shape: it is left
-    /// alone rather than overwritten.
+    /// alone rather than overwritten. For a script rig owns, a wired command that runs a copy somewhere else is replaced by
+    /// <paramref name="command"/>.
     /// </summary>
     public IReadOnlyList<string> Merge(JsonObject settings, string command)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var hooks = settings.ContainsKey("hooks") ? settings["hooks"] as JsonObject : [];
         var groups = hooks is null ? null : hooks.ContainsKey(Event) ? hooks[Event] as JsonArray : [];
-        if (hooks is null || groups is null || HasHook(groups))
+        if (hooks is null || groups is null)
         {
             return [];
+        }
+
+        var wired = Wired(groups, Matcher).ToList();
+        if (wired.Count > 0)
+        {
+            if (!OwnsPath || wired.Any(hook => ScriptOf(Text(hook["command"])!) == ScriptOf(command)))
+            {
+                return [];
+            }
+
+            wired[0]["command"] = command;
+            return [$"~ hooks.{Event}: {command}"];
         }
 
         hooks[Event] ??= groups;
@@ -125,18 +150,23 @@ public sealed class ClaudeHookScript(string Marker, string Resource, string Even
         return [$"+ hooks.{Event}: {command}"];
     }
 
-    /// <summary>Whether the hook is wired into <paramref name="settings"/> and the script at <paramref name="hookPath"/> is current.</summary>
+    /// <summary>
+    /// Whether the hook is wired into <paramref name="settings"/> and its script is current: the script the registered
+    /// command runs for a script rig owns, otherwise the one at <paramref name="hookPath"/>.
+    /// </summary>
     public HookScriptState State(JsonObject settings, string hookPath)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var groups = settings["hooks"] is JsonObject hooks && hooks[Event] is JsonArray found ? found : null;
-        if (groups is null || !HasHook(groups))
+        var wired = groups is null ? null : Wired(groups, Matcher).FirstOrDefault();
+        if (wired is null)
         {
             return HookScriptState.NotWired;
         }
 
-        return !File.Exists(hookPath) ? HookScriptState.ScriptMissing
-            : !ScriptCurrent(hookPath) ? HookScriptState.ScriptOutdated
+        var script = OwnsPath ? ScriptOf(Text(wired["command"])!)! : hookPath;
+        return !File.Exists(script) ? HookScriptState.ScriptMissing
+            : !ScriptCurrent(script) ? HookScriptState.ScriptOutdated
             : HookScriptState.Current;
     }
 
@@ -151,15 +181,20 @@ public sealed class ClaudeHookScript(string Marker, string Resource, string Even
     public bool HasHook(JsonArray groups, string? tool)
     {
         ArgumentNullException.ThrowIfNull(groups);
-        return groups
-            .OfType<JsonObject>()
-            .Where(group => Covers(group["matcher"], tool))
-            .Select(group => group["hooks"])
-            .OfType<JsonArray>()
-            .SelectMany(hooks => hooks.OfType<JsonObject>())
-            .Select(hook => hook["command"])
-            .Any(command => command is JsonValue value && value.GetValueKind() == JsonValueKind.String && Runs(value.GetValue<string>()));
+        return Wired(groups, tool).Any();
     }
+
+    // The hooks, in groups covering tool, whose command runs this script.
+    private IEnumerable<JsonObject> Wired(JsonArray groups, string? tool) => groups
+        .OfType<JsonObject>()
+        .Where(group => Covers(group["matcher"], tool))
+        .Select(group => group["hooks"])
+        .OfType<JsonArray>()
+        .SelectMany(hooks => hooks.OfType<JsonObject>())
+        .Where(hook => Text(hook["command"]) is { } command && Runs(command));
+
+    private static string? Text(JsonNode? node) =>
+        node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
     private static bool Covers(JsonNode? matcher, string? tool)
     {

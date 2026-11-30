@@ -49,6 +49,25 @@ public sealed class BuildGateHarnessesTests
     }
 
     [Fact]
+    public void A_gate_registered_at_another_path_is_checked_there_and_pointed_back_at_rigs_copy()
+    {
+        using var dir = new TempDir();
+        var custom = Path.Join(dir.Path, "custom", "build-gate.mjs");
+        var managed = Path.Join(dir.Path, "hooks", "build-gate.mjs");
+        BuildGateHook.Hook.InstallScript(managed);
+        Directory.CreateDirectory(Path.GetDirectoryName(custom)!);
+        File.WriteAllText(custom, "// an older copy\n");
+        var settings = new JsonObject();
+        _ = BuildGateHook.Hook.Merge(settings, BuildGateHook.Command(custom, 8090));
+
+        Assert.Equal(HookScriptState.ScriptOutdated, BuildGateHook.Hook.State(settings, managed));
+        Assert.Equal([$"~ hooks.PreToolUse: {BuildGateHook.Command(managed, 8090)}"], BuildGateHook.Hook.Merge(settings, BuildGateHook.Command(managed, 8090)));
+        Assert.Single(settings["hooks"]!["PreToolUse"]!.AsArray());
+        Assert.Equal(HookScriptState.Current, BuildGateHook.Hook.State(settings, managed));
+        Assert.Empty(BuildGateHook.Hook.Merge(settings, BuildGateHook.Command(managed, 8090)));
+    }
+
+    [Fact]
     public void Agy_entry_that_drifted_is_put_back()
     {
         var hooks = new JsonObject { [BuildGateHarnesses.AgyName] = new JsonObject { ["PreToolUse"] = new JsonArray() } };
