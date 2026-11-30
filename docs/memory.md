@@ -77,7 +77,8 @@ gate stops that by giving builds a fixed number of slots. Each agent harness run
 Each of those commands takes `--check`, which changes nothing and exits 1 when the harness is set up on the machine
 and its gate is not wired and current; a harness whose folder is absent passes. `rig doctor` runs all four and counts
 each failure. Orca rewrites the Codex and Antigravity hooks files, so this is where a dropped gate shows up; rerun the
-named command to put it back. "Installed" means wired in the file, not trusted:
+named command to put it back. `rig runtime install` and `rollback` rerun all four from the new copy, so the
+script stays current with the installed rig. "Installed" means wired in the file, not trusted:
 Codex skips a hook nobody has approved, and keys approvals by the hook's position, so a gate re-added after an
 Orca rewrite may need approving again in the Codex TUI.
 

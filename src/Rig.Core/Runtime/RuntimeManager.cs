@@ -123,6 +123,13 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
     /// <summary>The fixed-path clone of the current copy under <paramref name="root"/>.</summary>
     public static string LaunchFolder(string root) => Path.Join(root, LaunchName);
 
+    /// <summary>
+    /// The commit of the copy whose <see cref="PublishedFolder"/> is <paramref name="publishedFolder"/>, such as a running
+    /// rig's <see cref="AppContext.BaseDirectory"/>; null for a build in a checkout, which has no <c>installed.json</c>.
+    /// </summary>
+    public static string? CopySha(string publishedFolder) =>
+        Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(publishedFolder)) is { } copy ? ReadInstalled(copy).Sha : null;
+
     /// <summary>Whether <paramref name="path"/> belongs to an installed copy rather than a checkout.</summary>
     public static bool RunningCopy(string path, string root) =>
         PathResolution.IsUnder(PathResolution.Resolve(path), PathResolution.Resolve(root));

@@ -112,6 +112,8 @@ internal static class Program
         // The factory GitHub App. Redirects are off so the app JWT is not sent on to another host.
         using var factoryHandler = new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true };
         using var factoryHttp = new HttpClient(factoryHandler) { Timeout = TimeSpan.FromSeconds(60) };
+        // `rig runtime` asks the local web host which copy it runs; a host that does not answer in 2 s counts as not running.
+        using var webStatus = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         var vercel = new Rig.Core.Governance.VercelApi(vercelHttp, new Rig.Core.Governance.VercelToken(Environment.GetEnvironmentVariable, home, proc, TimeProvider.System).ResolveAsync);
         var otelPaths = new OtelPaths(AppData.Current());
         var detached = OperatingSystem.IsWindows() ? (IDetachedStart)new WindowsDetachedStart() : new UnixDetachedStart(proc);
@@ -300,7 +302,8 @@ internal static class Program
                                 () => !Console.IsInputRedirected && !Console.IsOutputRedirected,
                                 Console.In,
                                 TimeSpan.FromSeconds(3))
-                            : null),
+                            : null,
+                        new WebStatusProbe(webStatus, Rig.Core.Tools.ServiceTarget.Web.DefaultPort ?? 8090).ReadAsync),
                     Console.Out).Build,
                 () => tools.Build(),
                 () => MailHandler.Build(

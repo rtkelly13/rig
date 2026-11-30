@@ -51,6 +51,7 @@ public sealed class HostRoutesTests : IAsyncLifetime
         Assert.Equal(_host!.Address.Port, (int?)body["port"]);
         Assert.True((bool?)body["is_preview"]);
         Assert.Equal(Path.Join(_tree.Root, "rig.db"), (string?)body["db_path"]);
+        Assert.True(body.AsObject().ContainsKey("sha")); // null from a checkout, but present, so an older host is told apart
         AssertOpenJson(response);
     }
 
