@@ -132,6 +132,48 @@ public sealed class ChromeMacTests
     }
 
     [Fact]
+    public void Plan_windows_pairs_native_metadata_from_one_snapshot()
+    {
+        var jxa = new ScriptedJxa().Snapshot(Snapshot(RawWindow()));
+
+        var tab = Assert.Single(Assert.Single(Over(jxa).PlanWindows()).Tabs);
+
+        Assert.DoesNotContain(MacRead.MetadataUnavailable, tab.Alerts);
+        Assert.Equal(128, tab.MemoryMb);
+        Assert.Equal(1, jxa.SnapshotCount);
+    }
+
+    [Fact]
+    public void Plan_windows_is_empty_when_Chrome_is_not_running()
+    {
+        var jxa = new ScriptedJxa().Snapshot(Snapshot());
+
+        Assert.Empty(Over(jxa).PlanWindows());
+        Assert.Equal(1, jxa.SnapshotCount);
+    }
+
+    [Fact]
+    public void List_windows_brackets_the_accessibility_read_with_a_second_snapshot()
+    {
+        var jxa = new ScriptedJxa().Snapshot(Snapshot(RawWindow())).Snapshot(Snapshot(RawWindow()));
+
+        _ = Assert.Single(Over(jxa).ListWindows());
+
+        Assert.Equal(2, jxa.SnapshotCount);
+    }
+
+    [Fact]
+    public void List_windows_without_accessibility_takes_one_snapshot()
+    {
+        _api.IsTrusted = false;
+        var jxa = new ScriptedJxa().Snapshot(Snapshot(RawWindow()));
+
+        _ = Assert.Single(Over(jxa).ListWindows());
+
+        Assert.Equal(1, jxa.SnapshotCount);
+    }
+
+    [Fact]
     public void List_windows_is_empty_when_Chrome_is_not_running()
     {
         var (mac, _) = Over(_api, Snapshot());
@@ -771,6 +813,8 @@ public sealed class ChromeMacTests
         Assert.True(outcome.Grouped);
         Assert.Equal("created", outcome.Detail);
         Assert.True(renamed);
+        // Each live read before and after activation is one bracketed pair, not a full listing and then a pair.
+        Assert.Equal(13, jxa.SnapshotCount);
     }
 
     [Fact]

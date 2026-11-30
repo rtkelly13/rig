@@ -34,6 +34,7 @@ public sealed class OrganiseRunnerTests : IDisposable
     private long _foreground;
     private IReadOnlyList<ChromeWindow> _windows = [];
     private Func<IReadOnlyList<ChromeWindow>>? _read;
+    private Func<IReadOnlyList<ChromeWindow>>? _plan;
 
     public void Dispose() => _temp.Dispose();
 
@@ -47,7 +48,8 @@ public sealed class OrganiseRunnerTests : IDisposable
         _desktops,
         () => _foreground,
         _presence,
-        (_, _) => new Dictionary<string, string>());
+        (_, _) => new Dictionary<string, string>(),
+        _plan);
 
     private OrganiseRunner Runner() => new(
         Session(),
@@ -106,6 +108,30 @@ public sealed class OrganiseRunnerTests : IDisposable
 
     private static IReadOnlyList<string> TracedPhases(IReadOnlyList<Activity> stopped) =>
         [.. stopped.Where(activity => activity.OperationName == "chrome_tabs.read_windows").Select(activity => (string)activity.GetTagItem("read.phase")!)];
+
+    [Theory]
+    [InlineData(true, "plan")]
+    [InlineData(false, "acting")]
+    public async Task Only_a_dry_run_plans_from_the_platforms_plan_read(bool dryRun, string expected)
+    {
+        _windows = [Window(W1, Profile, 1, Tab(Handbook, selected: true))];
+        var reads = new List<string>();
+        _read = () =>
+        {
+            reads.Add("acting");
+            return _windows;
+        };
+        _plan = () =>
+        {
+            reads.Add("plan");
+            return _windows;
+        };
+
+        _ = await Runner().RunAsync(Options(dryRun: dryRun), TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, reads[0]);
+        Assert.DoesNotContain(dryRun ? "acting" : "plan", reads);
+    }
 
     [Fact]
     public async Task A_dry_run_plans_both_passes_and_changes_nothing()

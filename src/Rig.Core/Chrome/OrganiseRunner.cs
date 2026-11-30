@@ -166,7 +166,7 @@ public sealed class OrganiseRunner(
     {
         var started = time.GetTimestamp();
         var unattended = UnattendedGroupingFor();
-        var windows = ChromeReads.Read(chrome.ReadWindows, options.Profile, "initial");
+        var windows = ChromeReads.Read(options.DryRun ? chrome.ReadForPlan : chrome.ReadWindows, options.Profile, "initial");
         if (options.Unattended && unattended.SkipIfLive(windows, run))
         {
             return new OrganiseResult(false, "skipped_live");

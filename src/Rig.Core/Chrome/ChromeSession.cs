@@ -9,6 +9,10 @@ namespace Rig.Core.Chrome;
 /// <param name="Foreground">The window with the focus.</param>
 /// <param name="Presence">Whether the user is on a call or the session is locked.</param>
 /// <param name="HostsByTitle">A profile's hosts for these titles, from its history.</param>
+/// <param name="PlanWindows">
+/// Reads every window for a plan nothing will act on (a dry run, a listing), where the platform has a cheaper read than
+/// <paramref name="ReadWindows"/>; null when it has not.
+/// </param>
 public sealed record ChromeSession(
     Func<IReadOnlyList<ChromeWindow>> ReadWindows,
     IChromeTabActions Actions,
@@ -17,4 +21,9 @@ public sealed record ChromeSession(
     IChromeDesktops Desktops,
     Func<long> Foreground,
     IPresence Presence,
-    Func<string, IReadOnlyCollection<string>, IReadOnlyDictionary<string, string>> HostsByTitle);
+    Func<string, IReadOnlyCollection<string>, IReadOnlyDictionary<string, string>> HostsByTitle,
+    Func<IReadOnlyList<ChromeWindow>>? PlanWindows = null)
+{
+    /// <summary>Reads every window for a plan nothing will act on: <see cref="PlanWindows"/>, else <see cref="ReadWindows"/>.</summary>
+    public Func<IReadOnlyList<ChromeWindow>> ReadForPlan => PlanWindows ?? ReadWindows;
+}

@@ -528,7 +528,7 @@ internal sealed class ChromeTabsCommand(
     {
         var started = time.GetTimestamp();
         var session = chrome.Open();
-        var windows = FilterProfile(session.ReadWindows(), options.Profile);
+        var windows = FilterProfile((options.DryRun ? session.ReadForPlan : session.ReadWindows)(), options.Profile);
         if (options.Unattended && !options.DryRun && Unattended.LiveCall(session.Presence, windows) is { } live)
         {
             Say($"Skipped: {live}; left everything for the next run");
@@ -639,7 +639,7 @@ internal sealed class ChromeTabsCommand(
     {
         var started = time.GetTimestamp();
         var session = chrome.Open();
-        var windows = FilterProfile(session.ReadWindows(), profile);
+        var windows = FilterProfile((dryRun ? session.ReadForPlan : session.ReadWindows)(), profile);
         var current = session.Desktops.Current();
         var plan = GroupRunner.Plan(ChromeWindow.ScreenOrder(windows, current), current, minSize, thisDesktop, session.HostsByTitle, chrome.Owners());
         SayAll(TabPlanText.Groups(plan));
@@ -698,7 +698,7 @@ internal sealed class ChromeTabsCommand(
     private int ListTabs(ChromeTabsDriver chrome, string? profile, bool prsOnly, bool json)
     {
         var started = time.GetTimestamp();
-        var windows = FilterProfile(chrome.Open().ReadWindows(), profile);
+        var windows = FilterProfile(chrome.Open().ReadForPlan(), profile);
         var elapsed = time.GetElapsedTime(started);
         if (json)
         {
@@ -734,7 +734,7 @@ internal sealed class ChromeTabsCommand(
 
     private async Task<int> RankTabs(ChromeTabsDriver chrome, string? profile, bool github, int? limit, bool json, CancellationToken cancellationToken)
     {
-        var windows = FilterProfile(chrome.Open().ReadWindows(), profile);
+        var windows = FilterProfile(chrome.Open().ReadForPlan(), profile);
         var resolution = github
             ? await PrResolver.ResolveAsync(chrome.GitHub, PrPrune.PrTabs(windows).Select(item => item.Pr).Distinct(), cancellationToken: cancellationToken).ConfigureAwait(false)
             : Resolution.Empty;
