@@ -1,0 +1,29 @@
+{
+  "build_slots": 1,
+  "grace_seconds": 45,
+  "wrappers": [
+    "nice(\\s+-n\\s*-?\\d+)?",
+    "time",
+    "env",
+    "command",
+    "exec",
+    "uv\\s+run(\\s+--?[\\w-]+(=\\S+)?)*",
+    "npx",
+    "(pnpm|npm|yarn|bun)\\s+exec"
+  ],
+  "heavy_commands": [
+    "dotnet\\s+(build|test|publish|pack|run|format)\\b",
+    "(python3?\\s+-m\\s+)?pytest\\b",
+    "vitest\\b",
+    "(pnpm|npm|yarn|bun)\\s+(run\\s+)?(build|test)\\b",
+    "cargo\\s+(build|test)\\b",
+    "rig\\s+status\\b.*--tests\\b"
+  ],
+  "build_processes": [
+    "^dotnet(\\.exe)?\\s+(build|test|publish|pack|format)\\b",
+    "^pytest(\\.exe)?(\\s|$)",
+    "^python[\\d.]*(\\.exe)?\\s+(-\\S+\\s+)*(-m\\s+pytest|\\S*[/\\\\]pytest(\\.exe)?)(\\s|$)",
+    "^(node(\\.exe)?\\s+\\S*[/\\\\])?vitest(\\.\\S*)?(\\s|$)",
+    "^cargo(\\.exe)?\\s+(build|test)\\b"
+  ]
+}
