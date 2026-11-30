@@ -262,7 +262,8 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.StartsWith($"Dry run: would merge defaults into {Opencode}\n", output, StringComparison.Ordinal);
-        Assert.False(File.Exists(Opencode));
+        Assert.Contains($"Installing the OpenCode build-gate file at {BuildGateHarnesses.OpencodeFiles(_home.Path)[1].Path}\n", output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Join(_home.Path, ".config", "opencode")));
     }
 
     [Fact]
@@ -369,10 +370,12 @@ public sealed class DevenvCommandTests : IDisposable
         var (code, output, _) = await InvokeAsync(null, ["agy", "--dry-run"]);
 
         Assert.Equal(0, code);
+        var script = BuildGateHarnesses.AgyScriptPath(_home.Path);
         Assert.Equal(
-            $"Created AGY global context at {target}\nDry run: no changes written.\nAntigravity is not set up here ({Path.Join(_home.Path, ".gemini")} is missing), so the build gate is skipped\n",
+            $"Created AGY global context at {target}\nDry run: no changes written.\n" +
+            $"Installing the Antigravity build-gate file at {script}\n  + {BuildGateHarnesses.AgyName}.PreToolUse: {BuildGateHook.Command(script, 8090)}\nDry run: no changes written.\n",
             output);
-        Assert.False(File.Exists(target));
+        Assert.False(Directory.Exists(Path.Join(_home.Path, ".gemini")));
     }
 
     [Fact]

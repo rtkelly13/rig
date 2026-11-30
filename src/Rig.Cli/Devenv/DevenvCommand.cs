@@ -434,7 +434,8 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             return 1;
         }
 
-        if (OpencodeDefaults.Merge(existing) is not { } merged)
+        var merged = OpencodeDefaults.Merge(existing);
+        if (merged is null)
         {
             output.WriteLine($"✓ OpenCode config already configured: {path}");
         }
@@ -452,7 +453,8 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             output.WriteLine($"✓ Configured OpenCode default settings at {path}");
         }
 
-        return WireGate("OpenCode", dryRun, Path.Join(home, ".config", "opencode"), BuildGateHarnesses.OpencodeFiles(home), null, null) == 0 ? Project("opencode", dryRun, home) : 1;
+        var gate = WireGate("OpenCode", dryRun, Path.Join(home, ".config", "opencode"), BuildGateHarnesses.OpencodeFiles(home), null, null, creates: merged is not null);
+        return gate == 0 ? Project("opencode", dryRun, home) : 1;
     }
 
     // The build gate in Codex's hooks.json. Codex runs a new or changed hook only once it is approved, so say so.
@@ -471,10 +473,11 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     }
 
     // Installs the gate's files, scripts before the config that runs them so a hook never points at nothing, then merges
-    // the config; 1 when the config is unreadable or a write fails. A harness whose folder is absent is not set up here.
-    private int WireGate(string harness, bool dryRun, string folder, IReadOnlyList<GateFile> files, string? config, Func<JsonObject, IReadOnlyList<string>>? merge)
+    // the config; 1 when the config is unreadable or a write fails. A harness whose folder is absent is not set up here,
+    // unless an earlier step of this run creates it (creates), which a dry run only plans.
+    private int WireGate(string harness, bool dryRun, string folder, IReadOnlyList<GateFile> files, string? config, Func<JsonObject, IReadOnlyList<string>>? merge, bool creates = false)
     {
-        if (!Directory.Exists(folder))
+        if (!Directory.Exists(folder) && !creates)
         {
             output.WriteLine($"{harness} is not set up here ({folder} is missing), so the build gate is skipped");
             return 0;
@@ -555,7 +558,8 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             Path.Join(home, ".gemini"),
             [new GateFile(script, BuildGateHook.Hook.Bundled)],
             BuildGateHarnesses.AgyHooksPath(home),
-            hooks => BuildGateHarnesses.MergeAgy(hooks, GateCommand(script)));
+            hooks => BuildGateHarnesses.MergeAgy(hooks, GateCommand(script)),
+            creates: merge.Action != AgyRulesAction.Unchanged);
     }
 
     // The estate-wide AGENTS.md: only the marked block is managed. 1 when the write fails.
