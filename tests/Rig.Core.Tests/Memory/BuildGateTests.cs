@@ -27,6 +27,11 @@ public sealed class BuildGateTests
     [InlineData("grep -rn 'dotnet build' docs")]
     [InlineData("git commit -m \"run dotnet test first\"")]
     [InlineData("dotnet --info")]
+    [InlineData("rg 'dotnet build|dotnet test' docs")]
+    [InlineData("echo \"note; dotnet build\"")]
+    [InlineData("git commit -m 'fix: dotnet test && cargo build'")]
+    [InlineData("echo \"unbalanced; dotnet build")]
+    [InlineData("bash -lc 'echo dotnet build'")]
     public void Commands_that_are_not_builds_pass_without_a_slot(string command)
     {
         _ = _probe.Add(10, 1, Dotnet, 900, "build other.slnx");
@@ -47,6 +52,14 @@ public sealed class BuildGateTests
     [InlineData("(cd tools/image-drift && uv sync && uv run ruff check . && uv run pytest)")]
     [InlineData("uv run --frozen python -m pytest -q")]
     [InlineData("rig status --tests")]
+    [InlineData("bash -lc \"cd x && dotnet test\"")]
+    [InlineData("/bin/zsh -c 'uv run pytest -q'")]
+    [InlineData("bash -lc cd x && dotnet test")]
+    [InlineData("echo \"$(dotnet build)\"")]
+    [InlineData("echo \"built: `cargo build`\"")]
+    [InlineData("x=$(dotnet test)")]
+    [InlineData("if true; then dotnet build; fi")]
+    [InlineData("echo 'a' && dotnet build")]
     public void Builds_and_test_runs_are_heavy(string command) => Assert.True(BuildGateRules.Default().IsHeavy(command));
 
     [Fact]
