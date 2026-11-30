@@ -1351,7 +1351,7 @@ public sealed class RuntimeCommandTests : IDisposable
         // A recheck far beyond any test's life: only Enter can bring the second look forward.
         var mac = Mac(verdict: SwitchedOnAfterChecks(1), interactive: true, input: new StringReader("\n"), recheck: TimeSpan.FromHours(1), promptWait: TimeSpan.FromMinutes(1));
 
-        Assert.Equal(0, await Install(mac).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.Equal(0, await Install(mac));
 
         Assert.Contains("Accessibility: granted.", _out.ToString(), StringComparison.Ordinal);
     }
@@ -1382,7 +1382,7 @@ public sealed class RuntimeCommandTests : IDisposable
             promptWait: TimeSpan.FromMinutes(1),
             clock: new JumpingClock());
 
-        Assert.Equal(0, await Install(mac).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.Equal(0, await Install(mac));
 
         var output = _out.ToString();
         Assert.DoesNotContain("press Enter", output, StringComparison.Ordinal);

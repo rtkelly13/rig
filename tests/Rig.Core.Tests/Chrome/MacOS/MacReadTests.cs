@@ -478,6 +478,22 @@ public sealed class MacReadTests
     }
 
     [Fact]
+    public void With_one_profile_a_guest_avatar_known_by_its_identifier_is_still_unknown()
+    {
+        var guest = new AxNode(Role: "AXGroup", Children: [new AxNode(Role: "AXButton", Title: "Guest", Identifier: "AvatarToolbarButton")]);
+        var node = AxWindow() with { Children = [CapturedToolbar(avatar: null), guest, AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], WorkProfile).ProfileDir);
+    }
+
+    [Fact]
+    public void A_guest_window_matches_no_profile_even_one_named_Guest()
+    {
+        var profiles = new Dictionary<string, ProfileInfo> { ["Profile 4"] = new ProfileInfo("Guest") };
+        var node = AxWindow() with { Children = [CapturedToolbar("Guest"), AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], profiles).ProfileDir);
+    }
+
+    [Fact]
     public void With_several_profiles_a_window_without_an_avatar_is_unknown()
     {
         var node = AxWindow() with { Children = [CapturedToolbar("Somebody else"), AxWindow().Children[1]] };

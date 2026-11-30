@@ -428,7 +428,8 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
 
     // Waits for the switch by asking a fresh --check job every Recheck, or at once when Enter is pressed, until rig is
     // trusted or PromptWait runs out. macOS caches a process's trust for its life, so only a new process sees the grant.
-    // The terminal is read on its own task, so the wait never blocks on it; at end of input it waits on the clock alone.
+    // The terminal is read on its own thread, so the wait never blocks on it; at end of input it waits on the clock alone.
+    // No wait or check runs past PromptWait, and a lingering job reported by any check is kept, not cleared by a later one.
     private async Task<AccessibilityAnswer> AwaitGrantAsync(RuntimeMac mac, string rig, CancellationToken cancellationToken)
     {
         await output.WriteLineAsync(
@@ -438,10 +439,10 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         var until = host.Clock.GetUtcNow() + mac.PromptWait;
         var enter = ReadLineAsync(mac.Input);
         var answer = new AccessibilityAnswer(AccessibilityState.Untrusted, string.Empty, null);
-        while (host.Clock.GetUtcNow() < until)
+        while (until - host.Clock.GetUtcNow() is var remaining && remaining > TimeSpan.Zero)
         {
             using var tick = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var delay = Task.Delay(mac.Recheck, host.Clock, tick.Token);
+            var delay = Task.Delay(remaining < mac.Recheck ? remaining : mac.Recheck, host.Clock, tick.Token);
             Task[] waits = enter is null ? [delay] : [delay, enter];
             var woke = await Task.WhenAny(waits).ConfigureAwait(false);
             await tick.CancelAsync().ConfigureAwait(false);
@@ -456,7 +457,14 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
                 }
             }
 
-            answer = await HandoffAsync(mac, rig, AccessibilityHandoff.CheckMode, CheckWait, cancellationToken).ConfigureAwait(false);
+            var left = until - host.Clock.GetUtcNow();
+            if (left <= TimeSpan.Zero)
+            {
+                break;
+            }
+
+            var next = await HandoffAsync(mac, rig, AccessibilityHandoff.CheckMode, left < CheckWait ? left : CheckWait, cancellationToken).ConfigureAwait(false);
+            answer = next with { Lingering = next.Lingering ?? answer.Lingering };
             if (answer.State == AccessibilityState.Trusted)
             {
                 return answer;
@@ -466,8 +474,29 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         return answer;
     }
 
-    // One line of the terminal, read off this thread: Console.In blocks, even through its async methods.
-    private static Task<string?> ReadLineAsync(TextReader input) => Task.Run(input.ReadLine);
+    // One line of the terminal, read on a dedicated background thread: Console.In blocks, even through its async methods,
+    // and a pool thread parked on it would starve the pool. A closed or failed terminal reads as end of input.
+    private static Task<string?> ReadLineAsync(TextReader input)
+    {
+        var line = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                line.SetResult(input.ReadLine());
+            }
+            catch (Exception error) when (error is IOException or ObjectDisposedException)
+            {
+                line.SetResult(null);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "rig-terminal",
+        };
+        reader.Start();
+        return line.Task;
+    }
 
     private async Task<AccessibilityAnswer> HandoffAsync(RuntimeMac mac, string rig, string mode, TimeSpan deadline, CancellationToken cancellationToken)
     {
