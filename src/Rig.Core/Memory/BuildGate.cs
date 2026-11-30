@@ -41,7 +41,9 @@ public sealed record GateAnswer(GateVerdict Verdict, string Reason, int Running,
 /// <para>Nothing is released explicitly. The hook that asks exits before its build starts, and a background or
 /// crashed build never says it finished, so a slot is taken by a build process visible to <see cref="IMemoryProbe"/>,
 /// or by a grant younger than the grace period, which covers the moment between the grant and the process appearing.
-/// A restart of the host loses only those grants.</para>
+/// A grant ends early once a build process appears that was not running when it was granted, the oldest grant first,
+/// so a build is not counted twice. Work a command does before its build that outlasts the grace period runs without
+/// a slot. A restart of the host loses only those grants.</para>
 /// <para>While memory pressure is critical nothing is granted, whatever the slots say.</para>
 /// <para>Askers are served in the order they first asked. One that stops asking leaves the queue after
 /// <see cref="StaleAfter"/>.</para>
@@ -60,6 +62,7 @@ public sealed class BuildGate
     private readonly Lock _gate = new();
     private readonly List<Grant> _grants = [];
     private readonly List<Waiter> _waiters = [];
+    private readonly HashSet<int> _claimed = [];
     private (DateTimeOffset At, MemorySnapshot Snapshot)? _snapshot;
 
     /// <summary>A gate that lets <paramref name="slots"/> builds run at once.</summary>
@@ -108,6 +111,7 @@ public sealed class BuildGate
 
             var snapshot = Snapshot(now);
             var running = _rules.RunningBuilds(snapshot.Processes);
+            Hand(running);
             var free = Slots - running.Count - _grants.Count;
             var place = _waiters.FindIndex(entry => entry.Ticket == request.Ticket);
             if (snapshot.System.Pressure == PressureLevel.Critical)
@@ -118,7 +122,7 @@ public sealed class BuildGate
             if (place < free)
             {
                 _waiters.RemoveAt(place);
-                _grants.Add(new Grant(request.Ticket, request.Session, request.Command, now));
+                _grants.Add(new Grant(request.Ticket, request.Session, request.Command, now, running.Select(process => process.Pid).ToHashSet()));
                 return Answer(GateVerdict.Granted, string.Empty, running);
             }
 
@@ -134,6 +138,7 @@ public sealed class BuildGate
             var now = _clock.GetUtcNow();
             Prune(now);
             var running = _rules.RunningBuilds(Snapshot(now).Processes);
+            Hand(running);
             return Answer(GateVerdict.None, running.Count + _grants.Count >= Slots ? Busy(running, 0) : string.Empty, running);
         }
     }
@@ -159,6 +164,18 @@ public sealed class BuildGate
         _ = _waiters.RemoveAll(waiter => now - waiter.LastSeen >= StaleAfter);
     }
 
+    // Each build that was not running when a grant was made ends the oldest such grant: the build now holds the slot.
+    private void Hand(IReadOnlyList<ProcessUsage> running)
+    {
+        var pids = running.Select(process => process.Pid).ToHashSet();
+        _claimed.IntersectWith(pids);
+        var ended = pids.Except(_claimed).Order().Aggregate(
+            new List<Grant>(),
+            (taken, pid) => _grants.FirstOrDefault(grant => !grant.Running.Contains(pid) && !taken.Contains(grant)) is { } grant ? [.. taken, grant] : taken);
+        _claimed.UnionWith(pids);
+        _ = _grants.RemoveAll(ended.Contains);
+    }
+
     private MemorySnapshot Snapshot(DateTimeOffset now)
     {
         if (_snapshot is { } cached && now - cached.At < SnapshotAge)
@@ -171,7 +188,7 @@ public sealed class BuildGate
         return snapshot;
     }
 
-    private sealed record Grant(string Ticket, string Session, string Command, DateTimeOffset At);
+    private sealed record Grant(string Ticket, string Session, string Command, DateTimeOffset At, IReadOnlySet<int> Running);
 
     private sealed record Waiter(string Ticket, DateTimeOffset FirstSeen, DateTimeOffset LastSeen);
 }

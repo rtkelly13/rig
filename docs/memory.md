@@ -54,7 +54,10 @@ gate stops that by giving builds a fixed number of slots. Each agent harness run
   Every other command passes at once.
 - **What takes a slot.** A running build process (`build_processes`; a build's own children count with
   it, and lingering MSBuild nodes and compiler servers do not), or a grant from the last `grace_seconds`.
-  The hook cannot say when its build ends, so the host derives that from the process list.
+  The hook cannot say when its build ends, so the host derives that from the process list. A grant ends
+  early once a build process appears that was not running when it was granted, so a build is not counted
+  twice. A command whose work before its build outlasts `grace_seconds` (a slow `git pull; dotnet build`)
+  runs that build without a slot; raise `grace_seconds` if that matters on a machine.
 - **Waiting.** While every slot is taken, or memory pressure is critical, the hook asks again every five
   seconds and keeps its place in the queue. A waiter that stops asking for 20 seconds loses its place.
   After ten minutes the hook blocks the command, with a reason that names what holds the slots.
