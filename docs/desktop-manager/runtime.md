@@ -54,11 +54,34 @@ Copies are plain directories, not git worktrees, so they never hold a branch and
    A failure leaves `current` where it was and removes the new copy.
 1. Write `installed.json`, repoint `current`, record the old copy as previous and
    remove anything older. A copy still in use is left and removed by a later install.
+1. Refresh the files rig keeps outside the copy (see [Refreshing the shared files](#refreshing-the-shared-files)).
 
 Repointing `current` doesn't stop a run in progress. The repo's own code resolves
 to the old copy's real path, which stays on disk as the previous copy. A library
 the run first imports after the switch is found through `current`, so it comes
 from the new copy.
+
+## Refreshing the shared files
+
+A copy also carries files rig writes into each agent harness's home: the Claude Code settings
+baseline and permissions policy, and the [build gate](../memory.md#build-gate) hook in Claude Code,
+Codex, Antigravity and OpenCode. A new copy changes nothing there by itself, so after switching,
+install and rollback run the `current` copy's own rig:
+
+```bash
+rig devenv claude     # then codex, agy and opencode, in that order
+rig tools install web # only when the web host runs an older copy
+```
+
+Each prints under a `── rig <command>` line. The web host reads its copy's sha once at startup and
+reports it in `GET /api/status`, so a host that is still running an older copy (or a host too old to
+report one) is restarted through `tools install web`. A host started from a checkout reports a null
+sha and is left alone, as is a port nobody answers on.
+
+A step that fails is printed with its exit code and error, and the install exits 1, but the new copy
+stays current: rerun the named command once its cause is fixed. `rig runtime doctor` and `rig doctor`
+report anything still out of date. The harness steps are the four gate-owning ones only; `rig devenv ai`
+still does the rest (browser profiles, Obsidian plugins, skills).
 
 ## Pointing the tasks at `current`
 
@@ -132,7 +155,7 @@ that starts any other `rig`.
 `rig runtime doctor` lists every runtime finding, each with the command that resolves it, in the shape
 `rig estate doctor` uses. `--json` prints them as `{root, platform, issues, findings: [{id, severity,
 subject, message, fix, install_fixes}]}`. It exits 1 while any finding above `info` is open. Off macOS
-the only check is whether anything is installed.
+the only checks are whether anything is installed and which copy the web host runs.
 
 | Check | Severity | Fix |
 |---|---|---|
@@ -148,6 +171,8 @@ the only check is whether anything is installed.
 | `accessibility-unknown`: the check gave no verdict | warn | rerun the doctor; check the launch copy starts |
 | `accessibility-unchecked`: the launch copy is too old to answer | info | `rig runtime install` |
 | `accessibility-job-lingering`: booting the check's job out took over 10s | warn | the `launchctl bootout` it names |
+| `web-stale`: the web host on port 8090 runs another copy, or is too old to say which | warn | `rig runtime install` |
+| `web-checkout`: the web host runs from a checkout, not a runtime copy | info | `rig tools install web` |
 
 The doctor is read-only, and the command policy lets agents run it without asking. It never signs,
 writes a LaunchAgent or prompts. Its Accessibility check only reads trust.
@@ -169,9 +194,12 @@ leaves alone anything already right:
 4. When the launch copy lacks Accessibility, an install from a terminal has macOS ask (below) and waits
    for the switch. With no terminal it prints one line saying to rerun it from one.
 
+Then, on every platform, it refreshes the shared files as [above](#refreshing-the-shared-files),
+which clears `web-stale`.
+
 It ends with a `Fixed:` line for each finding it cleared, then `Runtime: no open findings.` or
 `Remaining (n):` and the table of what is left. Remaining findings do not fail the install. It exits 1
-only when the install itself, signing or signing setup failed.
+only when the install itself, signing, signing setup or a refresh step failed.
 
 ### Asking for Accessibility
 

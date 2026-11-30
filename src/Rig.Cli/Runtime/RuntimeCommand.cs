@@ -21,7 +21,17 @@ namespace Rig.Cli.Runtime;
 /// <param name="Clock">The clock <c>installed.json</c> stamps its time with.</param>
 /// <param name="MacOS">Whether copies are signed with the local identity and cloned to the fixed launch folder.</param>
 /// <param name="Mac">What signing, LaunchAgents and Accessibility need on macOS; null elsewhere.</param>
-internal sealed record RuntimeHost(string Root, string Checkout, string Home, bool Windows, IProc Proc, TimeProvider Clock, bool MacOS = false, RuntimeMac? Mac = null);
+/// <param name="ReadWeb">Asks the production web host which copy it runs; null when nothing answers. Null to not ask.</param>
+internal sealed record RuntimeHost(
+    string Root,
+    string Checkout,
+    string Home,
+    bool Windows,
+    IProc Proc,
+    TimeProvider Clock,
+    bool MacOS = false,
+    RuntimeMac? Mac = null,
+    Func<CancellationToken, Task<RunningWeb?>>? ReadWeb = null);
 
 /// <summary>What <c>rig runtime</c> uses on macOS.</summary>
 /// <param name="Launchd">Resolves the user's GUI launchd domain, once it is needed.</param>
@@ -57,6 +67,12 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
     // Beyond the prompt's own wait: launchd starting the job, and rig starting.
     private static readonly TimeSpan HandoffSlack = TimeSpan.FromSeconds(30);
 
+    // The harnesses whose files `rig devenv` installs from a copy, so each copy brings its own.
+    private static readonly string[] Harnesses = ["claude", "codex", "agy", "opencode"];
+
+    // How long one refresh step may run.
+    private static readonly TimeSpan StepTimeout = TimeSpan.FromMinutes(2);
+
     /// <summary>The <c>runtime</c> command, with install, rollback, status and doctor.</summary>
     public Command Build()
     {
@@ -81,16 +97,23 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             + "The copy it replaces is kept for rollback.\n\n"
             + "On macOS it then fixes what `rig runtime doctor` finds that it can: from a terminal it sets up the local signing identity "
             + "(macOS asks for your password once) and has macOS ask for Accessibility; it signs the launch copy, and points installed rig "
-            + "LaunchAgents at it. Anything already right is left alone. It ends with what it fixed and what remains.") { installRef, repo, fetch, noFetch };
+            + "LaunchAgents at it. Anything already right is left alone.\n\n"
+            + "Then the new copy's rig refreshes the files it installs into each agent harness (`rig devenv claude`, `codex`, `agy` and "
+            + "`opencode`: the hooks, the Claude settings baseline and the OpenCode policy), and restarts the web host when it is running an "
+            + "older copy. A failure there exits 1 but keeps the copy. It ends with what it fixed and what remains.") { installRef, repo, fetch, noFetch };
         install.SetAction((parsed, cancellationToken) => InstallAsync(parsed.GetValue(installRef)!, parsed.GetValue(repo), !parsed.GetValue(noFetch), cancellationToken));
 
-        var rollback = new Command("rollback", "Point the scheduled tasks back at the previous copy (and keep the current one as the new previous).");
-        rollback.SetAction(_ => Rollback());
+        var rollback = new Command(
+            "rollback",
+            "Point the scheduled tasks back at the previous copy (and keep the current one as the new previous), then refresh the harness files "
+            + "and restart the web host from it, as install does.");
+        rollback.SetAction((_, cancellationToken) => RollbackAsync(cancellationToken));
 
         var json = new Option<bool>("--json") { Description = "Print the findings as JSON." };
         var doctor = new Command(
             "doctor",
             "Every runtime finding, each with the command that resolves it. Read-only: it never signs, prompts or reloads anything. "
+            + "Everywhere: whether the web host runs the current copy. "
             + "On macOS: the signing identity, the launch copy, installed rig LaunchAgents and the launch copy's Accessibility. "
             + "Exit codes: 0 no open issues, 1 an issue is open.") { json };
         doctor.SetAction((parsed, cancellationToken) => DoctorAsync(parsed.GetValue(json), cancellationToken));
@@ -171,8 +194,40 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
 
         var after = await ConvergeAsync(cancellationToken).ConfigureAwait(false);
         ReportOutcome([.. before, .. after.Acted], after.Remaining);
-        return exit;
+        return exit != 0 ? exit : after.Refreshed ? 0 : 1;
     }
+
+    // Has the current copy's own rig refresh each harness's files and restart a web host left on an older copy. The copy
+    // runs it, not this process, which may be the copy it replaced or a checkout. False when a step failed; the copy stays.
+    private async Task<bool> RefreshAsync(RuntimeFacts found, CancellationToken cancellationToken)
+    {
+        var rig = RuntimeManager.Published(RuntimeManager.CurrentLink(host.Root), "rig", host.Windows);
+        var restart = RuntimeDoctor.Plan(found).Any(finding => finding.Id == RuntimeDoctor.WebStale);
+        IReadOnlyList<string[]> lines = [.. Harnesses.Select(harness => new[] { "devenv", harness }), .. restart ? [new[] { "tools", "install", "web" }] : Array.Empty<string[]>()];
+        var refreshed = true;
+        foreach (var line in lines)
+        {
+            refreshed &= await StepAsync(rig, line, cancellationToken).ConfigureAwait(false);
+        }
+
+        return refreshed;
+    }
+
+    private async Task<bool> StepAsync(string rig, string[] line, CancellationToken cancellationToken)
+    {
+        var command = $"rig {string.Join(' ', line)}";
+        await output.WriteLineAsync($"── {command}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        var ran = await host.Proc.RunAsync(new ProcRequest([rig, .. line]) { Timeout = StepTimeout }, cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(ran.Out.AsMemory(), cancellationToken).ConfigureAwait(false);
+        if (ran.Code == 0)
+        {
+            return true;
+        }
+
+        await output.WriteLineAsync($"! {command} failed (exit {ran.Code}): {ran.Err.Trim()}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        return false;
+    }
+
 
     // Builds and points to the copy, setting up signing first when a person is here. The exit code, and the findings from
     // before it acted; no findings when it stopped short.
@@ -223,29 +278,28 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
 
     // After the copy is in place: points installed agents at the launch copy and, from a terminal, has macOS ask for
     // Accessibility. Returns what it found before acting, and what remains.
-    private async Task<(IReadOnlyList<RuntimeFinding> Acted, IReadOnlyList<RuntimeFinding> Remaining)> ConvergeAsync(CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<RuntimeFinding> Acted, IReadOnlyList<RuntimeFinding> Remaining, bool Refreshed)> ConvergeAsync(CancellationToken cancellationToken)
     {
-        var found = await WithAccessibilityAsync(Gather(), cancellationToken).ConfigureAwait(false);
+        var found = await WithAccessibilityAsync(await WithWebAsync(Gather(), cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         var acted = RuntimeDoctor.Plan(found);
-        if (host.Mac is not { } mac)
-        {
-            return (acted, acted);
-        }
-
-        await RepointAsync(mac, found, cancellationToken).ConfigureAwait(false);
         var accessibility = new AccessibilityAnswer(found.Accessibility, found.AccessibilityDetail, found.LingeringJob);
-        if (found.Accessibility == AccessibilityState.Untrusted && found.Launch is { } launch)
+        if (host.Mac is { } mac)
         {
-            accessibility = await RequestAccessibilityAsync(mac, launch.Rig, cancellationToken).ConfigureAwait(false);
+            await RepointAsync(mac, found, cancellationToken).ConfigureAwait(false);
+            if (found.Accessibility == AccessibilityState.Untrusted && found.Launch is { } launch)
+            {
+                accessibility = await RequestAccessibilityAsync(mac, launch.Rig, cancellationToken).ConfigureAwait(false);
+            }
         }
 
-        var remaining = RuntimeDoctor.Plan(Gather() with
+        var refreshed = await RefreshAsync(found, cancellationToken).ConfigureAwait(false);
+        var remaining = RuntimeDoctor.Plan(await WithWebAsync(Gather(), cancellationToken).ConfigureAwait(false) with
         {
             Accessibility = accessibility.State,
             AccessibilityDetail = accessibility.Detail,
             LingeringJob = accessibility.Lingering,
         });
-        return (acted, remaining);
+        return (acted, remaining, refreshed);
     }
 
     // The identity exists but did not sign: the copy is installed, yet the launch folder is not what it should be, so the
@@ -284,24 +338,29 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         output.Write(Table(issues));
     }
 
-    private int Rollback()
+    private async Task<int> RollbackAsync(CancellationToken cancellationToken) =>
+        !RolledBack() ? 1
+        : await RefreshAsync(await WithWebAsync(Gather(), cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false) ? 0
+        : 1;
+
+    private bool RolledBack()
     {
         try
         {
             var state = Manager.Rollback(line => output.WriteLine(line));
             output.WriteLine($"Current: {state.Current} (previous: {state.Previous})");
-            return 0;
+            return true;
         }
         catch (Exception error) when (error is RuntimeInstallException or IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             output.WriteLine($"Rollback failed: {error.Message}");
-            return 1;
+            return false;
         }
     }
 
     private async Task<int> DoctorAsync(bool json, CancellationToken cancellationToken)
     {
-        var findings = RuntimeDoctor.Plan(await WithAccessibilityAsync(Gather(), cancellationToken).ConfigureAwait(false));
+        var findings = RuntimeDoctor.Plan(await WithAccessibilityAsync(await WithWebAsync(Gather(), cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false));
         var issues = findings.Count(finding => finding.Issue);
         if (json)
         {
@@ -381,6 +440,10 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             return null;
         }
     }
+
+    // Adds what the production web host answered, on every platform: it runs from a copy wherever it is installed.
+    private async Task<RuntimeFacts> WithWebAsync(RuntimeFacts facts, CancellationToken cancellationToken) =>
+        host.ReadWeb is { } read ? facts with { Web = await read(cancellationToken).ConfigureAwait(false) } : facts;
 
     // Adds the launch copy's Accessibility trust, asked through the non-prompting `--check` job. Only a current launch copy
     // is asked: an older build may not have the command.

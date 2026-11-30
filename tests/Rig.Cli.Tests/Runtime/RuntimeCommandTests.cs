@@ -126,7 +126,7 @@ public sealed class RuntimeCommandTests : IDisposable
         var exit = await Run(new FakeProc(), "rollback");
 
         Assert.Equal(0, exit);
-        Assert.Equal("Current: prev (previous: curr)\n", _out.ToString());
+        Assert.Equal("Current: prev (previous: curr)\n── rig devenv claude\n── rig devenv codex\n── rig devenv agy\n── rig devenv opencode\n", _out.ToString());
     }
 
     [Fact]
@@ -537,7 +537,7 @@ public sealed class RuntimeCommandTests : IDisposable
         var exit = await Run(new FakeProc(), "rollback");
 
         Assert.Equal(0, exit);
-        Assert.Equal("Current: previous12345 (previous: current123456)\n", _out.ToString());
+        Assert.StartsWith("Current: previous12345 (previous: current123456)\n── rig devenv claude\n", _out.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -796,7 +796,7 @@ public sealed class RuntimeCommandTests : IDisposable
             $$"""{"sha": "{{sha}}", "ref": "origin/main"}""",
             TestContext.Current.CancellationToken);
 
-        var proc = new FakeProc().Answer(new(0, sha + "\n", ""), "git", "-C", repo, "rev-parse");
+        var proc = Refreshing(new FakeProc().Answer(new(0, sha + "\n", ""), "git", "-C", repo, "rev-parse"));
         var host = new RuntimeHost(Root, repo, _temp.Path, false, proc, TimeProvider.System);
         var root = new RootCommand { new RuntimeCommand(host, _out).Build() };
 
@@ -806,6 +806,68 @@ public sealed class RuntimeCommandTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Contains("Already current:", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Install_refreshes_each_harness_from_the_new_copy_and_restarts_a_web_host_on_an_older_one()
+    {
+        var (proc, exit) = await InstallCurrentAsync(new RunningWeb("http://127.0.0.1:8090", true, "0123456789ab"));
+
+        Assert.Equal(0, exit);
+        Assert.Equal(
+            [["devenv", "claude"], ["devenv", "codex"], ["devenv", "agy"], ["devenv", "opencode"], ["tools", "install", "web"]],
+            proc.Requests.Where(request => request.Argv[0] == CurrentRig).Select(request => request.Argv.Skip(1).ToArray()));
+        Assert.Contains("── rig tools install web\n", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Install_leaves_a_web_host_alone_when_it_runs_the_current_copy_or_nothing_answers()
+    {
+        var (current, _) = await InstallCurrentAsync(new RunningWeb("http://127.0.0.1:8090", true, Sha));
+        var (absent, _) = await InstallCurrentAsync(null);
+
+        Assert.DoesNotContain(current.Requests, request => request.Argv.Contains("web"));
+        Assert.DoesNotContain(absent.Requests, request => request.Argv.Contains("web"));
+    }
+
+    [Fact]
+    public async Task A_harness_that_fails_to_refresh_fails_the_install_but_keeps_the_copy()
+    {
+        var (_, exit) = await InstallCurrentAsync(null, proc => proc.Answer(new(1, "", "hooks.json is not JSON"), CurrentRig, "devenv", "codex"));
+
+        Assert.Equal(1, exit);
+        Assert.Contains("! rig devenv codex failed (exit 1): hooks.json is not JSON\n", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("── rig devenv opencode\n", _out.ToString(), StringComparison.Ordinal); // the others still run
+        Assert.Equal(Short, new RuntimeManager(new FakeProc(), Root, TimeProvider.System).ReadState().Current);
+    }
+
+    [Fact]
+    public async Task Doctor_reports_a_web_host_older_than_its_version_report_as_one_install_fixes()
+    {
+        Installed();
+        var host = new RuntimeHost(Root, _temp.Path, _temp.Path, false, new FakeProc(), TimeProvider.System, ReadWeb: _ => Task.FromResult<RunningWeb?>(new RunningWeb("http://127.0.0.1:8090", false, null)));
+
+        Assert.Equal(1, await RunOn(host, "doctor", "--json"));
+        Assert.Equal([RuntimeDoctor.WebStale], Ids(_out.ToString()));
+    }
+
+    // Runs install against a copy that is already current, so it goes straight to converging, with the web host
+    // answering web; answer adds to the fake. The fake, and the exit code.
+    private async Task<(FakeProc Proc, int Exit)> InstallCurrentAsync(RunningWeb? web, Func<FakeProc, FakeProc>? answer = null)
+    {
+        var repo = PathResolution.Resolve(_temp.Folder("repo-current"));
+        var copy = Path.Join(Root, Short);
+        if (!Directory.Exists(copy))
+        {
+            _ = Directory.CreateDirectory(copy);
+            Directory.CreateSymbolicLink(RuntimeManager.CurrentLink(Root), copy);
+            await File.WriteAllTextAsync(Path.Join(Root, RuntimeManager.StateName), $$"""{"current": "{{Short}}", "repo": {{System.Text.Json.JsonSerializer.Serialize(repo)}}}""", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Join(copy, RuntimeManager.InstalledName), $$"""{"sha": "{{Sha}}", "ref": "origin/main"}""", TestContext.Current.CancellationToken);
+        }
+
+        var proc = (answer ?? (fake => fake))(Refreshing(new FakeProc().Answer(new(0, Sha + "\n", ""), "git", "-C", repo, "rev-parse")));
+        var host = new RuntimeHost(Root, repo, _temp.Path, false, proc, TimeProvider.System, ReadWeb: _ => Task.FromResult(web));
+        return (proc, await RunOn(host, "install", "--ref", "HEAD", "--no-fetch"));
     }
 
     [Fact]
@@ -910,7 +972,7 @@ public sealed class RuntimeCommandTests : IDisposable
     {
         var root = new RootCommand
         {
-            new RuntimeCommand(new RuntimeHost(Root, _temp.Path, _temp.Path, false, proc, TimeProvider.System), _out).Build(),
+            new RuntimeCommand(new RuntimeHost(Root, _temp.Path, _temp.Path, false, Refreshing(proc), TimeProvider.System), _out).Build(),
         };
         return await root.Parse(["runtime", .. args]).InvokeAsync(
             new InvocationConfiguration { Output = _out, Error = _error },
@@ -930,6 +992,12 @@ public sealed class RuntimeCommandTests : IDisposable
     private static readonly string Short = Sha[..RuntimeManager.ShortShaLength];
 
     private string LaunchRig => RuntimeManager.Published(RuntimeManager.LaunchFolder(Root), "rig", windows: false);
+
+    // The current copy's rig, which install and rollback run to refresh the harness files.
+    private string CurrentRig => RuntimeManager.Published(RuntimeManager.CurrentLink(Root), "rig", windows: false);
+
+    // proc, answering the current copy's rig as a copy that refreshes cleanly.
+    private FakeProc Refreshing(FakeProc proc) => proc.Answer(new(0, "", ""), CurrentRig);
 
     private string CopyRig => RuntimeManager.Published(Path.Join(Root, Short), "rig", windows: false);
 
@@ -970,7 +1038,8 @@ public sealed class RuntimeCommandTests : IDisposable
             .Answer(new(0, "", ""), "launchctl")
             .Answer(new(0, Sha + "\n", ""), "git")
             .Answer(new(0, Identity, ""), "security", "find-identity", "-v")
-            .Answer(new(0, StableRequirement, ""), "codesign", "--display");
+            .Answer(new(0, StableRequirement, ""), "codesign", "--display")
+            .Answer(new(0, "", ""), RuntimeManager.Published(RuntimeManager.CurrentLink(Root), "rig", windows: false));
         var mac = new RuntimeMac(
             _ => Task.FromResult(new Rig.Core.Services.Launchd(proc, agents, "gui/501")),
             () => new JobsAgentSpec(LaunchRig, _temp.Path, jobs, new Dictionary<string, string>()),

@@ -108,6 +108,8 @@ internal static class Program
         using var otlp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The Vercel API, read by `repo-governance vercel-gating` and `vercel-projects`; the token is resolved on first use.
         using var vercelHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // `rig runtime` asks the local web host which copy it runs; a host that does not answer in 2 s counts as not running.
+        using var webStatus = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         var vercel = new Rig.Core.Governance.VercelApi(vercelHttp, new Rig.Core.Governance.VercelToken(Environment.GetEnvironmentVariable, home, proc, TimeProvider.System).ResolveAsync);
         var otelPaths = new OtelPaths(AppData.Current());
         var detached = OperatingSystem.IsWindows() ? (IDetachedStart)new WindowsDetachedStart() : new UnixDetachedStart(proc);
@@ -292,7 +294,8 @@ internal static class Program
                                 TimeSpan.FromMinutes(2),
                                 Launchd.AgentsDirUnder(home),
                                 () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
-                            : null),
+                            : null,
+                        new WebStatusProbe(webStatus, Rig.Core.Tools.ServiceTarget.Web.DefaultPort ?? 8090).ReadAsync),
                     Console.Out).Build,
                 () => tools.Build(),
                 new MailCommand(
