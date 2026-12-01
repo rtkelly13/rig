@@ -83,7 +83,7 @@ public sealed class KnowledgeServerTests : IDisposable
         await Server().InstallAsync(cancellationToken: Token);
 
         var request = Assert.Single(proc.Requests);
-        Assert.Equal(["/bin/npm", "install", "--prefix", Places.Prefix, "--no-fund", "--no-audit", "@inkeep/open-knowledge@0.89.4"], request.Argv);
+        Assert.Equal(["/bin/npm", "install", "--prefix", Places.Prefix, "--no-fund", "--no-audit", "@inkeep/open-knowledge@0.89.18"], request.Argv);
         Assert.Equal(KnowledgeServer.InstallTimeout, request.Timeout);
     }
 

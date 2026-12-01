@@ -2,7 +2,7 @@
  "constants": {
   "label": "dev.rtkelly.rig.open-knowledge",
   "package": "@inkeep/open-knowledge",
-  "version": "0.89.4",
+  "version": "0.89.18",
   "port": 47311,
   "server_name": "open-knowledge",
   "mcp_url": "http://127.0.0.1:47311/mcp",
