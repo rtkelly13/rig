@@ -5,7 +5,7 @@
 
 ## Context
 
-Across the estate, .NET and C# utilities (including tools in `blobflags`, `parquet-dotnet`, `Iceberg.Net`, and estate automation scripts) require sub-second cold starts, minimal memory footprints, and strong type safety.
+Across the estate, .NET and C# utilities (including tools in `blobflags`, `Lake.Parquet`, `Iceberg.Net`, and estate automation scripts) require sub-second cold starts, minimal memory footprints, and strong type safety.
 
 Historically, .NET CLI development relied on reflection-heavy libraries like `CommandLineParser` or reflection-scanning frameworks like `Spectre.Console.Cli`. In modern .NET (8, 9, 10+), this creates severe architectural friction:
 1. **Native AOT & Trimming Incompatibility**: Native AOT (`PublishAot=true`) and IL trimming ban runtime reflection and dynamic type inspection (`Activator.CreateInstance`, `Type.GetProperties`, `PropertyInfo.SetValue`). Reflection-based libraries fail trimming analysis or require broad linker preserve directives that bloat binaries and create runtime failure risks.

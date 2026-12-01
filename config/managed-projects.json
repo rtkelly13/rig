@@ -437,9 +437,9 @@
       }
     },
     {
-      "name": "parquet-dotnet",
-      "repo": "git@github.com:rtkelly-labs/parquet-dotnet.git",
-      "description": "Fork of aloneguid/parquet-dotnet, published as Lake.Parquet: upstream plus only the improvements evaluated against it. A managed fork (docs/forks.md).",
+      "name": "Lake.Parquet",
+      "repo": "git@github.com:rtkelly-labs/Lake.Parquet.git",
+      "description": "Fully managed Apache Parquet library, published as Lake.Parquet. Continues Parquet.Net (aloneguid/parquet-dotnet, since deleted) with the changes Lake.NET needs; keeps upstream's MIT licence and credit.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
       "packages": [
