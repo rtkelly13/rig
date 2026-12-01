@@ -38,13 +38,13 @@ internal sealed class KnowledgeServerCommand(
         var apply = new Option<bool>("--apply") { Description = "Make the change; without it, print what would run" };
         var connect = new Command(
             "connect",
-            "Point Claude Code's user-scope open-knowledge entry at the shared server. Sessions already running keep the connector they started with until they restart.")
+            "Point Claude Code's user-scope open-knowledge entry at the shared server, and give each folder whose local-scope entry or committed .mcp.json shadows it a local-scope entry for the shared server. Sessions already running keep the connector they started with until they restart.")
         {
             apply,
         };
         connect.SetAction((parsed, ct) => ConnectAsync(parsed.GetValue(apply), ct));
 
-        var status = new Command("status", "Whether the server is installed, running and healthy, and whether Claude Code uses it.");
+        var status = new Command("status", "Whether the server is installed, running and healthy, and whether Claude Code uses it, here and in folders whose own entry shadows it.");
         status.SetAction((_, ct) => StatusAsync(ct));
 
         return new Command("knowledge-server", "One OpenKnowledge server for the vault, shared by every Claude session (macOS LaunchAgent).")
@@ -120,7 +120,8 @@ internal sealed class KnowledgeServerCommand(
     {
         var ks = await server(cancellationToken).ConfigureAwait(false);
         var have = ks.CurrentRegistration();
-        if (have.Shared)
+        var shadows = ks.CurrentShadows();
+        if (have.Shared && shadows.Count == 0)
         {
             await output.WriteLineAsync($"already shared: {KnowledgeServer.McpUrl()}", cancellationToken).ConfigureAwait(false);
             return 0;
@@ -133,10 +134,16 @@ internal sealed class KnowledgeServerCommand(
         }
 
         await output.WriteLineAsync(Describe(have, "now: "), cancellationToken).ConfigureAwait(false);
-        var commands = KnowledgeServer.ConnectCommands(have, claude);
-        foreach (var argv in commands)
+        await WriteShadowsAsync(shadows, cancellationToken).ConfigureAwait(false);
+        ProcRequest[] requests =
+        [
+            .. KnowledgeServer.ConnectCommands(have, claude).Select(argv => new ProcRequest(argv)),
+            .. KnowledgeServer.ShadowFixes(shadows, claude),
+        ];
+        foreach (var request in requests)
         {
-            await output.WriteLineAsync($"  {string.Join(' ', argv)}", cancellationToken).ConfigureAwait(false);
+            var cd = request.WorkingDirectory is { } cwd ? $"(in {cwd}) " : string.Empty;
+            await output.WriteLineAsync($"  {cd}{string.Join(' ', request.Argv)}", cancellationToken).ConfigureAwait(false);
         }
 
         if (!apply)
@@ -145,13 +152,13 @@ internal sealed class KnowledgeServerCommand(
             return 0;
         }
 
-        foreach (var argv in commands)
+        foreach (var request in requests)
         {
-            var ran = await proc.RunAsync(new ProcRequest(argv) { Timeout = ConnectTimeout }, cancellationToken).ConfigureAwait(false);
+            var ran = await proc.RunAsync(request with { Timeout = ConnectTimeout }, cancellationToken).ConfigureAwait(false);
             if (ran.Code != 0)
             {
                 var why = ran.Err.Trim() is { Length: > 0 } err ? err : ran.Out.Trim();
-                await error.WriteLineAsync($"{string.Join(' ', argv.Skip(1))} failed: {why}", cancellationToken).ConfigureAwait(false);
+                await error.WriteLineAsync($"{string.Join(' ', request.Argv.Skip(1))} failed: {why}", cancellationToken).ConfigureAwait(false);
                 return 1;
             }
         }
@@ -165,17 +172,21 @@ internal sealed class KnowledgeServerCommand(
         var ks = await server(cancellationToken).ConfigureAwait(false);
         var installed = KnowledgeServer.InstalledVersion(ks.Places.Prefix);
         var have = ks.CurrentRegistration();
+        var shadows = ks.CurrentShadows();
         (string Name, bool Ok, string Detail)[] rows =
         [
             ("package", installed == KnowledgeServer.Version, $"{installed ?? "not installed"} (pinned {KnowledgeServer.Version})"),
             ("LaunchAgent", ks.ServiceInstalled && await ks.ServiceLoadedAsync(cancellationToken).ConfigureAwait(false), ks.PlistPath),
             ("health", await ks.HealthyAsync(cancellationToken: cancellationToken).ConfigureAwait(false), $"{KnowledgeServer.EditorUrl()}healthz"),
             ("claude entry", have.Shared, Describe(have, string.Empty)),
+            ("shadows", shadows.Count == 0, shadows.Count == 0 ? "none" : $"{shadows.Count} win over the user-scope entry"),
         ];
         foreach (var (name, ok, detail) in rows)
         {
             await output.WriteLineAsync($"{(ok ? "ok  " : "fail")} {name,-13} {detail}", cancellationToken).ConfigureAwait(false);
         }
+
+        await WriteShadowsAsync(shadows, cancellationToken).ConfigureAwait(false);
 
         if (rows.All(r => r.Ok))
         {
@@ -184,6 +195,23 @@ internal sealed class KnowledgeServerCommand(
 
         await output.WriteLineAsync("fix: `vault knowledge-server install`, then `vault knowledge-server connect --apply`", cancellationToken).ConfigureAwait(false);
         return UnhealthyExit;
+    }
+
+    // One line per shadow, and for the vault's committed .mcp.json the fix that reaches every checkout, not just this one.
+    private async Task WriteShadowsAsync(IReadOnlyList<Shadow> shadows, CancellationToken cancellationToken)
+    {
+        foreach (var shadow in shadows)
+        {
+            var where = shadow.Local ? "local scope" : ".mcp.json";
+            await output.WriteLineAsync($"  shadowed in {shadow.Project} by {where}: {Describe(shadow.Entry, string.Empty)}", cancellationToken).ConfigureAwait(false);
+        }
+
+        if (shadows.Any(s => !s.Local))
+        {
+            await output.WriteLineAsync(
+                "  the vault commits .mcp.json: `git rm .mcp.json` there stops it shadowing in every checkout; connect only covers this one",
+                cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static string Describe(Registration have, string prefix) =>

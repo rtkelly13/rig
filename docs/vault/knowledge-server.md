@@ -52,8 +52,13 @@ so `ok open`, `ok status` and `ok audit` from the vault use the shared server.
 
 ## What it does not cover
 
-- **Sessions started inside the vault** use the vault's committed `.mcp.json`, a project-scope
-  stdio entry that wins over the user-scope one. Those still start their own copy.
+- **Folders with their own entry.** Claude Code resolves a server name local scope first, then an
+  approved project `.mcp.json`, then user scope. The vault commits a `.mcp.json` (written by
+  `ok init`) whose stdio entry wins over the user-scope one unless `disabledMcpjsonServers` turns
+  it off, and any folder can hold a local-scope entry in `~/.claude.json`. `status` lists each as a
+  shadow; `connect --apply` gives those folders a local-scope entry for the shared server through
+  `claude mcp add --scope local`. That covers this checkout only: vault worktrees and other
+  machines still read the committed file until the vault stops committing it.
 - **Other agents** (Codex, OpenCode, Antigravity) keep whatever entry they were given.
 - **Running sessions** keep the connector they started with until they restart.
 - **The OK Desktop app** is not installed here. It would find the vault's lock held by this

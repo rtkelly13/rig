@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Rig.Cli.Vault;
 using Rig.Core.Processes;
 using Rig.Core.Services;
@@ -234,7 +235,8 @@ public sealed class KnowledgeServerCommandTests : IDisposable
             $"ok   package       {KnowledgeServer.Version} (pinned {KnowledgeServer.Version})\n"
             + $"ok   LaunchAgent   {Plist}\n"
             + "ok   health        http://127.0.0.1:47311/healthz\n"
-            + "ok   claude entry  http http://127.0.0.1:47311/mcp\n",
+            + "ok   claude entry  http http://127.0.0.1:47311/mcp\n"
+            + "ok   shadows       none\n",
             Output);
     }
 
@@ -251,6 +253,7 @@ public sealed class KnowledgeServerCommandTests : IDisposable
             + $"fail LaunchAgent   {Plist}\n"
             + "fail health        http://127.0.0.1:47311/healthz\n"
             + "fail claude entry  absent\n"
+            + "ok   shadows       none\n"
             + "fix: `vault knowledge-server install`, then `vault knowledge-server connect --apply`\n",
             Output);
         Assert.Empty(_proc.Requests);
@@ -262,6 +265,72 @@ public sealed class KnowledgeServerCommandTests : IDisposable
         await Run("status");
 
         Assert.StartsWith($"fail package       not installed (pinned {KnowledgeServer.Version})\n", Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Connect_with_a_shared_entry_still_fixes_the_vaults_committed_mcp_json()
+    {
+        ClaudeJson(SharedEntry);
+        CommittedMcpJson();
+        _onPath["claude"] = "/bin/claude";
+        _proc.Answer(new Ran(0, string.Empty, string.Empty), "/bin/claude");
+
+        Assert.Equal(0, await Run("connect"));
+
+        var add = "/bin/claude mcp add --scope local --transport http open-knowledge http://127.0.0.1:47311/mcp";
+        Assert.Equal(
+            "now: http http://127.0.0.1:47311/mcp\n"
+            + $"  shadowed in {Places.ProjectRoot} by .mcp.json: stdio /bin/sh\n"
+            + "  the vault commits .mcp.json: `git rm .mcp.json` there stops it shadowing in every checkout; connect only covers this one\n"
+            + $"  (in {Places.ProjectRoot}) {add}\n"
+            + "dry run: pass --apply to change ~/.claude.json\n",
+            Output);
+        Assert.Empty(_proc.Requests);
+
+        Assert.Equal(0, await Run("connect", "--apply"));
+
+        var request = Assert.Single(_proc.Requests);
+        Assert.Equal(add, string.Join(' ', request.Argv));
+        Assert.Equal(Places.ProjectRoot, request.WorkingDirectory);
+        Assert.Equal(KnowledgeServerCommand.ConnectTimeout, request.Timeout);
+        Assert.EndsWith("connected; new sessions use the shared server\n", Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Connect_fixes_the_user_entry_before_a_local_one()
+    {
+        var project = _temp.Folder("project");
+        ClaudeJson(JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["projects"] = new Dictionary<string, object> { [project] = new { mcpServers = new Dictionary<string, object> { ["open-knowledge"] = new { command = "ok" } } } },
+        }));
+        _onPath["claude"] = "/bin/claude";
+        _proc.Answer(new Ran(0, string.Empty, string.Empty), "/bin/claude");
+
+        Assert.Equal(0, await Run("connect", "--apply"));
+
+        Assert.Equal(
+            [
+                ((string?)null, "mcp add --scope user"),
+                (project, "mcp remove --scope local"),
+                (project, "mcp add --scope local"),
+            ],
+            _proc.Requests.Select(r => (r.WorkingDirectory, string.Join(' ', r.Argv.Skip(1).Take(4)))));
+    }
+
+    [Fact]
+    public async Task Status_fails_when_the_vaults_mcp_json_shadows_the_shared_server()
+    {
+        ClaudeJson(SharedEntry);
+        CommittedMcpJson();
+
+        Assert.Equal(KnowledgeServerCommand.UnhealthyExit, await Run("status"));
+
+        Assert.Contains(
+            "fail shadows       1 win over the user-scope entry\n"
+            + $"  shadowed in {Places.ProjectRoot} by .mcp.json: stdio /bin/sh\n",
+            Output,
+            StringComparison.Ordinal);
     }
 
     [Theory]
@@ -296,6 +365,12 @@ public sealed class KnowledgeServerCommandTests : IDisposable
         var path = Path.Join(Places.Prefix, "node_modules", "@inkeep", "open-knowledge", "package.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, $$"""{"version": "{{version}}"}""", new UTF8Encoding(false));
+    }
+
+    private void CommittedMcpJson()
+    {
+        Directory.CreateDirectory(Places.ProjectRoot);
+        File.WriteAllText(Places.ProjectMcpJson, """{"mcpServers": {"open-knowledge": {"command": "/bin/sh", "args": ["-l", "-c", "exec ok mcp"]}}}""", new UTF8Encoding(false));
     }
 
     private void ClaudeJson(string json) => File.WriteAllText(Places.ClaudeJson, json, new UTF8Encoding(false));
