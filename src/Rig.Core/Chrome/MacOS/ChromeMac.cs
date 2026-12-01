@@ -76,11 +76,26 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
     }
 
     /// <summary>Chrome's windows and tabs on every Space; empty when Chrome is not running.</summary>
-    public IReadOnlyList<ChromeWindow> ListWindows()
+    public IReadOnlyList<ChromeWindow> ListWindows() => Windows(BracketedRead());
+
+    /// <summary>
+    /// Chrome's windows for a plan nothing will act on, such as a dry run or a listing: <see cref="ListWindows"/>
+    /// without the second snapshot that confirms Chrome held still through the accessibility read. Same-titled tabs
+    /// reordered mid-read can then trade native metadata, which only misreports; every action re-reads its tab under
+    /// its own bracket before it acts.
+    /// </summary>
+    public IReadOnlyList<ChromeWindow> PlanWindows()
     {
-        var (snapshot, axWindows, problem) = BracketedRead();
-        return snapshot.Windows.Count == 0 ? [] : MacRead.Windows(snapshot, axWindows, _profiles(), problem);
+        var current = _jxa.Snapshot();
+        return Windows(current.Windows.Count == 0 ? (current, [], null) : Paired(current, AxWindows(current.Pid)));
     }
+
+    private IReadOnlyList<ChromeWindow> Windows((JxaSnapshot Snapshot, IReadOnlyList<AxNode> AxWindows, string? Problem) read) =>
+        read.Snapshot.Windows.Count == 0 ? [] : MacRead.Windows(read.Snapshot, read.AxWindows, _profiles(), read.Problem);
+
+    private static (JxaSnapshot Snapshot, IReadOnlyList<AxNode> AxWindows, string? Problem) Paired(
+        JxaSnapshot snapshot,
+        (IReadOnlyList<AxNode> Windows, string? Problem) ax) => (snapshot, ax.Windows, ax.Problem);
 
     /// <summary>Chrome's front window when Chrome is the active application, else 0; failures propagate.</summary>
     public long ForegroundWindow()
@@ -684,10 +699,11 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
         return new SavedDeleteOutcome(false, $"saved group {QuotedText.Str(title)}: not supported on macOS", [], TimeSpan.Zero);
     }
 
-    // A snapshot and the AX windows read while it held. A second snapshot brackets the AX read: stable ids and
-    // ordering let identical titles map positionally without confusing two tabs. A live page can retitle mid-read, so
-    // an unsettled read is retried a few times before the AX evidence is dropped and every tab is left protected.
-    // Without AX windows, the third value says why.
+    // A snapshot and the AX windows read while it held. The second snapshot is a deliberate stability check, not a
+    // repeat: it brackets the AX read, and stable ids and ordering let identical titles map positionally without
+    // confusing two tabs. Reads that will be acted on keep it; PlanWindows skips it. With no AX windows there is
+    // nothing to pair, so no bracket. A live page can retitle mid-read, so an unsettled read is retried a few times
+    // before the AX evidence is dropped and every tab is left protected. Without AX windows, the third value says why.
     private (JxaSnapshot Snapshot, IReadOnlyList<AxNode> AxWindows, string? Problem) BracketedRead()
     {
         var current = _jxa.Snapshot();
@@ -698,25 +714,16 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
                 return (current, [], null);
             }
 
-            IReadOnlyList<AxNode> axWindows;
-            using (var activity = Source.StartActivity("chrome_mac.ax_read"))
+            var ax = AxWindows(current.Pid);
+            if (ax.Windows.Count == 0)
             {
-                try
-                {
-                    axWindows = new AxReader(_api()).Windows(current.Pid);
-                    activity?.SetTag("ax.windows", axWindows.Count);
-                }
-                catch (AccessibilityUnavailableException error)
-                {
-                    activity?.SetStatus(ActivityStatusCode.Error, error.Message);
-                    return (current, [], error.Message);
-                }
+                return Paired(current, ax);
             }
 
             var after = _jxa.Snapshot();
             if (SnapshotsEqual(after, current))
             {
-                return (current, axWindows, axWindows.Count == 0 ? NoAxWindows : null);
+                return Paired(current, ax);
             }
 
             current = after;
@@ -726,20 +733,44 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
         return (current, [], "Chrome's tabs kept changing during the read");
     }
 
+    // Chrome's AX windows for process pid, or none with why.
+    private (IReadOnlyList<AxNode> Windows, string? Problem) AxWindows(int pid)
+    {
+        using var activity = Source.StartActivity("chrome_mac.ax_read");
+        try
+        {
+            var windows = new AxReader(_api()).Windows(pid);
+            activity?.SetTag("ax.windows", windows.Count);
+            return (windows, windows.Count == 0 ? NoAxWindows : null);
+        }
+        catch (AccessibilityUnavailableException error)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, error.Message);
+            return ([], error.Message);
+        }
+    }
+
     private Live ReadLive(MacUi ui, ChromeTab expected)
     {
-        var windows = ListWindows();
-        var located = Current(windows, expected);
-        var window = located.Window;
-        var current = located.Tab;
+        // One bracketed read gives both the windows to check the tab against and the retained AX nodes to act on. The
+        // second snapshot is the stability check; here a change refuses rather than retrying.
         var snapshot = _jxa.Snapshot();
-        var raw = Unique([.. snapshot.Windows.Where(candidate => candidate.Id == window.Handle)], "Native window missing or ambiguous");
+        if (snapshot.Windows.Count == 0)
+        {
+            throw new ChromeMacException("Chrome has no windows");
+        }
+
         var axWindows = ui.BrowserWindows(snapshot.Pid);
         if (!SnapshotsEqual(snapshot, _jxa.Snapshot()))
         {
             throw new ChromeMacException("Chrome changed during native UI validation");
         }
 
+        var windows = MacRead.Windows(snapshot, axWindows, _profiles(), axWindows.Count == 0 ? NoAxWindows : null);
+        var located = Current(windows, expected);
+        var window = located.Window;
+        var current = located.Tab;
+        var raw = Unique([.. snapshot.Windows.Where(candidate => candidate.Id == window.Handle)], "Native window missing or ambiguous");
         var found = MacRead.WindowNode(axWindows, raw, snapshot.Windows);
         if (found is null)
         {

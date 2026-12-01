@@ -28,6 +28,7 @@ internal static class MacOSChrome
             new NoChromeDesktops(),
             chrome.ForegroundWindow,
             new MacPresence(),
-            static (_, _) => new Dictionary<string, string>());
+            static (_, _) => new Dictionary<string, string>(),
+            chrome.PlanWindows);
     }
 }

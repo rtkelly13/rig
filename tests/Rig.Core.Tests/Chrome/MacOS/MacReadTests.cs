@@ -12,6 +12,9 @@ public sealed class MacReadTests
 
     private static readonly Dictionary<string, ProfileInfo> WorkProfile = new() { ["Profile 4"] = new ProfileInfo("Work") };
 
+    // Two profiles, so no window's profile follows from there being only one.
+    private static readonly Dictionary<string, ProfileInfo> WorkAndPersonal = new() { ["Profile 4"] = new ProfileInfo("Work"), ["Default"] = new ProfileInfo("Personal") };
+
     private static readonly Dictionary<string, ProfileInfo> SharedAccount = new()
     {
         ["Default"] = new ProfileInfo("Personal", GaiaGivenName: "Ryan"),
@@ -279,7 +282,7 @@ public sealed class MacReadTests
     public void A_bare_profile_name_needs_a_corroborated_control()
     {
         var node = AxWindow() with { Children = [new AxNode(Role: "AXButton", Title: "Work")] };
-        Assert.Null(One(Snapshot(Raw()), [node]).ProfileDir);
+        Assert.Null(One(Snapshot(Raw()), [node], WorkAndPersonal).ProfileDir);
     }
 
     [Fact]
@@ -293,7 +296,7 @@ public sealed class MacReadTests
         ]);
         var elsewhere = new AxNode(Role: "AXButton", Title: "Work");
         var node = AxWindow() with { Children = [toolbar, elsewhere, AxWindow().Children[1]] };
-        Assert.Null(MacRead.ProfileOf(node, WorkProfile));
+        Assert.Null(MacRead.ProfileOf(node, WorkAndPersonal));
     }
 
     [Fact]
@@ -350,7 +353,7 @@ public sealed class MacReadTests
     public void Web_content_cannot_impersonate_the_profile_or_tabs()
     {
         var node = new AxNode(Role: "AXWindow", Title: "Chrome work", Children: [new AxNode(Role: "AXWebArea", Children: AxWindow().Children)]);
-        var window = One(Snapshot(Raw()), [node]);
+        var window = One(Snapshot(Raw()), [node], WorkAndPersonal);
         Assert.Null(window.ProfileDir);
         Assert.True(window.Tabs[0].Pinned);
     }
@@ -402,6 +405,99 @@ public sealed class MacReadTests
         ]);
         var node = AxWindow() with { Children = [toolbar, AxWindow().Children[1]] };
         Assert.Equal("Profile 1", One(Snapshot(Raw()), [node], profiles).ProfileDir);
+    }
+
+    /// <summary>
+    /// Chrome's main toolbar as read from Chrome on macOS 27.2 with an update waiting: no AXIdentifier anywhere, the
+    /// avatar a bare button reading the managed profile's organisation label, and the app menu, its last control,
+    /// renamed "Finish update". The bookmarks bar is a toolbar of its own.
+    /// </summary>
+    private static AxNode CapturedToolbar(string? avatar, string menu = "Finish update") =>
+        new(Role: "AXToolbar", Children:
+        [
+            new AxNode(Role: "AXButton", Title: "Back"),
+            new AxNode(Role: "AXButton", Title: "Forward"),
+            new AxNode(Role: "AXButton", Title: "Reload"),
+            new AxNode(Role: "AXGroup", Subrole: "AXApplicationGroup", Children:
+            [
+                new AxNode(Role: "AXPopUpButton", Title: "View site information"),
+                new AxNode(Role: "AXTextField", Title: "Address and search bar"),
+                new AxNode(Role: "AXGroup", Children: [new AxNode(Role: "AXButton", Title: "Bookmark this tab")]),
+            ]),
+            new AxNode(Role: "AXGroup", Children: [new AxNode(Role: "AXPopUpButton", Title: "Extensions")]),
+            new AxNode(Role: "AXGroup"),
+            .. avatar is null ? Array.Empty<AxNode>() : [new AxNode(Role: "AXButton", Title: avatar)],
+            new AxNode(Role: "AXPopUpButton", Title: menu),
+        ]);
+
+    private static AxNode Bookmarks(params AxNode[] children) => new(Role: "AXToolbar", Title: "Bookmarks", Children: children);
+
+    private static readonly Dictionary<string, ProfileInfo> ManagedAmongShared = new(SharedAccount)
+    {
+        ["Profile 1"] = new ProfileInfo("Work", GaiaGivenName: "Ryan", EnterpriseLabel: "example-org"),
+    };
+
+    [Theory]
+    [InlineData("Finish update")]
+    [InlineData("Customize and control Google Chrome")]
+    public void The_main_toolbar_avatar_counts_whatever_the_app_menu_is_called(string menu)
+    {
+        var node = AxWindow() with { Children = [CapturedToolbar("example-org", menu), Bookmarks(), AxWindow().Children[1]] };
+        Assert.Equal("Profile 1", One(Snapshot(Raw()), [node], ManagedAmongShared).ProfileDir);
+    }
+
+    [Fact]
+    public void A_bookmark_before_the_bookmarks_menu_is_not_the_avatar()
+    {
+        // The bookmarks bar has no address bar, so its last pop-up is not the app menu, nor the button before it the avatar.
+        var bookmarks = Bookmarks(new AxNode(Role: "AXButton", Title: "Main"), new AxNode(Role: "AXPopUpButton", Title: "All Bookmarks"));
+        var node = AxWindow() with { Children = [CapturedToolbar("Somebody else"), bookmarks, AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], ManagedAmongShared).ProfileDir);
+    }
+
+    [Fact]
+    public void With_one_profile_a_window_without_an_avatar_is_that_profile()
+    {
+        var node = AxWindow() with { Children = [CapturedToolbar(avatar: null), AxWindow().Children[1]] };
+        Assert.Equal("Profile 4", One(Snapshot(Raw()), [node], WorkProfile).ProfileDir);
+    }
+
+    [Fact]
+    public void A_nameless_second_profile_keeps_a_window_without_an_avatar_unknown()
+    {
+        var profiles = new Dictionary<string, ProfileInfo>(WorkProfile) { ["Profile 9"] = new ProfileInfo() };
+        var node = AxWindow() with { Children = [CapturedToolbar(avatar: null), AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], profiles).ProfileDir);
+    }
+
+    [Fact]
+    public void With_one_profile_a_guest_window_is_still_unknown()
+    {
+        var node = AxWindow() with { Children = [CapturedToolbar("Guest"), AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], WorkProfile).ProfileDir);
+    }
+
+    [Fact]
+    public void With_one_profile_a_guest_avatar_known_by_its_identifier_is_still_unknown()
+    {
+        var guest = new AxNode(Role: "AXGroup", Children: [new AxNode(Role: "AXButton", Title: "Guest", Identifier: "AvatarToolbarButton")]);
+        var node = AxWindow() with { Children = [CapturedToolbar(avatar: null), guest, AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], WorkProfile).ProfileDir);
+    }
+
+    [Fact]
+    public void A_guest_window_matches_no_profile_even_one_named_Guest()
+    {
+        var profiles = new Dictionary<string, ProfileInfo> { ["Profile 4"] = new ProfileInfo("Guest") };
+        var node = AxWindow() with { Children = [CapturedToolbar("Guest"), AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], profiles).ProfileDir);
+    }
+
+    [Fact]
+    public void With_several_profiles_a_window_without_an_avatar_is_unknown()
+    {
+        var node = AxWindow() with { Children = [CapturedToolbar("Somebody else"), AxWindow().Children[1]] };
+        Assert.Null(One(Snapshot(Raw()), [node], WorkAndPersonal).ProfileDir);
     }
 
     [Fact]

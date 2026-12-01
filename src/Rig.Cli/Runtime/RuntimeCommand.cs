@@ -28,9 +28,11 @@ internal sealed record RuntimeHost(string Root, string Checkout, string Home, bo
 /// <param name="LaunchSpec">What the tick agent starts: the launch folder's rig, its folder and its variables.</param>
 /// <param name="Trust">Asks this process's own Accessibility trust; only the launchd-started rig calls it.</param>
 /// <param name="Poll">How often a wait looks again.</param>
-/// <param name="PromptWait">How long the prompting job waits for the user to switch rig on.</param>
+/// <param name="PromptWait">How long install waits, after macOS asks, for the user to switch rig on.</param>
 /// <param name="AgentsDir">Where installed LaunchAgents' plists live, <c>~/Library/LaunchAgents</c>.</param>
 /// <param name="Interactive">Whether a person is at the terminal (stdin and stdout both a terminal), so install may ask.</param>
+/// <param name="Input">The terminal, read while install waits so Enter checks again at once.</param>
+/// <param name="Recheck">How often install checks again while it waits for the switch.</param>
 internal sealed record RuntimeMac(
     Func<CancellationToken, Task<Launchd>> Launchd,
     Func<JobsAgentSpec> LaunchSpec,
@@ -38,7 +40,9 @@ internal sealed record RuntimeMac(
     TimeSpan Poll,
     TimeSpan PromptWait,
     string AgentsDir,
-    Func<bool> Interactive);
+    Func<bool> Interactive,
+    TextReader Input,
+    TimeSpan Recheck);
 
 /// <summary>
 /// <c>rig runtime</c>: the pinned copy of one commit that the scheduled tasks run from. Exit codes: 0 success, 1 the install, rollback or
@@ -51,11 +55,8 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
     /// <summary>Where Accessibility lives in System Settings, for <c>open</c>.</summary>
     internal const string AccessibilitySettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
-    // Checking only reads trust, so launchd's job answers at once.
+    // Checking and prompting both answer at once; this covers launchd starting the job, and rig starting.
     private static readonly TimeSpan CheckWait = TimeSpan.FromSeconds(30);
-
-    // Beyond the prompt's own wait: launchd starting the job, and rig starting.
-    private static readonly TimeSpan HandoffSlack = TimeSpan.FromSeconds(30);
 
     /// <summary>The <c>runtime</c> command, with install, rollback, status and doctor.</summary>
     public Command Build()
@@ -95,7 +96,7 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             + "Exit codes: 0 no open issues, 1 an issue is open.") { json };
         doctor.SetAction((parsed, cancellationToken) => DoctorAsync(parsed.GetValue(json), cancellationToken));
 
-        var prompt = new Option<bool>("--prompt") { Description = "Prompt as this process and wait for the grant.", Hidden = true };
+        var prompt = new Option<bool>("--prompt") { Description = "Prompt as this process and report its trust at once.", Hidden = true };
         var check = new Option<bool>("--check") { Description = "Report this process's own trust.", Hidden = true };
         var accessibility = new Command(
             "accessibility",
@@ -404,18 +405,97 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
             return new(AccessibilityState.Untrusted, string.Empty, null);
         }
 
-        var deadline = mac.PromptWait + HandoffSlack;
         await output.WriteLineAsync(
-            ($"Accessibility: asking macOS for {rig}, from a rig launchd starts so the request names it rather than this terminal. "
-            + $"Click Open System Settings and switch rig on; waiting up to {deadline.TotalSeconds:0}s.").AsMemory(),
+            $"Accessibility: asking macOS for {rig}, from a rig launchd starts so the request names it rather than this terminal.".AsMemory(),
             cancellationToken).ConfigureAwait(false);
-        var answer = await HandoffAsync(mac, rig, AccessibilityHandoff.PromptMode, deadline, cancellationToken).ConfigureAwait(false);
+        var asked = await HandoffAsync(mac, rig, AccessibilityHandoff.PromptMode, CheckWait, cancellationToken).ConfigureAwait(false);
+
+        // Only a job that answered "not trusted" showed the dialog; one that gave no verdict asked nobody, so waiting is futile.
+        var answer = asked;
+        if (asked.State == AccessibilityState.Untrusted)
+        {
+            var waited = await AwaitGrantAsync(mac, rig, cancellationToken).ConfigureAwait(false);
+            answer = waited with { Lingering = waited.Lingering ?? asked.Lingering };
+        }
+
         await output.WriteLineAsync(
             (answer.State == AccessibilityState.Trusted
                 ? "Accessibility: granted."
                 : $"Accessibility: not granted yet. Switch rig on in System Settings > Privacy & Security > Accessibility (`open \"{AccessibilitySettings}\"`).").AsMemory(),
             cancellationToken).ConfigureAwait(false);
         return answer;
+    }
+
+    // Waits for the switch by asking a fresh --check job every Recheck, or at once when Enter is pressed, until rig is
+    // trusted or PromptWait runs out. macOS caches a process's trust for its life, so only a new process sees the grant.
+    // The terminal is read on its own thread, so the wait never blocks on it; at end of input it waits on the clock alone.
+    // No wait or check runs past PromptWait, and a lingering job reported by any check is kept, not cleared by a later one.
+    private async Task<AccessibilityAnswer> AwaitGrantAsync(RuntimeMac mac, string rig, CancellationToken cancellationToken)
+    {
+        await output.WriteLineAsync(
+            ($"Accessibility: click Open System Settings and switch rig on, then press Enter "
+            + $"(or wait; checking every {mac.Recheck.TotalSeconds:0}s for up to {mac.PromptWait.TotalSeconds:0}s).").AsMemory(),
+            cancellationToken).ConfigureAwait(false);
+        var until = host.Clock.GetUtcNow() + mac.PromptWait;
+        var enter = ReadLineAsync(mac.Input);
+        var answer = new AccessibilityAnswer(AccessibilityState.Untrusted, string.Empty, null);
+        while (until - host.Clock.GetUtcNow() is var remaining && remaining > TimeSpan.Zero)
+        {
+            using var tick = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var delay = Task.Delay(remaining < mac.Recheck ? remaining : mac.Recheck, host.Clock, tick.Token);
+            Task[] waits = enter is null ? [delay] : [delay, enter];
+            var woke = await Task.WhenAny(waits).ConfigureAwait(false);
+            await tick.CancelAsync().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (woke == enter)
+            {
+                var line = await enter.ConfigureAwait(false);
+                enter = line is null ? null : ReadLineAsync(mac.Input);
+                if (line is null)
+                {
+                    continue;
+                }
+            }
+
+            var left = until - host.Clock.GetUtcNow();
+            if (left <= TimeSpan.Zero)
+            {
+                break;
+            }
+
+            var next = await HandoffAsync(mac, rig, AccessibilityHandoff.CheckMode, left < CheckWait ? left : CheckWait, cancellationToken).ConfigureAwait(false);
+            answer = next with { Lingering = next.Lingering ?? answer.Lingering };
+            if (answer.State == AccessibilityState.Trusted)
+            {
+                return answer;
+            }
+        }
+
+        return answer;
+    }
+
+    // One line of the terminal, read on a dedicated background thread: Console.In blocks, even through its async methods,
+    // and a pool thread parked on it would starve the pool. A closed or failed terminal reads as end of input.
+    private static Task<string?> ReadLineAsync(TextReader input)
+    {
+        var line = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                line.SetResult(input.ReadLine());
+            }
+            catch (Exception error) when (error is IOException or ObjectDisposedException)
+            {
+                line.SetResult(null);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "rig-terminal",
+        };
+        reader.Start();
+        return line.Task;
     }
 
     private async Task<AccessibilityAnswer> HandoffAsync(RuntimeMac mac, string rig, string mode, TimeSpan deadline, CancellationToken cancellationToken)
@@ -586,23 +666,11 @@ internal sealed class RuntimeCommand(RuntimeHost host, TextWriter output)
         return 1;
     }
 
-    // Runs as the launchd job: prompts once, then waits for the switch so the verdict reflects the user's answer.
+    // Runs as the launchd job: prompts once and reports at once. It never waits for the switch: macOS caches a process's
+    // trust for its life, so this process would not see the grant; install checks again from fresh processes instead.
     private async Task<int> Prompt(RuntimeMac mac, CancellationToken cancellationToken)
     {
-        if (mac.Trust.Prompt())
-        {
-            await output.WriteLineAsync(AccessibilityHandoff.ResultLine(true).AsMemory(), cancellationToken).ConfigureAwait(false);
-            return 0;
-        }
-
-        await output.WriteLineAsync($"Asked macOS; waiting up to {mac.PromptWait.TotalSeconds:0}s for rig to be switched on.".AsMemory(), cancellationToken).ConfigureAwait(false);
-        var until = host.Clock.GetUtcNow() + mac.PromptWait;
-        while (!mac.Trust.Trusted() && host.Clock.GetUtcNow() < until)
-        {
-            await Task.Delay(mac.Poll, host.Clock, cancellationToken).ConfigureAwait(false);
-        }
-
-        await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Trusted()).AsMemory(), cancellationToken).ConfigureAwait(false);
+        await output.WriteLineAsync(AccessibilityHandoff.ResultLine(mac.Trust.Prompt()).AsMemory(), cancellationToken).ConfigureAwait(false);
         return 0;
     }
 

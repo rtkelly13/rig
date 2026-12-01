@@ -29,6 +29,9 @@ public static partial class MacRead
     // The app menu that follows the profile avatar in Chrome's toolbar.
     private static readonly string[] AppMenuNames = ["Customize and control Google Chrome", "Chrome"];
 
+    // What a guest window's avatar reads.
+    private const string GuestName = "Guest";
+
     /// <summary><paramref name="node"/> and every element below it, depth first, never entering a skipped role.</summary>
     public static IEnumerable<AxNode> Walk(AxNode node)
     {
@@ -58,8 +61,9 @@ public static partial class MacRead
 
         // Chrome's toolbar places the avatar immediately before its app menu. Some macOS builds omit AXIdentifier, so
         // that structure is the evidence. These are particular elements, so they are held by reference.
+        var toolbars = Walk(node).Where(item => item.Role == "AXToolbar").ToList();
         var toolbarAvatars = new HashSet<AxNode>(ReferenceEqualityComparer.Instance);
-        foreach (var toolbar in Walk(node).Where(item => item.Role == "AXToolbar"))
+        foreach (var toolbar in toolbars)
         {
             foreach (var parent in Walk(toolbar))
             {
@@ -73,16 +77,31 @@ public static partial class MacRead
             }
         }
 
+        // The app menu's name follows Chrome's update state ("Finish update" while one waits), so the main toolbar, the
+        // one holding the address bar, is also read by position: its last control is the app menu, whatever it says.
+        foreach (var toolbar in toolbars.Where(MainToolbar))
+        {
+            _ = toolbarAvatars.Add(toolbar.Children[^2]);
+        }
+
+        // Bare names count only on a control positively identified as the avatar, by its identifier or its place.
+        var controls = Walk(node)
+            .Where(item => item.Role is "AXButton" or "AXPopUpButton")
+            .Select(item => (Item: item, Avatar: toolbarAvatars.Contains(item)
+                || item.Identifier.Contains("avatar", StringComparison.OrdinalIgnoreCase)
+                || item.Identifier.Contains("profile", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        // A guest window belongs to no profile, even one whose name or alias is "Guest".
+        if (controls.Any(control => control.Avatar && control.Item.Name == GuestName))
+        {
+            return null;
+        }
+
         var matches = new HashSet<ProfileMatch>();
-        foreach (var item in Walk(node).Where(item => item.Role is "AXButton" or "AXPopUpButton"))
+        foreach (var (item, avatar) in controls)
         {
             string[] labels = [item.Title, item.Description, item.Help];
-            var identifier = item.Identifier.ToLowerInvariant();
-
-            // Bare names count only on a control positively identified as the avatar.
-            var avatar = identifier.Contains("avatar", StringComparison.Ordinal)
-                || identifier.Contains("profile", StringComparison.Ordinal)
-                || toolbarAvatars.Contains(item);
             foreach (var (directory, info) in profiles)
             {
                 if (string.IsNullOrEmpty(info.Name))
@@ -102,8 +121,20 @@ public static partial class MacRead
             }
         }
 
+        if (matches.Count == 0)
+        {
+            // With one profile, a normal window can belong to no other; a guest window said so on its avatar above. A
+            // profile without a name still counts as another one.
+            return profiles.Count == 1 && profiles.Single() is { Value.Name: { Length: > 0 } name } only ? new ProfileMatch(only.Key, name) : null;
+        }
+
         return matches.Count == 1 ? matches.Single() : null;
     }
+
+    // The toolbar with the address bar (a text field) that ends with a pop-up button after the avatar.
+    private static bool MainToolbar(AxNode toolbar) =>
+        toolbar.Children is [.., _, { Role: "AXPopUpButton" }]
+        && Walk(toolbar).Any(item => item.Role == "AXTextField");
 
     /// <summary>
     /// The tab slots in <paramref name="node"/>'s strip, each group header preceding its sibling tabs. Chromium exposes
