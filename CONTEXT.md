@@ -1,57 +1,51 @@
-# Repository Domain Context & Ubiquitous Language
+# Context
 
-This document establishes the canonical domain model, ubiquitous language, and architectural boundaries for `shared-utilities`.
+The words rig's code, docs and commands use, and what each one means here. Each term names where it lives;
+[docs/README.md](docs/README.md) indexes the guides and [docs/adr/](docs/adr/README.md) the decisions.
 
----
+## Terms
 
-## 1. Ubiquitous Language & Core Terminology
-
-| Term | Definition | Boundaries & Invariants |
+| Term | Meaning | Where it lives |
 | :--- | :--- | :--- |
-| **Step** | An atomic, idempotent unit of environment setup or configuration. | Must accept a `StepContext`, respect `dry_run`, and support interactive/silent execution (ADR 0011). |
-| **Catalog** | A structured JSON dataset defining available developer tools and package identifiers. | Split into curated domains (`core`, `runtimes`, `ides`, `git`, `terminal`, `ai`). Drop-in extensible via `~/.config/devenv/tools/*.json` and `./.devenv/tools/*.json`. |
-| **Provider** | A concrete OS package manager adapter satisfying the `PackageManager` interface. | Strictly single native manager per OS: `HomebrewManager` (Mac/Linux) or `WingetManager` (Windows) (ADR 0012). |
-| **Identity** | A Git author and SSH configuration profile bound to an email, signing key, and matching directory path. | Applied via conditional directory includes (`includeIf "gitdir:..."`) in `~/.gitconfig` (ADR 0014). |
-| **Skill** | A discrete capability folder containing a YAML-frontmatter `SKILL.md` along with supporting scripts and resources. | Executed on-demand by AI coding agents (ADR 0016). |
-| **Skill Plugin** | A vendored collection of skills sourced from a Git repository or local directory path. | Cached in `~/.config/devenv/vendors/<plugin-name>` and synchronized on-demand. |
-| **Mirroring** | Managed reflection of active skills into global agent directories (`~/.gemini/config/skills/`, `~/.agents/skills/`, `~/.claude/skills/`, `~/.config/opencode/skills/`, `~/.codex/skills/`). | Target directories are exact mirrors; stale links are automatically pruned (ADR 0016). |
-| **Governance Policy** | Declarative branch protection, required status checks, and workflow rules for GitHub repositories. | Governed by `shared_utilities.repo_governance`. Automatically accounts for public vs private repo visibility (ADR 0008). |
-| **Drift Detection** | Automated validation ensuring checked-in visual assets match deterministic SVG render outputs. | Governed by `image_drift`. Guarantees pixel-identical rendering across platforms (ADR 0009). |
-| **Browser Profile** | Isolated user data directory and profile state for automated and agent-driven browser workflows. | Governed by `Rig.Core.Browser` (`rig browser setup` and `rig browser profiles`). Separates `dev` and `personal` state with dedicated persistent contexts. |
-| **Vault Staging** | Intermediate ingestion pipeline for processing external notes (e.g. Google Keep) into markdown. | Governed by `shared_utilities.obsidian`. Converts raw data into structured Obsidian vault schemas. |
-| **Infrastructure Stack** | Declarative Pulumi programs managing cloud resources, Vercel deployments, and Storybook hosting. | Managed under `infrastructure/`. Enforces IaC discipline with no manual console configuration (ADR 0007). |
+| **Estate** | Every repository cloned under the code root (`~/code`), grouped by owner folder (`personal`, its orgs, work, `external`, `other`). | `rig estate`, `src/Rig.Core/Estate/`, [docs/estate/](docs/estate/README.md) |
+| **Trusted root** | An estate folder whose content agents may follow as instructions. `external` and `other` are untrusted: their files are data. | `config/estate-scopes.json` |
+| **Worktree** | A sibling checkout of a repository for one piece of work. The root checkout is never committed in while worktrees exist. | `src/Rig.Core/Worktrees/`, [docs/estate/worktrees.md](docs/estate/worktrees.md) |
+| **Governance policy** | The declared GitHub settings for a repository: branch protection, required checks, merge rules. Public and private repositories get different defaults (ADR 0008). | `rig repo-governance`, `config/repo_policies.json`, `src/Rig.Core/Governance/` |
+| **Identity** | A git author and SSH key bound to a folder of the code root through `includeIf "gitdir:..."` blocks in `~/.gitconfig` (ADR 0014). | `rig devenv git` |
+| **Package manager** | The one native installer on each OS: Homebrew on macOS and Linux, winget on Windows (ADR 0012). | `src/Rig.Core/Devenv/PackageManager.cs` |
+| **Skill** | A folder with a frontmatter `SKILL.md` and its resources, loaded by an agent on demand (ADR 0016, 0019). | `skills/`, `rig skills` |
+| **Skill source** | Where skills are found, first seen winning: the working directory's `skills/`, rig's catalog, `~/.config/devenv/skills`, then each vendor. | `SkillPlaces.Sources()` in `src/Rig.Core/Skills/SkillCatalog.cs` |
+| **Vendor** | An upstream skill repository registered in `config/upstream-skills.json` and extracted under `skills/vendored/`. | `src/Rig.Core/Skills/SkillVendors.cs` |
+| **Allowlist** | The catalog skills linked into every agent's skills folder by default. Skills activated beyond it are recorded so they can be removed again. | `config/skills-allowlist.json` |
+| **Skill link** | A link from an agent's skills folder to the catalog's folder for that name. Broken links and real folders that shadow a catalog name are reported. | `src/Rig.Core/Skills/SkillLinks.cs` |
+| **Workspace plan** | A JSON file listing virtual desktops and the windows each should hold. Restoring it reuses or launches each window and places it. | `rig desktop workspace`, [docs/desktop-manager/](docs/desktop-manager/README.md) |
+| **Orca** | The worktree and agent-session manager rig keeps in step with the estate: repos, base refs, setup scripts. | `rig workspace orca`, [docs/orca.md](docs/orca.md) |
+| **Brand asset** | A managed mark: a traced master SVG and the production cuts derived from it. The master changes only through `image-reconcile promote`. | [docs/brand-assets/](docs/brand-assets/README.md) |
+| **Drift** | A rendered asset that no longer matches its source or reference. Renders are deterministic, so drift is a real change (ADR 0009, 0024). | `rig image`, `src/Rig.Image/`, `tools/image-drift/` |
+| **Vault** | An Obsidian vault rig lints, repairs and serves to agents as a knowledge server. | `rig vault`, `src/Rig.Core/Vault/` |
+| **Site** | A Vercel project in the Pulumi registry. A site already serving traffic is `adopt`, never `manage`. | `infra/vercel/sites.ts` |
+| **Command ownership** | The reviewed row naming what uses each command. A command nothing uses is deleted. | `config/command-ownership.json`, `tools/command-ownership/` |
 
----
+## Engineering standards
 
-## 2. Priority Hierarchy & Precedence
+- **Language.** C# on .NET is the primary language (ADR 0022). The image-drift harness in `tools/image-drift/`
+  is the remaining Python, managed with `uv`.
+- **Types.** Nullable reference types and warnings as errors across the solution.
+- **Format and lint.** `dotnet format` and the Roslyn analyzers; `ls-lint` for file names and script languages.
+- **Tests.** xUnit v3 through the public surface with a fake per port ([docs/testing.md](docs/testing.md)).
+- **GitHub.** The `gh` CLI for every GitHub operation (ADR 0006).
+- **Dependencies.** Paket for NuGet (ADR 0025), pnpm for Node.
 
-When discovering skills and configurations, `devenv` follows a **Silent Strict Priority** hierarchy:
+## Layout
 
-```
-1. Local Workspace (./skills/)                [Highest Priority]
-2. User Personal Overrides (~/.config/devenv/skills/)
-3. Registered Vendored Plugins (in declaration order) [Lowest Priority]
-```
-
----
-
-## 3. Engineering Quality Standards
-
-All packages in `shared-utilities` adhere strictly to our foundational standards:
-- **Package Management & Tooling**: the .NET SDK and NuGet for the CLI; `uv` only for the remaining Python tools (ADR 0002).
-- **Type Safety**: Nullable reference types and warnings as errors across the C# solution (ADR 0022).
-- **Formatting & Linting**: `dotnet format` and the Roslyn analyzers across all C# files.
-- **Testing**: xUnit v3 tests of public interfaces via vertical slicing (ADR 0005).
-- **Automation**: GitHub CLI (`gh`) for transport and CI/CD operations (ADR 0006).
-- **Planning**: Spec-First engineering via `/grill-me` and `/domain-modeling` (ADR 0010).
-
----
-
-## 4. Subsystem Architecture
-
-```
-src/rig/                       # devenv is C#: src/Rig.Cli/Devenv/
-├── repo_governance/    # Organization-wide GitHub policy engine
-├── image_drift/        # now tools/image-drift, its own uv project: SVG renderer and drift detection
-└── obsidian/           # Vault note processing and Google Keep staging
+```text
+src/Rig.Cli/        commands, one folder per area
+src/Rig.Core/       the logic behind them, one folder per subject
+src/Rig.Image/      the image pipeline
+src/Rig.Web/        rig web
+tests/              test projects, including Rig.Specs and Rig.Architecture.Tests
+tools/              image-drift (Python), command-ownership, loc-report
+infra/vercel/       Pulumi sites
+config/             policies, catalogues and allowlists
+skills/             the skills catalog
 ```

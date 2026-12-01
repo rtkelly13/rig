@@ -140,27 +140,7 @@ Where rig guards an irreversible or shared outcome, no path bypasses the gate:
 
 ## Tests pin behaviour through the seams
 
-- **Drive the public surface.** Tests run a command (or the plan function behind it) with fakes for its ports,
-  then assert on the emitted plan or JSON, the files written, and the fake's final state.
-- **No patching.** Reaching into a type to swap its behaviour is a sign that a port is missing; add the port instead.
-- **Adapter tests stay separate.** Each Win32/UIA adapter keeps its own tests, against fakes on Linux CI.
-- **Pure logic gets table and property tests.** Planners, parsers and scorers are covered by small table-driven or
-  CsCheck tests. They are cheap and need no fakes.
-- **Every test can fail.** A test that cannot fail, or that greps source text, is deleted.
-- **Gates are tested by their refusals.** Each safety gate has a test that the unsafe path is refused.
-
-Size follows from this. The suite should be smaller than the code it covers and organised by behaviour
-(`WorkspaceRestoreTests.cs`, `GovernancePlanTests.cs`), not by type.
-
-### Behaviour suites share one vocabulary
-
-- **Shared fakes.** `tests/Rig.Core.Tests/Fakes/` holds one fake per port. Each fake implements its port, so the
-  compiler breaks it when the port changes.
-- **Shared steps.** `tests/Rig.Specs` holds the Reqnroll step definitions over those fakes. A new scenario reuses
-  steps; it doesn't re-implement a fake behaviour inline.
-- **Gherkin is reserved** for the few scenarios worth reading as a spec.
-- **Contract tests.** Where a fake and its real adapter must agree, both run the same test class: real temp git
-  repos on every run, Win32 on the Windows runner. This stops fakes drifting from reality.
+Tests drive the public surface with a fake for each port, never patch internals, and test every safety gate by its refusals. The rules are in [Tests pin behaviour through the seams](testing.md#tests-pin-behaviour-through-the-seams).
 
 ## Enforcement
 
