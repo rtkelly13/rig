@@ -76,7 +76,7 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
     public const string Package = "@inkeep/open-knowledge";
 
     /// <summary>Pinned so the resident server changes only through a PR; <c>npx …@latest</c> moved on every session.</summary>
-    public const string Version = "0.89.4";
+    public const string Version = "0.89.18";
 
     /// <summary>The port the server listens on, on 127.0.0.1.</summary>
     public const int Port = 47311;
