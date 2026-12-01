@@ -33,7 +33,6 @@ through `Licenses`, `OssTemplates`, `Gitignores` and `ReviewToolConfigs`, apps t
 | [worktree-state.md](worktree-state.md) | A feature needs to remember something per worktree: the `temp/.rig/` standard and how the gitignore audit enforces it |
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
 | [filesystem-and-filename-governance.md](filesystem-and-filename-governance.md) | ls-lint: closed allowlists, the script language policy, and directory casing |
-| [../forks.md](../forks.md) | Managed forks (none today): what rig governs and what the stack tool owns, and why a fork's ruleset allows rebaseline pushes |
 | [org-and-apps.md](org-and-apps.md) | The `rtkelly-labs` organisation, and the GitHub Apps installed across both accounts |
 
 Publishing packages to npm and NuGet, including setting up a new package, is in

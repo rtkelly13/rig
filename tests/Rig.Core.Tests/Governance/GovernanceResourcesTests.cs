@@ -407,8 +407,7 @@ public sealed class GovernanceResourcesTests : IDisposable
                   },
                   "profiles": {
                     "site": {"repos": ["docs"], "pages": {"enabled": true, "cname": "d.dev"},
-                             "environments": {"release": {"wait_timer": null, "reviewers": ["octo"]}},
-                             "fork": {"upstream": "up/docs"}}
+                             "environments": {"release": {"wait_timer": null, "reviewers": ["octo"]}}}
                   }
                 }
                 """),
@@ -422,7 +421,6 @@ public sealed class GovernanceResourcesTests : IDisposable
         Assert.Equal(PagesPolicy.Default, policies.Pages("other"));
         Assert.Equal(("release", 0, "octo"), (policies.Environments("docs")[0].Name, policies.Environments("docs")[0].WaitTimer, policies.Environments("docs")[0].Reviewers[0]));
         Assert.Empty(policies.Environments("other"));
-        Assert.Equal(new ForkSpec("up/docs", "main"), policies.Fork("docs"));
     }
 
     [Theory]
@@ -434,7 +432,6 @@ public sealed class GovernanceResourcesTests : IDisposable
     [InlineData("""{"environments": {"release": 1}}""", "Path: $.defaults.environments.release")]
     [InlineData("""{"environments": {"release": {"reviewers": null}}}""", "environments.release.reviewers is null")]
     [InlineData("""{"pages": {"build_type": "jekyll"}}""", "pages.build_type 'jekyll' is neither 'workflow' nor 'legacy'")]
-    [InlineData("""{"fork": {}}""", "fork has no upstream")]
     public void A_malformed_github_key_is_refused(string defaults, string reason)
     {
         var error = Assert.ThrowsAny<Exception>(() => RepoPolicies.Parse(JsonNode.Parse($$"""{"defaults": {{defaults}}}"""), "policy.json"));
