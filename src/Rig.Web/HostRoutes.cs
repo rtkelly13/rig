@@ -21,7 +21,7 @@ internal static class HostRoutes
     public static void Map(IEndpointRouteBuilder routes, WebHostSettings settings, Func<int> boundPort)
     {
         routes.MapGet("/api/status", (HttpContext context) =>
-            WebJson.Open(context, new StatusView(settings.Environment, boundPort(), settings.IsPreview, settings.DbPath)));
+            WebJson.Open(context, new StatusView(settings.Environment, boundPort(), settings.IsPreview, settings.DbPath, settings.Sha)));
         routes.MapGet("/api/dev/mtime", (HttpContext context) =>
         {
             var changed = FrontendFiles.Changed(settings.TemplatesDir);
@@ -63,7 +63,11 @@ internal sealed record BackupError(string Error);
 /// <param name="Port">The port the host is bound to.</param>
 /// <param name="IsPreview">Whether this is the preview environment.</param>
 /// <param name="DbPath">The shared SQLite database.</param>
-internal sealed record StatusView(string Environment, int Port, bool IsPreview, string DbPath);
+/// <param name="Sha">
+/// The commit of the installed copy this host started from, read once at startup, so <c>rig runtime doctor</c> can tell a
+/// host left on an older copy; null when it runs from a checkout.
+/// </param>
+internal sealed record StatusView(string Environment, int Port, bool IsPreview, string DbPath, string? Sha);
 
 /// <summary>The answer to <c>GET /api/dev/mtime</c>.</summary>
 /// <param name="Mtime">The newest watched frontend file's modification time, in Unix seconds.</param>

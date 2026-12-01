@@ -79,6 +79,13 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
             issues++;
         }
 
+        // The build gate in each other harness: Orca rewrites the Codex and Antigravity hooks files, so this is where a
+        // dropped gate shows up. Each line names the command that puts it back; a harness not set up here passes.
+        foreach (var harness in new[] { "codex", "agy", "opencode" })
+        {
+            issues += await FailsAsync(root, ["devenv", harness, "--check"], cancellationToken).ConfigureAwait(false);
+        }
+
         _ = await FailsAsync(root, ["devenv", "agents"], cancellationToken).ConfigureAwait(false);
 
         if (issues == 0)

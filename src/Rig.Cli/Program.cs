@@ -108,6 +108,8 @@ internal static class Program
         using var otlp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The Vercel API, read by `repo-governance vercel-gating` and `vercel-projects`; the token is resolved on first use.
         using var vercelHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // `rig runtime` asks the local web host which copy it runs; a host that does not answer in 2 s counts as not running.
+        using var webStatus = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         var vercel = new Rig.Core.Governance.VercelApi(vercelHttp, new Rig.Core.Governance.VercelToken(Environment.GetEnvironmentVariable, home, proc, TimeProvider.System).ResolveAsync);
         var otelPaths = new OtelPaths(AppData.Current());
         var detached = OperatingSystem.IsWindows() ? (IDetachedStart)new WindowsDetachedStart() : new UnixDetachedStart(proc);
@@ -133,8 +135,7 @@ internal static class Program
         var servicePlatform = exportWindowsTree || (!exportTree && OperatingSystem.IsWindows())
             ? ServicePlatform.Windows
             : macOs ? ServicePlatform.MacOS : ServicePlatform.Linux;
-        var tools = new ToolsCommand(
-            new ServiceHost(
+        var services = new ServiceHost(
                 home,
                 Environment.CurrentDirectory,
                 Rig.Core.Runtime.RuntimeManager.AgentCommand(
@@ -151,7 +152,9 @@ internal static class Program
                 Environment.GetEnvironmentVariable("PATH"),
                 WindowsUserId(),
                 Path.Join(JobState.JobsDir(AppData.Current()), "temp"),
-                async ct => await JobsInstallTarget.ManagedPythonwAsync(proc, AppData.Current(), ct).ConfigureAwait(false)),
+                async ct => await JobsInstallTarget.ManagedPythonwAsync(proc, AppData.Current(), ct).ConfigureAwait(false));
+        var tools = new ToolsCommand(
+            services,
             new DatabaseToolHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(AppData.Current(), "backups"), TimeProvider.System),
             Console.Out,
             Console.Error);
@@ -292,7 +295,9 @@ internal static class Program
                                 TimeSpan.FromMinutes(2),
                                 Launchd.AgentsDirUnder(home),
                                 () => !Console.IsInputRedirected && !Console.IsOutputRedirected)
-                            : null),
+                            : null,
+                        new WebStatusProbe(webStatus, Rig.Core.Tools.ServiceTarget.Web.DefaultPort ?? 8090).ReadAsync,
+                        async ct => (await new ServiceManager(services).StatusAsync(Rig.Core.Tools.ServiceTarget.Web, false, null, ct).ConfigureAwait(false)).Installed),
                     Console.Out).Build,
                 () => tools.Build(),
                 new MailCommand(
