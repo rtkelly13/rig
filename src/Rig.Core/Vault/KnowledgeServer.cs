@@ -20,6 +20,15 @@ public sealed record Registration(string? Transport, string? Target)
     public bool Shared => Transport == "http" && Target == KnowledgeServer.McpUrl();
 }
 
+/// <summary>
+/// An <c>open-knowledge</c> entry that Claude Code picks over the user-scope one for sessions started in <paramref name="Project"/>:
+/// it resolves local scope, then an approved project <c>.mcp.json</c>, then user scope.
+/// </summary>
+/// <param name="Project">The folder whose sessions it applies to.</param>
+/// <param name="Entry">The entry that wins there.</param>
+/// <param name="Local">A local-scope entry in <c>~/.claude.json</c>; false for the vault's committed <c>.mcp.json</c>.</param>
+public sealed record Shadow(string Project, Registration Entry, bool Local);
+
 /// <summary>Where the knowledge server's files live for one user.</summary>
 /// <param name="Home">The user's home folder.</param>
 /// <param name="Personal">The code root's <c>personal/</c> folder, holding the vault repo.</param>
@@ -37,6 +46,13 @@ public sealed record KnowledgeServerPlaces(string Home, string AppData, string P
 
     /// <summary>Claude Code's user settings, read and never written here.</summary>
     public string ClaudeJson => Path.Join(Home, ".claude.json");
+
+    /// <summary>The vault's project-scope MCP file, which <c>ok init</c> writes and the vault commits.</summary>
+    public string ProjectMcpJson => Path.Join(ProjectRoot, ".mcp.json");
+
+    /// <summary>The vault's Claude settings files, either of which can turn its <c>.mcp.json</c> entry off.</summary>
+    public IReadOnlyList<string> ProjectSettings =>
+        [Path.Join(ProjectRoot, ".claude", "settings.local.json"), Path.Join(ProjectRoot, ".claude", "settings.json")];
 }
 
 /// <summary>
@@ -211,7 +227,69 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
     public static Registration ReadRegistration(byte[] text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (Field(Field(Parse(text), "mcpServers"), ServerName) is not { ValueKind: JsonValueKind.Object } entry)
+        return Entry(Parse(text));
+    }
+
+    /// <summary>
+    /// The entries that win over the user-scope one somewhere: every local-scope entry in <paramref name="claudeJson"/> that is
+    /// not the shared server, and the vault's <paramref name="projectMcpJson"/> entry unless it is the shared server, a
+    /// local-scope entry for <paramref name="projectRoot"/> outranks it, or <c>disabledMcpjsonServers</c> turns it off in
+    /// one of <paramref name="projectSettings"/> or in the vault's <c>~/.claude.json</c> project. Unreadable text reads as no entries.
+    /// </summary>
+    public static IReadOnlyList<Shadow> FindShadows(byte[] claudeJson, byte[] projectMcpJson, IReadOnlyList<byte[]> projectSettings, string projectRoot)
+    {
+        ArgumentNullException.ThrowIfNull(claudeJson);
+        ArgumentNullException.ThrowIfNull(projectMcpJson);
+        ArgumentNullException.ThrowIfNull(projectSettings);
+        var projects = Members(Field(Parse(claudeJson), "projects"));
+        var locals = projects
+            .Select(p => (p.Name, Entry: Entry(p.Value)))
+            .Where(p => p.Entry.Transport is not null)
+            .ToList();
+        var committed = ReadRegistration(projectMcpJson);
+        var disabled = projectSettings.Select(Parse).Append(projects.FirstOrDefault(p => p.Name == projectRoot).Value).Any(DisablesServer);
+        var outranked = locals.Exists(p => p.Name == projectRoot);
+        IEnumerable<Shadow> project = committed.Transport is null || committed.Shared || disabled || outranked
+            ? []
+            : [new Shadow(projectRoot, committed, Local: false)];
+        return [.. locals.Where(p => !p.Entry.Shared).Select(p => new Shadow(p.Name, p.Entry, Local: true)), .. project];
+    }
+
+    /// <summary>
+    /// The shadows on this machine (see <see cref="FindShadows"/>), leaving out local-scope entries for folders that no longer
+    /// exist: no session starts there.
+    /// </summary>
+    public IReadOnlyList<Shadow> CurrentShadows()
+    {
+        var shadows = FindShadows(
+            ReadOrEmpty(places.ClaudeJson),
+            ReadOrEmpty(places.ProjectMcpJson),
+            [.. places.ProjectSettings.Select(ReadOrEmpty)],
+            places.ProjectRoot);
+        return [.. shadows.Where(s => !s.Local || Directory.Exists(s.Project))];
+    }
+
+    /// <summary>
+    /// The <c>claude mcp</c> calls, each run in its shadow's folder, that give that folder a local-scope entry for the shared
+    /// server: local scope outranks both a committed <c>.mcp.json</c> and user scope. A local entry is removed first.
+    /// </summary>
+    public static IReadOnlyList<ProcRequest> ShadowFixes(IReadOnlyList<Shadow> shadows, string claude = "claude")
+    {
+        ArgumentNullException.ThrowIfNull(shadows);
+        string[] add = [claude, "mcp", "add", "--scope", "local", "--transport", "http", ServerName, McpUrl()];
+        string[] remove = [claude, "mcp", "remove", "--scope", "local", ServerName];
+        return
+        [
+            .. shadows.SelectMany(s => (s.Local ? new[] { remove, add } : new[] { add }).Select(argv => new ProcRequest(argv) { WorkingDirectory = s.Project })),
+        ];
+    }
+
+    private static byte[] ReadOrEmpty(string path) => FileGuard.Try(() => File.ReadAllBytes(path), []);
+
+    // The open-knowledge entry under holder's mcpServers, or absent.
+    private static Registration Entry(JsonElement? holder)
+    {
+        if (Field(Field(holder, "mcpServers"), ServerName) is not { ValueKind: JsonValueKind.Object } entry)
         {
             return Registration.Absent;
         }
@@ -220,6 +298,17 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
         var url = Text(Field(entry, "url"));
         return new Registration(type, string.IsNullOrEmpty(url) ? Text(Field(entry, "command")) : url);
     }
+
+    // Whether holder's disabledMcpjsonServers names the server.
+    private static bool DisablesServer(JsonElement? holder) =>
+        Field(holder, "disabledMcpjsonServers") is { ValueKind: JsonValueKind.Array } names
+        && names.EnumerateArray().Any(n => Text(n) == ServerName);
+
+    // An object's members, the last one for a repeated name; none for anything else.
+    private static IReadOnlyList<(string Name, JsonElement? Value)> Members(JsonElement? element) =>
+        element is { ValueKind: JsonValueKind.Object } found
+            ? [.. found.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Select(g => (g.Key, (JsonElement?)g.Last().Value))]
+            : [];
 
     /// <summary>The registration in this user's <c>~/.claude.json</c>; absent when it cannot be read.</summary>
     public Registration CurrentRegistration()

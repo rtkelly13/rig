@@ -140,9 +140,6 @@ public record PolicyLayerConfig
     /// <summary>GitHub Pages settings.</summary>
     public PagesConfig? Pages { get; init; }
 
-    /// <summary>The upstream a fork tracks.</summary>
-    public ForkConfig? Fork { get; init; }
-
     /// <summary>The copyright holder named in generated files.</summary>
     public string? CopyrightHolder { get; init; }
 
@@ -282,16 +279,6 @@ public sealed record PagesConfig
 
     /// <summary>Whether HTTPS is enforced.</summary>
     public bool? HttpsEnforced { get; init; }
-}
-
-/// <summary>The upstream a fork tracks.</summary>
-public sealed record ForkConfig
-{
-    /// <summary>The upstream repo.</summary>
-    public string? Upstream { get; init; }
-
-    /// <summary>The upstream branch; <c>main</c> when omitted.</summary>
-    public string? UpstreamBranch { get; init; }
 }
 
 /// <summary>A license, declared as a bare type or as an object with a <c>type</c>.</summary>

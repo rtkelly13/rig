@@ -25,7 +25,7 @@ public static class OtelService
         Plist.Render(new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["Label"] = Label,
-            ["ProgramArguments"] = new[] { binary, "--config", config },
+            ["ProgramArguments"] = Arguments(binary, config),
             ["RunAtLoad"] = true,
             ["KeepAlive"] = true,
             ["ThrottleInterval"] = ThrottleSeconds,
@@ -35,6 +35,34 @@ public static class OtelService
             ["StandardOutPath"] = log,
             ["StandardErrorPath"] = log,
         });
+
+    /// <summary>What the agent runs: <paramref name="binary"/> with <paramref name="config"/>.</summary>
+    public static string[] Arguments(string binary, string config) => [binary, "--config", config];
+
+    /// <summary>
+    /// The installed agent's <c>ProgramArguments</c> when they are not <paramref name="binary"/> with
+    /// <paramref name="config"/> (an agent written by an earlier tool or for an earlier pin; empty when the plist cannot be
+    /// read); null when it runs those, or no agent is installed.
+    /// </summary>
+    public static IReadOnlyList<string>? Mismatched(Launchd launchd, string binary, string config)
+    {
+        var path = PlistPath(launchd);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var running = Plist.ProgramArguments(File.ReadAllText(path));
+        return running.SequenceEqual(Arguments(binary, config), StringComparer.Ordinal) ? null : running;
+    }
+
+    /// <summary>The config file <paramref name="arguments"/> pass with <c>--config</c>; null when they pass none.</summary>
+    public static string? ConfigOf(IReadOnlyList<string> arguments)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        var at = arguments.ToList().IndexOf("--config");
+        return at >= 0 && at + 1 < arguments.Count ? arguments[at + 1] : null;
+    }
 
     /// <summary>Where the agent's plist lives in <paramref name="launchd"/>'s agents folder.</summary>
     public static string PlistPath(Launchd launchd)

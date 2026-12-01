@@ -302,8 +302,8 @@
         "matchmark"
       ]
     },
-    "rtkelly_labs_forks": {
-      "description": "Forks under rtkelly-labs that track an upstream they do not own, kept as upstream plus a linear stack of recorded changes by Oxbow (rtkelly-labs/oxbow), which rebaselines the stack, keeps its records and promotes releases. Rig governs only the repository around it. Policies here only ever add files: one that rewrites an upstream file (license, pinned_action_shas, community_templates) would conflict on every rebaseline, so they are left out. The ruleset keeps deletion protection, linear history and required checks on the default branch, but allows the non-fast-forward pushes a rebaseline makes. `lake-ci` is the fork's own aggregate check, in a workflow file upstream does not have, because upstream's skips docs-only PRs. See docs/forks.md.",
+    "rtkelly_labs_derived": {
+      "description": "Repos under rtkelly-labs whose code comes from a third-party project and keeps its licence and credit: Lake.Parquet continues Parquet.Net (MIT, Ivan Gavryliuk and contributors; aloneguid/parquet-dotnet has since been deleted). Policies here only ever add files: license, pinned_action_shas and community_templates would rewrite the upstream LICENSE and files it owns, so they are left out. `lake-ci` is Lake.Parquet's own aggregate check.",
       "expected_owner": "rtkelly-labs",
       "allowed_owners": [
         "rtkelly-labs"
@@ -441,12 +441,6 @@
       "required_checks": [
         "pr-checks"
       ]
-    },
-    "Lake.Parquet": {
-      "fork": {
-        "upstream": "aloneguid/parquet-dotnet",
-        "upstream_branch": "master"
-      }
     }
   },
   "language_presets": {

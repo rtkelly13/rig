@@ -162,7 +162,7 @@ has never been asked. rig writes it only where git ignores it. Elsewhere the row
   kept a record.
 - Both lists only grow. A pane's latest ask and latest answer are its last entries.
 
-The [triage inbox](../triage.md#action-signals-and-groups) reads these files too. Each open PR shows
+The [triage inbox](../triage-signals.md#action-signals-and-groups) reads these files too. Each open PR shows
 its worktree's newest verdict as a chip (*Agent: done*, *Agent: merge PR #9*, *Agent asked, no
 reply*), and you can filter on it under *Needs action*.
 

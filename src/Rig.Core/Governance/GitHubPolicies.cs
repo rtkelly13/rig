@@ -48,8 +48,3 @@ public sealed record PagesPolicy(bool Enabled = false, string BuildType = "workf
     /// <summary>Pages off.</summary>
     public static PagesPolicy Default { get; } = new();
 }
-
-/// <summary>A repo that tracks an upstream it does not own (<c>fork</c>); see docs/forks.md.</summary>
-/// <param name="Upstream">The upstream's <c>owner/name</c>.</param>
-/// <param name="UpstreamBranch">The upstream branch it follows.</param>
-public sealed record ForkSpec(string Upstream, string UpstreamBranch = "main");

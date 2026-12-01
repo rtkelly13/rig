@@ -13,10 +13,12 @@ automating personal projects, development workflows, and personal services.
 |:------|:------------|
 | [connect.md](connect.md) | Choosing a connection approach — dedicated profile vs auto-connect vs debug-port |
 | [preferences.md](preferences.md) | Profile-to-site mapping, session naming, startup pattern |
-| [chatgpt-work-tasks.md](chatgpt-work-tasks.md) | Manage ChatGPT Work cloud schedules in the dedicated dev browser; publish and read fixed GitHub review issues |
+| [chatgpt-work-tasks.md](chatgpt-work-tasks.md) | Manage ChatGPT Work cloud schedules in the dedicated dev browser |
+| [chatgpt-review-publication.md](chatgpt-review-publication.md) | Publish and read the fixed GitHub review issues each schedule reports to |
 | [../project-reviews/README.md](../project-reviews/README.md) | Live per-schedule policies on main, shared continuation contract and saved bootstrap |
 | [weekly-project-review-prompt.md](weekly-project-review-prompt.md) | Historical full-baseline report example |
 | [project-review-rotation.md](project-review-rotation.md) | Native project groups, target-state plan/apply/audit, active memory and provider verification |
+| [project-review-history.md](project-review-history.md) | Dated records of the 2026-10-27 project-group reconciliations |
 | [project-context-template.md](project-context-template.md) | The review context saved in each managed ChatGPT Project |
 | [five-review-groups.md](five-review-groups.md) | Four active groups, each weekly on Monday/Tuesday/Thursday/Friday |
 

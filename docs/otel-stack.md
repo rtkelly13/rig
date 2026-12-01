@@ -30,6 +30,18 @@ rig otel-stack collector forward set <url> | off | show  # also send to another 
 
 **macOS**: the `dev.rtkelly.rig.otelcol` LaunchAgent (`RunAtLoad`, `KeepAlive`,
 `ThrottleInterval` 60, `ProcessType` Background, low-priority IO, `Nice` 10).
+`collector ensure` checks what the agent runs. If it runs anything other than rig's
+pinned binary with rig's config (an agent an earlier tool wrote, such as one under
+`shared-utilities/otel`, or one written for an earlier pin), ensure:
+
+1. stops the agent;
+2. moves the earlier `data/` folder's signal files into rig's, deleting those
+   past the 7-day retention below and leaving any whose name rig's folder already
+   has;
+3. loads the agent rig writes.
+
+It leaves the earlier folder's binaries and config for you to delete. `collector
+status` names such an agent on an `agent:` line.
 **Windows**: the jobs coordinator's `otel-collector` job runs `collector ensure` at
 logon and every tick, starting the binary detached with no console window only
 when nothing listens on 4318.

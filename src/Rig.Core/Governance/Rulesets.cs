@@ -323,25 +323,16 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
     /// <inheritdoc />
     public override string Name => "ruleset";
 
-    /// <summary>
-    /// The ruleset <paramref name="repo"/> should carry, covering its own default branch. On a managed fork the stack tool
-    /// rebuilds that branch on every rebaseline (docs/forks.md), so it is not protected against non-fast-forward pushes
-    /// and needs no pull request.
-    /// </summary>
+    /// <summary>The ruleset <paramref name="repo"/> should carry, covering its own default branch.</summary>
     public static JsonObject Payload(RepoPolicies policies, string repo)
     {
         ArgumentNullException.ThrowIfNull(policies);
-        var isFork = policies.Fork(repo) is not null;
-        var rules = new JsonArray { new JsonObject { ["type"] = "deletion" } };
-        if (!isFork)
+        var rules = new JsonArray
         {
-            rules.Add(new JsonObject { ["type"] = "non_fast_forward" });
-        }
-
-        rules.Add(new JsonObject { ["type"] = "required_linear_history" });
-        if (!isFork)
-        {
-            rules.Add(new JsonObject
+            new JsonObject { ["type"] = "deletion" },
+            new JsonObject { ["type"] = "non_fast_forward" },
+            new JsonObject { ["type"] = "required_linear_history" },
+            new JsonObject
             {
                 ["type"] = "pull_request",
                 ["parameters"] = new JsonObject
@@ -356,8 +347,8 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
                     // `enforce`. This one made design-system#69 unmergeable; see docs/repo-governance/rulesets.md.
                     ["require_extra_approval_for_unattributed_changes"] = false,
                 },
-            });
-        }
+            },
+        };
 
         if (policies.RequiredChecks(repo) is { Count: > 0 } checks)
         {
