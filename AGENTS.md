@@ -12,7 +12,7 @@ dotnet run --project src/Rig.Cli -- status          # git state
 dotnet run --project src/Rig.Cli -- status --tests  # the same plus the C# test suite
 dotnet test --project tests/Rig.Core.Tests -- --filter-class "*SomeTests"  # one test class
 (cd tools/image-drift && uv sync && uv run ruff check . && uv run pytest)  # the Python brand pipeline
-pnpm dlx @ls-lint/ls-lint        # filename and script-language lint (bans .sh and .ps1)
+pnpm lint:fs                     # filename and script-language lint (bans .sh and .ps1), pinned in pnpm-lock.yaml
 dotnet build rig.slnx -m:2       # C# side (ADR 0022); keep -m:2 locally
 dotnet test --solution rig.slnx  # C# tests (xUnit v3 on Microsoft.Testing.Platform)
 dotnet format rig.slnx           # C# formatting and whitespace enforcement

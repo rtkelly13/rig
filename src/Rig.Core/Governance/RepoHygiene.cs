@@ -413,7 +413,7 @@ public static partial class RepoHygiene
         var required = policies?.RequiredChecks(key) ?? [];
         return policies is null || jobs.Any(required.Contains)
             ? new("CONFIGURED", true, file)
-            : new("NOT_REQUIRED", File: file, Reason: $"No required_checks entry names {QuotedText.List(jobs)}, the checks that fail when ls-lint does");
+            : new("NOT_REQUIRED", File: file, Reason: $"No required_checks entry names {QuotedText.List(jobs)}, the ls-lint jobs and the gates that need them");
     }
 
     /// <summary>

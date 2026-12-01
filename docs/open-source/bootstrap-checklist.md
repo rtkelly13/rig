@@ -20,7 +20,7 @@ When establishing a new open-source repository or auditing an existing project, 
 - [ ] `.ls-lint.yml` present and configured for ecosystem-native script paths, run by a required `pull_request` check
 - [ ] Shell scripts (`.sh`, `.ps1`) strictly banned (`exists: 0`)
 - [ ] Non-native script runtimes banned (e.g. `.py: exists: 0` in C# or Node repos)
-- [ ] Local `pnpm dlx @ls-lint/ls-lint` passes cleanly
+- [ ] Local `pnpm lint:fs` (ls-lint pinned as a devDependency) passes cleanly
 
 ## 3. CI/CD Workflows
 - [ ] GitHub Actions workflow under `.github/workflows/` (e.g. `ci.yml`)

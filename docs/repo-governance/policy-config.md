@@ -125,7 +125,7 @@ Estate convention rule 9 establishes a strict script language policy: automation
 This policy is governed centrally through `repo_policies.json` and enforced via `.ls-lint.yml`:
 - `repo_policies.json` maps `language_presets` to `script_extensions` and `banned_script_extensions`.
 - `RepoHygiene.cs` dynamically renders scoped `.ls-lint.yml` rules with closed allowlists (`.*: exists:0`).
-- Local hygiene (`pnpm dlx @ls-lint/ls-lint`) and a CI job (`ls-lint/action`) that is a required check gate any PR introducing alien scripts; `repo-governance status` reports `NOT_IN_CI` or `NOT_REQUIRED` when either half is missing.
+- Local hygiene (`pnpm lint:fs`, with `@ls-lint/ls-lint` pinned in the lockfile) and a CI job (`ls-lint/action`) that is a required check gate any PR introducing alien scripts; `repo-governance status` reports `NOT_IN_CI` or `NOT_REQUIRED` when either half is missing.
 
 For the comprehensive guide covering the full spectrum of filesystem linting capabilities (anti-root-pollution, ADR naming, test suite structures, brand asset isolation, and directory casing), see:
 👉 [**Filesystem, Filename & Script Language Governance (`ls-lint`)**](filesystem-and-filename-governance.md)

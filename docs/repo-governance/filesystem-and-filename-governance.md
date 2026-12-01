@@ -184,7 +184,8 @@ Host languages declare their allowed and banned script extensions under `languag
   repo adds by hand survive as long as the file still passes the check.
 - A correct config is not enough: some `pull_request` job must run ls-lint (`ls-lint/action` or the
   `@ls-lint/ls-lint` package), and the repo's `required_checks` must name that job or an aggregate gate that
-  `needs` it and runs after failures (`if: always()` or `!cancelled()`). Otherwise the status is `NOT_IN_CI` or
+  `needs` it and runs after failures (`if: always()` or `!cancelled()`, and then fails on any failed need).
+  A step with `--warn`, the action's `warn: true`, or `continue-on-error` never fails, so it does not count. Otherwise the status is `NOT_IN_CI` or
   `NOT_REQUIRED`. `enforce` reports both and rewrites nothing: wiring the job into a workflow is done by hand, and
   the required check comes from `config/repo_policies.json`.
 
@@ -226,14 +227,17 @@ When multiple configs are supplied:
 ## 7. Local Execution & CI Gating
 
 ### Local Usage
-Run `ls-lint` directly from the repository root:
-```bash
-# Fast node-based execution (standard in all JS/TS & full estate projects)
-pnpm dlx @ls-lint/ls-lint
-
-# Direct binary execution (when installed globally or in Go environments)
-ls-lint
+Pin `@ls-lint/ls-lint` as an exact devDependency in the repo's `package.json`, with a `lint:fs` script, so the
+version comes from `pnpm-lock.yaml` and matches the action's pinned release. Do not use `pnpm dlx`: it resolves
+whatever version the registry serves that day.
+```json
+"scripts": { "lint:fs": "ls-lint" },
+"devDependencies": { "@ls-lint/ls-lint": "2.3.2" }
 ```
+```bash
+pnpm lint:fs
+```
+A repo with no Node tooling of its own (most .NET repos) runs ls-lint only through the pinned action in CI.
 
 ### GitHub Actions CI Gate
 Every managed repository runs the `ls-lint` step in a `pull_request` job that is a required check, directly or

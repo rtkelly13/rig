@@ -332,6 +332,42 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     [Fact]
+    public void A_package_script_that_runs_ls_lint_counts_and_one_that_does_not_is_ignored()
+    {
+        Put("package.json", """{"scripts": {"lint": "biome check .", "lint:fs": "ls-lint", "lint:fs:fix": "echo"}}""");
+        Put(".github/workflows/ci.yml", """
+            on: pull_request
+            jobs:
+              biome:
+                steps:
+                  - run: pnpm lint
+              fix:
+                steps:
+                  - run: pnpm lint:fs:fix
+              files:
+                steps:
+                  - run: pnpm run lint:fs
+              direct:
+                steps:
+                  - run: pnpm exec ls-lint
+              warned:
+                steps:
+                  - run: pnpm exec ls-lint --warn
+              action-warned:
+                steps:
+                  - uses: ls-lint/action@v2
+                    with:
+                      warn: true
+              tolerated:
+                steps:
+                  - uses: ls-lint/action@v2
+                    continue-on-error: true
+            """);
+
+        Assert.Equal(["files", "direct"], CheckNames.LsLintCheckNames(Repo));
+    }
+
+    [Fact]
     public void Ls_lint_in_a_job_no_required_check_names_is_not_a_gate()
     {
         var policy = Policy("""{"defaults": {"required_checks": ["build"]}}""");
@@ -339,7 +375,7 @@ public sealed class RepoHygieneTests : IDisposable
         RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false);
 
         Assert.Equal(
-            new HygieneResult("NOT_REQUIRED", File: Path.Join(Repo, ".ls-lint.yml"), Reason: "No required_checks entry names ['lint'], the checks that fail when ls-lint does"),
+            new HygieneResult("NOT_REQUIRED", File: Path.Join(Repo, ".ls-lint.yml"), Reason: "No required_checks entry names ['lint'], the ls-lint jobs and the gates that need them"),
             RepoHygiene.InspectLsLint(Repo, policy, "app"));
         Assert.Equal("not_required", RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false).Status);
         Assert.True(RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["build", "lint"]}}"""), "app").IsAligned);
