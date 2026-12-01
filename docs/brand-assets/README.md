@@ -121,68 +121,7 @@ fixed canvas, so a figure from one run cannot be compared to a figure from anoth
 
 ## 3a. Edge regularity — a renderer-free target metric
 
-Drift answers "does this look like the reference?". It cannot answer "are the
-edges geometrically correct?", because the reference raster's own edges are not
-exact. Those are separate axes of quality, and optimising the first can preserve
-defects in the second.
-
-An isometric mark is built on a small set of canonical axes — 30°/90°/150° for
-the rtkelly-labs loops — so every facet edge should lie on one of them. A raster
-trace does not know that: it follows anti-aliased pixel boundaries and emits
-edges a degree or two off-axis, plus short jogs where it stepped around a pixel
-corner. Measured on the committed master:
-
-| Measure | Value |
-|---|---|
-| Axis conformance | **36.4%** of edge length exactly on-axis (±0.5°) |
-| Within 3° of an axis | 81.2% of edge length |
-| Micro segments (<5px) | 160 |
-| Off-axis edges (≤6°) | 149 |
-| Staircase runs | 35 |
-
-The 81.2% figure independently corroborates the **81.6%** edge correlation that
-`diagnose` reports against the reference — two different methods measuring the
-same defect.
-
-```bash
-uv run --project tools/image-drift image-reconcile edges -p rtkelly-labs                    # report
-uv run --project tools/image-drift image-reconcile edges -p rtkelly-labs --min-conformance 36   # CI ratchet
-uv run --project tools/image-drift image-reconcile edges -p rtkelly-labs --fix out.svg      # repair + score
-```
-
-### Why it works as a gate
-
-Unlike SSIM, this needs no renderer — it is arithmetic over parsed path data, so
-it runs everywhere the test suite runs. (The drift test is
-`skipif(not chromium_available())` and therefore *silently skips* wherever
-Playwright is absent; the conformance test never does.) It is pinned by
-`tools/image-drift/tests/test_edge_regularity.py` to be:
-
-- **deterministic** — bit-identical across runs and processes;
-- **invariant** to path order, whitespace, and translation. Float summation is
-  order-dependent, so the published score is rounded at the boundary
-  (`EdgeReport.CONFORMANCE_PRECISION`) to make that invariance exact rather than
-  approximate;
-- **sensitive** — regularization moves it from 36.4% to ~68%.
-
-**Conformance alone is not sufficient.** A staircase built from exactly-on-axis
-segments scores 100% while still reading as jagged, which is why the report
-carries micro-segment and staircase counts alongside the percentage and the
-ratchet gates on both.
-
-### The trade it exposes
-
-`--fix` snaps near-axis edges onto their axes and rebuilds corners as the
-intersections of consecutive snapped lines, so corners stay sharp rather than
-being rounded off the way a distance-threshold simplifier leaves them. On the
-current master that roughly doubles conformance and removes the visible
-stair-stepping — **and costs about 0.004 SSIM against the reference**, because
-the reference's own edges are not exactly on-axis.
-
-That is a design decision, not a regression, so `--fix` writes and scores but
-never promotes. The promotion gate is deliberately not wired to conformance:
-it exists to stop accidental drift regressions, not to arbitrate a deliberate
-geometric correction.
+Moved to [3a. Edge regularity — a renderer-free target metric](edge-regularity.md#3a-edge-regularity--a-renderer-free-target-metric).
 
 ## 3b. Multiple pathways to a master
 
@@ -332,67 +271,5 @@ place the asset in the vault and use `![[filename.png]]`.
 
 ## 8. The C# image stack (port in progress)
 
-The image pipeline is moving from `tools/image-drift` to C# in slices, designed in ADR 0024 (#321). The first
-slice lives in `src/Rig.Image` and does not replace the Python yet; slice 4 deletes the Python.
+Moved to [8. The C# image stack (port in progress)](csharp-image-stack.md#8-the-c-image-stack-port-in-progress).
 
-- **Two renderers behind `ISvgRenderer`.** Chromium through `Microsoft.Playwright` is authoritative (the package
-  version pins the browser revision, so developers and CI run the same Chromium). `Svg.Skia` is the fast renderer.
-- **`rig image cross-check`** renders each project's master and favicon at the production sizes with both, and
-  reports the divergence per file against the ADR thresholds: mean absolute difference 1.0, differing pixels 20%,
-  RMSE 0.1pp, SSIM 0.001, composite 0.1pp, and any promotion verdict flip fails. Mean abs difference, RMSE, SSIM and
-  composite are gated from 180px up, and differing pixels from 500px up (below that it is reported, not gated); the
-  16px and 32px favicons fail only on a changed promote or reject decision, where antialiasing dominates. `--candidates <folder>` adds the
-  verdict comparison for candidate SVGs named `<project>.<candidate>.svg`; `--report <file>` writes JSON. CI runs it
-  report-only in the `image-cross-check` job; the thresholds are enforced by the tests in `Rig.Image.BrowserTests`.
-- **Raster and metrics** (`Rig.Image`) reproduce image_drift's numbers: a Pillow-exact resampler
-  (`PillowResize`), `DriftMetrics` and `PromotionGate`. SkiaSharp supplies only the PNG and JPEG codecs.
-  SixLabors.ImageSharp is not used: from 3.2 its builds fail without a commercial license key, and the last
-  free version carries known vulnerabilities.
-- **The Python score oracle is frozen**, so ordinary CI needs no Python. `tools/image-drift/oracle/dump_oracle.py`
-  writes `tests/Rig.Image.Tests/Oracle/` (renders, normalised-reference hashes, metrics, verdicts, the ICO) and
-  `src/Rig.Image/feature-regions.json`. Regenerate it only when image_drift's scoring changes:
-
-  ```bash
-  cd tools/image-drift && uv run --locked python -I oracle/dump_oracle.py \
-      --out ../../tests/Rig.Image.Tests/Oracle --regions-out ../../src/Rig.Image/feature-regions.json \
-      --chromium <path to the chrome-headless-shell of the pinned Playwright revision>
-  ```
-
-- **`rig image simplify <svg>`** (`Rig.Image.Simplifier` and `DriftGate`) ports `image_drift.simplifier`: geometric
-  decimation (NetTopologySuite for the shapely geometry), a scour-style scrubbing pass, viewBox-aware quantisation,
-  then a loop that renders the original and each candidate at 1000 px, scores them with `DriftMetrics` and halves the
-  tolerance until `--min-ssim` and `--max-rmse` are met (exit 1 when they are not). It renders with Chromium (authoritative, ADR 0024); `--fast` renders with Svg.Skia for previews and cannot be combined with `--in-place` or `--chromium`;
-  `--chromium <exe>` picks the browser executable. The output is `<name>.optimized.svg`
-  unless `--output` or `--in-place` says otherwise, and a missed budget never overwrites the input. The Python's
-  `--snapshot`, `--project` and `--variations-dir` options are not ported with the Asset Studio snapshot manager.
-  The simplifier's expected outputs are frozen in `tests/Rig.Image.Tests/SimplifierOracle/` and regenerated with:
-
-  ```bash
-  cd tools/image-drift && uv run --locked python -I oracle/dump_oracle.py \
-      --simplifier-out ../../tests/Rig.Image.Tests/SimplifierOracle
-  ```
-
-  The C# output is checked for exact text (or SHA-256) equality with the frozen Python output at every stage: scour,
-  quantisation, geometric, final, and each tolerance, over the real documents and the synthetic cases. Scour is ported
-  whole except `createGroupsForCommonAttributes` (unreachable with `group_create` off) and raster embedding. Python
-  crashes on a few malformed inputs (for example `translate(5) translate(3)` or a path with too few numbers); the C#
-  copes or leaves the document alone, and `ScourPassTests` checks that.
-
-- **`rig image edges`** and **`rig image pathways`** (`Rig.Image/Pathways`) port `edge_regularity`, `pathways`, the
-  builders (`LabsBuilder`, `DiamondParquetBuilder`, the parametric `IsoLoopBuilder`) and the variant manifest.
-  `edges` reports axis conformance and lists defects (`--fix <path>` writes a regularized copy and, when Chromium is
-  available, scores it; `--min-conformance` is a CI ratchet). `pathways` builds `traced`, `autotraced`, `regularized`,
-  `parametric` and `fitted` and tabulates edge quality, plus SSIM and composite drift when Chromium launches; `fitted`
-  needs the renderer and is skipped without it. Neither promotes anything and Chromium scores everything.
-- **VTracer is the pinned 0.6.4 CLI, run as a process** (`VtracerTool`). The release archive is downloaded once into
-  `temp/tools/`, checked against its SHA-256 in `Vtracer.Pins`, the binary inside is checked against its own, and the
-  binary is checked again before every run. The CLI's output equals the Python binding's apart from the XML prolog and
-  `Generator` comment and the missing `viewBox`, which `Vtracer.WithViewBox` handles; `VtracerRealBinaryTests` pins
-  that against the frozen autotraced candidates.
-- **The pathways oracle is frozen** in `tests/Rig.Image.Tests/PathwaysOracle/` and regenerated with
-  `uv run --locked python -I oracle/dump_oracle.py --pathways-out ../../tests/Rig.Image.Tests/PathwaysOracle`.
-  Hexagon geometry, edge reports, regularized SVGs (by SHA-256), every parametric preset and override, the builders'
-  masters and the `fitted` coordinate-descent walk (including its loss ties) match exactly; the one tolerance is a
-  defect's length, which can differ by an ulp (`math.hypot` against `sqrt(dx*dx+dy*dy)`).
-
-Not yet ported: promotion and the snapshot manager, the recommendation text, and parsing `production-cuts.csv` (the cross-check's file set is the fixed set the oracle covers).

@@ -6,9 +6,11 @@
 
 The ruleset covers the repo's `expected_base_branch` (`main` unless a profile or override says
 otherwise), not a hardcoded `refs/heads/main`: a fork keeps upstream's `master`, and a ruleset on a
-branch the repo does not have protects nothing. A managed fork also drops `non_fast_forward` and
-`pull_request`, because its stack tool rebuilds the default branch on every rebaseline. It keeps
-deletion protection, linear history and its required checks. See [../forks.md](../forks.md).
+branch the repo does not have protects nothing.
+
+Rig manages only the ruleset it names (`Main Branch Governance Ruleset`). Any other ruleset on the repo is left
+alone by `plan` and `enforce`, so a hand-made one survives every run: for example a `Frozen Branches` ruleset that
+blocks updates, force-pushes and deletion on a branch kept as a permanent record.
 
 ## Ruleset payloads must declare every parameter
 

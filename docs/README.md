@@ -20,7 +20,6 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [brand-assets/](brand-assets/README.md) | **Authoritative** for brand asset layout, thresholds and the promotion gate |
 | [vault/](vault/README.md) | Maintaining the Obsidian vault with the `vault` CLI |
 | [adr/](adr/) | Architecture decision records |
-| [superpowers/plans/](superpowers/plans/README.md) | Implementation plans, kept as history |
 
 ## Single guides
 
@@ -28,6 +27,8 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 |:------|:-------------|
 | [target-architecture.md](target-architecture.md) | Before restructuring code: the end state rig converges on, its layers and how they are enforced |
 | [development.md](development.md) | Before writing tests or touching CI: which tests run where, Windows-safe test rules, every quality gate |
+| [nuget-dependencies.md](nuget-dependencies.md) | Adding or updating a C# package: which are pinned, which float, and how Renovate and Paket move them |
+| [image-stack-evaluation.md](image-stack-evaluation.md) | The measurements behind ADR 0024: renderer and raster library results, vtracer checksums, what was not measured |
 | [csharp-quality-and-guardrails.md](csharp-quality-and-guardrails.md) | C# static analysis, banned APIs, performance mode, and functional coding guardrails |
 | [github-api.md](github-api.md) | The fluent REST and GraphQL GitHub client API, query building, and typed deserialization |
 | [testing.md](testing.md) | Choosing BDD, property or example tests, and the C# coverage floor |
@@ -38,9 +39,11 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [observability.md](observability.md) | Adding or reading traces from the CLI tools |
 | [otel-stack.md](otel-stack.md) | The always-on local OTLP collector on 4317/4318: install, startup job, 7-day files, forwarding |
 | [mail.md](mail.md) | Gmail triage: where the untracked rules, their Drive backup and the Apps Script live; recovery |
-| [forks.md](forks.md) | Managed forks: a repo tracking an upstream we don't own, with our changes on top |
 | [triage.md](triage.md) | `rig triage`: the estate-wide PR and issue queue and its `rig web` page |
+| [triage-signals.md](triage-signals.md) | The action signals and groups `rig triage` sorts the queue by |
 | [web-ops.md](web-ops.md) | The Operations pages under `/ops` in `rig web` |
 | [orca.md](orca.md) | `workspace orca doctor/sync/lost-tabs`: agent launch flags, worktree folders and per-repo setup |
+| [orca-setup.md](orca-setup.md) | Orca repo icons, per-repo setup and archive scripts, and updates |
+| [orca-driving.md](orca-driving.md) | Recovering agent tabs after a Windows shutdown, and driving Orca from outside |
 | [obs-recording.md](obs-recording.md) | Recording a live talk with OBS |
 | [bootable-usb-windows.md](bootable-usb-windows.md) | Rewriting an Ubuntu LTS install stick from Windows |

@@ -312,9 +312,6 @@ public sealed class RepoPolicies
     /// <summary>The GitHub Pages policy of the repo keyed <paramref name="key"/>.</summary>
     public PagesPolicy Pages(string key) => Resolve(key, layer => layer.Pages) ?? PagesPolicy.Default;
 
-    /// <summary>The upstream the repo keyed <paramref name="key"/> tracks, or null when it is not a managed fork.</summary>
-    public ForkSpec? Fork(string key) => Resolve(key, layer => layer.Fork);
-
     /// <summary>Which remote branches cleanup may delete (<c>branch_cleanup</c>).</summary>
     public BranchCleanupRules BranchCleanup(string key) => Resolve(key, layer => layer.BranchCleanup) ?? BranchCleanupRules.Default;
 
@@ -567,11 +564,6 @@ public sealed class RepoPolicies
                 ? new(block.Enabled ?? false, buildType, block.Cname, block.HttpsEnforced ?? true)
                 : throw Bad(source, $"pages.build_type '{block.BuildType}' is neither 'workflow' nor 'legacy'");
 
-    private static ForkSpec? ForkOf(ForkConfig? block, string source) =>
-        block is { } fork
-            ? new(fork.Upstream ?? throw Bad(source, "fork has no upstream"), fork.UpstreamBranch ?? "main")
-            : null;
-
     private static BranchCleanupRules? CleanupOf(BranchCleanupConfig? block) =>
         block is null
             ? null
@@ -627,8 +619,6 @@ public sealed class RepoPolicies
 
         public PagesPolicy? Pages { get; init; }
 
-        public ForkSpec? Fork { get; init; }
-
         public string? CopyrightHolder { get; init; }
 
         public string? ContactEmail { get; init; }
@@ -658,7 +648,6 @@ public sealed class RepoPolicies
                 Environments = EnvironmentsOf(layer.Environments, source),
                 RequiredChecks = layer.RequiredChecks,
                 Pages = PagesOf(layer.Pages, source),
-                Fork = ForkOf(layer.Fork, source),
                 CopyrightHolder = layer.CopyrightHolder,
                 ContactEmail = layer.ContactEmail,
                 License = LicenseOf(layer.License),
