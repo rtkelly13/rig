@@ -226,36 +226,11 @@ public static partial class CheckNames
     public static IReadOnlyDictionary<string, string> DiscoverPrCheckNames(string repoPath)
     {
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
-        var workflows = Path.Join(repoPath, ".github", "workflows");
-        if (!Directory.Exists(workflows))
+        foreach (var (fileName, workflow) in PrWorkflows(repoPath))
         {
-            return found;
-        }
-
-        List<string> files;
-        try
-        {
-            files = [.. Directory.EnumerateFiles(workflows).Where(file => IsWorkflowName(Path.GetFileName(file))).Order(StringComparer.Ordinal)];
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // An unreadable workflows directory names no checks, as an absent one does.
-            return found;
-        }
-
-        foreach (var file in files)
-        {
-            if (Load(file) is not { } workflow || Lookup(workflow, "jobs") is not YamlMap jobs || !Triggers(workflow).Contains("pull_request"))
+            foreach (var job in Jobs(workflow))
             {
-                continue;
-            }
-
-            var fileName = Path.GetFileName(file);
-            foreach (var (key, job) in jobs.Entries)
-            {
-                var jobId = KeyText(key);
-                var name = job is YamlMap body && Lookup(body, "name") is YamlString { Text: var named } ? named : jobId;
-                _ = found.TryAdd(name, $"{fileName} :: {jobId}");
+                _ = found.TryAdd(job.Name, $"{fileName} :: {job.Id}");
             }
 
             if (Lookup(workflow, "env") is YamlMap env && Lookup(env, "STATUS_CONTEXT") is YamlString { Text: { Length: > 0 } status })
@@ -266,6 +241,99 @@ public static partial class CheckNames
 
         return found;
     }
+
+    /// <summary>
+    /// The check names that fail when ls-lint does, in workflow file order: each <c>pull_request</c> job with a step that
+    /// runs ls-lint (through <c>ls-lint/action</c> or the <c>@ls-lint/ls-lint</c> package), then each job in the same
+    /// workflow that <c>needs</c> one of those and still runs after a failure, as an aggregate gate does.
+    /// </summary>
+    /// <remarks>
+    /// A dependent without <c>always()</c> or <c>cancelled()</c> in its <c>if:</c> is skipped when ls-lint fails, and
+    /// GitHub counts a skipped required check as passing, so it is not a gate.
+    /// </remarks>
+    public static IReadOnlyList<string> LsLintCheckNames(string repoPath) =>
+    [
+        .. PrWorkflows(repoPath)
+            .SelectMany(pair => FailWithLsLint([.. Jobs(pair.Workflow)]))
+            .Distinct(StringComparer.Ordinal),
+    ];
+
+    // The names of the jobs that run ls-lint, then of the gates that need them, widened until no job is added.
+    private static IEnumerable<string> FailWithLsLint(IReadOnlyList<(string Id, string Name, YamlValue Body)> jobs)
+    {
+        var linting = jobs.Where(job => Steps(job.Body).Any(RunsLsLint)).ToList();
+        var failing = linting.Select(job => job.Id).ToHashSet(StringComparer.Ordinal);
+        var gates = jobs.Where(job => RunsAfterFailure(job.Body)).ToList();
+        var added = Widen(failing, gates);
+        return [.. linting.Select(job => job.Name), .. added.Select(job => job.Name)];
+
+        static List<(string Id, string Name, YamlValue Body)> Widen(HashSet<string> failing, List<(string Id, string Name, YamlValue Body)> gates)
+        {
+            var next = gates.Where(gate => !failing.Contains(gate.Id) && Needs(gate.Body).Any(failing.Contains)).ToList();
+            return next.Count == 0
+                ? []
+                : [.. next, .. Widen([.. failing, .. next.Select(gate => gate.Id)], gates)];
+        }
+    }
+
+    private static bool RunsLsLint(string step) =>
+        step.Contains("ls-lint/action@", StringComparison.Ordinal) || step.Contains("@ls-lint/ls-lint", StringComparison.Ordinal);
+
+    // Whether a job's `if:` keeps it running after a job it needs fails: `always()`, or `!cancelled()`.
+    private static bool RunsAfterFailure(YamlValue job) =>
+        job is YamlMap body
+        && Lookup(body, "if") is YamlString { Text: var condition }
+        && (condition.Contains("always()", StringComparison.Ordinal) || condition.Contains("cancelled()", StringComparison.Ordinal));
+
+    // The job ids a job's `needs:` names, as a list or a single id.
+    private static IEnumerable<string> Needs(YamlValue job) =>
+        job is YamlMap body
+            ? Lookup(body, "needs") switch
+            {
+                YamlList ids => ids.Items.Select(KeyText),
+                YamlString id => [id.Text],
+                _ => [],
+            }
+            : [];
+
+    // The workflows triggered by pull_request, by file name in ordinal order. Unreadable folders and files name none.
+    private static IEnumerable<(string FileName, YamlMap Workflow)> PrWorkflows(string repoPath)
+    {
+        var workflows = Path.Join(repoPath, ".github", "workflows");
+        if (!Directory.Exists(workflows))
+        {
+            return [];
+        }
+
+        List<string> files;
+        try
+        {
+            files = [.. Directory.EnumerateFiles(workflows).Where(file => IsWorkflowName(Path.GetFileName(file))).Order(StringComparer.Ordinal)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+
+        return files
+            .Select(file => (FileName: Path.GetFileName(file), Workflow: Load(file)))
+            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Contains("pull_request"))
+            .Select(pair => (pair.FileName, pair.Workflow!));
+    }
+
+    // Each job: its id, its check name (`name:`, else the id) and its body.
+    private static IEnumerable<(string Id, string Name, YamlValue Body)> Jobs(YamlMap workflow) =>
+        ((YamlMap)Lookup(workflow, "jobs")!).Entries.Select(entry =>
+        {
+            var id = KeyText(entry.Key);
+            return (id, entry.Value is YamlMap body && Lookup(body, "name") is YamlString { Text: var named } ? named : id, entry.Value);
+        });
+
+    // The `uses:` and `run:` text of a job's steps.
+    private static IEnumerable<string> Steps(YamlValue job) =>
+        job is YamlMap body && Lookup(body, "steps") is YamlList steps
+            ? steps.Items.OfType<YamlMap>().SelectMany(step => (IEnumerable<YamlValue?>)[Lookup(step, "uses"), Lookup(step, "run")]).OfType<YamlString>().Select(text => text.Text)
+            : [];
 
     // `*.y*ml`, as pathlib's glob matches it.
     private static bool IsWorkflowName(string name)

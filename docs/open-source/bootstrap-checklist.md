@@ -17,7 +17,7 @@ When establishing a new open-source repository or auditing an existing project, 
 
 ## 2. Filesystem & Script Hygiene
 - [ ] Root `.gitignore` contains `temp/`, `.temp/`, `/.worktrees/`, `TODO.md`, `todo.md`
-- [ ] `.ls-lint.yml` present and configured for ecosystem-native script paths
+- [ ] `.ls-lint.yml` present and configured for ecosystem-native script paths, run by a required `pull_request` check
 - [ ] Shell scripts (`.sh`, `.ps1`) strictly banned (`exists: 0`)
 - [ ] Non-native script runtimes banned (e.g. `.py: exists: 0` in C# or Node repos)
 - [ ] Local `pnpm dlx @ls-lint/ls-lint` passes cleanly

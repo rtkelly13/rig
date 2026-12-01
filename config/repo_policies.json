@@ -441,6 +441,11 @@
       "required_checks": [
         "pr-checks"
       ]
+    },
+    "obsidian-vault": {
+      "required_checks": [
+        "lint"
+      ]
     }
   },
   "language_presets": {

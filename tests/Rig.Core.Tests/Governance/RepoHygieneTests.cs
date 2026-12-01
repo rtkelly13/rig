@@ -12,11 +12,27 @@ public sealed class RepoHygieneTests : IDisposable
 
     private string Repo => _root.Folder("app");
 
-    private static RepoPolicies Policy(string json) => RepoPolicies.Parse(JsonNode.Parse(json)!.AsObject(), "policy.json");
+    // Every policy here requires the `lint` job that LintedInCi declares, unless the JSON names its own checks.
+    private static RepoPolicies Policy(string json)
+    {
+        var root = JsonNode.Parse(json)!.AsObject();
+        var defaults = root["defaults"]!.AsObject();
+        defaults["required_checks"] ??= new JsonArray("lint");
+        return RepoPolicies.Parse(root, "policy.json");
+    }
 
     private void Put(string relative, string content) => File.WriteAllText(_root.File($"app/{relative}"), content);
 
     private string Read(string relative) => File.ReadAllText(Path.Join(Repo, relative));
+
+    private void LintedInCi() => Put(".github/workflows/ci.yml", $$"""
+        on: pull_request
+        jobs:
+          lint:
+            runs-on: ubuntu-latest
+            steps:
+              - uses: ls-lint/action@{{new string('0', 40)}} # v2.3.2
+        """);
 
     [Fact]
     public void Agents_md_is_created_then_reads_as_configured()
@@ -171,6 +187,7 @@ public sealed class RepoHygieneTests : IDisposable
     [Fact]
     public void Ls_lint_without_a_policy_needs_only_the_shell_bans()
     {
+        LintedInCi();
         Assert.Equal("MISSING", RepoHygiene.InspectLsLint(Repo, null, "app").Status);
         Put(".ls-lint.yml", "ls:\n  .sh: exists:0\n");
         Assert.Equal("INCOMPLETE_RULES", RepoHygiene.InspectLsLint(Repo, null, "app").Status);
@@ -189,6 +206,7 @@ public sealed class RepoHygieneTests : IDisposable
         var policy = Policy("""
             {"defaults": {"script_ban": {"allowed_exceptions": ["tools/legacy.sh"], "allowed_script_extensions": ["cs"], "banned_script_extensions": [".py"]}}}
             """);
+        LintedInCi();
         Put(".ls-lint.yml", RepoHygiene.RenderLsLintConfig([], [], []));
         Assert.Equal(
             new HygieneResult("MISSING_EXCEPTIONS", File: Path.Join(Repo, ".ls-lint.yml"), Reason: "Missing allowed exception: tools/legacy.sh"),
@@ -204,7 +222,8 @@ public sealed class RepoHygieneTests : IDisposable
 
         var config = Read(".ls-lint.yml");
         Assert.Contains("  scripts:\n    .dir: regex:.*\n", config, StringComparison.Ordinal);
-        Assert.Contains("    .cs: regex:.*\n    .py: exists:0\n    .*: exists:0\n  \"scripts/**\":\n", config, StringComparison.Ordinal);
+        Assert.Contains("    .cs: regex:.*\n    .py: exists:0\n    .*: exists:0\n\nignore:\n", config, StringComparison.Ordinal);
+        Assert.DoesNotContain("  \"scripts/**\":", config, StringComparison.Ordinal);
         Assert.EndsWith("  # Explicit repository exceptions:\n  - tools/legacy.sh\n", config, StringComparison.Ordinal);
         Assert.True(RepoHygiene.InspectLsLint(Repo, policy, "app").IsAligned);
     }
@@ -214,10 +233,12 @@ public sealed class RepoHygieneTests : IDisposable
     {
         var disabled = Policy("""{"defaults": {"script_ban": {"enabled": false, "allowed_exceptions": ["x.sh"]}}}""");
         var narrow = Policy("""{"defaults": {"script_ban": {"banned_extensions": [".ps1"]}}}""");
+        LintedInCi();
         Put(".ls-lint.yml", "ls:\n  .sh: exists:0\n  .ps1: exists:0\n");
 
         Assert.True(RepoHygiene.InspectLsLint(Repo, disabled, "app").IsAligned);
-        Put(".ls-lint.yml", "ls:\n  .ps1: exists:0\n");
+        Assert.Equal("MISSING_MULTI_DOT_BAN", RepoHygiene.InspectLsLint(Repo, narrow, "app").Status);
+        Put(".ls-lint.yml", "ls:\n  .ps1: exists:0\n  .*.ps1: exists:0\n");
         Assert.True(RepoHygiene.InspectLsLint(Repo, narrow, "app").IsAligned);
     }
 
@@ -226,11 +247,12 @@ public sealed class RepoHygieneTests : IDisposable
     {
         var narrow = Policy("""{"defaults": {"script_ban": {"banned_extensions": ["ps1"]}}}""");
         var disabled = Policy("""{"defaults": {"script_ban": {"enabled": false}}}""");
+        LintedInCi();
 
         RepoHygiene.AlignLsLint(Repo, narrow, "app", dryRun: false);
 
         Assert.StartsWith("# .ls-lint.yml\n# Ban on .ps1 scripts, as this repo's script_ban policy sets.\n", Read(".ls-lint.yml"), StringComparison.Ordinal);
-        Assert.Contains("ls:\n  .ps1: exists:0\n  \"**\":\n    .ps1: exists:0\n", Read(".ls-lint.yml"), StringComparison.Ordinal);
+        Assert.Contains("ls:\n  .ps1: exists:0\n  .*.ps1: exists:0\n  \"**\":\n    .ps1: exists:0\n    .*.ps1: exists:0\n", Read(".ls-lint.yml"), StringComparison.Ordinal);
         Assert.DoesNotContain(".sh:", Read(".ls-lint.yml"), StringComparison.Ordinal);
         Assert.True(RepoHygiene.InspectLsLint(Repo, narrow, "app").IsAligned);
         Put(".ls-lint.yml", "ls:\n  .sh: exists:0\n");
@@ -243,6 +265,124 @@ public sealed class RepoHygieneTests : IDisposable
         Assert.Contains("\nls: {}\n", Read(".ls-lint.yml"), StringComparison.Ordinal);
         Assert.DoesNotContain("exists:0", Read(".ls-lint.yml"), StringComparison.Ordinal);
         Assert.True(RepoHygiene.InspectLsLint(Repo, disabled, "app").IsAligned);
+    }
+
+    [Fact]
+    public void A_scripts_glob_beside_the_catch_all_is_flagged_and_rewritten_with_exact_folders()
+    {
+        var policy = Policy("""{"defaults": {"script_ban": {"allowed_script_extensions": ["cs"]}}}""");
+        LintedInCi();
+        _ = _root.Folder("app/scripts/tools/deep");
+        _ = _root.Folder("app/scripts/__pycache__");
+        _ = _root.Folder("app/scripts/node_modules/pkg");
+        Put(".ls-lint.yml", RepoHygiene.RenderLsLintConfig([], [".cs"], []) + "  \"scripts/**\":\n    .cs: regex:.*\n");
+
+        var overlapping = RepoHygiene.InspectLsLint(Repo, policy, "app");
+
+        Assert.Equal("OVERLAPPING_GLOBS", overlapping.Status);
+        Assert.Equal("\"scripts/**\" overlaps \"**\": ls-lint picks one at random each run", overlapping.Reason);
+        Assert.Equal(["scripts/tools", "scripts/tools/deep"], RepoHygiene.ScriptFolders(Repo));
+
+        Assert.Equal("aligned", RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false).Status);
+
+        var config = Read(".ls-lint.yml");
+        Assert.Contains("\n  scripts:\n", config, StringComparison.Ordinal);
+        Assert.Contains("\n  \"scripts/tools\":\n", config, StringComparison.Ordinal);
+        Assert.Contains("\n  \"scripts/tools/deep\":\n", config, StringComparison.Ordinal);
+        Assert.DoesNotContain("__pycache__", config, StringComparison.Ordinal);
+        Assert.True(RepoHygiene.InspectLsLint(Repo, policy, "app").IsAligned);
+    }
+
+    [Fact]
+    public void A_new_scripts_folder_without_its_own_rules_is_drift()
+    {
+        var policy = Policy("""{"defaults": {"script_ban": {"allowed_script_extensions": ["py"]}}}""");
+        LintedInCi();
+        RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false);
+        _ = _root.Folder("app/scripts/new");
+
+        Assert.Equal(
+            new HygieneResult("MISSING_SCRIPTS_FOLDER", File: Path.Join(Repo, ".ls-lint.yml"), Reason: "No rules for scripts/new, so only the \"**\" bans reach it"),
+            RepoHygiene.InspectLsLint(Repo, policy, "app"));
+    }
+
+    [Fact]
+    public void A_config_no_pull_request_job_runs_is_reported_and_left_alone()
+    {
+        RepoHygiene.AlignLsLint(Repo, null, "app", dryRun: false);
+        var written = Read(".ls-lint.yml");
+        Put(".github/workflows/ci.yml", """
+            on: pull_request
+            jobs:
+              build:
+                steps:
+                  # - uses: ls-lint/action@v2
+                  - run: echo hi
+            """);
+        Put(".github/workflows/nightly.yml", "on: schedule\njobs:\n  lint:\n    steps:\n      - uses: ls-lint/action@v2\n");
+
+        Assert.Equal("NOT_IN_CI", RepoHygiene.InspectLsLint(Repo, null, "app").Status);
+        Assert.Equal("not_in_ci", RepoHygiene.AlignLsLint(Repo, null, "app", dryRun: false).Status);
+        Assert.Equal(written, Read(".ls-lint.yml"));
+
+        Put(".github/workflows/lint.yaml", "on: [pull_request]\njobs:\n  files:\n    name: file names\n    steps:\n      - run: pnpm dlx @ls-lint/ls-lint@2.3.1\n");
+
+        Assert.Equal(["file names"], CheckNames.LsLintCheckNames(Repo));
+        Assert.True(RepoHygiene.InspectLsLint(Repo, null, "app").IsAligned);
+    }
+
+    [Fact]
+    public void Ls_lint_in_a_job_no_required_check_names_is_not_a_gate()
+    {
+        var policy = Policy("""{"defaults": {"required_checks": ["build"]}}""");
+        LintedInCi();
+        RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false);
+
+        Assert.Equal(
+            new HygieneResult("NOT_REQUIRED", File: Path.Join(Repo, ".ls-lint.yml"), Reason: "No required_checks entry names ['lint'], the checks that fail when ls-lint does"),
+            RepoHygiene.InspectLsLint(Repo, policy, "app"));
+        Assert.Equal("not_required", RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false).Status);
+        Assert.True(RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["build", "lint"]}}"""), "app").IsAligned);
+    }
+
+    [Fact]
+    public void An_aggregate_gate_that_needs_ls_lint_and_runs_after_failures_counts_as_requiring_it()
+    {
+        Put(".github/workflows/ci.yml", """
+            on:
+              pull_request:
+            jobs:
+              lint:
+                steps:
+                  - uses: ls-lint/action@v2
+              docs:
+                needs: lint
+                steps:
+                  - run: echo docs
+              tests:
+                if: always()
+                needs: [build]
+                steps:
+                  - run: echo tests
+              check:
+                name: ci
+                if: ${{ !cancelled() }}
+                needs: [lint, tests]
+                steps:
+                  - run: echo all passed
+              release:
+                if: always() && github.ref == 'refs/heads/main'
+                needs: check
+                steps:
+                  - run: echo release
+            """);
+
+        Assert.Equal(["lint", "ci", "release"], CheckNames.LsLintCheckNames(Repo));
+
+        var policy = Policy("""{"defaults": {"required_checks": ["ci"]}}""");
+        RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false);
+        Assert.True(RepoHygiene.InspectLsLint(Repo, policy, "app").IsAligned);
+        Assert.Equal("NOT_REQUIRED", RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["docs"]}}"""), "app").Status);
     }
 
     [Fact]
