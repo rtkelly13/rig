@@ -94,8 +94,12 @@ the config a suggestion. The one exception is a profile that sets
 `repo_selection.exempt`: `demos_experiments` lists demos, bug reproductions and
 experiments so that leaving them ungoverned is recorded, not accidental.
 
-Rig has no fork-specific settings: syncing a fork with its upstream and
-rebuilding a stack of changes on it belong to a dedicated stack tool, not rig.
+Rig shows forks but does not manage them. A managed project that is a GitHub
+fork, such as one kept to contribute upstream, declares `"fork_of":
+"owner/name"` in `managed-projects.json`, and the estate router's description
+starts with "Fork of owner/name". Nothing else reads it: syncing a fork with
+its upstream and rebuilding a stack of changes on it belong to a dedicated
+stack tool, not rig.
 
 This exists because a clone of someone else's repo is indistinguishable from
 your own on disk. A clone of `tailwind-nextjs-starter-blog` (now in

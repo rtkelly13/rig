@@ -30,6 +30,21 @@ public sealed class EstateSyncTests : IDisposable
     ];
 
     [Fact]
+    public void A_fork_says_what_it_is_a_fork_of_before_its_description()
+    {
+        ManagedRepoSpec[] forks =
+        [
+            new("lib", "git@github.com:o/lib.git", "Upstreaming work", ForkOf: "up/lib"),
+            new("bare", "git@github.com:o/bare.git", ForkOf: "up/bare"),
+        ];
+
+        var table = Sync.ProjectsTable(forks);
+
+        Assert.Contains("| **Fork of [`up/lib`](https://github.com/up/lib).** Upstreaming work |", table, StringComparison.Ordinal);
+        Assert.Contains("| **Fork of [`up/bare`](https://github.com/up/bare).** |", table, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_table_links_each_enabled_project_where_it_is_cloned()
     {
         Assert.Equal(

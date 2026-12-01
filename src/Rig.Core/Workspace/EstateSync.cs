@@ -46,7 +46,7 @@ public sealed class EstateSync(EstateScopes scopes)
         {
             var rel = scopes.ProjectRelPath(spec.Name, spec.Repo);
             var link = rel.StartsWith("../", StringComparison.Ordinal) ? rel : $"./{rel}";
-            lines.Add($"| [`{spec.Name}`]({link}) | {Or(spec.Domain, "General")} | {Or(spec.Stack, "-")} | {Or(spec.Description, "-")} | [{rel}/AGENTS.md]({link}/AGENTS.md) |");
+            lines.Add($"| [`{spec.Name}`]({link}) | {Or(spec.Domain, "General")} | {Or(spec.Stack, "-")} | {Describe(spec)} | [{rel}/AGENTS.md]({link}/AGENTS.md) |");
         }
 
         return string.Join('\n', lines);
@@ -125,4 +125,10 @@ public sealed class EstateSync(EstateScopes scopes)
     }
 
     private static string Or(string text, string fallback) => text.Length > 0 ? text : fallback;
+
+    // A fork says so first, so it is never mistaken for the project's own code.
+    private static string Describe(ManagedRepoSpec spec) =>
+        spec.ForkOf is { Length: > 0 } upstream
+            ? $"**Fork of [`{upstream}`](https://github.com/{upstream}).** {spec.Description}".TrimEnd()
+            : Or(spec.Description, "-");
 }
