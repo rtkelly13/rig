@@ -1,10 +1,12 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rig.Core.Devenv;
 using Rig.Core.Layout;
 using Rig.Core.Policy;
 using Rig.Core.Processes;
+using Rig.Core.Tools;
 
 namespace Rig.Cli.Devenv;
 
@@ -48,13 +50,15 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     {
         var dryRun = new Option<bool>("--dry-run") { Description = "Show what would change without writing it." };
         var home = new Option<string>("--home") { Description = "Home folder to set up (default: yours).", DefaultValueFactory = _ => host.Home };
-        var check = new Option<bool>("--check") { Description = "Report whether the session-ledger hook is wired and current, changing nothing; exit 1 when it is not." };
-        var agy = new Command("agy", "Install or refresh the global rig context block in ~/.gemini/GEMINI.md.") { dryRun, home };
+        var check = new Option<bool>("--check") { Description = "Report whether the session-ledger and build-gate hooks are wired and current, changing nothing; exit 1 when either is not." };
+        var agy = new Command("agy", "Install or refresh the global rig context block in ~/.gemini/GEMINI.md and wire the build gate into Antigravity's hooks.") { dryRun, home };
         agy.SetAction(parsed => Agy(parsed.GetValue(dryRun), parsed.GetValue(home)!));
-        var claude = new Command("claude", "Merge the Claude Code settings baseline and install the session-ledger SessionEnd hook.") { dryRun, home, check };
+        var claude = new Command("claude", "Merge the Claude Code settings baseline and install the session-ledger and build-gate hooks.") { dryRun, home, check };
         claude.SetAction(parsed => parsed.GetValue(check) ? Check(parsed.GetValue(home)!) : Claude(parsed.GetValue(dryRun), parsed.GetValue(home)!));
-        var opencode = new Command("opencode", "Merge OpenCode's default config and project the estate command policy into it.") { dryRun, home };
+        var opencode = new Command("opencode", "Merge OpenCode's default config, project the estate command policy into it and install the build-gate plugin.") { dryRun, home };
         opencode.SetAction(parsed => Opencode(parsed.GetValue(dryRun), parsed.GetValue(home)!));
+        var codex = new Command("codex", "Wire the build gate into Codex's ~/.codex/hooks.json.") { dryRun, home };
+        codex.SetAction(parsed => Codex(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var rules = new Command("estate-rules", "Install or refresh the estate-wide AGENTS.md in the code root's personal/ folder.") { dryRun, home };
         rules.SetAction(parsed => Rules(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var vault = new Option<string?>("--vault") { Description = "Vault to set up (default: personal/obsidian-vault in the code root under --home)." };
@@ -74,7 +78,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var fontsCommand = new Command("fonts", "Download and install the developer Nerd Fonts (JetBrainsMono, CascadiaCode, FiraCode).") { dryRun, home, fontsCheck };
         fontsCommand.SetAction((parsed, cancellationToken) =>
             FontsAsync(parsed.GetValue(dryRun), parsed.GetValue(fontsCheck), NerdFonts.Folder(parsed.GetValue(home)!, host.Windows, host.MacOS), cancellationToken));
-        var group = new Command("devenv", Description) { new DoctorCommand(host, proc, TimeProvider.System, output).Build(), launcher, agents, agy, claude, rules, fontsCommand, gh, obsidian, opencode };
+        var group = new Command("devenv", Description) { new DoctorCommand(host, proc, TimeProvider.System, output).Build(), launcher, agents, agy, claude, codex, rules, fontsCommand, gh, obsidian, opencode };
         foreach (var command in new SetupCommand(host, output, error).Build(dryRun, home).Concat(new ToolsCommands(host, proc, output, error).Build(dryRun, home)).Concat(new GitTerminalCommands(host, proc, output, error).Build(dryRun, home)))
         {
             group.Subcommands.Add(command);
@@ -267,9 +271,48 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     private int Check(string home)
     {
         var settings = SettingsFile.Load(ClaudeBaseline.SettingsPath(home));
-        var state = settings is null ? LedgerHookState.NotWired : SessionLedger.State(settings, SessionLedger.HookPath(home));
-        output.WriteLine($"Session-ledger hook: {state.Describe()}");
-        return state == LedgerHookState.Current ? 0 : 1;
+        var ledger = settings is null ? HookScriptState.NotWired : SessionLedger.State(settings, SessionLedger.HookPath(home));
+        var gate = settings is null ? HookScriptState.NotWired : BuildGateHook.Hook.State(settings, BuildGateHook.Hook.HookPath(home));
+        output.WriteLine($"Session-ledger hook: {ledger.Describe()}");
+        output.WriteLine($"Build-gate hook: {gate.Describe()}");
+        foreach (var line in OtherGates(home))
+        {
+            output.WriteLine(line);
+        }
+
+        return ledger == HookScriptState.Current && gate == HookScriptState.Current ? 0 : 1;
+    }
+
+    // The gate hook's command line, aimed at the production web host, which owns the build queue.
+    private static string GateCommand(string script) => BuildGateHook.Command(script, ServiceTarget.Web.DefaultPort ?? 8090);
+
+    // The build gate in each other harness set up here, so doctor shows when Orca rewrites a hooks file and drops it.
+    // Informational: the exit code is Claude's alone, since `rig devenv claude` cannot fix these.
+    private static IEnumerable<string> OtherGates(string home)
+    {
+        var codex = BuildGateHarnesses.CodexHooksPath(home);
+        if (Directory.Exists(Path.GetDirectoryName(codex)))
+        {
+            var state = SettingsFile.Load(codex) is { } hooks ? BuildGateHarnesses.CodexState(hooks, BuildGateHarnesses.CodexScriptPath(home)) : HookScriptState.NotWired;
+            yield return Gate("Codex", "codex", state);
+        }
+
+        if (Directory.Exists(Path.Join(home, ".gemini")))
+        {
+            var state = SettingsFile.Load(BuildGateHarnesses.AgyHooksPath(home)) is { } hooks ? BuildGateHarnesses.AgyState(hooks, BuildGateHarnesses.AgyScriptPath(home)) : HookScriptState.NotWired;
+            yield return Gate("Antigravity", "agy", state);
+        }
+
+        if (Directory.Exists(Path.Join(home, ".config", "opencode")))
+        {
+            var current = BuildGateHarnesses.OpencodeFiles(home).All(file => file.Source.Current(file.Path));
+            yield return Gate("OpenCode", "opencode", current ? HookScriptState.Current : HookScriptState.ScriptMissing);
+        }
+
+        static string Gate(string harness, string command, HookScriptState state) =>
+            state == HookScriptState.Current
+                ? $"{harness} build gate: installed"
+                : $"{harness} build gate: {(state == HookScriptState.NotWired ? "not wired" : state.Describe())} (run 'rig devenv {command}')";
     }
 
     // Merge the baseline and hook, then project the policy; 1 when the settings are unreadable or a write fails.
@@ -277,6 +320,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     {
         var path = ClaudeBaseline.SettingsPath(home);
         var hook = SessionLedger.HookPath(home);
+        var gateHook = BuildGateHook.Hook.HookPath(home);
         var rulesPath = ClaudeRules.FilePath(home);
         if (SettingsFile.Load(path) is not { } existing)
         {
@@ -284,12 +328,13 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             return 1;
         }
 
-        var merge = ClaudeBaseline.Merge(existing, SessionLedger.Command(hook));
+        var merge = ClaudeBaseline.Merge(existing, SessionLedger.Command(hook), GateCommand(gateHook));
         var stale = !SessionLedger.ScriptCurrent(hook);
+        var gateStale = !BuildGateHook.Hook.ScriptCurrent(gateHook);
         var rulesMerge = ClaudeRules.Merge(ReadLf(rulesPath));
         var rulesStale = rulesMerge.Action != ClaudeRulesAction.Unchanged;
 
-        if (merge.Changes.Count == 0 && !stale && !rulesStale)
+        if (merge.Changes.Count == 0 && !stale && !gateStale && !rulesStale)
         {
             output.WriteLine($"✓ Claude Code settings up to date: {path}");
             output.WriteLine($"✓ Claude Code rules up to date: {rulesPath}");
@@ -310,6 +355,11 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             output.WriteLine($"Installing the session-ledger hook script at {hook}");
         }
 
+        if (gateStale)
+        {
+            output.WriteLine($"Installing the build-gate hook script at {gateHook}");
+        }
+
         if (rulesStale)
         {
             output.WriteLine($"{(rulesMerge.Action == ClaudeRulesAction.Created ? "Creating" : "Updating")} Claude Code rules at {rulesPath}");
@@ -322,7 +372,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         }
 
         // Install the script before wiring it, so the hook never points at nothing.
-        if (stale && !Install(hook))
+        if ((stale && !Install(SessionLedger.Hook, hook, "Session-ledger")) || (gateStale && !Install(BuildGateHook.Hook, gateHook, "Build-gate")))
         {
             return 1;
         }
@@ -350,11 +400,11 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         return Project("claude", dryRun, home);
     }
 
-    private bool Install(string hook)
+    private bool Install(ClaudeHookScript script, string hook, string name)
     {
         try
         {
-            SessionLedger.InstallScript(hook);
+            script.InstallScript(hook);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -362,7 +412,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             return false;
         }
 
-        output.WriteLine($"✓ Session-ledger hook script installed at {hook}");
+        output.WriteLine($"✓ {name} hook script installed at {hook}");
         return true;
     }
 
@@ -377,14 +427,15 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
                 // JSONC carries comments a plain JSON merge would drop, and the projection would fail on them.
                 // Leave the file to its author and point at the manual step instead of reporting a failure.
                 output.WriteLine($"! Skipping {path}: it has comments, so its defaults and estate policy are left for you to apply by hand");
-                return 0;
+                return WireGate("OpenCode", dryRun, Path.Join(home, ".config", "opencode"), BuildGateHarnesses.OpencodeFiles(home), null, null);
             }
 
             error.WriteLine($"! {path} is not a readable JSON object; fix it by hand, then re-run.");
             return 1;
         }
 
-        if (OpencodeDefaults.Merge(existing) is not { } merged)
+        var merged = OpencodeDefaults.Merge(existing);
+        if (merged is null)
         {
             output.WriteLine($"✓ OpenCode config already configured: {path}");
         }
@@ -402,7 +453,88 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             output.WriteLine($"✓ Configured OpenCode default settings at {path}");
         }
 
-        return Project("opencode", dryRun, home);
+        var gate = WireGate("OpenCode", dryRun, Path.Join(home, ".config", "opencode"), BuildGateHarnesses.OpencodeFiles(home), null, null, creates: merged is not null);
+        return gate == 0 ? Project("opencode", dryRun, home) : 1;
+    }
+
+    // The build gate in Codex's hooks.json. Codex runs a new or changed hook only once it is approved, so say so.
+    private int Codex(bool dryRun, string home)
+    {
+        var script = BuildGateHarnesses.CodexScriptPath(home);
+        var config = BuildGateHarnesses.CodexHooksPath(home);
+        var wired = SettingsFile.Load(config) is { } hooks && BuildGateHarnesses.CodexState(hooks, script) != HookScriptState.NotWired;
+        var result = WireGate("Codex", dryRun, Path.Join(home, ".codex"), [new GateFile(script, BuildGateHook.Hook.Bundled)], config, hooks => BuildGateHarnesses.MergeCodex(hooks, GateCommand(script)));
+        if (result == 0 && !wired && !dryRun && Directory.Exists(Path.Join(home, ".codex")))
+        {
+            output.WriteLine("Codex skips a new hook until it is approved: start codex and approve the build-gate hook when it asks.");
+        }
+
+        return result;
+    }
+
+    // Installs the gate's files, scripts before the config that runs them so a hook never points at nothing, then merges
+    // the config; 1 when the config is unreadable or a write fails. A harness whose folder is absent is not set up here,
+    // unless an earlier step of this run creates it (creates), which a dry run only plans.
+    private int WireGate(string harness, bool dryRun, string folder, IReadOnlyList<GateFile> files, string? config, Func<JsonObject, IReadOnlyList<string>>? merge, bool creates = false)
+    {
+        if (!Directory.Exists(folder) && !creates)
+        {
+            output.WriteLine($"{harness} is not set up here ({folder} is missing), so the build gate is skipped");
+            return 0;
+        }
+
+        var stale = files.Where(file => !file.Source.Current(file.Path)).ToList();
+        JsonObject? settings = null;
+        IReadOnlyList<string> changes = [];
+        if (config is not null && merge is not null)
+        {
+            settings = SettingsFile.Load(config);
+            if (settings is null)
+            {
+                error.WriteLine($"! {config} is not a readable JSON object; fix it by hand, then re-run.");
+                return 1;
+            }
+
+            try
+            {
+                changes = merge(settings);
+            }
+            catch (InvalidDataException e)
+            {
+                error.WriteLine($"! {config}: {e.Message}; fix it by hand, then re-run.");
+                return 1;
+            }
+        }
+
+        if (stale.Count == 0 && changes.Count == 0)
+        {
+            output.WriteLine($"✓ {harness} build gate up to date");
+            return 0;
+        }
+
+        foreach (var line in stale.Select(file => $"Installing the {harness} build-gate file at {file.Path}").Concat(changes.Select(change => $"  {change}")))
+        {
+            output.WriteLine(line);
+        }
+
+        if (dryRun)
+        {
+            output.WriteLine("Dry run: no changes written.");
+            return 0;
+        }
+
+        if (!stale.All(file => Attempt($"Failed to install {file.Path}", () => file.Source.Install(file.Path))))
+        {
+            return 1;
+        }
+
+        if (changes.Count > 0 && !Attempt($"Failed to write {config}", () => SettingsFile.Save(config!, settings!, host.Windows)))
+        {
+            return 1;
+        }
+
+        output.WriteLine($"✓ {harness} build gate wired");
+        return 0;
     }
 
     // The AGY global context in ~/.gemini/GEMINI.md: only the marked block is managed.
@@ -413,17 +545,29 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         if (merge.Action == AgyRulesAction.Unchanged)
         {
             output.WriteLine($"✓ AGY global context up to date: {target}");
-            return 0;
         }
-
-        output.WriteLine($"{merge.Action} AGY global context at {target}");
-        if (dryRun)
+        else
         {
-            output.WriteLine("Dry run: no changes written.");
-            return 0;
+            output.WriteLine($"{merge.Action} AGY global context at {target}");
+            if (dryRun)
+            {
+                output.WriteLine("Dry run: no changes written.");
+            }
+            else if (!Attempt("Failed to write AGY global context", () => Put(target, Eol(merge.Content))))
+            {
+                return 1;
+            }
         }
 
-        return Attempt("Failed to write AGY global context", () => Put(target, Eol(merge.Content))) ? 0 : 1;
+        var script = BuildGateHarnesses.AgyScriptPath(home);
+        return WireGate(
+            "Antigravity",
+            dryRun,
+            Path.Join(home, ".gemini"),
+            [new GateFile(script, BuildGateHook.Hook.Bundled)],
+            BuildGateHarnesses.AgyHooksPath(home),
+            hooks => BuildGateHarnesses.MergeAgy(hooks, GateCommand(script)),
+            creates: merge.Action != AgyRulesAction.Unchanged);
     }
 
     // The estate-wide AGENTS.md: only the marked block is managed. 1 when the write fails.

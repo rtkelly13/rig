@@ -67,6 +67,19 @@ public static class MachineConfig
         return aliases;
     }
 
+    /// <summary>
+    /// <c>tools.gate.build_slots</c> in <paramref name="path"/>: how many agent builds and test runs this machine runs at
+    /// once, since an 8 GB laptop and a 64 GB desktop differ; null when unset, or when it is not a whole number of at least 1.
+    /// </summary>
+    public static int? BuildSlots(string path) =>
+        (JsonFile.TryParse(path) as JsonObject)?["tools"] is JsonObject tools
+        && tools["gate"] is JsonObject gate
+        && gate["build_slots"] is JsonValue value
+        && value.TryGetValue<int>(out var slots)
+        && slots >= 1
+            ? slots
+            : null;
+
     private static string ExpandHome(string entry, string home) =>
         entry == "~" ? home
         : entry.StartsWith("~/", StringComparison.Ordinal) || entry.StartsWith("~\\", StringComparison.Ordinal) ? Path.Join(home, entry[2..])

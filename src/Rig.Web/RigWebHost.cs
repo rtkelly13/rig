@@ -6,8 +6,10 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Rig.Core.Connectivity;
+using Rig.Core.Memory;
 using Rig.Core.Paket;
 using Rig.Core.Processes;
+using Rig.Core.Workspace;
 using Rig.Web.C4;
 using Rig.Web.Mcp;
 
@@ -51,12 +53,14 @@ public sealed class RigWebHost : IAsyncDisposable
     /// <param name="settings">The host's address, preview flag and paths.</param>
     /// <param name="mcp">The MCP tools; null builds the real ones for this checkout.</param>
     /// <param name="routes">The ops routes; null builds the real ones for this machine.</param>
+    /// <param name="gate">The build gate; null builds the real one for this machine.</param>
     /// <param name="cancellationToken">Cancels building the real ops routes, including their git origin lookup.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The default RigOps is registered in the service collection, which owns and disposes it.")]
     public static async Task<RigWebHost> CreateAsync(
         WebHostSettings settings,
         RigOps? mcp = null,
         OpsRoutes? routes = null,
+        BuildGate? gate = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -92,7 +96,21 @@ public sealed class RigWebHost : IAsyncDisposable
         ConnectivityRoutes.Map(app, settings, new EstateGraph(git, TimeProvider.System, new PaketSidecar(proc)), Rig.Core.Roots.CodeRoot.Personal(codeRoot));
         JobsRoutes.Map(app, ops);
         C4Routes.Map(app, settings);
+        GateRoutes.Map(app, gate ?? MachineGate());
         return host;
+    }
+
+    /// <summary>
+    /// This machine's build gate: the slots in <c>~/.workspace/config.json</c> (<c>tools.gate.build_slots</c>), else
+    /// <c>config/build-gate.json</c>'s.
+    /// </summary>
+    private static BuildGate MachineGate()
+    {
+        var rules = BuildGateRules.Default();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var slots = MachineConfig.BuildSlots(Path.Join(home, ".workspace", "config.json")) ?? rules.BuildSlots;
+        IMemoryProbe probe = OperatingSystem.IsMacOS() ? new MacMemoryProbe() : new PortableMemoryProbe();
+        return new BuildGate(rules, slots, probe, TimeProvider.System);
     }
 
     /// <summary>Starts listening.</summary>

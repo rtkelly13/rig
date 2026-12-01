@@ -80,7 +80,7 @@ public static class ClaudeBaseline
     /// an object; an existing MCP server is never modified, even when it differs from the baseline (ADR 0015: clobbering
     /// a hand-configured server destroys credentials that cannot be regenerated here).
     /// </summary>
-    public static SettingsMerge Merge(JsonObject existing, string sessionEndCommand)
+    public static SettingsMerge Merge(JsonObject existing, string sessionEndCommand, string? buildGateCommand = null)
     {
         ArgumentNullException.ThrowIfNull(existing);
         var merged = (JsonObject)existing.DeepClone();
@@ -100,6 +100,7 @@ public static class ClaudeBaseline
         }
 
         changes.AddRange(SessionLedger.Merge(merged, sessionEndCommand));
+        changes.AddRange(buildGateCommand is null ? [] : BuildGateHook.Hook.Merge(merged, buildGateCommand));
         return new SettingsMerge(merged, changes);
     }
 
