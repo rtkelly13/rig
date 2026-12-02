@@ -38,7 +38,7 @@ public sealed class ManagedProjectsTests : IDisposable
         var path = Write(ManagedProjects.FileName, """
             {"projects": [
               {"name": "rig", "repo": "git@github.com:o/rig.git", "description": "d", "domain": "dm", "stack": "s",
-               "branch": "trunk", "orca": {"group": "tools"}},
+               "branch": "trunk", "orca": {"group": "tools"}, "fork_of": "up/rig"},
               {"name": "off", "repo": "r", "enabled": false}
             ]}
             """);
@@ -48,7 +48,7 @@ public sealed class ManagedProjectsTests : IDisposable
 
         Assert.Equal(
             [
-                new ManagedRepoSpec("rig", "git@github.com:o/rig.git", "d", "dm", "s", "trunk", true, "tools"),
+                new ManagedRepoSpec("rig", "git@github.com:o/rig.git", "d", "dm", "s", "trunk", true, "tools", "up/rig"),
                 new ManagedRepoSpec("off", "r", Enabled: false),
                 new ManagedRepoSpec("old", "r2", Enabled: false),
             ],

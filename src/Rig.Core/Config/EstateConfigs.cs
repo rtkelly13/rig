@@ -43,6 +43,12 @@ public sealed record ManagedProjectEntry
 
     /// <summary>The Orca layout declaration, when the project has one.</summary>
     public ManagedProjectOrca? Orca { get; init; }
+
+    /// <summary>
+    /// The <c>owner/name</c> it is a GitHub fork of, such as one kept to contribute upstream. It is only shown, in the
+    /// estate router; rig syncs and manages nothing from it.
+    /// </summary>
+    public string? ForkOf { get; init; }
 }
 
 /// <summary>The <c>orca</c> block of a managed project.</summary>
