@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DotMake.CommandLine;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -45,6 +46,17 @@ public sealed class CliArchitectureTests
     }
 
     [Fact]
+    public void CliCommand_guardrails_are_not_vacuous()
+    {
+        var commands = Types.InAssembly(CliAssembly)
+            .That().MeetCustomRule(new HasCliCommandAttributeRule())
+            .GetTypes()
+            .ToList();
+
+        Assert.True(commands.Count >= 20, $"Expected at least 20 [CliCommand] types in Rig.Cli, found {commands.Count}.");
+    }
+
+    [Fact]
     public void CliCommand_classes_must_implement_RunAsync_handler_contract()
     {
         var result = Types.InAssembly(CliAssembly)
@@ -56,25 +68,25 @@ public sealed class CliArchitectureTests
     }
 
     [Fact]
-    public void CliCommand_classes_have_a_single_ICliHandler_constructor()
+    public void CliCommand_classes_have_a_single_pure_ICliHandler_constructor()
     {
         var result = Types.InAssembly(CliAssembly)
             .That().MeetCustomRule(new HasCliCommandAttributeRule())
-            .Should().MeetCustomRule(new SingleCliHandlerConstructorRule())
+            .Should().MeetCustomRule(new SinglePureCliHandlerConstructorRule())
             .GetResult();
 
-        Assert.True(result.IsSuccessful, $"Expected a single (ICliHandler<Self>) constructor on: {Offenders(result)}");
+        Assert.True(result.IsSuccessful, $"Expected a single side-effect-free (ICliHandler<Self>) constructor on: {Offenders(result)}");
     }
 
     [Fact]
-    public void CliCommand_classes_contain_no_behaviour_methods()
+    public void CliCommand_classes_are_pure_schemas_with_auto_properties_only()
     {
         var result = Types.InAssembly(CliAssembly)
             .That().MeetCustomRule(new HasCliCommandAttributeRule())
             .Should().MeetCustomRule(new PureCliSchemaRule())
             .GetResult();
 
-        Assert.True(result.IsSuccessful, $"Move behaviour methods out of [CliCommand] schemas into *Handler classes: {Offenders(result)}");
+        Assert.True(result.IsSuccessful, $"Move behaviour, custom accessors, extra fields, and helper types out of [CliCommand] schemas: {Offenders(result)}");
     }
 
     [Fact]
@@ -140,17 +152,29 @@ public sealed class CliArchitectureTests
         Assert.True(coreResult.IsSuccessful, $"Rig.Core offenders: {Offenders(coreResult)}");
     }
 
+    private static bool IsCliCommand(TypeDefinition type) =>
+        type.CustomAttributes.Any(a => a.AttributeType.FullName == typeof(CliCommandAttribute).FullName);
+
+    private static bool IsCompilerGenerated(ICustomAttributeProvider member) =>
+        member.CustomAttributes.Any(a => a.AttributeType.FullName == typeof(CompilerGeneratedAttribute).FullName);
+
     private static bool IsCliHandlerFor(TypeReference candidate, TypeDefinition commandType) =>
         candidate is GenericInstanceType generic
         && generic.ElementType.FullName == "Rig.Cli.Commands.ICliHandler`1"
         && generic.GenericArguments.Count == 1
         && generic.GenericArguments[0].FullName == commandType.FullName;
 
+    private static bool HasControlFlowOrAllocation(MethodDefinition method) =>
+        !method.HasBody
+        || method.Body.HasExceptionHandlers
+        || method.Body.Instructions.Any(i =>
+            i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch
+            || i.OpCode == OpCodes.Newobj
+            || i.OpCode == OpCodes.Calli);
+
     private sealed class HasCliCommandAttributeRule : ICustomRule
     {
-        public bool MeetsRule(TypeDefinition type) =>
-            type.CustomAttributes.Any(a =>
-                a.AttributeType.FullName == typeof(CliCommandAttribute).FullName);
+        public bool MeetsRule(TypeDefinition type) => IsCliCommand(type);
     }
 
     private sealed class ImplementsHandlerMethodRule : ICustomRule
@@ -163,23 +187,45 @@ public sealed class CliArchitectureTests
                  m.ReturnType.FullName == "System.Int32"));
     }
 
-    private sealed class SingleCliHandlerConstructorRule : ICustomRule
+    private sealed class SinglePureCliHandlerConstructorRule : ICustomRule
     {
         public bool MeetsRule(TypeDefinition type)
         {
             var constructors = type.Methods.Where(m => m.IsConstructor && !m.IsStatic).ToList();
-            return constructors.Count == 1
-                && constructors[0].Parameters.Count == 1
-                && IsCliHandlerFor(constructors[0].Parameters[0].ParameterType, type);
+            if (constructors.Count != 1
+                || constructors[0].Parameters.Count != 1
+                || !IsCliHandlerFor(constructors[0].Parameters[0].ParameterType, type))
+            {
+                return false;
+            }
+
+            var ctor = constructors[0];
+            if (HasControlFlowOrAllocation(ctor))
+            {
+                return false;
+            }
+
+            var calls = ctor.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt)
+                .Select(i => i.Operand as MethodReference);
+
+            return calls.All(target =>
+                target is { DeclaringType.FullName: "System.Object", Name: ".ctor" }
+                || target is { DeclaringType.FullName: "System.Array", Name: "Empty" });
         }
     }
 
     private sealed class PureCliSchemaRule : ICustomRule
     {
         public bool MeetsRule(TypeDefinition type) =>
-            type.Methods.All(m =>
+            type.NestedTypes.All(IsCliCommand)
+            && type.Fields.All(f =>
+                !f.IsStatic
+                && IsCompilerGenerated(f)
+                && (IsCliHandlerFor(f.FieldType, type) || f.Name.EndsWith(">k__BackingField", StringComparison.Ordinal)))
+            && type.Methods.All(m =>
                 (m.IsConstructor && !m.IsStatic)
-                || (m.IsSpecialName && (m.IsGetter || m.IsSetter))
+                || (m.IsSpecialName && (m.IsGetter || m.IsSetter) && IsCompilerGenerated(m))
                 || (m.IsPublic && !m.IsStatic && m.Name == "RunAsync"));
     }
 
@@ -188,12 +234,7 @@ public sealed class CliArchitectureTests
         public bool MeetsRule(TypeDefinition type)
         {
             var runAsync = type.Methods.SingleOrDefault(m => m.IsPublic && !m.IsStatic && m.Name == "RunAsync");
-            if (runAsync is null || !runAsync.HasBody || runAsync.Body.HasExceptionHandlers)
-            {
-                return false;
-            }
-
-            if (runAsync.Body.Instructions.Any(i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch))
+            if (runAsync is null || HasControlFlowOrAllocation(runAsync))
             {
                 return false;
             }
