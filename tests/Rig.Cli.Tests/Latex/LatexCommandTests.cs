@@ -31,10 +31,12 @@ public sealed class LatexCommandTests : IDisposable
 
     private string Blog => Path.Combine(_root.Path, "personal", "blog");
 
-    private LatexCommand Command() =>
-        new(_proc, new LatexHost(p => _onPath.GetValueOrDefault(p), _path, _root.Path, _cwd ?? _root.Path), _out, _err);
+    private LatexHost Host() =>
+        new(p => _onPath.GetValueOrDefault(p), _path, _root.Path, _cwd ?? _root.Path);
 
-    private Task<int> Run(params string[] args) => Command().Build().Parse(args).InvokeAsync(
+    private System.CommandLine.Command Build() => LatexHandler.Build(_proc, Host(), _out, _err);
+
+    private Task<int> Run(params string[] args) => Build().Parse(args).InvokeAsync(
         new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
 
     private void OnPath(params string[] programs)
@@ -93,9 +95,9 @@ public sealed class LatexCommandTests : IDisposable
         Assert.Equal(["brew", "install", "--cask", "basictex"], Assert.Single(Requests("brew")).Argv);
         var sudo = Requests("sudo");
         Assert.Equal(["sudo", "tlmgr", "update", "--self"], sudo[0].Argv);
-        Assert.Equal(["sudo", "tlmgr", "install", .. LatexCommand.Packages], sudo[1].Argv);
+        Assert.Equal(["sudo", "tlmgr", "install", .. LatexHandler.Packages], sudo[1].Argv);
         Assert.All(_proc.Requests, r => Assert.True(r.Attached));
-        Assert.All(sudo, r => Assert.Equal($"{LatexCommand.TexBin}{Path.PathSeparator}/usr/bin", r.Environment["PATH"]));
+        Assert.All(sudo, r => Assert.Equal($"{LatexHandler.TexBin}{Path.PathSeparator}/usr/bin", r.Environment["PATH"]));
         Assert.Contains("All LaTeX packages installed.", _out.ToString(), StringComparison.Ordinal);
     }
 
@@ -103,7 +105,7 @@ public sealed class LatexCommandTests : IDisposable
     public async Task Setup_skips_basictex_when_xelatex_is_there_and_keeps_a_path_that_has_the_tex_folder()
     {
         OnPath("brew", "xelatex");
-        _path = $"/usr/bin{Path.PathSeparator}{LatexCommand.TexBin}";
+        _path = $"/usr/bin{Path.PathSeparator}{LatexHandler.TexBin}";
         _proc.Answer(Fine, "sudo");
 
         Assert.Equal(0, await Run("latex", "setup"));
@@ -201,7 +203,7 @@ public sealed class LatexCommandTests : IDisposable
     [Fact]
     public async Task Build_needs_xelatex()
     {
-        Assert.SkipWhen(File.Exists(Path.Combine(LatexCommand.TexBin, "xelatex")), "BasicTeX is installed on this machine.");
+        Assert.SkipWhen(File.Exists(Path.Combine(LatexHandler.TexBin, "xelatex")), "BasicTeX is installed on this machine.");
 
         Assert.Equal(1, await Run("latex", "build", "--no-sync-data"));
 
@@ -228,14 +230,14 @@ public sealed class LatexCommandTests : IDisposable
         _cwd = other.Folder("site");
         other.Folder("site/cv");
 
-        Assert.Equal(_cwd, Command().BlogDirectory());
+        Assert.Equal(_cwd, LatexHandler.BlogDirectory(Host()));
 
         other.File("site/package.json");
-        Assert.Equal(_cwd, Command().BlogDirectory());
+        Assert.Equal(_cwd, LatexHandler.BlogDirectory(Host()));
 
         _cwd = other.Folder("checkout");
         var sibling = other.Folder("blog");
-        Assert.Equal(sibling, Command().BlogDirectory());
+        Assert.Equal(sibling, LatexHandler.BlogDirectory(Host()));
     }
 
     [Fact]
@@ -243,7 +245,7 @@ public sealed class LatexCommandTests : IDisposable
     {
         OnPath("xelatex", "tlmgr");
         var app = new RigApp(
-            new FakeGitHub(), _ => Task.FromResult<RepoSlug?>(null), _out, _err, [Command().Build]);
+            new FakeGitHub(), _ => Task.FromResult<RepoSlug?>(null), _out, _err, [Build]);
 
         Assert.Equal(0, await app.RunAsync(["latex", "doctor"], TestContext.Current.CancellationToken));
 

@@ -158,9 +158,8 @@ public sealed class WorkCommandTests : IDisposable
     {
         _output.GetStringBuilder().Clear();
         _error.GetStringBuilder().Clear();
-        var command = new WorkCommand(new WorkHost(Root, Home), Collect, new FixedClock(WorkFixtures.Now), _output, _error);
         return await new RigApp(new FakeGitHub(), _ => Task.FromResult<RepoSlug?>(null),
-            _output, _error, [command.Build]).RunAsync(args, TestContext.Current.CancellationToken);
+            _output, _error, [() => WorkHandler.Build(new WorkHost(Root, Home), Collect, new FixedClock(WorkFixtures.Now), _output, _error)]).RunAsync(args, TestContext.Current.CancellationToken);
     }
 
     private Task<Collected> Collect(WorkCollectOptions options, CancellationToken cancellationToken)

@@ -127,7 +127,7 @@ public sealed class MailCommandTests : IDisposable
     [Fact]
     public async Task Sweep_refuses_an_unknown_rule()
     {
-        Assert.Equal(MailCommand.FailedExit, await Run("mail", "sweep", "--rule", "nope"));
+        Assert.Equal(MailHandler.FailedExit, await Run("mail", "sweep", "--rule", "nope"));
 
         Assert.Equal("error: no rule named 'nope'\n", Error);
         Assert.Empty(Output);
@@ -182,7 +182,7 @@ public sealed class MailCommandTests : IDisposable
         var page = _temp.File("bad.json");
         Write(page, "not json");
 
-        Assert.Equal(MailCommand.FailedExit, await Run("mail", "coverage", page));
+        Assert.Equal(MailHandler.FailedExit, await Run("mail", "coverage", page));
 
         Assert.StartsWith($"error: {page.Replace('\\', '/')}: not JSON (", Error, StringComparison.Ordinal);
     }
@@ -192,7 +192,7 @@ public sealed class MailCommandTests : IDisposable
     {
         var missing = Path.Join(_temp.Path, "missing.yaml");
 
-        Assert.Equal(MailCommand.FailedExit, await Run("mail", "check", "--rules", missing));
+        Assert.Equal(MailHandler.FailedExit, await Run("mail", "check", "--rules", missing));
 
         Assert.Equal($"error: no rules file at {missing.Replace('\\', '/')} (set --rules or $MAIL_RULES)\n", Error);
     }
@@ -232,8 +232,7 @@ public sealed class MailCommandTests : IDisposable
     private Task<int> Run(params string[] args)
     {
         var host = new MailHost(v => _environment.GetValueOrDefault(v), _temp.Path, Path.Join(_temp.Path, "personal"), new FixedClock());
-        var command = new MailCommand(host, _out, _err);
-        return command.Build().Parse(args).InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
+        return MailHandler.Build(host, _out, _err).Parse(args).InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
     }
 
     private sealed class FixedClock : TimeProvider

@@ -118,6 +118,6 @@ public sealed partial class FlagsOracleTests : IDisposable
     }
 
     private Task<int> Run(params string[] args) =>
-        new FlagsCommand(new FlagStore(Db), _out, _out).Build().Parse(args)
+        FlagsHandler.Build(new FlagStore(Db), _out, _out).Parse(args)
             .InvokeAsync(new InvocationConfiguration { Output = _out, Error = _out }, TestContext.Current.CancellationToken);
 }

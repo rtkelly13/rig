@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using DotMake.CommandLine;
 using Rig.Core;
 
@@ -7,19 +8,25 @@ namespace Rig.Cli.Commands;
 /// <summary>
 /// Turns one DotMake declaration (ADR 0023) into the command rig composes. rig's root is still stitched in
 /// <see cref="RigApp"/> by hand, so a declaration is built as one named sub-command — never a process root, which would
-/// take its name from the executable — and bound to the instance the composition root wired with its services.
+/// take its name from the executable — and wired to its services via DotMake's built-in DI.
 /// </summary>
 internal static class DeclarativeCommand
 {
     // Registration is global to DotMake, and tests build their commands in parallel.
     private static readonly Lock Gate = new();
 
-    /// <summary>The command <paramref name="definition"/> declares, bound to that instance and named by its attribute.</summary>
+    /// <summary>
+    /// The command <typeparamref name="T"/> and all of its nested subcommands, resolved through DotMake's built-in DI
+    /// against the shallow <paramref name="services"/> map when invoked.
+    /// </summary>
     /// <typeparam name="T">The declaration: a class carrying <see cref="CliCommandAttribute"/>.</typeparam>
-    internal static Command Build<T>(T definition)
+    /// <param name="services">The shallow service map for this command tree.</param>
+    /// <returns>The built command, with its nested subcommands attached.</returns>
+    internal static Command Build<T>(IServiceProvider services)
         where T : class
     {
-        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(services);
+        Command command;
         lock (Gate)
         {
             // Built as a sub-command, not a process root: a root takes its name from the executable, not the attribute.
@@ -37,10 +44,53 @@ internal static class DeclarativeCommand
                 CliNameAutoGenerate.None,
                 CliNamePrefixConvention.SingleHyphen,
                 null);
-            var command = CliCommandBuilder.Get<T>().BuildWithParent(context, anchor);
-            // DotMake creates its own instance to bind onto; rig's instance already holds its services.
-            context.CreatorMap[typeof(T)] = () => definition;
-            return command;
+            command = BuildTree(CliCommandBuilder.Get<T>(), context, anchor);
+        }
+
+        ScopeActions(command, services);
+        return command;
+    }
+
+    private static Command BuildTree(CliCommandBuilder builder, CliBindingContext context, CliCommandBuilder parent)
+    {
+        var command = builder.BuildWithParent(context, parent);
+        foreach (var child in CliCommandBuilder.GetChildren(builder.DefinitionType))
+        {
+            command.Subcommands.Add(BuildTree(child, context, builder));
+        }
+
+        return command;
+    }
+
+    private static void ScopeActions(Command command, IServiceProvider services)
+    {
+        command.Action = command.Action switch
+        {
+            SynchronousCommandLineAction sync => new ScopedSyncAction(sync, services),
+            AsynchronousCommandLineAction async => new ScopedAsyncAction(async, services),
+            var other => other,
+        };
+        foreach (var child in command.Subcommands)
+        {
+            ScopeActions(child, services);
+        }
+    }
+
+    private sealed class ScopedSyncAction(SynchronousCommandLineAction inner, IServiceProvider services) : SynchronousCommandLineAction
+    {
+        public override int Invoke(ParseResult parseResult)
+        {
+            using var scope = CliServices.Use(services);
+            return inner.Invoke(parseResult);
+        }
+    }
+
+    private sealed class ScopedAsyncAction(AsynchronousCommandLineAction inner, IServiceProvider services) : AsynchronousCommandLineAction
+    {
+        public override async Task<int> InvokeAsync(ParseResult parseResult, CancellationToken cancellationToken = default)
+        {
+            using var scope = CliServices.Use(services);
+            return await inner.InvokeAsync(parseResult, cancellationToken).ConfigureAwait(false);
         }
     }
 
