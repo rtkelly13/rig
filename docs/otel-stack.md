@@ -88,7 +88,8 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
 Rig's own tracer (`rig.tracing`) still writes NDJSON day files; it does not send
-to the collector yet.
+to the collector yet. `rig memory record` does send: each sample goes to 4318 as
+metrics and a log record under scope `rig.memory` ([memory.md](memory.md#telemetry)).
 
 ## Owning the port
 

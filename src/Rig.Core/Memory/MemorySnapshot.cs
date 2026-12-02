@@ -22,7 +22,12 @@ public enum PressureLevel
 /// <param name="Path">Its executable path, or its short name when the path is unreadable.</param>
 /// <param name="Arguments">Its arguments after the executable, joined by spaces; empty when unreadable.</param>
 /// <param name="FootprintBytes">Its physical footprint: the memory it costs, compressed and swapped pages included.</param>
-public sealed record ProcessUsage(int Pid, int ParentPid, string Path, string Arguments, long FootprintBytes)
+/// <param name="CpuNanoseconds">The CPU time it has used since it started, user and system together.</param>
+/// <param name="StartedNanoseconds">
+/// When it started, on the clock <see cref="MachineCounters.AwakeNanoseconds"/> reads, so a reused pid is told apart and a
+/// process started since the last sample counts in full.
+/// </param>
+public sealed record ProcessUsage(int Pid, int ParentPid, string Path, string Arguments, long FootprintBytes, long CpuNanoseconds = 0, long StartedNanoseconds = 0)
 {
     /// <summary>The executable's file name.</summary>
     public string Name => System.IO.Path.GetFileName(Path) is { Length: > 0 } name ? name : Path;
@@ -59,7 +64,8 @@ public sealed record KernelPressure(long TotalBytes, int? FreePercent, PressureL
 /// <param name="Processes">The processes whose footprint was readable.</param>
 /// <param name="Unreadable">How many processes exist whose footprint could not be read (other users', or gone mid-scan).</param>
 /// <param name="HasParents">Whether <see cref="ProcessUsage.ParentPid"/> is real; without it every process is its own instance.</param>
-public sealed record MemorySnapshot(SystemMemory System, IReadOnlyList<ProcessUsage> Processes, int Unreadable, bool HasParents);
+/// <param name="Counters">The machine's cumulative CPU and paging counters, which rates are diffed from; null when unreadable.</param>
+public sealed record MemorySnapshot(SystemMemory System, IReadOnlyList<ProcessUsage> Processes, int Unreadable, bool HasParents, MachineCounters? Counters = null);
 
 /// <summary>Reads the machine's memory: the one port onto it.</summary>
 public interface IMemoryProbe

@@ -11,13 +11,21 @@ namespace Rig.Core.Memory;
 /// that exits mid-scan or belongs to another user is counted as unreadable, never fatal.
 /// </summary>
 [SupportedOSPlatform("macos")]
-[ExcludeFromCodeCoverage(Justification = "macOS libproc and sysctl interop; no CI job runs macOS. The logic lives in MemoryAttribution, tested through a fake probe; offsets were checked by hand against footprint(1) and ps.")]
+[ExcludeFromCodeCoverage(Justification = "macOS libproc, sysctl and host_statistics interop; no CI job runs macOS. The logic lives in MemoryAttribution, tested through a fake probe; offsets were checked by hand against footprint(1) and ps.")]
 public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
 {
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
     private const int RusageInfoV0 = 0;
     private const int RusageBufferBytes = 256;
-    private const int FootprintOffset = 72; // rusage_info_v0: uuid[16], then ri_phys_footprint is the 8th uint64
+    private const int UserTimeOffset = 16; // rusage_info_v0: uuid[16], then ri_user_time, ri_system_time (mach time units)
+    private const int SystemTimeOffset = 24;
+    private const int FootprintOffset = 72; // ri_phys_footprint is the 8th uint64
+    private const int StartOffset = 80; // ri_proc_start_abstime, the 9th
+    private const int HostCpuLoadInfo = 3; // HOST_CPU_LOAD_INFO: natural_t cpu_ticks[4], user, system, idle, nice
+    private const int HostVmInfo64 = 4; // HOST_VM_INFO64: struct vm_statistics64, 38 integer_t (REV1) or 40 (REV2, swapped_count)
+    private const int VmInfo64Count = 40;
+    private const int VmInfo64Rev1Count = 38; // enough for the four counters read here
+    private const int DecompressionsOffset = 96; // vm_statistics64: decompressions, compressions, swapins, swapouts as uint64
     private const int ShortBsdInfo = 13; // PROC_PIDT_SHORTBSDINFO
     private const int ShortBsdInfoBytes = 64;
     private const int ParentOffset = 4; // proc_bsdshortinfo: pbsi_pid, then pbsi_ppid
@@ -26,6 +34,7 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
     /// <inheritdoc/>
     public MemorySnapshot Read()
     {
+        var timebase = Timebase();
         var pids = Pids();
         var processes = new List<ProcessUsage>(pids.Length);
         var unreadable = 0;
@@ -36,7 +45,7 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
                 continue;
             }
 
-            if (Process(pid) is { } process)
+            if (Process(pid, timebase) is { } process)
             {
                 processes.Add(process);
             }
@@ -56,8 +65,41 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
             Integer("vm.compressor.swapper.allocated_bytes") ?? 0,
             kernel.Pressure,
             $"macOS {Text("kern.osproductversion") ?? "?"} ({Text("kern.osversion") ?? "?"})");
-        return new MemorySnapshot(system, processes, unreadable, HasParents: true);
+        return new MemorySnapshot(system, processes, unreadable, HasParents: true, Counters(timebase));
     }
+
+    // The awake clock, the CPU ticks and the paging counters: one call each, read once the process scan is done.
+    private static MachineCounters Counters((uint Numer, uint Denom) timebase)
+    {
+        var awake = Nanoseconds(mach_absolute_time(), timebase);
+        var host = mach_host_self(); // one send right per process run; the kernel reclaims it at exit
+        var ticks = stackalloc uint[4];
+        var tickCount = stackalloc uint[1]; // in: the buffer's size in ints; out: how many the kernel filled
+        tickCount[0] = 4;
+        var cpu = host_statistics(host, HostCpuLoadInfo, ticks, tickCount) == 0 && tickCount[0] == 4
+            ? new CpuTicks(ticks[0], ticks[1], ticks[2], ticks[3])
+            : null;
+        var vm = stackalloc byte[VmInfo64Count * sizeof(int)];
+        var vmCount = (uint)VmInfo64Count;
+        var paging = host_statistics64(host, HostVmInfo64, vm, &vmCount) == 0 && vmCount >= VmInfo64Rev1Count
+            ? new PagingCounters(
+                SwapIns: *(long*)(vm + DecompressionsOffset + 16),
+                SwapOuts: *(long*)(vm + DecompressionsOffset + 24),
+                Compressions: *(long*)(vm + DecompressionsOffset + 8),
+                Decompressions: *(long*)(vm + DecompressionsOffset))
+            : null;
+        return new MachineCounters(awake, cpu, paging);
+    }
+
+    private static (uint Numer, uint Denom) Timebase()
+    {
+        var info = stackalloc uint[2];
+        return mach_timebase_info(info) == 0 && info[1] != 0 ? (info[0], info[1]) : (1, 1);
+    }
+
+    // Mach time units to nanoseconds: 125/3 on Apple silicon, 1/1 on Intel.
+    private static long Nanoseconds(ulong units, (uint Numer, uint Denom) timebase) =>
+        (long)((UInt128)units * timebase.Numer / timebase.Denom);
 
     /// <summary>
     /// The kernel's own view of memory, without scanning processes: installed memory, <c>kern.memorystatus_level</c> (the
@@ -92,7 +134,7 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
         }
     }
 
-    private static ProcessUsage? Process(int pid)
+    private static ProcessUsage? Process(int pid, (uint Numer, uint Denom) timebase)
     {
         var usage = stackalloc byte[RusageBufferBytes];
         if (proc_pid_rusage(pid, RusageInfoV0, usage) != 0)
@@ -101,10 +143,12 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
         }
 
         var footprint = *(long*)(usage + FootprintOffset);
+        var cpu = Nanoseconds(*(ulong*)(usage + UserTimeOffset) + *(ulong*)(usage + SystemTimeOffset), timebase);
+        var started = Nanoseconds(*(ulong*)(usage + StartOffset), timebase);
         var info = stackalloc byte[ShortBsdInfoBytes];
         var parent = proc_pidinfo(pid, ShortBsdInfo, 0, info, ShortBsdInfoBytes) == ShortBsdInfoBytes ? *(int*)(info + ParentOffset) : 0;
         var path = Path(pid) ?? Comm(info) ?? pid.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return new ProcessUsage(pid, parent, path, Arguments(pid), footprint);
+        return new ProcessUsage(pid, parent, path, Arguments(pid), footprint, cpu, started);
     }
 
     private static string? Path(int pid)
@@ -210,6 +254,21 @@ public sealed unsafe partial class MacMemoryProbe : IMemoryProbe
         var text = Encoding.UTF8.GetString(buffer, 0, (int)size).TrimEnd('\0');
         return text.Length > 0 ? text : null;
     }
+
+    [LibraryImport(LibSystem)]
+    private static partial ulong mach_absolute_time();
+
+    [LibraryImport(LibSystem)]
+    private static partial int mach_timebase_info(uint* info);
+
+    [LibraryImport(LibSystem)]
+    private static partial uint mach_host_self();
+
+    [LibraryImport(LibSystem)]
+    private static partial int host_statistics(uint host, int flavor, uint* info, uint* count);
+
+    [LibraryImport(LibSystem)]
+    private static partial int host_statistics64(uint host, int flavor, byte* info, uint* count);
 
     [LibraryImport(LibSystem)]
     private static partial int proc_listallpids(int* buffer, int bufferSize);

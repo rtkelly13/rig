@@ -55,6 +55,24 @@ public static class RigDatabase
                 PRIMARY KEY (sample_id, family)
             );
             """),
+        new(6, "006_cpu_samples", """
+            ALTER TABLE memory_samples ADD COLUMN awake_ns INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN cpu_user_ticks INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN cpu_system_ticks INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN cpu_idle_ticks INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN cpu_nice_ticks INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN swap_ins INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN swap_outs INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN compressions INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN decompressions INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN interval_ns INTEGER;
+            ALTER TABLE memory_samples ADD COLUMN cpu_user REAL;
+            ALTER TABLE memory_samples ADD COLUMN cpu_system REAL;
+            ALTER TABLE memory_families ADD COLUMN cpu_cores REAL;
+            CREATE TABLE IF NOT EXISTS cpu_baseline (
+                pid INTEGER NOT NULL, started_ns INTEGER NOT NULL, cpu_ns INTEGER NOT NULL, PRIMARY KEY (pid, started_ns)
+            );
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

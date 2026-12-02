@@ -39,7 +39,14 @@ public sealed record InstanceUsage(int Pid, string Path, int Processes, long Foo
 /// <param name="Processes">How many processes.</param>
 /// <param name="FootprintBytes">Their footprint together.</param>
 /// <param name="Instances">Its instances, largest first.</param>
-public sealed record FamilyUsage(string Name, FamilySource Source, int Processes, long FootprintBytes, IReadOnlyList<InstanceUsage> Instances);
+/// <param name="CpuCores">The CPU it used since the previous reading, in cores (1.0 is one core busy throughout); null without one.</param>
+public sealed record FamilyUsage(
+    string Name,
+    FamilySource Source,
+    int Processes,
+    long FootprintBytes,
+    IReadOnlyList<InstanceUsage> Instances,
+    double? CpuCores = null);
 
 /// <summary>What kind of finding.</summary>
 public enum FindingKind
@@ -78,6 +85,7 @@ public sealed record MemoryFinding(FindingKind Kind, string Family, long Bytes, 
 /// <param name="Unreadable">How many could not be.</param>
 /// <param name="MeasuredBytes">The measured processes' footprint together.</param>
 /// <param name="HasParents">Whether instances follow the process tree; without parents each process is its own instance.</param>
+/// <param name="Cpu">The machine's CPU since the previous reading; null without one, or where the platform has no CPU ticks.</param>
 public sealed record MemoryReport(
     SystemMemory System,
     IReadOnlyList<FamilyUsage> Families,
@@ -85,7 +93,8 @@ public sealed record MemoryReport(
     int Processes,
     int Unreadable,
     long MeasuredBytes,
-    bool HasParents);
+    bool HasParents,
+    CpuUsage? Cpu = null);
 
 /// <summary>
 /// Attributes every process to the family that owns it and reports what is worth acting on. A process belongs to the nearest
@@ -98,8 +107,11 @@ public static class MemoryAttribution
     private const int LaunchdPid = 1;
     private const double Gigabyte = 1024d * 1024 * 1024;
 
-    /// <summary>The report for <paramref name="snapshot"/> under <paramref name="rules"/>.</summary>
-    public static MemoryReport Attribute(MemorySnapshot snapshot, MemoryRules rules)
+    /// <summary>
+    /// The report for <paramref name="snapshot"/> under <paramref name="rules"/>, with the machine's and each family's CPU since
+    /// <paramref name="previous"/> when there is one.
+    /// </summary>
+    public static MemoryReport Attribute(MemorySnapshot snapshot, MemoryRules rules, CpuBaseline? previous = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(rules);
@@ -108,6 +120,7 @@ public static class MemoryAttribution
         var placed = byPid.Values
             .Select(process => snapshot.HasParents ? Place(process, Chain(process, byPid), own) : Alone(process, own[process.Pid]))
             .ToList();
+        var interval = CpuRates.Interval(snapshot.Counters, previous);
         var families = placed
             .GroupBy(entry => entry.Family)
             .Select(group => new FamilyUsage(
@@ -118,7 +131,8 @@ public static class MemoryAttribution
                 [.. group.GroupBy(entry => entry.Root)
                     .Select(instance => Instance(instance.Key, [.. instance], group.Key, own))
                     .OrderByDescending(instance => instance.FootprintBytes)
-                    .ThenBy(instance => instance.Pid)]))
+                    .ThenBy(instance => instance.Pid)],
+                interval is { } awake ? group.Sum(entry => CpuRates.Spent(entry.Process, previous!)) / (double)awake : null))
             .OrderByDescending(family => family.FootprintBytes)
             .ThenBy(family => family.Name, StringComparer.Ordinal)
             .ToList();
@@ -129,7 +143,8 @@ public static class MemoryAttribution
             byPid.Count,
             snapshot.Unreadable,
             byPid.Values.Sum(process => process.FootprintBytes),
-            snapshot.HasParents);
+            snapshot.HasParents,
+            CpuRates.Machine(snapshot.Counters, previous, Environment.ProcessorCount));
     }
 
     /// <summary><paramref name="bytes"/> in the largest unit that keeps it above one: <c>812 MB</c>, <c>3.4 GB</c>.</summary>
