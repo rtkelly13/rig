@@ -44,7 +44,7 @@
       "base_ref": "origin/main",
       "worktree_base_path": "../.worktrees",
       "color": "#f472b6",
-      "icon": "LayoutTemplate"
+      "icon": "emoji:⚖️"
     },
     "blog": {
       "path": "~/code/personal/blog",
