@@ -81,12 +81,15 @@ Automated scripts must adhere to the host repository's primary language stack:
       .md: kebab-case
       .json: kebab-case
       .*: exists:0
-    "scripts/**":
+    "scripts/tools":
       .cs: kebab-case | snake_case | PascalCase
       .md: kebab-case
       .json: kebab-case
       .*: exists:0
   ```
+  Each folder under `scripts/` gets its own exact key. Never write `"scripts/**"` beside `"**"`: see gotcha 5.
+  `rig repo-governance status` reports a folder without its own key as `MISSING_SCRIPTS_FOLDER`, and `enforce`
+  adds it.
 
 ### B. Repo Root Hygiene & Anti-Pollution (`.`)
 AI agents and local runs frequently dump stray logs, test outputs, or scratch code in the root directory. `ls-lint` locks down the root directory to only explicitly approved configuration manifests:
@@ -112,9 +115,10 @@ In React and frontend codebases:
   ls:
     tests:
       .py: regex:^test_[a-z0-9_]+$ | regex:^conftest$
-    "tests/**":
+    "tests/unit":
       .py: regex:^test_[a-z0-9_]+$ | regex:^conftest$
   ```
+  Name each test folder exactly, as for `scripts/` above; a `"tests/**"` key would overlap `"**"`.
 - **TypeScript**: Enforce `*.test.ts`, `*.test.tsx`, or `*.spec.ts`.
 
 ### F. Architecture Decision Records & Documentation Layout (`docs/`)
@@ -174,7 +178,16 @@ Host languages declare their allowed and banned script extensions under `languag
 
 ### 2. Rendering & Inspection via `RepoHygiene.cs`
 - `RepoHygiene` (in `src/Rig.Core/Governance/RepoHygiene.cs`) verifies that `.ls-lint.yml` exists, bans `.sh` and `.ps1`, and enforces `scripts/` rules matching the repo's language preset.
-- Its align path generates or updates the compliant `.ls-lint.yml`. It does not check or add a CI step: wiring ls-lint into a repo's workflow is done by hand.
+- It bans each extension twice, as `.sh` and `.*.sh`, because ls-lint reads `a.b.sh` as having the extension
+  `.b.sh` (`MISSING_MULTI_DOT_BAN`), and flags any recursive key that overlaps `"**"` (`OVERLAPPING_GLOBS`).
+- Its align path generates or updates the compliant `.ls-lint.yml`, naming each `scripts/` folder exactly. Rules a
+  repo adds by hand survive as long as the file still passes the check.
+- A correct config is not enough: some `pull_request` job must run ls-lint (`ls-lint/action` or the
+  `@ls-lint/ls-lint` package), and the repo's `required_checks` must name that job or an aggregate gate that
+  `needs` it and runs after failures (`if: always()` or `!cancelled()`, and then fails on any failed need).
+  A step with `--warn`, the action's `warn: true`, or `continue-on-error` never fails, so it does not count. Otherwise the status is `NOT_IN_CI` or
+  `NOT_REQUIRED`. `enforce` reports both and rewrites nothing: wiring the job into a workflow is done by hand, and
+  the required check comes from `config/repo_policies.json`.
 
 ### 3. Agent Convention Rule 9 in `AGENTS.md`
 All repository agent prompts (`AGENTS.md`) encode the invariant:
@@ -214,17 +227,22 @@ When multiple configs are supplied:
 ## 7. Local Execution & CI Gating
 
 ### Local Usage
-Run `ls-lint` directly from the repository root:
-```bash
-# Fast node-based execution (standard in all JS/TS & full estate projects)
-pnpm dlx @ls-lint/ls-lint
-
-# Direct binary execution (when installed globally or in Go environments)
-ls-lint
+Pin `@ls-lint/ls-lint` as an exact devDependency in the repo's `package.json`, with a `lint:fs` script, so the
+version comes from `pnpm-lock.yaml` and matches the action's pinned release. Do not use `pnpm dlx`: it resolves
+whatever version the registry serves that day.
+```json
+"scripts": { "lint:fs": "ls-lint" },
+"devDependencies": { "@ls-lint/ls-lint": "2.3.2" }
 ```
+```bash
+pnpm lint:fs
+```
+A repo with no Node tooling of its own (most .NET repos) runs ls-lint only through the pinned action in CI.
 
 ### GitHub Actions CI Gate
-Every managed repository includes the lightweight `ls-lint` step in its primary CI workflow:
+Every managed repository runs the `ls-lint` step in a `pull_request` job that is a required check, directly or
+through an aggregate gate such as `ci` that needs it. A step in a job nothing requires only reports; it never
+blocks a merge.
 ```yaml
 - name: Verify filesystem structure & script extensions
   uses: ls-lint/action@a87c5eb4fb26d7af1bd0adba203dd1e76f7e94eb # v2.3.2
@@ -244,3 +262,9 @@ Every managed repository includes the lightweight `ls-lint` step in its primary 
    `ls-lint` safely skips directory rules if the matching folder does not exist on disk. Repositories without a `scripts/` directory evaluate cleanly, but the moment a `scripts/` folder is created, all closed-allowlist rules immediately take effect.
 4. **Symlinks and Junctions**:
    On Windows runners, symlinks or directory junctions can cause unexpected recursion if not ignored. Always ensure build output directories (`temp/`, `dist/`, `build/`, `node_modules/`, `.venv/`) are listed in `ignore:`.
+   A tracked symlink whose target is missing in CI fails the run (`stat <path>: no such file or directory`) even
+   when it is listed in `ignore:`, because ls-lint stats every path before applying the ignore list. Untrack it.
+5. **Overlapping Keys Apply at Random**:
+   When two keys both reach a folder, such as `"**"` and `"scripts/**"` for `scripts/sub`, ls-lint 2.3 applies one
+   of them, chosen afresh on each run. A banned file there passes about half the time. An exact key
+   (`"scripts/sub"`) always beats `"**"`, so name folders exactly instead.

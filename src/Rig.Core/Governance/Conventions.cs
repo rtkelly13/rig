@@ -109,7 +109,7 @@ public sealed record ConventionsReport(
             Detail(!Gitignore.IsAligned, $".gitignore status: {Gitignore.Status}");
             Detail(!Todo.IsAligned, $"TODO.md status: {Todo.Status}");
             Detail(!Pinned.IsAligned, $"Workflow Pinned SHAs status: {Pinned.Status}");
-            Detail(!LsLint.IsAligned, $".ls-lint.yml status: {LsLint.Status}");
+            Detail(!LsLint.IsAligned, LsLint.Reason is { } why ? $".ls-lint.yml status: {LsLint.Status} — {why}" : $".ls-lint.yml status: {LsLint.Status}");
             if (!Names.IsAligned)
             {
                 lines.Add($"   - Required check(s) no pull_request job declares: {QuotedText.List(Names.Missing)}");

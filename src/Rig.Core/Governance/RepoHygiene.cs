@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Rig.Core.Markup;
 using Rig.Core.Storage;
+using Rig.Core.Text;
 
 namespace Rig.Core.Governance;
 
@@ -86,6 +87,14 @@ public static partial class RepoHygiene
 
     // Extensions every scripts/ folder may hold whatever its language: docs, data and config.
     private static readonly string[] CommonScriptSupportExtensions = [".dir", ".md", ".json", ".yml", ".yaml", ".toml", ".xml", ".sql", ".txt"];
+
+    // What every rendered .ls-lint.yml ignores: VCS, dependency, scratch and build output folders.
+    private static readonly string[] LsLintIgnored =
+        [".git", ".venv", "\"**/.venv\"", "node_modules", "\"**/node_modules\"", "temp", ".temp", "\"**/temp\"", ".worktrees", "bin", "\"**/bin\"", "obj", "\"**/obj\"", "dist", "build"];
+
+    // Folders under scripts/ that get no key of their own: ignored, build output or Python's bytecode cache.
+    private static readonly HashSet<string> SkippedScriptFolders =
+        new([".git", ".venv", "node_modules", "temp", ".temp", "__pycache__", "bin", "obj", "dist", "build"], StringComparer.Ordinal);
 
     private const string MainBlockMarker = "DIRECT PUSH TO MAIN BLOCKED";
 
@@ -321,9 +330,15 @@ public static partial class RepoHygiene
     }
 
     /// <summary>
-    /// Whether <c>.ls-lint.yml</c> bans the scripts the policy bans, lists its exceptions and carries the
-    /// <c>scripts/</c> language rules. <paramref name="key"/> is the repo's policy key.
+    /// Whether <c>.ls-lint.yml</c> bans the scripts the policy bans, lists its exceptions, carries the <c>scripts/</c>
+    /// language rules for <c>scripts</c> and each folder under it, and gates PRs: a <c>pull_request</c> job runs it and,
+    /// under a policy, that job is one of the repo's <c>required_checks</c>. <paramref name="key"/> is the repo's policy key.
     /// </summary>
+    /// <remarks>
+    /// Two keys whose globs both reach one folder, such as <c>"**"</c> and <c>"scripts/**"</c>, are flagged: ls-lint
+    /// 2.3 applies one of them at random on each run, so a stray file under <c>scripts/sub</c> passes about half the time.
+    /// Exact folder keys always beat <c>"**"</c>, which is why the rendered config names each <c>scripts</c> folder.
+    /// </remarks>
     public static HygieneResult InspectLsLint(string repoPath, RepoPolicies? policies, string key)
     {
         var file = Path.Join(repoPath, ".ls-lint.yml");
@@ -340,57 +355,94 @@ public static partial class RepoHygiene
             expectedBanned = ban.Enabled ? expectedBanned.Where(ban.BannedExtensions.Select(Dotted).Contains) : [];
         }
 
-        if (expectedBanned.Any(ext => !content.Contains($"{ext}: exists:0", StringComparison.Ordinal)))
+        if (expectedBanned.Any(ext => !content.Contains($" {ext}: exists:0", StringComparison.Ordinal)))
         {
             return new("INCOMPLETE_RULES", File: file);
         }
 
-        if (policies is null)
+        // `a.b.sh` has the extension `.b.sh` to ls-lint, so `.sh` alone lets it through.
+        if (expectedBanned.FirstOrDefault(ext => !content.Contains($" .*{ext}: exists:0", StringComparison.Ordinal)) is { } multiDot)
         {
-            return new("CONFIGURED", true, file);
+            return new("MISSING_MULTI_DOT_BAN", File: file, Reason: $"Missing .*{multiDot}: exists:0, so a name like a.b{multiDot} escapes the ban");
         }
 
-        if (ban is { Enabled: true } && ban.AllowedExceptions.FirstOrDefault(exception => !content.Contains(exception, StringComparison.Ordinal)) is { } missing)
+        if (OverlappingGlobKeys(content).FirstOrDefault() is { } overlap)
         {
-            return new("MISSING_EXCEPTIONS", File: file, Reason: $"Missing allowed exception: {missing}");
+            return new("OVERLAPPING_GLOBS", File: file, Reason: $"{overlap} overlaps \"**\": ls-lint picks one at random each run");
         }
 
-        var rules = policies.ScriptRules(key, repoPath);
-        if (rules.AllowedExtensions.Count > 0 || rules.BannedExtensions.Count > 0)
+        if (policies is not null)
         {
-            if (!content.Contains("scripts:", StringComparison.Ordinal))
+            if (ban is { Enabled: true } && ban.AllowedExceptions.FirstOrDefault(exception => !content.Contains(exception, StringComparison.Ordinal)) is { } missing)
             {
-                return new("MISSING_SCRIPTS_RULES", File: file, Reason: "Missing scripts folder language rules");
+                return new("MISSING_EXCEPTIONS", File: file, Reason: $"Missing allowed exception: {missing}");
             }
 
-            if (rules.BannedExtensions.Select(Dotted).FirstOrDefault(ext => !content.Contains($"{ext}: exists:0", StringComparison.Ordinal)) is { } banned)
+            var rules = policies.ScriptRules(key, repoPath);
+            if (rules.AllowedExtensions.Count > 0 || rules.BannedExtensions.Count > 0)
             {
-                return new("MISSING_BANNED_EXTENSION", File: file, Reason: $"Missing banned script extension: {banned}");
-            }
+                if (!content.Contains("scripts:", StringComparison.Ordinal))
+                {
+                    return new("MISSING_SCRIPTS_RULES", File: file, Reason: "Missing scripts folder language rules");
+                }
 
-            if (rules.AllowedExtensions.Select(Dotted).FirstOrDefault(ext => !content.Contains($"{ext}: regex:.*", StringComparison.Ordinal)) is { } allowed)
-            {
-                return new("MISSING_ALLOWED_EXTENSION", File: file, Reason: $"Missing allowed script extension: {allowed}");
+                if (rules.BannedExtensions.Select(Dotted).FirstOrDefault(ext => !content.Contains($"{ext}: exists:0", StringComparison.Ordinal)) is { } banned)
+                {
+                    return new("MISSING_BANNED_EXTENSION", File: file, Reason: $"Missing banned script extension: {banned}");
+                }
+
+                if (rules.AllowedExtensions.Select(Dotted).FirstOrDefault(ext => !content.Contains($"{ext}: regex:.*", StringComparison.Ordinal)) is { } allowed)
+                {
+                    return new("MISSING_ALLOWED_EXTENSION", File: file, Reason: $"Missing allowed script extension: {allowed}");
+                }
+
+                if (ScriptFolders(repoPath).FirstOrDefault(folder => !content.Contains($"  \"{folder}\":", StringComparison.Ordinal)) is { } uncovered)
+                {
+                    return new("MISSING_SCRIPTS_FOLDER", File: file, Reason: $"No rules for {uncovered}, so only the \"**\" bans reach it");
+                }
             }
         }
 
-        return new("CONFIGURED", true, file);
+        // Reported, not rewritten: the config is right, but nothing gates a PR on it.
+        var jobs = CheckNames.LsLintCheckNames(repoPath);
+        if (jobs.Count == 0)
+        {
+            return new("NOT_IN_CI", File: file, Reason: "No pull_request job runs ls-lint/action or @ls-lint/ls-lint");
+        }
+
+        var required = policies?.RequiredChecks(key) ?? [];
+        return policies is null || jobs.Any(required.Contains)
+            ? new("CONFIGURED", true, file)
+            : new("NOT_REQUIRED", File: file, Reason: $"No required_checks entry names {QuotedText.List(jobs)}, the ls-lint jobs and the gates that need them");
     }
 
     /// <summary>
     /// The <c>.ls-lint.yml</c> that bans <paramref name="bannedExtensions"/> everywhere (by default shell and
-    /// PowerShell scripts), with the given exceptions and <c>scripts/</c> rules.
+    /// PowerShell scripts), with the given exceptions and <c>scripts/</c> rules. The rules go under <c>scripts</c> and
+    /// under each of <paramref name="scriptFolders"/> by exact name, never a <c>"scripts/**"</c> glob that would
+    /// overlap <c>"**"</c>.
     /// </summary>
     public static string RenderLsLintConfig(
         IReadOnlyList<string> allowedExceptions,
         IReadOnlyList<string> allowedScriptExtensions,
         IReadOnlyList<string> bannedScriptExtensions,
-        IReadOnlyList<string>? bannedExtensions = null)
+        IReadOnlyList<string>? bannedExtensions = null,
+        IReadOnlyList<string>? scriptFolders = null)
     {
         ArgumentNullException.ThrowIfNull(allowedExceptions);
         ArgumentNullException.ThrowIfNull(allowedScriptExtensions);
         ArgumentNullException.ThrowIfNull(bannedScriptExtensions);
         var banned = (bannedExtensions ?? ScriptBanRules.Default.BannedExtensions).Select(Dotted).ToList();
+        var bans = banned.SelectMany(ext => (string[])[$"{ext}: exists:0", $".*{ext}: exists:0"]).ToList();
+        var scripts = allowedScriptExtensions.Count > 0 || bannedScriptExtensions.Count > 0;
+        List<string> scriptRules =
+        [
+            .. CommonScriptSupportExtensions.Select(ext => $"    {ext}: regex:.*"),
+            .. allowedScriptExtensions.Select(Dotted).Where(ext => !CommonScriptSupportExtensions.Contains(ext)).Select(ext => $"    {ext}: regex:.*"),
+            .. bannedScriptExtensions.Select(ext => $"    {Dotted(ext)}: exists:0"),
+            "    .*: exists:0",
+        ];
+        IEnumerable<string> scopes = scripts ? ["scripts", .. (scriptFolders ?? []).Select(folder => $"\"{folder}\"")] : [];
         List<string> lines =
         [
             "# .ls-lint.yml",
@@ -398,48 +450,40 @@ public static partial class RepoHygiene
                 ? "# Estate-wide ban on shell (.sh, .bash, .zsh) and PowerShell (.ps1, .psm1) scripts."
                 : banned.Count > 0 ? $"# Ban on {string.Join(", ", banned)} scripts, as this repo's script_ban policy sets." : "# This repo's script_ban policy bans no scripts.",
             "# Exceptions must be explicitly listed in the `ignore:` section below.",
+            "# Folders under scripts/ are listed by name: a \"scripts/**\" key would overlap \"**\", and ls-lint",
+            "# picks one of two overlapping keys at random. `rig repo-governance enforce` adds new ones.",
             string.Empty,
+
             // An empty `ls:` is null to ls-lint; `{}` keeps the file valid when the ban and scripts/ rules are both empty.
-            banned.Count > 0 || allowedScriptExtensions.Count > 0 || bannedScriptExtensions.Count > 0 ? "ls:" : "ls: {}",
-            .. banned.Select(ext => $"  {ext}: exists:0"),
+            banned.Count > 0 || scripts ? "ls:" : "ls: {}",
+            .. bans.Select(rule => $"  {rule}"),
+            .. banned.Count > 0 ? ["  \"**\":", .. bans.Select(rule => $"    {rule}")] : Array.Empty<string>(),
+            .. scopes.SelectMany(scope => (IEnumerable<string>)[$"  {scope}:", .. scriptRules]),
+            string.Empty,
+            "ignore:",
+            .. LsLintIgnored.Select(entry => $"  - {entry}"),
+            .. allowedExceptions.Count > 0 ? ["  # Explicit repository exceptions:", .. allowedExceptions.Select(exception => $"  - {exception}")] : Array.Empty<string>(),
+            string.Empty,
         ];
-        if (banned.Count > 0)
-        {
-            lines.Add("  \"**\":");
-            lines.AddRange(banned.Select(ext => $"    {ext}: exists:0"));
-        }
-
-        if (allowedScriptExtensions.Count > 0 || bannedScriptExtensions.Count > 0)
-        {
-            foreach (var scope in new[] { "scripts", "\"scripts/**\"" })
-            {
-                lines.Add($"  {scope}:");
-                lines.AddRange(CommonScriptSupportExtensions.Select(ext => $"    {ext}: regex:.*"));
-                lines.AddRange(allowedScriptExtensions.Select(Dotted).Where(ext => !CommonScriptSupportExtensions.Contains(ext)).Select(ext => $"    {ext}: regex:.*"));
-                lines.AddRange(bannedScriptExtensions.Select(ext => $"    {Dotted(ext)}: exists:0"));
-                lines.Add("    .*: exists:0");
-            }
-        }
-
-        lines.AddRange([string.Empty, "ignore:", "  - .git", "  - .venv", "  - \"**/.venv\"", "  - node_modules", "  - \"**/node_modules\"", "  - temp", "  - .temp", "  - \"**/temp\"",
-            "  - .worktrees", "  - bin", "  - obj", "  - dist", "  - build"]);
-        if (allowedExceptions.Count > 0)
-        {
-            lines.Add("  # Explicit repository exceptions:");
-            lines.AddRange(allowedExceptions.Select(exception => $"  - {exception}"));
-        }
-
-        lines.Add(string.Empty);
         return string.Join('\n', lines);
     }
 
-    /// <summary>Writes the policy's <c>.ls-lint.yml</c> unless the current one already passes <see cref="InspectLsLint"/>.</summary>
+    /// <summary>
+    /// Writes the policy's <c>.ls-lint.yml</c> unless the current one already passes <see cref="InspectLsLint"/>. A
+    /// config that is right but that no required check runs is left alone and reported as <c>not_in_ci</c> or
+    /// <c>not_required</c>: the workflow and the ruleset are the fix, not the file.
+    /// </summary>
     public static HygieneResult AlignLsLint(string repoPath, RepoPolicies? policies, string key, bool dryRun)
     {
         var current = InspectLsLint(repoPath, policies, key);
         if (current.IsAligned)
         {
             return new("already_configured", File: current.File);
+        }
+
+        if (current.Status is "NOT_IN_CI" or "NOT_REQUIRED")
+        {
+            return current with { Status = current.Status.ToLowerInvariant() };
         }
 
         IReadOnlyList<string> exceptions = [];
@@ -453,8 +497,53 @@ public static partial class RepoHygiene
         }
 
         var file = Path.Join(repoPath, ".ls-lint.yml");
-        Write(file, RenderLsLintConfig(exceptions, rules.AllowedExtensions, rules.BannedExtensions, banned), dryRun);
+        Write(file, RenderLsLintConfig(exceptions, rules.AllowedExtensions, rules.BannedExtensions, banned, ScriptFolders(repoPath)), dryRun);
         return new("aligned", File: file);
+    }
+
+    /// <summary>
+    /// The folders under <c>scripts/</c>, as <c>scripts/a</c> and <c>scripts/a/b</c>, in ordinal order, skipping the ones
+    /// the rendered config ignores and Python's <c>__pycache__</c>.
+    /// </summary>
+    public static IReadOnlyList<string> ScriptFolders(string repoPath)
+    {
+        var root = Path.Join(repoPath, "scripts");
+        return Directory.Exists(root) ? [.. Below(root, "scripts").Order(StringComparer.Ordinal)] : [];
+
+        static IEnumerable<string> Below(string folder, string relative) =>
+            Directory.EnumerateDirectories(folder)
+                .Select(child => (Path: child, Name: Path.GetFileName(child)))
+                .Where(child => !SkippedScriptFolders.Contains(child.Name))
+                .SelectMany(child => (IEnumerable<string>)[$"{relative}/{child.Name}", .. Below(child.Path, $"{relative}/{child.Name}")]);
+    }
+
+    // Directory glob keys other than "**" itself: each overlaps "**" wherever both reach (e.g. "scripts/**" or "tools/*").
+    private static IEnumerable<string> OverlappingGlobKeys(string content)
+    {
+        YamlValue? loaded;
+        try
+        {
+            loaded = VaultYaml.Load(content);
+        }
+        catch (VaultYamlException)
+        {
+            return [];
+        }
+
+        if (loaded is not YamlMap config
+            || config.Entries.FirstOrDefault(entry => entry.Key is YamlString { Text: "ls" }).Value is not YamlMap ls)
+        {
+            return [];
+        }
+
+        var directoryKeys = ls.Entries
+            .Where(entry => entry.Value is YamlMap && entry.Key is YamlString)
+            .Select(entry => ((YamlString)entry.Key).Text)
+            .ToList();
+
+        return directoryKeys.Contains("**", StringComparer.Ordinal)
+            ? directoryKeys.Where(name => name != "**" && name.Contains('*', StringComparison.Ordinal)).Select(name => $"\"{name}\"")
+            : [];
     }
 
     /// <summary>

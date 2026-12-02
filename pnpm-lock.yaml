@@ -200,6 +200,9 @@ importers:
       '@fontsource/ibm-plex-mono':
         specifier: ^5.3.0
         version: 5.3.0
+      '@ls-lint/ls-lint':
+        specifier: 2.3.2
+        version: 2.3.2
       '@rtkelly-labs/design-system':
         specifier: 0.19.0
         version: 0.19.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5)
@@ -505,6 +508,12 @@ packages:
   '@logdna/tail-file@2.2.0':
     resolution: {integrity: sha512-XGSsWDweP80Fks16lwkAUIr54ICyBs6PsI4mpfTLQaWgEJRtY9xEV+PeyDpJ+sJEGZxqINlpmAwe/6tS1pP8Ng==}
     engines: {node: '>=10.3.0'}
+
+  '@ls-lint/ls-lint@2.3.2':
+    resolution: {integrity: sha512-8GPo2oRjpEEX/soVzWqb692mwrt9iKs3Z9xK7abSonyizmSVsdLwSQWS4OmqPIwwKdungwhNkzsmPwNFg9gSgg==}
+    cpu: [x64, arm64, s390x, ppc64le]
+    os: [darwin, linux, win32]
+    hasBin: true
 
   '@microcharts/react@0.19.1':
     resolution: {integrity: sha512-Mw3tAEgkruW8bQy+nwN8R5Mvoz2gdNqljl4XwJbQtFhouzZgcXhG/Kbamf7AaglmlgL1SJVLfoLiqeYF34g6Xw==}
@@ -2051,6 +2060,8 @@ snapshots:
   '@js-sdsl/ordered-map@4.4.2': {}
 
   '@logdna/tail-file@2.2.0': {}
+
+  '@ls-lint/ls-lint@2.3.2': {}
 
   '@microcharts/react@0.19.1(react@19.3.1)':
     dependencies:

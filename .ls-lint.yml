@@ -1,21 +1,33 @@
 # .ls-lint.yml
 # Estate-wide ban on shell (.sh, .bash, .zsh) and PowerShell (.ps1, .psm1) scripts.
 # Exceptions must be explicitly listed in the `ignore:` section below.
+# Folders under scripts/ are listed by name: a "scripts/**" key would overlap "**", and ls-lint
+# picks one of two overlapping keys at random. `rig repo-governance enforce` adds new ones.
 
 ls:
   .sh: exists:0
+  .*.sh: exists:0
   .bash: exists:0
+  .*.bash: exists:0
   .zsh: exists:0
+  .*.zsh: exists:0
   .ps1: exists:0
+  .*.ps1: exists:0
   .psm1: exists:0
+  .*.psm1: exists:0
   .py: exists:0
   .pyi: exists:0
   "**":
     .sh: exists:0
+    .*.sh: exists:0
     .bash: exists:0
+    .*.bash: exists:0
     .zsh: exists:0
+    .*.zsh: exists:0
     .ps1: exists:0
+    .*.ps1: exists:0
     .psm1: exists:0
+    .*.psm1: exists:0
   scripts:
     .dir: regex:.*
     .md: regex:.*
@@ -26,27 +38,13 @@ ls:
     .xml: regex:.*
     .sql: regex:.*
     .txt: regex:.*
+    .cs: regex:.*
+    .fsx: regex:.*
     .ts: regex:.*
     .js: regex:.*
     .mjs: regex:.*
     .cjs: regex:.*
-    .cs: regex:.*
-    .*: exists:0
-  "scripts/**":
-    .dir: regex:.*
-    .md: regex:.*
-    .json: regex:.*
-    .yml: regex:.*
-    .yaml: regex:.*
-    .toml: regex:.*
-    .xml: regex:.*
-    .sql: regex:.*
-    .txt: regex:.*
-    .ts: regex:.*
-    .js: regex:.*
-    .mjs: regex:.*
-    .cjs: regex:.*
-    .cs: regex:.*
+    .py: exists:0
     .*: exists:0
 
 ignore:
@@ -60,7 +58,9 @@ ignore:
   - "**/temp"
   - .worktrees
   - bin
+  - "**/bin"
   - obj
+  - "**/obj"
   - dist
   - build
   # Explicit repository exceptions:
