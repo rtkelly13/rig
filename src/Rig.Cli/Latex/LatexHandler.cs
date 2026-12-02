@@ -132,7 +132,7 @@ internal sealed class LatexHandler(IProc proc, LatexHost host, TextWriter output
             return (int)ExitCode.Drift;
         }
 
-        await output.WriteLineAsync("All LaTeX packages installed.".AsMemory(), cancellationToken).ConfigureAwait(false);
+        await output.WriteLineAsync("All LaTeX packages installed.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
 
@@ -179,7 +179,7 @@ internal sealed class LatexHandler(IProc proc, LatexHost host, TextWriter output
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(pdf)!);
             File.Copy(compiled, pdf, overwrite: true);
-            await output.WriteLineAsync($"Built and saved the PDF to {pdf}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync($"Built and saved the PDF to {pdf}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
         }
 
         return (int)ExitCode.Clean;

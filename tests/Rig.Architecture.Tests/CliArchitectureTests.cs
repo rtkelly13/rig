@@ -239,14 +239,14 @@ public sealed class CliArchitectureTests
                 return false;
             }
 
-            var calls = runAsync.Body.Instructions
-                .Where(i => i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt)
-                .Select(i => i.Operand as MethodReference)
-                .ToList();
-
-            return calls.Count == 1
-                && calls[0] is { Name: "HandleAsync" } target
-                && IsCliHandlerFor(target.DeclaringType, type);
+            var ops = runAsync.Body.Instructions.Where(i => i.OpCode != OpCodes.Nop).ToList();
+            return ops.Count == 6
+                && ops[0].OpCode == OpCodes.Ldarg_0
+                && ops[1].OpCode == OpCodes.Ldfld && ops[1].Operand is FieldReference field && IsCliHandlerFor(field.FieldType, type)
+                && ops[2].OpCode == OpCodes.Ldarg_0
+                && ops[3].OpCode == OpCodes.Ldarg_1
+                && ops[4].OpCode == OpCodes.Callvirt && ops[4].Operand is MethodReference { Name: "HandleAsync" } target && IsCliHandlerFor(target.DeclaringType, type)
+                && ops[5].OpCode == OpCodes.Ret;
         }
     }
 
@@ -265,11 +265,35 @@ public sealed class CliArchitectureTests
 
         public bool MeetsRule(TypeDefinition type)
         {
-            var referenced = type.Fields.Select(f => f.FieldType.FullName)
-                .Concat(type.Properties.Select(p => p.PropertyType.FullName))
-                .Concat(type.Methods.SelectMany(m => m.Parameters.Select(p => p.ParameterType.FullName).Append(m.ReturnType.FullName)));
+            var referenced = type.Fields.Select(f => f.FieldType)
+                .Concat(type.Properties.Select(p => p.PropertyType))
+                .Concat(type.Methods.SelectMany(m => m.Parameters.Select(p => p.ParameterType).Append(m.ReturnType)));
 
-            return referenced.All(name => !ForbiddenPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)));
+            return referenced.SelectMany(Flatten).All(name => !ForbiddenPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)));
+        }
+
+        private static IEnumerable<string> Flatten(TypeReference type)
+        {
+            yield return type.FullName;
+
+            if (type is GenericInstanceType generic)
+            {
+                yield return generic.ElementType.FullName;
+                foreach (var argument in generic.GenericArguments)
+                {
+                    foreach (var nested in Flatten(argument))
+                    {
+                        yield return nested;
+                    }
+                }
+            }
+            else if (type is TypeSpecification spec)
+            {
+                foreach (var nested in Flatten(spec.ElementType))
+                {
+                    yield return nested;
+                }
+            }
         }
     }
 

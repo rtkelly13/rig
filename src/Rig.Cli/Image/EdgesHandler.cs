@@ -25,14 +25,14 @@ internal sealed class EdgesHandler(ImageHost host, TextWriter output, TextWriter
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         var target = command.Svg is null ? project.Svg : Path.GetFullPath(command.Svg);
         if (!File.Exists(target))
         {
-            await error.WriteLineAsync($"Error: expected an SVG file at {target}, found none".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: expected an SVG file at {target}, found none".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
@@ -61,9 +61,9 @@ internal sealed class EdgesHandler(ImageHost host, TextWriter output, TextWriter
         text.AppendLine(CultureInfo.InvariantCulture, $"  Axis conformance: {report.AxisConformancePct:0.0}% -> {after.AxisConformancePct:0.0}%");
         text.AppendLine(CultureInfo.InvariantCulture, $"  Micro segments:   {report.Count(DefectKind.MicroSegment)} -> {after.Count(DefectKind.MicroSegment)}");
         text.AppendLine(CultureInfo.InvariantCulture, $"  Off-axis edges:   {report.Count(DefectKind.OffAxis)} -> {after.Count(DefectKind.OffAxis)}");
-        await output.WriteAsync(text.ToString().AsMemory(), cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(text.ToString().AsMemory(), CancellationToken.None).ConfigureAwait(false);
         await ScoreFixAsync(project, source, fixedText, cancellationToken).ConfigureAwait(false);
-        await output.WriteLineAsync("\nNothing was promoted. Review, then use `promote` if you want this to become the master.".AsMemory(), cancellationToken).ConfigureAwait(false);
+        await output.WriteLineAsync("\nNothing was promoted. Review, then use `promote` if you want this to become the master.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
 

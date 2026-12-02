@@ -40,31 +40,31 @@ internal sealed class SimplifyHandler(ImageHost host, TextWriter output, TextWri
         }
         catch (RendererUnavailableException exception)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (DriftGateNotMetException exception)
         {
-            await error.WriteLineAsync($"Drift gate not met: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Drift gate not met: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Drift;
         }
         catch (InvalidOperationException exception)
         {
-            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (FormatException exception)
         {
-            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (InvalidDataException exception)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
-        await output.WriteAsync(Format(command, gated).AsMemory(), cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(Format(command, gated).AsMemory(), CancellationToken.None).ConfigureAwait(false);
         return gated.Report.GatePassed ? (int)ExitCode.Clean : (int)ExitCode.Drift;
     }
 

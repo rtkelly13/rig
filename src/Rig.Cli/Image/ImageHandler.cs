@@ -55,12 +55,12 @@ internal sealed class ImageHandler(ImageHost host, TextWriter output, TextWriter
         }
         catch (RendererUnavailableException exception)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (InvalidDataException exception)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
