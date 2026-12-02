@@ -185,7 +185,7 @@ public sealed class ImageCommandTests : IDisposable
     private Task<int> Run(params string[] args)
     {
         var host = new ImageHost(RepoRoot, _temp.Path, _authoritative, _fast);
-        return new ImageCommand(host, _out, _err).Build().Parse(args).InvokeAsync(
+        return ImageCommand.Build(host, _out, _err).Parse(args).InvokeAsync(
             new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
     }
 

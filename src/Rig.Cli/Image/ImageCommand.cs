@@ -20,42 +20,21 @@ internal sealed record ImageHost(string RepoRoot, string Scratch, Func<string?, 
 /// (ADR 0024, #321). Exit codes: 0 within thresholds, 1 a threshold broken or a promotion verdict flipped, 2 a renderer
 /// could not start.
 /// </summary>
-/// <param name="host">Where the assets are and which renderers to use.</param>
-/// <param name="output">Where the table goes.</param>
-/// <param name="error">Where failures go.</param>
+/// <param name="streams">Where reports and failures go.</param>
 [CliCommand(Name = "image", Description = "Image pipeline tools: render SVGs, score them against references and check the renderers agree.")]
-internal sealed class ImageCommand(ImageHost host, TextWriter output, TextWriter error)
+internal sealed class ImageCommand(CliStreams streams)
 {
-    /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-    internal ImageCommand()
-        : this(null!, TextWriter.Null, TextWriter.Null)
-    {
-    }
-
     /// <summary>The <c>rig image</c> command group.</summary>
-    public System.CommandLine.Command Build()
-    {
-        var image = DeclarativeCommand.Build(this);
-        image.Add(DeclarativeCommand.Build(new CrossCheckCommand(host, output, error)));
-        image.Add(DeclarativeCommand.Build(new SimplifyCommand(host, output, error)));
-        image.Add(DeclarativeCommand.Build(new EdgesCommand(host, output, error)));
-        image.Add(DeclarativeCommand.Build(new PathwaysCommand(host, output, error)));
-        return image;
-    }
+    public static System.CommandLine.Command Build(ImageHost host, TextWriter output, TextWriter error) =>
+        DeclarativeCommand.Build<ImageCommand>(new CliServices().Add(host).Add(new CliStreams(output, error)));
 
     /// <summary>A group named without one of its verbs is the parser's error.</summary>
-    public int Run() => DeclarativeCommand.RequireSubcommand(error);
+    public int Run() => DeclarativeCommand.RequireSubcommand(streams.Error);
 
     /// <summary><c>rig image cross-check</c>: Chromium against Svg.Skia on the real masters.</summary>
     [CliCommand(Name = "cross-check", Description = "Render the masters with Chromium and Svg.Skia and report how far they diverge from each other.")]
-    internal sealed class CrossCheckCommand(ImageHost host, TextWriter output, TextWriter error)
+    internal sealed class CrossCheckCommand(ImageHost host, CliStreams streams)
     {
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal CrossCheckCommand()
-            : this(null!, TextWriter.Null, TextWriter.Null)
-        {
-        }
-
         /// <summary>A folder of candidate SVGs named <c>project.candidate.svg</c>.</summary>
         [CliOption(Name = "--candidates", Required = false, Description = "A folder of candidate SVGs named <project>.<candidate>.svg; without it promotion verdicts are not compared.")]
         public string? Candidates { get; set; }
@@ -87,16 +66,16 @@ internal sealed class ImageCommand(ImageHost host, TextWriter output, TextWriter
             }
             catch (RendererUnavailableException exception)
             {
-                await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+                await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
                 return (int)ExitCode.Error;
             }
             catch (InvalidDataException exception)
             {
-                await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+                await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
                 return (int)ExitCode.Error;
             }
 
-            await output.WriteAsync(Format(report)).ConfigureAwait(false);
+            await streams.Output.WriteAsync(Format(report)).ConfigureAwait(false);
             if (Report is not null)
             {
                 var path = Path.GetFullPath(Report);

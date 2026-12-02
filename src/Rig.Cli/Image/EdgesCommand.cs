@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using DotMake.CommandLine;
+using Rig.Cli.Commands;
 using Rig.Core;
 using Rig.Image;
 using Rig.Image.Pathways;
@@ -12,16 +13,10 @@ namespace Rig.Cli.Image;
 /// <c>--min-conformance</c>, 2 an input could not be handled. Nothing is promoted.
 /// </summary>
 /// <param name="host">Where assets are and which renderer scores a fix.</param>
-/// <param name="output">Where the report goes.</param>
-/// <param name="error">Where failures go.</param>
-[CliCommand(Name = "edges", Description = "Report how well a mark's edges conform to its canonical axes; --fix writes a regularized copy and scores it.")]
-internal sealed class EdgesCommand(ImageHost host, TextWriter output, TextWriter error)
+/// <param name="streams">Where the report and failures go.</param>
+[CliCommand(Parent = typeof(ImageCommand), Name = "edges", Description = "Report how well a mark's edges conform to its canonical axes; --fix writes a regularized copy and scores it.")]
+internal sealed class EdgesCommand(ImageHost host, CliStreams streams)
 {
-    /// <summary>The instance DotMake binds onto; rig always builds the wired one instead.</summary>
-    internal EdgesCommand()
-        : this(null!, TextWriter.Null, TextWriter.Null)
-    {
-    }
 
     /// <summary>The target project brand.</summary>
     [CliOption(Name = "--project", Aliases = ["-p"], Required = false, Description = "Target project brand.")]
@@ -68,24 +63,24 @@ internal sealed class EdgesCommand(ImageHost host, TextWriter output, TextWriter
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         var target = Svg is null ? project.Svg : Path.GetFullPath(Svg);
         if (!File.Exists(target))
         {
-            await error.WriteLineAsync($"Error: expected an SVG file at {target}, found none").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: expected an SVG file at {target}, found none").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         var source = await File.ReadAllTextAsync(target, cancellationToken).ConfigureAwait(false);
         var report = EdgeRegularity.Analyze(source, axes, angleTol: AngleTol, minSegment: MinSegment);
-        await output.WriteAsync(Table(target, axes, report)).ConfigureAwait(false);
+        await streams.Output.WriteAsync(Table(target, axes, report)).ConfigureAwait(false);
 
         if (MinConformance is { } floor && report.AxisConformancePct < floor)
         {
-            await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"\nAxis conformance {report.AxisConformancePct:0.00}% is below the required {floor:0.00}%.")).ConfigureAwait(false);
+            await streams.Output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"\nAxis conformance {report.AxisConformancePct:0.00}% is below the required {floor:0.00}%.")).ConfigureAwait(false);
             return (int)ExitCode.Drift;
         }
 
@@ -104,9 +99,9 @@ internal sealed class EdgesCommand(ImageHost host, TextWriter output, TextWriter
         text.AppendLine(CultureInfo.InvariantCulture, $"  Axis conformance: {report.AxisConformancePct:0.0}% -> {after.AxisConformancePct:0.0}%");
         text.AppendLine(CultureInfo.InvariantCulture, $"  Micro segments:   {report.Count(DefectKind.MicroSegment)} -> {after.Count(DefectKind.MicroSegment)}");
         text.AppendLine(CultureInfo.InvariantCulture, $"  Off-axis edges:   {report.Count(DefectKind.OffAxis)} -> {after.Count(DefectKind.OffAxis)}");
-        await output.WriteAsync(text.ToString()).ConfigureAwait(false);
+        await streams.Output.WriteAsync(text.ToString()).ConfigureAwait(false);
         await ScoreFixAsync(project, source, fixedText, cancellationToken).ConfigureAwait(false);
-        await output.WriteLineAsync("\nNothing was promoted. Review, then use `promote` if you want this to become the master.").ConfigureAwait(false);
+        await streams.Output.WriteLineAsync("\nNothing was promoted. Review, then use `promote` if you want this to become the master.").ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
 
@@ -120,17 +115,17 @@ internal sealed class EdgesCommand(ImageHost host, TextWriter output, TextWriter
                 var scorer = new ImageScorer(renderer, project, Path.Join(host.Scratch, "edges"));
                 var first = await scorer.ScoreAsync(before, "before", cancellationToken).ConfigureAwait(false);
                 var second = await scorer.ScoreAsync(after, "after", cancellationToken).ConfigureAwait(false);
-                await output.WriteLineAsync(
+                await streams.Output.WriteLineAsync(
                     string.Create(CultureInfo.InvariantCulture, $"  Drift vs reference: SSIM {first.Drift.Ssim:0.0000} -> {second.Drift.Ssim:0.0000}, composite {first.Score.CompositePct:0.000}% -> {second.Score.CompositePct:0.000}%"), cancellationToken).ConfigureAwait(false);
                 if (second.Drift.Ssim < first.Drift.Ssim)
                 {
-                    await output.WriteLineAsync("  Fidelity fell. The reference raster's own edges are not exactly on-axis, so geometric correctness and reference fidelity pull apart here. Judge by eye, not by SSIM.", cancellationToken).ConfigureAwait(false);
+                    await streams.Output.WriteLineAsync("  Fidelity fell. The reference raster's own edges are not exactly on-axis, so geometric correctness and reference fidelity pull apart here. Judge by eye, not by SSIM.", cancellationToken).ConfigureAwait(false);
                 }
             }
         }
         catch (RendererUnavailableException exception)
         {
-            await output.WriteLineAsync($"  Drift not scored: {exception.Message}", cancellationToken).ConfigureAwait(false);
+            await streams.Output.WriteLineAsync($"  Drift not scored: {exception.Message}", cancellationToken).ConfigureAwait(false);
         }
     }
 

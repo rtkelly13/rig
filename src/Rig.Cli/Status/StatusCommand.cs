@@ -14,6 +14,10 @@ namespace Rig.Cli.Status;
 /// <param name="Detail">What it found: the branch, the first change, or the last line a failing gate printed.</param>
 internal sealed record StatusResult(string Name, bool Passed, string Detail = "");
 
+/// <summary>Where <c>rig status</c> was run from.</summary>
+/// <param name="WorkingDirectory">The folder the command was run from; the repo is the one around it.</param>
+internal sealed record StatusHost(string WorkingDirectory);
+
 /// <summary>
 /// <c>rig status</c> (and the <c>status</c> entry point): checks the repo is well managed — git state, and the C#
 /// tests when asked. CI runs the C# analyzers and format checks. Exit codes: 0 every check passed, 1
@@ -21,27 +25,11 @@ internal sealed record StatusResult(string Name, bool Passed, string Detail = ""
 /// </summary>
 /// <param name="proc">Runs the tests.</param>
 /// <param name="git">Runs git, hardened under untrusted folders.</param>
-/// <param name="workingDirectory">The folder the command was run from; the repo is the one around it.</param>
+/// <param name="host">Where the command was run from.</param>
 /// <param name="console">Where the verdict and check table go.</param>
 [CliCommand(Name = "status", Description = "Check the repo is well-managed: git state, and the tests with --tests.")]
-internal sealed class StatusCommand(IProc proc, Git git, string workingDirectory, IAnsiConsole console)
+internal sealed class StatusCommand(IProc proc, Git git, StatusHost host, IAnsiConsole console)
 {
-    /// <summary>The instance DotMake binds the options onto; rig always builds the wired one above instead.</summary>
-    internal StatusCommand()
-        : this(null!, null!, string.Empty, TextWriter.Null)
-    {
-    }
-
-    /// <summary>The same command over a plain writer, wrapped in the machine-safe console.</summary>
-    /// <param name="proc">Runs the tests.</param>
-    /// <param name="git">Runs git, hardened under untrusted folders.</param>
-    /// <param name="workingDirectory">The folder the command was run from.</param>
-    /// <param name="output">Where the report goes.</param>
-    public StatusCommand(IProc proc, Git git, string workingDirectory, TextWriter output)
-        : this(proc, git, workingDirectory, RigConsole.Create(output))
-    {
-    }
-
     private const int DetailLength = 100;
 
     /// <summary>Also run the test suite.</summary>
@@ -49,7 +37,13 @@ internal sealed class StatusCommand(IProc proc, Git git, string workingDirectory
     public bool Tests { get; set; }
 
     /// <summary>The <c>rig status</c> command.</summary>
-    public Command Build() => DeclarativeCommand.Build(this);
+    public static Command Build(IProc proc, Git git, string workingDirectory, IAnsiConsole console) =>
+        DeclarativeCommand.Build<StatusCommand>(
+            new CliServices().Add(proc).Add(git).Add(new StatusHost(workingDirectory)).Add(console));
+
+    /// <summary>The same command over a plain writer, wrapped in the machine-safe console.</summary>
+    public static Command Build(IProc proc, Git git, string workingDirectory, TextWriter output) =>
+        Build(proc, git, workingDirectory, RigConsole.Create(output));
 
     /// <summary>The last non-blank line of <paramref name="text"/>, cut to 100 characters.</summary>
     public static string LastLine(string text)
@@ -69,8 +63,8 @@ internal sealed class StatusCommand(IProc proc, Git git, string workingDirectory
     public async Task<int> RunAsync(CliContext context)
     {
         var cancellationToken = context.CancellationToken;
-        var top = (await git.RunAsync(workingDirectory, ["rev-parse", "--show-toplevel"], cancellationToken: cancellationToken).ConfigureAwait(false)).OutOrEmpty;
-        var root = top.Length > 0 ? top : workingDirectory;
+        var top = (await git.RunAsync(host.WorkingDirectory, ["rev-parse", "--show-toplevel"], cancellationToken: cancellationToken).ConfigureAwait(false)).OutOrEmpty;
+        var root = top.Length > 0 ? top : host.WorkingDirectory;
 
         List<StatusResult> results = [.. await GitResultsAsync(root, cancellationToken).ConfigureAwait(false)];
         if (Tests)

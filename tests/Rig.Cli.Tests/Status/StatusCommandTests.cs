@@ -31,7 +31,7 @@ public sealed class StatusCommandTests : IDisposable
     }
 
     private Task<int> Run(params string[] args) =>
-        new StatusCommand(_proc, new Git(_proc, "/code"), Here, _out).Build().Parse(args)
+        StatusCommand.Build(_proc, new Git(_proc, "/code"), Here, _out).Parse(args)
             .InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
 
     private ProcRequest[] Dotnet() => [.. _proc.Requests.Where(r => r.Argv[0] == "dotnet")];

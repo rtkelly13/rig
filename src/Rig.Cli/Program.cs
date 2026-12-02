@@ -164,7 +164,7 @@ internal static class Program
             Console.Out,
             Console.Error,
             [
-                new ImageCommand(
+                () => ImageCommand.Build(
                     new ImageHost(
                         checkout,
                         Path.Join(checkout, "temp", "image"),
@@ -172,12 +172,12 @@ internal static class Program
                         () => new SvgSkiaRenderer(),
                         new VtracerTool(proc, Path.Join(checkout, "temp", "tools"), VtracerTool.Fetch)),
                     Console.Out,
-                    Console.Error).Build,
-                new LatexCommand(
+                    Console.Error),
+                () => LatexCommand.Build(
                     proc,
                     new LatexHost(ProgramPath.Find, Environment.GetEnvironmentVariable("PATH") ?? string.Empty, codeRoot, Environment.CurrentDirectory),
                     Console.Out,
-                    Console.Error).Build,
+                    Console.Error),
                 new MdLintCommand(
                     proc,
                     new MdLintHost(Environment.GetEnvironmentVariable, home, layout.Personal),
@@ -230,14 +230,14 @@ internal static class Program
                             Console.Out).Build
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
-                new FlagsCommand(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error).Build,
-                new Rig.Cli.Memory.MemoryCommand(
+                () => FlagsCommand.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
+                () => Rig.Cli.Memory.MemoryCommand.Build(
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
                         Rig.Core.Memory.MemoryRules.Default,
                         new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db"))),
                     Console.Out,
-                    Console.Error).Build,
+                    Console.Error),
                 new C4Command(
                     new C4Host(Path.Join(checkout, "experiments", "c4-okf", "rig"), (directory, arguments) => git.OutAsync(directory, [.. arguments])),
                     Console.Out,
@@ -267,13 +267,13 @@ internal static class Program
                             return null;
                         }
                     })).Build,
-                new TriageCommand(
+                () => TriageCommand.Build(
                     new TriageHost(Path.Join(AppData.Current(), "rig.db"),
                         Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))!, "temp", "triage", "queue.md"),
                         ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)),
-                    new QueueGitHub(github), Console.Out, Console.Error).Build,
+                    new QueueGitHub(github), Console.Out, Console.Error),
                 new JobsCommand(JobsHostFor(layout, home, proc), Console.Out).Build,
-                new WorkCommand(new WorkHost(codeRoot, home), WorkCollectorFor(git, proc, home).CollectAsync, TimeProvider.System, Console.Out, Console.Error).Build,
+                () => WorkCommand.Build(new WorkHost(codeRoot, home), WorkCollectorFor(git, proc, home).CollectAsync, TimeProvider.System, Console.Out, Console.Error),
                 new RuntimeCommand(
                     new RuntimeHost(
                         Path.Join(AppData.Current(), Rig.Core.Jobs.JobsSite.RuntimeFolder),
@@ -297,10 +297,10 @@ internal static class Program
                             : null),
                     Console.Out).Build,
                 () => tools.Build(),
-                new MailCommand(
+                () => MailCommand.Build(
                     new MailHost(Environment.GetEnvironmentVariable, home, layout.Personal, TimeProvider.System),
                     Console.Out,
-                    Console.Error).Build,
+                    Console.Error),
                 new OtelStackCommand(
                     new OtelHost(
                         otelPaths,
@@ -321,7 +321,7 @@ internal static class Program
                         Task.Delay),
                     Console.Out,
                     Console.Error).Build,
-                new StatusCommand(proc, git, Environment.CurrentDirectory, RigConsole.Create(Console.Out)).Build,
+                () => StatusCommand.Build(proc, git, Environment.CurrentDirectory, RigConsole.Create(Console.Out)),
                 new TracesCommand(
                     Path.Join(checkout, "temp", "traces", "sdk"),
                     Environment.GetEnvironmentVariable,

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using DotMake.CommandLine;
+using Rig.Cli.Commands;
 using Rig.Core;
 using Rig.Image;
 
@@ -12,16 +13,10 @@ namespace Rig.Cli.Image;
 /// input, renderer or document could not be handled.
 /// </summary>
 /// <param name="host">Where scratch space is and which renderers to use.</param>
-/// <param name="output">Where the table goes.</param>
-/// <param name="error">Where failures go.</param>
-[CliCommand(Name = "simplify", Description = "Simplify an SVG (geometric decimation, scrubbing, quantisation) and keep only a result that stays within the visual drift budget.")]
-internal sealed class SimplifyCommand(ImageHost host, TextWriter output, TextWriter error)
+/// <param name="streams">Where the table and failures go.</param>
+[CliCommand(Parent = typeof(ImageCommand), Name = "simplify", Description = "Simplify an SVG (geometric decimation, scrubbing, quantisation) and keep only a result that stays within the visual drift budget.")]
+internal sealed class SimplifyCommand(ImageHost host, CliStreams streams)
 {
-    /// <summary>The instance DotMake binds onto; rig always builds the wired one instead.</summary>
-    internal SimplifyCommand()
-        : this(null!, TextWriter.Null, TextWriter.Null)
-    {
-    }
 
     /// <summary>The SVG to simplify.</summary>
     [CliArgument(Name = "svg", Description = "Path to the SVG file to simplify.")]
@@ -61,14 +56,14 @@ internal sealed class SimplifyCommand(ImageHost host, TextWriter output, TextWri
         var cancellationToken = context.CancellationToken;
         if (Fast && (InPlace || Chromium is not null))
         {
-            await error.WriteLineAsync($"Error: --fast renders with Svg.Skia, which is not authoritative (ADR 0024); it cannot be combined with {(InPlace ? "--in-place" : "--chromium")}. Drop --fast to render with Chromium.").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: --fast renders with Svg.Skia, which is not authoritative (ADR 0024); it cannot be combined with {(InPlace ? "--in-place" : "--chromium")}. Drop --fast to render with Chromium.").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         var input = Path.GetFullPath(Svg);
         if (!File.Exists(input))
         {
-            await error.WriteLineAsync($"Error: expected an SVG file at {input}, found none").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: expected an SVG file at {input}, found none").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
@@ -84,31 +79,31 @@ internal sealed class SimplifyCommand(ImageHost host, TextWriter output, TextWri
         }
         catch (RendererUnavailableException exception)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (DriftGateNotMetException exception)
         {
-            await error.WriteLineAsync($"Drift gate not met: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Drift gate not met: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Drift;
         }
         catch (InvalidOperationException exception)
         {
-            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (FormatException exception)
         {
-            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (InvalidDataException exception)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
-        await output.WriteAsync(Format(gated)).ConfigureAwait(false);
+        await streams.Output.WriteAsync(Format(gated)).ConfigureAwait(false);
         return gated.Report.GatePassed ? (int)ExitCode.Clean : (int)ExitCode.Drift;
     }
 

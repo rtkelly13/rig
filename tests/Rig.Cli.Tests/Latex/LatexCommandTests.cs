@@ -31,10 +31,12 @@ public sealed class LatexCommandTests : IDisposable
 
     private string Blog => Path.Combine(_root.Path, "personal", "blog");
 
-    private LatexCommand Command() =>
-        new(_proc, new LatexHost(p => _onPath.GetValueOrDefault(p), _path, _root.Path, _cwd ?? _root.Path), _out, _err);
+    private LatexHost Host() =>
+        new(p => _onPath.GetValueOrDefault(p), _path, _root.Path, _cwd ?? _root.Path);
 
-    private Task<int> Run(params string[] args) => Command().Build().Parse(args).InvokeAsync(
+    private System.CommandLine.Command Build() => LatexCommand.Build(_proc, Host(), _out, _err);
+
+    private Task<int> Run(params string[] args) => Build().Parse(args).InvokeAsync(
         new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
 
     private void OnPath(params string[] programs)
@@ -228,14 +230,14 @@ public sealed class LatexCommandTests : IDisposable
         _cwd = other.Folder("site");
         other.Folder("site/cv");
 
-        Assert.Equal(_cwd, Command().BlogDirectory());
+        Assert.Equal(_cwd, LatexCommand.BlogDirectory(Host()));
 
         other.File("site/package.json");
-        Assert.Equal(_cwd, Command().BlogDirectory());
+        Assert.Equal(_cwd, LatexCommand.BlogDirectory(Host()));
 
         _cwd = other.Folder("checkout");
         var sibling = other.Folder("blog");
-        Assert.Equal(sibling, Command().BlogDirectory());
+        Assert.Equal(sibling, LatexCommand.BlogDirectory(Host()));
     }
 
     [Fact]
@@ -243,7 +245,7 @@ public sealed class LatexCommandTests : IDisposable
     {
         OnPath("xelatex", "tlmgr");
         var app = new RigApp(
-            new FakeGitHub(), _ => Task.FromResult<RepoSlug?>(null), _out, _err, [Command().Build]);
+            new FakeGitHub(), _ => Task.FromResult<RepoSlug?>(null), _out, _err, [Build]);
 
         Assert.Equal(0, await app.RunAsync(["latex", "doctor"], TestContext.Current.CancellationToken));
 

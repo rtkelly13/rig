@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using DotMake.CommandLine;
+using Rig.Cli.Commands;
 using Rig.Core;
 using Rig.Image;
 using Rig.Image.Pathways;
@@ -12,16 +13,10 @@ namespace Rig.Cli.Image;
 /// 2 an input could not be handled. Nothing is promoted.
 /// </summary>
 /// <param name="host">Where assets are, which renderer scores and which tracer runs VTracer.</param>
-/// <param name="output">Where the table goes.</param>
-/// <param name="error">Where failures go.</param>
-[CliCommand(Name = "pathways", Description = "Build the mark by every available pathway and compare them on edge quality and drift.")]
-internal sealed class PathwaysCommand(ImageHost host, TextWriter output, TextWriter error)
+/// <param name="streams">Where the table and failures go.</param>
+[CliCommand(Parent = typeof(ImageCommand), Name = "pathways", Description = "Build the mark by every available pathway and compare them on edge quality and drift.")]
+internal sealed class PathwaysCommand(ImageHost host, CliStreams streams)
 {
-    /// <summary>The instance DotMake binds onto; rig always builds the wired one instead.</summary>
-    internal PathwaysCommand()
-        : this(null!, TextWriter.Null, TextWriter.Null)
-    {
-    }
 
     /// <summary>The target project brand.</summary>
     [CliOption(Name = "--project", Aliases = ["-p"], Required = false, Description = "Target project brand.")]
@@ -58,20 +53,20 @@ internal sealed class PathwaysCommand(ImageHost host, TextWriter output, TextWri
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException)
         {
-            await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         var unknown = keys.Where(k => !PathwayCatalog.All.ContainsKey(k)).ToArray();
         if (unknown.Length > 0)
         {
-            await error.WriteLineAsync($"Error: expected pathways from {string.Join(", ", PathwayCatalog.All.Keys)}, found {string.Join(", ", unknown)}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: expected pathways from {string.Join(", ", PathwayCatalog.All.Keys)}, found {string.Join(", ", unknown)}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         if (!File.Exists(project.Svg))
         {
-            await error.WriteLineAsync($"Error: expected the master SVG at {project.Svg}, found none").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: expected the master SVG at {project.Svg}, found none").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
@@ -84,14 +79,14 @@ internal sealed class PathwaysCommand(ImageHost host, TextWriter output, TextWri
             }
             catch (RendererUnavailableException exception)
             {
-                await output.WriteLineAsync($"Chromium unavailable ({exception.Message}): reporting edge quality only; drift columns omitted.").ConfigureAwait(false);
+                await streams.Output.WriteLineAsync($"Chromium unavailable ({exception.Message}): reporting edge quality only; drift columns omitted.").ConfigureAwait(false);
             }
 
             return await BuildAllAsync(project, axes, keys, renderer, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or VtracerChecksumException or HttpRequestException or FormatException or ParameterOverrideException or PlatformNotSupportedException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            await error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         finally
@@ -151,7 +146,7 @@ internal sealed class PathwaysCommand(ImageHost host, TextWriter output, TextWri
         }
 
         text.AppendLine("\nNothing promoted. Higher conformance is cleaner geometry; higher SSIM is closer to the reference.");
-        await output.WriteAsync(text.ToString(), cancellationToken).ConfigureAwait(false);
+        await streams.Output.WriteAsync(text.ToString(), cancellationToken).ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
 }

@@ -21,37 +21,21 @@ internal sealed record MailHost(Func<string, string?> Environment, string Home, 
 /// <c>rig mail</c>: Gmail triage rules as code. Nothing here calls Gmail: filters are
 /// imported by hand and sweeps run through the Gmail connector or the exported Apps Script.
 /// </summary>
-/// <param name="host">The machine's rules file, home and clock.</param>
-/// <param name="output">Where the reports go.</param>
-/// <param name="error">Where the errors go.</param>
+/// <param name="streams">Where reports and errors go.</param>
 [CliCommand(
     Name = "mail",
     Description = "Gmail triage rules as code. Nothing here calls Gmail: filters are imported by hand and sweeps run through the Gmail connector (see the gmail-triage skill in the vault).")]
-internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter error)
+internal sealed class MailCommand(CliStreams streams)
 {
-    /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-    internal MailCommand()
-        : this(null!, TextWriter.Null, TextWriter.Null)
-    {
-    }
-
     /// <summary>A rules file that cannot be loaded, an unknown <c>--rule</c> or an unreadable sample exits with this.</summary>
     public const int FailedExit = 1;
 
     /// <summary>The <c>mail</c> command.</summary>
-    public Command Build()
-    {
-        var mail = DeclarativeCommand.Build(this);
-        mail.Add(DeclarativeCommand.Build(new CheckCommand(host, output, error)));
-        mail.Add(DeclarativeCommand.Build(new FiltersCommand(host, output, error)));
-        mail.Add(DeclarativeCommand.Build(new SweepCommand(host, output, error)));
-        mail.Add(DeclarativeCommand.Build(new AppsScriptCommand(host, output, error)));
-        mail.Add(DeclarativeCommand.Build(new CoverageCommand(host, output, error)));
-        return mail;
-    }
+    public static Command Build(MailHost host, TextWriter output, TextWriter error) =>
+        DeclarativeCommand.Build<MailCommand>(new CliServices().Add(host).Add(new CliStreams(output, error)));
 
     /// <summary>A group named without one of its verbs is the parser's error.</summary>
-    public int Run() => DeclarativeCommand.RequireSubcommand(error);
+    public int Run() => DeclarativeCommand.RequireSubcommand(streams.Error);
 
     private static string Posix(string path) => path.Replace('\\', '/');
 
@@ -88,20 +72,14 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
 
     /// <summary><c>rig mail check</c>: each rule's query, actions and filter.</summary>
     [CliCommand(Name = "check", Description = "Validate the rules file and show each rule's Gmail query.")]
-    internal sealed class CheckCommand(MailHost host, TextWriter output, TextWriter error)
+    internal sealed class CheckCommand(MailHost host, CliStreams streams)
     {
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal CheckCommand()
-            : this(null!, TextWriter.Null, TextWriter.Null)
-        {
-        }
-
         /// <summary>Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.</summary>
         [CliOption(Name = "--rules", Required = false, Description = "Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.")]
         public FileInfo? Rules { get; set; }
 
         /// <summary>The table: one row per rule.</summary>
-        public int Run() => WithRules(host, error, Rules, ruleset =>
+        public int Run() => WithRules(host, streams.Error, Rules, ruleset =>
         {
             var table = new TextTable($"{ruleset.Rules.Count} rules", [("Rule", false), ("Query", false), ("Actions", false), ("Filter", false)]);
             foreach (var rule in ruleset.Rules)
@@ -124,21 +102,15 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
                 table.Add(rule.Name, MailRuleSet.MatchQuery(rule.Match), string.Join(", ", names), rule.Exportable ? "yes" : $"sweep only (older_than:{rule.OlderThan})");
             }
 
-            output.Write(table.Render());
+            streams.Output.Write(table.Render());
             return (int)ExitCode.Clean;
         });
     }
 
     /// <summary><c>rig mail filters</c>: the filter XML Gmail imports.</summary>
     [CliCommand(Name = "filters", Description = "Export rules as Gmail filter XML (Settings → Filters → Import filters).")]
-    internal sealed class FiltersCommand(MailHost host, TextWriter output, TextWriter error)
+    internal sealed class FiltersCommand(MailHost host, CliStreams streams)
     {
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal FiltersCommand()
-            : this(null!, TextWriter.Null, TextWriter.Null)
-        {
-        }
-
         /// <summary>Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.</summary>
         [CliOption(Name = "--rules", Required = false, Description = "Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.")]
         public FileInfo? Rules { get; set; }
@@ -148,20 +120,14 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
         public FileInfo? Target { get; set; }
 
         /// <summary>The XML, stamped by the clock.</summary>
-        public int Run() => WithRules(host, error, Rules, ruleset =>
-            Emit(output, MailExport.FiltersXml(ruleset, host.Clock.GetUtcNow()), Target));
+        public int Run() => WithRules(host, streams.Error, Rules, ruleset =>
+            Emit(streams.Output, MailExport.FiltersXml(ruleset, host.Clock.GetUtcNow()), Target));
     }
 
     /// <summary><c>rig mail sweep</c>: the plan as JSON.</summary>
     [CliCommand(Name = "sweep", Description = "Print the sweep plan as JSON: per rule, the query to search and the actions to apply.")]
-    internal sealed class SweepCommand(MailHost host, TextWriter output, TextWriter error)
+    internal sealed class SweepCommand(MailHost host, CliStreams streams)
     {
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal SweepCommand()
-            : this(null!, TextWriter.Null, TextWriter.Null)
-        {
-        }
-
         /// <summary>Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.</summary>
         [CliOption(Name = "--rules", Required = false, Description = "Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.")]
         public FileInfo? Rules { get; set; }
@@ -171,16 +137,16 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
         public string? Only { get; set; }
 
         /// <summary>The plan for every rule, or for <see cref="Only"/>.</summary>
-        public int Run() => WithRules(host, error, Rules, ruleset =>
+        public int Run() => WithRules(host, streams.Error, Rules, ruleset =>
         {
             var steps = MailExport.SweepPlan(ruleset, Only);
             if (Only is not null && steps.Count == 0)
             {
-                error.WriteLine($"error: no rule named '{Only}'");
+                streams.Error.WriteLine($"error: no rule named '{Only}'");
                 return FailedExit;
             }
 
-            output.WriteLine(MailExport.SweepJson(steps));
+            streams.Output.WriteLine(MailExport.SweepJson(steps));
             return (int)ExitCode.Clean;
         });
     }
@@ -189,14 +155,8 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
     [CliCommand(
         Name = "apps-script",
         Description = "Export a Google Apps Script that sweeps in bulk and creates the filters (no Cloud project needed). The script embeds real queries: write it under temp/, never into a tracked file.")]
-    internal sealed class AppsScriptCommand(MailHost host, TextWriter output, TextWriter error)
+    internal sealed class AppsScriptCommand(MailHost host, CliStreams streams)
     {
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal AppsScriptCommand()
-            : this(null!, TextWriter.Null, TextWriter.Null)
-        {
-        }
-
         /// <summary>Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.</summary>
         [CliOption(Name = "--rules", Required = false, Description = "Rules YAML. Defaults to $MAIL_RULES, else ~/code/personal/rig/temp/mail/rules.yaml.")]
         public FileInfo? Rules { get; set; }
@@ -206,20 +166,14 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
         public FileInfo? Target { get; set; }
 
         /// <summary>The script, which embeds the real queries.</summary>
-        public int Run() => WithRules(host, error, Rules, ruleset =>
-            Emit(output, AppsScript.Render(MailExport.SweepPlan(ruleset), MailExport.ApiFilters(ruleset)), Target));
+        public int Run() => WithRules(host, streams.Error, Rules, ruleset =>
+            Emit(streams.Output, AppsScript.Render(MailExport.SweepPlan(ruleset), MailExport.ApiFilters(ruleset)), Target));
     }
 
     /// <summary><c>rig mail coverage</c>: which senders the rules claim.</summary>
     [CliCommand(Name = "coverage", Description = "Show which senders in a saved inbox sample the rules claim, busiest first.")]
-    internal sealed class CoverageCommand(MailHost host, TextWriter output, TextWriter error)
+    internal sealed class CoverageCommand(MailHost host, CliStreams streams)
     {
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal CoverageCommand()
-            : this(null!, TextWriter.Null, TextWriter.Null)
-        {
-        }
-
         /// <summary>Saved search_threads JSON pages.</summary>
         [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "DotMake binds a repeated CLI argument to an array.")]
         [CliArgument(Name = "samples", Required = true, Arity = CliArgumentArity.OneOrMore, ValidationRules = CliValidationRules.ExistingFile, Description = "Saved search_threads JSON pages.")]
@@ -238,7 +192,7 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
         public bool Unclaimed { get; set; }
 
         /// <summary>The table, busiest sender first, or the same rows as JSON.</summary>
-        public int Run() => WithRules(host, error, Rules, ruleset =>
+        public int Run() => WithRules(host, streams.Error, Rules, ruleset =>
         {
             IReadOnlyList<SampleMessage> sample;
             try
@@ -247,14 +201,14 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
             }
             catch (InvalidDataException e)
             {
-                error.WriteLine($"error: {e.Message}");
+                streams.Error.WriteLine($"error: {e.Message}");
                 return FailedExit;
             }
 
             var rows = MailCoverage.Coverage(ruleset, sample).Where(row => !Unclaimed || !row.FullyClaimed).ToList();
             if (Json)
             {
-                output.WriteLine(MailCoverage.CoverageJson(rows));
+                streams.Output.WriteLine(MailCoverage.CoverageJson(rows));
                 return (int)ExitCode.Clean;
             }
 
@@ -272,7 +226,7 @@ internal sealed class MailCommand(MailHost host, TextWriter output, TextWriter e
                 table.Add(row.Threads.ToString(CultureInfo.InvariantCulture), row.Sender, label, row.UnclaimedSubject ?? string.Empty);
             }
 
-            output.Write(table.Render());
+            streams.Output.Write(table.Render());
             return (int)ExitCode.Clean;
         });
     }

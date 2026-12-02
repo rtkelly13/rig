@@ -232,8 +232,7 @@ public sealed class MailCommandTests : IDisposable
     private Task<int> Run(params string[] args)
     {
         var host = new MailHost(v => _environment.GetValueOrDefault(v), _temp.Path, Path.Join(_temp.Path, "personal"), new FixedClock());
-        var command = new MailCommand(host, _out, _err);
-        return command.Build().Parse(args).InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
+        return MailCommand.Build(host, _out, _err).Parse(args).InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
     }
 
     private sealed class FixedClock : TimeProvider

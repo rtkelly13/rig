@@ -19,43 +19,24 @@ internal sealed record WorkHost(string CodeRoot, string Home);
 internal delegate Task<Collected> CollectWork(WorkCollectOptions options, CancellationToken cancellationToken);
 
 /// <summary><c>rig work</c>: work items joining branches, worktrees, PRs and Claude sessions. Read-only.</summary>
-/// <param name="host">The default root and the user's home.</param>
-/// <param name="collect">Collects the estate.</param>
-/// <param name="time">The clock <c>--since</c> counts back from.</param>
-/// <param name="output">Where the list goes.</param>
-/// <param name="error">Where warnings, timings and refusals go.</param>
+/// <param name="streams">Where the list and warnings go.</param>
 [CliCommand(Name = "work", Description = "Work items: one row per (repo, branch), with its worktrees, PR and Claude sessions.")]
-internal sealed class WorkCommand(WorkHost host, CollectWork collect, TimeProvider time, TextWriter output, TextWriter error)
+internal sealed class WorkCommand(CliStreams streams)
 {
-    /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-    internal WorkCommand()
-        : this(null!, null!, TimeProvider.System, TextWriter.Null, TextWriter.Null)
-    {
-    }
-
     /// <summary>The complete work CLI.</summary>
-    public Command Build()
-    {
-        var work = DeclarativeCommand.Build(this);
-        work.Add(DeclarativeCommand.Build(new ListCommand(host, collect, time, output, error)));
-        return work;
-    }
+    public static Command Build(WorkHost host, CollectWork collect, TimeProvider time, TextWriter output, TextWriter error) =>
+        DeclarativeCommand.Build<WorkCommand>(
+            new CliServices().Add(host).Add(collect).Add(time).Add(new CliStreams(output, error)));
 
     /// <summary>A group named without its verb is the parser's error.</summary>
-    public int Run() => DeclarativeCommand.RequireSubcommand(error);
+    public int Run() => DeclarativeCommand.RequireSubcommand(streams.Error);
 
     /// <summary><c>rig work list</c>: branches across the estate joined with PRs and Claude sessions.</summary>
     [CliCommand(Name = "list", Description = "List work items: branches across the estate joined with PRs and Claude sessions.")]
-    internal sealed class ListCommand(WorkHost host, CollectWork collect, TimeProvider time, TextWriter output, TextWriter error)
+    internal sealed class ListCommand(WorkHost host, CollectWork collect, TimeProvider time, CliStreams streams)
     {
         private static readonly Dictionary<string, WorkState> States =
             Enum.GetValues<WorkState>().ToDictionary(state => state.Wire(), StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>The instance DotMake binds onto; rig always builds the wired one above instead.</summary>
-        internal ListCommand()
-            : this(null!, null!, TimeProvider.System, TextWriter.Null, TextWriter.Null)
-        {
-        }
 
         /// <summary>Only repos whose name contains this text.</summary>
         [CliOption(Name = "--repo", Required = false, Description = "Only repos whose name contains this text.")]
@@ -131,21 +112,21 @@ internal sealed class WorkCommand(WorkHost host, CollectWork collect, TimeProvid
             var items = WorkJoin.FilterItems(report.Items, filter);
             if (Json)
             {
-                await output.WriteAsync(WorkJson.Render(report, items) + "\n").ConfigureAwait(false);
+                await streams.Output.WriteAsync(WorkJson.Render(report, items) + "\n").ConfigureAwait(false);
             }
             else
             {
-                await output.WriteAsync(Table(report, items) + WorkText.Summary(report.Items.Count, items) + "\n").ConfigureAwait(false);
+                await streams.Output.WriteAsync(Table(report, items) + WorkText.Summary(report.Items.Count, items) + "\n").ConfigureAwait(false);
                 foreach (var warning in report.Warnings)
                 {
-                    await error.WriteAsync($"warning: {Line(warning)}\n").ConfigureAwait(false);
+                    await streams.Error.WriteAsync($"warning: {Line(warning)}\n").ConfigureAwait(false);
                 }
             }
 
             if (Timings)
             {
                 var phases = string.Join("  ", collected.Timings.Phases.Select(phase => string.Create(CultureInfo.InvariantCulture, $"{phase.Key}={phase.Value:F2}s")));
-                await error.WriteAsync(string.Create(CultureInfo.InvariantCulture, $"timings: {phases}  wall={collected.Total:F2}s\n")).ConfigureAwait(false);
+                await streams.Error.WriteAsync(string.Create(CultureInfo.InvariantCulture, $"timings: {phases}  wall={collected.Total:F2}s\n")).ConfigureAwait(false);
             }
 
             return (int)ExitCode.Clean;
@@ -162,7 +143,7 @@ internal sealed class WorkCommand(WorkHost host, CollectWork collect, TimeProvid
             {
                 if (!States.TryGetValue(name, out var state))
                 {
-                    error.Write($"rig work list: --state: '{name}' is not one of {string.Join(", ", States.Keys)}.\n");
+                    streams.Error.Write($"rig work list: --state: '{name}' is not one of {string.Join(", ", States.Keys)}.\n");
                     return null;
                 }
 
@@ -178,7 +159,7 @@ internal sealed class WorkCommand(WorkHost host, CollectWork collect, TimeProvid
                 }
                 catch (FormatException e)
                 {
-                    error.Write($"rig work list: --since: {e.Message}\n");
+                    streams.Error.Write($"rig work list: --since: {e.Message}\n");
                     return null;
                 }
             }
