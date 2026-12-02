@@ -37,8 +37,11 @@ internal sealed partial class PrCommand(
           auto_merge_off            auto-merge is off and it is not in the merge queue, even if checks still run
           removed_from_merge_queue  it was in the merge queue and left without merging
 
-        While it waits, stderr gets one line each time what it waits on changes: the pending checks, the
-        merge-queue position. It looks again 5s after a change, slowing to every 60s while nothing changes.
+        While it waits, stderr gets one line each time what it waits on changes: the running checks, the
+        required checks that have not reported yet (reason checks_not_reported), the merge-queue position.
+        It looks again 5s after a change, slowing to every 60s while nothing changes; each line names the
+        real gap, and a "still ..." line repeats every 5m while nothing changes. Required checks unreported
+        for 5m with nothing running get a hint that GitHub Actions may not have dispatched them.
 
         Exit codes:
           0  merged
@@ -176,9 +179,7 @@ internal sealed partial class PrCommand(
         var result = await waiter.RunAsync(
             Observe,
             new Pace { Timeout = timeout, Settle = settle },
-            tick => error.WriteLineAsync(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{label} [{Clock(tick.Elapsed)}] {tick.Message} (next look in {tick.NextPoll.TotalSeconds:0}s)")),
+            tick => error.WriteLineAsync(Progress(label, tick)),
             cancellationToken).ConfigureAwait(false);
         var report = Report.Of(repo, args.Pr, result);
         if (args.Json)
@@ -257,6 +258,13 @@ internal sealed partial class PrCommand(
             $"Resolve each once its fix is pushed: rig gh threads resolve {report.Pr} <thread> --sha <fix> --repo {report.Repo}"))
             .ConfigureAwait(false);
     }
+
+    /// <summary>One progress line: a change, or a heartbeat that says how long nothing has changed. Both name the real pause.</summary>
+    private static string Progress(string label, Tick tick) => tick.Unchanged > TimeSpan.Zero
+        ? string.Create(
+            CultureInfo.InvariantCulture,
+            $"{label} [{Clock(tick.Elapsed)}] still {tick.Message} (unchanged for {Clock(tick.Unchanged)}; next look in {tick.NextPoll.TotalSeconds:0}s)")
+        : string.Create(CultureInfo.InvariantCulture, $"{label} [{Clock(tick.Elapsed)}] {tick.Message} (next look in {tick.NextPoll.TotalSeconds:0}s)");
 
     private static string Clock(TimeSpan elapsed) =>
         string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
