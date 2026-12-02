@@ -242,6 +242,20 @@
       }
     },
     {
+      "name": "design-system-samples",
+      "repo": "git@github.com:rtkelly-labs/design-system-samples.git",
+      "description": "Whole product pages built on @rtkelly-labs/design-system, and a harness for blind side-by-side trials of their variants.",
+      "domain": "Frontend & UI Design System",
+      "stack": "Next.js / TypeScript",
+      "ports": {
+        "start": 8130,
+        "end": 8139
+      },
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
       "name": "MySQLEFConcurrencyBug",
       "repo": "git@github.com:rtkelly13/MySQLEFConcurrencyBug.git",
       "description": "Reproduction repository for a MySQL EF concurrency issue.",
