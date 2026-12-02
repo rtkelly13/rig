@@ -12,10 +12,8 @@ namespace Rig.Cli.Image;
 /// <c>rig image pathways</c>: builds the mark by every pathway and compares them on edge quality and, when Chromium is available, drift. Exit codes: 0 reported,
 /// 2 an input could not be handled. Nothing is promoted.
 /// </summary>
-/// <param name="host">Where assets are, which renderer scores and which tracer runs VTracer.</param>
-/// <param name="streams">Where the table and failures go.</param>
 [CliCommand(Parent = typeof(ImageCommand), Name = "pathways", Description = "Build the mark by every available pathway and compare them on edge quality and drift.")]
-internal sealed class PathwaysCommand(ImageHost host, CliStreams streams)
+internal sealed class PathwaysCommand(ICliHandler<PathwaysCommand> handler)
 {
 
     /// <summary>The target project brand.</summary>
@@ -39,34 +37,35 @@ internal sealed class PathwaysCommand(ImageHost host, CliStreams streams)
     public string? Chromium { get; set; }
 
     /// <summary>Builds, prints and returns the exit code.</summary>
-    public async Task<int> RunAsync(CliContext context)
+    public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context.CancellationToken);
+
+    internal static async Task<int> ExecuteAsync(ImageHost host, TextWriter output, TextWriter error, PathwaysCommand cmd, CancellationToken cancellationToken)
     {
-        var cancellationToken = context.CancellationToken;
         ImageProject project;
         IReadOnlyList<double> axes;
         IReadOnlyList<string> keys;
         try
         {
-            project = ImageProjects.Resolve(host.RepoRoot, Project);
-            axes = ImageOptions.ParseAxes(Axes);
-            keys = Only is null ? [.. PathwayCatalog.All.Keys] : [.. Only.Split(',').Select(k => k.Trim())];
+            project = ImageProjects.Resolve(host.RepoRoot, cmd.Project);
+            axes = ImageOptions.ParseAxes(cmd.Axes);
+            keys = cmd.Only is null ? [.. PathwayCatalog.All.Keys] : [.. cmd.Only.Split(',').Select(k => k.Trim())];
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException)
         {
-            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         var unknown = keys.Where(k => !PathwayCatalog.All.ContainsKey(k)).ToArray();
         if (unknown.Length > 0)
         {
-            await streams.Error.WriteLineAsync($"Error: expected pathways from {string.Join(", ", PathwayCatalog.All.Keys)}, found {string.Join(", ", unknown)}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: expected pathways from {string.Join(", ", PathwayCatalog.All.Keys)}, found {string.Join(", ", unknown)}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
         if (!File.Exists(project.Svg))
         {
-            await streams.Error.WriteLineAsync($"Error: expected the master SVG at {project.Svg}, found none").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: expected the master SVG at {project.Svg}, found none".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
@@ -75,18 +74,18 @@ internal sealed class PathwaysCommand(ImageHost host, CliStreams streams)
         {
             try
             {
-                renderer = await host.LaunchAuthoritative(Chromium).ConfigureAwait(false);
+                renderer = await host.LaunchAuthoritative(cmd.Chromium).ConfigureAwait(false);
             }
             catch (RendererUnavailableException exception)
             {
-                await streams.Output.WriteLineAsync($"Chromium unavailable ({exception.Message}): reporting edge quality only; drift columns omitted.").ConfigureAwait(false);
+                await output.WriteLineAsync($"Chromium unavailable ({exception.Message}): reporting edge quality only; drift columns omitted.".AsMemory(), cancellationToken).ConfigureAwait(false);
             }
 
-            return await BuildAllAsync(project, axes, keys, renderer, cancellationToken).ConfigureAwait(false);
+            return await BuildAllAsync(host, output, cmd, project, axes, keys, renderer, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or VtracerChecksumException or HttpRequestException or FormatException or ParameterOverrideException or PlatformNotSupportedException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         finally
@@ -98,7 +97,7 @@ internal sealed class PathwaysCommand(ImageHost host, CliStreams streams)
         }
     }
 
-    private async Task<int> BuildAllAsync(ImageProject project, IReadOnlyList<double> axes, IReadOnlyList<string> keys, ISvgRenderer? renderer, CancellationToken cancellationToken)
+    private static async Task<int> BuildAllAsync(ImageHost host, TextWriter output, PathwaysCommand cmd, ImageProject project, IReadOnlyList<double> axes, IReadOnlyList<string> keys, ISvgRenderer? renderer, CancellationToken cancellationToken)
     {
         var scorer = renderer is null ? null : new ImageScorer(renderer, project, Path.Join(host.Scratch, "pathways"));
         var master = await File.ReadAllTextAsync(project.Svg, cancellationToken).ConfigureAwait(false);
@@ -133,20 +132,20 @@ internal sealed class PathwaysCommand(ImageHost host, CliStreams streams)
             }
 
             text.AppendLine();
-            if (OutDir is not null)
+            if (cmd.OutDir is not null)
             {
-                Directory.CreateDirectory(OutDir);
-                await File.WriteAllTextAsync(Path.Join(OutDir, $"{project.Name}-{key}.svg"), svg, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                Directory.CreateDirectory(cmd.OutDir);
+                await File.WriteAllTextAsync(Path.Join(cmd.OutDir, $"{project.Name}-{key}.svg"), svg, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
             }
         }
 
-        if (OutDir is not null)
+        if (cmd.OutDir is not null)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"Candidates written to {Path.GetFullPath(OutDir)}");
+            text.AppendLine(CultureInfo.InvariantCulture, $"Candidates written to {Path.GetFullPath(cmd.OutDir)}");
         }
 
         text.AppendLine("\nNothing promoted. Higher conformance is cleaner geometry; higher SSIM is closer to the reference.");
-        await streams.Output.WriteAsync(text.ToString(), cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(text.ToString().AsMemory(), cancellationToken).ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
 }

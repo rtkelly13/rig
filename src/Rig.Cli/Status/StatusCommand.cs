@@ -14,21 +14,13 @@ namespace Rig.Cli.Status;
 /// <param name="Detail">What it found: the branch, the first change, or the last line a failing gate printed.</param>
 internal sealed record StatusResult(string Name, bool Passed, string Detail = "");
 
-/// <summary>Where <c>rig status</c> was run from.</summary>
-/// <param name="WorkingDirectory">The folder the command was run from; the repo is the one around it.</param>
-internal sealed record StatusHost(string WorkingDirectory);
-
 /// <summary>
 /// <c>rig status</c> (and the <c>status</c> entry point): checks the repo is well managed — git state, and the C#
 /// tests when asked. CI runs the C# analyzers and format checks. Exit codes: 0 every check passed, 1
 /// something did not.
 /// </summary>
-/// <param name="proc">Runs the tests.</param>
-/// <param name="git">Runs git, hardened under untrusted folders.</param>
-/// <param name="host">Where the command was run from.</param>
-/// <param name="console">Where the verdict and check table go.</param>
 [CliCommand(Name = "status", Description = "Check the repo is well-managed: git state, and the tests with --tests.")]
-internal sealed class StatusCommand(IProc proc, Git git, StatusHost host, IAnsiConsole console)
+internal sealed class StatusCommand(ICliHandler<StatusCommand> handler)
 {
     private const int DetailLength = 100;
 
@@ -38,8 +30,8 @@ internal sealed class StatusCommand(IProc proc, Git git, StatusHost host, IAnsiC
 
     /// <summary>The <c>rig status</c> command.</summary>
     public static Command Build(IProc proc, Git git, string workingDirectory, IAnsiConsole console) =>
-        DeclarativeCommand.Build<StatusCommand>(
-            new CliServices().Add(proc).Add(git).Add(new StatusHost(workingDirectory)).Add(console));
+        DeclarativeCommand.Build<StatusCommand>(new CliServices()
+            .Handle<StatusCommand>((cmd, ct) => ExecuteAsync(proc, git, workingDirectory, console, cmd.Tests, ct)));
 
     /// <summary>The same command over a plain writer, wrapped in the machine-safe console.</summary>
     public static Command Build(IProc proc, Git git, string workingDirectory, TextWriter output) =>
@@ -60,16 +52,17 @@ internal sealed class StatusCommand(IProc proc, Git git, StatusHost host, IAnsiC
     }
 
     /// <summary>The handler: the repo report.</summary>
-    public async Task<int> RunAsync(CliContext context)
-    {
-        var cancellationToken = context.CancellationToken;
-        var top = (await git.RunAsync(host.WorkingDirectory, ["rev-parse", "--show-toplevel"], cancellationToken: cancellationToken).ConfigureAwait(false)).OutOrEmpty;
-        var root = top.Length > 0 ? top : host.WorkingDirectory;
+    public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context.CancellationToken);
 
-        List<StatusResult> results = [.. await GitResultsAsync(root, cancellationToken).ConfigureAwait(false)];
-        if (Tests)
+    private static async Task<int> ExecuteAsync(IProc proc, Git git, string workingDirectory, IAnsiConsole console, bool tests, CancellationToken cancellationToken)
+    {
+        var top = (await git.RunAsync(workingDirectory, ["rev-parse", "--show-toplevel"], cancellationToken: cancellationToken).ConfigureAwait(false)).OutOrEmpty;
+        var root = top.Length > 0 ? top : workingDirectory;
+
+        List<StatusResult> results = [.. await GitResultsAsync(git, root, cancellationToken).ConfigureAwait(false)];
+        if (tests)
         {
-            var (ok, text) = await RunInAsync(root, ["dotnet", "test", "--solution", "rig.slnx"], cancellationToken).ConfigureAwait(false);
+            var (ok, text) = await RunInAsync(proc, root, ["dotnet", "test", "--solution", "rig.slnx"], cancellationToken).ConfigureAwait(false);
             results.Add(new StatusResult("Tests", ok, LastLine(text)));
         }
 
@@ -93,15 +86,15 @@ internal sealed class StatusCommand(IProc proc, Git git, StatusHost host, IAnsiC
         return table;
     }
 
-    private async Task<IReadOnlyList<StatusResult>> GitResultsAsync(string root, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<StatusResult>> GitResultsAsync(Git git, string root, CancellationToken cancellationToken)
     {
-        List<StatusResult> results = [new("Branch", true, await GitTextAsync(root, ["rev-parse", "--abbrev-ref", "HEAD"], cancellationToken).ConfigureAwait(false))];
+        List<StatusResult> results = [new("Branch", true, await GitTextAsync(git, root, ["rev-parse", "--abbrev-ref", "HEAD"], cancellationToken).ConfigureAwait(false))];
 
-        var porcelain = await GitTextAsync(root, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
+        var porcelain = await GitTextAsync(git, root, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
         var dirty = porcelain.Length > 0;
         results.Add(new StatusResult("Clean worktree", !dirty, dirty ? porcelain.Split('\n')[0].Trim() : string.Empty));
 
-        var counts = await GitTextAsync(root, ["rev-list", "--count", "--left-right", "HEAD...@{u}"], cancellationToken).ConfigureAwait(false);
+        var counts = await GitTextAsync(git, root, ["rev-list", "--count", "--left-right", "HEAD...@{u}"], cancellationToken).ConfigureAwait(false);
         if (counts.Split('\t', 2) is [var ahead, var behind])
         {
             var synced = ahead == "0" && behind == "0";
@@ -112,13 +105,13 @@ internal sealed class StatusCommand(IProc proc, Git git, StatusHost host, IAnsiC
     }
 
     // A failing git command still reports what it printed: stdout then stderr, trimmed.
-    private async Task<string> GitTextAsync(string root, string[] args, CancellationToken cancellationToken)
+    private static async Task<string> GitTextAsync(Git git, string root, string[] args, CancellationToken cancellationToken)
     {
         var ran = await git.RunAsync(root, args, cancellationToken: cancellationToken).ConfigureAwait(false);
         return (ran.Out + ran.Err).Trim();
     }
 
-    private async Task<(bool Ok, string Text)> RunInAsync(string root, string[] argv, CancellationToken cancellationToken)
+    private static async Task<(bool Ok, string Output)> RunInAsync(IProc proc, string root, string[] argv, CancellationToken cancellationToken)
     {
         var ran = await proc.RunAsync(new ProcRequest(argv) { WorkingDirectory = root }, cancellationToken).ConfigureAwait(false);
         return (ran.Ok, (ran.Out + ran.Err).Trim());

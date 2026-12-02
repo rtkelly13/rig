@@ -12,10 +12,8 @@ namespace Rig.Cli.Image;
 /// quantisation) gated on visual drift against the unsimplified render. Exit codes: 0 gate met, 1 gate not met, 2 an
 /// input, renderer or document could not be handled.
 /// </summary>
-/// <param name="host">Where scratch space is and which renderers to use.</param>
-/// <param name="streams">Where the table and failures go.</param>
 [CliCommand(Parent = typeof(ImageCommand), Name = "simplify", Description = "Simplify an SVG (geometric decimation, scrubbing, quantisation) and keep only a result that stays within the visual drift budget.")]
-internal sealed class SimplifyCommand(ImageHost host, CliStreams streams)
+internal sealed class SimplifyCommand(ICliHandler<SimplifyCommand> handler)
 {
 
     /// <summary>The SVG to simplify.</summary>
@@ -51,59 +49,60 @@ internal sealed class SimplifyCommand(ImageHost host, CliStreams streams)
     public bool Fast { get; set; }
 
     /// <summary>Simplifies, prints and returns the exit code.</summary>
-    public async Task<int> RunAsync(CliContext context)
+    public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context.CancellationToken);
+
+    internal static async Task<int> ExecuteAsync(ImageHost host, TextWriter output, TextWriter error, SimplifyCommand cmd, CancellationToken cancellationToken)
     {
-        var cancellationToken = context.CancellationToken;
-        if (Fast && (InPlace || Chromium is not null))
+        if (cmd.Fast && (cmd.InPlace || cmd.Chromium is not null))
         {
-            await streams.Error.WriteLineAsync($"Error: --fast renders with Svg.Skia, which is not authoritative (ADR 0024); it cannot be combined with {(InPlace ? "--in-place" : "--chromium")}. Drop --fast to render with Chromium.").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: --fast renders with Svg.Skia, which is not authoritative (ADR 0024); it cannot be combined with {(cmd.InPlace ? "--in-place" : "--chromium")}. Drop --fast to render with Chromium.".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
-        var input = Path.GetFullPath(Svg);
+        var input = Path.GetFullPath(cmd.Svg);
         if (!File.Exists(input))
         {
-            await streams.Error.WriteLineAsync($"Error: expected an SVG file at {input}, found none").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: expected an SVG file at {input}, found none".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
-        var target = InPlace ? input : Output is not null ? Path.GetFullPath(Output) : Path.Join(Path.GetDirectoryName(input), $"{Path.GetFileNameWithoutExtension(input)}.optimized.svg");
+        var target = cmd.InPlace ? input : cmd.Output is not null ? Path.GetFullPath(cmd.Output) : Path.Join(Path.GetDirectoryName(input), $"{Path.GetFileNameWithoutExtension(input)}.optimized.svg");
         GatedOutput gated;
         try
         {
-            var renderer = Fast ? host.CreateFast() : await host.LaunchAuthoritative(Chromium).ConfigureAwait(false);
+            var renderer = cmd.Fast ? host.CreateFast() : await host.LaunchAuthoritative(cmd.Chromium).ConfigureAwait(false);
             await using (renderer.ConfigureAwait(false))
             {
-                gated = await new DriftGate(renderer, host.Scratch).OptimizeAsync(input, target, Tolerance, MinSsim, MaxRmse, cancellationToken).ConfigureAwait(false);
+                gated = await new DriftGate(renderer, host.Scratch).OptimizeAsync(input, target, cmd.Tolerance, cmd.MinSsim, cmd.MaxRmse, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (RendererUnavailableException exception)
         {
-            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (DriftGateNotMetException exception)
         {
-            await streams.Error.WriteLineAsync($"Drift gate not met: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Drift gate not met: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Drift;
         }
         catch (InvalidOperationException exception)
         {
-            await streams.Error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (FormatException exception)
         {
-            await streams.Error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: could not simplify {input}: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
         catch (InvalidDataException exception)
         {
-            await streams.Error.WriteLineAsync($"Error: {exception.Message}").ConfigureAwait(false);
+            await error.WriteLineAsync($"Error: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
-        await streams.Output.WriteAsync(Format(gated)).ConfigureAwait(false);
+        await output.WriteAsync(cmd.Format(gated).AsMemory(), cancellationToken).ConfigureAwait(false);
         return gated.Report.GatePassed ? (int)ExitCode.Clean : (int)ExitCode.Drift;
     }
 

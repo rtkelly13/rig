@@ -6,14 +6,14 @@ namespace Rig.Cli.Tests.Commands;
 public sealed class CliServicesTests
 {
     [Fact]
-    public void Lookup_returns_the_registered_instance_and_null_for_unregistered_types()
+    public async Task Lookup_returns_the_registered_handler_and_null_for_unregistered_types()
     {
-        var streams = new CliStreams(TextWriter.Null, TextWriter.Null);
-        var services = new CliServices().Add(streams);
+        var services = new CliServices().Handle<string>(value => value.Length);
 
-        Assert.Same(streams, services.GetService(typeof(CliStreams)));
+        var handler = Assert.IsAssignableFrom<ICliHandler<string>>(services.GetService(typeof(ICliHandler<string>)));
+        Assert.Equal(5, await handler.HandleAsync("hello", TestContext.Current.CancellationToken));
         Assert.Same(services, services.GetService(typeof(IServiceProvider)));
-        Assert.Null(services.GetService(typeof(string)));
+        Assert.Null(services.GetService(typeof(ICliHandler<int>)));
     }
 
     [Fact]
@@ -21,20 +21,21 @@ public sealed class CliServicesTests
     {
         var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new CliServices().Add("alpha");
-        var second = new CliServices().Add("beta");
+        var first = new CliServices().Handle<string>(_ => 10);
+        var second = new CliServices().Handle<string>(_ => 20);
 
-        static async Task<string?> ProbeAsync(CliServices services, TaskCompletionSource mine, TaskCompletionSource other)
+        static async Task<int> ProbeAsync(CliServices services, TaskCompletionSource mine, TaskCompletionSource other)
         {
             using var scope = CliServices.Use(services);
             mine.SetResult();
             await other.Task.WaitAsync(TestContext.Current.CancellationToken);
-            return (string?)DotMake.CommandLine.Cli.Ext.GetServiceProvider()?.GetService(typeof(string));
+            var handler = (ICliHandler<string>)DotMake.CommandLine.Cli.Ext.GetServiceProvider()!.GetService(typeof(ICliHandler<string>))!;
+            return await handler.HandleAsync("x", TestContext.Current.CancellationToken);
         }
 
         var results = await Task.WhenAll(
             ProbeAsync(first, firstReady, secondReady),
             ProbeAsync(second, secondReady, firstReady));
-        Assert.Equal(["alpha", "beta"], results);
+        Assert.Equal([10, 20], results);
     }
 }

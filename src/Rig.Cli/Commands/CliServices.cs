@@ -3,26 +3,48 @@ using DotMake.CommandLine;
 
 namespace Rig.Cli.Commands;
 
-/// <summary>The stdout and stderr writers a CLI command writes to.</summary>
-/// <param name="Output">Standard output.</param>
-/// <param name="Error">Standard error.</param>
-internal sealed record CliStreams(TextWriter Output, TextWriter Error);
+/// <summary>
+/// Executes one parsed DotMake command declaration and returns its CLI exit code.
+/// Keeping DotMake DI to this single boundary keeps command classes pure option/argument schemas and keeps dependency
+/// graphs explicitly wired in normal C# constructors.
+/// </summary>
+/// <typeparam name="TCommand">The parsed command declaration.</typeparam>
+internal interface ICliHandler<in TCommand>
+{
+    /// <summary>Runs <paramref name="command"/> and returns the process exit code.</summary>
+    Task<int> HandleAsync(TCommand command, CancellationToken cancellationToken);
+}
 
 /// <summary>
-/// Shallow dependency map for DotMake's built-in DI: a flat dictionary of already-constructed instances, scoped to the
-/// current async flow via <see cref="AsyncLocal{T}"/> so parallel tests never share ambient state.
+/// Shallow handler map for DotMake's built-in DI: maps each <see cref="ICliHandler{TCommand}"/> to its handler
+/// instance, scoped to the current async flow via <see cref="AsyncLocal{T}"/> so parallel tests never collide.
 /// </summary>
 internal sealed class CliServices : IServiceProvider
 {
     private static readonly AsyncLocal<IServiceProvider?> Current = new();
     private readonly Dictionary<Type, object> _instances = [];
 
-    /// <summary>Registers <paramref name="instance"/> under <typeparamref name="T"/>.</summary>
-    public CliServices Add<T>(T instance)
-        where T : notnull
+    /// <summary>Registers <paramref name="handler"/> for <typeparamref name="TCommand"/>.</summary>
+    public CliServices Handle<TCommand>(ICliHandler<TCommand> handler)
     {
-        ArgumentNullException.ThrowIfNull(instance);
-        _instances[typeof(T)] = instance;
+        ArgumentNullException.ThrowIfNull(handler);
+        _instances[typeof(ICliHandler<TCommand>)] = handler;
+        return this;
+    }
+
+    /// <summary>Registers an async delegate handler for <typeparamref name="TCommand"/>.</summary>
+    public CliServices Handle<TCommand>(Func<TCommand, CancellationToken, Task<int>> handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        _instances[typeof(ICliHandler<TCommand>)] = new AsyncDelegateHandler<TCommand>(handle);
+        return this;
+    }
+
+    /// <summary>Registers a synchronous delegate handler for <typeparamref name="TCommand"/>.</summary>
+    public CliServices Handle<TCommand>(Func<TCommand, int> handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        _instances[typeof(ICliHandler<TCommand>)] = new SyncDelegateHandler<TCommand>(handle);
         return this;
     }
 
@@ -54,5 +76,15 @@ internal sealed class CliServices : IServiceProvider
     private sealed class Scope(IServiceProvider? previous) : IDisposable
     {
         public void Dispose() => Current.Value = previous;
+    }
+
+    private sealed class AsyncDelegateHandler<TCommand>(Func<TCommand, CancellationToken, Task<int>> handle) : ICliHandler<TCommand>
+    {
+        public Task<int> HandleAsync(TCommand command, CancellationToken cancellationToken) => handle(command, cancellationToken);
+    }
+
+    private sealed class SyncDelegateHandler<TCommand>(Func<TCommand, int> handle) : ICliHandler<TCommand>
+    {
+        public Task<int> HandleAsync(TCommand command, CancellationToken cancellationToken) => Task.FromResult(handle(command));
     }
 }
