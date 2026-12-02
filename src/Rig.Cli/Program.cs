@@ -164,7 +164,7 @@ internal static class Program
             Console.Out,
             Console.Error,
             [
-                () => ImageCommand.Build(
+                () => ImageHandler.Build(
                     new ImageHost(
                         checkout,
                         Path.Join(checkout, "temp", "image"),
@@ -173,7 +173,7 @@ internal static class Program
                         new VtracerTool(proc, Path.Join(checkout, "temp", "tools"), VtracerTool.Fetch)),
                     Console.Out,
                     Console.Error),
-                () => LatexCommand.Build(
+                () => LatexHandler.Build(
                     proc,
                     new LatexHost(ProgramPath.Find, Environment.GetEnvironmentVariable("PATH") ?? string.Empty, codeRoot, Environment.CurrentDirectory),
                     Console.Out,
@@ -230,8 +230,8 @@ internal static class Program
                             Console.Out).Build
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
-                () => FlagsCommand.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
-                () => Rig.Cli.Memory.MemoryCommand.Build(
+                () => FlagsHandler.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
+                () => Rig.Cli.Memory.MemoryHandler.Build(
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
                         Rig.Core.Memory.MemoryRules.Default,
@@ -267,13 +267,13 @@ internal static class Program
                             return null;
                         }
                     })).Build,
-                () => TriageCommand.Build(
+                () => TriageHandler.Build(
                     new TriageHost(Path.Join(AppData.Current(), "rig.db"),
                         Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))!, "temp", "triage", "queue.md"),
                         ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)),
                     new QueueGitHub(github), Console.Out, Console.Error),
                 new JobsCommand(JobsHostFor(layout, home, proc), Console.Out).Build,
-                () => WorkCommand.Build(new WorkHost(codeRoot, home), WorkCollectorFor(git, proc, home).CollectAsync, TimeProvider.System, Console.Out, Console.Error),
+                () => WorkHandler.Build(new WorkHost(codeRoot, home), WorkCollectorFor(git, proc, home).CollectAsync, TimeProvider.System, Console.Out, Console.Error),
                 new RuntimeCommand(
                     new RuntimeHost(
                         Path.Join(AppData.Current(), Rig.Core.Jobs.JobsSite.RuntimeFolder),
@@ -297,7 +297,7 @@ internal static class Program
                             : null),
                     Console.Out).Build,
                 () => tools.Build(),
-                () => MailCommand.Build(
+                () => MailHandler.Build(
                     new MailHost(Environment.GetEnvironmentVariable, home, layout.Personal, TimeProvider.System),
                     Console.Out,
                     Console.Error),
@@ -321,7 +321,7 @@ internal static class Program
                         Task.Delay),
                     Console.Out,
                     Console.Error).Build,
-                () => StatusCommand.Build(proc, git, Environment.CurrentDirectory, RigConsole.Create(Console.Out)),
+                () => StatusHandler.Build(proc, git, Environment.CurrentDirectory, RigConsole.Create(Console.Out)),
                 new TracesCommand(
                     Path.Join(checkout, "temp", "traces", "sdk"),
                     Environment.GetEnvironmentVariable,

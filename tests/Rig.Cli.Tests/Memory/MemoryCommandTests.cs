@@ -127,7 +127,7 @@ public sealed class MemoryCommandTests : IDisposable
     }
 
     private Task<int> Run(params string[] args) =>
-        MemoryCommand.Build(new MemoryHost(_probe, () => _rules(), new MemorySampleStore(Path.Join(_temp.Path, "rig.db"))), _out, _out)
+        MemoryHandler.Build(new MemoryHost(_probe, () => _rules(), new MemorySampleStore(Path.Join(_temp.Path, "rig.db"))), _out, _out)
             .Parse(args)
             .InvokeAsync(new InvocationConfiguration { Output = _out, Error = _out }, TestContext.Current.CancellationToken);
 }

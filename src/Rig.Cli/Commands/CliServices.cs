@@ -5,14 +5,14 @@ namespace Rig.Cli.Commands;
 
 /// <summary>
 /// Executes one parsed DotMake command declaration and returns its CLI exit code.
-/// Keeping DotMake DI to this single boundary keeps command classes pure option/argument schemas and keeps dependency
-/// graphs explicitly wired in normal C# constructors.
+/// Keeping DotMake DI to this single boundary keeps <c>[CliCommand]</c> classes pure option/argument schemas and keeps
+/// behaviour and dependency wiring in dedicated handler classes.
 /// </summary>
 /// <typeparam name="TCommand">The parsed command declaration.</typeparam>
 internal interface ICliHandler<in TCommand>
 {
     /// <summary>Runs <paramref name="command"/> and returns the process exit code.</summary>
-    Task<int> HandleAsync(TCommand command, CancellationToken cancellationToken);
+    Task<int> HandleAsync(TCommand command, CliContext context);
 }
 
 /// <summary>
@@ -29,6 +29,14 @@ internal sealed class CliServices : IServiceProvider
     {
         ArgumentNullException.ThrowIfNull(handler);
         _instances[typeof(ICliHandler<TCommand>)] = handler;
+        return this;
+    }
+
+    /// <summary>Registers an async context-aware delegate handler for <typeparamref name="TCommand"/>.</summary>
+    public CliServices Handle<TCommand>(Func<TCommand, CliContext, Task<int>> handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        _instances[typeof(ICliHandler<TCommand>)] = new ContextDelegateHandler<TCommand>(handle);
         return this;
     }
 
@@ -78,13 +86,18 @@ internal sealed class CliServices : IServiceProvider
         public void Dispose() => Current.Value = previous;
     }
 
+    private sealed class ContextDelegateHandler<TCommand>(Func<TCommand, CliContext, Task<int>> handle) : ICliHandler<TCommand>
+    {
+        public Task<int> HandleAsync(TCommand command, CliContext context) => handle(command, context);
+    }
+
     private sealed class AsyncDelegateHandler<TCommand>(Func<TCommand, CancellationToken, Task<int>> handle) : ICliHandler<TCommand>
     {
-        public Task<int> HandleAsync(TCommand command, CancellationToken cancellationToken) => handle(command, cancellationToken);
+        public Task<int> HandleAsync(TCommand command, CliContext context) => handle(command, context.CancellationToken);
     }
 
     private sealed class SyncDelegateHandler<TCommand>(Func<TCommand, int> handle) : ICliHandler<TCommand>
     {
-        public Task<int> HandleAsync(TCommand command, CancellationToken cancellationToken) => Task.FromResult(handle(command));
+        public Task<int> HandleAsync(TCommand command, CliContext context) => Task.FromResult(handle(command));
     }
 }

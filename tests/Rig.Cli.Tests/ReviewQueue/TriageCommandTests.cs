@@ -119,7 +119,7 @@ public sealed class TriageCommandTests : IDisposable
         _output.GetStringBuilder().Clear();
         _error.GetStringBuilder().Clear();
         return await new RigApp(new FakeGitHub(), _ => Task.FromResult<RepoSlug?>(null),
-            _output, _error, [() => TriageCommand.Build(Host, _source, _output, _error)]).RunAsync(args, TestContext.Current.CancellationToken);
+            _output, _error, [() => TriageHandler.Build(Host, _source, _output, _error)]).RunAsync(args, TestContext.Current.CancellationToken);
     }
 
     private static QueueItem Item() => new("owner/repo", 1, "pr", "PR", "OPEN", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", new string('a', 40), Readiness: 0);

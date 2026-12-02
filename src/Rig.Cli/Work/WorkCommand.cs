@@ -1,141 +1,14 @@
-using System.CommandLine;
-using System.Globalization;
 using DotMake.CommandLine;
 using Rig.Cli.Commands;
-using Rig.Cli.Rendering;
-using Rig.Core;
-using Rig.Core.WorkItems;
 
 namespace Rig.Cli.Work;
-
-/// <summary>Where the work list looks when the caller names no root, and whose home a <c>~</c> stands for.</summary>
-/// <param name="CodeRoot">The code root holding every clone.</param>
-/// <param name="Home">The user's home folder.</param>
-internal sealed record WorkHost(string CodeRoot, string Home);
-
-/// <summary>Collects the estate's work items; the real one reads git, GitHub and Claude's session files.</summary>
-/// <param name="options">What to collect and how.</param>
-/// <param name="cancellationToken">Stops the collection.</param>
-internal delegate Task<Collected> CollectWork(WorkCollectOptions options, CancellationToken cancellationToken);
 
 /// <summary><c>rig work</c>: work items joining branches, worktrees, PRs and Claude sessions. Read-only.</summary>
 [CliCommand(Name = "work", Description = "Work items: one row per (repo, branch), with its worktrees, PR and Claude sessions.")]
 internal sealed class WorkCommand(ICliHandler<WorkCommand> handler)
 {
-    private static readonly Dictionary<string, WorkState> States =
-        Enum.GetValues<WorkState>().ToDictionary(state => state.Wire(), StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>The complete work CLI.</summary>
-    public static Command Build(WorkHost host, CollectWork collect, TimeProvider time, TextWriter output, TextWriter error) =>
-        DeclarativeCommand.Build<WorkCommand>(new CliServices()
-            .Handle<WorkCommand>(_ => DeclarativeCommand.RequireSubcommand(error))
-            .Handle<ListCommand>((cmd, ct) => ListAsync(host, collect, time, output, error, cmd, ct)));
-
     /// <summary>A group named without its verb is the parser's error.</summary>
-    public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context.CancellationToken);
-
-    private static async Task<int> ListAsync(
-        WorkHost host,
-        CollectWork collect,
-        TimeProvider time,
-        TextWriter output,
-        TextWriter error,
-        ListCommand cmd,
-        CancellationToken cancellationToken)
-    {
-        // Refused before anything is collected: a typo should not cost a walk of the estate.
-        if (Filter(cmd, time, error) is not { } filter)
-        {
-            return (int)ExitCode.Error;
-        }
-
-        var options = new WorkCollectOptions(Path.GetFullPath(Expand(host, cmd.Root ?? host.CodeRoot)))
-        {
-            SessionWindow = TimeSpan.FromDays(cmd.SessionDays),
-            StaleAfter = TimeSpan.FromDays(cmd.StaleDays),
-            Offline = cmd.Offline,
-            Refresh = cmd.Refresh,
-            Probe = !cmd.NoStatus,
-        };
-        var collected = await collect(options, cancellationToken).ConfigureAwait(false);
-        var report = collected.Report;
-        var items = WorkJoin.FilterItems(report.Items, filter);
-        if (cmd.Json)
-        {
-            await output.WriteAsync((WorkJson.Render(report, items) + "\n").AsMemory(), cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            await output.WriteAsync((Table(report, items, cmd.Sessions) + WorkText.Summary(report.Items.Count, items) + "\n").AsMemory(), cancellationToken).ConfigureAwait(false);
-            foreach (var warning in report.Warnings)
-            {
-                await error.WriteAsync($"warning: {Line(warning)}\n".AsMemory(), cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        if (cmd.Timings)
-        {
-            var phases = string.Join("  ", collected.Timings.Phases.Select(phase => string.Create(CultureInfo.InvariantCulture, $"{phase.Key}={phase.Value:F2}s")));
-            await error.WriteAsync(string.Create(CultureInfo.InvariantCulture, $"timings: {phases}  wall={collected.Total:F2}s\n").AsMemory(), cancellationToken).ConfigureAwait(false);
-        }
-
-        return (int)ExitCode.Clean;
-    }
-
-    // A cell is one line: a session title or a branch name can carry a newline or an escape sequence.
-    private static string Line(string text) =>
-        string.Concat(TextSanitizer.StripAnsi(text).Select(character => char.IsControl(character) ? ' ' : character));
-
-    private static ItemFilter? Filter(ListCommand cmd, TimeProvider time, TextWriter error)
-    {
-        var states = new HashSet<WorkState>();
-        foreach (var name in cmd.State ?? [])
-        {
-            if (!States.TryGetValue(name, out var state))
-            {
-                error.Write($"rig work list: --state: '{name}' is not one of {string.Join(", ", States.Keys)}.\n");
-                return null;
-            }
-
-            states.Add(state);
-        }
-
-        DateTimeOffset? since = null;
-        if (cmd.Since is { Length: > 0 } text)
-        {
-            try
-            {
-                since = WorkText.ParseSince(text, time.GetUtcNow());
-            }
-            catch (FormatException e)
-            {
-                error.Write($"rig work list: --since: {e.Message}\n");
-                return null;
-            }
-        }
-
-        return new ItemFilter { Repo = cmd.Repo, States = states, Since = since, IncludeQuietTrunk = cmd.All };
-    }
-
-    private static string Table(WorkReport report, IReadOnlyList<WorkItem> items, bool includeSessions)
-    {
-        var table = new TextTable(null, [.. WorkText.Columns.Select(heading => (heading, false))]);
-        foreach (var item in items)
-        {
-            table.Add([.. WorkText.Cells(item, report.GeneratedAt).Select(Line)]);
-            foreach (var session in includeSessions ? item.Sessions : [])
-            {
-                table.Add([.. WorkText.SessionCells(session, report.GeneratedAt).Select(Line)]);
-            }
-        }
-
-        return table.Render();
-    }
-
-    private static string Expand(WorkHost host, string path) =>
-        path == "~" ? host.Home
-        : path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal) ? Path.Join(host.Home, path[2..])
-        : path;
+    public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
 
     /// <summary><c>rig work list</c>: branches across the estate joined with PRs and Claude sessions.</summary>
     [CliCommand(Name = "list", Description = "List work items: branches across the estate joined with PRs and Claude sessions.")]
@@ -194,6 +67,6 @@ internal sealed class WorkCommand(ICliHandler<WorkCommand> handler)
         public bool Timings { get; set; }
 
         /// <summary>Collects the estate and writes the filtered list.</summary>
-        public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context.CancellationToken);
+        public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
     }
 }

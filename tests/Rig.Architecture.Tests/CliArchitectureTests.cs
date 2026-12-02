@@ -1,6 +1,7 @@
 using DotMake.CommandLine;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
 using NetArchTest.Rules;
-using Rig.Cli;
 using Rig.Core;
 using Rig.Core.Reconciliation;
 
@@ -8,6 +9,7 @@ namespace Rig.Architecture.Tests;
 
 /// <summary>
 /// Architectural quality gates and shape analysis enforcing ADR 0023, Spectre.Console presentation,
+/// pure declarative CLI schemas decoupled from behaviour via <c>ICliHandler&lt;T&gt;</c>,
 /// and reconciliation contracts across Rig.Cli and Rig.Core.
 /// </summary>
 public sealed class CliArchitectureTests
@@ -54,6 +56,50 @@ public sealed class CliArchitectureTests
     }
 
     [Fact]
+    public void CliCommand_classes_have_a_single_ICliHandler_constructor()
+    {
+        var result = Types.InAssembly(CliAssembly)
+            .That().MeetCustomRule(new HasCliCommandAttributeRule())
+            .Should().MeetCustomRule(new SingleCliHandlerConstructorRule())
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"Expected a single (ICliHandler<Self>) constructor on: {Offenders(result)}");
+    }
+
+    [Fact]
+    public void CliCommand_classes_contain_no_behaviour_methods()
+    {
+        var result = Types.InAssembly(CliAssembly)
+            .That().MeetCustomRule(new HasCliCommandAttributeRule())
+            .Should().MeetCustomRule(new PureCliSchemaRule())
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"Move behaviour methods out of [CliCommand] schemas into *Handler classes: {Offenders(result)}");
+    }
+
+    [Fact]
+    public void CliCommand_RunAsync_is_a_single_line_ICliHandler_passthrough()
+    {
+        var result = Types.InAssembly(CliAssembly)
+            .That().MeetCustomRule(new HasCliCommandAttributeRule())
+            .Should().MeetCustomRule(new PassthroughRunAsyncRule())
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"RunAsync must only forward to ICliHandler<Self>.HandleAsync(this, context): {Offenders(result)}");
+    }
+
+    [Fact]
+    public void CliCommand_classes_have_zero_domain_or_rendering_dependencies()
+    {
+        var result = Types.InAssembly(CliAssembly)
+            .That().MeetCustomRule(new HasCliCommandAttributeRule())
+            .Should().MeetCustomRule(new NoDomainDependenciesOnCliCommandRule())
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"[CliCommand] schemas must not depend on domain or rendering types: {Offenders(result)}");
+    }
+
+    [Fact]
     public void Reconciliation_plans_must_implement_IPlan_contract()
     {
         var result = Types.InAssembly(CoreAssembly)
@@ -94,31 +140,101 @@ public sealed class CliArchitectureTests
         Assert.True(coreResult.IsSuccessful, $"Rig.Core offenders: {Offenders(coreResult)}");
     }
 
+    private static bool IsCliHandlerFor(TypeReference candidate, TypeDefinition commandType) =>
+        candidate is GenericInstanceType generic
+        && generic.ElementType.FullName == "Rig.Cli.Commands.ICliHandler`1"
+        && generic.GenericArguments.Count == 1
+        && generic.GenericArguments[0].FullName == commandType.FullName;
+
     private sealed class HasCliCommandAttributeRule : ICustomRule
     {
-        public bool MeetsRule(Mono.Cecil.TypeDefinition type)
-        {
-            return type.CustomAttributes.Any(a =>
+        public bool MeetsRule(TypeDefinition type) =>
+            type.CustomAttributes.Any(a =>
                 a.AttributeType.FullName == typeof(CliCommandAttribute).FullName);
-        }
     }
 
     private sealed class ImplementsHandlerMethodRule : ICustomRule
     {
-        public bool MeetsRule(Mono.Cecil.TypeDefinition type)
-        {
-            // Must have a public RunAsync or Run method returning Task<int> or int
-            return type.Methods.Any(m =>
+        public bool MeetsRule(TypeDefinition type) =>
+            type.Methods.Any(m =>
                 m.IsPublic &&
                 m.Name is "RunAsync" or "Run" &&
                 (m.ReturnType.FullName == "System.Threading.Tasks.Task`1<System.Int32>" ||
                  m.ReturnType.FullName == "System.Int32"));
+    }
+
+    private sealed class SingleCliHandlerConstructorRule : ICustomRule
+    {
+        public bool MeetsRule(TypeDefinition type)
+        {
+            var constructors = type.Methods.Where(m => m.IsConstructor && !m.IsStatic).ToList();
+            return constructors.Count == 1
+                && constructors[0].Parameters.Count == 1
+                && IsCliHandlerFor(constructors[0].Parameters[0].ParameterType, type);
+        }
+    }
+
+    private sealed class PureCliSchemaRule : ICustomRule
+    {
+        public bool MeetsRule(TypeDefinition type) =>
+            type.Methods.All(m =>
+                (m.IsConstructor && !m.IsStatic)
+                || (m.IsSpecialName && (m.IsGetter || m.IsSetter))
+                || (m.IsPublic && !m.IsStatic && m.Name == "RunAsync"));
+    }
+
+    private sealed class PassthroughRunAsyncRule : ICustomRule
+    {
+        public bool MeetsRule(TypeDefinition type)
+        {
+            var runAsync = type.Methods.SingleOrDefault(m => m.IsPublic && !m.IsStatic && m.Name == "RunAsync");
+            if (runAsync is null || !runAsync.HasBody || runAsync.Body.HasExceptionHandlers)
+            {
+                return false;
+            }
+
+            if (runAsync.Body.Instructions.Any(i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch))
+            {
+                return false;
+            }
+
+            var calls = runAsync.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt)
+                .Select(i => i.Operand as MethodReference)
+                .ToList();
+
+            return calls.Count == 1
+                && calls[0] is { Name: "HandleAsync" } target
+                && IsCliHandlerFor(target.DeclaringType, type);
+        }
+    }
+
+    private sealed class NoDomainDependenciesOnCliCommandRule : ICustomRule
+    {
+        private static readonly string[] ForbiddenPrefixes =
+        [
+            "Rig.Core.",
+            "Rig.Image.",
+            "Rig.Web.",
+            "Spectre.Console",
+            "System.CommandLine",
+            "System.Net.Http",
+            "Microsoft.Data.Sqlite",
+        ];
+
+        public bool MeetsRule(TypeDefinition type)
+        {
+            var referenced = type.Fields.Select(f => f.FieldType.FullName)
+                .Concat(type.Properties.Select(p => p.PropertyType.FullName))
+                .Concat(type.Methods.SelectMany(m => m.Parameters.Select(p => p.ParameterType.FullName).Append(m.ReturnType.FullName)));
+
+            return referenced.All(name => !ForbiddenPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)));
         }
     }
 
     private sealed class NoRawConsoleWritesRule : ICustomRule
     {
-        public bool MeetsRule(Mono.Cecil.TypeDefinition type)
+        public bool MeetsRule(TypeDefinition type)
         {
             foreach (var method in type.Methods)
             {
@@ -129,7 +245,7 @@ public sealed class CliArchitectureTests
 
                 foreach (var instr in method.Body.Instructions)
                 {
-                    if (instr.Operand is Mono.Cecil.MethodReference mr &&
+                    if (instr.Operand is MethodReference mr &&
                         mr.DeclaringType.FullName == "System.Console" &&
                         mr.Name is "WriteLine" or "Write")
                     {

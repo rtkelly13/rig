@@ -224,7 +224,7 @@ public sealed class PathwaysEdgesCommandTests : IDisposable
             Path.Join(_temp.Path, "scratch"),
             _authoritative,
             () => throw new InvalidOperationException("the fast renderer is never used"));
-        return ImageCommand.Build(host, _out, _err).Parse(args).InvokeAsync(
+        return ImageHandler.Build(host, _out, _err).Parse(args).InvokeAsync(
             new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
     }
 }

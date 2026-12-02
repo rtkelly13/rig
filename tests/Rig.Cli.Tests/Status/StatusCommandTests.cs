@@ -31,7 +31,7 @@ public sealed class StatusCommandTests : IDisposable
     }
 
     private Task<int> Run(params string[] args) =>
-        StatusCommand.Build(_proc, new Git(_proc, "/code"), Here, _out).Parse(args)
+        StatusHandler.Build(_proc, new Git(_proc, "/code"), Here, _out).Parse(args)
             .InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
 
     private ProcRequest[] Dotnet() => [.. _proc.Requests.Where(r => r.Argv[0] == "dotnet")];
@@ -136,7 +136,7 @@ public sealed class StatusCommandTests : IDisposable
     [Fact]
     public void The_plain_render_form_is_machine_safe_and_names_every_check()
     {
-        var text = StatusCommand.Render(
+        var text = StatusHandler.Render(
         [
             new StatusResult("Branch", true, "main"),
             new StatusResult("Tests", false, "1 failed"),
@@ -151,8 +151,8 @@ public sealed class StatusCommandTests : IDisposable
     [Fact]
     public void The_detail_is_the_last_non_blank_line_cut_to_100_characters()
     {
-        Assert.Equal(string.Empty, StatusCommand.LastLine(string.Empty));
-        Assert.Equal("b", StatusCommand.LastLine("a\nb\n  \n"));
-        Assert.Equal(new string('x', 100), StatusCommand.LastLine(new string('x', 140)));
+        Assert.Equal(string.Empty, StatusHandler.LastLine(string.Empty));
+        Assert.Equal("b", StatusHandler.LastLine("a\nb\n  \n"));
+        Assert.Equal(new string('x', 100), StatusHandler.LastLine(new string('x', 140)));
     }
 }

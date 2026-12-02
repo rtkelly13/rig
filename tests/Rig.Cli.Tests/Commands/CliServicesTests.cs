@@ -11,7 +11,7 @@ public sealed class CliServicesTests
         var services = new CliServices().Handle<string>(value => value.Length);
 
         var handler = Assert.IsAssignableFrom<ICliHandler<string>>(services.GetService(typeof(ICliHandler<string>)));
-        Assert.Equal(5, await handler.HandleAsync("hello", TestContext.Current.CancellationToken));
+        Assert.Equal(5, await handler.HandleAsync("hello", null!));
         Assert.Same(services, services.GetService(typeof(IServiceProvider)));
         Assert.Null(services.GetService(typeof(ICliHandler<int>)));
     }
@@ -30,7 +30,7 @@ public sealed class CliServicesTests
             mine.SetResult();
             await other.Task.WaitAsync(TestContext.Current.CancellationToken);
             var handler = (ICliHandler<string>)DotMake.CommandLine.Cli.Ext.GetServiceProvider()!.GetService(typeof(ICliHandler<string>))!;
-            return await handler.HandleAsync("x", TestContext.Current.CancellationToken);
+            return await handler.HandleAsync("x", null!);
         }
 
         var results = await Task.WhenAll(
