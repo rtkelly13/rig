@@ -32,6 +32,9 @@ internal static class Reason
 
     // waiting
     public const string ChecksPending = "checks_pending";
+
+    /// <summary>Nothing is running, but required checks have not reported on the head commit yet.</summary>
+    public const string ChecksNotReported = "checks_not_reported";
     public const string InMergeQueue = "in_merge_queue";
     public const string MergeStateUnknown = "merge_state_unknown";
     public const string Ready = "ready";
@@ -118,9 +121,13 @@ internal static class LandingModel
         return [.. rules.RequiredChecks.Concat(snapshot.ClassicRequiredChecks).Distinct(StringComparer.Ordinal).Where(name => !reported.Contains(name))];
     }
 
+    /// <summary>Checks that have reported and are still running.</summary>
+    public static IReadOnlyList<string> RunningChecks(Snapshot snapshot) =>
+        [.. snapshot.Checks.Where(check => check.State is CheckState.Pending).Select(check => check.Name)];
+
     /// <summary>Checks still running, then the required ones that have not reported.</summary>
     public static IReadOnlyList<string> PendingChecks(Snapshot snapshot, Rules rules) =>
-        [.. snapshot.Checks.Where(check => check.State is CheckState.Pending).Select(check => check.Name), .. MissingChecks(snapshot, rules)];
+        [.. RunningChecks(snapshot), .. MissingChecks(snapshot, rules)];
 
     /// <summary>Checks still running, then the required ones that have not reported.</summary>
     public static IReadOnlyList<string> PendingChecks(Observation seen) =>
@@ -179,10 +186,26 @@ internal static class LandingModel
             return Unsettled(Reason.AutoMergeOff, $"auto-merge is off{ready}, so nothing will merge it");
         }
 
-        var pending = PendingChecks(seen);
-        return pending.Count > 0
-            ? Waiting(Reason.ChecksPending, $"{pending.Count} check(s) pending: {Names(pending)}")
-            : SettledState(seen);
+        return ChecksWaiting(seen) ?? SettledState(seen);
+    }
+
+    /// <summary>
+    /// The verdict while checks are outstanding, or null when none are. Running checks and required checks that have
+    /// not reported at all are named apart: a check that never starts is a different wait from one that is running.
+    /// </summary>
+    private static Verdict? ChecksWaiting(Observation seen)
+    {
+        var running = RunningChecks(seen.Snapshot);
+        var missing = MissingChecks(seen.Snapshot, seen.Rules);
+        if (running.Count > 0)
+        {
+            var unreported = missing.Count > 0 ? $"; {missing.Count} required check(s) not reported yet: {Names(missing)}" : string.Empty;
+            return Waiting(Reason.ChecksPending, $"{running.Count} check(s) pending: {Names(running)}{unreported}");
+        }
+
+        return missing.Count > 0
+            ? Waiting(Reason.ChecksNotReported, $"waiting for {missing.Count} required check(s) to report: {Names(missing)}")
+            : null;
     }
 
     /// <summary>A cause that stops the PR whatever else is still running.</summary>

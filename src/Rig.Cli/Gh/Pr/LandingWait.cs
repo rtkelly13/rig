@@ -41,10 +41,23 @@ internal sealed record Pace
 
     /// <summary>Consecutive failed reads of GitHub tolerated mid-wait. The very first read is never retried.</summary>
     public int MaxErrors { get; init; } = 5;
+
+    /// <summary>
+    /// How long required checks may go unreported, with nothing else running, before the progress line says they may never
+    /// have been dispatched.
+    /// </summary>
+    public TimeSpan StallHint { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>While nothing changes, the progress line is repeated this often so a long quiet wait still shows it is alive.</summary>
+    public TimeSpan Heartbeat { get; init; } = TimeSpan.FromMinutes(5);
 }
 
-/// <summary>What the wait is waiting on, reported whenever it changes.</summary>
-internal sealed record Tick(TimeSpan Elapsed, string Message, TimeSpan NextPoll);
+/// <summary>
+/// What the wait is waiting on, reported whenever it changes and every <see cref="Pace.Heartbeat"/> while it does not.
+/// <see cref="NextPoll"/> is the pause actually about to be taken; <see cref="Unchanged"/> is how long the state has stood
+/// still, zero on a line that reports a change.
+/// </summary>
+internal sealed record Tick(TimeSpan Elapsed, string Message, TimeSpan NextPoll, TimeSpan Unchanged = default);
 
 /// <summary>How the wait ended. <see cref="Last"/> is the last successful observation; null when GitHub was never read.</summary>
 internal sealed record WaitResult(Outcome Outcome, string Reason, string Message, TimeSpan Waited, int Polls, Observation? Last);
@@ -55,10 +68,15 @@ internal sealed class LandingWait(TimeProvider time, Sleeper sleep)
     /// <summary>An unsettled verdict is rechecked at least this often.</summary>
     private static readonly TimeSpan SettlePoll = TimeSpan.FromSeconds(5);
 
+    /// <summary>Why required checks may never report, as the stall hint names it.</summary>
+    private const string StallCauses =
+        "GitHub Actions may not have dispatched the run, see githubstatus.com, or no workflow on this branch produces the check";
+
     /// <summary>
     /// Polls until the PR merges, cannot land without someone acting, or <see cref="Pace.Timeout"/> passes. The gap between
     /// polls starts at <see cref="Pace.FirstPoll"/>, grows while nothing changes and resets when something does, so a
-    /// change is seen quickly and a long quiet wait costs few requests.
+    /// change is seen quickly and a long quiet wait costs few requests. A line is reported on each change and every
+    /// <see cref="Pace.Heartbeat"/> while nothing changes; neither the heartbeat nor the stall hint resets the gap.
     /// </summary>
     public async Task<WaitResult> RunAsync(Observer observe, Pace pace, Func<Tick, Task> report, CancellationToken cancellationToken)
     {
@@ -71,10 +89,15 @@ internal sealed class LandingWait(TimeProvider time, Sleeper sleep)
         Observation? last = null;
         Verdict? verdict = null;
         (string Reason, string Base, TimeSpan Since)? unsettled = null;
-        var shown = string.Empty;
+        (string Message, TimeSpan Since)? unreported = null;
+        string? lastSeen = null;
+        var (shownState, stateSince) = (string.Empty, TimeSpan.Zero);
+        var (shown, shownAt) = (string.Empty, TimeSpan.Zero);
         while (true)
         {
-            string message;
+            // The state is what the wait is waiting on; the message adds the stall hint, which is reported but does not
+            // count as a change, so its appearing neither resets the gap between polls nor restarts the unchanged clock.
+            string message, state;
             try
             {
                 var seen = await observe(cancellationToken).ConfigureAwait(false);
@@ -104,9 +127,15 @@ internal sealed class LandingWait(TimeProvider time, Sleeper sleep)
                     return new WaitResult(Outcome.Blocked, verdict.Reason, verdict.Message, at, polls, last);
                 }
 
-                message = unsettled is null
+                unreported = verdict.Reason != Reason.ChecksNotReported ? null
+                    : unreported?.Message == verdict.Message ? unreported : (verdict.Message, at);
+                lastSeen = unreported is { } quiet && at - quiet.Since >= pace.StallHint
+                    ? string.Create(CultureInfo.InvariantCulture, $"{verdict.Message} (none has reported in {pace.StallHint.TotalMinutes:0}m: {StallCauses})")
+                    : verdict.Message;
+                state = unsettled is null
                     ? verdict.Message
                     : string.Create(CultureInfo.InvariantCulture, $"{verdict.Message} (confirming for {pace.Settle.TotalSeconds:0}s before giving up)");
+                message = unsettled is null ? lastSeen : state;
             }
             catch (GitHubException problem)
             {
@@ -116,7 +145,7 @@ internal sealed class LandingWait(TimeProvider time, Sleeper sleep)
                     return new WaitResult(Outcome.Error, Reason.GitHubError, problem.Message, time.GetElapsedTime(start), polls, last);
                 }
 
-                message = $"GitHub read failed ({errors} in a row), retrying: {problem.Message}";
+                message = state = $"GitHub read failed ({errors} in a row), retrying: {problem.Message}";
             }
 
             var now = time.GetElapsedTime(start);
@@ -127,12 +156,12 @@ internal sealed class LandingWait(TimeProvider time, Sleeper sleep)
                 // If a non-zero timeout was configured, expiring before settling is an outcome of timeout.
                 return pace.Timeout == TimeSpan.Zero && verdict is not null && unsettled is not null
                     ? new WaitResult(Outcome.Blocked, verdict.Reason, verdict.Message, now, polls, last)
-                    : new WaitResult(Outcome.Timeout, verdict!.Reason, $"timed out; last seen: {verdict.Message}", now, polls, last);
+                    : new WaitResult(Outcome.Timeout, verdict!.Reason, $"timed out; last seen: {lastSeen}", now, polls, last);
             }
 
-            var changed = message != shown;
-            if (changed)
+            if (state != shownState)
             {
+                (shownState, stateSince) = (state, now);
                 delay = pace.FirstPoll;
             }
 
@@ -142,10 +171,15 @@ internal sealed class LandingWait(TimeProvider time, Sleeper sleep)
                 pause = SettlePoll;
             }
 
-            if (changed)
+            if (message != shown)
             {
                 await report(new Tick(now, message, pause)).ConfigureAwait(false);
-                shown = message;
+                (shown, shownAt) = (message, now);
+            }
+            else if (now - shownAt >= pace.Heartbeat)
+            {
+                await report(new Tick(now, message, pause, now - stateSince)).ConfigureAwait(false);
+                shownAt = now;
             }
 
             await sleep(pause, cancellationToken).ConfigureAwait(false);

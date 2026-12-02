@@ -219,14 +219,77 @@ public sealed class PrCommandTests
     }
 
     [Fact]
-    public async Task A_required_check_that_has_not_reported_yet_counts_as_pending()
+    public async Task A_required_check_that_has_not_reported_yet_is_waited_on_and_named_as_unreported()
     {
         var github = GitHub(0, new FakeLandingState { MergeState = "BLOCKED", Checks = [new("build")] }, Merged);
 
         var result = await Wait(github);
 
         Assert.Equal(0, result.Code);
-        Assert.Contains("1 check(s) pending: pr-title", result.Err, StringComparison.Ordinal);
+        Assert.Equal("octo/repo#7 [0:00] waiting for 1 required check(s) to report: pr-title (next look in 5s)\n", result.Err);
+    }
+
+    [Fact]
+    public async Task Only_unreported_checks_left_is_its_own_reason_and_still_counts_as_pending()
+    {
+        var github = GitHub(0, new FakeLandingState { MergeState = "BLOCKED", Checks = [new("build")] });
+
+        var result = await Wait(github, "--timeout", "0", "--json");
+
+        Assert.Equal(
+            (3, "checks_not_reported", "timed out; last seen: waiting for 1 required check(s) to report: pr-title"),
+            (result.Code, result.Json["reason"]!.GetValue<string>(), result.Json["message"]!.GetValue<string>()));
+        Assert.Equal(["pr-title"], result.Json["pending_checks"]!.AsArray().Select(check => check!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task Running_and_unreported_checks_are_named_apart()
+    {
+        var github = GitHub(0, new FakeLandingState { MergeState = "BLOCKED", Checks = [new("build", "PENDING")] });
+
+        var result = await Wait(github, "--timeout", "0", "--json");
+
+        Assert.Equal(
+            ("checks_pending", "timed out; last seen: 1 check(s) pending: build; 1 required check(s) not reported yet: pr-title"),
+            (result.Json["reason"]!.GetValue<string>(), result.Json["message"]!.GetValue<string>()));
+        Assert.Equal(["build", "pr-title"], result.Json["pending_checks"]!.AsArray().Select(check => check!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task Required_checks_unreported_for_five_minutes_get_a_dispatch_hint_that_keeps_the_backoff_and_reaches_the_timeout()
+    {
+        const string Hint = "waiting for 2 required check(s) to report: build, pr-title (none has reported in 5m: GitHub Actions may not "
+            + "have dispatched the run, see githubstatus.com, or no workflow on this branch produces the check)";
+        var github = GitHub(0, new FakeLandingState { MergeState = "BLOCKED", Checks = [] });
+
+        var result = await Wait(github, "--timeout", "12");
+
+        Assert.Equal(3, result.Code);
+        Assert.Equal($"octo/repo#7: TIMEOUT (checks_not_reported) after 12:00: timed out; last seen: {Hint}\n", result.Out);
+        Assert.Equal(
+            [
+                "octo/repo#7 [0:00] waiting for 2 required check(s) to report: build, pr-title (next look in 5s)",
+                $"octo/repo#7 [5:40] {Hint} (next look in 60s)",
+                $"octo/repo#7 [10:40] still {Hint} (unchanged for 10:40; next look in 60s)",
+            ],
+            result.Err.TrimEnd('\n').Split('\n'));
+        Assert.DoesNotContain(5, _time.Sleeps.Skip(1));
+    }
+
+    [Fact]
+    public async Task A_quiet_wait_repeats_its_line_every_five_minutes_with_the_real_gap_and_no_dispatch_hint_while_checks_run()
+    {
+        var github = GitHub(0, new FakeLandingState { MergeState = "BLOCKED", Checks = [new("build", "PENDING"), new("pr-title")] });
+
+        var result = await Wait(github, "--timeout", "12");
+
+        Assert.Equal(
+            [
+                "octo/repo#7 [0:00] 1 check(s) pending: build (next look in 5s)",
+                "octo/repo#7 [5:40] still 1 check(s) pending: build (unchanged for 5:40; next look in 60s)",
+                "octo/repo#7 [10:40] still 1 check(s) pending: build (unchanged for 10:40; next look in 60s)",
+            ],
+            result.Err.TrimEnd('\n').Split('\n'));
     }
 
     [Fact]
