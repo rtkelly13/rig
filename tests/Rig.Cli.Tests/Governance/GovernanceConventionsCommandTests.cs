@@ -173,7 +173,7 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
                 new Ran(0, $$"""{"nameWithOwner": "{{slug}}", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty),
                 "gh", "repo", "view", $"git@github.com:{slug}.git", "--json", "nameWithOwner,viewerPermission,isFork");
 
-    private void Checkout(string? workflow = "on: [pull_request]\njobs:\n  ci: {}\n")
+    private void Checkout(string? workflow = "on: [pull_request]\njobs:\n  ci:\n    steps:\n      - run: pnpm exec ls-lint\n")
     {
         _ = Directory.CreateDirectory(Path.Join(Repo, ".git"));
         if (workflow is not null)
