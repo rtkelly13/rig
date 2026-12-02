@@ -517,11 +517,34 @@ public static partial class RepoHygiene
                 .SelectMany(child => (IEnumerable<string>)[$"{relative}/{child.Name}", .. Below(child.Path, $"{relative}/{child.Name}")]);
     }
 
-    // Recursive keys other than "**" itself: each overlaps "**" wherever both reach.
-    private static IEnumerable<string> OverlappingGlobKeys(string content) =>
-        content.Contains("\n  \"**\":", StringComparison.Ordinal)
-            ? LsLintKey().Matches(content).Select(match => match.Groups["key"].Value).Where(name => name != "\"**\"" && name.Contains("**", StringComparison.Ordinal))
+    // Directory glob keys other than "**" itself: each overlaps "**" wherever both reach (e.g. "scripts/**" or "tools/*").
+    private static IEnumerable<string> OverlappingGlobKeys(string content)
+    {
+        YamlValue? loaded;
+        try
+        {
+            loaded = VaultYaml.Load(content);
+        }
+        catch (VaultYamlException)
+        {
+            return [];
+        }
+
+        if (loaded is not YamlMap config
+            || config.Entries.FirstOrDefault(entry => entry.Key is YamlString { Text: "ls" }).Value is not YamlMap ls)
+        {
+            return [];
+        }
+
+        var directoryKeys = ls.Entries
+            .Where(entry => entry.Value is YamlMap && entry.Key is YamlString)
+            .Select(entry => ((YamlString)entry.Key).Text)
+            .ToList();
+
+        return directoryKeys.Contains("**", StringComparer.Ordinal)
+            ? directoryKeys.Where(name => name != "**" && name.Contains('*', StringComparison.Ordinal)).Select(name => $"\"{name}\"")
             : [];
+    }
 
     /// <summary>
     /// Flags a repo with both a Renovate config and Dependabot version updates: <c>NO_RENOVATE</c>,
@@ -687,10 +710,6 @@ public static partial class RepoHygiene
 
     [GeneratedRegex(@"\{[^{}]*\}", RegexOptions.CultureInvariant)]
     private static partial Regex EditorconfigBraceGroup();
-
-    // A key directly under `ls:`, quoted or bare.
-    [GeneratedRegex(@"(?m)^  (?<key>""[^""\n]+""|[^\s#""][^:\n]*):", RegexOptions.CultureInvariant)]
-    private static partial Regex LsLintKey();
 
     [GeneratedRegex("^[0-9a-fA-F]{40}$", RegexOptions.CultureInvariant)]
     private static partial Regex HexSha();

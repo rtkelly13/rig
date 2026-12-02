@@ -275,7 +275,7 @@ public sealed class RepoHygieneTests : IDisposable
         _ = _root.Folder("app/scripts/tools/deep");
         _ = _root.Folder("app/scripts/__pycache__");
         _ = _root.Folder("app/scripts/node_modules/pkg");
-        Put(".ls-lint.yml", RepoHygiene.RenderLsLintConfig([], [".cs"], []) + "  \"scripts/**\":\n    .cs: regex:.*\n");
+        Put(".ls-lint.yml", RepoHygiene.RenderLsLintConfig([], [".cs"], []).Replace("\nignore:\n", "\n  \"scripts/**\":\n    .cs: regex:.*\n\nignore:\n", StringComparison.Ordinal));
 
         var overlapping = RepoHygiene.InspectLsLint(Repo, policy, "app");
 
@@ -291,6 +291,12 @@ public sealed class RepoHygieneTests : IDisposable
         Assert.Contains("\n  \"scripts/tools/deep\":\n", config, StringComparison.Ordinal);
         Assert.DoesNotContain("__pycache__", config, StringComparison.Ordinal);
         Assert.True(RepoHygiene.InspectLsLint(Repo, policy, "app").IsAligned);
+
+        // Single-quoted catch-all and single-star directory globs overlap too.
+        Put(".ls-lint.yml", "ls:\n  .sh: exists:0\n  .*.sh: exists:0\n  .ps1: exists:0\n  .*.ps1: exists:0\n  '**':\n    .sh: exists:0\n    .*.sh: exists:0\n    .ps1: exists:0\n    .*.ps1: exists:0\n  \"tools/*\":\n    .cs: regex:.*\n");
+        var singleStar = RepoHygiene.InspectLsLint(Repo, policy, "app");
+        Assert.Equal("OVERLAPPING_GLOBS", singleStar.Status);
+        Assert.Equal("\"tools/*\" overlaps \"**\": ls-lint picks one at random each run", singleStar.Reason);
     }
 
     [Fact]
@@ -334,7 +340,7 @@ public sealed class RepoHygieneTests : IDisposable
     [Fact]
     public void A_package_script_that_runs_ls_lint_counts_and_one_that_does_not_is_ignored()
     {
-        Put("package.json", """{"scripts": {"lint": "biome check .", "lint:fs": "ls-lint", "lint:fs:fix": "echo"}}""");
+        Put("package.json", """{"scripts": {"lint": "biome check .", "lint:fs": "ls-lint", "lint:fs:warn": "ls-lint --warn", "lint:fs:fix": "echo"}}""");
         Put(".github/workflows/ci.yml", """
             on: pull_request
             jobs:
@@ -344,6 +350,12 @@ public sealed class RepoHygieneTests : IDisposable
               fix:
                 steps:
                   - run: pnpm lint:fs:fix
+              script-warned:
+                steps:
+                  - run: pnpm lint:fs:warn
+              installed-only:
+                steps:
+                  - run: npm install --ignore-scripts --save-dev @ls-lint/ls-lint
               files:
                 steps:
                   - run: pnpm run lint:fs
@@ -395,22 +407,38 @@ public sealed class RepoHygieneTests : IDisposable
                 needs: lint
                 steps:
                   - run: echo docs
+              cancelled-only:
+                if: ${{ cancelled() }}
+                needs: lint
+                steps:
+                  - env:
+                      NEEDS_JSON: ${{ toJSON(needs) }}
+                    run: echo cancelled
+              no-propagation:
+                if: always()
+                needs: lint
+                steps:
+                  - run: echo all passed
               tests:
                 if: always()
                 needs: [build]
                 steps:
-                  - run: echo tests
+                  - env:
+                      NEEDS_JSON: ${{ toJSON(needs) }}
+                    run: echo tests
               check:
                 name: ci
                 if: ${{ !cancelled() }}
                 needs: [lint, tests]
                 steps:
-                  - run: echo all passed
+                  - env:
+                      NEEDS_JSON: ${{ toJSON(needs) }}
+                    run: dotnet run scripts/require-jobs-succeeded.cs
               release:
                 if: always() && github.ref == 'refs/heads/main'
                 needs: check
                 steps:
-                  - run: echo release
+                  - run: test "${{ needs.check.result }}" = "success"
             """);
 
         Assert.Equal(["lint", "ci", "release"], CheckNames.LsLintCheckNames(Repo));
@@ -419,6 +447,8 @@ public sealed class RepoHygieneTests : IDisposable
         RepoHygiene.AlignLsLint(Repo, policy, "app", dryRun: false);
         Assert.True(RepoHygiene.InspectLsLint(Repo, policy, "app").IsAligned);
         Assert.Equal("NOT_REQUIRED", RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["docs"]}}"""), "app").Status);
+        Assert.Equal("NOT_REQUIRED", RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["no-propagation"]}}"""), "app").Status);
+        Assert.Equal("NOT_REQUIRED", RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["cancelled-only"]}}"""), "app").Status);
     }
 
     [Fact]

@@ -251,9 +251,10 @@ public static partial class CheckNames
     /// workflow that <c>needs</c> one of those and still runs after a failure, as an aggregate gate does.
     /// </summary>
     /// <remarks>
-    /// A dependent without <c>always()</c> or <c>cancelled()</c> in its <c>if:</c> is skipped when ls-lint fails, and
-    /// GitHub counts a skipped required check as passing, so it is not a gate. Whether a gate that does run then fails on
-    /// a failed need is up to its steps, which this does not read; the estate's gates check every result.
+    /// A dependent without <c>always()</c> or <c>!cancelled()</c> in its <c>if:</c> is skipped when ls-lint fails, and
+    /// GitHub counts a skipped required check as passing, so it is not a gate. A gate that does run must also inspect
+    /// <c>needs</c> in a failing step (such as <c>toJSON(needs)</c> or <c>needs.&lt;job&gt;.result</c>) to propagate a
+    /// failed dependency.
     /// </remarks>
     public static IReadOnlyList<string> LsLintCheckNames(string repoPath) =>
     [
@@ -267,7 +268,7 @@ public static partial class CheckNames
     {
         var linting = jobs.Where(job => Steps(job.Body).Any(step => FailsWithLsLint(step, scripts))).ToList();
         var failing = linting.Select(job => job.Id).ToHashSet(StringComparer.Ordinal);
-        var gates = jobs.Where(job => RunsAfterFailure(job.Body)).ToList();
+        var gates = jobs.Where(job => RunsAfterFailure(job.Body) && PropagatesNeedFailure(job.Body)).ToList();
         var added = Widen(failing, gates);
         return [.. linting.Select(job => job.Name), .. added.Select(job => job.Name)];
 
@@ -284,17 +285,20 @@ public static partial class CheckNames
     // @ls-lint/ls-lint`) or a package manager running one of the scripts that run it.
     private static bool RunsLsLint(string step, IReadOnlyList<string> scripts) =>
         step.Contains("ls-lint/action@", StringComparison.Ordinal)
-        || step.Contains("@ls-lint/ls-lint", StringComparison.Ordinal)
+        || LsLintPackageExec().IsMatch(step)
         || LsLintCommand().IsMatch(step)
         || scripts.Any(script => Regex.IsMatch(step, $@"\b(?:pnpm|npm|yarn|bun)(?:\s+run)?\s+{Regex.Escape(script)}(?![\w:-])", RegexOptions.CultureInvariant));
 
-    // The root package.json scripts whose command runs ls-lint; none when there is no readable package.json.
+    // The root package.json scripts whose command runs ls-lint without `--warn`; none when there is no readable package.json.
     private static IReadOnlyList<string> LsLintScripts(string repoPath)
     {
         try
         {
             return JsonNode.Parse(File.ReadAllText(Path.Join(repoPath, "package.json")))?["scripts"] is JsonObject scripts
-                ? [.. scripts.Where(pair => pair.Value is JsonValue value && value.TryGetValue<string>(out var command) && LsLintCommand().IsMatch(command)).Select(pair => pair.Key)]
+                ? [.. scripts.Where(pair => pair.Value is JsonValue value
+                    && value.TryGetValue<string>(out var command)
+                    && LsLintCommand().IsMatch(command)
+                    && !command.Contains("--warn", StringComparison.Ordinal)).Select(pair => pair.Key)]
                 : [];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
@@ -307,11 +311,48 @@ public static partial class CheckNames
     [GeneratedRegex(@"(?<![\w@/.-])ls-lint(?![\w/.-])", RegexOptions.CultureInvariant)]
     private static partial Regex LsLintCommand();
 
+    // Package runners executing `@ls-lint/ls-lint` (not `npm install @ls-lint/ls-lint`).
+    [GeneratedRegex(@"\b(?:pnpm\s+dlx|npx|bunx|yarn\s+dlx)\b[^\n]*@ls-lint/ls-lint\b", RegexOptions.CultureInvariant)]
+    private static partial Regex LsLintPackageExec();
+
     // Whether a job's `if:` keeps it running after a job it needs fails: `always()`, or `!cancelled()`.
     private static bool RunsAfterFailure(YamlValue job) =>
         job is YamlMap body
         && Lookup(body, "if") is YamlString { Text: var condition }
-        && (condition.Contains("always()", StringComparison.Ordinal) || condition.Contains("cancelled()", StringComparison.Ordinal));
+        && RunsAfterFailureCondition().IsMatch(condition);
+
+    [GeneratedRegex(@"(?:!\s*cancelled\(\)|\balways\(\))", RegexOptions.CultureInvariant)]
+    private static partial Regex RunsAfterFailureCondition();
+
+    // Whether a gate job has a failing step (or job env + step) that inspects `needs` (e.g. `toJSON(needs)` or `needs.*.result`).
+    private static bool PropagatesNeedFailure(YamlValue job)
+    {
+        var steps = Steps(job).Where(step => !IsTrue(Lookup(step, "continue-on-error"))).ToList();
+        if (steps.Count == 0)
+        {
+            return false;
+        }
+
+        if (job is YamlMap body && Lookup(body, "env") is { } jobEnv && ReferencesNeeds(jobEnv))
+        {
+            return true;
+        }
+
+        return steps.Any(step =>
+            ((IEnumerable<YamlValue?>)[Lookup(step, "run"), Lookup(step, "env"), Lookup(step, "with"), Lookup(step, "if")])
+            .Any(value => value is not null && ReferencesNeeds(value)));
+
+        static bool ReferencesNeeds(YamlValue value) => value switch
+        {
+            YamlString { Text: var text } => NeedsReference().IsMatch(text),
+            YamlMap map => map.Entries.Any(entry => ReferencesNeeds(entry.Value)),
+            YamlList list => list.Items.Any(ReferencesNeeds),
+            _ => false,
+        };
+    }
+
+    [GeneratedRegex(@"\btoJSON\s*\(\s*needs\s*\)|\bneeds\.", RegexOptions.CultureInvariant)]
+    private static partial Regex NeedsReference();
 
     // The job ids a job's `needs:` names, as a list or a single id.
     private static IEnumerable<string> Needs(YamlValue job) =>
