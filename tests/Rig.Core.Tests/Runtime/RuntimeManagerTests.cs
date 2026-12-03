@@ -83,8 +83,10 @@ public sealed class RuntimeManagerTests : IDisposable
         Assert.Equal(
             [Path.Join(copy, "src", "Rig.Cli"), Path.Join(copy, "src", "Rig.Paket")],
             tools.Calls.Where(call => call.Argv is ["dotnet", "publish", ..]).Select(call => call.Argv[2]));
+        // rig is published ReadyToRun for this machine, still framework-dependent; the sidecar stays plain IL.
         Assert.Contains(tools.Calls, call => call.Argv.SequenceEqual(
-            ["dotnet", "publish", Path.Join(copy, "src", "Rig.Cli"), "-c", "Release", "-o", Path.Join(copy, "rig"), "-m:2", "-v", "q"]));
+            ["dotnet", "publish", Path.Join(copy, "src", "Rig.Cli"), "-c", "Release", "-r", System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier,
+                "--self-contained", "false", "-p:PublishReadyToRun=true", "-o", Path.Join(copy, "rig"), "-m:2", "-v", "q"]));
         Assert.Contains(tools.Calls, call => call.Argv.SequenceEqual(
             ["dotnet", "publish", Path.Join(copy, "src", "Rig.Paket"), "-c", "Release", "-o", Path.Join(copy, "rig", "paket"), "-m:2", "-v", "q"]));
         // Paket's restore targets run the paket local tool, so the copy restores its tools before the first publish.
@@ -117,15 +119,39 @@ public sealed class RuntimeManagerTests : IDisposable
     }
 
     [Fact]
+    public void A_ready_to_run_publish_that_fails_falls_back_to_plain_il_and_says_why()
+    {
+        var repo = NewRepo();
+        var sha = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        var tools = new Tools(_system)
+        {
+            Fails = request => request.Argv.Contains("-p:PublishReadyToRun=true", StringComparer.Ordinal),
+            FailureOutput = "error NETSDK1094: Unable to optimize assemblies for performance",
+        };
+        var said = new List<string>();
+
+        var result = Manager(tools).Install(repo, "HEAD", fetch: false, said.Add);
+
+        var copy = Path.Join(Root, sha[..RuntimeManager.ShortShaLength]);
+        Assert.True(result.Changed);
+        Assert.Equal(
+            [RuntimeManager.ReadyToRunPublish(copy, "Rig.Cli"), RuntimeManager.PlainPublish(copy, "Rig.Cli")],
+            tools.Calls.Where(call => call.Argv is ["dotnet", "publish", ..]).Select(call => call.Argv));
+        Assert.Contains(
+            "ReadyToRun publish of Rig.Cli failed (1), so it is published without it: error NETSDK1094: Unable to optimize assemblies for performance",
+            said);
+    }
+
+    [Fact]
     public void A_copy_whose_rig_does_not_publish_is_removed_and_never_current()
     {
         var repo = NewRepo();
-        _ = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
+        var sha = Commit(repo, new Dictionary<string, string> { ["app.txt"] = "1\n" });
         var tools = new Tools(_system) { Fails = request => request.Argv[0] == "dotnet" };
 
         var error = Assert.Throws<RuntimeInstallException>(() => Manager(tools).Install(repo, "HEAD", fetch: false));
 
-        Assert.Contains("dotnet publish", error.Message, StringComparison.Ordinal);
+        Assert.StartsWith(string.Join(' ', RuntimeManager.PlainPublish(Path.Join(Root, sha[..RuntimeManager.ShortShaLength]), "Rig.Cli")), error.Message, StringComparison.Ordinal);
         Assert.Null(Manager(tools).ReadState().Current);
         Assert.Empty(Directory.EnumerateFileSystemEntries(Root));
     }
