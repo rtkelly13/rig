@@ -45,9 +45,12 @@ and coding standards live in each child repository's localized `AGENTS.md`.
 
    ```
    mcp__open-knowledge__skills({ cwd: "/Users/ryankelly/code/personal/obsidian-vault" })
-   mcp__open-knowledge__skills({ cwd: "…", name: "efcore-patterns" })
+   mcp__open-knowledge__skills({ cwd: "/Users/ryankelly/code/personal/obsidian-vault", name: "efcore-patterns" })
    ```
 
-   List, then read the one that matches. Do not re-derive guidance a skill already covers, and do
+   List, then read the one that matches. The library always comes from the vault's **main checkout**,
+   even inside a vault worktree: the one shared OpenKnowledge server is bound to it and does not
+   serve other roots. Load a worktree's copy only when asked to, by reading
+   `<worktree>/.agents/skills/<name>/SKILL.md` directly. Do not re-derive guidance a skill already covers, and do
    not re-add a domain skill to `shared-utilities` to make it reachable — see
    `shared-utilities/docs/adr/0019-skills-split-between-harness-baseline-and-vault-library.md`.
