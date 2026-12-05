@@ -84,7 +84,10 @@ def test_gallery_renders_self_contained_html(template: str) -> None:
     assert html.startswith("<!DOCTYPE html>")
     assert "<style>" in html
     assert "<link" not in html
-    assert "<script" not in html
+    # The one script is inline: it applies the theme saved under `rig:theme` before first paint.
+    assert "<script src" not in html
+    assert html.count("<script") == 1
+    assert 'data-theme="sketch"' in html
     # CSS is inlined from gallery.css rather than linked.
     assert "--ds-surface-base" in html  # design-system token
 

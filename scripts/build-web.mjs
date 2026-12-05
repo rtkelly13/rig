@@ -49,6 +49,7 @@ const assets = [
   ['@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2', 'display.woff2'],
   ['@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2', 'mono.woff2'],
   ['@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2', 'mono-bold.woff2'],
+  ['@rtkelly-labs/design-system/dist/fonts/SymbolsNerdFontMono-Regular.woff2', 'symbols.woff2'],
   ['@fontsource-variable/inter/LICENSE', 'inter.LICENSE.txt'],
   ['@fontsource-variable/space-grotesk/LICENSE', 'display.LICENSE.txt'],
   ['@fontsource/ibm-plex-mono/LICENSE', 'mono.LICENSE.txt'],
