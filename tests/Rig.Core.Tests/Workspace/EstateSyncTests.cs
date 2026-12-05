@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using CsCheck;
+using FsCheck.Fluent;
 using Rig.Core.Roots;
 using Rig.Core.Workspace;
 
@@ -156,11 +156,13 @@ public sealed class EstateSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task Syncing_twice_changes_nothing_and_lists_the_present_projects()
-    {
-        var gen = Gen.Select(Gen.Int[0, 5], Gen.Bool, Gen.Bool, Gen.Bool).Array[0, 6];
-        await gen.SampleAsync(CheckAsync, iter: 20, threads: 1);
-    }
+    public void Syncing_twice_changes_nothing_and_lists_the_present_projects() =>
+        Properties.Int(0, 5).Zip(Properties.Bool).Zip(Properties.Bool.Zip(Properties.Bool))
+            .Convert(
+                project => (Name: project.Item1.Item1, Org: project.Item1.Item2, Enabled: project.Item2.Item1, Cloned: project.Item2.Item2),
+                project => ((project.Name, project.Org), (project.Enabled, project.Cloned)))
+            .ArrayOf(0, 6)
+            .Check(CheckAsync, cases: 20);
 
     private static async Task CheckAsync((int Name, bool Org, bool Enabled, bool Cloned)[] projects)
     {

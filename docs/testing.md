@@ -10,7 +10,7 @@ Which style of test to write, and how to measure whether a test is any good.
 - **No patching.** Reaching into a type to swap its behaviour is a sign that a port is missing; add the port instead.
 - **Adapter tests stay separate.** Each Win32/UIA adapter keeps its own tests, against fakes on Linux CI.
 - **Pure logic gets table and property tests.** Planners, parsers and scorers are covered by small table-driven or
-  CsCheck tests. They are cheap and need no fakes.
+  FsCheck tests. They are cheap and need no fakes.
 - **Every test can fail.** A test that cannot fail, or that greps source text, is deleted.
 - **Gates are tested by their refusals.** Each safety gate has a test that the unsafe path is refused.
 
@@ -31,7 +31,7 @@ Size follows from this. The suite should be smaller than the code it covers and 
 
 | Style | Pins | Write one when | Lives in |
 |:------|:-----|:---------------|:---------|
-| **Property** (CsCheck) | An invariant of an algorithm, for every input | The code is pure and the rule holds across a domain: tiling, round-trips, idempotence, symmetry, agreement with an oracle | `*PropertyTests.cs` beside the example tests |
+| **Property** (FsCheck) | An invariant of an algorithm, for every input | The code is pure and the rule holds across a domain: tiling, round-trips, idempotence, symmetry, agreement with an oracle | `*PropertyTests.cs` beside the example tests |
 | **Example** | One concrete case | A specific regression, an edge the generator won't find, or mechanics below the level of a rule | `*Tests.cs` |
 
 Scenarios worth reading as a spec are Gherkin, run through Reqnroll ([BDD specs](development.md#bdd-specs-testsrigspecs)).
@@ -44,7 +44,7 @@ global `using Xunit` and aggressive parallel collections, so a new project needs
 
 | Project | Pins |
 |:--|:--|
-| `Rig.Core.Tests` | `Rig.Core` behaviour, with CsCheck properties beside the example tests |
+| `Rig.Core.Tests` | `Rig.Core` behaviour, with FsCheck properties beside the example tests |
 | `Rig.Cli.Tests` | command parsing and output |
 | `Rig.Web.Tests` | ASP.NET routes, MCP, the SPA assets and the design-token rules |
 | `Rig.Web.BrowserTests` | the SPA in headless Chromium (Playwright), both themes; needs `playwright.ps1 install chromium` |

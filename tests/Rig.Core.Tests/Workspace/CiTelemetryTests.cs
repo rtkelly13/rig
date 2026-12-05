@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using CsCheck;
 using Rig.Core.Tests.Fakes;
 using Rig.Core.Workspace;
 
@@ -117,9 +116,12 @@ public sealed class CiTelemetryTests
 
     [Fact]
     public void Billable_seconds_are_never_less_than_wall_seconds() =>
-        Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 0, 20], Gen.Int[0, 100_000]).Sample((name, seconds) =>
+        Properties.Check(Properties.OneOf(AlphaNumeric).ArrayOf(0, 20), Properties.Int(0, 100_000), (letters, seconds) =>
         {
+            var name = new string(letters);
             var job = new JobTelemetry(1, name, CiTelemetry.InferRunner(name), seconds);
-            return job.BillableSeconds >= job.DurationSeconds && job.BillableSeconds == seconds * CiTelemetry.Multiplier(job.Runner);
+            Assert.True(job.BillableSeconds >= job.DurationSeconds && job.BillableSeconds == seconds * CiTelemetry.Multiplier(job.Runner));
         });
+
+    private static readonly char[] AlphaNumeric = [.. "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
 }

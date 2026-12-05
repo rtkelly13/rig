@@ -34,7 +34,7 @@ The others are well-known results, but check them before quoting.
 A test has two independent properties: its **style**, which is how it is written, and its
 **size**, which is the resources it actually uses at runtime.
 
-- **Style** is example or property (CsCheck), or a Gherkin scenario (Reqnroll).
+- **Style** is example or property (FsCheck), or a Gherkin scenario (Reqnroll).
 - **Size** follows Google's definitions:
   - **small**: one process, with no subprocess, filesystem write or socket;
   - **medium**: subprocesses, filesystem writes or localhost sockets;

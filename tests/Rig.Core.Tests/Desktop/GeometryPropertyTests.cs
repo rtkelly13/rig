@@ -1,4 +1,5 @@
-using CsCheck;
+using FsCheck;
+using FsCheck.Fluent;
 using Rig.Core.Desktop;
 using Rig.Core.Screens;
 
@@ -14,24 +15,29 @@ public sealed class GeometryPropertyTests
     private const int Grid = 12;
 
     // Every slot of one layout; two-thirds overlaps by design, so is left out.
-    private static readonly Gen<PlacementLayout[]> Tilings = Gen.OneOf(
-        Gen.Const(Tiling("full")),
-        Gen.Const(Tiling("halves", "vertical")),
-        Gen.Const(Tiling("halves", "horizontal")),
-        Gen.Const(Tiling("thirds")),
-        Gen.Const(Tiling("quarters")),
-        Gen.Int[1, 8].Select(count => Tiling("columns", count: count)));
+    private static readonly Arbitrary<PlacementLayout[]> Tilings = Properties.OneOf(
+    [
+        Tiling("full"),
+        Tiling("halves", "vertical"),
+        Tiling("halves", "horizontal"),
+        Tiling("thirds"),
+        Tiling("quarters"),
+        .. Enumerable.Range(1, 8).Select(count => Tiling("columns", count: count)),
+    ]);
 
-    private static readonly Gen<Rect> Screens = Gen.Select(Gen.Int[-8000, 8000], Gen.Int[-8000, 8000], Gen.Int[1, 8000], Gen.Int[1, 8000], (left, top, width, height) => new Rect(left, top, width, height));
+    private static readonly Arbitrary<Rect> Screens = Properties.Int(-8000, 8000).Zip(Properties.Int(-8000, 8000)).Zip(Properties.Int(1, 8000).Zip(Properties.Int(1, 8000)))
+        .Convert(
+            sides => new Rect(sides.Item1.Item1, sides.Item1.Item2, sides.Item2.Item1, sides.Item2.Item2),
+            rect => ((rect.Left, rect.Top), (rect.Width, rect.Height)));
 
-    // Rectangles on a 12x12 grid of the unit square, so a brute-force cell count is exact.
-    private static readonly Gen<UnitRect> GridRects = Gen.Select(Gen.Int[0, Grid - 1], Gen.Int[0, Grid - 1], Gen.Int[1, Grid], Gen.Int[1, Grid])
-        .Where((x, y, w, h) => x + w <= Grid && y + h <= Grid)
-        .Select((x, y, w, h) => new UnitRect(new(x, Grid), new(y, Grid), new(w, Grid), new(h, Grid)));
+    // Rectangles on a 12x12 grid of the unit square, so a brute-force cell count is exact. Kept as cells (left, top,
+    // then width, height) so they shrink; GridRect turns one into the rectangle.
+    private static readonly Arbitrary<((int, int), (int, int))> GridCells = Properties.Int(0, Grid - 1).Zip(Properties.Int(0, Grid - 1)).Zip(Properties.Int(1, Grid).Zip(Properties.Int(1, Grid)))
+        .Filter(cells => cells.Item1.Item1 + cells.Item2.Item1 <= Grid && cells.Item1.Item2 + cells.Item2.Item2 <= Grid);
 
     [Fact]
     public void Every_layout_tiles_the_screen_exactly() =>
-        Tilings.Sample(slots =>
+        Tilings.Check(slots =>
         {
             var rects = slots.Select(slot => Geometry.NormalizedPlacementRect(new(1, slot))).ToList();
 
@@ -41,8 +47,9 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Splitting_a_slot_tiles_that_slot_exactly() =>
-        Gen.Select(Tilings.SelectMany(slots => Gen.Int[0, slots.Length - 1].Select(index => slots[index])), Tilings).Sample((outer, inner) =>
+        Properties.Check(Tilings, Properties.Int(0, 7), Tilings, (slots, pick, inner) =>
         {
+            var outer = slots[pick % slots.Length];
             var parent = Geometry.NormalizedPlacementRect(new(1, outer));
             var children = inner.Select(split => Geometry.NormalizedPlacementRect(new(1, outer, split))).ToList();
 
@@ -60,8 +67,9 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Pixel_slots_partition_the_screen_with_no_gap_or_overlap() =>
-        Gen.Select(Screens, Tilings).Where((screen, slots) => screen.Width >= slots.Length && screen.Height >= slots.Length).Sample((screen, slots) =>
+        Screens.Zip(Tilings).Filter(pair => pair.Item1.Width >= pair.Item2.Length && pair.Item1.Height >= pair.Item2.Length).Check(pair =>
         {
+            var (screen, slots) = pair;
             var rects = slots.Select(slot => Geometry.LayoutRect(screen, slot)).ToList();
 
             Assert.All(rects, rect => Assert.True(rect.Width > 0 && rect.Height > 0 && Contains(screen, rect)));
@@ -77,7 +85,7 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Pixel_and_share_layouts_agree_when_the_screen_divides_evenly() =>
-        Gen.Select(Tilings, Gen.Int[1, 40], Gen.Int[-4000, 4000]).Sample((slots, multiple, origin) =>
+        Properties.Check(Tilings, Properties.Int(1, 40), Properties.Int(-4000, 4000), (slots, multiple, origin) =>
         {
             var side = Lcm(slots.Length, 2) * multiple;
             var screen = new Rect(origin, -origin, side, side);
@@ -91,15 +99,25 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Coverage_matches_a_brute_force_cell_count() =>
-        GridRects.List[0, 6].Sample(rects => Assert.Equal(CellCount(rects), Geometry.CoverageSummary(rects)));
+        GridCells.ArrayOf(0, 6).Check(cells =>
+        {
+            List<UnitRect> rects = [.. cells.Select(GridRect)];
+
+            Assert.Equal(CellCount(rects), Geometry.CoverageSummary(rects));
+        });
 
     [Fact]
     public void Coverage_ignores_window_order() =>
-        GridRects.List[1, 6].Sample(rects => Assert.Equal(Geometry.CoverageSummary(rects), Geometry.CoverageSummary([.. Enumerable.Reverse(rects)])));
+        GridCells.ArrayOf(1, 6).Check(cells =>
+        {
+            List<UnitRect> rects = [.. cells.Select(GridRect)];
+
+            Assert.Equal(Geometry.CoverageSummary(rects), Geometry.CoverageSummary([.. Enumerable.Reverse(rects)]));
+        });
 
     [Fact]
     public void Similarity_is_symmetric_bounded_and_one_only_for_the_same_rect() =>
-        Gen.Select(Screens, Screens).Sample((a, b) =>
+        Properties.Check(Screens, Screens, (a, b) =>
         {
             var score = Geometry.RectSimilarity(a, b);
 
@@ -111,7 +129,7 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Similarity_is_unchanged_by_moving_both_rects_together() =>
-        Gen.Select(Screens, Screens, Gen.Int[-5000, 5000], Gen.Int[-5000, 5000]).Sample((a, b, dx, dy) =>
+        Properties.Check(Screens, Screens, Properties.Int(-5000, 5000), Properties.Int(-5000, 5000), (a, b, dx, dy) =>
             Assert.Equal(
                 Geometry.RectSimilarity(a, b),
                 Geometry.RectSimilarity(a with { Left = a.Left + dx, Top = a.Top + dy }, b with { Left = b.Left + dx, Top = b.Top + dy }),
@@ -119,11 +137,11 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Rects_that_merely_touch_are_not_similar() =>
-        Gen.Select(Screens, Gen.Int[0, 4000]).Sample((a, gap) => Assert.Equal(0.0, Geometry.RectSimilarity(a, a with { Left = a.Right + gap })));
+        Properties.Check(Screens, Properties.Int(0, 4000), (a, gap) => Assert.Equal(0.0, Geometry.RectSimilarity(a, a with { Left = a.Right + gap })));
 
     [Fact]
     public void Columns_are_the_most_that_fit_and_never_fewer_than_one() =>
-        Gen.Select(Gen.Int[0, 20_000], Gen.Int[1, 5000].Nullable()).Sample((width, minWidth) =>
+        Properties.Check(Properties.Int(0, 20_000), Properties.Int(1, 5000).Nullable(), (width, minWidth) =>
         {
             var columns = Geometry.ColumnsForWidth(width, minWidth);
             var floor = minWidth ?? Geometry.DefaultColumnMinWidth;
@@ -134,8 +152,11 @@ public sealed class GeometryPropertyTests
 
     [Fact]
     public void Wider_screens_never_hold_fewer_columns() =>
-        Gen.Select(Gen.Int[0, 20_000], Gen.Int[0, 20_000], Gen.Int[1, 5000]).Sample((a, b, minWidth) =>
+        Properties.Check(Properties.Int(0, 20_000), Properties.Int(0, 20_000), Properties.Int(1, 5000), (a, b, minWidth) =>
             Assert.True(Geometry.ColumnsForWidth(Math.Min(a, b), minWidth) <= Geometry.ColumnsForWidth(Math.Max(a, b), minWidth)));
+
+    private static UnitRect GridRect(((int, int), (int, int)) cells) =>
+        new(new(cells.Item1.Item1, Grid), new(cells.Item1.Item2, Grid), new(cells.Item2.Item1, Grid), new(cells.Item2.Item2, Grid));
 
     private static PlacementLayout[] Tiling(string mode, string? orientation = null, int? count = null)
     {
