@@ -33,9 +33,9 @@ function App() {
   const [legacyError, setLegacyError] = useState('');
   const [theme, setTheme] = useState(() => {
     try {
-      return localStorage.getItem('rig:theme') === 'sketch' ? 'sketch' : 'midnight';
+      return localStorage.getItem('rig:theme') === 'midnight' ? 'midnight' : 'sketch';
     } catch {
-      return 'midnight';
+      return 'sketch';
     }
   });
   const launcher = useRef<HTMLDialogElement>(null);
