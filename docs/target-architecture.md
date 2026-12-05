@@ -67,8 +67,8 @@ The rules that follow from this:
 ## Layering
 
 References point down this stack and never up or sideways. They are project references, and
-`tests/Rig.Architecture.Tests` enforces the namespace rules inside a project: NetArchTest for what a namespace may
-reference, ArchUnitNET for cycles:
+`tests/Rig.Architecture.Tests` enforces the namespace rules inside a project with ArchUnitNET: what a namespace may
+reference, and cycles:
 
 1. **Composition roots**: `src/Rig.Cli/Program.cs` for `rig`, and `Rig.Web.RigWebHost` for the web host (each route
    group is a static `Map` it calls). These are the

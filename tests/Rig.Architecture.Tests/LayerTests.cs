@@ -1,6 +1,3 @@
-using NetArchTest.Rules;
-using Rig.Core;
-
 namespace Rig.Architecture.Tests;
 
 /// <summary>
@@ -10,8 +7,6 @@ namespace Rig.Architecture.Tests;
 /// </summary>
 public sealed class LayerTests
 {
-    private static readonly System.Reflection.Assembly Core = typeof(ExitCode).Assembly;
-
     [Theory]
     [InlineData("Spectre.Console")]
     [InlineData("System.CommandLine")]
@@ -20,63 +15,36 @@ public sealed class LayerTests
     [InlineData("Rig.Web")]
     public void Core_does_not_depend_on_presentation(string presentation)
     {
-        var result = Types.InAssembly(Core).ShouldNot().HaveDependencyOn(presentation).GetResult();
+        var offenders = Compiled.CoreDependenciesOn(presentation);
 
-        Assert.True(result.IsSuccessful, Offenders(result));
+        Assert.True(offenders.Count == 0, string.Join(", ", offenders));
     }
 
     [Fact]
     public void Core_types_live_under_the_core_namespace()
     {
-        // Coverage runs add coverlet's tracker types, and the compiler adds types such as <>z__ReadOnlyArray
-        // for collection expressions and <PrivateImplementationDetails> structs (unmarked) for static arrays; none is rig's.
-        // Types nested in those, such as <>z__ReadOnlySingleElementList`1/Enumerator, are the compiler's too.
-        // CsWin32 generates its interop into Windows.Win32, internal, and offers no way to move it; types nested
-        // in it have no namespace of their own.
-        var result = Types.InAssembly(Core)
-            .That().DoNotResideInNamespaceStartingWith("Coverlet")
-            .And().MeetCustomRule(new NotGeneratedInterop())
-            .And().MeetCustomRule(new NotCompilerOwned())
-            .And().DoNotHaveNameStartingWith("__StaticArrayInitTypeSize")
-            .Should().ResideInNamespaceStartingWith("Rig.Core")
-            .GetResult();
+        // Coverage runs add coverlet's tracker types, which are not rig's. CsWin32 generates its interop into
+        // Windows.Win32, internal, and offers no way to move it. The compiler's own types, such as <>z__ReadOnlyArray
+        // for collection expressions, are already left out of Compiled.CoreTypes.
+        var offenders = Compiled.CoreTypes
+            .Select(Outermost)
+            .Where(type => !type.Namespace.StartsWith("Coverlet", StringComparison.Ordinal)
+                && !type.Namespace.StartsWith("Windows.Win32", StringComparison.Ordinal)
+                && !type.Namespace.StartsWith("Rig.Core", StringComparison.Ordinal))
+            .Distinct();
 
-        Assert.True(result.IsSuccessful, Offenders(result));
+        Assert.True(!offenders.Any(), Compiled.Names(offenders));
     }
 
-    // Neither the type nor any type it is nested in is marked compiler-generated or carries a name only the compiler can give.
-    private sealed class NotCompilerOwned : ICustomRule
+    // A nested type has no namespace of its own; the type around it says where it lives.
+    private static Mono.Cecil.TypeDefinition Outermost(Mono.Cecil.TypeDefinition type)
     {
-        public bool MeetsRule(Mono.Cecil.TypeDefinition type)
+        var outer = type;
+        while (outer.DeclaringType is { } declaring)
         {
-            for (var current = type; current is not null; current = current.DeclaringType)
-            {
-                if (current.Name.StartsWith('<', StringComparison.Ordinal)
-                    || current.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            outer = declaring;
         }
+
+        return outer;
     }
-
-    // The outermost type around this one is not in CsWin32's Windows.Win32 namespace.
-    private sealed class NotGeneratedInterop : ICustomRule
-    {
-        public bool MeetsRule(Mono.Cecil.TypeDefinition type)
-        {
-            var outer = type;
-            while (outer.DeclaringType is { } declaring)
-            {
-                outer = declaring;
-            }
-
-            return !outer.Namespace.StartsWith("Windows.Win32", StringComparison.Ordinal);
-        }
-    }
-
-    private static string Offenders(NetArchTest.Rules.TestResult result) =>
-        string.Join(", ", result.FailingTypeNames ?? []);
 }
