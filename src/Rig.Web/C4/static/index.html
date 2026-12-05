@@ -2,7 +2,7 @@
 <html lang="en" data-theme="sketch">
 <head>
   <meta charset="utf-8">
-  <script>(function(){try{var t=localStorage.getItem('rig:theme');if(t==='midnight'||t==='sketch')document.documentElement.dataset.theme=t}catch(e){}})()</script>
+  <script>(function(){try{var t=localStorage.getItem('rig:theme');if(t!=='midnight'&&t!=='sketch')t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'sketch';document.documentElement.dataset.theme=t}catch(e){}})()</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>C4 Zoom</title>
   <link rel="stylesheet" href="/c4/static/c4.css">
