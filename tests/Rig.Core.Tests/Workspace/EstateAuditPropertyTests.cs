@@ -1,4 +1,3 @@
-using CsCheck;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Workspace;
@@ -31,11 +30,8 @@ public sealed class EstateAuditPropertyTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Audit_classifies_every_entry_once_and_clean_removes_only_what_it_may()
-    {
-        var gen = Gen.Enum<Entry>().Array[0, 7];
-        await gen.SampleAsync(CheckAsync, iter: 20, threads: 1);
-    }
+    public void Audit_classifies_every_entry_once_and_clean_removes_only_what_it_may() =>
+        Properties.OneOf(Enum.GetValues<Entry>()).ArrayOf(0, 7).Check(CheckAsync, cases: 20);
 
     private static async Task CheckAsync(Entry[] entries)
     {

@@ -44,7 +44,7 @@ nuget Svg.Skia ~> 5.2 lowest_matching: false
 // xunit.v3.mtp-v2 brings in, so they move in one edit.
 nuget xunit.v3.mtp-v2 = 4.0.3
 nuget Microsoft.Testing.Extensions.TrxReport = 2.5.2
-nuget CsCheck ~> 5.0 lowest_matching: false
+nuget FsCheck ~> 3.3 lowest_matching: false
 nuget coverlet.MTP ~> 10.1 lowest_matching: false
 nuget Mono.Cecil ~> 0.11 lowest_matching: false
 nuget TngTech.ArchUnitNET ~> 0.13 lowest_matching: false
@@ -65,8 +65,9 @@ nuget NetTopologySuite ~> 2.6 lowest_matching: false
 // Analyzers: a new rule is a build error (warnings are errors), so upgrades are deliberate
 nuget Microsoft.CodeAnalysis.BannedApiAnalyzers = 5.6.0
 
-// The Rig.Paket sidecar parses Paket files with Paket's own parsers (ADR 0025). Its own group keeps Paket.Core, FSharp.Core,
-// Newtonsoft.Json and the old NETStandard 1.x packages out of the Main lock, which every other project resolves from.
+// The Rig.Paket sidecar parses Paket files with Paket's own parsers (ADR 0025). Its own group keeps Paket.Core, its
+// FSharp.Core, Newtonsoft.Json and the old NETStandard 1.x packages out of the Main lock, which every other project
+// resolves from. (Main has an FSharp.Core of its own through FsCheck, which only Rig.Core.Tests references: ADR 0028.)
 // Everything here is pinned: Paket.Core matches the Paket tool in .config/dotnet-tools.json.
 group Sidecar
   source https://api.nuget.org/v3/index.json

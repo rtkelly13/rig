@@ -1,4 +1,3 @@
-using CsCheck;
 using Rig.Core.Desktop;
 using Rig.Core.Tests.Fakes;
 using Rig.Core.Windows;
@@ -192,8 +191,7 @@ public sealed class VirtualDesktopOperationsTests
     public void Any_retirement_removes_what_the_recording_removed_onto_the_desktop_it_chose()
     {
         string[] pool = ["a", "b", "X", "x", ""];
-        var names = Gen.Int[0, pool.Length - 1].Select(index => pool[index]);
-        Gen.Select(names.Array[1, 7], Gen.Int[0, 8]).Sample((all, keepCount) =>
+        Properties.Check(Properties.OneOf(pool).ArrayOf(1, 7), Properties.Int(0, 8), (all, keepCount) =>
         {
             var desktops = new FakeVirtualDesktops(all);
             var ids = desktops.Desktops.ToList();

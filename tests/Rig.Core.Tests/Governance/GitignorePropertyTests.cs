@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using CsCheck;
+using FsCheck.Fluent;
 using Rig.Core.Governance;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
@@ -37,11 +37,9 @@ public sealed class GitignorePropertyTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Alignment_is_append_only_complete_and_idempotent()
-    {
-        var gen = Gen.Select(Gen.Int[0, Lines.Length - 1].Array[0, 8], Gen.Int[0, Separators.Length - 1], Gen.Bool);
-        await gen.SampleAsync(async sample => await CheckAsync(sample.Item1, sample.Item2, sample.Item3), iter: 40, threads: 1);
-    }
+    public void Alignment_is_append_only_complete_and_idempotent() =>
+        Properties.Int(0, Lines.Length - 1).ArrayOf(0, 8).Zip(Properties.Int(0, Separators.Length - 1).Zip(Properties.Bool))
+            .Check(sample => CheckAsync(sample.Item1, sample.Item2.Item1, sample.Item2.Item2), cases: 40);
 
     private static async Task CheckAsync(int[] picks, int separator, bool exists)
     {
