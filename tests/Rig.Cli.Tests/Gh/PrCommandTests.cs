@@ -601,6 +601,20 @@ public sealed class PrCommandTests
     }
 
     [Fact]
+    public async Task Land_refuses_a_stacked_pr_until_it_sits_on_the_default_branch()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Base = "feat/parent", Checks = Green });
+
+        var result = await Land(github);
+
+        Assert.Equal(2, result.Code);
+        Assert.Empty(_merges);
+        Assert.Equal(
+            "octo/repo#7 is stacked on 'feat/parent', not 'main': land the PRs below it first, then rebase it onto origin/main and push so its CI runs.\n",
+            result.Err);
+    }
+
+    [Fact]
     public async Task Land_requeues_when_auto_merge_method_is_not_squash()
     {
         var github = GitHub(0, new FakeLandingState { AutoMerge = true, AutoMergeMethod = "MERGE", Checks = Green }, Merged);

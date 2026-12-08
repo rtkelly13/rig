@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+  # Base-branch filtered: a stacked PR (based on its parent's branch) gets no CI until the PRs below it
+  # merge and it sits on main. No run means the required `ci` check stays pending, so it cannot merge
+  # untested; see docs/git/stacked-pull-requests.md.
   pull_request:
+    branches: [main]
     # labeled: adding `ci:windows` to an open PR starts its Windows jobs without a new push.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:

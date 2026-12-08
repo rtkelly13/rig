@@ -79,6 +79,9 @@ internal sealed record Snapshot(
 {
     public string Url { get; init; } = string.Empty;
 
+    /// <summary>The repository's default branch; empty when GitHub did not say.</summary>
+    public string DefaultBranch { get; init; } = string.Empty;
+
     /// <summary>Classic branch protection on the base branch requires resolved conversations.</summary>
     public bool ClassicThreadResolution { get; init; }
 

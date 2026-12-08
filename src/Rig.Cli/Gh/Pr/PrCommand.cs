@@ -213,6 +213,17 @@ internal sealed partial class PrCommand(
             return true;
         }
 
+        // A stacked PR lands only once it sits on the default branch: merging it into its parent's branch would skip the
+        // CI that stacked PRs do not get (docs/git/stacked-pull-requests.md).
+        if (first.DefaultBranch.Length > 0 && first.Base != first.DefaultBranch)
+        {
+            await error.WriteLineAsync(
+                $"{label} is stacked on '{first.Base}', not '{first.DefaultBranch}': land the PRs below it first, then rebase it onto "
+                + $"origin/{first.DefaultBranch} and push so its CI runs.",
+                cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
         var ran = await merge(repo, pr, cancellationToken).ConfigureAwait(false);
         if (!ran.Ok)
         {
