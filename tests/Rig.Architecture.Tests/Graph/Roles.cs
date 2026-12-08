@@ -11,7 +11,6 @@ internal static class Roles
     public static readonly RoleMap Core = new("Rig.Core", new Dictionary<string, Role>
     {
         [""] = Role.Leaf,
-        ["CommandSurface"] = Role.Leaf,
         ["Config"] = Role.Leaf,
         ["Files"] = Role.Leaf,
         ["Flags"] = Role.Leaf,

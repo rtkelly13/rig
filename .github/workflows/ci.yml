@@ -61,8 +61,7 @@ jobs:
             echo "code=false" >> "${GITHUB_OUTPUT}"
           fi
 
-  # One C# build for every job that needs the CLI: docs audit and
-  # command-ownership previously compiled the same tree independently.
+  # One C# build for every job that needs the CLI, such as the docs audit.
   build:
     name: build
     needs: changes
@@ -104,9 +103,9 @@ jobs:
           dotnet tool restore
           dotnet paket restore
           echo "PaketDisableGlobalRestore=true" >> "$GITHUB_ENV"
-      # This job runs for docs-only PRs too: docs-audit and command-ownership both
-      # consume these artifacts. Restore only the two projects they need in that case
-      # instead of the whole solution, whose test projects never get built here.
+      # This job runs for docs-only PRs too: docs-audit consumes the CLI artifact.
+      # Restore only the CLI in that case instead of the whole solution, whose test
+      # projects never get built here.
       - name: Restore
         env:
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
@@ -116,10 +115,9 @@ jobs:
           else
             # `dotnet restore` takes one target per invocation.
             dotnet restore src/Rig.Cli
-            dotnet restore tools/command-ownership
           fi
           echo "PAKET_ERROR_ON_MSBUILD_EXEC=true" >> "$GITHUB_ENV"
-      # Only the two artifacts other jobs consume, not every test project. `dotnet` still
+      # Only the artifact other jobs consume, not every test project. `dotnet` still
       # builds the full solution for its tests in parallel. Analyzers stay off here: this
       # job only has to produce runnable output, and `analyze` runs them over the whole
       # solution. Cutting them takes this build from ~1m50 to ~1m.
@@ -127,10 +125,6 @@ jobs:
       # CLI (Playwright, every SkiaSharp native) into paket/ beside it and the artifact doubled to ~450 MB zipped.
       - name: Build rig CLI
         run: dotnet build src/Rig.Cli -c Release --no-restore -p:RunAnalyzers=false
-      - name: Build ownership tool
-        run: >-
-          dotnet build tools/command-ownership -c Release -o "${{ runner.temp }}/command-ownership"
-          --no-restore -p:RunAnalyzers=false
       - name: Upload rig CLI
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -143,12 +137,6 @@ jobs:
           retention-days: 1
           # The Playwright driver sits in the hidden .playwright folder; image-cross-check installs Chromium from it.
           include-hidden-files: true
-      - name: Upload ownership tool
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: command-ownership
-          path: ${{ runner.temp }}/command-ownership
-          retention-days: 1
 
   lint:
     name: lint
@@ -353,11 +341,10 @@ jobs:
           - shard: cli
             projects: tests/Rig.Cli.Tests/Rig.Cli.Tests.csproj
           # Everything else pulls in every product project: Rig.Specs and the architecture
-          # tests reference the CLI and the launcher, the ownership tests the tool.
+          # tests reference the CLI and the launcher.
           - shard: app
             projects: >-
               tests/Rig.Architecture.Tests/Rig.Architecture.Tests.csproj
-              tests/Rig.CommandOwnership.Tests/Rig.CommandOwnership.Tests.csproj
               tests/Rig.LocReport.Tests/Rig.LocReport.Tests.csproj
               tests/Rig.Specs/Rig.Specs.csproj
               tests/Rig.Web.Tests/Rig.Web.Tests.csproj
@@ -791,50 +778,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Always inspect GitHub's merged result, even for a docs-only PR: a concurrent
-  # port must not leave two owners after each branch's individual tests passed.
-  command-ownership:
-    name: command-ownership
-    needs: build
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          global-json-file: global.json
-      - name: Restore .NET tools (Paket)
-        run: dotnet tool restore
-      - name: Download rig CLI
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: rig-cli
-          path: ${{ runner.temp }}/rig-cli
-      - name: Download ownership tool
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: command-ownership
-          path: ${{ runner.temp }}/command-ownership
-      - name: Inspect registrations and enforce one owner
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
-        run: >-
-          dotnet "${{ runner.temp }}/command-ownership/CommandOwnership.dll"
-          . "${{ runner.temp }}/rig-cli/rig.dll" --base "$BASE_SHA"
-      - name: Require current main in the tested merge result
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-          git merge-base --is-ancestor "$current_main" HEAD
-
   # Report only: never a gate, and `ci` does not need it. Its failure cannot block a merge.
   # SHORT-TERM: replaced by `diffra record --name loc` once rtkelly-labs/Diffra#159 ships; delete with #320.
   loc-report:
@@ -868,7 +811,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [changes, build, format, lint, docs-audit, image-drift, image-drift-windows, analyze, dotnet, dotnet-coverage, dotnet-windows, command-ownership]
+    needs: [changes, build, format, lint, docs-audit, image-drift, image-drift-windows, analyze, dotnet, dotnet-coverage, dotnet-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read

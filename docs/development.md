@@ -42,11 +42,6 @@ runs this checkout's code, so it is the form for developing rig and for CI. The 
 C# parses every command itself; nothing is forwarded to Python. The Python tools C# still starts (mdformat, through pinned `uvx`) find the checkout from `RIG_HOME` when it is set, else
 `<code root>/personal/rig`.
 
-The [command ownership gate](csharp-port/ownership.md) inspects the C# command tree, executables and launchers,
-then checks `config/command-ownership.json`. Add a ledger row for each new surface, and tombstone each deleted
-file in `RetiredFiles`, in the same PR. CI rejects an unregistered executable or a retired surface coming back.
-This gate runs on the PR's merged result and participates in the required `ci` check.
-
 `rig web mcp` is a stdio MCP server served by the C# CLI. `dotnet run` restores and builds without writing to stdout,
 even from a clean `src/Rig.Cli` with no `obj` or `bin`, so the protocol stays clean; a failed build never starts the
 server.
@@ -118,8 +113,6 @@ Windows-safe tests (the Windows jobs catch these, but write them right first tim
   before merge. Merges are squash only (enforced in repo settings).
 - **C# gates**: `dotnet build` with analyzers and nullable on, `dotnet format --verify-no-changes`, the layer rules in
   `tests/Rig.Architecture.Tests`, and the coverage floor ([testing.md](testing.md#the-c-coverage-floor)).
-- **Ownership gate**: `tools/command-ownership` checks `config/command-ownership.json` against the C# command tree
-  (see [The C# front door](#the-c-front-door)).
 - **LOC report** (report-only, never a gate):
   `dotnet run --project tools/loc-report -- . [--markdown]` prints C# code lines per `src/` area and the Python
   carry-over counts; CI appends it to the job summary. Markers live in `tools/loc-report/Markers.cs`.

@@ -108,9 +108,8 @@ list. Failing safe means an unexpected path costs CI time, never a silently skip
 | --- | --- | --- |
 | `lint`, `format`, `analyze`, `dotnet`, `dotnet-coverage`, `image-drift`, `dotnet-windows` | skipped | there is no source to lint, format, analyse or test |
 | `image-cross-check`, `loc-report` | skipped | report-only; a markdown change cannot move a renderer or a C# line count |
-| `build` | runs, restoring and building only `src/Rig.Cli` and `tools/command-ownership` | `docs-audit` and `command-ownership` consume exactly those two artifacts |
+| `build` | runs, restoring and building only `src/Rig.Cli` | `docs-audit` consumes that artifact |
 | `docs-audit` | runs | a dead link or an unindexed page is exactly what a docs-only PR introduces |
-| `command-ownership` | runs | required on the merged result so a concurrent merge cannot ship two owners; it also proves current `main` is an ancestor ([ownership.md](../csharp-port/ownership.md)) |
 | `ci` | runs | reports Success only when every job above succeeded or was skipped |
 
 The nightly schedule ignores the classification: its Windows jobs exist to run there.

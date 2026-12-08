@@ -1,7 +1,7 @@
 # C# port: acceptance ledger
 
 Tracking: [#85](https://github.com/rtkelly13/rig/issues/85), ADR 0022, and
-[ownership.md](ownership.md). This ledger is the per-capability record the issue asks for: one row per
+[ownership.md](ownership.md) (named procedures). This ledger is the per-capability record the issue asks for: one row per
 independently verifiable capability or platform, with the owner, the PR that landed it, what was
 validated, and which native procedure is still outstanding.
 
@@ -27,7 +27,7 @@ One implementation state per row, describing the source tree at the recorded PR:
 | **not ported** | The implementation is still Python (or another runtime) and no C# owner exists. The remaining caller and removal condition stay visible in `ownership.md` |
 | **implemented** | C# code exists but does not own a switched surface yet, or is internal plumbing behind a surface another row owns |
 | **switched** | The named surface dispatches to C#. Named Python consumers may legitimately remain; they are listed in the callers or differences cell |
-| **legacy deleted** | The switch also deleted the legacy implementation and tombstoned its registrations. The retired surface cannot come back without failing the ownership gate |
+| **legacy deleted** | The switch also deleted the legacy implementation. Until the ownership gate was retired, its registrations were tombstoned there |
 
 `switched` and `legacy deleted` are source facts. Neither implies native acceptance or rollout.
 
@@ -48,7 +48,6 @@ A hosted-runner pass, a skipped platform test or a successful compile is not `pa
 
 | Capability / platform | Owner | PR | Implementation | Callers | Reference SHA / fixture | Intentional differences | Validation | Native acceptance | Deployed artifact |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `command-ownership` gate | C# `tools/command-ownership` over `config/command-ownership.json` | #211 | implemented | Required `ci` aggregate on every PR, including docs-only | merge `810ab0c9`; 460 inspected surfaces, ten-overlap baseline, zero violations | A registration and dispatch check, not semantic equivalence. Discovery fails closed and the baseline may only shrink | 9 C# discovery cases; Linux CI 4,636 passed / 25 skipped; gate green on the merged result | not applicable — CI-only gate with no native surface | Not changed by the slice |
 | `chrome-tabs traces runs/show/summary/prune` (all platforms) | C# `Rig.Cli.Chrome.ChromeTabsCommand` | #211 | legacy deleted | Scheduled Python trace writer and daily retention; the `organise` run spans it reads | merge `810ab0c9`; existing span files are the input, no new fixture | Python report reader and CLI deleted (462 lines); writer and retention stay Python. The legacy spelling forwards the whole line | 8/8 published-artifact smoke with empty PATH and no Python checkout, destructive pruning only inside `temp/acceptance`; focused Python 112/112; parity in `ChromeTracesTests` and `ChromeTabsCommandTests` | not applicable — the published-artifact smoke is the whole check for a report tool | Not changed by the slice |
 | Triage queue, CLI and web inbox | C# `Rig.Cli.ReviewQueue.TriageCommand`, `Rig.Web.TriageRoutes`, `Rig.Core.ReviewQueue` | #220 (CLI), #249 (web inbox) | switched | `rig triage refresh/verify`; web inbox; agent signals | merge `39d0eafb`; `tests/Rig.Core.Tests/ReviewQueue/*-oracle.json` | None recorded. Queue storage and service moved with paginated GitHub observations. #261 retires the remaining `src/rig/triage` modules and their tests: the browser tests seed the C# inbox through `tests/triage_seed.py`, and no Python triage module has a production caller | PR CI all applicable jobs passed; 67 core + 6 CLI `ReviewQueue` tests; ownership 454 surfaces, 10 pre-existing overlaps, 0 violations. Local full run 4,734 total / 4,679 passed / 25 skipped with 30 pre-existing `StepTimer` failures, reproduced on rerun | pending — `WEB-MCP` (inbox), `ROLLOUT` (installed CLI) | Not changed by the slice |
 | Jobs installer, uninstall and scheduled entries | C# `Rig.Core.Jobs.JobsInstallTarget`, `JobsTaskXml`; tasks start `rig` through `pythonw` or `--detach-console` (`rigw` removed in #358) | #209 | legacy deleted | Logon/Tick tasks; `rig jobs install/uninstall`; whole-line Python forwarding | merge `db468982`; `tests/Rig.Core.Tests/Jobs/task-xml-oracle.json`, `tests/Rig.Cli.Tests/Jobs/jobs-oracle.json` | Logon and Tick target the published `rigw` launcher. Python `jobs install` forwards help and unknown options unchanged. Display Guard and Python web consumers keep their implementations | C# 4,712 passed / 25 skipped; 97 focused Python, forwarding adapters 100% line/branch; coverage 95.50%; ownership 464 surfaces, ten unchanged overlaps, 0 violations; built `rigw jobs install --help` passed with empty PATH and no Python checkout | pending — `WIN-JOBS` | No real tasks installed or removed |
@@ -90,8 +89,8 @@ A hosted-runner pass, a skipped platform test or a successful compile is not `pa
 7. **Deployed artifact** is what the slice changed on a real machine, or "not changed by the slice".
    Installing, removing or repointing a runtime, task, LaunchAgent or service needs its own
    `ROLLOUT` record.
-8. Delete a row only when the capability is retired, and say so in the retirement PR. Retired rows
-   leave a tombstone in `config/command-ownership.json`; history keeps the ledger row.
+8. Delete a row only when the capability is retired, and say so in the retirement PR; history keeps the
+   ledger row. The `command-ownership` gate row went this way when the gate was retired.
 
 ## Update protocol
 
@@ -104,7 +103,7 @@ A hosted-runner pass, a skipped platform test or a successful compile is not `pa
 - Before #85 closes, every native cell is `passed` or `not applicable`. Every row is already `switched` or
   `legacy deleted`, or retired with a stated reason. `ROLLOUT` stays open until the estate
   inventory for that capability is recorded.
-- When this ledger and `ownership.md` disagree, `ownership.md`'s gate output wins and the ledger is
+- When this ledger and `ownership.md` disagree on a procedure, `ownership.md` wins and the ledger is
   corrected in the next PR.
 
 ## Open slices
