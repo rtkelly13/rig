@@ -188,6 +188,10 @@ public sealed class RepoPoliciesTests : IDisposable
     {
         Assert.Superset(new HashSet<string>([".github", "design-system", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("rtkelly-labs").ToHashSet());
         Assert.Equal("Ryan Kelly", Shipped.CopyrightHolder("design-system"));
+        Assert.True(Shipped.IsForkLicense("Lake.Parquet"));
+        Assert.True(Shipped.IsForkLicense("blog"));
+        Assert.False(Shipped.IsForkLicense("design-system"));
+        Assert.Equal("Apache-2.0", Shipped.LicenseType("Lake.NET"));
         foreach (var demo in new[] { "MySQLEFConcurrencyBug", "AWSBatch-MapReduce" })
         {
             var decision = RepoSelection.ShouldManage(Shipped.SelectionRules(demo), Shipped.IsRegistered(demo), isFork: false, "ADMIN");

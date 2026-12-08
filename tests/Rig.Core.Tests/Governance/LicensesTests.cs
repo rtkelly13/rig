@@ -128,4 +128,58 @@ public sealed class LicensesTests : IDisposable
         Assert.Equal(3, scan.TotalFiles);
         Assert.Equal(["src/deep/bare.py", "src/late.ts"], scan.MissingSpdx.Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public void Fork_audit_requires_both_upstream_and_owner_notices_and_align_preserves_upstream()
+    {
+        License(Licenses.Generate("MIT", "Timothy Lin", 2021));
+        var missingOwner = Licenses.Inspect(_repo.Path, "MIT", "Ryan Kelly", 2026, isFork: true);
+        Assert.False(missingOwner.IsAligned);
+        Assert.True(missingOwner.HasUpstreamNotice);
+        Assert.False(missingOwner.HolderValid);
+
+        var aligned = Licenses.Align(_repo.Path, "MIT", "Ryan Kelly", 2026, dryRun: false);
+        Assert.True(aligned.Changed);
+
+        var after = Licenses.Inspect(_repo.Path, "MIT", "Ryan Kelly", 2026, isFork: true);
+        Assert.True(after.IsAligned);
+        Assert.True(after.HasUpstreamNotice);
+        Assert.True(after.HolderValid);
+        Assert.Equal(["Copyright (c) 2021 Timothy Lin", "Copyright (c) 2026 Ryan Kelly"], after.CopyrightLines);
+    }
+
+    [Fact]
+    public void Fork_missing_upstream_notice_fails_audit()
+    {
+        License(Licenses.Generate("MIT", "Ryan Kelly", 2026));
+        var audit = Licenses.Inspect(_repo.Path, "MIT", "Ryan Kelly", 2026, isFork: true);
+
+        Assert.False(audit.IsAligned);
+        Assert.False(audit.HasUpstreamNotice);
+        Assert.Contains("Fork is missing an upstream copyright notice.", audit.Details);
+    }
+
+    [Fact]
+    public void Private_repo_without_licence_passes_audit()
+    {
+        var audit = Licenses.Inspect(_repo.Path, "MIT", "Ryan Kelly", 2026, isPrivate: true);
+
+        Assert.False(audit.Exists);
+        Assert.True(audit.IsAligned);
+    }
+
+    [Fact]
+    public void Verbatim_apache_2_passes_audit_and_align_leaves_it_untouched()
+    {
+        var verbatim = "Apache License\nVersion 2.0, January 2004\nAPPENDIX: How to apply the Apache License to your work.\nCopyright [yyyy] [name of copyright owner]\n";
+        var file = License(verbatim);
+
+        var audit = Licenses.Inspect(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026);
+        Assert.True(audit.IsAligned);
+        Assert.Empty(audit.CopyrightLines);
+
+        var change = Licenses.Align(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026, dryRun: false);
+        Assert.False(change.Changed);
+        Assert.Equal(verbatim, File.ReadAllText(file));
+    }
 }

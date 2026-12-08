@@ -60,7 +60,7 @@ public sealed class GovernedRepos(IProc proc, Git git, EstateScopes scopes, Repo
 
         var origin = (await git.RunAsync(repoPath, ["remote", "get-url", "origin"], cancellationToken: cancellationToken).ConfigureAwait(false)).OutOrEmpty;
         var view = await proc.RunAsync(
-            new ProcRequest(["gh", "repo", "view", .. origin.Length > 0 ? [origin] : Array.Empty<string>(), "--json", "nameWithOwner,viewerPermission,isFork"])
+            new ProcRequest(["gh", "repo", "view", .. origin.Length > 0 ? [origin] : Array.Empty<string>(), "--json", "nameWithOwner,viewerPermission,isFork,visibility"])
             {
                 WorkingDirectory = repoPath,
                 Timeout = IdentityTimeout,
@@ -192,7 +192,11 @@ public sealed class GovernedRepos(IProc proc, Git git, EstateScopes scopes, Repo
                 && fields["nameWithOwner"] is { } name && name.GetValueKind() == JsonValueKind.String
                 && fields["viewerPermission"] is { } permission && permission.GetValueKind() == JsonValueKind.String
                 && fields["isFork"] is { } fork && fork.GetValueKind() is JsonValueKind.True or JsonValueKind.False
-                ? new(name.GetValue<string>(), permission.GetValue<string>(), fork.GetValue<bool>())
+                ? new(
+                    name.GetValue<string>(),
+                    permission.GetValue<string>(),
+                    fork.GetValue<bool>(),
+                    fields["visibility"] is { } vis && vis.GetValueKind() == JsonValueKind.String ? vis.GetValue<string>() : string.Empty)
                 : RepoIdentity.Unresolved;
         }
         catch (JsonException)
@@ -206,7 +210,8 @@ public sealed class GovernedRepos(IProc proc, Git git, EstateScopes scopes, Repo
 /// <param name="Slug">Its <c>owner/name</c>; empty when gh could not say.</param>
 /// <param name="Permission">Your permission on it, such as <c>ADMIN</c> or <c>READ</c>.</param>
 /// <param name="IsFork">Whether it is a fork.</param>
-public sealed record RepoIdentity(string Slug, string Permission, bool IsFork)
+/// <param name="Visibility">Its visibility (<c>PUBLIC</c>, <c>PRIVATE</c>, <c>INTERNAL</c>), or empty when unknown.</param>
+public sealed record RepoIdentity(string Slug, string Permission, bool IsFork, string Visibility = "")
 {
     /// <summary>The identity of an origin gh could not resolve.</summary>
     public static RepoIdentity Unresolved { get; } = new(string.Empty, string.Empty, false);
