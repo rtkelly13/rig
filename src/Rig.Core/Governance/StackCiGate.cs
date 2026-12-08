@@ -33,7 +33,7 @@ public static class StackCiGate
             return new("N/A (No PR Workflows)", true);
         }
 
-        var ungated = workflows.Where(pair => !Gated(pair.Workflow, defaultBranch)).Select(pair => pair.FileName).ToList();
+        var ungated = workflows.Where(pair => pair.Workflow is not { } workflow || !Gated(workflow, defaultBranch)).Select(pair => pair.FileName).ToList();
         return ungated.Count == 0
             ? new("GATED", true)
             : new(
@@ -57,8 +57,9 @@ public static class StackCiGate
         _ => [],
     };
 
-    // The workflows any pull request trigger names, by file name in ordinal order. Unreadable files name none.
-    private static List<(string FileName, YamlMap Workflow)> PullRequestWorkflows(string repoPath)
+    // The workflows any pull request trigger names, by file name in ordinal order. A file that does not load as a
+    // workflow but mentions a pull request trigger comes back with a null workflow: it cannot be shown to be gated.
+    private static List<(string FileName, YamlMap? Workflow)> PullRequestWorkflows(string repoPath)
     {
         var folder = Path.Join(repoPath, ".github", "workflows");
         if (!Directory.Exists(folder))
@@ -80,8 +81,21 @@ public static class StackCiGate
         [
             .. files
                 .Select(file => (FileName: Path.GetFileName(file), Workflow: CheckNames.Load(file)))
-                .Where(pair => pair.Workflow is not null && CheckNames.Triggers(pair.Workflow).Overlaps(PullRequestTriggers))
-                .Select(pair => (pair.FileName, pair.Workflow!)),
+                .Where(pair => pair.Workflow is { } workflow
+                    ? CheckNames.Triggers(workflow).Overlaps(PullRequestTriggers)
+                    : MentionsPullRequest(Path.Join(folder, pair.FileName))),
         ];
+    }
+
+    private static bool MentionsPullRequest(string file)
+    {
+        try
+        {
+            return File.ReadAllText(file).Contains("pull_request", StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

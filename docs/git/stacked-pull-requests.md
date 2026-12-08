@@ -144,8 +144,9 @@ that re-run CI on every PR above.
 
 The filter goes on the **trigger**, never on a job's `if:`. GitHub counts a
 skipped job as a passed required check, so an `if:` would show an unbuilt PR as
-green. With no run at all, the required check on `main` stays pending. A PR
-retargeted to `main` without a push therefore cannot merge untested.
+green. With no run at all, a required check that a gated workflow reports stays
+pending on `main`. A PR retargeted to `main` without a push therefore cannot
+merge untested, provided its repo requires such a check.
 
 Landing the next PR:
 
