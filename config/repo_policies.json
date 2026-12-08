@@ -311,6 +311,10 @@
       ],
       "copyright_holder": "Ryan Kelly",
       "contact_email": "ryan@ryankelly.dev",
+      "license": {
+        "type": "MIT",
+        "fork": true
+      },
       "policies": [
         "ai_policy",
         "readme_ai_disclosure",
@@ -345,6 +349,10 @@
       ]
     },
     "blog": {
+      "license": {
+        "type": "MIT",
+        "fork": true
+      },
       "script_ban": {
         "allowed_exceptions": [
           "scripts/download-snapshots.sh"
@@ -422,6 +430,9 @@
       ]
     },
     "Lake.NET": {
+      "license": {
+        "type": "Apache-2.0"
+      },
       "script_ban": {
         "banned_extensions": [
           ".ps1",

@@ -62,6 +62,61 @@ public sealed class GovernanceFilesCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task All_audit_renders_estate_table_with_forks_and_private_repos()
+    {
+        var forkRepo = _root.Folder("personal/forked");
+        Directory.CreateDirectory(Path.Join(forkRepo, ".git"));
+        await File.WriteAllTextAsync(Path.Join(forkRepo, "LICENSE"), Licenses.Generate("MIT", "Upstream Author", 2021), Token);
+
+        var privRepo = _root.Folder("personal/secret");
+        Directory.CreateDirectory(Path.Join(privRepo, ".git"));
+
+        _ = _proc.AnswerIn(forkRepo, new Ran(0, "git@github.com:acme/forked.git\n", string.Empty), "git", "remote", "get-url", "origin");
+        _ = _proc.AnswerIn(
+            forkRepo,
+            new Ran(0, """{"nameWithOwner": "acme/forked", "viewerPermission": "ADMIN", "isFork": true, "visibility": "PUBLIC"}""", string.Empty),
+            "gh",
+            "repo",
+            "view",
+            "git@github.com:acme/forked.git",
+            "--json",
+            "nameWithOwner,viewerPermission,isFork,visibility");
+        _ = _proc.AnswerIn(privRepo, new Ran(0, "git@github.com:acme/secret.git\n", string.Empty), "git", "remote", "get-url", "origin");
+        _ = _proc.AnswerIn(
+            privRepo,
+            new Ran(0, """{"nameWithOwner": "acme/secret", "viewerPermission": "ADMIN", "isFork": false, "visibility": "PRIVATE"}""", string.Empty),
+            "gh",
+            "repo",
+            "view",
+            "git@github.com:acme/secret.git",
+            "--json",
+            "nameWithOwner,viewerPermission,isFork,visibility");
+
+        await File.WriteAllTextAsync(
+            _root.File($"checkout/config/{RepoPolicies.FileName}"),
+            """
+            {
+              "defaults": {
+                "expected_owner": "acme",
+                "copyright_holder": "Acme Ltd",
+                "license": {"type": "MIT"}
+              },
+              "profiles": {"acme": {"expected_owner": "acme", "repos": ["forked", "secret"]}}
+            }
+            """,
+            Token);
+
+        var (code, report) = await RunAsync(new FakeGitHub(), "license", "--all", "--audit");
+
+        Assert.Equal(1, code);
+        Assert.Contains("Estate Licence Audit", report, StringComparison.Ordinal);
+        Assert.Contains("acme/forked", report, StringComparison.Ordinal);
+        Assert.Contains("Upstream Author", report, StringComparison.Ordinal);
+        Assert.Contains("acme/secret", report, StringComparison.Ordinal);
+        Assert.Contains("ok (private)", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Sync_templates_audits_previews_and_writes_with_the_policy_contact()
     {
         var (audit, report) = await RunAsync(new FakeGitHub(), "sync-templates", Repo);

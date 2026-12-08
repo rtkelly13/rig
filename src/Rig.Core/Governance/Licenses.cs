@@ -21,7 +21,17 @@ public sealed record LicenseAudit(
     bool HolderValid,
     bool YearsValid,
     bool IsAligned,
-    IReadOnlyList<string> Details);
+    IReadOnlyList<string> Details)
+{
+    /// <summary>The copyright notice lines found in the licence, excluding Apache-2.0 appendix placeholders.</summary>
+    public IReadOnlyList<string> CopyrightLines { get; init; } = [];
+
+    /// <summary>Whether the repo was audited under fork rules (upstream notice + owner line).</summary>
+    public bool IsFork { get; init; }
+
+    /// <summary>Whether at least one copyright notice for someone other than the policy holder is present.</summary>
+    public bool HasUpstreamNotice { get; init; }
+}
 
 /// <summary>How many source files a scan looked at, and which lack an SPDX header.</summary>
 /// <param name="TotalFiles">The source files scanned.</param>
@@ -193,42 +203,101 @@ public static partial class Licenses
         return text.Contains("free and unencumbered software released into the public domain", StringComparison.Ordinal) ? "Unlicense" : null;
     }
 
+    /// <summary>Extracts copyright notice lines from <paramref name="content"/>, excluding Apache-2.0 appendix placeholders.</summary>
+    public static IReadOnlyList<string> ExtractCopyrightLines(string content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return
+        [
+            .. CopyrightLine().Matches(content)
+                .Select(m => m.Value.Trim())
+                .Where(line => !line.Contains("[yyyy]", StringComparison.OrdinalIgnoreCase) && !line.Contains("[name of copyright owner]", StringComparison.OrdinalIgnoreCase)),
+        ];
+    }
+
+    /// <summary>Whether <paramref name="content"/> is the verbatim Apache-2.0 licence text (which does not embed a holder line).</summary>
+    public static bool IsVerbatimApache2(string content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var lower = content.ToLowerInvariant();
+        return lower.Contains("apache license", StringComparison.Ordinal)
+            && lower.Contains("version 2.0", StringComparison.Ordinal)
+            && lower.Contains("appendix: how to apply the apache license", StringComparison.Ordinal);
+    }
+
     /// <summary>Audits <paramref name="repoPath"/>'s root for a licence of <paramref name="expectedType"/> naming <paramref name="holder"/> and <paramref name="year"/>.</summary>
-    public static LicenseAudit Inspect(string repoPath, string expectedType, string holder, int year)
+    public static LicenseAudit Inspect(string repoPath, string expectedType, string holder, int year, bool isFork = false, bool isPrivate = false)
     {
         ArgumentNullException.ThrowIfNull(repoPath);
         ArgumentNullException.ThrowIfNull(holder);
         var repoName = Path.GetFileName(Path.TrimEndingDirectorySeparator(repoPath));
         if (FindLicenseFile(repoPath) is not { } file)
         {
-            return new(repoName, false, null, null, expectedType, false, false, false, ["No LICENSE file found in repository root."]);
+            return isPrivate
+                ? new(repoName, false, null, null, expectedType, false, false, true, ["No LICENSE file (private repo)."]) { IsFork = isFork }
+                : new(repoName, false, null, null, expectedType, false, false, false, ["No LICENSE file found in repository root."]) { IsFork = isFork };
         }
 
         var content = ReadText(file);
         var detected = Detect(content);
+        var copyrightLines = ExtractCopyrightLines(content);
         var details = new List<string>();
         if (detected != expectedType)
         {
             details.Add($"Detected license '{detected ?? "None"}' differs from expected '{expectedType}'.");
         }
 
-        var unlicense = expectedType == "Unlicense";
+        var noNoticeRequired = expectedType == "Unlicense" || (expectedType == "Apache-2.0" && detected == "Apache-2.0" && IsVerbatimApache2(content));
+        var current = year.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (isFork && !noNoticeRequired)
+        {
+            var ownerLines = copyrightLines.Where(line => line.Contains(holder, StringComparison.OrdinalIgnoreCase)).ToList();
+            var hasUpstream = copyrightLines.Any(line => !line.Contains(holder, StringComparison.OrdinalIgnoreCase));
+            var forkHolderValid = ownerLines.Count > 0;
+            var forkYearValid = ownerLines.Any(line => line.Contains(current, StringComparison.Ordinal) || line.Contains("present", StringComparison.OrdinalIgnoreCase));
+            if (!hasUpstream)
+            {
+                details.Add("Fork is missing an upstream copyright notice.");
+            }
+
+            if (!forkHolderValid)
+            {
+                details.Add($"Copyright holder '{holder}' not found in fork license (add under upstream notice).");
+            }
+            else if (!forkYearValid)
+            {
+                details.Add($"Current year ({current}) or 'present' not found in owner copyright line.");
+            }
+
+            var forkAligned = detected == expectedType && hasUpstream && forkHolderValid && forkYearValid;
+            return new(repoName, true, Path.GetFileName(file), detected, expectedType, forkHolderValid, forkYearValid, forkAligned, details)
+            {
+                CopyrightLines = copyrightLines,
+                IsFork = true,
+                HasUpstreamNotice = hasUpstream,
+            };
+        }
+
         var lower = content.ToLowerInvariant();
         var holderValid = lower.Contains(holder.ToLowerInvariant(), StringComparison.Ordinal);
-        if (!holderValid && !unlicense)
+        if (!holderValid && !noNoticeRequired)
         {
             details.Add($"Copyright holder '{holder}' not found in license.");
         }
 
-        var current = year.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var yearValid = content.Contains(current, StringComparison.Ordinal) || lower.Contains("present", StringComparison.Ordinal);
-        if (!yearValid && !unlicense)
+        if (!yearValid && !noNoticeRequired)
         {
             details.Add($"Current year ({current}) or 'present' not found in copyright line.");
         }
 
-        var aligned = detected == expectedType && (holderValid || unlicense) && (yearValid || unlicense);
-        return new(repoName, true, Path.GetFileName(file), detected, expectedType, holderValid, yearValid, aligned, details);
+        var aligned = detected == expectedType && (holderValid || noNoticeRequired) && (yearValid || noNoticeRequired);
+        return new(repoName, true, Path.GetFileName(file), detected, expectedType, holderValid, yearValid, aligned, details)
+        {
+            CopyrightLines = copyrightLines,
+            IsFork = isFork,
+            HasUpstreamNotice = copyrightLines.Any(line => !line.Contains(holder, StringComparison.OrdinalIgnoreCase)),
+        };
     }
 
     /// <summary>The canonical <paramref name="licenseType"/> text (MIT when unknown) for <paramref name="holder"/> in <paramref name="year"/>.</summary>
@@ -296,6 +365,11 @@ public static partial class Licenses
         if (File.Exists(file))
         {
             var current = ReadText(file);
+            if (licenseType == "Apache-2.0" && IsVerbatimApache2(current))
+            {
+                return new(false, "Already up to date.");
+            }
+
             content = PreserveExistingNotices(content, current, holder, year);
             if (current.Trim() == content.Trim())
             {

@@ -80,7 +80,7 @@ public sealed class GovernedReposTests : IDisposable
         _ = _proc.Answer(new Ran(0, view, string.Empty), "gh", "repo", "view");
 
         Assert.Equal(new ManageDecision(managed, reason), await Subject.IsManagedAsync(repo, Token));
-        Assert.Equal(["gh", "repo", "view", $"git@github.com:o/{name}.git", "--json", "nameWithOwner,viewerPermission,isFork"], _proc.Requests[^1].Argv);
+        Assert.Equal(["gh", "repo", "view", $"git@github.com:o/{name}.git", "--json", "nameWithOwner,viewerPermission,isFork,visibility"], _proc.Requests[^1].Argv);
         Assert.Equal(repo, _proc.Requests[^1].WorkingDirectory);
     }
 
@@ -91,7 +91,7 @@ public sealed class GovernedReposTests : IDisposable
         _ = _proc.Answer(new Ran(1, """{"nameWithOwner": "o/local", "viewerPermission": "ADMIN", "isFork": false}""", "boom"), "gh");
 
         Assert.Equal(new ManageDecision(false, "could not resolve origin"), await Subject.IsManagedAsync(repo, Token));
-        Assert.Equal(["gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,isFork"], _proc.Requests[^1].Argv);
+        Assert.Equal(["gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,isFork,visibility"], _proc.Requests[^1].Argv);
     }
 
     [Fact]
@@ -175,7 +175,7 @@ public sealed class GovernedReposTests : IDisposable
         _ = _dir.Folder("labs/lake/.git");
         var other = _dir.Folder("personal/other");
         _ = _dir.Folder("personal/other/.git");
-        _ = _proc.AnswerIn(lake, new Ran(0, """{"nameWithOwner": "labs/lake", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty), "gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,isFork");
+        _ = _proc.AnswerIn(lake, new Ran(0, """{"nameWithOwner": "labs/lake", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty), "gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,isFork,visibility");
         _ = _proc.AnswerIn(lake, new Ran(0, "labs/lake\n", string.Empty), "gh", "repo", "view", "--json", "nameWithOwner", "-q");
         _ = _proc.AnswerIn(other, new Ran(0, "rtkelly13/other\n", string.Empty), "gh", "repo", "view");
 

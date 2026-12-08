@@ -42,13 +42,23 @@ internal sealed partial class GovernanceCommand
         await output.WriteAsync(Panel($"License Governance ({options.Type ?? "policy config"})"), cancellationToken).ConfigureAwait(false);
         var year = time.GetUtcNow().Year;
         var failures = 0;
+        var table = options.All && !options.Enforce
+            ? new TextTable(
+                "Estate Licence Audit",
+                [("Repo", false), ("Visibility", false), ("Licence", false), ("Holder", false), ("Fork", false), ("Verdict", false), ("Fix", false)])
+            : null;
         foreach (var target in targets)
         {
             var name = FolderName(target);
-            var repo = await repos.GhRepoNameAsync(target, cancellationToken).ConfigureAwait(false) is { Length: > 0 } slug ? slug : name;
+            var identity = await repos.IdentityAsync(target, cancellationToken).ConfigureAwait(false);
+            var repo = identity.Resolved
+                ? identity.Slug
+                : await repos.GhRepoNameAsync(target, cancellationToken).ConfigureAwait(false) is { Length: > 0 } slug ? slug : name;
             var key = await PolicyKeys.OfAsync(git, scopes, target, cancellationToken).ConfigureAwait(false);
             var type = options.Type is { Length: > 0 } given ? given : policies.LicenseType(key);
             var holder = options.Holder is { Length: > 0 } named ? named : policies.CopyrightHolder(key);
+            var isFork = identity.IsFork || policies.IsForkLicense(key);
+            var isPrivate = string.Equals(identity.Visibility, "PRIVATE", StringComparison.OrdinalIgnoreCase);
             if (options.Enforce)
             {
                 var aligned = Licenses.Align(target, type, holder, year, dryRun: false);
@@ -56,14 +66,28 @@ internal sealed partial class GovernanceCommand
             }
             else
             {
-                var result = Licenses.Inspect(target, type, holder, year);
-                if (result.IsAligned)
+                var result = Licenses.Inspect(target, type, holder, year, isFork: isFork, isPrivate: isPrivate);
+                if (!result.IsAligned)
                 {
-                    await output.WriteLineAsync($"✓ {name} ({repo}): {result.DetectedType} (valid)", cancellationToken).ConfigureAwait(false);
+                    failures++;
+                }
+
+                if (table is not null)
+                {
+                    var visibility = identity.Visibility.Length > 0 ? identity.Visibility.ToLowerInvariant() : "unknown";
+                    var licenceText = result.Exists ? result.DetectedType ?? "unknown" : "none";
+                    var holderText = result.CopyrightLines.Count > 0 ? string.Join("; ", result.CopyrightLines) : "-";
+                    var forkText = isFork ? "yes" : "no";
+                    var verdict = result.IsAligned ? (result.Exists ? "ok" : "ok (private)") : "fail";
+                    var fix = result.IsAligned ? "-" : string.Join("; ", result.Details);
+                    _ = table.Add(repo, visibility, licenceText, holderText, forkText, verdict, fix);
+                }
+                else if (result.IsAligned)
+                {
+                    await output.WriteLineAsync($"✓ {name} ({repo}): {(result.Exists ? result.DetectedType : "none (private)")} (valid)", cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    failures++;
                     await output.WriteLineAsync($"✗ {name} ({repo}): not aligned", cancellationToken).ConfigureAwait(false);
                     foreach (var detail in result.Details)
                     {
@@ -79,6 +103,11 @@ internal sealed partial class GovernanceCommand
                     ? $"   SPDX: {scan.MissingSpdx.Count}/{scan.TotalFiles} source files missing headers"
                     : $"   SPDX: all {scan.TotalFiles} files compliant", cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        if (table is not null)
+        {
+            await output.WriteAsync(table.Render(), cancellationToken).ConfigureAwait(false);
         }
 
         if (!audit)

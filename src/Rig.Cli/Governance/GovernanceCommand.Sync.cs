@@ -311,7 +311,7 @@ internal sealed partial class GovernanceCommand
 
     private static Option<string?> OrgOption() => new("--org", "-o") { Description = "Target GitHub organization (e.g. rtkelly-labs)" };
 
-    private static Option<bool> AllOption() => new("--all", "-a") { Description = "Run across all personal repositories under <code root>/personal" };
+    private static Option<bool> AllOption() => new("--all", "-a") { Description = "Run across all estate repositories under <code root> (personal and configured orgs)" };
 
     private static (Argument<string?> Path, Option<string?> Org, Option<bool> Audit, Option<bool> Apply, Option<bool> DryRun, Option<bool> All) SyncOptions(
         string audit, string apply, string dryRun) =>
