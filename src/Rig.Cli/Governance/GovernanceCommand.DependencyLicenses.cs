@@ -36,7 +36,7 @@ internal sealed partial class GovernanceCommand
             + "tooling (anything else) and is judged by its licence tier in that context, or by a named exception. Reads pnpm "
             + "workspaces per importer; NuGet, Python and npm/yarn lockfiles are reported as not yet supported. Exits 0 when "
             + "every package is allowed, 1 on a violation, 2 when an ecosystem could not be read. Stale exceptions (matching "
-            + "nothing in the repos audited) and a past review_by are warnings.")
+            + "nothing in the repos audited, whose ecosystem was read) and a past review_by are warnings.")
         {
             path, json, emit, list, org, all,
         };
@@ -84,7 +84,8 @@ internal sealed partial class GovernanceCommand
             {
                 ["policy_version"] = policy.Version,
                 ["repos"] = new JsonArray([.. reports.Select(JsonNode (r) => DependencyLicenses.ToJson(r))]),
-                ["stale_exceptions"] = new JsonArray([.. stale.Select(e => (JsonNode?)e.Key)]),
+                ["stale_exceptions"] = new JsonArray([.. stale.Stale.Select(e => (JsonNode?)e.Key)]),
+                ["undetermined_exceptions"] = new JsonArray([.. stale.Undetermined.Select(e => (JsonNode?)e.Key)]),
                 ["overdue_exceptions"] = new JsonArray([.. overdue.Select(e => (JsonNode?)e.Key)]),
             };
             await output.WriteLineAsync(JsonOutput.Format(payload), cancellationToken).ConfigureAwait(false);
@@ -110,7 +111,7 @@ internal sealed partial class GovernanceCommand
     }
 
     private static string RenderLicenseDeps(
-        LicensePolicy policy, IReadOnlyList<DependencyLicenseReport> reports, IReadOnlyList<LicenseWaiver> stale, IReadOnlyList<LicenseWaiver> overdue, bool list)
+        LicensePolicy policy, IReadOnlyList<DependencyLicenseReport> reports, StaleExceptions stale, IReadOnlyList<LicenseWaiver> overdue, bool list)
     {
         var text = new StringBuilder(Panel($"Dependency Licenses (policy v{policy.Version})"));
         foreach (var report in reports)
@@ -157,9 +158,14 @@ internal sealed partial class GovernanceCommand
             _ = text.Append('\n');
         }
 
-        foreach (var exception in stale)
+        foreach (var exception in stale.Stale)
         {
             _ = text.Append(CultureInfo.InvariantCulture, $"! stale exception: {exception.Key} matched no package in the repos audited\n");
+        }
+
+        if (stale.Undetermined.Count > 0)
+        {
+            _ = text.Append(CultureInfo.InvariantCulture, $"· {stale.Undetermined.Count} exception(s) not checked for staleness: their ecosystem was not read in every repo audited\n");
         }
 
         foreach (var exception in overdue)

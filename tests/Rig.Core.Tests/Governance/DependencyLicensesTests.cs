@@ -110,8 +110,23 @@ public sealed class DependencyLicensesTests : IDisposable
         var first = Evaluate(Package("lightningcss-linux-x64-gnu", "MPL-2.0", ToolOf("@acme/lib")));
         var second = Evaluate(Package("native-lib", "LGPL-3.0-or-later", ServedBy("@acme/site")));
 
-        Assert.Equal(["mystery", "native-lib", "never-installed"], DependencyLicenses.Stale(Policy, [first]).Select(e => e.Package).Order(StringComparer.Ordinal));
-        Assert.Equal(["mystery", "never-installed"], DependencyLicenses.Stale(Policy, [first, second]).Select(e => e.Package).Order(StringComparer.Ordinal));
+        Assert.Equal(["mystery", "native-lib", "never-installed"], DependencyLicenses.Stale(Policy, [first]).Stale.Select(e => e.Package).Order(StringComparer.Ordinal));
+        Assert.Equal(["mystery", "never-installed"], DependencyLicenses.Stale(Policy, [first, second]).Stale.Select(e => e.Package).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void An_exception_whose_ecosystem_was_unread_or_absent_is_undetermined_not_stale()
+    {
+        var read = Evaluate(Package("lightningcss-linux-x64-gnu", "MPL-2.0", ToolOf("@acme/lib")));
+        var unread = DependencyLicenses.Evaluate("acme/other", Policy, [new EcosystemScan("npm", "pnpm", EcosystemStatus.Unreadable, "no node_modules", [])]);
+        var dotnetOnly = DependencyLicenses.Evaluate("acme/lib-net", Policy, [new EcosystemScan("nuget", "dotnet", EcosystemStatus.Unsupported, "later", [])]);
+
+        var withUnread = DependencyLicenses.Stale(Policy, [read, unread]);
+        var nugetOnly = DependencyLicenses.Stale(Policy, [dotnetOnly]);
+
+        Assert.Equal((0, 3), (withUnread.Stale.Count, withUnread.Undetermined.Count));
+        Assert.Equal((0, 4), (nugetOnly.Stale.Count, nugetOnly.Undetermined.Count));
+        Assert.Empty(DependencyLicenses.Inventory(Policy, [dotnetOnly])["stale_exceptions"]!.AsArray());
     }
 
     [Fact]
@@ -195,6 +210,20 @@ public sealed class DependencyLicensesTests : IDisposable
 
         Assert.Equal((EcosystemStatus.Unreadable, true), (missing.Status, missing.Detail.StartsWith("node_modules is missing", StringComparison.Ordinal)));
         Assert.Equal((EcosystemStatus.Unreadable, "`pnpm licenses list` failed for @acme/site: ERR_PNPM_BROKEN boom"), (failing.Status, failing.Detail));
+    }
+
+    [Fact]
+    public async Task A_failing_workspace_listing_or_a_missing_lockfile_is_unreadable()
+    {
+        var proc = PnpmWorkspace().Answer(new Ran(1, string.Empty, "ERR_PNPM_WORKSPACE nope"), "pnpm", "ls");
+        var failing = Assert.Single(await DependencyLicenses.ScanAsync(proc, _repo.Path, Token));
+
+        using var bare = new TempDir();
+        _ = bare.File("package.json");
+        var unlocked = Assert.Single(await DependencyLicenses.ScanAsync(new FakeProc(), bare.Path, Token));
+
+        Assert.Equal((EcosystemStatus.Unreadable, "`pnpm ls` failed: ERR_PNPM_WORKSPACE nope"), (failing.Status, failing.Detail));
+        Assert.Equal((EcosystemStatus.Unreadable, true), (unlocked.Status, unlocked.Detail.StartsWith("package.json without a lockfile", StringComparison.Ordinal)));
     }
 
     [Fact]

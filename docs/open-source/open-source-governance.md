@@ -112,7 +112,8 @@ A string that does not parse, or names an id in no tier, is a violation unless e
   package in a *private* app's production tree: it asserts the package is not in what the app serves, and the
   package is then judged as tooling. It never covers a package that a *published* importer ships.
 - **Stale.** An exception that matches nothing in the repos audited is a warning, not a failure. So is a past
-  `review_by`.
+  `review_by`. An exception counts as stale only when its ecosystem was read and no repo failed to read it. Otherwise it
+  is *undetermined*, so a .NET-only run or a clone without `node_modules` never calls the npm exceptions stale.
 
 **Ecosystems.** pnpm is read per importer (`pnpm ls --recursive --depth -1`, then `pnpm --filter <importer>
 licenses list` with and without `--prod`), so one app's tree is never counted against another package. Missing
@@ -144,7 +145,8 @@ adding a field does not need a bump.
                     "review_by": null, "needed": true, "matched": ["caniuse-lite@1.0.30001806"]}],
     "violations": [{"ecosystem": "npm", "package": "…", "license": "…", "context": "shipped", "tier": "…"}]
   }],
-  "stale_exceptions": [{"ecosystem": "npm", "package": "…", "license": "…", "context": "tooling", "review_by": null}]
+  "stale_exceptions": [{"ecosystem": "npm", "package": "…", "license": "…", "context": "tooling", "review_by": null}],
+  "undetermined_exceptions": []
 }
 ```
 

@@ -75,6 +75,11 @@ public sealed record DependencyVerdict(
 /// <param name="Needed">Whether any of them needed it: without it they would be violations.</param>
 public sealed record ExceptionMatch(LicenseWaiver Exception, IReadOnlyList<string> Packages, bool Needed);
 
+/// <summary>The exceptions that matched nothing in a run.</summary>
+/// <param name="Stale">Unmatched, though their ecosystem was read everywhere it was found: safe to remove.</param>
+/// <param name="Undetermined">Unmatched, but their ecosystem was not read, or not read everywhere: they may yet match.</param>
+public sealed record StaleExceptions(IReadOnlyList<LicenseWaiver> Stale, IReadOnlyList<LicenseWaiver> Undetermined);
+
 /// <summary>A repo's dependency licence audit.</summary>
 /// <param name="Repo">Its <c>owner/name</c>, or folder name.</param>
 /// <param name="Ecosystems">What was found and read.</param>
@@ -220,12 +225,22 @@ public static class DependencyLicenses
         return new(repo, scans, verdicts, matches);
     }
 
-    /// <summary>The exceptions in <paramref name="policy"/> that named no package in any of <paramref name="reports"/>.</summary>
-    public static IReadOnlyList<LicenseWaiver> Stale(LicensePolicy policy, IEnumerable<DependencyLicenseReport> reports)
+    /// <summary>
+    /// The exceptions in <paramref name="policy"/> that named no package in any of <paramref name="reports"/>. One whose
+    /// ecosystem no report read, or that some report could not read, is not stale but undetermined: the package may be
+    /// there, unseen.
+    /// </summary>
+    public static StaleExceptions Stale(LicensePolicy policy, IReadOnlyList<DependencyLicenseReport> reports)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(reports);
         var used = reports.SelectMany(r => r.Matches).Select(m => m.Exception).ToHashSet();
-        return [.. policy.Exceptions.Where(e => !used.Contains(e))];
+        var scans = reports.SelectMany(r => r.Ecosystems).ToList();
+        bool Settled(string ecosystem) =>
+            scans.Any(s => s.Status == EcosystemStatus.Read && string.Equals(s.Ecosystem, ecosystem, StringComparison.OrdinalIgnoreCase))
+            && !scans.Any(s => s.Status == EcosystemStatus.Unreadable && string.Equals(s.Ecosystem, ecosystem, StringComparison.OrdinalIgnoreCase));
+        var unmatched = policy.Exceptions.Where(e => !used.Contains(e)).ToList();
+        return new([.. unmatched.Where(e => Settled(e.Ecosystem))], [.. unmatched.Where(e => !Settled(e.Ecosystem))]);
     }
 
     /// <summary>The exceptions whose <c>review_by</c> is before <paramref name="today"/>.</summary>
@@ -244,13 +259,15 @@ public static class DependencyLicenses
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(reports);
+        var stale = Stale(policy, reports);
         return new JsonObject
         {
             ["schema"] = InventorySchema,
             ["schema_version"] = InventorySchemaVersion,
             ["policy_version"] = policy.Version,
             ["repos"] = new JsonArray([.. reports.OrderBy(r => r.Repo, StringComparer.Ordinal).Select(JsonNode (r) => RepoInventory(r))]),
-            ["stale_exceptions"] = new JsonArray([.. Stale(policy, reports).Select(JsonNode (e) => ExceptionJson(e))]),
+            ["stale_exceptions"] = new JsonArray([.. stale.Stale.Select(JsonNode (e) => ExceptionJson(e))]),
+            ["undetermined_exceptions"] = new JsonArray([.. stale.Undetermined.Select(JsonNode (e) => ExceptionJson(e))]),
         };
     }
 
