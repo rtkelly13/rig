@@ -42,7 +42,7 @@ threads the way `rig gh threads list` does.
 |:-----|:--------|:-----|
 | 0 | `merged` | The PR merged |
 | 1 | `blocked` | It cannot land until someone acts; `reason` says what |
-| 2 | `error` | GitHub could not be read (the first read, or more than five in a row), or `land` could not queue the merge |
+| 2 | `error` | GitHub could not be read (the first read, or more than five in a row), or `land` could not queue the merge or refused a PR not based on the default branch ([stacked PRs](stacked-pull-requests.md#ci-runs-only-on-the-bottom-of-a-stack)) |
 | 3 | `timeout` | `--timeout` (default 60m) passed while it was still moving |
 
 A cause GitHub names stops the wait on the poll that sees it:

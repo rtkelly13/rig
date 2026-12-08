@@ -50,6 +50,7 @@ public sealed record AlignOutcome(string Status, IReadOnlyList<string> Drift);
 /// <param name="Gitignore">The <c>.gitignore</c> check.</param>
 /// <param name="Todo">The <c>TODO.md</c> check.</param>
 /// <param name="Pinned">The workflow pinned-SHA check.</param>
+/// <param name="StackGate">Whether pull request workflows run only for PRs based on the default branch.</param>
 /// <param name="LsLint">The <c>.ls-lint.yml</c> check.</param>
 /// <param name="Names">Required check names against the workflows.</param>
 /// <param name="Dependabot">The Dependabot / Renovate conflict check.</param>
@@ -64,6 +65,7 @@ public sealed record ConventionsReport(
     GitignoreInspection Gitignore,
     HygieneResult Todo,
     HygieneResult Pinned,
+    HygieneResult StackGate,
     HygieneResult LsLint,
     CheckNamesResult Names,
     HygieneResult Dependabot)
@@ -71,7 +73,7 @@ public sealed record ConventionsReport(
     /// <summary>Alignment as <c>status</c> judges it: check names are left to <c>check-names</c>.</summary>
     public bool StatusAligned =>
         Owner.IsAligned && Settings.IsAligned && Ruleset.IsAligned && Npmrc.IsAligned && Agents.IsAligned
-        && Gitignore.IsAligned && Todo.IsAligned && Pinned.IsAligned && LsLint.IsAligned && Dependabot.IsAligned;
+        && Gitignore.IsAligned && Todo.IsAligned && Pinned.IsAligned && StackGate.IsAligned && LsLint.IsAligned && Dependabot.IsAligned;
 
     /// <summary>Alignment as <c>audit</c> judges it, check names included.</summary>
     public bool AuditAligned => StatusAligned && Names.IsAligned;
@@ -109,6 +111,7 @@ public sealed record ConventionsReport(
             Detail(!Gitignore.IsAligned, $".gitignore status: {Gitignore.Status}");
             Detail(!Todo.IsAligned, $"TODO.md status: {Todo.Status}");
             Detail(!Pinned.IsAligned, $"Workflow Pinned SHAs status: {Pinned.Status}");
+            Detail(!StackGate.IsAligned, $"Stacked-PR CI gate: {StackGate.Status} — {StackGate.Reason}");
             Detail(!LsLint.IsAligned, LsLint.Reason is { } why ? $".ls-lint.yml status: {LsLint.Status} — {why}" : $".ls-lint.yml status: {LsLint.Status}");
             if (!Names.IsAligned)
             {
@@ -149,6 +152,7 @@ public sealed record ConventionsReport(
         Npmrc.Status,
         Agents.Status,
         Pinned.Status,
+        StackGate.Status,
         LsLint.Status,
         StatusAligned ? "✓ ALIGNED" : "⚠ DRIFTED",
     ];
@@ -199,17 +203,19 @@ public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos,
     public async Task<ConventionsReport> InspectAsync(string repoPath, string slug, CancellationToken cancellationToken = default)
     {
         var key = await gitignores.PolicyKeyAsync(repoPath, cancellationToken).ConfigureAwait(false);
+        var settings = await InspectSettingsAsync(slug, cancellationToken).ConfigureAwait(false);
         return new(
             Path.GetFileName(Path.TrimEndingDirectorySeparator(repoPath)),
             slug,
             RepoOwners.Inspect(policies, slug),
-            await InspectSettingsAsync(slug, cancellationToken).ConfigureAwait(false),
+            settings,
             await InspectRulesetAsync(slug, cancellationToken).ConfigureAwait(false),
             RepoHygiene.InspectNpmrc(repoPath),
             RepoHygiene.InspectAgentsMd(repoPath),
             await gitignores.InspectAsync(repoPath, cancellationToken: cancellationToken).ConfigureAwait(false),
             RepoHygiene.InspectTodoMd(repoPath),
             RepoHygiene.InspectPinnedShas(repoPath),
+            StackCiGate.Inspect(repoPath, settings.DefaultBranch),
             RepoHygiene.InspectLsLint(repoPath, policies, key),
             CheckNames.Inspect(repoPath, slug, policies),
             RepoHygiene.InspectDependabotRenovate(repoPath));

@@ -69,7 +69,8 @@ internal sealed partial class PrCommand(
     private const string LandNotes = """
         The one command for "merge this when it is ready". It runs `gh pr merge <PR> --auto --squash`, then waits as
         `rig gh pr wait` does. It skips the queueing when the PR is already merged, has auto-merge on or is in the
-        merge queue. Branch protection still gates the merge.
+        merge queue. Branch protection still gates the merge. It refuses a PR whose base is not the default branch:
+        pull request CI runs only there, so a stacked PR lands once the PRs below it have.
 
 
         """ + Stops + """
@@ -211,6 +212,17 @@ internal sealed partial class PrCommand(
         if (first.State != "OPEN" || first.Queue is not null || (first.AutoMerge && string.Equals(first.AutoMergeMethod, "SQUASH", StringComparison.OrdinalIgnoreCase)))
         {
             return true;
+        }
+
+        // A stacked PR lands only once it sits on the default branch: merging it into its parent's branch would skip the
+        // CI that stacked PRs do not get (docs/git/stacked-pull-requests.md).
+        if (first.DefaultBranch.Length > 0 && first.Base != first.DefaultBranch)
+        {
+            await error.WriteLineAsync(
+                $"{label} is based on '{first.Base}', not '{first.DefaultBranch}': land the PRs below it first, then rebase it onto "
+                + $"origin/{first.DefaultBranch} and push so its CI runs.",
+                cancellationToken).ConfigureAwait(false);
+            return false;
         }
 
         var ran = await merge(repo, pr, cancellationToken).ConfigureAwait(false);
