@@ -82,6 +82,33 @@ public sealed class DiscoveryTests
     }
 
     [Fact]
+    public void The_checked_in_ledger_is_in_generated_form()
+    {
+        var path = Path.Combine(Checkout(new DirectoryInfo(AppContext.BaseDirectory)), "config", "command-ownership.json");
+        var text = File.ReadAllText(path).ReplaceLineEndings("\n");
+        var ledger = Discovery.Decode<OwnershipLedger>(text);
+        Assert.Equal(text, Discovery.Render(ledger.Commands, ledger));
+    }
+
+    [Fact]
+    public void Rendering_round_trips_aliases_overlaps_and_empty_sections()
+    {
+        CommandOwner[] commands =
+        [
+            new("cs:a <b> & 'c'", "a", "cs:a", ["windows"]),
+            new("cs-alias:a2", "a", "cs:a", ["windows"], "cs:a"),
+        ];
+        var ledger = new OwnershipLedger([], [new("a", "windows", ["cs:a", "cs:b"])], [], ["gone.py"]);
+        var text = Discovery.Render(commands, ledger);
+        Assert.Contains("""{"Id": "cs:a <b> & 'c'","Capability": "a","Owner": "cs:a","Platforms": ["windows"],"AliasTo": null}""", text, StringComparison.Ordinal);
+        Assert.Contains("  \"Retired\": [],\n", text, StringComparison.Ordinal);
+        var decoded = Discovery.Decode<OwnershipLedger>(text);
+        Assert.Equal(commands.Select(c => (c.Id, c.AliasTo)), decoded.Commands.Select(c => (c.Id, c.AliasTo)));
+        Assert.Equal(ledger.Baseline.Select(b => b.Key), decoded.Baseline.Select(b => b.Key));
+        Assert.Equal(text, Discovery.Render(decoded.Commands, decoded));
+    }
+
+    [Fact]
     public void Full_discovery_evaluates_project_outputs_and_refuses_unknown_or_repeated_surfaces()
     {
         using var temp = new TempDir();
@@ -111,4 +138,8 @@ public sealed class DiscoveryTests
         proc.Answer(new Ran(0, unknown + '\0', ""), "git", "ls-files");
         Assert.Contains("Unsupported executable project", Assert.Throws<InvalidOperationException>(() => Discovery.Read(temp.Path, "rig.dll", proc)).Message, StringComparison.Ordinal);
     }
+
+    // The rig.slnx folder above the test output.
+    private static string Checkout(DirectoryInfo folder) =>
+        File.Exists(Path.Combine(folder.FullName, "rig.slnx")) ? folder.FullName : Checkout(folder.Parent ?? throw new InvalidOperationException("No rig.slnx above the test output"));
 }

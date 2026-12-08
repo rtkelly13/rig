@@ -6,9 +6,11 @@ using Rig.Core.Processes;
 var help = args.Contains("--help", StringComparer.Ordinal);
 if (args.Length < 2 || help)
 {
-    var usage = "Usage: dotnet run --project tools/command-ownership -- <repo> <built-rig.dll> [--inventory] [--base <git-ref>]";
+    var usage = "Usage: dotnet run --project tools/command-ownership -- <repo> <built-rig.dll> [--inventory | --write] [--base <git-ref>]";
     Console.Out.WriteLine(usage);
-    var description = "Read-only ownership gate. --inventory prints inspected registrations for review; it never updates the ledger.";
+    var description = "Ownership gate. The ledger's Commands section is the inspected inventory: --write regenerates it "
+        + "(keeping the Retired and RetiredFiles tombstones), and the gate refuses a ledger that differs from what --write produces. "
+        + "--inventory prints the inspected registrations without touching the ledger.";
     Console.Out.WriteLine(description);
     return help ? 0 : 2;
 }
@@ -26,7 +28,16 @@ try
         return 0;
     }
 
-    var ledger = Discovery.Decode<OwnershipLedger>(File.ReadAllText(ledgerPath));
+    var ledgerText = File.ReadAllText(ledgerPath).ReplaceLineEndings("\n");
+    var ledger = Discovery.Decode<OwnershipLedger>(ledgerText);
+    var generated = Discovery.Render(actual, ledger);
+    if (args.Contains("--write", StringComparer.Ordinal))
+    {
+        File.WriteAllText(ledgerPath, generated);
+        Console.Out.WriteLine($"Ownership: wrote {actual.Length} inspected surfaces to {ledgerPath}; review the diff.");
+        return 0;
+    }
+
     OwnershipLedger? previous = null;
     var baseIndex = Array.IndexOf(args, "--base");
     if (baseIndex >= 0)
@@ -51,6 +62,11 @@ try
     }
 
     errors.AddRange(ledger.RetiredFiles.Where(f => File.Exists(Path.Join(root, f))).Select(f => $"Retired source resurrected: {f}"));
+    if (errors.Count == 0 && generated != ledgerText)
+    {
+        errors.Add("Ledger is not in generated form: run the gate with --write and commit the result");
+    }
+
     foreach (var error in errors)
     {
         Console.Error.WriteLine(error);

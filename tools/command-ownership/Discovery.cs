@@ -11,6 +11,7 @@ namespace Rig.CommandOwnership;
 internal static class Discovery
 {
     internal static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
+    private static readonly JsonSerializerOptions LedgerText = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly string[] AllPlatforms = ["linux", "macos", "windows"];
     private static readonly MetadataReference[] CommandReferences =
     [
@@ -39,6 +40,32 @@ internal static class Discovery
     }
 
     internal static T Decode<T>(string json) => JsonSerializer.Deserialize<T>(json, Json) ?? throw new InvalidOperationException("Empty discovery output");
+
+    /// <summary>
+    /// The ledger's canonical text: <c>Commands</c> is the inspected inventory, one row per line, and the tombstones
+    /// keep their recorded order. <c>--write</c> produces it and the gate refuses any other text.
+    /// </summary>
+    internal static string Render(IReadOnlyList<CommandOwner> commands, OwnershipLedger ledger)
+    {
+        string Text(string value) => JsonSerializer.Serialize(value, LedgerText);
+        string Row(CommandOwner c) =>
+            $$"""{"Id": {{Text(c.Id)}},"Capability": {{Text(c.Capability)}},"Owner": {{Text(c.Owner)}},"Platforms": [{{string.Join(',', c.Platforms.Select(Text))}}],"AliasTo": {{(c.AliasTo is null ? "null" : Text(c.AliasTo))}}}""";
+        string Overlap(OwnershipOverlap o) =>
+            $$"""{"Capability": {{Text(o.Capability)}},"Platform": {{Text(o.Platform)}},"Owners": [{{string.Join(',', o.Owners.Select(Text))}}]}""";
+        string Section(string name, IEnumerable<string> lines, bool last = false)
+        {
+            var items = lines.ToArray();
+            var body = items.Length == 0 ? "[]" : $"[\n    {string.Join(",\n    ", items)}\n  ]";
+            return $"  \"{name}\": {body}{(last ? "" : ",")}\n";
+        }
+
+        return "{\n"
+            + Section("Commands", commands.Select(Row))
+            + Section("Baseline", ledger.Baseline.Select(Overlap))
+            + Section("Retired", ledger.Retired.Select(Text))
+            + Section("RetiredFiles", ledger.RetiredFiles.Select(Text), last: true)
+            + "}\n";
+    }
 
     internal static CommandOwner[] Read(string root, string dll, IProc proc)
     {
