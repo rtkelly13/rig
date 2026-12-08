@@ -22,6 +22,9 @@ internal sealed record GovernanceHost(string CodeRoot, string Cwd, string Checko
     /// <summary>The estate scopes file, naming the org folders beside the personal folder.</summary>
     public string ScopesFile => RigCheckout.Config(Checkout, EstateScopes.FileName);
 
+    /// <summary>The dependency licence policy under the checkout's <c>config/</c>.</summary>
+    public string LicensePolicyFile => RigCheckout.Config(Checkout, LicensePolicy.FileName);
+
     /// <summary>The policy: the working directory's <c>config/repo_policies.json</c> when it has one, else the checkout's.</summary>
     public string PolicyFile =>
         Path.Join(Cwd, "config", RepoPolicies.FileName) is var local && File.Exists(local) ? local : Path.Join(Checkout, "config", RepoPolicies.FileName);
@@ -61,6 +64,7 @@ internal sealed partial class GovernanceCommand(
         governance.Subcommands.Add(Environments());
         governance.Subcommands.Add(Pages());
         governance.Subcommands.Add(License());
+        governance.Subcommands.Add(LicenseDeps());
         governance.Subcommands.Add(SyncTemplates());
         governance.Subcommands.Add(Gitignore());
         governance.Subcommands.Add(Editorconfig());
