@@ -117,6 +117,35 @@ public sealed class GovernanceFilesCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task License_with_deps_flag_runs_both_license_and_dependency_audits()
+    {
+        await File.WriteAllTextAsync(Path.Join(Repo, "LICENSE"), Licenses.Generate("MIT", "Acme Ltd", 2026), Token);
+        await File.WriteAllTextAsync(
+            _root.File($"checkout/config/{LicensePolicy.FileName}"),
+            """
+            {
+              "version": "1.0.0",
+              "tiers": {
+                "permissive": { "tier": 1, "licenses": ["MIT"] }
+              },
+              "contexts": {
+                "shipped": { "allowed": ["permissive"] },
+                "tooling": { "allowed": ["permissive"] }
+              },
+              "exceptions": []
+            }
+            """,
+            Token);
+
+        var (code, report) = await RunAsync(new FakeGitHub(), "license", Repo, "--audit", "--deps");
+
+        Assert.Equal(0, code);
+        Assert.Contains("MIT (valid)", report, StringComparison.Ordinal);
+        Assert.Contains("Dependency Licenses (policy v1.0.0)", report, StringComparison.Ordinal);
+        Assert.Contains("no dependency manifests found", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Sync_templates_audits_previews_and_writes_with_the_policy_contact()
     {
         var (audit, report) = await RunAsync(new FakeGitHub(), "sync-templates", Repo);
