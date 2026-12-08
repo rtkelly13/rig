@@ -46,3 +46,7 @@ Publishing packages to npm and NuGet, including setting up a new package, is in
 - **Dry-run first.** `enforce --dry-run` lists any drift in the live ruleset before it is overwritten.
 - **A skipped job is not a gate.** GitHub reports a job skipped by `if:` as Success, and a required check
   that reports Success merges. See [required-checks.md](required-checks.md).
+- **Pull request CI runs only on the default branch.** Every `pull_request` and `pull_request_target` trigger
+  sets `branches: [<default branch>]`, so a stacked PR gets no CI until it sits on that branch. `audit`
+  reports any workflow without the filter as `Stacked-PR CI gate: UNGATED`. See
+  [../git/stacked-pull-requests.md](../git/stacked-pull-requests.md#ci-runs-only-on-the-bottom-of-a-stack).
