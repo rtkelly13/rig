@@ -78,6 +78,27 @@ public sealed class DependencyLicensesTests : IDisposable
     }
 
     [Fact]
+    public void A_later_shipped_exception_covers_what_an_earlier_tooling_one_for_the_same_package_cannot()
+    {
+        var policy = LicensePolicy.Parse(
+            LicensePolicyTests.Policy.Replace(
+                "\"context\": \"tooling\", \"reason\": \"build binary\"},",
+                "\"context\": \"tooling\", \"reason\": \"build binary\"},\n" +
+                "{\"ecosystem\": \"npm\", \"package\": \"lightningcss-*\", \"license\": \"MPL-2.0\", \"context\": \"shipped\", \"reason\": \"ships in the lib\"},",
+                StringComparison.Ordinal),
+            "t");
+        var report = DependencyLicenses.Evaluate(
+            "acme/widget",
+            policy,
+            [new EcosystemScan("npm", "pnpm", EcosystemStatus.Read, "read", [Package("lightningcss-darwin-arm64", "MPL-2.0", ShippedBy("@acme/lib"))])]);
+        var verdict = Only(report);
+
+        Assert.Equal((DependencyOutcome.Excepted, LicenseContexts.Shipped), (verdict.Outcome, verdict.Context));
+        Assert.Equal(LicenseContexts.Shipped, verdict.Exception!.Context);
+        Assert.Equal((LicenseContexts.Shipped, true), (Assert.Single(report.Matches).Exception.Context, report.Matches[0].Needed));
+    }
+
+    [Fact]
     public void An_exception_for_a_package_the_policy_already_allows_matches_but_is_not_needed()
     {
         var report = Evaluate(Package("lightningcss-linux-x64-gnu", "MPL-2.0", ToolOf("@acme/lib")));
@@ -121,10 +142,15 @@ public sealed class DependencyLicensesTests : IDisposable
         var unread = DependencyLicenses.Evaluate("acme/other", Policy, [new EcosystemScan("npm", "pnpm", EcosystemStatus.Unreadable, "no node_modules", [])]);
         var dotnetOnly = DependencyLicenses.Evaluate("acme/lib-net", Policy, [new EcosystemScan("nuget", "dotnet", EcosystemStatus.Unsupported, "later", [])]);
 
+        var npmLockfile = DependencyLicenses.Evaluate("acme/legacy", Policy, [new EcosystemScan("npm", "npm", EcosystemStatus.Unsupported, "later", [])]);
+
         var withUnread = DependencyLicenses.Stale(Policy, [read, unread]);
+        var withUnsupported = DependencyLicenses.Stale(Policy, [read, npmLockfile]);
         var nugetOnly = DependencyLicenses.Stale(Policy, [dotnetOnly]);
 
         Assert.Equal((0, 3), (withUnread.Stale.Count, withUnread.Undetermined.Count));
+        Assert.Equal((0, 3), (withUnsupported.Stale.Count, withUnsupported.Undetermined.Count));
+        Assert.Empty(DependencyLicenses.Inventory(Policy, [read, npmLockfile])["stale_exceptions"]!.AsArray());
         Assert.Equal((0, 4), (nugetOnly.Stale.Count, nugetOnly.Undetermined.Count));
         Assert.Empty(DependencyLicenses.Inventory(Policy, [dotnetOnly])["stale_exceptions"]!.AsArray());
     }

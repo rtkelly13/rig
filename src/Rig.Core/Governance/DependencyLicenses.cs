@@ -173,7 +173,9 @@ public static class DependencyLicenses
         {
             var detected = package.Context;
             var own = policy.Judge(package.Name, package.License, detected);
-            var exception = policy.Exceptions.FirstOrDefault(e => e.Names(package.Ecosystem, package.Name, package.License));
+            // An exception that names the package but cannot cover its context must not shadow a later one that can.
+            var naming = policy.Exceptions.Where(e => e.Names(package.Ecosystem, package.Name, package.License)).ToList();
+            var exception = naming.FirstOrDefault(e => Covers(e, package, detected)) ?? naming.FirstOrDefault();
             if (exception is null)
             {
                 verdicts.Add(own.Status == LicenseStatus.Allowed
@@ -188,7 +190,7 @@ public static class DependencyLicenses
                 _ = entry.Packages.Add($"{package.Name}@{version}");
             }
 
-            var covers = exception.Context == LicenseContexts.Shipped || detected == LicenseContexts.Tooling || !package.ShippedByPublished;
+            var covers = Covers(exception, package, detected);
             var context = exception.Context == LicenseContexts.Tooling && covers ? LicenseContexts.Tooling : detected;
             var ruling = context == detected ? own : policy.Judge(package.Name, package.License, context);
             DependencyVerdict verdict;
@@ -223,12 +225,15 @@ public static class DependencyLicenses
             .Select(e => new ExceptionMatch(e, [.. named[e].Packages], named[e].Needed))
             .ToList();
         return new(repo, scans, verdicts, matches);
+
+        static bool Covers(LicenseWaiver exception, DependencyPackage package, string detected) =>
+            exception.Context == LicenseContexts.Shipped || detected == LicenseContexts.Tooling || !package.ShippedByPublished;
     }
 
     /// <summary>
     /// The exceptions in <paramref name="policy"/> that named no package in any of <paramref name="reports"/>. One whose
-    /// ecosystem no report read, or that some report could not read, is not stale but undetermined: the package may be
-    /// there, unseen.
+    /// ecosystem no report read, or that some report could not read or does not yet support (an npm or yarn lockfile
+    /// beside pnpm ones), is not stale but undetermined: the package may be there, unseen.
     /// </summary>
     public static StaleExceptions Stale(LicensePolicy policy, IReadOnlyList<DependencyLicenseReport> reports)
     {
@@ -237,8 +242,8 @@ public static class DependencyLicenses
         var used = reports.SelectMany(r => r.Matches).Select(m => m.Exception).ToHashSet();
         var scans = reports.SelectMany(r => r.Ecosystems).ToList();
         bool Settled(string ecosystem) =>
-            scans.Any(s => s.Status == EcosystemStatus.Read && string.Equals(s.Ecosystem, ecosystem, StringComparison.OrdinalIgnoreCase))
-            && !scans.Any(s => s.Status == EcosystemStatus.Unreadable && string.Equals(s.Ecosystem, ecosystem, StringComparison.OrdinalIgnoreCase));
+            scans.Any(s => string.Equals(s.Ecosystem, ecosystem, StringComparison.OrdinalIgnoreCase))
+            && scans.Where(s => string.Equals(s.Ecosystem, ecosystem, StringComparison.OrdinalIgnoreCase)).All(s => s.Status == EcosystemStatus.Read);
         var unmatched = policy.Exceptions.Where(e => !used.Contains(e)).ToList();
         return new([.. unmatched.Where(e => Settled(e.Ecosystem))], [.. unmatched.Where(e => !Settled(e.Ecosystem))]);
     }
