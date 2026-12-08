@@ -203,10 +203,15 @@ public static partial class Licenses
         return text.Contains("free and unencumbered software released into the public domain", StringComparison.Ordinal) ? "Unlicense" : null;
     }
 
-    /// <summary>Extracts copyright notice lines from <paramref name="content"/>, excluding Apache-2.0 appendix placeholders.</summary>
+    /// <summary>Extracts copyright notice lines from <paramref name="content"/>, excluding Apache-2.0 body prose and appendix placeholders.</summary>
     public static IReadOnlyList<string> ExtractCopyrightLines(string content)
     {
         ArgumentNullException.ThrowIfNull(content);
+        if (IsVerbatimApache2(content))
+        {
+            return [];
+        }
+
         return
         [
             .. CopyrightLine().Matches(content)
