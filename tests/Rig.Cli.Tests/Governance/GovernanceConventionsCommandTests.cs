@@ -109,7 +109,7 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
         Assert.StartsWith(GovernanceCommand.Panel("Repository Conventions: STATUS / PLAN") + "Convention Status Overview\nRepository ", output, StringComparison.Ordinal);
         Assert.Contains(" ✓ acme ", output, StringComparison.Ordinal);
         Assert.EndsWith($"· widget ({Slug}): not adopted: add it to profile acme_profile in config/repo_policies.json\n", output, StringComparison.Ordinal);
-        Assert.Matches(@"gone\s+N/A\s+(-\s+){8}NOT_LINKED_TO_GITHUB", unlinked);
+        Assert.Matches(@"gone\s+N/A\s+(-\s+){9}NOT_LINKED_TO_GITHUB", unlinked);
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
                 new Ran(0, $$"""{"nameWithOwner": "{{slug}}", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty),
                 "gh", "repo", "view", $"git@github.com:{slug}.git", "--json", "nameWithOwner,viewerPermission,isFork");
 
-    private void Checkout(string? workflow = "on: [pull_request]\njobs:\n  ci:\n    steps:\n      - run: pnpm exec ls-lint\n")
+    private void Checkout(string? workflow = "on:\n  pull_request:\n    branches: [main]\njobs:\n  ci:\n    steps:\n      - run: pnpm exec ls-lint\n")
     {
         _ = Directory.CreateDirectory(Path.Join(Repo, ".git"));
         if (workflow is not null)

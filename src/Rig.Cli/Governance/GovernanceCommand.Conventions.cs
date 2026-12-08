@@ -69,7 +69,7 @@ internal sealed partial class GovernanceCommand
             var existence = await conventions.ExistsAsync(target, cancellationToken).ConfigureAwait(false);
             if (!existence.Exists)
             {
-                _ = table.Add([FolderName(target), existence.Slug ?? "N/A", .. Enumerable.Repeat("-", 8), existence.Status]);
+                _ = table.Add([FolderName(target), existence.Slug ?? "N/A", .. Enumerable.Repeat("-", 9), existence.Status]);
                 continue;
             }
 

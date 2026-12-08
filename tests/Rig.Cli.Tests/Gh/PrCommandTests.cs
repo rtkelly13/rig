@@ -610,7 +610,7 @@ public sealed class PrCommandTests
         Assert.Equal(2, result.Code);
         Assert.Empty(_merges);
         Assert.Equal(
-            "octo/repo#7 is stacked on 'feat/parent', not 'main': land the PRs below it first, then rebase it onto origin/main and push so its CI runs.\n",
+            "octo/repo#7 is based on 'feat/parent', not 'main': land the PRs below it first, then rebase it onto origin/main and push so its CI runs.\n",
             result.Err);
     }
 

@@ -50,6 +50,15 @@ public sealed class StackCiGateTests : IDisposable
         Assert.True(StackCiGate.Inspect(Repo, "main").IsAligned);
     }
 
+    [Fact]
+    public void A_workflow_that_does_not_load_but_names_a_pull_request_trigger_is_ungated()
+    {
+        Put(".github/workflows/broken.yml", "on:\n  pull_request:\n    branches: [main\n");
+        Put(".github/workflows/notes.yml", "not: [valid\n");
+
+        Assert.Equal("UNGATED (broken.yml)", StackCiGate.Inspect(Repo, "main").Status);
+    }
+
     [Theory]
     [InlineData("on: pull_request\n")]
     [InlineData("on: [push, pull_request]\n")]
