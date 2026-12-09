@@ -25,7 +25,7 @@ This directory houses the official visual brand identity and production cuts for
 
 Every cut lives in [`production-cuts/`](./production-cuts/) and is declared in
 [`production-cuts/production-cuts.csv`](./production-cuts/production-cuts.csv). Undeclared
-files there are rogue and are failed by `tests/test_brand_asset_governance.py`.
+files there are rogue and are failed by `tests/Rig.Image.Tests/ProductionCutsTests.cs`.
 
 | File | Dimensions | Purpose |
 |---|---|---|
@@ -44,10 +44,10 @@ files there are rogue and are failed by `tests/test_brand_asset_governance.py`.
 
 ```bash
 # Export every declared production cut into production-cuts/
-uv run --project tools/image-drift image-reconcile export-avatar --project parquet-source-generator
+rig image cuts --project parquet-source-generator
 
-# Score the master against the primary baseline
-uv run --project tools/image-drift image-reconcile compare --project parquet-source-generator --render
+# Render master and favicon with Chromium and Svg.Skia and report the divergence
+rig image cross-check
 ```
 
 See [`docs/brand-assets/README.md`](../../docs/brand-assets/README.md) for the governing model.

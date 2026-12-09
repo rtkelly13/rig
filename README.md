@@ -24,22 +24,20 @@ When that happens, this repository should keep only a short pointer to the new h
 
 ## Current Contents
 
-This repository currently contains desktop workspace management tooling, the brand-asset and image-drift harness, repository governance automation, shared assets, helper scripts, and small standalone files that support personal development workflows.
+This repository currently contains desktop workspace management tooling, the brand-asset image pipeline (`rig image`), repository governance automation, shared assets, helper scripts, and small standalone files that support personal development workflows.
 
 ## Installation
 
-This project uses [uv](https://docs.astral.sh/uv/) for Python package management.
+rig is C# on .NET; Paket restores its NuGet packages.
 
 ```bash
-# Install uv if you haven't already
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
 # Clone the repository
 git clone https://github.com/rtkelly13/shared-utilities.git
 cd shared-utilities
 
-# Install dependencies
-uv sync
+# Restore tools and packages, then build
+dotnet tool restore
+dotnet build rig.slnx -m:2
 ```
 
 ## Available Tools
@@ -59,27 +57,22 @@ rig desktop workspace validate-plan --config desktop-manager/workspace-plan.bund
 rig desktop workspace restore --config desktop-manager/workspace-plan.bundle.json --dry-run
 ```
 
-### Image Reconcile (`image-reconcile`)
+### Brand images (`rig image`)
 
-Generate, score, and export the managed brand marks under [`assets/`](assets/). Drift is
-measured against a committed reference baseline, so a visual change cannot land unnoticed.
+Export and check the managed brand marks under [`assets/`](assets/).
 
 ```bash
-# Regenerate a brand mark from its builder
-uv run --project tools/image-drift image-reconcile build -p rtkelly-labs
-
-# Score it against the primary baseline
-uv run --project tools/image-drift image-reconcile compare -p rtkelly-labs --render
-
 # Export every declared production cut
-uv run --project tools/image-drift image-reconcile export-avatar -p rtkelly-labs
+rig image cuts -p rtkelly-labs
 
-# Browse assets, variations, and diffs in the Asset Studio workbench
-uv run --project tools/image-drift image-reconcile serve
+# Render the masters with Chromium and Svg.Skia and report the divergence
+rig image cross-check
+
+# Score the master beside a fresh trace and the constructive pathways
+rig image pathways -p rtkelly-labs
 ```
 
-See [`docs/brand-assets/README.md`](docs/brand-assets/README.md) for the governing model, thresholds, and the
-promotion gate that protects the traced masters.
+See [`docs/brand-assets/README.md`](docs/brand-assets/README.md) for the governing model and thresholds.
 
 ## Development
 
@@ -89,7 +82,6 @@ dotnet test --solution rig.slnx   # run the tests
 dotnet format rig.slnx            # format
 ```
 
-The brand pipeline in `tools/image-drift` is Python: `cd tools/image-drift && uv sync && uv run pytest`.
 See [docs/development.md](docs/development.md) for every gate.
 
 ## License

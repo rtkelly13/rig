@@ -15,4 +15,4 @@ Adopt a deterministic SVG pipeline in `shared_utilities.image_drift`:
 - Visual artifacts are testable and deterministic in version control.
 
 ## References
-- [`src/shared_utilities/image_drift`](../../tools/image-drift/src/image_drift)
+- `src/shared_utilities/image_drift`, later `tools/image-drift`; deleted by [ADR 0029](0029-brand-masters-are-committed-files.md)

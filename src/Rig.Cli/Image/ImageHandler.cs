@@ -29,7 +29,8 @@ internal sealed class ImageHandler(ImageHost host, TextWriter output, TextWriter
             .Handle<ImageCommand.CrossCheckCommand>(handler)
             .Handle(new SimplifyHandler(host, output, error))
             .Handle(new EdgesHandler(host, output, error))
-            .Handle(new PathwaysHandler(host, output, error)));
+            .Handle(new PathwaysHandler(host, output, error))
+            .Handle(new CutsHandler(host, output, error)));
     }
 
     /// <inheritdoc />

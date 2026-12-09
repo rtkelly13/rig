@@ -22,16 +22,16 @@ The port finished with #285, and the gate was deleted once it could no longer ca
 The `RetiredFiles` check that refused 369 deleted Python paths coming back is replaced by a broader rule: rig's
 `script_ban` policy in [`config/repo_policies.json`](../../config/repo_policies.json) bans `.py` and `.pyi` in every
 folder, and `.ls-lint.yml` (run by `ls-lint/action` in the `lint` job, which the required `ci` check needs) enforces it. Before, the `.py` ban
-reached only the repository root. The only exceptions are the Python files (`**/*.py`, `**/*.pyi`) under
-`tools/image-drift` and `experiments/image-stack-eval/reference`, listed under `ignore:` as globs so the shell-script
-ban still applies there; deleting either folder removes its exception.
+reached only the repository root. There are no exceptions: the last Python, `tools/image-drift`, was deleted by
+[ADR 0029](../adr/0029-brand-masters-are-committed-files.md).
 
 What went with it, knowingly: the nine scheduled-job tombstones for the old `desktop-manager` and Python job lines, the refusal of an unlisted executable
 project, and CI's composition of the Windows and macOS command trees on a Linux runner (the `rig
 --export-command-tree` inspection entry point is gone too). Review covers these now. The last ledger and the tool are
 in git history before this change.
 
-`tools/image-drift` was never inside the gate and is still Python; ADR 0024 records its move to C#.
+`tools/image-drift` was never inside the gate. ADR 0029 deleted it after porting only its cut export (`rig image cuts`).
+Python left on purpose: the Windows `pythonw` task launcher, `uvx mdformat` (`rig md-lint`) and `uvx zizmor` in CI.
 
 ## Native acceptance
 

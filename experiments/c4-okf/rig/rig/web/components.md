@@ -13,12 +13,11 @@ title Web control plane — components
 Person(ryan, "Ryan")
 Container(dm, "rig", ".NET")
 ContainerDb(db, "rig.db", "SQLite", $link="../rig-db.md")
-Container_Ext(studioapi, "Asset Studio API", "image-reconcile serve, :8092", "tools/image-drift: indexes assets/ and temp/variations/")
 
 Container_Boundary(web, "Web control plane") {
   Component(server, "RigWebHost", "ASP.NET Core", "Routes /api/* and static files", $link="request-handler.md")
   Component(c4, "C4 viewer", "Rig.Web.C4", "OKF bundle API and zoom UI")
-  Component(studio, "studio.js", "Vanilla JS", "Estate operations and Asset Studio tabs")
+  Component(studio, "studio.js", "Vanilla JS", "Estate operations tab")
   Component(c4ui, "c4.js", "Vanilla JS, Pele", "Renders diagrams, zooms on click")
 }
 
@@ -26,7 +25,6 @@ Rel(ryan, studio, "Uses")
 Rel(ryan, c4ui, "Uses")
 Rel(studio, server, "Fetches", "JSON")
 Rel(c4ui, c4, "Fetches", "JSON")
-Rel(studio, studioapi, "Fetches", "JSON, CORS")
 Rel(server, c4, "Delegates /c4 and /api/c4")
 Rel(server, db, "Reads and backs up job runs")
 Rel(dm, server, "Starts")

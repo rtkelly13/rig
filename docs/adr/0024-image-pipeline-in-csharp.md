@@ -1,6 +1,6 @@
 # ADR 0024: The Image Pipeline in C# Has Two Renderers That Cross-Check Each Other
 
-- **Status:** Accepted
+- **Status:** Accepted; the full port is amended by [ADR 0029](0029-brand-masters-are-committed-files.md): only the cut export was ported, and `image_drift` is deleted
 - **Applies to:** `image_drift` (the brand-asset pipeline), rig issues #85 and #317
 - **Supersedes:** item 7 of [ADR 0022](0022-csharp-is-rigs-primary-language.md) (`image_drift` stays Python)
 
@@ -8,7 +8,7 @@
 
 [ADR 0022](0022-csharp-is-rigs-primary-language.md) item 7 kept `image_drift` in Python because "no .NET library
 reproduces those bytes". Issue #317 asks whether that is still true by measuring three C# stacks against the
-Python/Playwright pipeline. The harness is [`experiments/image-stack-eval/`](../../experiments/image-stack-eval/README.md)
+Python/Playwright pipeline. The harness was `experiments/image-stack-eval/` (deleted by ADR 0029; its results are in [the results page](../image-stack-evaluation-results.md))
 (not in `rig.slnx` or CI); its results, the vtracer checksums, the evaluation's own recommendation and what was not
 measured are in [the image stack evaluation](../image-stack-evaluation.md).
 

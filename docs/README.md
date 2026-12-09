@@ -29,6 +29,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [development.md](development.md) | Before writing tests or touching CI: which tests run where, Windows-safe test rules, every quality gate |
 | [nuget-dependencies.md](nuget-dependencies.md) | Adding or updating a C# package: which are pinned, which float, and how Renovate and Paket move them |
 | [image-stack-evaluation.md](image-stack-evaluation.md) | The measurements behind ADR 0024: renderer and raster library results, vtracer checksums, what was not measured |
+| [image-stack-evaluation-results.md](image-stack-evaluation-results.md) | The raw results table from the deleted image-stack-eval harness |
 | [csharp-quality-and-guardrails.md](csharp-quality-and-guardrails.md) | C# static analysis, banned APIs, performance mode, and functional coding guardrails |
 | [github-api.md](github-api.md) | The fluent REST and GraphQL GitHub client API, query building, and typed deserialization |
 | [testing.md](testing.md) | Choosing BDD, property or example tests, and the C# coverage floor |

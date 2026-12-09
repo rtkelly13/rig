@@ -345,10 +345,7 @@
         ],
         "allowed_exceptions": [
           "config/obs/install.sh",
-          "mcp_server_wrapper.sh",
-          "tools/image-drift/**/*.py",
-          "tools/image-drift/**/*.pyi",
-          "experiments/image-stack-eval/reference/**/*.py"
+          "mcp_server_wrapper.sh"
         ]
       },
       "required_checks": [

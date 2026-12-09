@@ -106,7 +106,7 @@ list. Failing safe means an unexpected path costs CI time, never a silently skip
 
 | Job | Docs-only | Why |
 | --- | --- | --- |
-| `lint`, `format`, `analyze`, `dotnet`, `dotnet-coverage`, `image-drift`, `dotnet-windows` | skipped | there is no source to lint, format, analyse or test |
+| `lint`, `format`, `analyze`, `dotnet`, `dotnet-coverage`, `dotnet-windows` | skipped | there is no source to lint, format, analyse or test |
 | `image-cross-check`, `loc-report` | skipped | report-only; a markdown change cannot move a renderer or a C# line count |
 | `build` | runs, restoring and building only `src/Rig.Cli` | `docs-audit` consumes that artifact |
 | `docs-audit` | runs | a dead link or an unindexed page is exactly what a docs-only PR introduces |

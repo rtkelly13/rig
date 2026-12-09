@@ -64,7 +64,7 @@ function App() {
       /* Storage may be disabled. */
     }
   }, [collapsed]);
-  const legacy = ['studio', 'operations'].includes(route.page);
+  const legacy = route.page === 'operations';
   useEffect(() => {
     const abort = new AbortController();
     void fetch('/api/status', { signal: abort.signal })
@@ -90,7 +90,7 @@ function App() {
     const workspace = document.getElementById('legacy-workspace');
     if (workspace) {
       workspace.hidden = !legacy;
-      workspace.dataset.view = route.page === 'operations' ? 'estate' : route.page;
+      workspace.dataset.view = 'estate';
     }
     document.body.classList.toggle('legacy-route', legacy);
     let cancelled = false;
@@ -99,14 +99,7 @@ function App() {
         .then(() => {
           if (!cancelled)
             window.dispatchEvent(
-              new CustomEvent('rig:view', {
-                detail:
-                  route.page === 'studio'
-                    ? 'workbench'
-                    : route.page === 'operations'
-                      ? 'estate'
-                      : route.page,
-              }),
+              new CustomEvent('rig:view', { detail: 'estate' }),
             );
         })
         .catch((error: Error) => {
@@ -120,7 +113,7 @@ function App() {
     ? 'Operations'
     : route.page === 'estate' || route.page === 'operations'
       ? 'Estate'
-      : route.page === 'studio' || route.page === 'references'
+      : route.page === 'references'
         ? 'Design library'
         : 'Triage';
   const count = (view: Parameters<typeof inView>[1]) =>
@@ -192,10 +185,8 @@ function App() {
             : isOpsPage(route.page)
               ? 'Operations'
               : legacy
-              ? route.page === 'studio'
-                ? 'Asset studio'
-                : route.page
-              : 'Triage'}
+                ? route.page
+                : 'Triage'}
           {route.repository ? (
             <>
               <span>/</span>
@@ -313,8 +304,6 @@ function App() {
               {sidebarNav('/ops/decisions', 'Decisions', 'review', route.page === 'ops-decisions')}
               {sidebarNav('/ops/trim', 'Trim', 'folder', route.page === 'ops-trim')}
             </>
-          ) : route.page === 'studio' ? (
-            sidebarNav('/studio', 'Asset studio', 'grid', true)
           ) : (
             sidebarNav('/triage/references', 'UI references', 'book', route.page === 'references')
           )}
@@ -362,7 +351,6 @@ function App() {
           {nav('/ops', 'Operations', 'alert', isOpsPage(route.page))}
           {nav('/estate', 'Estate', 'grid', route.page === 'estate')}
           {nav('/estate/operations', 'Estate operations', 'clock', route.page === 'operations')}
-          {nav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
           {nav('/triage/references', 'UI references', 'book', route.page === 'references')}
           {/* The C4 viewer is its own page, served by the Python handler, so this is a full load. */}
           <a href="/c4/" aria-label="C4 architecture">

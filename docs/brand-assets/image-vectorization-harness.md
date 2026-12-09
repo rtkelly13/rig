@@ -5,6 +5,9 @@
 
 Deterministic raster-to-vector extraction and visual regression testing tooling in `image_drift`.
 
+> The Python `image_drift` package is deleted. `rig image pathways` and `rig image cuts` replace the commands below
+> that survived; `vectorize` and `compare` retired without a port. The rest is kept as the design record.
+
 ## 1. Algorithmic Approaches for Raster-to-SVG
 
 Vectorizing raster images (PNG/JPG) requires extracting boundaries, edge contours, and color regions into mathematical vector paths.
@@ -27,11 +30,11 @@ The `image_drift` package evaluates visual fidelity across three complementary d
 
 ## 3. CLI Commands
 
-The `image-reconcile` CLI provides automated vectorization and comparative verification:
+The Python `image-reconcile` CLI provided automated vectorization and comparative verification:
 
-### Vectorize Raster to SVG
+### Vectorize Raster to SVG (retired)
 ```bash
-uv run --project tools/image-drift image-reconcile vectorize \
+image-reconcile vectorize \
   --image assets/logo.png \
   --output assets/logo.svg \
   --mode spline \
@@ -44,9 +47,9 @@ uv run --project tools/image-drift image-reconcile vectorize \
 - `--hierarchical`: `stacked` (layered, no seam leaks) or `cutout` (non-overlapping).
 - `--output-sheet`: Generates a synchronized 3-panel comparative diagnostic contact sheet (`[Reference | Rendered Candidate | Diff Heatmap]`).
 
-### Compare Pre-rendered Images or SVGs
+### Compare Pre-rendered Images or SVGs (retired)
 ```bash
-uv run --project tools/image-drift image-reconcile compare \
+image-reconcile compare \
   --reference assets/logo.png \
   --svg assets/logo.svg \
   --output-sheet temp/comparison-sheet.png
@@ -54,7 +57,7 @@ uv run --project tools/image-drift image-reconcile compare \
 
 ### VTracer as a competing pathway
 ```bash
-uv run --project tools/image-drift image-reconcile pathways -p rtkelly-labs --only traced,autotraced --out-dir temp/pathways
+rig image pathways -p rtkelly-labs --only traced,autotraced --out-dir temp/pathways
 ```
 
 The `autotraced` pathway traces the project's reference afresh with VTracer and scores the
@@ -65,7 +68,7 @@ count, defects), so a raw trace competes with the governed master instead of gra
 ### Export Production Cuts
 Writes every cut declared in `assets/<project>/production-cuts/production-cuts.csv`:
 ```bash
-uv run --project tools/image-drift image-reconcile export-avatar -p rtkelly-labs [--output-dir assets/rtkelly-labs/production-cuts/]
+rig image cuts -p rtkelly-labs [-o <dir>]
 ```
 
 ## 4. Brand Asset Organization (`assets/`)

@@ -22,15 +22,12 @@ recompute it, so the SVG itself is the artefact of record:
 
 | Role | Path |
 |---|---|
-| **Authoritative master** | [`tools/image-drift/src/image_drift/builder_assets/rtkelly-labs/master.svg`](../../tools/image-drift/src/image_drift/builder_assets/rtkelly-labs/master.svg) |
-| Authoritative favicon cut | [`.../builder_assets/rtkelly-labs/favicon.svg`](../../tools/image-drift/src/image_drift/builder_assets/rtkelly-labs/favicon.svg) |
-| Digests and provenance | [`.../builder_assets/rtkelly-labs/manifest.json`](../../tools/image-drift/src/image_drift/builder_assets/rtkelly-labs/manifest.json) |
-| Build output (committed) | [`rtkelly-labs.svg`](./rtkelly-labs.svg) |
+| **Master** | [`rtkelly-labs.svg`](./rtkelly-labs.svg) |
+| Favicon source | [`favicon.svg`](./favicon.svg) |
+| Frozen builder copies (inputs to `rig image pathways`) | [`src/Rig.Image/builder_assets/rtkelly-labs/`](../../src/Rig.Image/builder_assets/rtkelly-labs/) |
 
-`image-reconcile build` writes `rtkelly-labs.svg` from the packaged master, and a test asserts
-the two stay byte-identical. **The only sanctioned way to change the master is
-`image-reconcile promote`**, which requires a candidate to beat the incumbent on score. A
-hand-edit is caught by the manifest digest test.
+The master changes through an ordinary reviewed PR followed by `rig image cuts` (ADR 0029). The
+Python `image-reconcile build` and `promote` commands that used to guard it are deleted.
 
 ## Reference material
 
@@ -47,8 +44,8 @@ hand-edit is caught by the manifest digest test.
 
 Every cut lives in [`production-cuts/`](./production-cuts/) and is declared in
 [`production-cuts/production-cuts.csv`](./production-cuts/production-cuts.csv). Files not
-declared there are rogue: ignored by the catalog indexer, excluded from distribution, and
-failed by `tests/test_brand_asset_governance.py`.
+declared there are rogue: excluded from distribution and failed by
+`tests/Rig.Image.Tests/ProductionCutsTests.cs`.
 
 | File | Size | Purpose |
 |---|---|---|
@@ -65,29 +62,23 @@ failed by `tests/test_brand_asset_governance.py`.
 
 **The favicon is a separate drawing, not the master scaled down.** Below roughly 48px the
 master's facets and drop shadow collapse into mud, so `favicon.svg` reuses the master's loop
-and beam geometry with two flat tones and no shadow. `favicon-48/32/16.png` and `favicon.ico`
-are rendered from it; everything larger comes from the master.
+and beam geometry with two flat tones and no shadow. Every `favicon*` row (`favicon-512.png`,
+`favicon-48/32/16.png` and `favicon.ico`) is rendered from it; everything else comes from the master.
 
 ## Commands
 
 ```bash
-# Regenerate the committed asset from the packaged master
-uv run --project tools/image-drift image-reconcile build -p rtkelly-labs
-
 # Export every declared production cut
-uv run --project tools/image-drift image-reconcile export-avatar -p rtkelly-labs
+rig image cuts -p rtkelly-labs
 
-# Score the master against the primary baseline
-uv run --project tools/image-drift image-reconcile compare -p rtkelly-labs --render
-
-# Attribute drift to geometry (luminance) vs palette (chrominance)
-uv run --project tools/image-drift image-reconcile diagnose -p rtkelly-labs --render
+# Render master and favicon with Chromium and Svg.Skia and report the divergence
+rig image cross-check
 
 # Score the master beside a fresh VTracer trace and the constructive pathways
-uv run --project tools/image-drift image-reconcile pathways -p rtkelly-labs
+rig image pathways -p rtkelly-labs
 
-# Propose parametric alternatives; promotion is a separate, gated step
-uv run --project tools/image-drift image-reconcile explore -p rtkelly-labs --sweep r_outer=150,158,166
+# Report edge conformance to the mark's axes
+rig image edges -p rtkelly-labs
 ```
 
 See [`docs/brand-assets/README.md`](../../docs/brand-assets/README.md) for the governing model and

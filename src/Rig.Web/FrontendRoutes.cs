@@ -20,7 +20,7 @@ namespace Rig.Web;
 internal static class FrontendRoutes
 {
     /// <summary>The paths that are the app's document exactly.</summary>
-    public static readonly IReadOnlyList<string> AppPaths = ["/", "/index.html", "/estate", "/studio", "/optical", "/triage", "/ops"];
+    public static readonly IReadOnlyList<string> AppPaths = ["/", "/index.html", "/estate", "/triage", "/ops"];
 
     /// <summary>The prefixes the app's client-side router owns.</summary>
     public static readonly IReadOnlyList<string> AppPrefixes = ["/triage", "/repos", "/estate", "/ops"];
