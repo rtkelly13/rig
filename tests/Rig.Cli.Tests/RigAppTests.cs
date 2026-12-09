@@ -64,6 +64,26 @@ public sealed class RigAppTests : IDisposable
         Assert.Empty(_proc.Requests);
     }
 
+    [Theory]
+    [InlineData("help", "surface")]
+    [InlineData("help", "surface", "--json")]
+    public async Task Help_surface_lists_the_live_tree(params string[] args)
+    {
+        Assert.Equal(0, await Run(args));
+
+        Assert.Contains("chrome-tabs", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("surface", _out.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Help_surface_check_fails_on_a_leaf_that_cannot_run()
+    {
+        Assert.Equal(1, await Run("help", "surface", "--check"));
+
+        Assert.Contains("1 findings", _out.ToString(), StringComparison.Ordinal);
+        Assert.Equal("chrome-tabs doctor: dead-end: has no action and no subcommands", _err.ToString().Trim());
+    }
+
     [Fact]
     public async Task Help_lists_the_agent_command()
     {

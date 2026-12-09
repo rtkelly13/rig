@@ -209,6 +209,10 @@ jobs:
           path: ${{ runner.temp }}/rig-cli
       - name: AGENTS.md and docs audit
         run: dotnet "${{ runner.temp }}/rig-cli/rig.dll" repo-governance agents-audit . --strict
+      # The CLI's surface is read live from the composed tree (Linux composition here), never from a committed ledger:
+      # every command and option described, lower-kebab names, no sibling collisions, no leaf that cannot run.
+      - name: CLI surface rules
+        run: dotnet "${{ runner.temp }}/rig-cli/rig.dll" help surface --check
 
   # The C# side (ADR 0022): build with warnings as errors, tests, the coverage ratchet.
   # Formatting runs in the parallel `format` job.
