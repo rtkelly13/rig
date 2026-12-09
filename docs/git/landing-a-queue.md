@@ -19,7 +19,7 @@ Every merge makes every other open PR stale. So the cycle per PR is:
 rebase onto main  →  push  →  wait for CI  →  merge
 ```
 
-`rig gh pr land <PR>` does the last two steps and says why if the merge cannot happen
+`rig gh pr land <PR> --repo owner/name` (or `rig gh pr land <PR-URL>`) does the last two steps and says why if the merge cannot happen
 ([waiting-for-a-pr.md](waiting-for-a-pr.md)).
 
 There is no batching around it. Ten ready PRs is ten CI cycles, in series. Plan

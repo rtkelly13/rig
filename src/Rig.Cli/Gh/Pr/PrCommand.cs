@@ -17,6 +17,9 @@ internal delegate Task<Ran> AutoMerger(RepoSlug repo, int number, CancellationTo
 /// codes: 0 merged, 1 blocked (someone has to act), 2 GitHub could not be read or the merge could not be queued, 3 timed
 /// out while the PR was still moving. Progress goes to standard error, the final report to standard output.
 /// </summary>
+/// <summary>The pull request a <c>rig gh pr</c> command acts on.</summary>
+internal sealed record PrTarget(RepoSlug Repo, int Number);
+
 internal sealed partial class PrCommand(
     LandingGitHub github, OriginReader origin, AutoMerger merge, LandingWait waiter, TextWriter output, TextWriter error)
 {
@@ -71,16 +74,26 @@ internal sealed partial class PrCommand(
         `rig gh pr wait` does. It skips the queueing when the PR is already merged, has auto-merge on or is in the
         merge queue. Branch protection still gates the merge.
 
+        It merges, so it never guesses the repository from this clone's origin: name it with --repo, or give the
+        PR's URL (what `gh pr create` prints) in place of the number.
+
 
         """ + Stops + """
 
 
         Examples:
-          rig gh pr land 141
+          rig gh pr land 141 --repo owner/name
+          rig gh pr land https://github.com/owner/name/pull/141
           rig gh pr land 141 --repo owner/name --json
 
-        Guide: 
+        Guide:
         """ + Guide;
+
+    private const string MissingRepo = """
+        rig gh pr land merges, so it does not guess the repository from this clone's origin. Name it either way:
+          rig gh pr land <number> --repo owner/name
+          rig gh pr land https://github.com/owner/name/pull/<number>
+        """;
 
     /// <summary>The real <see cref="AutoMerger"/>, through <paramref name="proc"/>.</summary>
     public static AutoMerger GhMerge(IProc proc) => (repo, number, cancellationToken) =>
@@ -109,6 +122,57 @@ internal sealed partial class PrCommand(
         };
     }
 
+    /// <summary>
+    /// The PR <c>land</c> acts on: a number with <c>--repo owner/name</c>, or a PR URL, with or without a <c>--repo</c> that
+    /// agrees with it. Never the clone's origin. On failure the target is null and the problem says why.
+    /// </summary>
+    public static (PrTarget? Target, string Problem) LandTarget(string pr, string? repo)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        var named = repo is null ? null : RepoSlug.FromPath(repo);
+        if (repo is not null && named is null)
+        {
+            return (null, $"Cannot tell which repo: pass --repo owner/name ({QuotedText.Str(repo)} is not one)");
+        }
+
+        if (int.TryParse(pr, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0)
+        {
+            return named is null ? (null, MissingRepo.TrimEnd()) : (new PrTarget(named, number), string.Empty);
+        }
+
+        if (PullUrl(pr) is not { } fromUrl)
+        {
+            return (null, $"Expected a pull request number or URL such as https://github.com/owner/name/pull/123, not {QuotedText.Str(pr)}");
+        }
+
+        if (named is not null && named.Key != fromUrl.Repo.Key)
+        {
+            return (null, $"--repo {named} does not match the repo in the PR URL, {fromUrl.Repo}: drop --repo or make them agree");
+        }
+
+        return (fromUrl, string.Empty);
+    }
+
+    /// <summary>The repo and number in <c>https://github.com/owner/name/pull/123</c> (trailing segments such as <c>/files</c> allowed), or null.</summary>
+    private static PrTarget? PullUrl(string text)
+    {
+        if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
+            || !RepoSlug.GitHubHosts.Contains(uri.Host.ToLowerInvariant()))
+        {
+            return null;
+        }
+
+        var segments = uri.AbsolutePath.Trim('/').Split('/');
+        if (segments.Length < 4 || segments[2] != "pull"
+            || !int.TryParse(segments[3], NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number <= 0)
+        {
+            return null;
+        }
+
+        return RepoSlug.FromPath($"{segments[0]}/{segments[1]}") is { } slug ? new PrTarget(slug, number) : null;
+    }
+
     /// <summary>The <c>rig gh pr</c> command group.</summary>
     public Command Build()
     {
@@ -128,8 +192,12 @@ internal sealed partial class PrCommand(
 
     private NotedCommand BuildCommand(string name, string description, string notes, bool queue)
     {
-        var pr = new Argument<int>("pr") { Description = "Pull request number." };
-        var repo = new Option<string?>("--repo") { Description = "owner/name; defaults to this clone's origin." };
+        var repo = new Option<string?>("--repo")
+        {
+            Description = queue
+                ? "owner/name; required unless the PR is given as a URL. Never taken from this clone's origin."
+                : "owner/name; defaults to this clone's origin.",
+        };
         var timeout = new Option<string>("--timeout")
         {
             Description = "Give up after this long: 45m, 2h, 90s; a bare number is minutes. 0 looks once and reports.",
@@ -142,14 +210,47 @@ internal sealed partial class PrCommand(
             DefaultValueFactory = _ => "30s",
         };
         var json = new Option<bool>("--json") { Description = "Print the final report as one JSON document on stdout." };
-        var command = new NotedCommand(name, description, notes) { pr, repo, timeout, settle, json };
+        var command = new NotedCommand(name, description, notes);
+        Resolver resolve;
+        if (queue)
+        {
+            var pr = new Argument<string>("pr") { Description = "Pull request number with --repo, or its URL: https://github.com/owner/name/pull/123." };
+            command.Add(pr);
+            resolve = (parsed, ct) => ResolveLandAsync(parsed.GetValue(pr)!, parsed.GetValue(repo), ct);
+        }
+        else
+        {
+            var pr = new Argument<int>("pr") { Description = "Pull request number." };
+            command.Add(pr);
+            resolve = async (parsed, ct) =>
+                await GhTarget.ResolveAsync(parsed.GetValue(repo), origin, error, ct).ConfigureAwait(false) is { } slug
+                    ? new PrTarget(slug, parsed.GetValue(pr))
+                    : null;
+        }
+
+        command.Add(repo);
+        command.Add(timeout);
+        command.Add(settle);
+        command.Add(json);
         command.SetAction((parsed, ct) => RunAsync(
-            new Args(parsed.GetValue(pr), parsed.GetValue(repo), parsed.GetValue(timeout)!, parsed.GetValue(settle)!, parsed.GetValue(json), queue),
+            new Args(parsed.GetValue(timeout)!, parsed.GetValue(settle)!, parsed.GetValue(json), queue),
+            ct2 => resolve(parsed, ct2),
             ct));
         return command;
     }
 
-    private async Task<int> RunAsync(Args args, CancellationToken cancellationToken)
+    private async Task<PrTarget?> ResolveLandAsync(string pr, string? repo, CancellationToken cancellationToken)
+    {
+        var (target, problem) = LandTarget(pr, repo);
+        if (target is null)
+        {
+            await error.WriteLineAsync(problem, cancellationToken).ConfigureAwait(false);
+        }
+
+        return target;
+    }
+
+    private async Task<int> RunAsync(Args args, Func<CancellationToken, Task<PrTarget?>> resolve, CancellationToken cancellationToken)
     {
         if (ParseDuration(args.Timeout) is not { } timeout || ParseDuration(args.Settle) is not { } settle)
         {
@@ -157,21 +258,21 @@ internal sealed partial class PrCommand(
             return (int)Outcome.Error;
         }
 
-        if (await GhTarget.ResolveAsync(args.Repo, origin, error, cancellationToken).ConfigureAwait(false) is not { } repo)
+        if (await resolve(cancellationToken).ConfigureAwait(false) is not { Repo: var repo, Number: var number })
         {
             return (int)Outcome.Error;
         }
 
-        var label = $"{repo}#{args.Pr.ToString(CultureInfo.InvariantCulture)}";
+        var label = $"{repo}#{number.ToString(CultureInfo.InvariantCulture)}";
         Rules? rules = null;
         async Task<Observation> Observe(CancellationToken ct)
         {
-            var seen = await github.ObserveAsync(repo, args.Pr, rules, ct).ConfigureAwait(false);
+            var seen = await github.ObserveAsync(repo, number, rules, ct).ConfigureAwait(false);
             rules = seen.Rules;
             return seen;
         }
 
-        if (args.Queue && !await QueueAsync(repo, args.Pr, label, Observe, cancellationToken).ConfigureAwait(false))
+        if (args.Queue && !await QueueAsync(repo, number, label, Observe, cancellationToken).ConfigureAwait(false))
         {
             return (int)Outcome.Error;
         }
@@ -181,7 +282,7 @@ internal sealed partial class PrCommand(
             new Pace { Timeout = timeout, Settle = settle },
             tick => error.WriteLineAsync(Progress(label, tick)),
             cancellationToken).ConfigureAwait(false);
-        var report = Report.Of(repo, args.Pr, result);
+        var report = Report.Of(repo, number, result);
         if (args.Json)
         {
             await output.WriteLineAsync(JsonSerializer.Serialize(report, JsonOutputOptions.SnakeCaseIndented), cancellationToken).ConfigureAwait(false);
@@ -272,7 +373,10 @@ internal sealed partial class PrCommand(
     [GeneratedRegex(@"^\s*(?<n>\d+)\s*(?<unit>[smh]?)\s*$")]
     private static partial Regex Duration();
 
-    private sealed record Args(int Pr, string? Repo, string Timeout, string Settle, bool Json, bool Queue);
+    private sealed record Args(string Timeout, string Settle, bool Json, bool Queue);
+
+    /// <summary>Reads the repo and PR number a command acts on, or writes why it cannot and returns null.</summary>
+    private delegate Task<PrTarget?> Resolver(ParseResult parsed, CancellationToken cancellationToken);
 
     /// <summary>An unresolved thread as the report lists it.</summary>
     private sealed record ReportedThread(string Id, string Location, string Author, string Summary, string Url);

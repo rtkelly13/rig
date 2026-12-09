@@ -14,7 +14,7 @@ public sealed class ClaudeRulesTests
         Assert.StartsWith("# Rig Global Rules", merge.Content, StringComparison.Ordinal);
         Assert.Contains(ClaudeRules.Begin, merge.Content, StringComparison.Ordinal);
         Assert.EndsWith(ClaudeRules.End + "\n", merge.Content, StringComparison.Ordinal);
-        Assert.Contains("rig gh pr land <PR>", merge.Content, StringComparison.Ordinal);
+        Assert.Contains("rig gh pr land <PR> --repo owner/name", merge.Content, StringComparison.Ordinal);
         Assert.DoesNotContain('\r', merge.Content);
     }
 
