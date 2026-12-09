@@ -334,9 +334,20 @@
   "repo_overrides": {
     "rig": {
       "script_ban": {
+        "banned_extensions": [
+          ".sh",
+          ".bash",
+          ".zsh",
+          ".ps1",
+          ".psm1",
+          ".py",
+          ".pyi"
+        ],
         "allowed_exceptions": [
           "config/obs/install.sh",
-          "mcp_server_wrapper.sh"
+          "mcp_server_wrapper.sh",
+          "tools/image-drift",
+          "experiments/image-stack-eval/reference"
         ]
       },
       "required_checks": [
