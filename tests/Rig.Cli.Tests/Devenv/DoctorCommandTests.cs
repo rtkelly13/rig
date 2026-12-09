@@ -74,7 +74,7 @@ public sealed class DoctorCommandTests : IDisposable
         Assert.Equal(1, code);
         Assert.Contains("terminal --check", _ran);
         Assert.Contains("Run 'rig devenv gh' to install it.", output, StringComparison.Ordinal);
-        Assert.Contains("Run 'rig devenv claude' to install the session-ledger hook.", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv claude' to install the session-ledger and build-gate hooks.", output, StringComparison.Ordinal);
         Assert.EndsWith("! Found 5 missing required component(s). Run 'rig devenv setup' to resolve.\n", output, StringComparison.Ordinal);
     }
 
