@@ -18,35 +18,34 @@ public sealed class VaultLintOracleTests
     [Fact]
     public void Lints_every_recorded_vault_as_recorded()
     {
-        var cases = Load(Path.Combine(AppContext.BaseDirectory, "Vault", "lint-oracle.json")).ToList();
         var extra = Environment.GetEnvironmentVariable(ExtraFixtureVariable);
-        if (!string.IsNullOrEmpty(extra))
-        {
-            cases.AddRange(Load(extra));
-        }
+        var cases = Load(Path.Combine(AppContext.BaseDirectory, "Vault", "lint-oracle.json"))
+            .Concat(string.IsNullOrEmpty(extra) ? [] : Load(extra))
+            .ToList();
 
-        var mismatches = new List<string>();
-        foreach (var oracle in cases.Where(c => !(c.PosixOnly && OperatingSystem.IsWindows())))
-        {
-            if (oracle.Vault is { } vault)
-            {
-                mismatches.AddRange(Compare(oracle, vault));
-                continue;
-            }
-
-            var root = Path.Combine(RepoTemp.NewVaultParent("rig-lint"), "Vault");
-            try
-            {
-                Materialize(root, oracle.Files);
-                mismatches.AddRange(Compare(oracle, root));
-            }
-            finally
-            {
-                Directory.Delete(Path.GetDirectoryName(root)!, recursive: true);
-            }
-        }
+        var mismatches = cases.Where(c => !(c.PosixOnly && OperatingSystem.IsWindows())).SelectMany(Mismatches).ToList();
 
         Assert.True(mismatches.Count == 0, $"{mismatches.Count} difference(s) from the recording:\n{string.Join('\n', mismatches.Take(40))}");
+    }
+
+    // One recorded vault's differences, compared in its own folder or in a fresh copy that is deleted afterwards.
+    private static List<string> Mismatches(OracleCase oracle)
+    {
+        if (oracle.Vault is { } vault)
+        {
+            return [.. Compare(oracle, vault)];
+        }
+
+        var root = Path.Combine(RepoTemp.NewVaultParent("rig-lint"), "Vault");
+        try
+        {
+            Materialize(root, oracle.Files);
+            return [.. Compare(oracle, root)];
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(root)!, recursive: true);
+        }
     }
 
     [Fact]

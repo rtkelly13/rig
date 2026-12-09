@@ -599,33 +599,20 @@ internal sealed class EstateCommand(
     private static string RiskLines(Exposure exposure)
     {
         const int Shown = 8;
-        var lines = new List<string> { string.Empty, Path.GetFileName(exposure.Repo) };
-        if (!exposure.HasRemote)
-        {
-            lines.Add("  no remote at all — every commit here is local-only");
-        }
-
-        if (exposure.LocalOnlyCommits > 0)
-        {
-            lines.Add($"  {exposure.LocalOnlyCommits} commit(s) on no remote");
-            lines.AddRange(exposure.Branches.Take(Shown).Select(branch => $"      cd {exposure.Repo} && git push -u origin {branch}"));
-            if (exposure.Branches.Count > Shown)
-            {
-                lines.Add($"      … and {exposure.Branches.Count - Shown} more branches");
-            }
-        }
-
-        if (exposure.DirtyFiles > 0)
-        {
-            lines.Add($"  {exposure.DirtyFiles} uncommitted file(s)");
-        }
-
-        if (exposure.Stashes > 0)
-        {
-            var entries = exposure.Stashes == 1 ? "entry" : "entries";
-            lines.Add($"  {exposure.Stashes} stash {entries} (one stack shared by every worktree of this repo)");
-        }
-
+        var entries = exposure.Stashes == 1 ? "entry" : "entries";
+        string[] noRemote = exposure.HasRemote ? [] : ["  no remote at all — every commit here is local-only"];
+        string[] moreBranches = exposure.Branches.Count > Shown ? [$"      … and {exposure.Branches.Count - Shown} more branches"] : [];
+        string[] localOnly = exposure.LocalOnlyCommits > 0
+            ?
+            [
+                $"  {exposure.LocalOnlyCommits} commit(s) on no remote",
+                .. exposure.Branches.Take(Shown).Select(branch => $"      cd {exposure.Repo} && git push -u origin {branch}"),
+                .. moreBranches,
+            ]
+            : [];
+        string[] dirty = exposure.DirtyFiles > 0 ? [$"  {exposure.DirtyFiles} uncommitted file(s)"] : [];
+        string[] stashes = exposure.Stashes > 0 ? [$"  {exposure.Stashes} stash {entries} (one stack shared by every worktree of this repo)"] : [];
+        string[] lines = [string.Empty, Path.GetFileName(exposure.Repo), .. noRemote, .. localOnly, .. dirty, .. stashes];
         return string.Join('\n', lines);
     }
 

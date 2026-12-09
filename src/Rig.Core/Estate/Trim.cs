@@ -214,11 +214,11 @@ public sealed class Trim(Git git, TimeProvider time) : IReconciler<TrimTarget, T
     /// <summary>Regenerable folders inside <paramref name="clone"/>'s idle worktrees, the most freeable first.</summary>
     public async Task<IReadOnlyList<Trimmable>> ScanAsync(string clone, int idleDays = DefaultIdleDays, long floor = DefaultFloor)
     {
-        var found = new List<Trimmable>();
-        foreach (var worktree in await IdleWorktreesAsync(clone, idleDays).ConfigureAwait(false))
-        {
-            found.AddRange(await JudgeAsync(worktree, Candidates(worktree), floor).ConfigureAwait(false));
-        }
+        var idle = await IdleWorktreesAsync(clone, idleDays).ConfigureAwait(false);
+        var found = await idle.ToAsyncEnumerable()
+            .SelectMany<string, Trimmable>(async (worktree, _) => await JudgeAsync(worktree, Candidates(worktree), floor).ConfigureAwait(false))
+            .ToListAsync()
+            .ConfigureAwait(false);
 
         return [.. found.OrderByDescending(item => item.Size.Freeable)];
     }

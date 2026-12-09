@@ -173,29 +173,33 @@ public static class OrcaSync
         }
 
         var byName = OrcaDoctor.ByName(snapshot.Repos);
-        List<SyncAction> actions = [];
-        foreach (var (name, want) in policy.Repos.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            if (targetRepo is not null && name != targetRepo)
+        // One repo at a time, in name order: applying changes Orca as it goes.
+        return await policy.Repos.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Where(pair => targetRepo is null || pair.Key == targetRepo)
+            .ToAsyncEnumerable()
+            .SelectMany<KeyValuePair<string, RepoPolicy>, SyncAction>(async (pair, _) =>
             {
-                continue;
-            }
+                var (name, want) = pair;
+                if (byName.GetValueOrDefault(name) is not { } repo)
+                {
+                    return
+                    [
+                        retired.Contains(name)
+                            ? new(name, "manual", "registered", "unregistered", "", false, "retired; drop it from orca.json")
+                            : await RegisterAsync(name, want.Path is not null ? paths.RepoPath(want.Path) : OrcaPaths.Posix(Path.Join(paths.EstateRoot, name)), apply, cli, cancellationToken).ConfigureAwait(false),
+                    ];
+                }
 
-            if (byName.GetValueOrDefault(name) is not { } repo)
-            {
-                actions.Add(retired.Contains(name)
-                    ? new(name, "manual", "registered", "unregistered", "", false, "retired; drop it from orca.json")
-                    : await RegisterAsync(name, want.Path is not null ? paths.RepoPath(want.Path) : OrcaPaths.Posix(Path.Join(paths.EstateRoot, name)), apply, cli, cancellationToken).ConfigureAwait(false));
-                continue;
-            }
-
-            var context = new Context(name, repo, apply, cli, live, cancellationToken);
-            actions.AddRange(await SyncScriptsAsync(context, want).ConfigureAwait(false));
-            actions.AddRange(await SyncCliFieldsAsync(context, want).ConfigureAwait(false));
-            actions.AddRange(await SyncBadgeAsync(context, want).ConfigureAwait(false));
-        }
-
-        return actions;
+                var context = new Context(name, repo, apply, cli, live, cancellationToken);
+                return
+                [
+                    .. await SyncScriptsAsync(context, want).ConfigureAwait(false),
+                    .. await SyncCliFieldsAsync(context, want).ConfigureAwait(false),
+                    .. await SyncBadgeAsync(context, want).ConfigureAwait(false),
+                ];
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static SyncAction Launch(string agent, IReadOnlyDictionary<string, string> have, string line, bool applied, string detail) =>

@@ -125,8 +125,7 @@ public sealed record ConventionsReport(
         }
 
         // Shape is advisory: a compliant repo can still carry a name that breaks the next time CI is touched.
-        lines.AddRange(Names.Warnings.Select(pair => $"   · check name {QuotedText.Str(pair.Key)}: {string.Join("; ", pair.Value)}"));
-        return lines;
+        return [.. lines, .. Names.Warnings.Select(pair => $"   · check name {QuotedText.Str(pair.Key)}: {string.Join("; ", pair.Value)}")];
 
         void Detail(bool drifted, string line)
         {

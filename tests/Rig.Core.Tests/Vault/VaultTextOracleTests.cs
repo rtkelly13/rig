@@ -128,12 +128,10 @@ public sealed class VaultTextOracleTests
 
     private static List<OracleCase> LoadAll()
     {
-        var cases = Load(Path.Combine(AppContext.BaseDirectory, "Vault", "vault-text-oracle.json")).ToList();
         var extra = Environment.GetEnvironmentVariable(ExtraFixtureVariable);
-        if (!string.IsNullOrEmpty(extra))
-        {
-            cases.AddRange(Load(extra));
-        }
+        var cases = Load(Path.Combine(AppContext.BaseDirectory, "Vault", "vault-text-oracle.json"))
+            .Concat(string.IsNullOrEmpty(extra) ? [] : Load(extra))
+            .ToList();
 
         return cases;
     }

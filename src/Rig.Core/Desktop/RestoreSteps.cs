@@ -218,7 +218,6 @@ public static class RestoreSteps
 
     private static List<LaunchEntry> ExecuteDesktop(RestoreRun run, PlannedDesktopExecution desktop)
     {
-        var pending = new List<LaunchEntry>();
         run.Log.Log($"Processing desktop {desktop.DesktopIndex}: {desktop.Desktop.Name}");
         if (desktop.CloseExisting)
         {
@@ -227,47 +226,49 @@ public static class RestoreSteps
             run.Port.Sleep(TimeSpan.FromSeconds(0.5));
         }
 
-        foreach (var step in desktop.EntrySteps)
-        {
-            if (step.Action == EntryAction.Satisfied)
-            {
-                run.Log.Log($"Skipping {step.Entry.Name}: already verified in its planned slot");
-                continue;
-            }
-
-            var confirmed = run.Port.EnsureCurrentDesktop(step.DesktopIndex, TimeSpan.FromSeconds(0.1));
-            run.Log.Log($"Desktop {step.DesktopIndex} pre-entry check for {step.Entry.Name}: {Anchored(confirmed)}");
-            using var span = Span(
-                $"restore.entry.{(step.Action == EntryAction.Reuse ? "reuse" : "launch")}",
-                ("desktop.index", step.DesktopIndex),
-                ("entry.name", step.Entry.Name),
-                ("entry.type", step.Entry.Type),
-                ("entry.process", step.Entry.WindowProcessName ?? string.Empty));
-            List<LaunchEntry> entryPending;
-            if (step is { Action: EntryAction.Reuse, ReusableWindow: { } window })
-            {
-                span?.SetTag("window.hwnd", window.Handle);
-                entryPending = Reuse(run, step, window);
-            }
-            else
-            {
-                entryPending = Launch(
-                    run,
-                    step,
-                    recordMissingPath: true,
-                    alreadyLaunched: desktop.LaunchedEntryNames.Contains(step.Entry.Name),
-                    reserved: SiblingOwnedHandles(run, desktop, step.Entry));
-                desktop.LaunchedEntryNames.Add(step.Entry.Name);
-            }
-
-            span?.SetTag("entry.deferred_second_pass", entryPending.Count > 0);
-            pending.AddRange(entryPending);
-        }
-
+        // Materialised here, in step order: each step launches or reuses a window as it runs.
+        List<LaunchEntry> pending = [.. desktop.EntrySteps.SelectMany(step => ExecuteStep(run, desktop, step))];
         run.Log.Log(pending.Count > 0
             ? $"Desktop {desktop.DesktopIndex} first pass incomplete; {pending.Count} entry(s) queued for second pass"
             : $"Desktop {desktop.DesktopIndex} first pass fully successful");
         return pending;
+    }
+
+    private static List<LaunchEntry> ExecuteStep(RestoreRun run, PlannedDesktopExecution desktop, PlannedEntryExecution step)
+    {
+        if (step.Action == EntryAction.Satisfied)
+        {
+            run.Log.Log($"Skipping {step.Entry.Name}: already verified in its planned slot");
+            return [];
+        }
+
+        var confirmed = run.Port.EnsureCurrentDesktop(step.DesktopIndex, TimeSpan.FromSeconds(0.1));
+        run.Log.Log($"Desktop {step.DesktopIndex} pre-entry check for {step.Entry.Name}: {Anchored(confirmed)}");
+        using var span = Span(
+            $"restore.entry.{(step.Action == EntryAction.Reuse ? "reuse" : "launch")}",
+            ("desktop.index", step.DesktopIndex),
+            ("entry.name", step.Entry.Name),
+            ("entry.type", step.Entry.Type),
+            ("entry.process", step.Entry.WindowProcessName ?? string.Empty));
+        List<LaunchEntry> entryPending;
+        if (step is { Action: EntryAction.Reuse, ReusableWindow: { } window })
+        {
+            span?.SetTag("window.hwnd", window.Handle);
+            entryPending = Reuse(run, step, window);
+        }
+        else
+        {
+            entryPending = Launch(
+                run,
+                step,
+                recordMissingPath: true,
+                alreadyLaunched: desktop.LaunchedEntryNames.Contains(step.Entry.Name),
+                reserved: SiblingOwnedHandles(run, desktop, step.Entry));
+            desktop.LaunchedEntryNames.Add(step.Entry.Name);
+        }
+
+        span?.SetTag("entry.deferred_second_pass", entryPending.Count > 0);
+        return entryPending;
     }
 
     private static List<LaunchEntry> Reuse(RestoreRun run, PlannedEntryExecution step, LiveWindow window)

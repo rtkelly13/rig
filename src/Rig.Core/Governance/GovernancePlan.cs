@@ -40,16 +40,16 @@ public static class GovernancePlan
             planned.Add(await planner.PlanAsync(policies, api, target, cancellationToken).ConfigureAwait(false));
         }
 
-        var errors = planned.Where(p => p.Error is not null).Select(p => $"{p.Resource}: {p.Error}").ToList();
-        if (apply)
-        {
-            foreach (var plan in planned)
-            {
-                errors.AddRange(await plan.Apply(cancellationToken).ConfigureAwait(false));
-            }
-        }
+        var planErrors = planned.Where(p => p.Error is not null).Select(p => $"{p.Resource}: {p.Error}").ToList();
 
-        return new(target.Slug, [.. planned.SelectMany(p => p.Changes)], errors);
+        // Applied one resource after another, in plan order.
+        List<string> applyErrors = apply
+            ? await planned.ToAsyncEnumerable()
+                .SelectMany<Planned, string>(async (plan, token) => await plan.Apply(token).ConfigureAwait(false))
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false)
+            : [];
+        return new(target.Slug, [.. planned.SelectMany(p => p.Changes)], [.. planErrors, .. applyErrors]);
     }
 
     /// <summary>

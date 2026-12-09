@@ -73,10 +73,16 @@ ______________________________________________________________________
 
 Rig integrates `Microsoft.CodeAnalysis.BannedApiAnalyzers` centrally in `Directory.Build.props` reading `BannedSymbols.txt`.
 
-- **Rules**:
+- **Rules**: `BannedSymbols.txt` is the list, each entry with its replacement. Among them:
   - Legacy non-generic collections (`ArrayList`, `Hashtable`) are banned in favor of generic and frozen collections.
-  - Mutable batch operations (`List<T>.AddRange`) are flagged in favor of functional collection expressions (`[.. a, .. b]`) and LINQ transforms (`SelectMany`).
-- **Severity**: Configured via `.editorconfig` (`dotnet_diagnostic.RS0030.severity`). Subsystems can elevate warnings to errors.
+  - Mutable batch operations (`List<T>.AddRange`) are banned in favor of functional collection expressions (`[.. a, .. b]`) and LINQ transforms (`SelectMany`).
+  - Imperative System.CommandLine construction, `Task.Run`, raw console writes and wall-clock reads.
+- **Severity**: `error` for every project, in the root `.editorconfig` (`dotnet_diagnostic.RS0030.severity`). A ban that is
+  only a suggestion never fails a build: until this was raised, only `src/Rig.Cli/Gh` enforced any of them.
+- **Exceptions**: files that still build commands with System.CommandLine carry
+  `#pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)`. The pragma
+  disables every ban in the file, not just that one, so it goes when the file moves to DotMake, and a new file does not
+  get one.
 
 ### 2. Performance Analysis Mode (`AnalysisModePerformance = AllEnabled`)
 

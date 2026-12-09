@@ -36,26 +36,24 @@ public static partial class ProjectAudit
         ArgumentNullException.ThrowIfNull(root);
         var projects = new[] { root }.Concat(
             new DirectoryInfo(root).EnumerateDirectories().Where(d => !d.Name.StartsWith('.', StringComparison.Ordinal)).Select(d => d.FullName).Order(StringComparer.Ordinal));
-        var results = new List<ProjectCommand>();
-        foreach (var project in projects)
-        {
-            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(project));
-            var package = Path.Join(project, "package.json");
-            if (File.Exists(package))
-            {
-                results.AddRange(PackageScripts(File.ReadAllText(package))
-                    .Select(s => new ProjectCommand(name, package, s.Name, $"pnpm {s.Name}", Risk(s.Name, s.Source), s.Source)));
-            }
+        return [.. projects.SelectMany(ProjectCommands).OrderBy(c => c.Project, StringComparer.Ordinal).ThenBy(c => c.Invocation, StringComparer.Ordinal)];
+    }
 
-            var pyproject = Path.Join(project, "pyproject.toml");
-            if (File.Exists(pyproject))
-            {
-                results.AddRange(ProjectScripts(File.ReadAllText(pyproject))
-                    .Select(s => new ProjectCommand(name, pyproject, s.Name, $"uv run {s.Name}", Risk(s.Name, s.Source), s.Source)));
-            }
-        }
-
-        return [.. results.OrderBy(c => c.Project, StringComparer.Ordinal).ThenBy(c => c.Invocation, StringComparer.Ordinal)];
+    // One project's pnpm scripts, then its uv entry points.
+    private static List<ProjectCommand> ProjectCommands(string project)
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(project));
+        var package = Path.Join(project, "package.json");
+        IEnumerable<ProjectCommand> pnpm = File.Exists(package)
+            ? [.. PackageScripts(File.ReadAllText(package))
+                .Select(s => new ProjectCommand(name, package, s.Name, $"pnpm {s.Name}", Risk(s.Name, s.Source), s.Source))]
+            : [];
+        var pyproject = Path.Join(project, "pyproject.toml");
+        IEnumerable<ProjectCommand> uv = File.Exists(pyproject)
+            ? [.. ProjectScripts(File.ReadAllText(pyproject))
+                .Select(s => new ProjectCommand(name, pyproject, s.Name, $"uv run {s.Name}", Risk(s.Name, s.Source), s.Source))]
+            : [];
+        return [.. pnpm, .. uv];
     }
 
     /// <summary>The tier a script's name and command suggest: anything that publishes or deletes is external.</summary>

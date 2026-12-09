@@ -194,7 +194,7 @@ public sealed class SafetyMatrixTests : IDisposable
 
         public List<string> Busy { get; } = [];
 
-        public List<string> Repos { get; } = [];
+        public List<string> Repos { get; init; } = [];
 
         /// <summary>The head commit the merged PR recorded, as GitHub reports headRefOid.</summary>
         public string PrHead { get; set; } = string.Empty;
@@ -254,8 +254,7 @@ public sealed class SafetyMatrixTests : IDisposable
         var clone = await CloneAsync(root, "clone", origin);
         var tree = Path.Join(clone, "temp", Branch);
         _ = await Repos.GitAsync(clone, ["worktree", "add", "-q", .. relative ? RelativePaths : [], "-b", Branch, tree]);
-        var world = new World(root, origin, clone, tree);
-        world.Repos.AddRange([clone, origin]);
+        var world = new World(root, origin, clone, tree) { Repos = [clone, origin] };
         var work = await world.PlantAsync("work.md");
         _ = await Repos.GitAsync(tree, "add", ".");
         _ = await Repos.GitAsync(tree, "commit", "-qm", "spike work");
@@ -443,13 +442,16 @@ public sealed class SafetyMatrixTests : IDisposable
         var git = GitFor(world);
         var tidy = new Tidy(git, new TreeRemoval(Repos.Proc));
         var merged = MergedPr(world);
-        var outcomes = new List<TidyOutcome>();
-        for (var pass = 0; pass < 2; pass++)
+        async Task<TidyOutcome[]> PassAsync()
         {
             var report = await new RepoChecks(git, TimeProvider.System).InspectAsync(world.Clone, merged);
             var actions = await tidy.CleanRepoAsync(report, apply: true, force: true, mergedHeads: merged, busy: new Busy([.. world.Busy]), cancellationToken: Token);
-            outcomes.AddRange(actions.Where(action => Same(action.Subject, world.Tree)).Select(action => action.Outcome));
+            return [.. actions.Where(action => Same(action.Subject, world.Tree)).Select(action => action.Outcome)];
         }
+
+        var firstPass = await PassAsync();
+        var secondPass = await PassAsync();
+        TidyOutcome[] outcomes = [.. firstPass, .. secondPass];
 
         return outcomes.Contains(TidyOutcome.Cleaned) ? Layer.Kept : outcomes.Contains(TidyOutcome.Failed) ? Layer.Git : Layer.Tool;
     }

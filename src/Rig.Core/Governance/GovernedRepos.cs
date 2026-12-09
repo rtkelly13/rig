@@ -22,15 +22,14 @@ public sealed class GovernedRepos(IProc proc, Git git, EstateScopes scopes, Repo
     /// <summary>The clones in <paramref name="personalDir"/> and the org folders beside it, each folder's sorted by name.</summary>
     public IReadOnlyList<string> EstateClones(string personalDir)
     {
-        var clones = new List<string>();
-        foreach (var parent in scopes.RepoParentDirs(personalDir).Where(DocsTree.IsDir))
-        {
-            clones.AddRange(DocsTree.List(parent)
-                .Order(DocsTree.Order)
-                .Where(child => DocsTree.IsDir(child) && DocsTree.Exists(Path.Join(child, ".git"))));
-        }
-
-        return clones;
+        return
+        [
+            .. scopes.RepoParentDirs(personalDir)
+                .Where(DocsTree.IsDir)
+                .SelectMany(parent => DocsTree.List(parent)
+                    .Order(DocsTree.Order)
+                    .Where(child => DocsTree.IsDir(child) && DocsTree.Exists(Path.Join(child, ".git")))),
+        ];
     }
 
     /// <summary>Whether <paramref name="repoPath"/> is in scope, and why not when it is not.</summary>
@@ -134,21 +133,18 @@ public sealed class GovernedRepos(IProc proc, Git git, EstateScopes scopes, Repo
     public async Task<IReadOnlyList<string>> DiscoverOrgReposAsync(string org, string personalDir, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(org);
-        var repos = new List<string>();
         var listed = await proc.RunAsync(
             new ProcRequest(["gh", "repo", "list", org, "--no-archived", "--limit", "100", "--json", "nameWithOwner"]) { Timeout = IdentityTimeout },
             cancellationToken).ConfigureAwait(false);
-        if (listed.Ok && GitHubCalls.Parse(listed.Out) is JsonArray rows)
+        IReadOnlyList<string> listedRepos = listed.Ok && GitHubCalls.Parse(listed.Out) is JsonArray rows
+            ? [.. rows.Select(row => GitHubCalls.Str(row, "nameWithOwner")).OfType<string>()]
+            : [];
+        if (listedRepos.Count > 0)
         {
-            repos.AddRange(rows.Select(row => GitHubCalls.Str(row, "nameWithOwner")).OfType<string>());
+            return listedRepos;
         }
 
-        if (repos.Count > 0)
-        {
-            return repos;
-        }
-
-        repos.AddRange(policies.ReposForOrg(org).Select(name => name.Contains('/', StringComparison.Ordinal) ? name : $"{org}/{name}"));
+        var repos = policies.ReposForOrg(org).Select(name => name.Contains('/', StringComparison.Ordinal) ? name : $"{org}/{name}").ToList();
         foreach (var clone in EstateClones(personalDir))
         {
             var name = Path.GetFileName(clone);

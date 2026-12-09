@@ -140,35 +140,32 @@ public static class MemoryAttribution
 
     private static List<MemoryFinding> Findings(SystemMemory system, IReadOnlyList<FamilyUsage> families, MemoryThresholds thresholds)
     {
-        List<MemoryFinding> findings = [];
-        if (system.Pressure is PressureLevel.Warning or PressureLevel.Critical)
-        {
-            findings.Add(new MemoryFinding(
+        IEnumerable<MemoryFinding> pressure = system.Pressure is PressureLevel.Warning or PressureLevel.Critical
+            ? [new MemoryFinding(
                 FindingKind.Pressure,
                 "",
                 system.CompressedBytes + system.SwapUsedBytes,
                 $"memory pressure is {system.Pressure.ToString().ToLowerInvariant()}: {Size(system.CompressedBytes)} compressed, "
-                + $"{Size(system.SwapUsedBytes)} swapped, {Size(system.FreeBytes)} free of {Size(system.TotalBytes)}"));
-        }
+                + $"{Size(system.SwapUsedBytes)} swapped, {Size(system.FreeBytes)} free of {Size(system.TotalBytes)}")]
+            : [];
 
-        if (system.SwapUsedBytes >= thresholds.SwapUsedGb * Gigabyte)
-        {
-            findings.Add(new MemoryFinding(
+        IEnumerable<MemoryFinding> swap = system.SwapUsedBytes >= thresholds.SwapUsedGb * Gigabyte
+            ? [new MemoryFinding(
                 FindingKind.Swap,
                 "",
                 system.SwapUsedBytes,
-                $"{Size(system.SwapUsedBytes)} of swap in use (threshold {thresholds.SwapUsedGb.ToString(CultureInfo.InvariantCulture)} GB)"));
-        }
+                $"{Size(system.SwapUsedBytes)} of swap in use (threshold {thresholds.SwapUsedGb.ToString(CultureInfo.InvariantCulture)} GB)")]
+            : [];
 
-        findings.AddRange(families
+        var orphans = families
             .Where(family => family.Source == FamilySource.Orphan)
             .Select(family => new MemoryFinding(
                 FindingKind.Orphans,
                 family.Name,
                 family.FootprintBytes,
-                $"{family.Processes} {family.Name} process(es) run with no owner above them, {Size(family.FootprintBytes)}")));
+                $"{family.Processes} {family.Name} process(es) run with no owner above them, {Size(family.FootprintBytes)}"));
 
-        findings.AddRange(families
+        var repeatedChildren = families
             .Where(family => family.Instances.Count >= thresholds.RepeatedChildInstances)
             .SelectMany(family => family.Instances
                 .SelectMany(instance => instance.Children.Where(child => child.Named))
@@ -179,9 +176,9 @@ public static class MemoryAttribution
                     family.Name,
                     children.Sum(child => child.FootprintBytes),
                     $"{children.Key} runs separately under {children.Count()} of {family.Instances.Count} {family.Name} instances, "
-                    + $"{Size(children.Sum(child => child.FootprintBytes))} together"))));
+                    + $"{Size(children.Sum(child => child.FootprintBytes))} together")));
 
-        findings.AddRange(families
+        var sideBySide = families
             .Where(family => family.Source is FamilySource.Rule or FamilySource.App)
             .Select(family => (family, builds: family.Instances.Select(instance => Build(instance.Path)).Distinct(StringComparer.Ordinal).ToList()))
             .Where(entry => entry.builds.Count >= thresholds.Builds)
@@ -190,9 +187,9 @@ public static class MemoryAttribution
                 entry.family.Name,
                 entry.family.FootprintBytes,
                 $"{entry.family.Name} runs {entry.builds.Count} builds side by side across {entry.family.Instances.Count} instances, "
-                + $"{Size(entry.family.FootprintBytes)} together")));
+                + $"{Size(entry.family.FootprintBytes)} together"));
 
-        return findings;
+        return [.. pressure, .. swap, .. orphans, .. repeatedChildren, .. sideBySide];
     }
 
     /// <summary>

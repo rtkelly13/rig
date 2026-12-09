@@ -26,7 +26,8 @@ public enum SigningState
 /// </summary>
 /// <param name="proc">Runs <c>security</c> and <c>codesign</c>.</param>
 /// <param name="home">The home folder whose login keychain holds the identity.</param>
-public sealed class CodeSigning(IProc proc, string home)
+/// <param name="clock">Dates the certificate's validity; <see cref="TimeProvider.System"/> when omitted.</param>
+public sealed class CodeSigning(IProc proc, string home, TimeProvider? clock = null)
 {
     /// <summary>The certificate's common name, which <c>codesign --sign</c> looks the identity up by.</summary>
     public const string Identity = "rig local code signing";
@@ -77,7 +78,7 @@ public sealed class CodeSigning(IProc proc, string home)
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, pathLengthConstraint: 0, critical: true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.3")], critical: true)); // codeSigning
-        var now = DateTimeOffset.UtcNow;
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
         using var certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddYears(ValidYears));
         File.WriteAllText(certificatePath, certificate.ExportCertificatePem() + "\n");
 

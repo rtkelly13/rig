@@ -104,14 +104,12 @@ public static class CrossCheck
     /// <summary>The file set the Python oracle covers: each project's master and favicon at the sizes production cuts use.</summary>
     public static IReadOnlyList<CrossCheckFile> Files()
     {
-        var files = new List<CrossCheckFile>();
-        foreach (var project in Projects)
-        {
-            files.AddRange(MasterSizes.Select(size => new CrossCheckFile($"{project}.master.{size}", project, MasterSvg(project), size)));
-            files.AddRange(FaviconSizes.Select(size => new CrossCheckFile($"{project}.favicon.{size}", project, $"assets/{project}/production-cuts/favicon.svg", size)));
-        }
-
-        return files;
+        return
+        [
+            .. Projects.SelectMany(project => MasterSizes
+                .Select(size => new CrossCheckFile($"{project}.master.{size}", project, MasterSvg(project), size))
+                .Concat(FaviconSizes.Select(size => new CrossCheckFile($"{project}.favicon.{size}", project, $"assets/{project}/production-cuts/favicon.svg", size)))),
+        ];
     }
 
     /// <summary>Repository-relative path of a project's master SVG.</summary>
@@ -156,11 +154,9 @@ public static class CrossCheck
             divergences.Add(Compare(file, slow, quick, MetricsFor(file, repoRoot, slow, quick), thresholds));
         }
 
-        var verdicts = new List<VerdictComparison>();
-        if (candidatesDir is not null)
-        {
-            verdicts.AddRange(await CompareVerdictsAsync(authoritative, fast, repoRoot, candidatesDir, cancellationToken).ConfigureAwait(false));
-        }
+        List<VerdictComparison> verdicts = candidatesDir is null
+            ? []
+            : await CompareVerdictsAsync(authoritative, fast, repoRoot, candidatesDir, cancellationToken).ConfigureAwait(false);
 
         return new CrossCheckReport(authoritative.Name, fast.Name, thresholds, divergences, verdicts, candidatesDir is not null);
     }

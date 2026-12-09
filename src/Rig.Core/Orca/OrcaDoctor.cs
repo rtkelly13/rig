@@ -73,15 +73,16 @@ public static class OrcaDoctor
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(managedProjects);
-        List<OrcaFinding> findings = [.. SettingsFindings(policy, snapshot.Settings, snapshot.ProfileDir, paths, now)];
-        findings.AddRange(AgentChecks(policy, snapshot).Select(Finding));
-        if (policy.AgentPermissions is not null && snapshot.LaunchArgs is null)
-        {
-            findings.Add(new("agents", "launch args", CheckStatus.Skip, "Orca is not running to ask"));
-        }
-
-        findings.AddRange(RepoFindings(policy, snapshot.Repos, paths, managedProjects, localBase));
-        return findings;
+        IEnumerable<OrcaFinding> notRunning = policy.AgentPermissions is not null && snapshot.LaunchArgs is null
+            ? [new("agents", "launch args", CheckStatus.Skip, "Orca is not running to ask")]
+            : [];
+        return
+        [
+            .. SettingsFindings(policy, snapshot.Settings, snapshot.ProfileDir, paths, now),
+            .. AgentChecks(policy, snapshot).Select(Finding),
+            .. notRunning,
+            .. RepoFindings(policy, snapshot.Repos, paths, managedProjects, localBase),
+        ];
     }
 
     /// <summary>Custom arguments and permission modes from the stored settings, and launch arguments from the running Orca.</summary>
@@ -96,18 +97,14 @@ public static class OrcaDoctor
             return checks;
         }
 
-        if (stored is not null)
-        {
-            var overrides = stored.PermissionOverrides ?? new Dictionary<string, string>();
-            checks.AddRange(AgentPermissions.PermissionChecks(want, overrides.Keys, stored.PermissionDefault, overrides));
-        }
-
-        if (snapshot.LaunchArgs is not null)
-        {
-            checks.AddRange(AgentPermissions.LaunchChecks(want, policy.AgentArgs, snapshot.LaunchArgs));
-        }
-
-        return checks;
+        var overrides = stored?.PermissionOverrides ?? new Dictionary<string, string>();
+        IEnumerable<AgentCheck> permissions = stored is null
+            ? []
+            : AgentPermissions.PermissionChecks(want, overrides.Keys, stored.PermissionDefault, overrides);
+        IEnumerable<AgentCheck> launch = snapshot.LaunchArgs is null
+            ? []
+            : AgentPermissions.LaunchChecks(want, policy.AgentArgs, snapshot.LaunchArgs);
+        return [.. checks, .. permissions, .. launch];
     }
 
     /// <summary>The scripts the policy names for a repo, trimmed: setup first, then archive.</summary>
@@ -180,35 +177,27 @@ public static class OrcaDoctor
         }
 
         var byName = ByName(repos);
-        List<OrcaFinding> findings = [];
-        foreach (var (name, want) in policy.Repos.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            if (byName.GetValueOrDefault(name) is { } repo)
-            {
-                findings.AddRange(RepoPolicyFindings(name, repo, want));
-                if (localBase?.GetValueOrDefault(name) is { } state)
-                {
-                    findings.Add(LocalBaseFinding(name, repo, state));
-                }
-
-                continue;
-            }
-
-            var path = want.Path is not null ? paths.RepoPath(want.Path) : OrcaPaths.Posix(Path.Join(paths.EstateRoot, name));
-            findings.Add(new($"repo {name}", "registered", CheckStatus.Fail, "named in config/orca.json but not registered in Orca", $"orca repo add --path {path}"));
-        }
-
+        var policed = policy.Repos.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .SelectMany(pair => PolicyRepoFindings(pair.Key, pair.Value, byName, paths, localBase));
         var registered = repos.Select(repo => OrcaPaths.Posix(repo.Path)).ToHashSet(StringComparer.Ordinal);
-        foreach (var name in managedProjects)
+        var unregistered = managedProjects
+            .Select(name => (Name: name, Path: OrcaPaths.Posix(Path.Join(paths.EstateRoot, name))))
+            .Where(local => Path.Exists(Path.Join(local.Path, ".git")) && !registered.Contains(local.Path) && !policy.Repos.ContainsKey(local.Name))
+            .Select(local => new OrcaFinding($"repo {local.Name}", "registered", CheckStatus.Warn, "managed project cloned locally but not registered in Orca", $"orca repo add --path {local.Path}"));
+        return [.. policed, .. unregistered];
+    }
+
+    private static IEnumerable<OrcaFinding> PolicyRepoFindings(
+        string name, RepoPolicy want, Dictionary<string, OrcaRepo> byName, OrcaPaths paths, IReadOnlyDictionary<string, LocalBaseState>? localBase)
+    {
+        if (byName.GetValueOrDefault(name) is not { } repo)
         {
-            var path = OrcaPaths.Posix(Path.Join(paths.EstateRoot, name));
-            if (Path.Exists(Path.Join(path, ".git")) && !registered.Contains(path) && !policy.Repos.ContainsKey(name))
-            {
-                findings.Add(new($"repo {name}", "registered", CheckStatus.Warn, "managed project cloned locally but not registered in Orca", $"orca repo add --path {path}"));
-            }
+            var path = want.Path is not null ? paths.RepoPath(want.Path) : OrcaPaths.Posix(Path.Join(paths.EstateRoot, name));
+            return [new($"repo {name}", "registered", CheckStatus.Fail, "named in config/orca.json but not registered in Orca", $"orca repo add --path {path}")];
         }
 
-        return findings;
+        IEnumerable<OrcaFinding> local = localBase?.GetValueOrDefault(name) is { } state ? [LocalBaseFinding(name, repo, state)] : [];
+        return [.. RepoPolicyFindings(name, repo, want), .. local];
     }
 
     /// <summary>Repos by display name; a later repo with the same name wins.</summary>

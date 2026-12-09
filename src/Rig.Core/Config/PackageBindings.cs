@@ -21,24 +21,19 @@ public static class PackageBindings
             throw new InvalidDataException($"{path}: expected an object");
         }
 
-        var bindings = new List<PackageBinding>();
-        foreach (var (project, index) in Items(document["projects"], $"{path}: projects").Select((p, i) => (p, i)))
-        {
-            var where = $"{path}: projects[{index}]";
-            var entry = project as JsonObject ?? throw new InvalidDataException($"{where}: expected an object");
-            var name = Required(entry, "name", where);
-            var repo = Required(entry, "repo", where);
-            var enabled = JsonShape.Field(entry, "enabled") is { } flag
-                ? JsonShape.AsBool(flag) ?? throw new InvalidDataException($"{where}.enabled: expected true or false")
-                : true;
-            var specs = Items(entry["packages"], $"{where}.packages").Select((spec, i) => Spec(spec, $"{where}.packages[{i}]")).ToList();
-            if (enabled)
-            {
-                bindings.AddRange(specs.Select(spec => new PackageBinding(name, repo, spec)));
-            }
-        }
+        return [.. Items(document["projects"], $"{path}: projects").SelectMany((project, index) => ProjectBindings(project, $"{path}: projects[{index}]"))];
+    }
 
-        return bindings;
+    private static List<PackageBinding> ProjectBindings(JsonNode? project, string where)
+    {
+        var entry = project as JsonObject ?? throw new InvalidDataException($"{where}: expected an object");
+        var name = Required(entry, "name", where);
+        var repo = Required(entry, "repo", where);
+        var enabled = JsonShape.Field(entry, "enabled") is { } flag
+            ? JsonShape.AsBool(flag) ?? throw new InvalidDataException($"{where}.enabled: expected true or false")
+            : true;
+        var specs = Items(entry["packages"], $"{where}.packages").Select((spec, i) => Spec(spec, $"{where}.packages[{i}]")).ToList();
+        return enabled ? [.. specs.Select(spec => new PackageBinding(name, repo, spec))] : [];
     }
 
     private static PackageSpec Spec(JsonNode? node, string where)

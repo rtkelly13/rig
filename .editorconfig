@@ -129,17 +129,13 @@ dotnet_diagnostic.CA1308.severity = none
 # Functional and performance enforcement
 csharp_prefer_static_anonymous_function = true:warning
 csharp_prefer_static_local_function = true:warning
-dotnet_diagnostic.RS0030.severity = suggestion
+# Every BannedSymbols.txt entry fails the build. #204 started this at `suggestion` outside src/Rig.Cli/Gh as a pilot, which
+# left every later ban (System.CommandLine, Task.Run, the wall clock) unenforced.
+dotnet_diagnostic.RS0030.severity = error
 dotnet_diagnostic.IDE0028.severity = suggestion
 dotnet_diagnostic.IDE0300.severity = suggestion
 dotnet_diagnostic.IDE0301.severity = suggestion
 dotnet_diagnostic.IDE0305.severity = suggestion
-
-# Strict guardrails for gh pr and devenv tooling
-[src/Rig.Cli/Gh/**/*.cs]
-dotnet_diagnostic.RS0030.severity = warning
-csharp_prefer_static_anonymous_function = true:warning
-csharp_prefer_static_local_function = true:warning
 
 # Tests: sentence-style names with underscores, and no ConfigureAwait in test bodies.
 [tests/**/*.cs]

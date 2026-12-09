@@ -215,22 +215,15 @@ public sealed class RepoPolicies
             return [];
         }
 
-        var candidates = new List<string>();
+        List<string> candidates;
         try
         {
             var children = Directory.EnumerateFileSystemEntries(repoPath).ToList();
-            candidates.AddRange(children.Select(Path.GetFileName).OfType<string>().Where(name => !name.StartsWith(".git", StringComparison.Ordinal)));
-            foreach (var child in children.Where(child => Directory.Exists(child) && !SkippedDirPrefixes.Any(Path.GetFileName(child).StartsWith)))
-            {
-                try
-                {
-                    candidates.AddRange(Directory.EnumerateFileSystemEntries(child).Select(Path.GetFileName).OfType<string>());
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    // An unreadable folder reveals nothing.
-                }
-            }
+            candidates =
+            [
+                .. children.Select(Path.GetFileName).OfType<string>().Where(name => !name.StartsWith(".git", StringComparison.Ordinal)),
+                .. children.Where(child => Directory.Exists(child) && !SkippedDirPrefixes.Any(Path.GetFileName(child).StartsWith)).SelectMany(EntryNames),
+            ];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -238,6 +231,20 @@ public sealed class RepoPolicies
         }
 
         return [.. Presets.Where(preset => candidates.Any(preset.MatchesFile)).Select(preset => preset.Id)];
+    }
+
+    // The names of the entries in one folder, read whole here.
+    private static List<string> EntryNames(string folder)
+    {
+        try
+        {
+            return [.. Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).OfType<string>()];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // An unreadable folder reveals nothing.
+            return [];
+        }
     }
 
     /// <summary>
@@ -366,9 +373,8 @@ public sealed class RepoPolicies
     {
         ArgumentNullException.ThrowIfNull(org);
         bool Expects(Layer layer) => layer.ExpectedOwner is { Length: > 0 } owner && string.Equals(owner, org, StringComparison.OrdinalIgnoreCase);
-        List<string> repos = [.. _profiles.Where(p => Expects(p.Layer)).SelectMany(p => p.Repos)];
-        repos.AddRange(_overrides.Where(o => Expects(o.Layer) && !repos.Contains(o.Name)).Select(o => o.Name));
-        return repos;
+        List<string> profiled = [.. _profiles.Where(p => Expects(p.Layer)).SelectMany(p => p.Repos)];
+        return [.. profiled, .. _overrides.Where(o => Expects(o.Layer) && !profiled.Contains(o.Name)).Select(o => o.Name).Distinct()];
     }
 
     /// <summary>Whether <paramref name="repo"/> belongs to <paramref name="org"/>: by its slug's owner, its expected owner or registration.</summary>

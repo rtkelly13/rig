@@ -67,30 +67,24 @@ public static partial class MermaidGenerator
         ArgumentNullException.ThrowIfNull(types);
         ArgumentNullException.ThrowIfNull(edges);
         ArgumentNullException.ThrowIfNull(links);
-        var lines = new List<string> { "classDiagram", "direction LR" };
-        foreach (var (type, _) in types)
-        {
-            var body = new List<string>();
-            if (type.Kind != "class")
-            {
-                body.Add($"  <<{type.Kind}>>");
-            }
-
-            body.AddRange(type.Members.Select(member => $"  +{member}"));
-            if (body.Count == 0)
-            {
-                lines.Add($"class {type.Name}");
-                continue;
-            }
-
-            lines.Add($"class {type.Name} {{");
-            lines.AddRange(body);
-            lines.Add("}");
-        }
-
-        lines.AddRange(edges.Select(edge => $"{edge.Source} --> {edge.Target}"));
-        lines.AddRange(links.Select(link => $"click {link.Type} href \"{link.Url}\""));
+        List<string> lines =
+        [
+            "classDiagram",
+            "direction LR",
+            .. types.SelectMany(pair => ClassLines(pair.Type)),
+            .. edges.Select(edge => $"{edge.Source} --> {edge.Target}"),
+            .. links.Select(link => $"click {link.Type} href \"{link.Url}\""),
+        ];
         return Diagram(lines);
+    }
+
+    private static IEnumerable<string> ClassLines(TypeInfo type)
+    {
+        IEnumerable<string> kind = type.Kind != "class" ? [$"  <<{type.Kind}>>"] : [];
+        List<string> body = [.. kind, .. type.Members.Select(member => $"  +{member}")];
+        return body.Count == 0
+            ? [$"class {type.Name}"]
+            : [$"class {type.Name} {{", .. body, "}"];
     }
 
     /// <summary>The frontmatter rig's derivation writes: deterministic provenance and the <c>derived</c> tag.</summary>

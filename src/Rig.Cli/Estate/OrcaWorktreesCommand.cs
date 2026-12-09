@@ -133,7 +133,8 @@ internal sealed class OrcaWorktreesCommand(EstateHost host, OrcaHost orca, Git g
 
         var nowMs = (double)time.GetUtcNow().ToUnixTimeMilliseconds();
         var finished = new OrcaWorktrees(git, proc);
-        var rows = new List<WorktreeRow>();
+        // Each profile's rows, by position in live; a skipped or failed profile has none.
+        var profileRows = new IReadOnlyList<WorktreeRow>?[live.Count];
         var profileFailed = false;
         for (var i = 0; i < live.Count; i++)
         {
@@ -146,12 +147,12 @@ internal sealed class OrcaWorktreesCommand(EstateHost host, OrcaHost orca, Git g
             try
             {
                 var found = await finished.ReviewAsync(runtime, name, host.WorkingDirectory, nowMs, args.IdleDays, scopes[i], cancellationToken).ConfigureAwait(false);
-                rows.AddRange(args.Apply ? await finished.ApplyAsync(runtime, found, cancellationToken).ConfigureAwait(false) : found);
+                profileRows[i] = args.Apply ? await finished.ApplyAsync(runtime, found, cancellationToken).ConfigureAwait(false) : found;
             }
             catch (OrcaUnavailableException e)
             {
                 await error.WriteLineAsync($"{name} Orca profile failed: {e.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
-                if (i == 0 && rows.Count == 0)
+                if (i == 0 && !profileRows.Any(profile => profile is { Count: > 0 }))
                 {
                     return 2;
                 }
@@ -161,6 +162,7 @@ internal sealed class OrcaWorktreesCommand(EstateHost host, OrcaHost orca, Git g
             }
         }
 
+        List<WorktreeRow> rows = [.. profileRows.SelectMany(profile => profile ?? [])];
         await ReportAsync(rows, args, cancellationToken).ConfigureAwait(false);
         return (args.Apply && rows.Any(r => r.Failed)) || profileFailed ? 1 : 0;
     }

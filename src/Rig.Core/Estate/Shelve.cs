@@ -442,13 +442,15 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
     {
         ArgumentNullException.ThrowIfNull(status);
         var gitDir = await _store.OutAsync(worktree, "rev-parse", "--absolute-git-dir").ConfigureAwait(false);
-        var candidates = new List<string> { worktree };
-        if (gitDir.Length > 0)
-        {
-            candidates.AddRange([System.IO.Path.Join(gitDir, "index"), System.IO.Path.Join(gitDir, "HEAD"), System.IO.Path.Join(gitDir, "logs", "HEAD")]);
-        }
-
-        candidates.AddRange(status.Changed.Concat(status.Untracked).Take(2000).Select(entry => System.IO.Path.Join(worktree, entry)));
+        IEnumerable<string> gitFiles = gitDir.Length > 0
+            ? [System.IO.Path.Join(gitDir, "index"), System.IO.Path.Join(gitDir, "HEAD"), System.IO.Path.Join(gitDir, "logs", "HEAD")]
+            : [];
+        List<string> candidates =
+        [
+            worktree,
+            .. gitFiles,
+            .. status.Changed.Concat(status.Untracked).Take(2000).Select(entry => System.IO.Path.Join(worktree, entry)),
+        ];
         DateTime? newest = null;
         foreach (var candidate in candidates.Where(Exists))
         {
@@ -619,11 +621,14 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
             }
         }
 
-        var big = status.Untracked.Where(entry => new FileInfo(System.IO.Path.Join(path, entry)) is { Exists: true } file && file.Length > BigFile).ToList();
-        if (options.IncludeIgnored)
-        {
-            big.AddRange(keptFiles.Where(file => file.Size > BigFile).Select(file => System.IO.Path.GetRelativePath(path, file.Path)));
-        }
+        IEnumerable<string> keptBig = options.IncludeIgnored
+            ? keptFiles.Where(file => file.Size > BigFile).Select(file => System.IO.Path.GetRelativePath(path, file.Path))
+            : [];
+        List<string> big =
+        [
+            .. status.Untracked.Where(entry => new FileInfo(System.IO.Path.Join(path, entry)) is { Exists: true } file && file.Length > BigFile),
+            .. keptBig,
+        ];
 
         Need(big.Count > 0, $"over {BigFile / 1048576} MB: {string.Join(", ", big.Take(5))}");
         Need(tree.Locked, tree.LockReason.Length > 0 ? $"locked: {tree.LockReason}" : "locked");

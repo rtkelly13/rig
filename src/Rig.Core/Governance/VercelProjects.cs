@@ -143,11 +143,13 @@ public static partial class VercelProjects
         }
 
         var present = owned.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-        findings.AddRange(
-            declared.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+        return
+        [
+            .. findings,
+            .. declared.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Where(pair => !present.Contains(pair.Key))
-                .Select(pair => new OwnershipFinding(pair.Key, "error", "missing", "declared, but there is no such Vercel project", pair.Value.Project)));
-        return findings;
+                .Select(pair => new OwnershipFinding(pair.Key, "error", "missing", "declared, but there is no such Vercel project", pair.Value.Project)),
+        ];
     }
 
     /// <summary>The managed <c>owner/repo</c> holding <paramref name="sha"/>, trying <paramref name="first"/>'s repo first.</summary>

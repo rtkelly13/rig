@@ -20,29 +20,19 @@ public sealed record ProjectLink(string Target, string Evidence);
 public sealed class Inventory
 {
     /// <summary>The packages it publishes.</summary>
-    public IReadOnlyList<Publication> Publications => PublicationsFound;
-
-    internal List<Publication> PublicationsFound { get; } = [];
+    public IReadOnlyList<Publication> Publications { get; internal init; } = [];
 
     /// <summary>The packages it consumes.</summary>
-    public IReadOnlyList<Consumption> Consumptions => ConsumptionsFound;
-
-    internal List<Consumption> ConsumptionsFound { get; } = [];
+    public IReadOnlyList<Consumption> Consumptions { get; internal init; } = [];
 
     /// <summary>Its MSBuild project references.</summary>
-    public IReadOnlyList<ProjectLink> ProjectRefs => ProjectRefsFound;
-
-    internal List<ProjectLink> ProjectRefsFound { get; } = [];
+    public IReadOnlyList<ProjectLink> ProjectRefs { get; internal init; } = [];
 
     /// <summary>The manifests found, relative to the repo with forward slashes.</summary>
-    public IReadOnlyList<string> Paths => PathsFound;
-
-    internal List<string> PathsFound { get; } = [];
+    public IReadOnlyList<string> Paths { get; internal init; } = [];
 
     /// <summary>What could not be read.</summary>
-    public IReadOnlyList<string> Warnings => WarningsFound;
-
-    internal List<string> WarningsFound { get; } = [];
+    public IReadOnlyList<string> Warnings { get; internal init; } = [];
 
     /// <summary>Whether the manifests were listed at all.</summary>
     public bool Scanned => !Warnings.Any(warning => warning.StartsWith(Manifests.Unavailable, StringComparison.Ordinal));
@@ -124,80 +114,88 @@ public static partial class Manifests
     {
         ArgumentNullException.ThrowIfNull(paket);
         ArgumentNullException.ThrowIfNull(root);
-        var inventory = new Inventory();
+        IReadOnlyList<string> paths;
         try
         {
-            inventory.PathsFound.AddRange(await ListAsync(git, root, listTimeout, cancellationToken).ConfigureAwait(false));
+            paths = await ListAsync(git, root, listTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e) when (e is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
-            inventory.WarningsFound.Add($"{Unavailable}: {e.Message}");
-            return inventory;
+            return new Inventory { Warnings = [$"{Unavailable}: {e.Message}"] };
         }
 
+        var files = paths.Select(evidence => (Evidence: evidence, Full: Path.GetFullPath(Path.Join(root, evidence)))).ToList();
+        var paketFiles = files.Where(file => Path.GetFileName(file.Full) is "paket.dependencies" or "paket.references").ToList();
+
+        // Every Directory.Packages.props is read before any manifest, so each manifest sees its nearest central versions.
         var central = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-        var manifests = new List<(string Evidence, string Full)>();
-        var paketFiles = new List<(string Evidence, string Full)>();
-        foreach (var evidence in inventory.Paths)
+        var centralParts = await files
+            .Where(file => Path.GetFileName(file.Full) == "Directory.Packages.props")
+            .ToAsyncEnumerable()
+            .Select<(string Evidence, string Full), Inventory>(async (file, token) =>
+                await ReadCentralAsync(central, file.Evidence, file.Full, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var paketPart = await ReadPaketAsync(paket, paketFiles, repo, cancellationToken).ConfigureAwait(false);
+        var manifestParts = await files
+            .Where(file => Path.GetFileName(file.Full) is not ("paket.dependencies" or "paket.references" or "Directory.Packages.props"))
+            .ToAsyncEnumerable()
+            .Select<(string Evidence, string Full), Inventory>(async (file, token) =>
+                await ReadManifestAsync(file.Evidence, file.Full, repo, central, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        List<Inventory> parts = [.. centralParts, paketPart, .. manifestParts];
+        return new Inventory
         {
-            var full = Path.GetFullPath(Path.Join(root, evidence));
-            if (Path.GetFileName(full) is "paket.dependencies" or "paket.references")
-            {
-                paketFiles.Add((evidence, full));
-            }
-            else if (Path.GetFileName(full) == "Directory.Packages.props")
-            {
-                try
-                {
-                    var text = XmlComment().Replace(await ReadBoundedAsync(full, cancellationToken).ConfigureAwait(false), string.Empty);
-                    var versions = Folder(central, Path.GetDirectoryName(full)!);
-                    foreach (Match tag in PackageVersionTag().Matches(text))
-                    {
-                        versions[Canonical("nuget", Attribute(tag.Value, "Include"))] = Attribute(tag.Value, "Version");
-                    }
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException)
-                {
-                    inventory.WarningsFound.Add($"{evidence}: {e.Message}");
-                }
-            }
-            else
-            {
-                manifests.Add((evidence, full));
-            }
-        }
+            Paths = paths,
+            Publications = [.. parts.SelectMany(part => part.Publications)],
+            Consumptions = [.. parts.SelectMany(part => part.Consumptions)],
+            ProjectRefs = [.. parts.SelectMany(part => part.ProjectRefs)],
+            Warnings = [.. parts.SelectMany(part => part.Warnings)],
+        };
+    }
 
-        await ReadPaketAsync(inventory, paket, paketFiles, repo, cancellationToken).ConfigureAwait(false);
-        foreach (var (evidence, full) in manifests)
+    private static async Task<Inventory> ReadCentralAsync(Dictionary<string, Dictionary<string, string>> central, string evidence, string full, CancellationToken cancellationToken)
+    {
+        try
         {
-            try
+            var text = XmlComment().Replace(await ReadBoundedAsync(full, cancellationToken).ConfigureAwait(false), string.Empty);
+            var versions = Folder(central, Path.GetDirectoryName(full)!);
+            foreach (Match tag in PackageVersionTag().Matches(text))
             {
-                var text = await ReadBoundedAsync(full, cancellationToken).ConfigureAwait(false);
-                if (full.EndsWith(".csproj", StringComparison.Ordinal) || full.EndsWith(".props", StringComparison.Ordinal))
-                {
-                    text = XmlComment().Replace(text, string.Empty);
-                }
+                versions[Canonical("nuget", Attribute(tag.Value, "Include"))] = Attribute(tag.Value, "Version");
+            }
 
-                switch (Path.GetFileName(full))
-                {
-                    case "package.json":
-                        ReadNpm(inventory, text, repo, evidence);
-                        break;
-                    case "pyproject.toml":
-                        ReadPython(inventory, text, repo, evidence);
-                        break;
-                    default:
-                        ReadMsBuild(inventory, text, repo, evidence, full, central);
-                        break;
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException or JsonException or TomlException)
-            {
-                inventory.WarningsFound.Add($"{evidence}: {e.Message}");
-            }
+            return new Inventory();
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException)
+        {
+            return new Inventory { Warnings = [$"{evidence}: {e.Message}"] };
+        }
+    }
 
-        return inventory;
+    private static async Task<Inventory> ReadManifestAsync(string evidence, string full, string repo, Dictionary<string, Dictionary<string, string>> central, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var text = await ReadBoundedAsync(full, cancellationToken).ConfigureAwait(false);
+            if (full.EndsWith(".csproj", StringComparison.Ordinal) || full.EndsWith(".props", StringComparison.Ordinal))
+            {
+                text = XmlComment().Replace(text, string.Empty);
+            }
+
+            return Path.GetFileName(full) switch
+            {
+                "package.json" => ReadNpm(text, repo, evidence),
+                "pyproject.toml" => ReadPython(text, repo, evidence),
+                _ => ReadMsBuild(text, repo, evidence, full, central),
+            };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException or JsonException or TomlException)
+        {
+            return new Inventory { Warnings = [$"{evidence}: {e.Message}"] };
+        }
     }
 
     private static bool IsManifest(string file) => ManifestNames.Contains(file) || file.EndsWith(".csproj", StringComparison.Ordinal);
@@ -217,7 +215,7 @@ public static partial class Manifests
         return versions;
     }
 
-    private static void ReadNpm(Inventory inventory, string text, string repo, string evidence)
+    private static Inventory ReadNpm(string text, string repo, string evidence)
     {
         // The whole manifest is validated before any of it counts: a malformed one adds nothing.
         var package = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
@@ -229,62 +227,76 @@ public static partial class Manifests
             .Select(x => new Consumption("npm", Canonical("npm", x.alias.Success ? x.alias.Groups[1].Value : x.d.Name), repo, x.d.Version, x.d.Scope, evidence))
             .ToList();
 
-        if (name.Length > 0)
+        return new Inventory
         {
-            inventory.PublicationsFound.Add(new Publication("npm", Canonical("npm", name), repo, evidence));
-        }
-
-        inventory.ConsumptionsFound.AddRange(consumptions);
+            Publications = name.Length > 0 ? [new Publication("npm", Canonical("npm", name), repo, evidence)] : [],
+            Consumptions = consumptions,
+        };
     }
 
-    private static void ReadPython(Inventory inventory, string text, string repo, string evidence)
+    private static Inventory ReadPython(string text, string repo, string evidence)
     {
         var document = TomlSerializer.Deserialize<TomlTable>(text) ?? throw new InvalidDataException("expected a TOML document");
         if (!document.TryGetValue("project", out var value))
         {
-            return;
+            return new Inventory();
         }
 
         var project = value as TomlTable ?? throw new InvalidDataException("project: expected a table");
         // As for npm, nothing counts until the whole project table has validated.
         var name = project.TryGetValue("name", out var named) ? named as string ?? throw new InvalidDataException("project.name: expected a string") : string.Empty;
-        var requirements = Strings(project, "dependencies", "project.dependencies").Select(requirement => (scope: "runtime", requirement)).ToList();
-        if (project.TryGetValue("optional-dependencies", out var optional))
+        var requirements = Requirements(project);
+        return new Inventory
         {
-            var extras = optional as TomlTable ?? throw new InvalidDataException("project.optional-dependencies: expected a table");
-            foreach (var (extra, _) in extras)
-            {
-                requirements.AddRange(Strings(extras, extra, $"project.optional-dependencies.{extra}").Select(requirement => (scope: $"optional:{extra}", requirement)));
-            }
-        }
-
-        if (name.Length > 0)
-        {
-            inventory.PublicationsFound.Add(new Publication("pypi", Canonical("pypi", name), repo, evidence));
-        }
-
-        inventory.ConsumptionsFound.AddRange(requirements
-            .Select(r => (r.scope, r.requirement, match: PythonName().Match(r.requirement)))
-            .Where(r => r.match.Success)
-            .Select(r => new Consumption("pypi", Canonical("pypi", r.match.Value), repo, r.requirement, r.scope, evidence)));
+            Publications = name.Length > 0 ? [new Publication("pypi", Canonical("pypi", name), repo, evidence)] : [],
+            Consumptions =
+            [
+                .. requirements
+                    .Select(r => (r.scope, r.requirement, match: PythonName().Match(r.requirement)))
+                    .Where(r => r.match.Success)
+                    .Select(r => new Consumption("pypi", Canonical("pypi", r.match.Value), repo, r.requirement, r.scope, evidence)),
+            ],
+        };
     }
 
-    private static void ReadMsBuild(Inventory inventory, string text, string repo, string evidence, string full, Dictionary<string, Dictionary<string, string>> central)
+    private static List<(string scope, string requirement)> Requirements(TomlTable project)
     {
-        if (PackageId().Match(text) is { Success: true } id && !id.Groups[1].Value.Contains("$(", StringComparison.Ordinal))
+        List<(string scope, string requirement)> runtime = [.. Strings(project, "dependencies", "project.dependencies").Select(requirement => (scope: "runtime", requirement))];
+        if (!project.TryGetValue("optional-dependencies", out var optional))
         {
-            inventory.PublicationsFound.Add(new Publication("nuget", Canonical("nuget", id.Groups[1].Value), repo, evidence));
+            return runtime;
         }
 
-        inventory.ConsumptionsFound.AddRange(NuGetReferences(text, repo, evidence, NearestVersions(full, central)));
-        foreach (Match reference in ProjectReferenceTag().Matches(text))
+        var extras = optional as TomlTable ?? throw new InvalidDataException("project.optional-dependencies: expected a table");
+        return
+        [
+            .. runtime,
+            .. extras.SelectMany(pair => Strings(extras, pair.Key, $"project.optional-dependencies.{pair.Key}")
+                .Select(requirement => (scope: $"optional:{pair.Key}", requirement))),
+        ];
+    }
+
+    private static Inventory ReadMsBuild(string text, string repo, string evidence, string full, Dictionary<string, Dictionary<string, string>> central)
+    {
+        List<Publication> publications = PackageId().Match(text) is { Success: true } id && !id.Groups[1].Value.Contains("$(", StringComparison.Ordinal)
+            ? [new Publication("nuget", Canonical("nuget", id.Groups[1].Value), repo, evidence)]
+            : [];
+        var consumptions = NuGetReferences(text, repo, evidence, NearestVersions(full, central));
+        try
         {
-            var target = Attribute(reference.Value, "Include");
-            if (target.Length > 0 && !target.Contains("$(", StringComparison.Ordinal))
-            {
-                var resolved = PathResolution.Resolve(Path.Join(Path.GetDirectoryName(full), target.Replace('\\', '/')));
-                inventory.ProjectRefsFound.Add(new ProjectLink(resolved, evidence));
-            }
+            List<ProjectLink> projectRefs =
+            [
+                .. ProjectReferenceTag().Matches(text)
+                    .Select(reference => Attribute(reference.Value, "Include"))
+                    .Where(target => target.Length > 0 && !target.Contains("$(", StringComparison.Ordinal))
+                    .Select(target => new ProjectLink(PathResolution.Resolve(Path.Join(Path.GetDirectoryName(full), target.Replace('\\', '/'))), evidence)),
+            ];
+            return new Inventory { Publications = publications, Consumptions = consumptions, ProjectRefs = projectRefs };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A reference that cannot be resolved costs the references, not the package this project publishes or consumes.
+            return new Inventory { Publications = publications, Consumptions = consumptions, Warnings = [$"{evidence}: {e.Message}"] };
         }
     }
 
@@ -307,11 +319,11 @@ public static partial class Manifests
     /// its version from the nearest <c>paket.dependencies</c> above it: the locked version, else the constraint. A reader
     /// that cannot run skips the repo's Paket files with one warning.
     /// </summary>
-    private static async Task ReadPaketAsync(Inventory inventory, IPaketManifests paket, List<(string Evidence, string Full)> files, string repo, CancellationToken cancellationToken)
+    private static async Task<Inventory> ReadPaketAsync(IPaketManifests paket, List<(string Evidence, string Full)> files, string repo, CancellationToken cancellationToken)
     {
         if (files.Count == 0)
         {
-            return;
+            return new Inventory();
         }
 
         // git ls-files lists a conflicted path once per index stage; the sidecar answers once per path.
@@ -319,17 +331,19 @@ public static partial class Manifests
         var reading = await paket.ReadAsync([.. unique.Select(file => file.Full)], cancellationToken).ConfigureAwait(false);
         if (reading.Unavailable is { } reason)
         {
-            inventory.WarningsFound.Add($"Paket manifests skipped: {reason}");
-            return;
+            return new Inventory { Warnings = [$"Paket manifests skipped: {reason}"] };
         }
 
         var read = reading.Files.DistinctBy(file => file.Path, StringComparer.Ordinal).ToDictionary(file => file.Path, StringComparer.Ordinal);
         var readable = unique
             .Select(file => (file.Evidence, file.Full, Reading: read.GetValueOrDefault(file.Full) ?? new PaketFile(file.Full, [], "the Paket sidecar did not answer for this file", null)))
             .ToList();
-        inventory.WarningsFound.AddRange(readable
-            .Where(file => file.Reading.Error is not null || file.Reading.Warning is not null)
-            .Select(file => $"{file.Evidence}: {file.Reading.Error ?? file.Reading.Warning}"));
+        List<string> warnings =
+        [
+            .. readable
+                .Where(file => file.Reading.Error is not null || file.Reading.Warning is not null)
+                .Select(file => $"{file.Evidence}: {file.Reading.Error ?? file.Reading.Warning}"),
+        ];
 
         // A dependencies file that failed to read still bounds the lookup: its references resolve to no version rather than
         // to one from a dependencies file further up. Its groups are empty, so its map is too.
@@ -342,13 +356,17 @@ public static partial class Manifests
                     .GroupBy(entry => entry.Key)
                     .ToDictionary(entries => entries.Key, entries => entries.Last().Version),
                 StringComparer.Ordinal);
-        inventory.ConsumptionsFound.AddRange(readable
-            .Where(file => Path.GetFileName(file.Full) == "paket.references" && file.Reading.Error is null)
-            .SelectMany(file => file.Reading.Groups.SelectMany(group => group.Packages.Select(package =>
-            {
-                var key = Canonical("nuget", package.Name);
-                return new Consumption("nuget", key, repo, NearestPaketVersions(file.Full, versions).GetValueOrDefault((group.Name.ToUpperInvariant(), key), "centrally resolved"), "runtime", file.Evidence);
-            }))));
+        List<Consumption> consumptions =
+        [
+            .. readable
+                .Where(file => Path.GetFileName(file.Full) == "paket.references" && file.Reading.Error is null)
+                .SelectMany(file => file.Reading.Groups.SelectMany(group => group.Packages.Select(package =>
+                {
+                    var key = Canonical("nuget", package.Name);
+                    return new Consumption("nuget", key, repo, NearestPaketVersions(file.Full, versions).GetValueOrDefault((group.Name.ToUpperInvariant(), key), "centrally resolved"), "runtime", file.Evidence);
+                }))),
+        ];
+        return new Inventory { Consumptions = consumptions, Warnings = warnings };
     }
 
     /// <summary>A Paket constraint as a requirement: an exact pin reads as its version, and no constraint as <c>unconstrained</c>.</summary>

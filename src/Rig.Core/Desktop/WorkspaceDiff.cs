@@ -203,19 +203,12 @@ public sealed record WorkspaceDiff(IReadOnlyList<DesktopDiff> Desktops)
     /// <summary>The diff as people read it.</summary>
     public string Render()
     {
-        var lines = new List<string> { "Workspace Diff" };
-        foreach (var desktop in Desktops)
-        {
-            lines.Add(string.Empty);
-            lines.Add(desktop.Name);
-            foreach (var screen in desktop.Screens)
-            {
-                lines.AddRange(screen.RenderLines());
-            }
-        }
-
+        IEnumerable<string> lines = ["Workspace Diff", .. Desktops.SelectMany(DesktopLines)];
         return string.Join('\n', lines);
     }
+
+    private static IEnumerable<string> DesktopLines(DesktopDiff desktop) =>
+        [string.Empty, desktop.Name, .. desktop.Screens.SelectMany(screen => screen.RenderLines())];
 
     /// <inheritdoc/>
     public bool Equals(WorkspaceDiff? other) => other is not null && Desktops.SequenceEqual(other.Desktops);

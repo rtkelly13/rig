@@ -211,19 +211,10 @@ public sealed partial record MailRuleSet(IReadOnlyList<MailRule> Rules)
     // Gmail terms that each match mail still missing one of the actions; OR them to find work.
     private static List<string> UnmetTerms(MailActions actions)
     {
-        List<string> terms = [];
-        if (!string.IsNullOrEmpty(actions.Label))
-        {
-            terms.Add($"-label:{SearchLabel(actions.Label)}");
-        }
-
-        terms.AddRange(new (bool Unmet, string Term)[] { (actions.Star, "-is:starred"), (actions.MarkRead, "is:unread") }.Where(t => t.Unmet).Select(t => t.Term));
-        if (actions.Important is { } important)
-        {
-            terms.Add(important ? "-is:important" : "is:important");
-        }
-
-        return terms;
+        IEnumerable<string> label = string.IsNullOrEmpty(actions.Label) ? [] : [$"-label:{SearchLabel(actions.Label)}"];
+        (bool Unmet, string Term)[] flags = [(actions.Star, "-is:starred"), (actions.MarkRead, "is:unread")];
+        IEnumerable<string> importance = actions.Important is { } important ? [important ? "-is:important" : "is:important"] : [];
+        return [.. label, .. flags.Where(t => t.Unmet).Select(t => t.Term), .. importance];
     }
 
     private static string Quote(string term) => HasSpace(term) && !term.StartsWith('"', StringComparison.Ordinal) ? $"\"{term}\"" : term;

@@ -71,9 +71,9 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_applies_then_reports_what_is_left()
     {
         WriteConfig(extra: new JsonObject { ["name"] = "blobflags-docs", ["repo"] = "git@github.com:rtkelly13/blobflags-docs.git" });
-        var estate = Running(Estate, Fixture());
+        var estate = Running(Estate, Fixture);
         estate.Repos.Add(Repo("personal/ops", "rtkelly13", null));
-        var work = Running(Work, WorkWithDiffra());
+        var work = Running(Work, WorkWithDiffra);
 
         var (code, output, error) = await RunAsync(["estate", "orca", "--code-root", _code, .. Profiled, "--apply", "--json"]);
 
@@ -88,7 +88,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_carries_on_when_the_work_profile_is_not_running()
     {
         WriteConfig();
-        var estate = Running(Estate, Fixture());
+        var estate = Running(Estate, Fixture);
         _ = await OrcaLayout.ApplyAsync(estate.Runtime(), OrcaLayout.LoadDeclared(ConfigFile), _code, _ => true, _ => Task.FromResult<bool?>(false), _ => { }, cancellationToken: Token);
 
         var (code, output, error) = await RunAsync(["estate", "orca", "--code-root", _code, .. Profiled, "--json"]);
@@ -102,7 +102,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_never_evicts_the_estate_when_both_profiles_are_one_folder()
     {
         WriteConfig();
-        var estate = Running(Estate, Fixture());
+        var estate = Running(Estate, Fixture);
         var same = Path.Join(Estate, "..", "estate");
 
         var (code, _, _) = await RunAsync(["estate", "orca", "--code-root", _code, "--orca-data", Estate, "--work-orca-data", same, "--apply", "--json"]);
@@ -116,8 +116,8 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_with_repo_applies_and_reports_only_the_named_project()
     {
         WriteConfig();
-        var estate = Running(Estate, Fixture());
-        var work = Running(Work, WorkWithDiffra());
+        var estate = Running(Estate, Fixture);
+        var work = Running(Work, WorkWithDiffra);
 
         var (code, output, _) = await RunAsync(["estate", "orca", "--code-root", _code, .. Profiled, "--apply", "--repo", "Diffra", "--json"]);
 
@@ -133,7 +133,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_refuses_a_repo_that_is_not_managed_before_asking_Orca()
     {
         WriteConfig();
-        _ = Running(Estate, Fixture());
+        _ = Running(Estate, Fixture);
 
         var (code, _, error) = await RunAsync(["estate", "orca", "--code-root", _code, .. Profiled, "--repo", "Difra", "--repo", "Abc"]);
 
@@ -159,7 +159,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_exits_2_on_a_malformed_config(string text)
     {
         await File.WriteAllTextAsync(ConfigFile, text, Token);
-        _ = Running(Estate, Fixture());
+        _ = Running(Estate, Fixture);
 
         var (code, _, _) = await RunAsync(["estate", "orca", "--orca-data", Estate]);
 
@@ -171,7 +171,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_reads_the_skip_list_from_the_machine_config()
     {
         WriteConfig();
-        var estate = Running(Estate, Fixture());
+        var estate = Running(Estate, Fixture);
         var machine = Path.Join(Home, ".workspace", "config.json");
         _ = Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
         await File.WriteAllTextAsync(machine, """{"tools": {"estate": {"skip_repos": ["Diffra"]}}}""", Token);
@@ -187,7 +187,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_warns_when_GitHub_cannot_say_which_repos_are_archived_and_prints_a_table()
     {
         WriteConfig();
-        _ = Running(Estate, Fixture());
+        _ = Running(Estate, Fixture);
 
         var (code, output, error) = await RunAsync(["estate", "orca", "--code-root", _code, "--orca-data", Estate], github: new FakeGitHub());
 
@@ -200,7 +200,7 @@ public sealed class OrcaCommandsTests : IDisposable
     public async Task Orca_says_so_when_Orca_already_matches()
     {
         WriteConfig();
-        var estate = Running(Estate, Fixture());
+        var estate = Running(Estate, Fixture);
         _ = await OrcaLayout.ApplyAsync(estate.Runtime(), OrcaLayout.LoadDeclared(ConfigFile), _code, _ => true, _ => Task.FromResult<bool?>(false), _ => { }, cancellationToken: Token);
 
         var (code, output, _) = await RunAsync(["estate", "orca", "--code-root", _code, "--orca-data", Estate]);
@@ -218,7 +218,7 @@ public sealed class OrcaCommandsTests : IDisposable
     [InlineData("--all", "--repo", "rig")]
     public async Task Worktrees_needs_exactly_one_scope(params string[] scope)
     {
-        _ = Running(Estate, Fixture());
+        _ = Running(Estate, Fixture);
 
         var (code, _, error) = await RunAsync(["estate", "orca-worktrees", "--orca-data", Estate, .. scope]);
 
@@ -239,7 +239,7 @@ public sealed class OrcaCommandsTests : IDisposable
     [Fact]
     public async Task Worktrees_refuses_a_repo_that_matches_nothing_or_too_much()
     {
-        var estate = Running(Estate, Fixture());
+        var estate = Running(Estate, Fixture);
         estate.Repos.Add(FakeOrca.Project("r-other", "/elsewhere/blobflags", "blobflags"));
 
         var (unmatched, _, nothing) = await RunAsync(["estate", "orca-worktrees", "--repo", "nope", .. Profiled]);
@@ -254,7 +254,7 @@ public sealed class OrcaCommandsTests : IDisposable
     [Fact]
     public async Task Worktrees_reports_a_vanished_worktree_as_finished()
     {
-        var estate = Running(Estate, Project());
+        var estate = Running(Estate, Project);
         _ = estate.AddWorktree(Path.Join(_root, "gone"), "feature");
 
         var (code, output, _) = await RunAsync(["estate", "orca-worktrees", "--all", "--personal-only", "--orca-data", Estate]);
@@ -274,7 +274,7 @@ public sealed class OrcaCommandsTests : IDisposable
     [Fact]
     public async Task Worktrees_exits_1_when_a_removal_fails()
     {
-        var estate = Running(Estate, Project());
+        var estate = Running(Estate, Project);
         var id = estate.AddWorktree(Path.Join(_root, "gone"), "feature");
         _ = estate.Stuck.Add(id);
 
@@ -329,8 +329,9 @@ public sealed class OrcaCommandsTests : IDisposable
     }
 
     // The estate as the recorded fixture held it: rig and blobflags in personal/tooling, Iceberg.NET at the top level.
-    private FakeOrca Fixture() => new FakeOrca
+    private FakeOrca Fixture(OrcaTransport listening) => new FakeOrca
     {
+        Listening = listening,
         Repos = { Repo("personal/rig", "rtkelly13", "g-tooling"), Repo("personal/blobflags", "rtkelly13", "g-tooling"), Repo("rtkelly-labs/Iceberg.NET", "rtkelly-labs", null) },
         Groups =
         {
@@ -340,21 +341,20 @@ public sealed class OrcaCommandsTests : IDisposable
         },
     };
 
-    private FakeOrca WorkWithDiffra() => new FakeOrca
+    private FakeOrca WorkWithDiffra(OrcaTransport listening) => new FakeOrca
     {
+        Listening = listening,
         Repos = { Repo("rtkelly-labs/Diffra", "rtkelly-labs", "g-labs") },
         Groups = { FakeOrca.Group("g-labs", "rtkelly-labs") },
     };
 
     // One project, r1, whose worktrees FakeOrca.AddWorktree lists.
-    private FakeOrca Project() => new FakeOrca { Repos = { FakeOrca.Project("r1", Path.Join(_root, "app").Replace('\\', '/'), "app") } };
+    private FakeOrca Project(OrcaTransport listening) => new FakeOrca { Listening = listening, Repos = { FakeOrca.Project("r1", Path.Join(_root, "app").Replace('\\', '/'), "app") } };
 
-    // Starts a fake as the Orca of the profile in folder: its runtime file names its own endpoint.
-    private FakeOrca Running(string folder, FakeOrca template)
+    // Starts a fake, built by template, as the Orca of the profile in folder: its runtime file names its own endpoint.
+    private FakeOrca Running(string folder, Func<OrcaTransport, FakeOrca> template)
     {
-        var fake = new FakeOrca { Listening = new(OrcaTransport.Unix, Endpoint(folder)) };
-        fake.Repos.AddRange(template.Repos.Select(r => r.DeepClone().AsObject()));
-        fake.Groups.AddRange(template.Groups.Select(g => g.DeepClone().AsObject()));
+        var fake = template(new(OrcaTransport.Unix, Endpoint(folder)));
         _ = Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Join(folder, OrcaLocations.RuntimeFile), fake.Metadata);
         _profiles.ByEndpoint[fake.Listening.Endpoint] = fake;

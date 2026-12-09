@@ -185,18 +185,18 @@ public sealed partial class AgentsMdAudit(Git git, TimeProvider time)
             .. CheckBespokeAgentFiles(repo, rules),
             .. CheckRequiredContent(text, rules),
             .. CheckGenerationMarkers(text),
+            .. (rules.CheckPaths ? CheckPathLiveness(repo, text) : []),
         ];
-        if (rules.CheckPaths)
-        {
-            raw.AddRange(CheckPathLiveness(repo, text));
-        }
 
         var waivers = LoadWaivers(repo);
         var today = DateOnly.FromDateTime(time.GetLocalNow().DateTime);
         var active = waivers.Where(w => Strip(w.Reason).Length > 0 && !w.ExpiredOn(today)).Select(w => w.Key).ToHashSet(StringComparer.Ordinal);
-        var findings = raw.Where(f => !active.Contains(f.Key)).ToList();
         var suppressed = raw.Where(f => active.Contains(f.Key)).ToList();
-        findings.AddRange(WaiverFindings(repo, waivers, raw.Select(f => f.Key).ToHashSet(StringComparer.Ordinal), today));
+        List<AgentsMdFinding> findings =
+        [
+            .. raw.Where(f => !active.Contains(f.Key)),
+            .. WaiverFindings(repo, waivers, raw.Select(f => f.Key).ToHashSet(StringComparer.Ordinal), today),
+        ];
         return new(name, findings, suppressed, CollectMetrics(text));
     }
 
@@ -483,8 +483,11 @@ public sealed partial class AgentsMdAudit(Git git, TimeProvider time)
     private static List<string> IndexEntries(string folder)
     {
         var listed = DocsTree.List(folder).ToList();
-        var entries = listed.Where(p => DocsTree.IsMarkdownName(Path.GetFileName(p)) && DocsTree.IsFile(p) && !IsIndex(p)).ToList();
-        entries.AddRange(listed.Where(d => DocsTree.IsDir(d) && DocsTree.Walk(d).Any(p => DocsTree.IsMarkdownName(Path.GetFileName(p)))));
+        List<string> entries =
+        [
+            .. listed.Where(p => DocsTree.IsMarkdownName(Path.GetFileName(p)) && DocsTree.IsFile(p) && !IsIndex(p)),
+            .. listed.Where(d => DocsTree.IsDir(d) && DocsTree.Walk(d).Any(p => DocsTree.IsMarkdownName(Path.GetFileName(p)))),
+        ];
         entries.Sort(DocsTree.Order);
         return entries;
     }
@@ -603,20 +606,11 @@ public sealed partial class AgentsMdAudit(Git git, TimeProvider time)
     // AGENTS.md, then every markdown file under docs/, sorted.
     private static List<string> MarkdownFiles(string repo)
     {
-        var found = new List<string>();
         var root = Path.Join(repo, AgentsFileName);
-        if (DocsTree.IsFile(root))
-        {
-            found.Add(root);
-        }
-
+        IEnumerable<string> agents = DocsTree.IsFile(root) ? [root] : [];
         var docsDir = Path.Join(repo, "docs");
-        if (DocsTree.IsDir(docsDir))
-        {
-            found.AddRange(DocsTree.Walk(docsDir).Where(p => DocsTree.IsMarkdownName(Path.GetFileName(p)) && DocsTree.IsFile(p)).Order(DocsTree.Order));
-        }
-
-        return found;
+        IEnumerable<string> docs = DocsTree.IsDir(docsDir) ? [.. DocsTree.Walk(docsDir).Where(p => DocsTree.IsMarkdownName(Path.GetFileName(p)) && DocsTree.IsFile(p)).Order(DocsTree.Order)] : [];
+        return [.. agents, .. docs];
     }
 
     private static IEnumerable<AgentsMdFinding> WaiverFindings(string repo, IReadOnlyList<AgentsMdWaiver> waivers, HashSet<string> keysSeen, DateOnly today)

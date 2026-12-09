@@ -153,13 +153,13 @@ public sealed class TrimCache : IDisposable
         new(
             async cancellationToken =>
             {
-                var found = new List<Trimmable>();
-                foreach (var clone in clones())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    found.AddRange(await trim.ScanAsync(clone).ConfigureAwait(false));
-                }
-
+                var found = await clones().ToAsyncEnumerable()
+                    .SelectMany<string, Trimmable>(async (clone, token) =>
+                    {
+                        token.ThrowIfCancellationRequested();
+                        return await trim.ScanAsync(clone).ConfigureAwait(false);
+                    })
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
                 return [.. found.OrderByDescending(item => item.Size.Freeable)];
             },
             (item, _) => trim.RecheckAsync(item),

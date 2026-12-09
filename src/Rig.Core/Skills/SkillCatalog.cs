@@ -115,38 +115,29 @@ public sealed record SkillPlaces(string Checkout, string Home, string WorkingDir
     /// </summary>
     public IReadOnlyList<SkillSource> Sources()
     {
-        var sources = new List<SkillSource>();
         var workspace = Path.Join(WorkingDirectory, "skills");
-        if (Directory.Exists(workspace)
-            && !DirectoryLinks.Same(PathResolution.Resolve(workspace), PathResolution.Resolve(CanonicalSkills), Windows))
-        {
-            sources.Add(new("workspace", workspace));
-        }
-
-        if (Directory.Exists(CanonicalSkills))
-        {
-            sources.Add(new("shared-utilities", CanonicalSkills));
-        }
-
+        IEnumerable<SkillSource> workspaceSource = Directory.Exists(workspace)
+            && !DirectoryLinks.Same(PathResolution.Resolve(workspace), PathResolution.Resolve(CanonicalSkills), Windows)
+                ? [new("workspace", workspace)]
+                : [];
+        IEnumerable<SkillSource> canonical = Directory.Exists(CanonicalSkills) ? [new("shared-utilities", CanonicalSkills)] : [];
         var custom = Path.Join(Home, ".config", "devenv", "skills");
-        if (Directory.Exists(custom))
-        {
-            sources.Add(new("user-custom", custom));
-        }
-
+        IEnumerable<SkillSource> customSource = Directory.Exists(custom) ? [new("user-custom", custom)] : [];
         var vendors = Path.Join(Home, ".config", "devenv", "vendors");
-        if (Directory.Exists(vendors))
-        {
-            sources.AddRange(Directory.EnumerateDirectories(vendors)
-                .Select(Path.GetFileName)
-                .OfType<string>()
-                .Where(name => !name.StartsWith('.', StringComparison.Ordinal))
-                .Order(UnicodeText.CodePointOrder)
-                .Select(name => new SkillSource(name, Path.Join(vendors, name))));
-        }
-
-        return sources;
+        IEnumerable<SkillSource> vendorSources = Directory.Exists(vendors) ? VendorSources(vendors) : [];
+        return [.. workspaceSource, .. canonical, .. customSource, .. vendorSources];
     }
+
+    // Each non-hidden vendor folder under vendors, in code-point order.
+    private static List<SkillSource> VendorSources(string vendors) =>
+    [
+        .. Directory.EnumerateDirectories(vendors)
+            .Select(Path.GetFileName)
+            .OfType<string>()
+            .Where(name => !name.StartsWith('.', StringComparison.Ordinal))
+            .Order(UnicodeText.CodePointOrder)
+            .Select(name => new SkillSource(name, Path.Join(vendors, name))),
+    ];
 }
 
 /// <summary>

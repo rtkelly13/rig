@@ -407,21 +407,15 @@ internal sealed partial class DesktopWorkspaceCommand
     {
         var wantedName = name is null ? null : UnicodeText.CaseFold(name);
         var wantedDesktop = desktop is null ? null : UnicodeText.CaseFold(desktop);
-        var entries = new List<EntryLocation>();
-        for (var index = 0; index < plan.Desktops.Count; index++)
-        {
-            var item = plan.Desktops[index];
-            if (wantedDesktop is not null && UnicodeText.CaseFold(item.Name) != wantedDesktop)
-            {
-                continue;
-            }
-
-            entries.AddRange(item.Launch
-                .Where(entry => wantedName is null || UnicodeText.CaseFold(entry.Name) == wantedName)
-                .Select(entry => new EntryLocation(index + 1, item, entry)));
-        }
-
-        return entries;
+        return
+        [
+            .. plan.Desktops
+                .Select((item, index) => (Item: item, Number: index + 1))
+                .Where(desktop => wantedDesktop is null || UnicodeText.CaseFold(desktop.Item.Name) == wantedDesktop)
+                .SelectMany(desktop => desktop.Item.Launch
+                    .Where(entry => wantedName is null || UnicodeText.CaseFold(entry.Name) == wantedName)
+                    .Select(entry => new EntryLocation(desktop.Number, desktop.Item, entry))),
+        ];
     }
 
     private static IReadOnlyList<long> WindowHandlesFor(LaunchEntry entry, WindowInventory inventory) =>

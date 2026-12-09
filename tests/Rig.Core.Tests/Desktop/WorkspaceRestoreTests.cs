@@ -51,12 +51,6 @@ public sealed class WorkspaceRestoreTests
             machine,
             log ?? RunLog.Discard);
 
-    private static void Names(FakeDesktop machine, params string[] names)
-    {
-        machine.DesktopNames.Clear();
-        machine.DesktopNames.AddRange(names);
-    }
-
     [Fact]
     public void A_dry_run_plans_reuse_launch_and_orphans_without_touching_the_machine()
     {
@@ -282,8 +276,7 @@ public sealed class WorkspaceRestoreTests
     [Fact]
     public void Restore_returns_to_the_desktop_it_started_on()
     {
-        var machine = new FakeDesktop { Current = 3 };
-        Names(machine, "Work", "Admin", "Spare");
+        var machine = new FakeDesktop { Current = 3, DesktopNames = ["Work", "Admin", "Spare"] };
         var log = new FakeRunLog();
 
         var actions = Restore(Plan(Desktop("Work", App("Editor", "Code.exe")), Desktop("Admin", App("Mail", "Outlook.exe"))), machine, diffExisting: true, log: log);
@@ -298,8 +291,7 @@ public sealed class WorkspaceRestoreTests
     [Fact]
     public void Planned_desktops_are_named_and_switched_off_ones_retired()
     {
-        var machine = new FakeDesktop();
-        Names(machine, "Desktop 1", "Personal", "Desktop 3");
+        var machine = new FakeDesktop { DesktopNames = ["Desktop 1", "Personal", "Desktop 3"] };
         var stranded = machine.AddWindow("Diary", "Notes.exe", desktop: 2);
         var log = new FakeRunLog();
 
@@ -314,8 +306,7 @@ public sealed class WorkspaceRestoreTests
     [Fact]
     public void One_target_desktop_is_restored_alone()
     {
-        var machine = new FakeDesktop();
-        Names(machine, "Work", "Admin");
+        var machine = new FakeDesktop { DesktopNames = ["Work", "Admin"] };
         var log = new FakeRunLog();
 
         Restore(Plan(Desktop("Work", App("Editor", "Code.exe")), Desktop("Admin", App("Mail", "Outlook.exe"))), machine, target: "admin", log: log);

@@ -237,49 +237,35 @@ public static partial class TabGrouping
         ArgumentNullException.ThrowIfNull(windows);
         options ??= new GroupOptions();
         var context = new Context(options.MinSize, options.Owners ?? UrlOwners.None, options.Sites ?? PackagedSites.Value);
-        List<GroupMove> moves = [];
-        List<Ungroup> ungroups = [];
-        List<SkippedWindow> skipped = [];
-        List<BlockedKey> blocked = [];
-        int already = 0, elsewhere = 0;
-
         var numbered = windows.Select((window, index) => new Numbered(index + 1, window));
-        foreach (var profile in numbered.GroupBy(item => item.Window.ProfileKey, StringComparer.Ordinal))
-        {
-            HashSet<long> eligible = [];
-            foreach (var (number, window) in profile)
+        var profiles = numbered.GroupBy(item => item.Window.ProfileKey, StringComparer.Ordinal)
+            .Select(profile =>
             {
-                if (!options.AllDesktops && currentDesktop is not null && window.DesktopNumber != currentDesktop)
+                var away = profile.ToLookup(item => !options.AllDesktops && currentDesktop is not null && item.Window.DesktopNumber != currentDesktop);
+                HashSet<long> eligible = [.. away[false].Select(item => item.Window.Handle)];
+                var hosts = options.Hosts?.GetValueOrDefault(profile.Key) ?? NoHosts;
+                return PlanProfile([.. profile], eligible, hosts, context) with
                 {
-                    var where = window.DesktopNumber is { } desktop
-                        ? string.Create(CultureInfo.InvariantCulture, $"desktop {desktop}")
-                        : "an unknown desktop";
-                    skipped.Add(new(number, ProfileOf(window), $"on {where}, not the current one"));
-                }
-                else
-                {
-                    eligible.Add(window.Handle);
-                }
-            }
+                    Skipped = [.. away[true].Select(item => new SkippedWindow(item.Number, ProfileOf(item.Window), $"on {DesktopName(item.Window)}, not the current one"))],
+                };
+            })
+            .ToList();
 
-            var hosts = options.Hosts?.GetValueOrDefault(profile.Key) ?? NoHosts;
-            var result = PlanProfile([.. profile], eligible, hosts, context);
-            moves.AddRange(result.Moves);
-            ungroups.AddRange(result.Ungroups);
-            blocked.AddRange(result.Blocked);
-            already += result.AlreadyGrouped;
-            elsewhere += result.Elsewhere;
-        }
-
+        List<GroupMove> moves = [.. profiles.SelectMany(plan => plan.Moves)];
         var order = ExecutionOrder(moves);
         return new GroupPlan(
             [.. moves.OrderBy(move => order[move.WindowNumber]).ThenBy(Phase).ThenBy(move => move.Tab.Index)],
-            [.. skipped.OrderBy(skip => skip.WindowNumber)],
-            already,
-            elsewhere,
-            [.. ungroups.OrderBy(ungroup => ungroup.WindowNumber)],
-            blocked);
+            [.. profiles.SelectMany(plan => plan.Skipped).OrderBy(skip => skip.WindowNumber)],
+            profiles.Sum(plan => plan.AlreadyGrouped),
+            profiles.Sum(plan => plan.Elsewhere),
+            [.. profiles.SelectMany(plan => plan.Ungroups).OrderBy(ungroup => ungroup.WindowNumber)],
+            [.. profiles.SelectMany(plan => plan.Blocked)]);
     }
+
+    private static string DesktopName(ChromeWindow window) =>
+        window.DesktopNumber is { } desktop
+            ? string.Create(CultureInfo.InvariantCulture, $"desktop {desktop}")
+            : "an unknown desktop";
 
     private static string ProfileOf(ChromeWindow window) =>
         string.IsNullOrEmpty(window.ProfileName) ? window.ProfileKey : window.ProfileName;
@@ -295,76 +281,98 @@ public static partial class TabGrouping
                 byTitle => byTitle.GroupBy(found => found.Tab.Group!.RuntimeId).Select(members => members.ToList()).ToList(),
                 StringComparer.Ordinal);
         var review = ReviewWindow(keys, eligible);
+        var plans = keys.Select(spec => PlanKey(spec, eligible, hosts, context, groups, review)).ToList();
+        return new GroupPlan(
+            [.. plans.SelectMany(plan => plan.Moves)],
+            [],
+            plans.Sum(plan => plan.AlreadyGrouped),
+            plans.Sum(plan => plan.Elsewhere),
+            [.. plans.SelectMany(plan => plan.Ungroups)],
+            [.. plans.SelectMany(plan => plan.Blocked)]);
+    }
 
-        List<GroupMove> moves = [];
-        List<Ungroup> ungroups = [];
-        List<BlockedKey> blocked = [];
-        int already = 0, elsewhere = 0;
-        foreach (var spec in keys)
+    private static GroupPlan PlanKey(
+        KeySpec spec,
+        HashSet<long> eligible,
+        IReadOnlyDictionary<string, string> hosts,
+        Context context,
+        Dictionary<string, List<List<Found>>> groups,
+        Found? review)
+    {
+        var live = spec.Tabs.Where(found => eligible.Contains(found.Window.Handle)).ToList();
+        var loose = live.Where(found => found.Tab.Group is null).ToList();
+        var elsewhere = live.Count(found => found.Tab.Group is { } group && group.Title != spec.Title);
+        var everyGroup = groups.GetValueOrDefault(spec.Title) ?? [];
+        var titled = everyGroup.Where(members => eligible.Contains(members[0].Window.Handle)).ToList();
+        if (titled.Count == 0 && loose.Count == 0)
         {
-            var live = spec.Tabs.Where(found => eligible.Contains(found.Window.Handle)).ToList();
-            var loose = live.Where(found => found.Tab.Group is null).ToList();
-            elsewhere += live.Count(found => found.Tab.Group is { } group && group.Title != spec.Title);
-            var everyGroup = groups.GetValueOrDefault(spec.Title) ?? [];
-            var titled = everyGroup.Where(members => eligible.Contains(members[0].Window.Handle)).ToList();
-            if (titled.Count == 0 && loose.Count == 0)
-            {
-                continue;
-            }
-
-            var profile = ProfileOf(spec.Tabs[0].Window);
-            if (titled.Count < everyGroup.Count)
-            {
-                // Some group with its title is away; with none here there are loose tabs here, so either way it blocks.
-                var away = everyGroup.Select(DesktopOf).Except(titled.Select(DesktopOf)).Order();
-                blocked.Add(new(profile, spec.Title, $"its group is on desktop {string.Join(", ", away)}"));
-
-                already += titled.Sum(members => members.Count);
-                continue;
-            }
-
-            if (titled.Count == 0 && loose.Count < context.MinSize)
-            {
-                continue;
-            }
-
-            var ranked = titled.OrderByDescending(members => members.Count).ThenBy(members => members[0].Number).ToList();
-            var target = spec.Repo ? review : null;
-            var home = target is not null
-                ? ranked.FirstOrDefault(members => members[0].Window.Handle == target.Window.Handle)
-                : ranked.FirstOrDefault();
-            var duplicates = ranked.Where(members => !ReferenceEquals(members, home)).ToList();
-            if (duplicates.SelectMany(members => members).Any(found => TabKey(found.Tab, hosts, context.Owners, context.Sites) != spec.Key))
-            {
-                blocked.Add(new(profile, spec.Title, string.Create(CultureInfo.InvariantCulture, $"{titled.Count} groups share its title, one holds other tabs")));
-                already += titled.Sum(members => members.Count);
-                continue;
-            }
-
-            already += home?.Count ?? 0;
-            var joiners = loose.Concat(duplicates.SelectMany(members => members))
-                .OrderBy(found => found.Number)
-                .ThenBy(found => found.Tab.Index)
-                .ToList();
-            ungroups.AddRange(duplicates.Select(members => new Ungroup(members[0].Tab.Group!, [.. members.Select(found => found.Tab)], members[0].Number, profile)));
-            if (home is not null)
-            {
-                moves.AddRange(joiners.Select(found => Move(found, spec, profile, home[0], isNew: false)));
-                continue;
-            }
-
-            if (target is null)
-            {
-                var perWindow = joiners.GroupBy(found => found.Number).ToList();
-                target = perWindow.OrderByDescending(window => window.Count()).ThenBy(window => window.Key).First().First();
-            }
-
-            var creator = joiners.FirstOrDefault(found => found.Window.Handle == target.Window.Handle) ?? joiners[0];
-            moves.Add(Move(creator, spec, profile, target, isNew: true));
-            moves.AddRange(joiners.Where(found => !ReferenceEquals(found, creator)).Select(found => Move(found, spec, profile, target, isNew: false)));
+            return new GroupPlan([], [], 0, elsewhere, [], []);
         }
 
-        return new GroupPlan(moves, [], already, elsewhere, ungroups, blocked);
+        var profile = ProfileOf(spec.Tabs[0].Window);
+        if (titled.Count < everyGroup.Count)
+        {
+            // Some group with its title is away; with none here there are loose tabs here, so either way it blocks.
+            var away = everyGroup.Select(DesktopOf).Except(titled.Select(DesktopOf)).Order();
+            return new GroupPlan(
+                [],
+                [],
+                titled.Sum(members => members.Count),
+                elsewhere,
+                [],
+                [new BlockedKey(profile, spec.Title, $"its group is on desktop {string.Join(", ", away)}")]);
+        }
+
+        if (titled.Count == 0 && loose.Count < context.MinSize)
+        {
+            return new GroupPlan([], [], 0, elsewhere, [], []);
+        }
+
+        var ranked = titled.OrderByDescending(members => members.Count).ThenBy(members => members[0].Number).ToList();
+        var target = spec.Repo ? review : null;
+        var home = target is not null
+            ? ranked.FirstOrDefault(members => members[0].Window.Handle == target.Window.Handle)
+            : ranked.FirstOrDefault();
+        var duplicates = ranked.Where(members => !ReferenceEquals(members, home)).ToList();
+        if (duplicates.SelectMany(members => members).Any(found => TabKey(found.Tab, hosts, context.Owners, context.Sites) != spec.Key))
+        {
+            return new GroupPlan(
+                [],
+                [],
+                titled.Sum(members => members.Count),
+                elsewhere,
+                [],
+                [new BlockedKey(profile, spec.Title, string.Create(CultureInfo.InvariantCulture, $"{titled.Count} groups share its title, one holds other tabs"))]);
+        }
+
+        var already = home?.Count ?? 0;
+        var joiners = loose.Concat(duplicates.SelectMany(members => members))
+            .OrderBy(found => found.Number)
+            .ThenBy(found => found.Tab.Index)
+            .ToList();
+        List<Ungroup> ungroups = [.. duplicates.Select(members => new Ungroup(members[0].Tab.Group!, [.. members.Select(found => found.Tab)], members[0].Number, profile))];
+        if (home is not null)
+        {
+            return new GroupPlan([.. joiners.Select(found => Move(found, spec, profile, home[0], isNew: false))], [], already, elsewhere, ungroups, []);
+        }
+
+        if (target is null)
+        {
+            var perWindow = joiners.GroupBy(found => found.Number).ToList();
+            target = perWindow.OrderByDescending(window => window.Count()).ThenBy(window => window.Key).First().First();
+        }
+
+        var creator = joiners.FirstOrDefault(found => found.Window.Handle == target.Window.Handle) ?? joiners[0];
+        return new GroupPlan(
+            [
+                Move(creator, spec, profile, target, isNew: true),
+                .. joiners.Where(found => !ReferenceEquals(found, creator)).Select(found => Move(found, spec, profile, target, isNew: false)),
+            ],
+            [],
+            already,
+            elsewhere,
+            ungroups,
+            []);
     }
 
     private static int DesktopOf(List<Found> members) => members[0].Window.DesktopNumber ?? 0;

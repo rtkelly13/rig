@@ -120,30 +120,33 @@ public static class ClosePlans
         var all = windows.ToList();
         var known = all.GroupBy(window => window.Handle).ToDictionary(group => group.Key, group => group.Last());
         var first = (order ?? []).Where(known.ContainsKey).Distinct().ToList();
-        var applied = new List<AppliedClose>();
-        foreach (var handle in first.Concat(all.Select(window => window.Handle).Distinct().Except(first)))
-        {
-            var window = known[handle];
-            var results = new List<AppliedClose>();
-            if (byWindow.GetValueOrDefault(handle) is { } closes)
+        return
+        [
+            .. first.Concat(all.Select(window => window.Handle).Distinct().Except(first)).SelectMany(handle =>
             {
-                using var activity = Source.StartActivity("chrome_tabs.close_window");
-                activity?.SetTag("window.profile", window.ProfileName ?? window.ProfileKey);
-                activity?.SetTag("close.planned", closes.Count);
-                results.AddRange(CloseAll(actions, closes, activity));
-                using (Source.StartActivity("chrome_tabs.restore_selection"))
-                {
-                    actions.RestoreSelection([window], Activations(closes));
-                }
+                var window = known[handle];
+                List<AppliedClose> results = byWindow.GetValueOrDefault(handle) is { } closes
+                    ? CloseWindow(actions, window, closes)
+                    : [];
+                afterWindow?.Invoke(window, results);
+                return results;
+            }),
+        ];
+    }
 
-                activity?.SetTag("close.closed", results.Count(result => result.Closed));
-            }
-
-            applied.AddRange(results);
-            afterWindow?.Invoke(window, results);
+    private static List<AppliedClose> CloseWindow(IChromeTabActions actions, ChromeWindow window, List<IPlannedTabClose> closes)
+    {
+        using var activity = Source.StartActivity("chrome_tabs.close_window");
+        activity?.SetTag("window.profile", window.ProfileName ?? window.ProfileKey);
+        activity?.SetTag("close.planned", closes.Count);
+        List<AppliedClose> results = [.. CloseAll(actions, closes, activity)];
+        using (Source.StartActivity("chrome_tabs.restore_selection"))
+        {
+            actions.RestoreSelection([window], Activations(closes));
         }
 
-        return applied;
+        activity?.SetTag("close.closed", results.Count(result => result.Closed));
+        return results;
     }
 
     // Each tab's outcome is an event on its window's span, so `traces show` lists what happened to every tab.

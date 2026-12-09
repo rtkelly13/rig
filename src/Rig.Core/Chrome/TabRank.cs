@@ -171,36 +171,19 @@ public static class TabRank
             return new RankedTab(tab, window.ProfileKey, window.AgeRank, number, label, protection, 0, [protection], [], pr);
         }
 
-        var factors = new List<(int Score, string Why)>();
-        var flags = new List<string>();
-        PrDetails? details = null;
-        if (pr is not null)
-        {
-            var state = states.GetValueOrDefault(pr) ?? new PrState(PrStatus.Unknown);
-            details = state.Details;
-            factors.AddRange(PrFactors(state.Status, details));
-            if (details is not null && details.ChangedLines > OversizedLines)
-            {
-                flags.Add($"oversized: +{details.Additions}/-{details.Deletions} in {details.ChangedFiles} files");
-            }
-        }
-        else if (identity is not null)
-        {
-            if (WorkSites.Contains(identity.Site))
-            {
-                factors.Add((1, $"work item ({identity.Site})"));
-            }
-
-            if (!identity.Auto)
-            {
-                factors.Add((-1, "weakly identified title"));
-            }
-        }
-
-        if (window.Minimized)
-        {
-            factors.Add((-1, "minimised window"));
-        }
+        // A title is identified as a site only when it is not a PR, so the PR and site factors never both apply.
+        var state = pr is null ? null : states.GetValueOrDefault(pr) ?? new PrState(PrStatus.Unknown);
+        var details = state?.Details;
+        IEnumerable<(int Score, string Why)> prFactors = state is null ? [] : PrFactors(state.Status, details);
+        IEnumerable<(int Score, string Why)> work = identity is not null && WorkSites.Contains(identity.Site)
+            ? [(1, $"work item ({identity.Site})")]
+            : [];
+        IEnumerable<(int Score, string Why)> weak = identity is { Auto: false } ? [(-1, "weakly identified title")] : [];
+        IEnumerable<(int Score, string Why)> minimised = window.Minimized ? [(-1, "minimised window")] : [];
+        List<(int Score, string Why)> factors = [.. prFactors, .. work, .. weak, .. minimised];
+        List<string> flags = details is not null && details.ChangedLines > OversizedLines
+            ? [$"oversized: +{details.Additions}/-{details.Deletions} in {details.ChangedFiles} files"]
+            : [];
 
         return new RankedTab(
             tab,

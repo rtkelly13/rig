@@ -109,11 +109,9 @@ internal sealed partial class GovernanceCommand
     {
         var repos = await ReposToTriageAsync(scope, cancellationToken).ConfigureAwait(false);
         var triage = new Triage(proc);
-        var issues = new List<IssueItem>();
-        foreach (var repo in repos)
-        {
-            issues.AddRange(await triage.IssuesAsync(repo, label, cancellationToken).ConfigureAwait(false));
-        }
+        var issues = await repos.ToAsyncEnumerable()
+            .SelectMany<string, IssueItem>(async (repo, token) => await triage.IssuesAsync(repo, label, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var dashboard = Triage.Dashboard(issues, time.GetUtcNow());
         if (scope.Json)
@@ -145,12 +143,13 @@ internal sealed partial class GovernanceCommand
         var repos = await ReposToTriageAsync(scope, cancellationToken).ConfigureAwait(false);
         var policies = RepoPolicies.Load(host.PolicyFile);
         var triage = new Triage(proc);
-        var prs = new List<PrItem>();
-        foreach (var repo in repos)
-        {
-            var required = policies.RequiredChecks(repo) is { Count: > 0 } registered ? registered : Triage.LegacyRequiredChecks;
-            prs.AddRange(await triage.PullRequestsAsync(repo, required, cancellationToken).ConfigureAwait(false));
-        }
+        var prs = await repos.ToAsyncEnumerable()
+            .SelectMany<string, PrItem>(async (repo, token) =>
+            {
+                var required = policies.RequiredChecks(repo) is { Count: > 0 } registered ? registered : Triage.LegacyRequiredChecks;
+                return await triage.PullRequestsAsync(repo, required, token).ConfigureAwait(false);
+            })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var dashboard = Triage.Dashboard(prs, time.GetUtcNow());
         if (scope.Json)
@@ -263,7 +262,7 @@ internal sealed partial class GovernanceCommand
 
         if (!string.IsNullOrEmpty(scope.Org) && found.Count == 0)
         {
-            found.AddRange(await repos.DiscoverOrgReposAsync(scope.Org, host.PersonalDir, cancellationToken).ConfigureAwait(false));
+            return await repos.DiscoverOrgReposAsync(scope.Org, host.PersonalDir, cancellationToken).ConfigureAwait(false);
         }
 
         return found;
