@@ -30,6 +30,7 @@ public sealed class PrCommandTests
 
     private readonly FakeTime _time = new();
     private readonly List<int> _merges = [];
+    private readonly List<string> _mergedRepos = [];
     private Ran _mergeAnswer = new(0, string.Empty, string.Empty);
 
     private sealed record Result(int Code, string Out, string Err)
@@ -52,9 +53,10 @@ public sealed class PrCommandTests
         var command = new PrCommand(
             new LandingGitHub(github, new ThreadsGitHub(github)),
             _ => Task.FromResult(origin),
-            (_, number, _) =>
+            (repo, number, _) =>
             {
                 _merges.Add(number);
+                _mergedRepos.Add(repo.FullName);
                 return Task.FromResult(_mergeAnswer);
             },
             new LandingWait(_time, _time.SleepAsync),
@@ -559,6 +561,11 @@ public sealed class PrCommandTests
         Assert.Contains("instead of a loop over `gh pr view`", wait.Out, StringComparison.Ordinal);
         Assert.Contains("rig gh pr wait 141 --timeout 0", wait.Out, StringComparison.Ordinal);
         Assert.Contains("or the merge could not be queued", land.Out, StringComparison.Ordinal);
+        Assert.Contains("rig gh pr land 141 --repo owner/name", land.Out, StringComparison.Ordinal);
+        Assert.Contains("rig gh pr land https://github.com/owner/name/pull/141", land.Out, StringComparison.Ordinal);
+        Assert.Contains("never guesses the repository", land.Out, StringComparison.Ordinal);
+        Assert.Contains("defaults to this clone's origin", wait.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("defaults to this clone's origin", land.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("{0}", wait.Out + land.Out, StringComparison.Ordinal);
     }
 
@@ -630,6 +637,100 @@ public sealed class PrCommandTests
         Assert.Equal((2, "Could not queue auto-merge: GraphQL: Pull request is in clean status\n"), (refused.Code, refused.Err));
         Assert.Equal((2, "landing state of octo/repo#7: Bad credentials\n"), (unread.Code, unread.Err));
         Assert.Equal(string.Empty, refused.Out + unread.Out);
+    }
+
+    // -- land never guesses the repo ---------------------------------------------------
+
+    private static readonly RepoSlug ElsewhereOrigin = new("someone", "elsewhere");
+
+    [Fact]
+    public async Task Land_without_a_repo_refuses_before_reading_github_even_inside_a_clone_with_an_origin()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Checks = Green }, Merged);
+
+        var result = await Run(github, ElsewhereOrigin, "land", "7");
+
+        Assert.Equal((2, string.Empty), (result.Code, result.Out));
+        Assert.Contains("does not guess the repository from this clone's origin", result.Err, StringComparison.Ordinal);
+        Assert.Contains("rig gh pr land <number> --repo owner/name", result.Err, StringComparison.Ordinal);
+        Assert.Contains("rig gh pr land https://github.com/owner/name/pull/<number>", result.Err, StringComparison.Ordinal);
+        Assert.Equal((0, 0), (github.Polls, _merges.Count));
+    }
+
+    [Fact]
+    public async Task Land_takes_the_repo_from_repo_and_not_from_the_origin()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Checks = Green }, Merged);
+
+        var result = await Run(github, ElsewhereOrigin, "land", "7", "--repo", Repo);
+
+        Assert.Equal((0, "octo/repo#7: merged after 0:00\n"), (result.Code, result.Out));
+        Assert.Equal(["octo/repo"], _mergedRepos);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/octo/repo/pull/7")]
+    [InlineData("https://github.com/octo/repo/pull/7/files")]
+    public async Task Land_takes_the_repo_and_number_from_a_pr_url(string pr)
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Checks = Green }, Merged);
+
+        var result = await Run(github, ElsewhereOrigin, "land", pr);
+
+        Assert.Equal((0, "octo/repo#7: merged after 0:00\n"), (result.Code, result.Out));
+        Assert.Equal(["octo/repo"], _mergedRepos);
+        Assert.Equal([7], _merges);
+    }
+
+    [Fact]
+    public async Task Land_accepts_a_pr_url_with_a_repo_that_agrees_ignoring_case()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Checks = Green }, Merged);
+
+        var result = await Run(github, null, "land", "https://github.com/octo/repo/pull/7", "--repo", "Octo/Repo");
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal([7], _merges);
+    }
+
+    [Fact]
+    public async Task Land_refuses_a_pr_url_with_a_repo_that_disagrees()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Checks = Green }, Merged);
+
+        var result = await Run(github, null, "land", "https://github.com/octo/repo/pull/7", "--repo", "octo/other");
+
+        Assert.Equal(2, result.Code);
+        Assert.Equal(
+            "--repo octo/other does not match the repo in the PR URL, octo/repo: drop --repo or make them agree\n",
+            result.Err);
+        Assert.Equal((0, 0), (github.Polls, _merges.Count));
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("-7")]
+    [InlineData("https://github.com/octo/repo/issues/7")]
+    [InlineData("https://gitlab.com/octo/repo/pull/7")]
+    [InlineData("https://github.com/octo/pull/7")]
+    public async Task Land_refuses_anything_that_is_not_a_pr_number_or_url(string pr)
+    {
+        var github = GitHub(0, Merged);
+
+        var result = await Run(github, null, "land", pr, "--repo", Repo);
+
+        Assert.Equal(2, result.Code);
+        Assert.StartsWith("Expected a pull request number or URL", result.Err, StringComparison.Ordinal);
+        Assert.Equal((0, 0), (github.Polls, _merges.Count));
+    }
+
+    [Fact]
+    public async Task Land_refuses_a_repo_that_is_not_owner_slash_name()
+    {
+        var result = await Run(GitHub(0, Merged), null, "land", "7", "--repo", "nope");
+
+        Assert.Equal((2, "Cannot tell which repo: pass --repo owner/name ('nope' is not one)\n"), (result.Code, result.Err));
     }
 
     [Fact]

@@ -20,10 +20,11 @@ dotnet format rig.slnx           # C# formatting and whitespace enforcement
 
 Every CLI's `--help` documents its flags, findings and defaults: read it before the docs.
 
-**Landing a PR**: run `rig gh pr land <PR>` (queues squash auto-merge, then waits) or `rig gh pr wait <PR>`
-when the merge is already queued. Never loop on `gh pr view` or `gh pr checks --watch`: they hang on a PR
-blocked by anything but a failed check. Exit 0 is merged; exit 1 names what to fix, and for open review
-threads that is `rig gh threads resolve`. [docs/git/waiting-for-a-pr.md](docs/git/waiting-for-a-pr.md).
+**Landing a PR**: run `rig gh pr land <PR> --repo owner/name` or `rig gh pr land <PR-URL>` (queues squash
+auto-merge, then waits; it never guesses the repo) or `rig gh pr wait <PR>` when the merge is already queued.
+Never loop on `gh pr view` or `gh pr checks --watch`: they hang on a PR blocked by anything but a failed
+check. Exit 0 is merged; exit 1 names what to fix, and for open review threads that is
+`rig gh threads resolve`. [docs/git/waiting-for-a-pr.md](docs/git/waiting-for-a-pr.md).
 
 [docs/development.md](docs/development.md) has the rest: which tests run where, the Windows-safe test rules,
 every quality gate, and the Tailwind gallery build. Read it before writing tests. Shared test doubles live in

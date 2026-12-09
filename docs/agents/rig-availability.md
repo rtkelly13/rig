@@ -14,7 +14,7 @@ ______________________________________________________________________
 
 Avoid manual shell polling loops (such as looping `gh pr view` or `gh pr checks --watch`), which hang indefinitely on unresolved review threads or merge-queue stalls:
 
-- **`rig gh pr land <PR> [--repo owner/name]`**: Queues squash auto-merge (`gh pr merge --auto --squash`) and waits until landed or blocked.
+- **`rig gh pr land <PR> --repo owner/name`** or **`rig gh pr land <PR-URL>`**: Queues squash auto-merge (`gh pr merge --auto --squash`) and waits until landed or blocked. The repo is required: `land` merges, so it never falls back to the clone's origin.
 - **`rig gh pr wait <PR> [--repo owner/name] [--timeout 60m] [--settle 30s] [--json]`**: Waits for an already queued PR to merge. Features exponential backoff (5s–60s) and settle confirmation.
 - **Exit Codes**:
   - `0`: Merged.
@@ -82,5 +82,5 @@ ______________________________________________________________________
 Do not dump comprehensive command documentation into individual project `AGENTS.md` files. Individual projects should include only a single pointer line when referencing estate tools:
 
 ```markdown
-Landing a PR: use `rig gh pr land <PR>` or `rig gh pr wait <PR>` (never loop `gh pr view`). Run `rig help` for estate commands.
+Landing a PR: use `rig gh pr land <PR> --repo owner/name` or `rig gh pr wait <PR>` (never loop `gh pr view`). Run `rig help` for estate commands.
 ```

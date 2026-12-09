@@ -13,7 +13,7 @@ public sealed class AgyRulesTests
         Assert.Equal(AgyRulesAction.Created, merge.Action);
         Assert.StartsWith(AgyRules.Begin, merge.Content, StringComparison.Ordinal);
         Assert.EndsWith(AgyRules.End + "\n", merge.Content, StringComparison.Ordinal);
-        Assert.Contains("rig gh pr land <PR>", merge.Content, StringComparison.Ordinal);
+        Assert.Contains("rig gh pr land <PR> --repo owner/name", merge.Content, StringComparison.Ordinal);
         Assert.DoesNotContain('\r', merge.Content);
     }
 

@@ -35,7 +35,7 @@ public static class RigGlobalContext
     public const string ManagedBlock = """
         ### Rig Global Tooling
         `rig` CLI is installed globally on PATH across developer machines for estate and PR workflows:
-        - **Landing a PR**: `rig gh pr land <PR>` queues squash auto-merge and waits until landed. Never poll `gh pr view` or `gh pr checks --watch`.
+        - **Landing a PR**: `rig gh pr land <PR> --repo owner/name` (or the PR URL in place of `<PR>`) queues squash auto-merge and waits until landed; it never guesses the repo. Never poll `gh pr view` or `gh pr checks --watch`.
         - **Waiting on a PR**: `rig gh pr wait <PR>` waits for an already queued PR with backoff and settle time; detects review threads, merge queue stalls, failed checks.
         - **Review Threads**: `rig gh threads list <PR>` and `rig gh threads resolve <PR> <THREAD_ID> --sha <SHA>` to inspect and resolve review threads truthfully.
         - **Estate & Status**: `rig status` (health overview across estate repos), `rig estate orca-worktrees` (clean finished worktrees).

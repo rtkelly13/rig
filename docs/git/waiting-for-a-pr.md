@@ -7,10 +7,13 @@ PR is still moving. Wait with `rig gh pr wait`, not a shell loop:
 rig gh pr wait 141 --repo rtkelly-labs/Diffra          # read-only
 rig gh pr wait 141 --repo rtkelly-labs/Diffra --json   # one JSON report on stdout
 rig gh pr land 141 --repo rtkelly-labs/Diffra          # gh pr merge --auto --squash, then wait
+rig gh pr land https://github.com/rtkelly-labs/Diffra/pull/141   # the same, from the URL gh pr create prints
 ```
 
-`--repo` defaults to this clone's origin. `rig gh pr wait --help` carries the same reasons and exit
-codes as this page, so an agent does not need to open it.
+For `wait`, `--repo` defaults to this clone's origin. `land` merges, so it never guesses: it needs
+`--repo owner/name` or the PR's URL, and refuses a URL whose repo disagrees with `--repo`.
+`rig gh pr wait --help` carries the same reasons and exit codes as this page, so an agent does not
+need to open it.
 
 ## What to do with the answer
 
@@ -20,7 +23,7 @@ codes as this page, so an agent does not need to open it.
 | `unresolved_threads` | Fix and push, then `rig gh threads resolve <PR> <thread> --sha <fix>` for each one listed, and wait again |
 | `check_failed` | Read the failed check (`gh run view --log-failed`), fix, push, wait again |
 | `behind`, `conflicts` | Rebase onto the base branch, push, wait again |
-| `auto_merge_off` | Nothing is queued to merge it: use `rig gh pr land`, once the user has asked for the merge |
+| `auto_merge_off` | Nothing is queued to merge it: use `rig gh pr land <PR> --repo owner/name`, once the user has asked for the merge |
 | `changes_requested`, `review_required`, `draft`, `closed` | A person has to act; report it and stop |
 | Exit 3 | Still moving when `--timeout` passed; run it again, or raise `--timeout` |
 
@@ -67,7 +70,7 @@ between the last check passing and merging or enqueuing:
 
 `auto_merge_off` applies whether or not checks have finished: `wait` is for a PR that something will
 merge, so on a PR with no auto-merge queued it gives up after the settle time even while checks run.
-To watch checks alone, use `gh pr checks --watch`; to queue the merge and wait, use `rig gh pr land`.
+To watch checks alone, use `gh pr checks --watch`; to queue the merge and wait, use `rig gh pr land <PR> --repo owner/name`.
 
 A required check that has not reported yet is missing from the check rollup, so it is counted as
 pending from the ruleset's `required_status_checks` and named apart from the checks that are running.

@@ -83,7 +83,7 @@ public sealed class EstateSyncTests : IDisposable
     [InlineData("production-cuts.csv")]
     [InlineData("Domain Skills Live in the Vault")]
     [InlineData("mcp__open-knowledge__skills")]
-    [InlineData("rig gh pr land <PR>")]
+    [InlineData("rig gh pr land <PR> --repo owner/name")]
     [InlineData("rig gh pr wait <PR>")]
     [InlineData(EstateSync.TableStart)]
     [InlineData(EstateSync.TableEnd)]
