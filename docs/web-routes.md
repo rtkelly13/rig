@@ -28,7 +28,7 @@ the routes are deleted.
 | GET | `/api/status` | `{environment, port, is_preview, db_path}` | C# `Rig.Web.HostRoutes` |
 | GET | `/api/dev/mtime` | `{mtime, css_mtime, is_preview}` over the SPA and studio files | C# `Rig.Web.HostRoutes` |
 | GET | `/api/estate` | `{projects: [...]}` from the managed-projects registry, brand assets and Orca badges | C# `Rig.Web.HostRoutes` |
-| GET | `/`, `/index.html`, `/estate`, `/studio`, `/optical`, `/triage`, `/ops`, and `/triage/`, `/repos/`, `/estate/`, `/ops/` deep links | the SPA document | C# `Rig.Web.FrontendRoutes` |
+| GET | `/`, `/index.html`, `/estate`, `/triage`, `/ops`, and `/triage/`, `/repos/`, `/estate/`, `/ops/` deep links | the SPA document | C# `Rig.Web.FrontendRoutes` |
 | GET | `/api/estate/graph`, `/api/estate/graph/refresh` | the connectivity graph, a snapshot under a minute old or rebuilt (`no-store`; 503 `{error}`) | C# `Rig.Web.ConnectivityRoutes` |
 | GET | `/static/triage.html` | 302 to `/triage/inbox` | C# `Rig.Web.FrontendRoutes` |
 | GET | `/static/...` | files under `src/Rig.Web/templates` | C# `Rig.Web.FrontendRoutes` |

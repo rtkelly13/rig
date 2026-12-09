@@ -20,15 +20,15 @@ The words rig's code, docs and commands use, and what each one means here. Each 
 | **Skill link** | A link from an agent's skills folder to the catalog's folder for that name. Broken links and real folders that shadow a catalog name are reported. | `src/Rig.Core/Skills/SkillLinks.cs` |
 | **Workspace plan** | A JSON file listing virtual desktops and the windows each should hold. Restoring it reuses or launches each window and places it. | `rig desktop workspace`, [docs/desktop-manager/](docs/desktop-manager/README.md) |
 | **Orca** | The worktree and agent-session manager rig keeps in step with the estate: repos, base refs, setup scripts. | `rig workspace orca`, [docs/orca.md](docs/orca.md) |
-| **Brand asset** | A managed mark: a traced master SVG and the production cuts derived from it. The master changes only through `image-reconcile promote`. | [docs/brand-assets/](docs/brand-assets/README.md) |
-| **Drift** | A rendered asset that no longer matches its source or reference. Renders are deterministic, so drift is a real change (ADR 0009, 0024). | `rig image`, `src/Rig.Image/`, `tools/image-drift/` |
+| **Brand asset** | A managed mark: a committed master SVG and the production cuts `rig image cuts` derives from it (ADR 0029). | [docs/brand-assets/](docs/brand-assets/README.md) |
+| **Drift** | A rendered asset that no longer matches its source or reference. Renders are deterministic, so drift is a real change (ADR 0009, 0024). | `rig image`, `src/Rig.Image/` |
 | **Vault** | An Obsidian vault rig lints, repairs and serves to agents as a knowledge server. | `rig vault`, `src/Rig.Core/Vault/` |
 | **Site** | A Vercel project in the Pulumi registry. A site already serving traffic is `adopt`, never `manage`. | `infra/vercel/sites.ts` |
 
 ## Engineering standards
 
-- **Language.** C# on .NET is the primary language (ADR 0022). The image-drift harness in `tools/image-drift/`
-  is the remaining Python, managed with `uv`.
+- **Language.** C# on .NET is the language (ADR 0022). No Python source remains; `uvx` runs only
+  the pinned `mdformat` and `zizmor`, and Windows scheduled tasks launch through `pythonw`.
 - **Types.** Nullable reference types and warnings as errors across the solution.
 - **Format and lint.** `dotnet format` and the Roslyn analyzers; `ls-lint` for file names and script languages.
 - **Tests.** xUnit v3 through the public surface with a fake per port ([docs/testing.md](docs/testing.md)).
@@ -43,7 +43,7 @@ src/Rig.Core/       the logic behind them, one folder per subject
 src/Rig.Image/      the image pipeline
 src/Rig.Web/        rig web
 tests/              test projects, including Rig.Specs and Rig.Architecture.Tests
-tools/              image-drift (Python), loc-report
+tools/              loc-report
 infra/vercel/       Pulumi sites
 config/             policies, catalogues and allowlists
 skills/             the skills catalog

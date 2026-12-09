@@ -43,7 +43,7 @@ The selected PR remains visible when it moves out of its current list, so record
 | `/triage/snoozed` | Deferred work |
 | `/triage/done` | Archived and completed work |
 | `/triage/references` | Searchable UI reference catalogue |
-| `/estate`, `/studio`, `/optical` | Existing rig tools in the same shell |
+| `/estate` | Existing rig tools in the same shell |
 
 Append `/owner/repository/number` to a queue route to address an item, for example `/triage/inbox/rtkelly13/rig/397`. Query parameters `q`, `repo`, `status` (readiness index 0–3), `read=unread`, `activity=all` and `layout=focus` preserve filters and the reading layout. Reload and browser Back/Forward restore the route. `j`/`k` select the next/previous visible row; `/` focuses search. Shortcuts ignore typing fields. `/triage/pulls` and `/triage/history` remain compatible views; `/static/triage.html` redirects into the SPA.
 

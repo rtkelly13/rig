@@ -11,10 +11,10 @@ To prevent asset clashing and accidental overwrites between projects:
 
 ## 2. Managed Brand Directories
 
-| Directory | Project / Brand | Identity Description | Generator Engine |
+| Directory | Project / Brand | Identity Description | Master |
 |---|---|---|---|
-| [`parquet-source-generator/`](./parquet-source-generator/) | [Parquet.SourceGenerator](file:///Users/ryankelly/code/personal/Parquet.SourceGenerator) | Isometric oak wood parquet diamond motif with a 3-branch Git fork triad (Electric Cyan, Neon Violet, Solar Amber). | `diamond_parquet_builder.py` |
-| [`rtkelly-labs/`](./rtkelly-labs/) | [rtkelly-labs GitHub Org](https://github.com/rtkelly-labs) | Interlocking isometric hexagonal prisms with continuous planar gradient transitions (Electric Cyan to Azure/Cobalt) and ambient occlusion shadows. | `labs_builder.py` |
+| [`parquet-source-generator/`](./parquet-source-generator/) | [Parquet.SourceGenerator](file:///Users/ryankelly/code/personal/Parquet.SourceGenerator) | Isometric oak wood parquet diamond motif with a 3-branch Git fork triad (Electric Cyan, Neon Violet, Solar Amber). | committed SVG (retired builder: `diamond_parquet_builder.py`) |
+| [`rtkelly-labs/`](./rtkelly-labs/) | [rtkelly-labs GitHub Org](https://github.com/rtkelly-labs) | Interlocking isometric hexagonal prisms with continuous planar gradient transitions (Electric Cyan to Azure/Cobalt) and ambient occlusion shadows. | committed SVG (retired builder: `labs_builder.py`) |
 
 ## 3. Project Layout
 
@@ -22,23 +22,23 @@ Each brand namespace has the same three-part shape:
 
 ```
 assets/<project>/
-    <project>.svg       build output — written by `image-reconcile build`, committed
+    <project>.svg       THE MASTER: the committed vector mark (parquet-source-generator: parquet-diamond.svg)
+    favicon.svg         the small-size mark that favicon* cuts come from
     README.md
     reference/          ground truth, ordered; manifest.json names the primary
     production-cuts/    every exported cut + production-cuts.csv
 ```
 
-The **authoritative** master is not here — it lives with the code, at
-`tools/image-drift/src/image_drift/builder_assets/<project>/master.svg`, because `build` writes
-the file above and a builder cannot read its master from its own output. A test keeps the two
-byte-identical. See [`docs/brand-assets/README.md`](../docs/brand-assets/README.md).
+The master is the committed SVG above, and it changes through an ordinary reviewed PR followed by
+`rig image cuts` (ADR 0029). `src/Rig.Image/builder_assets/<project>/` holds frozen copies from the
+retired Python builders, inputs to `rig image pathways`, not the source of truth. See [`docs/brand-assets/README.md`](../docs/brand-assets/README.md).
 
 ### `production-cuts/`
 
 Every exported cut lives here, never in the project root, and every one is declared in
 `production-cuts.csv`. **A file present in this folder that the CSV does not declare is rogue**:
-ignored by the catalog indexer, excluded from distribution, and failed by
-`tests/test_brand_asset_governance.py`.
+excluded from distribution and failed by
+`tests/Rig.Image.Tests/ProductionCutsTests.cs`.
 
 CSV schema: `filename,cut_type,width,height,format,purpose,description`
 
@@ -53,27 +53,23 @@ CSV schema: `filename,cut_type,width,height,format,purpose,description`
 | `favicon` | `favicon-{512,48,32,16}.png`, `favicon.ico` | Browser favicons |
 
 `favicon.svg` is a **separate drawing**, not the master scaled down: below roughly 48px the
-master's facets collapse into mud. The 48/32/16 rasters and the `.ico` derive from it;
-everything larger derives from the master.
+master's facets collapse into mud. Every `favicon*` row (the favicon PNGs and the `.ico`) is cut from
+the committed `assets/<project>/favicon.svg`; everything else derives from the master.
 
 ## 4. CLI Automation & Path Routing
 
-All generation, verification, and export operations are driven via the `image-reconcile` CLI with path routing support:
+Export and verification run through `rig image`:
 
 ```bash
 # Export production cuts (routes to assets/<project>/production-cuts/)
-uv run --project tools/image-drift image-reconcile export-avatar --project rtkelly-labs
-uv run --project tools/image-drift image-reconcile export-avatar --project parquet-source-generator
+rig image cuts --project rtkelly-labs
+rig image cuts --project parquet-source-generator
 
 # Score every pathway, including a fresh VTracer trace, against the reference
-uv run --project tools/image-drift image-reconcile pathways --project rtkelly-labs
+rig image pathways --project rtkelly-labs
 
-# Pixel-by-pixel drift comparison against the primary baseline
-uv run --project tools/image-drift image-reconcile compare --project rtkelly-labs --render
-uv run --project tools/image-drift image-reconcile compare --project parquet-source-generator --render
-
-# Propose parametric alternatives; promotion is separate and gated
-uv run --project tools/image-drift image-reconcile explore --project rtkelly-labs --sweep r_outer=150,158,166
+# Render master and favicon with both renderers and report the divergence
+rig image cross-check
 ```
 
 ## 5. Reference Material Convention (`assets/<project>/reference/`)

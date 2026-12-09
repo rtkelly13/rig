@@ -24,27 +24,27 @@ corner. Measured on the committed master:
 | Staircase runs | 35 |
 
 The 81.2% figure independently corroborates the **81.6%** edge correlation that
-`diagnose` reports against the reference — two different methods measuring the
+the retired Python `diagnose` command reported against the reference — two different methods measuring the
 same defect.
 
 ```bash
-uv run --project tools/image-drift image-reconcile edges -p rtkelly-labs                    # report
-uv run --project tools/image-drift image-reconcile edges -p rtkelly-labs --min-conformance 36   # CI ratchet
-uv run --project tools/image-drift image-reconcile edges -p rtkelly-labs --fix out.svg      # repair + score
+rig image edges -p rtkelly-labs                        # report
+rig image edges -p rtkelly-labs --min-conformance 36   # CI ratchet
+rig image edges -p rtkelly-labs --fix out.svg          # repair + score
 ```
 
 ### Why it works as a gate
 
 Unlike SSIM, this needs no renderer — it is arithmetic over parsed path data, so
-it runs everywhere the test suite runs. (The drift test is
-`skipif(not chromium_available())` and therefore *silently skips* wherever
-Playwright is absent; the conformance test never does.) It is pinned by
-`tools/image-drift/tests/test_edge_regularity.py` to be:
+it runs everywhere the test suite runs. (The drift tests need Chromium and live in
+`Rig.Image.BrowserTests`; the conformance tests never do.) The deleted Python suite (`test_edge_regularity.py`,
+in git history) pinned it to be the following, and `tests/Rig.Image.Tests/PathwaysOracleTests.cs`
+holds the C# port to that Python's output exactly:
 
 - **deterministic** — bit-identical across runs and processes;
 - **invariant** to path order, whitespace, and translation. Float summation is
   order-dependent, so the published score is rounded at the boundary
-  (`EdgeReport.CONFORMANCE_PRECISION`) to make that invariance exact rather than
+  (`EdgeReport.ConformancePrecision`) to make that invariance exact rather than
   approximate;
 - **sensitive** — regularization moves it from 36.4% to ~68%.
 
