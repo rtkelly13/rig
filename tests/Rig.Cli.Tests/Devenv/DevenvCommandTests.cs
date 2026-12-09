@@ -375,6 +375,20 @@ public sealed class DevenvCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failed_codex_context_write_leaves_the_existing_file_whole()
+    {
+        var target = _home.File(".codex/AGENTS.md");
+        await File.WriteAllTextAsync(target, "# Mine\n\nKeep this.\n", TestContext.Current.CancellationToken);
+        _ = _home.Folder($".codex/AGENTS.md.{Environment.ProcessId}.tmp");
+
+        var (code, _, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith("Failed to write Codex global context: ", error, StringComparison.Ordinal);
+        Assert.Equal("# Mine\n\nKeep this.\n", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task A_codex_dry_run_writes_nothing()
     {
         var (code, output, _) = await InvokeAsync(null, ["codex", "--dry-run"]);

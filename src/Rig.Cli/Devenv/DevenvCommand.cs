@@ -449,7 +449,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             return 0;
         }
 
-        return Attempt($"Failed to write {agent} global context", () => Put(target, Eol(merge.Content))) ? 0 : 1;
+        return Attempt($"Failed to write {agent} global context", () => RigGlobalContext.Write(target, merge.Content, host.Windows)) ? 0 : 1;
     }
 
     // The estate-wide AGENTS.md: only the marked block is managed. 1 when the write fails.
