@@ -16,6 +16,7 @@ public static class KnownAgents
         new("claude", "Claude Code", "claude"),
         new("codex", "OpenAI Codex", "codex"),
         new("opencode", "OpenCode", "opencode"),
+        new("grok", "Grok Build", "grok"),
         new("github-copilot", "GitHub Copilot", "copilot"),
         new("cursor", "Cursor", "cursor"),
         new("aider", "Aider", "aider"),
