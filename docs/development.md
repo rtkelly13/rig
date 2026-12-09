@@ -115,5 +115,10 @@ Windows-safe tests (the Windows jobs catch these, but write them right first tim
 - **LOC report** (report-only, never a gate):
   `dotnet run --project tools/loc-report -- . [--markdown]` prints C# code lines per `src/` area and the Python
   carry-over counts; CI appends it to the job summary. Markers live in `tools/loc-report/Markers.cs`.
-- **Repo gates**: `ls-lint` for filenames and script languages, `zizmor` for workflows, and
-  `rig repo-governance agents-audit . --strict` for AGENTS.md pointers.
+- **Repo gates**: `ls-lint` for filenames and script languages, `zizmor` for workflows,
+  `rig repo-governance agents-audit . --strict` for AGENTS.md pointers, and `rig help surface --check` for the CLI's
+  surface.
+- **CLI surface**: `rig help surface` prints every command and option, read live from the tree dispatch parses
+  (`--json` for tooling). There is no committed ledger: `--check` applies the rules in `src/Rig.Cli/CommandSurface.cs`
+  (a description on every command and option, lower-kebab names, no sibling name or alias collisions, no leaf without
+  an action) and exits 1 on any finding. A new rule goes there, with a case in `CommandSurfaceTests`.

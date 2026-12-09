@@ -54,15 +54,52 @@ internal sealed class RigApp(
 
         if (agent is not null)
         {
-            // Listed for help only: RunAsync sends every agent line to the launcher before parsing.
-            root.Subcommands.Add(new Command(AgentLauncher.CommandName, AgentLauncher.Description));
+            // RunAsync sends every agent line to the launcher before parsing; the action does the same, so the tree is
+            // honest about `agent` running.
+            var launcher = new Command(AgentLauncher.CommandName, AgentLauncher.Description) { TreatUnmatchedTokensAsErrors = false };
+            launcher.SetAction((parse, _) =>
+                agent.RunAsync(AgentLauncher.LauncherArgs([AgentLauncher.CommandName, .. parse.UnmatchedTokens]) ?? []));
+            root.Subcommands.Add(launcher);
         }
 
         var help = new Command(HelpCommand, "The rig overview: every command and what it does.");
         help.SetAction((_, cancellationToken) =>
             root.Parse(["--help"]).InvokeAsync(new InvocationConfiguration { Output = output, Error = error }, cancellationToken));
+        help.Subcommands.Add(BuildSurface(root));
         root.Subcommands.Add(help);
         return root;
+    }
+
+    // rig help surface: the live command tree, never a committed copy of it.
+    private Command BuildSurface(RootCommand root)
+    {
+        var json = new Option<bool>("--json") { Description = "Print the surface as JSON." };
+        var check = new Option<bool>("--check") { Description = "Check the surface rules; exit 1 on any finding." };
+        var surface = new Command("surface", "Every command and option rig exposes, read from the live tree; --check applies the surface rules.")
+        {
+            json,
+            check,
+        };
+        surface.SetAction(async (parse, cancellationToken) =>
+        {
+            var commands = CommandSurface.Read(root);
+            if (parse.GetValue(check))
+            {
+                var findings = CommandSurface.Check(commands);
+                foreach (var finding in findings)
+                {
+                    await error.WriteLineAsync($"{finding.Path}: {finding.Rule}: {finding.Message}", cancellationToken).ConfigureAwait(false);
+                }
+
+                await output.WriteLineAsync($"{commands.Length} commands, {findings.Length} findings", cancellationToken).ConfigureAwait(false);
+                return findings.Length == 0 ? 0 : 1;
+            }
+
+            var text = parse.GetValue(json) ? CommandSurface.ToJson(commands) : string.Join(Environment.NewLine, CommandSurface.ToTree(commands));
+            await output.WriteLineAsync(text, cancellationToken).ConfigureAwait(false);
+            return 0;
+        });
+        return surface;
     }
 
     /// <summary>Whether <paramref name="args"/> go to an agent, another process sharing this console.</summary>

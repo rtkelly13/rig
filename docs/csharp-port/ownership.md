@@ -26,8 +26,10 @@ reached only the repository root. There are no exceptions: the last Python, `too
 [ADR 0029](../adr/0029-brand-masters-are-committed-files.md).
 
 What went with it, knowingly: the nine scheduled-job tombstones for the old `desktop-manager` and Python job lines, the refusal of an unlisted executable
-project, and CI's composition of the Windows and macOS command trees on a Linux runner (the `rig
---export-command-tree` inspection entry point is gone too). Review covers these now. The last ledger and the tool are
+project, and CI's composition of the Windows and macOS command trees on a Linux runner. The `rig
+--export-command-tree` entry point is replaced by `rig help surface`, which reads the live tree and, with `--check`,
+gates its shape in CI ([development.md](../development.md#standards-and-quality-gates)); what the surface should
+contain is left to review. The last ledger and the tool are
 in git history before this change.
 
 `tools/image-drift` was never inside the gate. ADR 0029 deleted it after porting only its cut export (`rig image cuts`).
