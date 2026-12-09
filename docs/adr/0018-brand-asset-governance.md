@@ -1,6 +1,6 @@
 # ADR 0018: Brand Asset Governance and the Traced-Master Promotion Gate
 
-- **Status:** Accepted
+- **Status:** Accepted; items 1–4 and governance rules 4 and 6 are retired by [ADR 0029](0029-brand-masters-are-committed-files.md)
 - **Applies to:** `shared_utilities.image_drift` / managed brand assets under `assets/`
 - **Supersedes:** the operational half of [ADR 0009](./0009-deterministic-svg-render-pipeline.md), which predates per-project namespacing and states no thresholds or storage convention.
 
@@ -60,6 +60,5 @@ bridge between them.**
 
 ## References
 - [`docs/brand-assets/README.md`](../brand-assets/README.md)
-- [`src/shared_utilities/image_drift/promotion.py`](../../tools/image-drift/src/image_drift/promotion.py)
-- [`src/shared_utilities/image_drift/labs_parametric.py`](../../tools/image-drift/src/image_drift/labs_parametric.py)
-- [`tests/test_brand_asset_governance.py`](../../tools/image-drift/tests/test_brand_asset_governance.py)
+- `image_drift/promotion.py`, `image_drift/labs_parametric.py` and `tests/test_brand_asset_governance.py`, deleted
+  with `tools/image-drift` by [ADR 0029](0029-brand-masters-are-committed-files.md)

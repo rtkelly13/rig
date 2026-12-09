@@ -30,6 +30,17 @@ public sealed class ProductionCutsTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Projects))]
+    public void Every_file_in_the_cuts_folder_is_declared(string project)
+    {
+        var cuts = Path.Combine(OracleFixture.RepoRoot, "assets", project, "production-cuts");
+        var csv = Path.Combine(cuts, ProductionCuts.CsvName);
+        var declared = ProductionCuts.Read(csv, File.ReadAllText(csv)).Select(spec => spec.FileName).Append(ProductionCuts.CsvName);
+
+        Assert.Empty(Directory.EnumerateFiles(cuts).Select(Path.GetFileName).Except(declared, StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(Projects))]
     public void The_favicon_source_beside_the_master_is_the_committed_favicon_cut(string project)
     {
         var folder = Path.Combine(OracleFixture.RepoRoot, "assets", project);

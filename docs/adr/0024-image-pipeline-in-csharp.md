@@ -1,6 +1,6 @@
 # ADR 0024: The Image Pipeline in C# Has Two Renderers That Cross-Check Each Other
 
-- **Status:** Accepted
+- **Status:** Accepted; the full port is amended by [ADR 0029](0029-brand-masters-are-committed-files.md): only the cut export was ported, and `image_drift` is deleted
 - **Applies to:** `image_drift` (the brand-asset pipeline), rig issues #85 and #317
 - **Supersedes:** item 7 of [ADR 0022](0022-csharp-is-rigs-primary-language.md) (`image_drift` stays Python)
 

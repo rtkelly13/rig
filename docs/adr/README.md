@@ -50,3 +50,4 @@ This directory contains the durable architectural ledger for `shared-utilities`.
 | **[0026](0026-chrome-tabs-on-linux-through-an-extension.md)** | Chrome Tabs on Linux Work Through rig's Own Extension | Chrome Tabs | Proposed |
 | **[0027](0027-architecture-rules-without-netarchtest.md)** | Architecture Rules Use ArchUnitNET and Mono.Cecil, Not NetArchTest | QA & Testing | Proposed |
 | **[0028](0028-fscheck-for-property-tests.md)** | Property Tests Use FsCheck | QA & Testing | Proposed |
+| **[0029](0029-brand-masters-are-committed-files.md)** | Brand Masters Are Committed Files, and Only the Cut Export Is Ported | Brand Assets | Proposed |

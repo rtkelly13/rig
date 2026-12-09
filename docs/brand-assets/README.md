@@ -1,78 +1,55 @@
-# Brand Assets & the Image-Drift Harness
+# Brand Assets
 
-The authoritative description of how managed brand marks are stored, generated, scored, and
-changed. Where another document states a threshold or a path that disagrees with this one,
-this one is correct.
+The authoritative description of how managed brand marks are stored, exported, scored and changed. Where another
+document states a threshold or a path that disagrees with this one, this one is correct.
 
-Decision record: [ADR 0018](../adr/0018-brand-asset-governance.md).
+Decision records: [ADR 0029](../adr/0029-brand-masters-are-committed-files.md) (current), which amends
+[ADR 0018](../adr/0018-brand-asset-governance.md) and [ADR 0024](../adr/0024-image-pipeline-in-csharp.md).
 
 Deeper guides:
 
 - [image-vectorization-harness.md](image-vectorization-harness.md): raster-to-vector approaches and the drift comparison harness.
-- [svg-simplification-and-reverse-engineering.md](svg-simplification-and-reverse-engineering.md): the multi-pass simplifier, and rebuilding a mark as a Python builder.
+- [svg-simplification-and-reverse-engineering.md](svg-simplification-and-reverse-engineering.md): the multi-pass simplifier.
+- [edge-regularity.md](edge-regularity.md) and [csharp-image-stack.md](csharp-image-stack.md).
+
+The Python `image_drift` pipeline (`image-reconcile`, its builders, `explore`/`promote` and the Asset Studio) was
+deleted by ADR 0029. Only its cut export was ported, as `rig image cuts`; git history keeps the rest.
 
 ---
 
-## 1. The two tiers
-
-A brand master is either **traced** or **computed**, and the two are governed differently.
-
-| | Traced master | Parametric explorer |
-|---|---|---|
-| Example | `labs_builder` (rtkelly-labs), `diamond_parquet_builder` | `labs_parametric` |
-| Source of truth | a committed SVG file | named parameters in Python |
-| Can be recomputed? | **no** | yes |
-| Registered in `cli.PROJECTS`? | yes | **no** |
-| How it changes | `image-reconcile promote`, after winning the gate | freely — it proposes, it does not decide |
-
-A traced master is a one-way door: it is a trace of an approved reference raster, and nothing
-can reconstruct it if a worse drawing overwrites it. So the only path from a computed
-candidate to a traced master runs through the promotion gate, and the explorer is deliberately
-left out of the project registry so no routine command can route to it.
-
-Explorers that nothing scores — no promote gate, pathway or test compares them against a
-reference — do not ship in the package. The unscored rhombille hexagon and interlocking-columns
-marks were deleted; git history keeps them.
-
-### Layout
+## 1. Layout
 
 ```
-tools/image-drift/src/image_drift/builder_assets/<project>/
-    master.svg      AUTHORITATIVE — written only by `promote`
-    favicon.svg     AUTHORITATIVE — hand-authored small-size cut
-    manifest.json   per-variant sha256, `gated` flag, provenance
-
 assets/<project>/
-    <project>.svg           BUILD OUTPUT — committed; must equal master.svg
-    reference/              ground truth, ordered; manifest.json names the primary
-    production-cuts/        every exported cut + the governing CSV
+    <project>.svg       THE MASTER: the committed vector mark (parquet-source-generator: parquet-diamond.svg)
+    favicon.svg         the small-size mark that favicon* cuts come from
+    reference/          ground truth, ordered; manifest.json names the primary
+    production-cuts/    every exported cut + the governing production-cuts.csv
+
+src/Rig.Image/builder_assets/<project>/
+    master.svg, favicon.svg, manifest.json
+                        frozen copies from the retired builders; inputs to `rig image pathways`
+                        and its oracle tests, not the source of truth
 ```
 
-The master lives with the code rather than under `assets/` because `build` *writes*
-`assets/<project>/<project>.svg` — a builder that read its master from its own output would
-launder corruption into the source of truth. Packaging it also keeps the builder working from
-an installed wheel, where `assets/` does not exist.
+A master changes through an ordinary reviewed PR, however it was produced (by hand, by a trace, or by an image
+model), followed by `rig image cuts`. A favicon is a **separate drawing**, not the master scaled down: below about
+48 px the full mark turns to mud, so `favicon.svg` draws fewer, heavier marks.
 
 ---
 
 ## 2. Invariants
 
 1. **Strict CSV derivation.** Production cuts derive strictly from
-   `assets/<project>/production-cuts/production-cuts.csv`.
-2. **Folder isolation.** Every exported cut and its CSV live in `production-cuts/`. Loose cuts
-   must not pollute the project root.
-3. **Rogue file exclusion.** A file in `production-cuts/` that the CSV does not declare is
-   untracked noise: ignored by the indexer, excluded from distribution, failed by tests.
-4. **Build output equals master.** `assets/<project>/<project>.svg` is byte-identical to the
-   packaged `master.svg`, and the master's bytes match its manifest digest.
-5. **Intermediates are ephemeral.** Simplifier output, candidate renders, and preview HTML go
-   to the gitignored `temp/`. Nothing regenerable is committed.
-6. **Dual co-refinement.** Simplification is guided by decomposed diagnostics
-   (`image-reconcile diagnose`), attributing drift orthogonally between luminance
-   (geometry/edges) and chrominance (palette/tint).
+   `assets/<project>/production-cuts/production-cuts.csv`, through `rig image cuts`.
+2. **Folder isolation.** Every exported cut and its CSV live in `production-cuts/`. Loose cuts must not pollute the
+   project root.
+3. **Rogue file exclusion.** A file in `production-cuts/` that the CSV does not declare fails the tests.
+4. **Intermediates are ephemeral.** Simplifier output, candidate renders and previews go to the gitignored `temp/`.
+   Nothing regenerable is committed.
 
-All six are enforced by `tools/image-drift/tests/test_brand_asset_governance.py` and
-`tools/image-drift/tests/test_image_drift_labs.py`.
+`tests/Rig.Image.Tests/ProductionCutsTests.cs` enforces 1 and 3: each row names a committed cut of its declared
+size, nothing undeclared sits beside them, and `favicon.svg` equals its committed cut.
 
 ### `production-cuts.csv` schema
 
@@ -88,34 +65,37 @@ All six are enforced by `tools/image-drift/tests/test_brand_asset_governance.py`
 | `favicon_svg` | High-contrast small-size vector cut |
 | `favicon` | Favicon raster or `.ico` bundle |
 
-`image-reconcile export-avatar -p <project>` writes one file per row and nothing else
-(`tools/image-drift/src/image_drift/production_cuts.py`). `svg` rows are copies, `png` rows are Chromium
-renders at the row's size, and `ico` rows bundle 48/32/16px up to the row's width. `favicon*`
-cut types come from the builder's `favicon` variant; every other cut comes from the canonical
-master. `tools/image-drift/tests/test_production_cuts.py` checks the export against each CSV.
+```bash
+rig image cuts -p rtkelly-labs                 # writes into assets/rtkelly-labs/production-cuts/
+rig image cuts -p parquet -o temp/cuts         # anywhere else, to compare before committing
+```
+
+It writes one file per row and nothing else (`src/Rig.Image/ProductionCuts.cs`). `svg` rows are copies, `png` rows
+are Chromium renders at the row's size (rasters must be square), and `ico` rows bundle 48/32/16 px up to the row's
+width. `favicon*` cut types come from `favicon.svg`; every other cut comes from the master. A row with another
+format, a non-square raster or a missing source is refused with the file, line and value named.
+
+> The committed cuts predate the C# export and are not all what it writes today: rtkelly-labs `favicon-512.png`,
+> and parquet-source-generator's avatars, apple-touch icon, 16/32/48 favicons and `.ico`, came from the retired
+> `favicon` command or an older master. Regenerating them changes brand output, so do it in its own reviewed PR.
 
 ---
 
-## 3. Thresholds
+## 3. Scores
 
-The single authoritative set. Figures below are for `rtkelly-labs` against
-`reference/02-smooth-crossover-baseline.jpg`, measured at 1000×1000 via Chromium.
+Figures for `rtkelly-labs` against `reference/02-smooth-crossover-baseline.jpg`, measured at 1000×1000 via
+Chromium. The master figures are reported, not gated: review decides whether a new master is acceptable.
 
-| Gate | Threshold | Current | Enforced by |
+| Measure | Target | Current | Enforced by |
 |---|---|---|---|
-| Master SSIM | ≥ 0.968 | **0.9699** | `test_drift_metrics_against_reference` |
-| Master PSNR | ≥ 28.0 dB | **28.69 dB** | same |
-| Master RMSE | ≤ 4.0% | **3.68%** | same |
-| Simplifier SSIM | ≥ 0.995 | varies | `simplify` drift gate |
+| Master SSIM | ≥ 0.968 | **0.9699** | review |
+| Master PSNR | ≥ 28.0 dB | **28.69 dB** | review |
+| Master RMSE | ≤ 4.0% | **3.68%** | review |
+| Simplifier SSIM | ≥ 0.995 | varies | `rig image simplify` drift gate |
 | Simplifier RMSE | ≤ 1.0% | varies | same |
 
-> Earlier documents quoted **99.31% SSIM** for this mark. That figure is not reproducible
-> against any committed reference and has been removed; the master scores **96.99%**. The PNG
-> and JPEG references score identically, so the choice between them does not explain the gap.
-
-**Scores are only comparable within one scoring pass.** `score_candidate` normalises onto a
-fixed canvas, so a figure from one run cannot be compared to a figure from another. This is why
-`promote` re-runs the gate live instead of trusting a stored report.
+**Scores are only comparable within one scoring pass.** Scoring normalises onto a fixed canvas, so a figure from one
+run cannot be compared to a figure from another.
 
 ---
 
@@ -125,13 +105,9 @@ Moved to [3a. Edge regularity — a renderer-free target metric](edge-regularity
 
 ## 3b. Multiple pathways to a master
 
-There is no single right way to arrive at a vector mark, because the two things
-you want pull against each other. Tracing maximises fidelity to the approved
-raster and inherits its jitter. Constructing from named parameters maximises
-geometric correctness and is unconstrained in whether it resembles anything.
-
-So several pathways are kept side by side, each deterministic, each measured on
-both axes. Measured on `rtkelly-labs`:
+Tracing maximises fidelity to the approved raster and inherits its jitter; constructing from named parameters
+maximises geometric correctness and need not resemble anything. `rig image pathways` keeps several deterministic
+pathways side by side and measures each on both axes. Measured on `rtkelly-labs`:
 
 | Pathway | Conformance | Edges | Defects | SSIM | Composite |
 |---|---|---|---|---|---|
@@ -142,134 +118,52 @@ both axes. Measured on `rtkelly-labs`:
 | **Fitted** — constructed, dimensions fitted to the reference | **100.0%** | **148** | **0** | 0.6365 | 25.866% |
 
 ```bash
-uv run --project tools/image-drift image-reconcile pathways -p rtkelly-labs --out-dir temp/pathways
+rig image pathways -p rtkelly-labs
 ```
 
-### What the numbers say
+- **Construction gives exact coordinates by definition**, but geometry is not resemblance: the parametric mark scores
+  0.634 SSIM because its facet layout draws a different arrangement, and fitting six dimensions moves the composite
+  only from 27.8% to 25.9%. The gap is structural, not dimensional.
+- **Raw fidelity is cheap; clean geometry is not.** `autotraced` scores closest to the reference in 44× the edges of
+  the governed trace, nine in ten of them defective.
+- **The practical win is the hybrid.** `regularized` keeps the trace's shapes and snaps only its edges: conformance
+  50.1% → 82.7%, defects 361 → 86, for 0.004 SSIM.
 
-**Construction gives exact coordinates by definition** — 100% conformance, zero
-micro-segments, zero staircases, in a quarter of the geometry. A trace can never
-reach that, because it is following a raster's anti-aliased pixel boundaries.
-That answers the question directly: yes, regenerating from first principles
-produces cleaner lines and coordinates.
-
-**But geometry is not resemblance.** The parametric construction scores 0.634
-SSIM because its facet layout draws a different arrangement than the mark.
-
-**And fitting dimensions cannot fix a wrong arrangement.** The `fitted` pathway
-runs deterministic coordinate descent over six parameters against the reference
-and moves the composite only from 27.8% to 25.9%. That 1.9pp is the useful
-finding: the remaining gap is *structural*, not dimensional, so the way to make
-the constructive pathway competitive is to correct its facet topology, not to
-tune numbers. The fitter earns its place as a diagnostic that proves this.
-
-**Raw fidelity is cheap; clean geometry is not.** `autotraced` runs VTracer over the
-reference with no tuning and scores closest to it, in 44× the edges of the governed trace
-and with nine in ten of them defective. It is the baseline every other pathway has to
-justify itself against, scored by the same `_score_svg` pass, not a candidate to promote.
-
-**The practical win today is the hybrid.** `regularized` keeps the trace's
-shapes and snaps only its edges: conformance 50.1% → 82.7%, defects 361 → 86,
-for 0.004 SSIM. It is visibly the same mark with crisper edges.
-
-### Determinism
-
-Every pathway is deterministic — same inputs, byte-identical output — and the
-fitter especially so: fixed field order, fixed step schedule, no randomness, and
-ties broken toward the incumbent so the walk cannot oscillate between
-equal-scoring neighbours. `tools/image-drift/tests/test_pathways.py` pins this.
-
-None of them promotes anything. Pathways propose; `promote` disposes.
-
-## 4. The promotion gate
-
-A candidate replaces the incumbent master only if **all three** hold:
-
-1. **It beats, not ties.** Composite must improve by more than `TIE_THRESHOLD_PCT` (0.5pp) —
-   the project's existing definition of "too close to rank".
-2. **No structural regression.** SSIM must not decrease.
-3. **No single region regresses** by more than 0.25pp. Without this, `FRAME_WEIGHT = 0.5` lets
-   a candidate win by rendering the flat background well while damaging the crossover core —
-   the region that carries the mark's identity.
-
-PSNR is reported but not gated: it tracks SSIM closely and gating it only over-constrains.
-
-```bash
-# Propose. Read-only w.r.t. assets/ and builder_assets/; snapshots to temp/variations/.
-uv run --project tools/image-drift image-reconcile explore -p rtkelly-labs --sweep r_outer=150,158,166
-#   exit 0 = a candidate won   exit 2 = none did   exit 1 = error
-
-# Inspect, then promote. Without --confirm this is a dry run.
-uv run --project tools/image-drift image-reconcile promote -p rtkelly-labs --run-id <id> --candidate <N> --confirm
-```
-
-`promote` backs the incumbent up beside the run before writing, updates the manifest digest and
-provenance, and regenerates the committed asset so the byte-equality test stays green.
+Every pathway is deterministic (same inputs, byte-identical output); `PathwaysOracleTests` pins them against the
+frozen Python oracle. None of them writes a master.
 
 ---
 
-## 5. Variants
-
-Every builder declares `VARIANTS` and `DEFAULT_VARIANT`. **An undeclared variant raises
-`UnknownVariantError`; nothing falls back silently.**
-
-This rule exists because the opposite shipped: `labs_builder.generate_svg` accepted `variant`
-and discarded it, so `image-reconcile favicon` emitted the full master and every favicon raster
-was the whole logo scaled down — while the command's own docstring said that must not happen.
-A silent fallback is a wrong answer wearing the shape of a right one.
-
-A favicon is a **separate drawing**, hand-authored, not a simplifier product. The simplifier is
-a *fidelity-preserving* optimiser whose success criterion is "renders identically"; a favicon
-must render *differently*. At any tolerance where it actually drops detail, its own gate
-rejects.
-
----
-
-## 6. Commands
+## 4. Commands
 
 | Command | Purpose |
 |---|---|
-| `build` | Deterministically write the SVG from its builder. `--list-variants` to enumerate. |
-| `compare` | Drift, SSIM, PSNR, 5×5 worst-cell grid, per-feature table. `--decompose` for channel attribution. |
-| `diagnose` | Decomposed drift: luminance vs chrominance, edge correlation, hotspots, recommendations. |
-| `explore` | Propose parametric candidates and score them against the incumbent. |
-| `promote` | Replace the master with a candidate that wins the gate. |
-| `export-avatar` | Write every cut declared in `production-cuts.csv`, and nothing else. |
-| `favicon` | Write the small-size cut plus its raster set. |
-| `simplify` | Multi-pass simplification behind a drift gate. Exits non-zero if the budget is missed. |
-| `vectorize` | Raster → SVG via VTracer. |
-| `pathways` | Build the mark by every pathway (including a fresh VTracer trace) and score each against the reference. |
-| `extract-feature` | Crop one named feature region for isolated analysis. |
-| `contact-sheet` | Reference-vs-candidates comparison strip. |
-| `build-preview` | Render every variant, score, emit a self-contained gallery. |
-| `snapshot` | Capture a pipeline step into the variations tree. |
-| `serve` | Launch the Asset Studio workbench (default <http://127.0.0.1:8092>). |
+| `rig image cuts` | Write every cut declared in `production-cuts.csv`, and nothing else. |
+| `rig image simplify` | Multi-pass simplification behind a drift gate. Exits non-zero if the budget is missed. |
+| `rig image pathways` | Build the mark by every pathway (including a fresh VTracer trace) and score each against the reference. |
+| `rig image edges` | Report edge conformance to the mark's axes; `--fix` writes a regularized copy and scores it. |
+| `rig image cross-check` | Render the masters with Chromium and Svg.Skia and report how far they diverge (ADR 0024). |
 
 ---
 
-## 7. Known anti-patterns
+## 5. Known anti-patterns
 
-Learned the hard way while establishing the rtkelly-labs mark; both are still live risks.
+Learned while establishing the rtkelly-labs mark; both still apply to any new master.
 
-1. **Naive raster auto-tracing.** Running VTracer or Potrace over the smooth gradients quantizes
-   them into 20–90 flat bands whose borders form jagged micro-staircase contours — severe
-   aliasing, muddy shadows, a stepped elevation-map look. Use hierarchical *stacked*
-   vectorization (`mode=polygon`, `color_precision=5`, `layer_difference=20`) with dark seam
-   strokes to stop hairline light leaks. The `autotraced` pathway (§3b) keeps this measurable:
-   it puts a raw VTracer trace in the same table as the governed master.
-2. **Flat code-drafted CAD polygons.** Emitting unshaded polygons with basic two-stop gradients
-   strips out the 3D lighting, ambient occlusion and edge bevels, leaving the mark flat and
-   lifeless. `labs_parametric.FaceLighting` is the countermeasure: every facet gets its own
-   `userSpaceOnUse` gradient whose vector is projected from that facet's own extent along the
-   light direction, with the ramp chosen by facet orientation — derived rather than hand-placed.
+1. **Naive raster auto-tracing.** Running VTracer or Potrace over smooth gradients quantizes them into 20–90 flat
+   bands whose borders form jagged micro-staircase contours. Use hierarchical *stacked* vectorization
+   (`mode=polygon`, `color_precision=5`, `layer_difference=20`) with dark seam strokes to stop hairline light leaks.
+   The `autotraced` pathway (§3b) keeps this measurable.
+2. **Flat code-drafted CAD polygons.** Unshaded polygons with basic two-stop gradients strip out the 3D lighting,
+   ambient occlusion and edge bevels. Give every facet its own `userSpaceOnUse` gradient projected from that facet's
+   extent along the light direction, as the parametric pathway does.
 
-A third, non-obvious one: **Obsidian treats a leading `/` as vault-relative**, not OS-root
-relative, so absolute image paths in vault notes fail to resolve. Embed base64 data URIs or
-place the asset in the vault and use `![[filename.png]]`.
+A third, non-obvious one: **Obsidian treats a leading `/` as vault-relative**, not OS-root relative, so absolute image
+paths in vault notes fail to resolve. Embed base64 data URIs or place the asset in the vault and use
+`![[filename.png]]`.
 
 ---
 
-## 8. The C# image stack (port in progress)
+## 6. The C# image stack
 
 Moved to [8. The C# image stack (port in progress)](csharp-image-stack.md#8-the-c-image-stack-port-in-progress).
-
