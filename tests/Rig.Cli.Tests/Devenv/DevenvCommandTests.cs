@@ -57,7 +57,7 @@ public sealed class DevenvCommandTests : IDisposable
 
     [Fact]
     public void Devenv_offers_the_ported_subcommands() =>
-        Assert.Equal(["doctor", "agent-launcher", "agents", "agy", "claude", "estate-rules", "fonts", "gh", "obsidian-plugins", "opencode", "setup", "ai", "tools", "runtimes", "update", "git", "terminal"], Build(TextWriter.Null, TextWriter.Null).Subcommands.Select(c => c.Name));
+        Assert.Equal(["doctor", "agent-launcher", "agents", "agy", "claude", "codex", "estate-rules", "fonts", "gh", "obsidian-plugins", "opencode", "setup", "ai", "tools", "runtimes", "update", "git", "terminal"], Build(TextWriter.Null, TextWriter.Null).Subcommands.Select(c => c.Name));
 
     [Fact]
     public async Task Claude_applies_the_baseline_and_hook_then_reports_up_to_date()
@@ -244,7 +244,7 @@ public sealed class DevenvCommandTests : IDisposable
 
         var (code, output, error) = await InvokeAsync(null, ["opencode"]);
 
-        Assert.Equal((1, string.Empty), (code, output));
+        Assert.Equal((1, $"Created OpenCode global context at {RigGlobalContext.OpencodePath(_home.Path)}\n"), (code, output));
         Assert.Equal($"! {Opencode} is not a readable JSON object; fix it by hand, then re-run.\n", error);
     }
 
@@ -339,6 +339,83 @@ public sealed class DevenvCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.Equal($"Created AGY global context at {target}\nDry run: no changes written.\n", output);
         Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task Codex_global_context_is_created_with_its_header_then_up_to_date_and_the_policy_is_projected()
+    {
+        var target = RigGlobalContext.CodexPath(_home.Path);
+
+        var (code, output, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal((0, string.Empty), (code, error));
+        Assert.StartsWith($"Created Codex global context at {target}\ncodex: ", output, StringComparison.Ordinal);
+        var written = await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken);
+        Assert.StartsWith("# Rig Global Rules\n\nManaged by `rig devenv codex`.", written, StringComparison.Ordinal);
+        Assert.Contains(RigGlobalContext.Render(), written, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Join(_home.Path, ".codex", "rules", "default.rules")));
+
+        var (again, second, _) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal(0, again);
+        Assert.StartsWith($"✓ Codex global context up to date: {target}\ncodex: ", second, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Codex_keeps_what_is_written_outside_the_markers()
+    {
+        var target = _home.File(".codex/AGENTS.md");
+        await File.WriteAllTextAsync(target, "# Mine\n\nKeep this.\n", TestContext.Current.CancellationToken);
+
+        var (code, output, _) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal(0, code);
+        Assert.StartsWith($"Updated Codex global context at {target}\n", output, StringComparison.Ordinal);
+        Assert.Equal($"# Mine\n\nKeep this.\n\n{RigGlobalContext.Render()}", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_failed_codex_context_write_leaves_the_existing_file_whole()
+    {
+        var target = _home.File(".codex/AGENTS.md");
+        await File.WriteAllTextAsync(target, "# Mine\n\nKeep this.\n", TestContext.Current.CancellationToken);
+        _ = _home.Folder($".codex/AGENTS.md.{Environment.ProcessId}.tmp");
+
+        var (code, _, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith("Failed to write Codex global context: ", error, StringComparison.Ordinal);
+        Assert.Equal("# Mine\n\nKeep this.\n", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_codex_dry_run_writes_nothing()
+    {
+        var (code, output, _) = await InvokeAsync(null, ["codex", "--dry-run"]);
+
+        Assert.Equal(0, code);
+        Assert.StartsWith($"Created Codex global context at {RigGlobalContext.CodexPath(_home.Path)}\nDry run: no changes written.\n", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(RigGlobalContext.CodexPath(_home.Path)));
+    }
+
+    [Fact]
+    public async Task Opencode_writes_its_global_context_even_when_a_commented_config_is_left_alone()
+    {
+        var config = _home.File(".config/opencode/opencode.jsonc");
+        await File.WriteAllTextAsync(config, "{\n  // hand edits stay\n}\n", TestContext.Current.CancellationToken);
+        var target = RigGlobalContext.OpencodePath(_home.Path);
+
+        var (code, output, error) = await InvokeAsync(null, ["opencode"]);
+
+        Assert.Equal((0, string.Empty), (code, error));
+        Assert.EndsWith($"Created OpenCode global context at {target}\n", output, StringComparison.Ordinal);
+        var written = await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken);
+        Assert.StartsWith("# Rig Global Rules\n\nManaged by `rig devenv opencode`.", written, StringComparison.Ordinal);
+        Assert.Contains(RigGlobalContext.Render(), written, StringComparison.Ordinal);
+
+        var (_, second, _) = await InvokeAsync(null, ["opencode"]);
+
+        Assert.EndsWith($"✓ OpenCode global context up to date: {target}\n", second, StringComparison.Ordinal);
     }
 
     private string Vault => ObsidianPlugins.DefaultVault(EstateLayout.Isolated(_home.Path).Personal);

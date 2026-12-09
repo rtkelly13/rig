@@ -29,7 +29,7 @@ internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, 
 }
 
 /// <summary>
-/// <c>rig devenv</c>: <see cref="DoctorCommand"/>'s <c>doctor</c>, <see cref="SetupCommand"/>'s <c>setup</c> and <c>ai</c>, <c>agent-launcher</c>, <c>agents</c>, <c>claude</c>, <c>estate-rules</c>,
+/// <c>rig devenv</c>: <see cref="DoctorCommand"/>'s <c>doctor</c>, <see cref="SetupCommand"/>'s <c>setup</c> and <c>ai</c>, <c>agent-launcher</c>, <c>agents</c>, <c>agy</c>, <c>claude</c>, <c>codex</c>, <c>estate-rules</c>,
 /// <c>fonts</c>, <c>gh</c>, <c>obsidian-plugins</c>, <c>opencode</c>, <see cref="ToolsCommands"/>' <c>tools</c>, <c>runtimes</c> and <c>update</c>, and <see cref="GitTerminalCommands"/>' <c>git</c> and <c>terminal</c>.
 /// </summary>
 /// <param name="host">Where it sets up.</param>
@@ -53,7 +53,15 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         agy.SetAction(parsed => Agy(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var claude = new Command("claude", "Merge the Claude Code settings baseline and install the session-ledger SessionEnd hook.") { dryRun, home, check };
         claude.SetAction(parsed => parsed.GetValue(check) ? Check(parsed.GetValue(home)!) : Claude(parsed.GetValue(dryRun), parsed.GetValue(home)!));
-        var opencode = new Command("opencode", "Merge OpenCode's default config and project the estate command policy into it.") { dryRun, home };
+        var codex = new Command("codex", "Install or refresh the global rig context block in ~/.codex/AGENTS.md and project the estate command policy.") { dryRun, home };
+        codex.SetAction(parsed => Codex(parsed.GetValue(dryRun), parsed.GetValue(home)!));
+        var opencode = new Command(
+            "opencode",
+            "Merge OpenCode's default config, project the estate command policy into it, and refresh the global rig context block in ~/.config/opencode/AGENTS.md.")
+        {
+            dryRun,
+            home,
+        };
         opencode.SetAction(parsed => Opencode(parsed.GetValue(dryRun), parsed.GetValue(home)!));
         var rules = new Command("estate-rules", "Install or refresh the estate-wide AGENTS.md in the code root's personal/ folder.") { dryRun, home };
         rules.SetAction(parsed => Rules(parsed.GetValue(dryRun), parsed.GetValue(home)!));
@@ -74,7 +82,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var fontsCommand = new Command("fonts", "Download and install the developer Nerd Fonts (JetBrainsMono, CascadiaCode, FiraCode).") { dryRun, home, fontsCheck };
         fontsCommand.SetAction((parsed, cancellationToken) =>
             FontsAsync(parsed.GetValue(dryRun), parsed.GetValue(fontsCheck), NerdFonts.Folder(parsed.GetValue(home)!, host.Windows, host.MacOS), cancellationToken));
-        var group = new Command("devenv", Description) { new DoctorCommand(host, proc, TimeProvider.System, output).Build(), launcher, agents, agy, claude, rules, fontsCommand, gh, obsidian, opencode };
+        var group = new Command("devenv", Description) { new DoctorCommand(host, proc, TimeProvider.System, output).Build(), launcher, agents, agy, claude, codex, rules, fontsCommand, gh, obsidian, opencode };
         foreach (var command in new SetupCommand(host, output, error).Build(dryRun, home).Concat(new ToolsCommands(host, proc, output, error).Build(dryRun, home)).Concat(new GitTerminalCommands(host, proc, output, error).Build(dryRun, home)))
         {
             group.Subcommands.Add(command);
@@ -366,8 +374,17 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         return true;
     }
 
-    // Merge the OpenCode defaults without clobbering, then project the policy; 1 when the config is unreadable or a write fails.
+    // OpenCode's config and policy, then the global context in ~/.config/opencode/AGENTS.md, which is written even when
+    // the config is left alone: it is a separate file.
     private int Opencode(bool dryRun, string home)
+    {
+        var config = OpencodeConfig(dryRun, home);
+        var context = GlobalContext("OpenCode", RigGlobalContext.OpencodePath(home), RigGlobalContext.HeaderFor("rig devenv opencode"), dryRun);
+        return Math.Max(config, context);
+    }
+
+    // Merge the OpenCode defaults without clobbering, then project the policy; 1 when the config is unreadable or a write fails.
+    private int OpencodeConfig(bool dryRun, string home)
     {
         var path = OpencodeDefaults.ConfigPath(home);
         if (SettingsFile.Load(path) is not { } existing)
@@ -406,24 +423,33 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     }
 
     // The AGY global context in ~/.gemini/GEMINI.md: only the marked block is managed.
-    private int Agy(bool dryRun, string home)
+    private int Agy(bool dryRun, string home) => GlobalContext("AGY", AgyRules.FilePath(home), header: null, dryRun);
+
+    // Codex: the global context in ~/.codex/AGENTS.md, then the estate command policy in ~/.codex/rules/.
+    private int Codex(bool dryRun, string home)
     {
-        var target = AgyRules.FilePath(home);
-        var merge = AgyRules.Merge(ReadLf(target));
-        if (merge.Action == AgyRulesAction.Unchanged)
+        var context = GlobalContext("Codex", RigGlobalContext.CodexPath(home), RigGlobalContext.HeaderFor("rig devenv codex"), dryRun);
+        return Math.Max(context, Project("codex", dryRun, home));
+    }
+
+    // The rig global context block in an agent's global instructions file: only the marked block is managed.
+    private int GlobalContext(string agent, string target, string? header, bool dryRun)
+    {
+        var merge = RigGlobalContext.Merge(ReadLf(target), header);
+        if (merge.Action == ManagedRulesAction.Unchanged)
         {
-            output.WriteLine($"✓ AGY global context up to date: {target}");
+            output.WriteLine($"✓ {agent} global context up to date: {target}");
             return 0;
         }
 
-        output.WriteLine($"{merge.Action} AGY global context at {target}");
+        output.WriteLine($"{merge.Action} {agent} global context at {target}");
         if (dryRun)
         {
             output.WriteLine("Dry run: no changes written.");
             return 0;
         }
 
-        return Attempt("Failed to write AGY global context", () => Put(target, Eol(merge.Content))) ? 0 : 1;
+        return Attempt($"Failed to write {agent} global context", () => RigGlobalContext.Write(target, merge.Content, host.Windows)) ? 0 : 1;
     }
 
     // The estate-wide AGENTS.md: only the marked block is managed. 1 when the write fails.

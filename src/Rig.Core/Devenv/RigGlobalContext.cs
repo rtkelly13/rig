@@ -42,6 +42,23 @@ public static class RigGlobalContext
         - **Discovery**: `rig help` or `rig <group> --help` for on-demand details (adheres to progressive disclosure).
         """;
 
+    /// <summary>
+    /// Codex's global instructions under <paramref name="home"/>: <c>~/.codex/AGENTS.md</c>, which Codex loads before
+    /// any project <c>AGENTS.md</c> (an <c>AGENTS.override.md</c> beside it would replace it).
+    /// </summary>
+    public static string CodexPath(string home) => Path.Join(home, ".codex", "AGENTS.md");
+
+    /// <summary>OpenCode's global rules under <paramref name="home"/>: <c>~/.config/opencode/AGENTS.md</c>.</summary>
+    public static string OpencodePath(string home) => Path.Join(home, ".config", "opencode", "AGENTS.md");
+
+    /// <summary>The header a new global instructions file starts with, naming the command that manages it.</summary>
+    public static string HeaderFor(string command) => $"""
+        # Rig Global Rules
+
+        Managed by `{command}`.
+        Edit outside the markers — content there is preserved across runs.
+        """;
+
     /// <summary>The managed block, marker-wrapped with trailing newline.</summary>
     public static string Render() => $"{Begin}\n{ManagedBlock.ReplaceLineEndings("\n").TrimEnd('\n')}\n{End}\n";
 

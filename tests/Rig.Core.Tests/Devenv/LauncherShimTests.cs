@@ -116,7 +116,7 @@ public sealed class LauncherShimTests : IDisposable
     [Fact]
     public void Every_known_agent_has_a_distinct_id_and_command()
     {
-        Assert.Equal(9, KnownAgents.All.Count);
+        Assert.Equal(10, KnownAgents.All.Count);
         Assert.Equal(KnownAgents.All.Count, KnownAgents.All.Select(a => a.Id).Distinct().Count());
         Assert.Contains(new KnownAgent("github-copilot", "GitHub Copilot", "copilot"), KnownAgents.All);
     }

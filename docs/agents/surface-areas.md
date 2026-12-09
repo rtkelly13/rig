@@ -19,7 +19,8 @@ flowchart TD
     subgraph PreferredRules ["Preferred: Rules Engines (~/*/rules/)"]
         ClaudeRules["Claude Code: ~/.claude/rules/rig.md"]
         AgyRules["Antigravity: ~/.gemini/GEMINI.md"]
-        CodexRules["Codex: ~/.codex/rules/default.rules"]
+        CodexRules["Codex: ~/.codex/AGENTS.md + rules/default.rules"]
+        OpencodeRules["OpenCode: ~/.config/opencode/AGENTS.md"]
     end
 
     subgraph HarnessConfig ["Configuration & Lifecycle"]
@@ -60,7 +61,9 @@ Modern AI assistants support dedicated rule directories rather than relying sole
 | **Claude Code** | `~/.claude/rules/rig.md` | Global User | `rig devenv claude` |
 | **Claude Code (Project)** | `.claude/rules/*.md` | Local Repository | Local repository conventions |
 | **Google Antigravity (AGY)** | `~/.gemini/GEMINI.md` | Global User (`RULE[user_global]`) | `rig devenv agy` |
-| **OpenAI Codex** | `~/.codex/rules/default.rules` | Global User | `rig policy sync --system codex` |
+| **OpenAI Codex** | `~/.codex/AGENTS.md` (context block) and `~/.codex/rules/default.rules` (command policy) | Global User | `rig devenv codex` |
+| **OpenCode** | `~/.config/opencode/AGENTS.md` (context block); command policy in its config | Global User | `rig devenv opencode` |
+| **Grok Build** | Reads `~/.claude/rules/rig.md` through its Claude compatibility (`compat.claude.rules`, on by default); `grok inspect` lists it | Global User | `rig devenv claude` |
 | **Cursor** | `.cursor/rules/*.mdc` | Workspace / Project | Project configuration |
 
 ______________________________________________________________________
