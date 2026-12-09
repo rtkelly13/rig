@@ -1,207 +1,39 @@
-# C# port: command ownership and retirement
+# C# port: command ownership (retired) and native acceptance
 
 Tracking: [#85](https://github.com/rtkelly13/rig/issues/85), ADR 0022, and
 [#30](https://github.com/rtkelly13/rig/issues/30) (G5).
-This is the enforcement part of the port, alongside the platform acceptance proposal on #85.
-Each port slice updates dispatch, removes its obsolete implementation and keeps the ownership gate aligned.
-The completed trace-report retirement below records the source cutover separately from pending native acceptance.
 
-## The inventory is inspected, then reviewed
+## The ownership gate is retired
 
-[`config/command-ownership.json`](../../config/command-ownership.json) contains an exact registration
-per surface and capability/platform. It is a review ledger, not the discovery mechanism.
+During the Python-to-C# port, `tools/command-ownership` inspected every executable surface (the composed C# command
+tree on all three platforms, mains, file apps, projects, Node scripts, launchers, scheduled jobs and MCP tools) and
+checked it against a reviewed ledger, `config/command-ownership.json`. It refused a second implementation of one
+capability, a platform claim that discovery contradicted, an unreviewed surface, and a retired surface or file coming
+back. Its job was to keep Python and C# from both owning a command while slices moved across.
 
-```text
-dotnet build rig.slnx -c Release
-dotnet run --project tools/command-ownership -- --help
-dotnet run --project tools/command-ownership --no-build -c Release -- . src/Rig.Cli/bin/Release/net11.0/rig.dll --inventory
-dotnet run --project tools/command-ownership --no-build -c Release -- . src/Rig.Cli/bin/Release/net11.0/rig.dll --base origin/main
-```
+The port finished with #285, and the gate was deleted once it could no longer catch anything the port needed:
 
-The inspector combines:
+- **Commands**: every row had to equal discovery field for field, so the ledger was a hand-copied snapshot.
+- **Overlap baseline and duplicate-owner check**: with only C# inspected, discovery derived one capability per command
+  path and already refused a repeated path, so the check could not fire.
+- **Retired ids**: 146 of 155 named Python surfaces (`py:`, `fallback:`, `python-job:`, `module:`, `script:`) that
+  discovery no longer emitted, so they could never match.
 
-- The **production composition root**, traversing System.CommandLine objects after construction, including
-  commands registered in loops, actions on groups, and aliases. The Windows Chrome registration branch is expanded
-  with a driver that refuses native execution on this Mac. macOS gets its own composition export rather than
-  inheriting the Linux tree; new native wiring must honor the inspection platform. Inspection invokes no actions.
-  Pre-parser agent shortcuts, the bare launch, model shortcuts and actual external agent targets are exported too.
-- Every C# `Main`, top-level C# file app, C# command root and project (Roslyn syntax, project XML and evaluated
-  MSBuild output types); C# root discovery includes target-typed `new()` and type aliases through Roslyn's
-  semantic model. Node `bin`/package scripts and standalone Node scripts, tracked executable modes, and
-  checked-in command/shell/PowerShell/LaunchAgent launchers. Launcher contents are fingerprinted. No Python
-  is inspected: `tools/image-drift` is the only Python project and no rig command reaches it.
-- The composed C# job registry, including the optional workspace jobs, using inert fixture paths. They are
-  callers, not independent implementations. No job is run. The MCP server's actual C# tool attributes are inspected
-  without serving requests.
+The `RetiredFiles` check that refused 369 deleted Python paths coming back is replaced by a broader rule: rig's
+`script_ban` policy in [`config/repo_policies.json`](../../config/repo_policies.json) bans `.py` and `.pyi` in every
+folder, and `.ls-lint.yml` (run by `ls-lint/action` in the `lint` job, which the required `ci` check needs) enforces it. Before, the `.py` ban
+reached only the repository root. The only exceptions are the Python files (`**/*.py`, `**/*.pyi`) under
+`tools/image-drift` and `experiments/image-stack-eval/reference`, listed under `ignore:` as globs so the shell-script
+ban still applies there; deleting either folder removes its exception.
 
-The ownership rules, source inspection and gate runner are C#. The Python probe that once inspected the legacy
-Typer/Click runtime was deleted with that runtime (#285).
+What went with it, knowingly: the nine scheduled-job tombstones for the old `desktop-manager` and Python job lines, the refusal of an unlisted executable
+project, and CI's composition of the Windows and macOS command trees on a Linux runner (the `rig
+--export-command-tree` inspection entry point is gone too). Review covers these now. The last ledger and the tool are
+in git history before this change.
 
-`Id` identifies the observed registration. `Capability` is its normalized command path; `Owner` is the canonical
-implementation. Reusing one callback under several names shares one implementation. C# aliases come from the actual command object's alias collection.
-New registrations need reviewed ledger rows. Metadata must match discovery, so changing a ledger owner or platform
-cannot conceal an independent implementation.
+`tools/image-drift` was never inside the gate and is still Python; ADR 0024 records its move to C#.
 
-### Current owners and callers
-
-| Capability/surface | Canonical implementation and callers | Source state / remaining condition |
-| --- | --- | --- |
-| C# registrations (`cs:` rows) | `rig`, plus 12 Python console-script compatibility spellings | Switched in source; shared tests/CI evidence does not establish native acceptance or deployment |
-| `desktop workspace` | C# `rig desktop workspace` (restore, audit, status, validation, features, export, wire, align, name-desktops, guard and the per-entry commands) | CLI and native adapters switched in #243; the Python Typer workspace group and its `cli_align`/`cli_apps`/`cli_machine`/`align`/`display_guard_windows` modules retired. `align` is C#. Windows desktop acceptance remains the `WIN-DESKTOP` procedure |
-| `runtime`, `work` | Inspected Python leaves in the ledger | Not ported unless separately recorded; keep their exact caller and removal condition visible during each cutover |
-| `triage refresh/verify` | C# `Rig.Cli.ReviewQueue.TriageCommand`, `Rig.Web.TriageRoutes` and `Rig.Core.ReviewQueue.AgentSignals` | CLI, web inbox and agent-signal consumers switched; Python CLI, six platform fallback routes, `rig.triage.web` and `rig.triage.agents` retired. The remaining `src/rig/triage` models, store, service, GitHub and Markdown modules and their tests are retired too; the browser tests seed the C# inbox through `tests/triage_seed.py`, and no Python triage module has a production caller |
-| `c4` | C# `Rig.Cli.C4.C4Command` over `Rig.Core.C4` | CLI, checks, composition, derivation and the Roslyn call-graph reader switched; the Python CLI, derive scanner and 21 registrations retired. The web viewer is C# (`Rig.Web.C4`) and the Python `rig.c4_okf` package is deleted |
-| `jobs` | C# status/last/log/run/install/uninstall | The `desktop-manager jobs` spellings are retired; #209 owns runtime progression and Windows acceptance |
-| `runtime` | C# status/install/rollback; Python `runtime.py` still serves paths and state to scheduled Python callers | The `desktop-manager runtime` spellings, `runtime_cli`, `rig_shim` and the Python install path are retired. `runtime.py` stays for jobs path and state consumers; #227 owns native acceptance |
-| `web`, `tools` | C# public host, C# MCP server (`/api/mcp` and stdio), and C# service/database lifecycle (`rig tools`); the legacy `rig web` service and database subcommands are aliases | Triage, estate, telemetry and database-backup routes are C# (`Rig.Web.TriageRoutes`, `EstateOpsRoutes`, `TelemetryRoutes`, `HostRoutes`); `Python service_installer` and `rig.db` retired with their tests; the jobs coordinator, C4 and the estate graph are C# too (`JobsRoutes`, `C4Routes`, `ConnectivityRoutes`); the Python child, `StudioServer` and `desktop_manager.web_upstream` are deleted and tombstoned |
-| `web mcp` | C# `Rig.Web.Mcp.RigOpsTools` over `Rig.Core`, served by `rig web mcp` (stdio) and `app.MapMcp("/api/mcp")` | `desktop_manager.web_mcp` and its Python CLI command are retired; the eleven tools are inspected from their `[McpServerTool]` attributes |
-| `chrome-tabs` | C# only: traces everywhere; native `list`, `rank`, `prune`, `group` and `organise` on Windows and macOS; `saved-groups`, `install` and `uninstall` on Windows | macOS `group`, `list`, `prune` and `rank` registrations retired in #226 with the native `ChromeMac` driver. `organise`, its scheduled entry and its trace writer moved to C# in #277; the Python `desktop_manager.chrome` package is deleted and tombstoned |
-| `chrome-tabs traces runs/show/summary/prune` | C# only | Legacy report CLI and 462 lines of reader/report code deleted; the writer and daily retention moved to C# with `organise` (#277) |
-| `work` | C# `Rig.Cli.Work.WorkCommand` over `Rig.Core.WorkItems` | `rig work list` is `legacy deleted` in the acceptance ledger (#276): the Python package, its tests and its `desktop-manager work` registration are gone and tombstoned |
-| `claude-sessions` | Retired without a C# port (#224) | Eight Python leaves and fourteen modules deleted; the `work` list keeps its own transcript, live-session and ledger reader in `work/session_store.py`. Orca and direct CLI/IDE workflows replaced the window-focused orchestration |
-| Core Python modules, development file apps, Node scripts and launchers | `module:`, `python-file:`, `main:`, `file-app:`, `node:`, `launcher:` rows | Development tooling is inventoried separately from product CLI behavior |
-| Web/MCP and jobs | `web-child:`, `mcp:`, `python-job:`, `cs-job:` rows | The `mcp:` tool set is now C#; `desktop_manager.web_mcp`, the triage, estate and telemetry web children, and the jobs coordinator are retired. No `web-child:` rows remain, and job callers remain Python where named until their slices switch them |
-| Brand pipeline | `tools/image-drift` | Intentional Python exception, its own project/gates (ADR 0022) |
-
-There are 13 current console scripts, rather than the issue's original 15, and all of them start the C# CLI. The ledger
-follows actual registrations. `desktop-manager`, and its `help`, are retired.
-`rig desktop workspace` controls desktop plans; `rig workspace` manages development configuration.
-
-## Refusal rules
-
-One independent implementation owns each leaf capability on each supported platform. Partial ports must be
-disjoint; a spelling alias delegates to the same implementation. New unregistered executables, duplicate owners,
-unresolvable aliases, stale forwarding and retired source/entries fail the gate. Tombstones are permanent.
-
-The initial baseline held exactly **ten** capability/platform overlaps: seven Windows Chrome commands
-(`group`, `install`, `list`, `prune`, `rank`, `saved-groups`, `uninstall`) and the web-launch callback on Linux,
-macOS and Windows. C# was the desired canonical owner for these rows. #217 retired the losing Python
-registrations — the Windows-only `install`, `saved-groups` and `uninstall` commands, the Windows platform
-declaration on the macOS `group`/`list`/`prune`/`rank` commands, and made the bare `desktop-manager web`
-a verified thin dispatcher to `cs:web` — so the baseline is now empty. A Mac Chrome cutover must remove its
-obsolete Python registrations in the same PR rather than add macOS baseline allowances.
-
-The jobs progression (#85, #30 G5) adds `rigw`, a windowless entry point into the same production CLI.
-(#358 later removed `rigw`, which CrowdStrike Falcon quarantined; the tasks now start `rig` itself, see
-[jobs.md](../desktop-manager/jobs.md#launchers).)
-Its discovery adapter verifies that the launcher's only member passes the original argument array directly to
-`Cli.Program.Main`; extra behavior or rewritten arguments fail discovery. Its executable project and entry point
-are registered separately without introducing another command owner. `jobs uninstall` now has one C# owner,
-and its Python spelling is retired.
-The old Python callback and its three fallback routes are tombstoned. Installer/task XML now run in C#; Logon and Tick target `rigw` directly. The legacy scheduled
-module delegates to that published launcher, while Display Guard and Python web consumers retain
-their existing implementations. `WIN-JOBS` acceptance and rollout remain pending separate evidence.
-
-Each C# invocation records a root Activity with `cli.argv` (the original argument array) and `cli.cwd` at start,
-including help, parsing errors, agents and forwarded commands. Process spans record `process.command_args` and
-the effective `process.cwd` at start on both sync and async paths. The `rig` trace writer records these in the
-usual environment-controlled trace directory; the command-tree inspection path does not start it.
-
-This narrow temporary baseline was explicitly authorized for #85; it does not relax other architecture gates.
-CI compares it with the PR base: entries can only disappear, never gain an owner, capability or platform. Resolved
-baseline entries must be deleted, so an allowance cannot linger and permit a later resurrection. New retired entries
-and deleted source paths are added as slices land. There is no refresh/accept-baseline command in CI.
-
-`command-ownership` runs even for docs-only PRs, on GitHub's **merged result**, and feeds the required aggregate
-`ci` check. It also verifies current main is an ancestor of that result. Main's inspected ruleset requires strict
-up-to-date `ci` checks with no bypass actors. A concurrent merge therefore requires a fresh result; a stale branch's
-green ownership check is insufficient. The workflow does not grant write permissions or change branch protection.
-
-This proves **command registration and dispatch ownership**, not arbitrary semantic equivalence. New names can
-hide equivalent business code; reviewers must assess capability naming and adapters. Source reflection cannot
-prove future arbitrary plugin frameworks complete. A new framework, extra composition root or uninspectable
-registration needs a discovery adapter and regression test; never suppress discovery failures. Installed machines
-and external repositories are a separate rollout inventory, not inferred from CI's source tree.
-
-## Evidence and native acceptance
-
-The initial ledger contains **460 inspected surfaces**. Local validation on macOS at the PR's source state:
-the full C# solution run passed 4,625 tests with 25 explicit skips; the final CLI rerun passed 918/918 and the
-final discovery rerun passed 9/9. Combined line/branch coverage holds the unchanged **95%** floor with
-only CI's existing generated-interop filters (exact final measurement on the PR). The focused Python suite passed
-112/112, including all organise trace-consumer assertions after removing their dependency on the retired reader.
-The published trace artifact
-passed eight smoke cases with an empty PATH and an unavailable Python checkout, including destructive pruning
-only inside `temp/acceptance`. Strict types, import contracts, the ratchet, lint/format, security, workflow audit
-and documentation audit passed. Windows CI and interactive procedures remain separately recorded on #85.
-
-The trace slice preserves the C# `ChromeTracesTests` parity assertions and `ChromeTabsCommandTests` argument,
-JSON, ordering, errors, exit codes and retention cases. The Python tests retain writer/exporter/daily-retention
-behavior and exercise whole-line alias dispatch, including unknown arguments and help. The ownership suites test
-duplicate/unregistered/retired refusals, disjoint ports, thin aliases, baseline expansion, dynamic C# registrations,
-new executable sources, unsupported discovery and stale fallback. No coverage exclusions or lowered gates are added.
-
-Record passing commands, commit, coverage and skips in the PR and #85. A built/published trace-report smoke run
-must use a fixture directory and an empty PATH with Python forwarding unavailable. No interactive desktop is
-required for reports; native actions are outside this slice. Compilation and skipped native tests are not acceptance.
-
-Read-only local rollout observation on 2026-11-13: `~/.local/bin/rig` resolves to the native .NET tool at
-`~/.dotnet/tools/rig`. There is no `desktop-manager` or `chrome-tabs` on this shell's PATH. The two rig LaunchAgents
-are `dev.rtkelly.rig.open-knowledge` (Node/open-knowledge) and `dev.rtkelly.rig.otelcol` (native collector);
-their plist arguments do not launch core Python. This does not prove all estate configs or other machines migrated.
-No installed tool, LaunchAgent or scheduled task was modified for this PR.
-
-Jobs progression validation on macOS, 2026-11-14: `dotnet build rig.slnx -m:2 --no-restore` passed with
-no warnings; `dotnet test --solution rig.slnx --no-build --coverlet --coverlet-output-format json` with the
-existing generated-interop filters passed 4,689 tests with 25 explicit skips. The five fresh reports measured
-95.58% combined line/branch coverage against the unchanged 95% floor. The ownership gate against `origin/main`
-passed with 461 inspected surfaces, ten unchanged overlaps and zero violations. Focused Python forwarding tests,
-Ruff, both type checkers, import contracts and the ratchet passed. Built `rig` and `rigw` uninstall help produced
-root traces; `rigw` also passed with an empty PATH and an unavailable Python checkout. These checks did not
-install or remove any real tasks and do not supply `WIN-JOBS` native acceptance.
-
-C4 cutover validation on macOS, 2026-11-14: the full C# build passed with zero warnings. The full solution
-test run passed 4,970 tests with 14 existing platform skips. `rig c4 check|model|tree|expand` and
-`rig c4 derive dotnet` produced byte-identical JSON, Mermaid and derived bundle files to the Python command
-they replaced, including the sample bundles and the analyzer/call-graph fixture. Ruff, both Python type
-checkers, import contracts, the ratchet and `dotnet format --verify-no-changes` passed. The ownership gate
-against `origin/main` passed with 439 inspected surfaces, no overlaps and zero violations. The Python
-viewer routes remain owned and tested; no installed runtime, task or LaunchAgent was changed.
-
-Installer and scheduled-entry cutover validation on macOS, 2026-11-14: the full C# build passed with
-zero warnings and errors. The full solution coverage run passed 4,712 tests with 25 existing skips and
-zero failures. Five fresh reports in `temp/jobs-coverage` measured **95.50% combined line/branch
-coverage**, passing `scripts/coverage-floor.cs` against the unchanged 95% floor and `origin/main`'s
-props. The ownership gate against `origin/main` passed with 464 inspected surfaces, ten unchanged
-overlaps and zero violations. Focused Python checks passed 73 tests plus 24 web tests; the forwarding
-and scheduled-entry adapters measured 100% line/branch coverage. Ruff, strict types, import contracts,
-the ratchet and C# whitespace checks passed. Built `rigw jobs install --help` also passed with an empty
-PATH and an unavailable Python checkout. The task XML oracle covers all three tasks, preserving
-interactive identity, timing and restart policy while changing Logon/Tick to the native launcher.
-No real tasks were installed or removed; `WIN-JOBS` and rollout remain pending.
-
-Runtime cutover validation on macOS, 2026-11-14: `dotnet build rig.slnx -m:2` passed with zero
-warnings and errors, and `dotnet test rig.slnx -c Release` ran 4,946 tests: 4,932 passed with 14 existing
-skips and zero failures. The ownership gate against `origin/main` passed with 457 inspected surfaces, zero
-pre-existing overlaps and zero violations. Focused Python runtime and forwarding tests passed 25 cases;
-Ruff passed on the new forwarders. The Python `rig_shim` module and its test were retired in favour of
-`RigShim`, and the three legacy runtime spellings dispatch whole-line to C#. `runtime.py` remains for the
-scheduled Python callers that still use its path and state helpers. No real runtime copy, shim or
-scheduled task was installed or removed for this source cutover, so native runtime installation remains
-a rollout check rather than evidence recorded here.
-
-Triage retirement validation on macOS, 2026-11-16: the full C# Release build passed with zero warnings and
-errors. `Rig.Web.Tests` passed 120/120 and `Rig.CommandOwnership.Tests` 10/10. The ownership gate against
-`origin/main` passed with 398 inspected surfaces, zero overlaps and zero violations. The remaining `src/rig/triage`
-modules and their GitHub/Markdown/queue tests are deleted; the browser suite passed 21/21 against the C# host with
-its seed builders moved to `tests/triage_seed.py`. Ruff, basedpyright, `ty`, import contracts and the ratchet
-passed. No installed runtime, task or LaunchAgent was changed.
-
-Desktop workspace cutover validation on macOS, 2026-11-15: the full C# Release build and solution test run
-passed, and the ownership gate against `origin/main` passed with **423 inspected surfaces**, zero overlaps and
-zero violations. The Python Typer `workspace` group, its five command modules and the align-port adapter were
-deleted; `rig desktop workspace` owns restore, audit, status, validation, features, export, machine wiring,
-align, desktop naming, the display guard and the per-entry commands. Core tests cover the reconciler, the
-guard's state machine, align decisions and plan loading; the native Win32/COM/registry adapters are compile-
-and smoke-tested only on Windows. `WIN-DESKTOP` remains the interactive acceptance procedure.
-
-Organise orchestration core validation on macOS, 2026-11-16: `dotnet build rig.slnx -c Release`
-passed with zero warnings and errors. `OrganiseRunnerTests` passed 23/23 over the shared fakes; the
-Chrome suites passed 792/796 (4 platform skips) in Core and 63/63 in the CLI. The full solution run
-passed 5,626 of 5,656 with 30 skips and zero failures. The ownership gate against `origin/main` passed with
-398 inspected surfaces, zero pre-existing overlaps and zero violations. `dotnet format --verify-no-changes` was clean, and `uv run status` passed every check except the expected dirty
-worktree. The Python `test_chrome_organise.py` oracle passed 19/19, so the surface is unchanged; the
-orchestration core is `implemented`, not switched.
+## Native acceptance
 
 Named remaining acceptance procedures, all run from a reviewed/published artifact in a disposable environment:
 
@@ -220,23 +52,11 @@ Named remaining acceptance procedures, all run from a reviewed/published artifac
 
 Windows CI can be triggered from this Mac by the `ci:windows` label. It supplies compilation/noninteractive
 evidence only, recorded under `WIN-NONINTERACTIVE`. These procedures remain pending until a native run is
-recorded. Do not close #85 on this PR.
+recorded. Do not close #85 until they are.
 
 **#217 acceptance/caller gaps.** Removing the seven losing Windows Chrome registrations is a source-ownership
 change only. No native `WIN-CHROME` run is recorded from this Mac, so `rig chrome-tabs group|list|prune|rank|saved-groups|install|uninstall` is now the sole Windows path while the real UI
 effects, focus restoration and cleanup remain to be accepted. Any caller still spelling
-`desktop-manager chrome-tabs ...` on Windows must migrate to the `rig` spelling; this PR updates the
-repository's own callers and the ledger, not installed runtimes, tasks or other machines. The `WIN-CHROME`
+`desktop-manager chrome-tabs ...` on Windows must migrate to the `rig` spelling; #217 updated the
+repository's own callers, not installed runtimes, tasks or other machines. The `WIN-CHROME`
 and `ROLLOUT` rows above stay open until that evidence is recorded.
-
-## Sunset the migration gate
-
-_State after #285:_ every core command, web and MCP surface and job caller has a C# owner, the overlap baseline is
-empty and the legacy Python runtime, its inspection probe and its tests are deleted. The gate is C# only. It stays
-as a small permanent check: each registration needs a reviewed ledger row, and the `Retired` and `RetiredFiles`
-tombstones keep a deleted surface from coming back. Tombstones are permanent by rule (`OwnershipRules.Check`), so
-the lists only grow; collapsing them would mean changing that rule, which is a separate decision.
-
-What remains of the port is evidence, not code: the named native acceptance procedures above and the estate rollout
-records stay `pending` in [acceptance.md](acceptance.md) until someone records a run. ADR 0022's isolated
-`tools/image-drift` exception stays Python.

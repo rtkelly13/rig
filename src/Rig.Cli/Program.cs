@@ -8,7 +8,6 @@ using Rig.Cli.Desktop;
 using Rig.Cli.Devenv;
 using Rig.Cli.Estate;
 using Rig.Cli.Flags;
-using Rig.Cli.Forwarding;
 using Rig.Cli.Governance;
 using Rig.Cli.Image;
 using Rig.Cli.Jobs;
@@ -63,11 +62,7 @@ internal static class Program
 
     private static async Task<int> Run(string[] args)
     {
-        var exportTree = args.Length > 0 && args[0] == "--export-command-tree";
-        var exportWindowsTree = exportTree && args.Contains("windows", StringComparer.Ordinal);
-        var exportMacTree = exportTree && args.Contains("macos", StringComparer.Ordinal);
-        var exportLinuxTree = exportTree && !exportWindowsTree && !exportMacTree;
-        var linux = exportTree ? exportLinuxTree : OperatingSystem.IsLinux();
+        var linux = OperatingSystem.IsLinux();
         // The code root and the checkout, resolved once; everything below derives its paths from this layout.
         var layout = EstateLayout.Current();
         var codeRoot = layout.CodeRoot;
@@ -82,7 +77,7 @@ internal static class Program
         var proc = new SystemProc();
         var git = new Git(proc, codeRoot);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var macOs = exportTree ? exportMacTree : OperatingSystem.IsMacOS();
+        var macOs = OperatingSystem.IsMacOS();
         // The package registries (npm, NuGet), read by `workspace packages`. NuGet's registration resource is served gzipped.
         using var registryHandler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All, CheckCertificateRevocationList = true };
         using var registries = new HttpClient(registryHandler) { Timeout = TimeSpan.FromSeconds(30) };
@@ -130,7 +125,7 @@ internal static class Program
             layout.ForHome);
         var github = new GhApi(proc);
         Gh.OriginReader origin = async _ => RepoSlug.FromRemote(await git.OutAsync(null, "remote", "get-url", "origin").ConfigureAwait(false));
-        var servicePlatform = exportWindowsTree || (!exportTree && OperatingSystem.IsWindows())
+        var servicePlatform = OperatingSystem.IsWindows()
             ? ServicePlatform.Windows
             : macOs ? ServicePlatform.MacOS : ServicePlatform.Linux;
         var tools = new ToolsCommand(
@@ -205,22 +200,20 @@ internal static class Program
                     TimeProvider.System,
                     TimeZoneInfo.Local,
                     Console.Out,
-                    (exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1)) ? new ChromeTabsDriver(
-                            () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
+                    OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? new ChromeTabsDriver(
+                            () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("The Windows Chrome driver needs Windows 8.1 or later."),
                             new GhApi(proc),
                             () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
-                        : (exportTree ? exportMacTree : OperatingSystem.IsMacOS()) ? new ChromeTabsDriver(
-#pragma warning disable CA1416 // The macOS composition is exported for inspection on any host; inspection never opens it.
-                            () => OperatingSystem.IsMacOS() || exportMacTree ? MacOSChrome.Open(home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
-#pragma warning restore CA1416
+                        : macOs ? new ChromeTabsDriver(
+                            () => OperatingSystem.IsMacOS() ? MacOSChrome.Open(home) : throw new PlatformNotSupportedException("The macOS Chrome driver runs only on macOS."),
                             new GhApi(proc),
                             () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
                         : linux ? new ChromeTabsDriver(
-                            () => OperatingSystem.IsLinux() ? LinuxChrome.Open(Environment.GetEnvironmentVariable, home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
+                            () => OperatingSystem.IsLinux() ? LinuxChrome.Open(Environment.GetEnvironmentVariable, home) : throw new PlatformNotSupportedException("The Linux Chrome driver runs only on Linux."),
                             new GhApi(proc),
                             () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
                         : null,
-                    exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1),
+                    OperatingSystem.IsWindowsVersionAtLeast(8, 1),
                     extension: linux
                         ? new ChromeExtensionCommand(
                             new ExtensionInstaller(home, ProgramPath.Find("rig") ?? Environment.ProcessPath ?? "rig"),
@@ -409,12 +402,6 @@ internal static class Program
                     Console.Out,
                     Console.Error).Build,
             ]);
-        if (exportTree || exportWindowsTree)
-        {
-            await Console.Out.WriteLineAsync(CommandTree.Export(app.BuildRoot(), exportWindowsTree)).ConfigureAwait(false);
-            return 0;
-        }
-
         if (app.HandsOver(args))
         {
             // The agent shares this console and handles Ctrl+C itself; rig waits for it and returns its code.

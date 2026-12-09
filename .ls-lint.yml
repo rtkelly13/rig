@@ -1,5 +1,5 @@
 # .ls-lint.yml
-# Estate-wide ban on shell (.sh, .bash, .zsh) and PowerShell (.ps1, .psm1) scripts.
+# Ban on .sh, .bash, .zsh, .ps1, .psm1, .py, .pyi scripts, as this repo's script_ban policy sets.
 # Exceptions must be explicitly listed in the `ignore:` section below.
 # Folders under scripts/ are listed by name: a "scripts/**" key would overlap "**", and ls-lint
 # picks one of two overlapping keys at random. `rig repo-governance enforce` adds new ones.
@@ -16,7 +16,9 @@ ls:
   .psm1: exists:0
   .*.psm1: exists:0
   .py: exists:0
+  .*.py: exists:0
   .pyi: exists:0
+  .*.pyi: exists:0
   "**":
     .sh: exists:0
     .*.sh: exists:0
@@ -28,6 +30,10 @@ ls:
     .*.ps1: exists:0
     .psm1: exists:0
     .*.psm1: exists:0
+    .py: exists:0
+    .*.py: exists:0
+    .pyi: exists:0
+    .*.pyi: exists:0
   scripts:
     .dir: regex:.*
     .md: regex:.*
@@ -66,3 +72,6 @@ ignore:
   # Explicit repository exceptions:
   - config/obs/install.sh
   - mcp_server_wrapper.sh
+  - tools/image-drift/**/*.py
+  - tools/image-drift/**/*.pyi
+  - experiments/image-stack-eval/reference/**/*.py

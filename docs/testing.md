@@ -49,7 +49,6 @@ global `using Xunit` and aggressive parallel collections, so a new project needs
 | `Rig.Web.Tests` | ASP.NET routes, MCP, the SPA assets and the design-token rules |
 | `Rig.Web.BrowserTests` | the SPA in headless Chromium (Playwright), both themes; needs `playwright.ps1 install chromium` |
 | `Rig.Architecture.Tests` | the layer rules: ArchUnitNET for references out of a project, cycles and the role layering; Mono.Cecil for rules that read members and method bodies |
-| `Rig.CommandOwnership.Tests` | the ownership gate's discovery |
 | `Rig.Specs` | the Gherkin scenarios, through Reqnroll |
 
 ```bash

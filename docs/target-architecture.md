@@ -100,8 +100,6 @@ inside one feature; the fix is to move it down.
 - `help`, `status` and `agent` stay as top-level shortcuts because agents and AGENTS.md depend on them.
 - A command exists only if something uses it: a person, a scheduled job, CI or an agent instruction. Commands
   that nothing invokes are deleted, not kept "in case".
-- `tools/command-ownership` checks that each registration has a reviewed row in `config/command-ownership.json`
-  and that a retired surface stays retired.
 
 ## Lean on standard tools for commodity work
 
@@ -155,7 +153,6 @@ baseline file. Where existing code violates a rule, the cleanup lands first.
 | Callers use a type's public API, not its internals | `internal` plus `InternalsVisibleTo` only for the test project; analyzers as errors |
 | Nullable and analyzer warnings | `TreatWarningsAsErrors` and `dotnet format --verify-no-changes` |
 | Code is covered | The 95% line and branch floor ([testing.md](testing.md#the-c-coverage-floor)) |
-| Each command registration is reviewed and retired surfaces stay retired | `tools/command-ownership` over `config/command-ownership.json` |
 | Fakes live only in `tests/Rig.Core.Tests/Fakes/`; each implements its port | Review, and the compiler for the port |
 | Workflows are pinned and least-privilege | zizmor in CI; Dependabot `github-actions` |
 

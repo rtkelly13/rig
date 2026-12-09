@@ -24,7 +24,6 @@ The words rig's code, docs and commands use, and what each one means here. Each 
 | **Drift** | A rendered asset that no longer matches its source or reference. Renders are deterministic, so drift is a real change (ADR 0009, 0024). | `rig image`, `src/Rig.Image/`, `tools/image-drift/` |
 | **Vault** | An Obsidian vault rig lints, repairs and serves to agents as a knowledge server. | `rig vault`, `src/Rig.Core/Vault/` |
 | **Site** | A Vercel project in the Pulumi registry. A site already serving traffic is `adopt`, never `manage`. | `infra/vercel/sites.ts` |
-| **Command ownership** | The reviewed row naming what uses each command. A command nothing uses is deleted. | `config/command-ownership.json`, `tools/command-ownership/` |
 
 ## Engineering standards
 
@@ -44,7 +43,7 @@ src/Rig.Core/       the logic behind them, one folder per subject
 src/Rig.Image/      the image pipeline
 src/Rig.Web/        rig web
 tests/              test projects, including Rig.Specs and Rig.Architecture.Tests
-tools/              image-drift (Python), command-ownership, loc-report
+tools/              image-drift (Python), loc-report
 infra/vercel/       Pulumi sites
 config/             policies, catalogues and allowlists
 skills/             the skills catalog

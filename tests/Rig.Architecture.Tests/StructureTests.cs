@@ -20,7 +20,6 @@ public sealed class StructureTests
     private static readonly string[] Exceptions =
     [
         "Rig.Cli.Estate -> Rig.Cli.Workspace",
-        "Rig.Cli.Forwarding -> Rig.Cli.Agent",
         "Rig.Cli.Governance -> Rig.Cli.Gh",
         "Rig.Cli.Governance -> Rig.Cli.Gh.Threads",
         "Rig.Cli.Governance -> Rig.Cli.Workspace",

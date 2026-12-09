@@ -9,7 +9,7 @@ Stacks: ImageSharp + Microsoft.Playwright, SkiaSharp + Svg.Skia, ImageSharp + Sv
 ## Run
 
 ```bash
-# The project is a Library by default (the command-ownership gate refuses other executables), so pass -p:OutputType=Exe.
+# The project is a Library by default, so pass -p:OutputType=Exe.
 # 1. Python reference (renders, metrics, promotion verdicts, vtracer binding output) into temp/
 uv run --project tools/image-drift python experiments/image-stack-eval/reference/reference_dump.py --out temp/image-stack-eval/reference --chromium <chrome-headless-shell>
 
