@@ -116,26 +116,20 @@ public sealed class Backfill(ClickHouseClient clickhouse, IOtlpSender sender, Ti
     public static IReadOnlyList<string> DefaultRoots(string baseDir, string checkoutTraces, string? overrideDir)
     {
         var runtime = Path.Join(baseDir, "runtime");
-        List<string> roots = [];
-        if (!string.IsNullOrEmpty(overrideDir))
-        {
-            roots.Add(overrideDir);
-        }
-
-        roots.Add(Path.Join(baseDir, "traces"));
-        roots.Add(checkoutTraces);
-        if (PrimaryRepo(Path.Join(runtime, "state.json")) is { Length: > 0 } repo)
-        {
-            roots.Add(Path.Join(repo, "temp", "traces", "sdk"));
-        }
-
-        if (Directory.Exists(runtime))
-        {
-            roots.AddRange(Directory.EnumerateDirectories(runtime).Order(UnicodeText.CodePointOrder).Select(copy => Path.Join(copy, "temp", "traces", "sdk")));
-        }
-
-        roots.Add(Path.Join(baseDir, "chrome-tabs", "traces"));
-        return roots;
+        IEnumerable<string> overridden = string.IsNullOrEmpty(overrideDir) ? [] : [overrideDir];
+        IEnumerable<string> primary = PrimaryRepo(Path.Join(runtime, "state.json")) is { Length: > 0 } repo ? [Path.Join(repo, "temp", "traces", "sdk")] : [];
+        IEnumerable<string> copies = Directory.Exists(runtime)
+            ? [.. Directory.EnumerateDirectories(runtime).Order(UnicodeText.CodePointOrder).Select(copy => Path.Join(copy, "temp", "traces", "sdk"))]
+            : [];
+        return
+        [
+            .. overridden,
+            Path.Join(baseDir, "traces"),
+            checkoutTraces,
+            .. primary,
+            .. copies,
+            Path.Join(baseDir, "chrome-tabs", "traces"),
+        ];
     }
 
     /// <summary>The always-on collector's trace files: the active <c>traces.jsonl</c> and its rotated copies.</summary>
@@ -148,16 +142,11 @@ public sealed class Backfill(ClickHouseClient clickhouse, IOtlpSender sender, Ti
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentNullException.ThrowIfNull(extra);
         var recurse = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = true };
-        List<string> candidates = [];
-        foreach (var root in roots)
-        {
-            if (Directory.Exists(root))
-            {
-                candidates.AddRange(Directory.EnumerateFiles(root, "*.ndjson", recurse).Order(UnicodeText.CodePointOrder));
-            }
-        }
-
-        candidates.AddRange(extra.Where(File.Exists));
+        List<string> candidates =
+        [
+            .. roots.Where(Directory.Exists).SelectMany(root => Directory.EnumerateFiles(root, "*.ndjson", recurse).Order(UnicodeText.CodePointOrder)),
+            .. extra.Where(File.Exists),
+        ];
         var seen = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var path in candidates)
         {

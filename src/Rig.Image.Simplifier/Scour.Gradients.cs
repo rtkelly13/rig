@@ -88,13 +88,12 @@ internal static partial class Scour
     // Two gradients with the same key are duplicates: the key is every attribute that decides how a gradient paints, and its stops.
     private static string GradientBucketKey(DomElement gradient)
     {
-        var keys = GradientBucketAttributes.Select(gradient.GetAttribute).ToList();
-        keys.Add(gradient.GetAttributeNS(XlinkNamespace, "href"));
-        foreach (var stop in gradient.DescendantsNamed("stop"))
-        {
-            keys.AddRange(GradientStopBucketAttributes.Select(stop.GetAttribute));
-        }
-
+        string[] keys =
+        [
+            .. GradientBucketAttributes.Select(gradient.GetAttribute),
+            gradient.GetAttributeNS(XlinkNamespace, "href"),
+            .. gradient.DescendantsNamed("stop").SelectMany(stop => GradientStopBucketAttributes.Select(stop.GetAttribute)),
+        ];
         return string.Join('\x1e', keys);
     }
 

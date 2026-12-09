@@ -21,15 +21,19 @@ public static class GeometricSimplifier
             return d;
         }
 
-        var output = new List<PathCommand>();
+        var output = subpaths.Zip(Origins(subpaths), (subpath, origin) => SimplifySubpath(subpath, tolerance, origin)).SelectMany(commands => commands);
+        return PathData.Serialize(output);
+    }
+
+    /// <summary>The position each subpath starts from: the end point of the one before it, or the origin for the first.</summary>
+    private static IEnumerable<Point2> Origins(IEnumerable<SubPath> subpaths)
+    {
         var position = new Point2(0, 0);
         foreach (var subpath in subpaths)
         {
-            output.AddRange(SimplifySubpath(subpath, tolerance, position));
+            yield return position;
             position = EndPoint(subpath.Commands, position);
         }
-
-        return PathData.Serialize(output);
     }
 
     /// <summary>The perpendicular distance from a point to a segment.</summary>
@@ -184,24 +188,13 @@ public static class GeometricSimplifier
             return subpath.Commands;
         }
 
-        var commands = new List<PathCommand>();
-        switch (simplified)
+        IEnumerable<Polygon> polygons = simplified switch
         {
-            case Polygon polygon:
-                commands.AddRange(PolygonCommands(polygon));
-                break;
-            case MultiPolygon multi:
-                foreach (var part in multi.Geometries.Cast<Polygon>())
-                {
-                    commands.AddRange(PolygonCommands(part));
-                }
-
-                break;
-            default:
-                break;
-        }
-
-        return commands;
+            Polygon polygon => [polygon],
+            MultiPolygon multi => multi.Geometries.Cast<Polygon>(),
+            _ => [],
+        };
+        return [.. polygons.SelectMany(PolygonCommands)];
     }
 
     private static IEnumerable<PathCommand> PolygonCommands(Polygon polygon)
@@ -228,10 +221,12 @@ public static class GeometricSimplifier
             points.RemoveAt(points.Count - 1);
         }
 
-        var commands = new List<PathCommand> { new('M', [points[0].X, points[0].Y]) };
-        commands.AddRange(points.Skip(1).Select(point => new PathCommand('L', [point.X, point.Y])));
-        commands.Add(new PathCommand('Z', []));
-        return commands;
+        return
+        [
+            new PathCommand('M', [points[0].X, points[0].Y]),
+            .. points.Skip(1).Select(point => new PathCommand('L', [point.X, point.Y])),
+            new PathCommand('Z', []),
+        ];
     }
 
     private static IReadOnlyList<PathCommand> SimplifyOpen(SubPath subpath, List<Coordinate> coordinates, double tolerance)
@@ -243,9 +238,11 @@ public static class GeometricSimplifier
             return subpath.Commands;
         }
 
-        var commands = new List<PathCommand> { new('M', [points[0].X, points[0].Y]) };
-        commands.AddRange(points.Skip(1).Select(point => new PathCommand('L', [point.X, point.Y])));
-        return commands;
+        return
+        [
+            new PathCommand('M', [points[0].X, points[0].Y]),
+            .. points.Skip(1).Select(point => new PathCommand('L', [point.X, point.Y])),
+        ];
     }
 
     private static List<PathCommand> SimplifyCurved(SubPath subpath, double tolerance, Point2 origin)

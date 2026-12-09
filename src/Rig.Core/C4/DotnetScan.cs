@@ -76,17 +76,13 @@ public static partial class DotnetScan
     public static IReadOnlyList<Project> Discover(string repo, IReadOnlyList<string>? roots = null)
     {
         ArgumentNullException.ThrowIfNull(repo);
-        var pending = new List<string>();
-        foreach (var root in roots ?? ["src"])
-        {
-            var directory = System.IO.Path.Combine(repo, root);
-            if (!Directory.Exists(directory))
-            {
-                continue;
-            }
-
-            pending.AddRange(SortedCsproj(directory).Where(path => !Skipped(path, repo)));
-        }
+        List<string> pending =
+        [
+            .. (roots ?? ["src"])
+                .Select(root => System.IO.Path.Combine(repo, root))
+                .Where(Directory.Exists)
+                .SelectMany(directory => SortedCsproj(directory).Where(path => !Skipped(path, repo))),
+        ];
 
         return ReadClosure(pending);
     }
@@ -104,21 +100,29 @@ public static partial class DotnetScan
         return ReadClosure([fullPath]);
     }
 
-    private static IReadOnlyList<Project> ReadClosure(List<string> pending)
+    private static IReadOnlyList<Project> ReadClosure(IReadOnlyList<string> pending)
     {
+        // Depth first, last path first: each project's references are walked, last first, before the next path.
         var found = new Dictionary<string, Project>(StringComparer.Ordinal);
-        while (pending.Count > 0)
+        void Visit(string candidate)
         {
-            var path = System.IO.Path.GetFullPath(pending[^1]);
-            pending.RemoveAt(pending.Count - 1);
+            var path = System.IO.Path.GetFullPath(candidate);
             if (found.ContainsKey(path) || !File.Exists(path))
             {
-                continue;
+                return;
             }
 
             var project = ReadProject(path);
             found[path] = project;
-            pending.AddRange(project.Refs.Select(reference => reference.Target));
+            foreach (var reference in Enumerable.Reverse(project.Refs))
+            {
+                Visit(reference.Target);
+            }
+        }
+
+        foreach (var path in Enumerable.Reverse(pending))
+        {
+            Visit(path);
         }
 
         return [.. found.Values.OrderBy(project => project.Name, StringComparer.Ordinal)];

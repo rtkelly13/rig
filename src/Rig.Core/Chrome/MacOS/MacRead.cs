@@ -145,8 +145,7 @@ public static partial class MacRead
     public static IReadOnlyList<TabSlot> TabSlots(AxNode node, long windowId)
     {
         ArgumentNullException.ThrowIfNull(node);
-        var result = new List<TabSlot>();
-        if (!Visit(node, windowId, result))
+        if (Visit(node, windowId) is not { } result)
         {
             return [];
         }
@@ -382,28 +381,37 @@ public static partial class MacRead
     private static bool ShowsClose(AxNode node) =>
         Walk(node).Any(child => child.Role == "AXButton" && CloseNames.Contains(child.Name, StringComparer.Ordinal));
 
-    private static bool Visit(AxNode item, long windowId, List<TabSlot> result)
+    // The slots under item, or null when anything under it is uncertain.
+    private static IReadOnlyList<TabSlot>? Visit(AxNode item, long windowId)
     {
         if (AxReader.SkippedRoles.Contains(item.Role))
         {
-            return true;
+            return [];
         }
 
         if (IsTab(item))
         {
-            result.Add(new TabSlot(item, null));
-            return true;
+            return [new TabSlot(item, null)];
         }
 
+        List<IReadOnlyList<TabSlot>?> runs = [.. Runs(item, windowId)];
+        return runs.Any(run => run is null) ? null : [.. runs.SelectMany(run => run!)];
+    }
+
+    // Each child's slots in order, or a group header with its run of tabs; a null run ends the walk.
+    private static IEnumerable<IReadOnlyList<TabSlot>?> Runs(AxNode item, long windowId)
+    {
         var index = 0;
         while (index < item.Children.Count)
         {
             var child = item.Children[index];
             if (TabNames.ParseGroupHeader(child.Name) is not { } title)
             {
-                if (!Visit(child, windowId, result))
+                var nested = Visit(child, windowId);
+                yield return nested;
+                if (nested is null)
                 {
-                    return false;
+                    yield break;
                 }
 
                 index++;
@@ -420,27 +428,28 @@ public static partial class MacRead
                 || !expanded
                 || counts.Count != 1)
             {
-                return false;
+                yield return null;
+                yield break;
             }
 
             // A count too large for an int cannot be followed by that many tabs, so it fails as a short run does.
             if (!int.TryParse(counts[0].Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
             {
-                return false;
+                yield return null;
+                yield break;
             }
 
             var members = item.Children.Skip(index + 1).Take(count).ToList();
             if (count == 0 || members.Count != count || !members.All(IsTab))
             {
-                return false;
+                yield return null;
+                yield break;
             }
 
             var group = new TabGroup(GroupId(windowId, child.Identity), title);
-            result.AddRange(members.Select(member => new TabSlot(member, group)));
+            yield return [.. members.Select(member => new TabSlot(member, group))];
             index += count + 1;
         }
-
-        return true;
     }
 
     private static bool Agrees(IReadOnlyList<TabSlot> slots, JxaWindow raw) =>

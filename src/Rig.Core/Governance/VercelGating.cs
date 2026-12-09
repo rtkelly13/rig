@@ -119,8 +119,7 @@ public sealed class VercelGating(IVercelApi api, Git git)
         }
 
         // 3. Production freshness: the served build is behind the branch it should serve.
-        findings.AddRange(Freshness(facts, recent));
-        return findings;
+        return [.. findings, .. Freshness(facts, recent)];
     }
 
     /// <summary>Every project in the team, by name, with the repository its git link names.</summary>

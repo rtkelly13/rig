@@ -565,26 +565,24 @@ internal static partial class Scour
 
     private static List<DomElement> UnusedDefinitions(DomElement definitions, OrderedDictionary<string, HashSet<DomElement>> referenced)
     {
-        var unused = new List<DomElement>();
-        foreach (var element in definitions.ChildElements)
-        {
-            var id = element.GetAttribute("id");
-            if (id.Length > 0 && referenced.ContainsKey(id))
-            {
-                continue;
-            }
+        return [.. definitions.ChildElements.SelectMany(element => UnusedDefinitionsAt(element, referenced))];
+    }
 
-            if (element.QualifiedName == "g" && element.Namespace == SvgNamespace)
-            {
-                unused.AddRange(UnusedDefinitions(element, referenced));
-            }
-            else if (element.QualifiedName is not ("font" or "style" or "metadata" or "script" or "title" or "desc"))
-            {
-                unused.Add(element);
-            }
+    // An unreferenced definition is unused itself, except a group, whose unused definitions are searched for inside it.
+    private static List<DomElement> UnusedDefinitionsAt(DomElement element, OrderedDictionary<string, HashSet<DomElement>> referenced)
+    {
+        var id = element.GetAttribute("id");
+        if (id.Length > 0 && referenced.ContainsKey(id))
+        {
+            return [];
         }
 
-        return unused;
+        if (element.QualifiedName == "g" && element.Namespace == SvgNamespace)
+        {
+            return UnusedDefinitions(element, referenced);
+        }
+
+        return element.QualifiedName is not ("font" or "style" or "metadata" or "script" or "title" or "desc") ? [element] : [];
     }
 
     private static OrderedDictionary<string, DomElement> FindElementsWithId(DomElement root)

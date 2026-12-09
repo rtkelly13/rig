@@ -21,12 +21,10 @@ public sealed class FrontmatterOracleTests
     [Fact]
     public void Reads_every_recorded_note_as_recorded()
     {
-        var cases = Load(Path.Combine(AppContext.BaseDirectory, "Vault", "frontmatter-oracle.json")).ToList();
         var extra = Environment.GetEnvironmentVariable(ExtraFixtureVariable);
-        if (!string.IsNullOrEmpty(extra))
-        {
-            cases.AddRange(Load(extra));
-        }
+        var cases = Load(Path.Combine(AppContext.BaseDirectory, "Vault", "frontmatter-oracle.json"))
+            .Concat(string.IsNullOrEmpty(extra) ? [] : Load(extra))
+            .ToList();
 
         var mismatches = cases
             .Select(c => (Case: c, Actual: Describe(Frontmatter.Read(c.Raw))))

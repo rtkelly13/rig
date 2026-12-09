@@ -65,41 +65,56 @@ public static class Placement
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(substitutions);
-        var errors = new List<string>();
-        if (plan.Desktops.Count == 0)
-        {
-            errors.Add("Workspace plan must define at least one desktop");
-        }
-
-        var desktopNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var desktop in plan.Desktops)
-        {
-            if (!desktopNames.Add(desktop.Name))
-            {
-                errors.Add($"Duplicate desktop name: {desktop.Name}");
-            }
-
-            var entryNames = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var entry in desktop.Launch)
-            {
-                if (!entryNames.Add(entry.Name))
-                {
-                    errors.Add($"{desktop.Name}: duplicate launch entry `{entry.Name}`");
-                }
-
-                errors.AddRange(EntryErrors(entry, desktop.Name, substitutions, paths));
-                errors.AddRange(CommandAtLogonErrors(entry, desktop.Name));
-                if (entry.Placement is not null)
-                {
-                    // An entry that does not launch is still checked, but not against the screens connected now.
-                    var screens = !desktop.Disabled && IsActive(entry, plan.Features) ? monitorCount : 0;
-                    errors.AddRange(ValidatePlacementSpec(entry.Placement, desktop.Name, entry.Name, screens));
-                }
-            }
-        }
-
-        return errors;
+        IEnumerable<string> noDesktops = plan.Desktops.Count == 0 ? ["Workspace plan must define at least one desktop"] : [];
+        return
+        [
+            .. noDesktops,
+            .. plan.Desktops.SelectMany((desktop, index) => DesktopErrors(plan, desktop, NamedEarlier(plan.Desktops, index, d => d.Name), substitutions, monitorCount, paths)),
+        ];
     }
+
+    private static IEnumerable<string> DesktopErrors(
+        WorkspacePlan plan,
+        DesktopPlan desktop,
+        bool duplicate,
+        IReadOnlyDictionary<string, string> substitutions,
+        int monitorCount,
+        IPathProbe? paths)
+    {
+        IEnumerable<string> duplicateName = duplicate ? [$"Duplicate desktop name: {desktop.Name}"] : [];
+        return
+        [
+            .. duplicateName,
+            .. desktop.Launch.SelectMany((entry, index) => LaunchEntryErrors(plan, desktop, entry, NamedEarlier(desktop.Launch, index, e => e.Name), substitutions, monitorCount, paths)),
+        ];
+    }
+
+    private static IEnumerable<string> LaunchEntryErrors(
+        WorkspacePlan plan,
+        DesktopPlan desktop,
+        LaunchEntry entry,
+        bool duplicate,
+        IReadOnlyDictionary<string, string> substitutions,
+        int monitorCount,
+        IPathProbe? paths)
+    {
+        IEnumerable<string> duplicateName = duplicate ? [$"{desktop.Name}: duplicate launch entry `{entry.Name}`"] : [];
+
+        // An entry that does not launch is still checked, but not against the screens connected now.
+        var screens = !desktop.Disabled && IsActive(entry, plan.Features) ? monitorCount : 0;
+        IEnumerable<string> placement = entry.Placement is not null ? ValidatePlacementSpec(entry.Placement, desktop.Name, entry.Name, screens) : [];
+        return
+        [
+            .. duplicateName,
+            .. EntryErrors(entry, desktop.Name, substitutions, paths),
+            .. CommandAtLogonErrors(entry, desktop.Name),
+            .. placement,
+        ];
+    }
+
+    // Whether an item before items[index] has the same name, by ordinal comparison.
+    private static bool NamedEarlier<T>(IReadOnlyList<T> items, int index, Func<T, string> name) =>
+        items.Take(index).Any(item => string.Equals(name(item), name(items[index]), StringComparison.Ordinal));
 
     /// <summary>
     /// How well each desktop's placements fill its screens: an empty desktop or screen, a screen past the count, and
@@ -109,52 +124,45 @@ public static class Placement
     public static IReadOnlyList<string> ValidatePlanStructure(WorkspacePlan plan, int? expectedScreenCount = null, bool strict = false, int detectedScreenCount = 0)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        var issues = new List<string>();
         var screenCount = ResolveScreenCount(plan, expectedScreenCount, detectedScreenCount);
-        foreach (var desktop in plan.Desktops)
+        return [.. plan.Desktops.SelectMany(desktop => DesktopStructureIssues(plan, desktop, screenCount, strict))];
+    }
+
+    private static IEnumerable<string> DesktopStructureIssues(WorkspacePlan plan, DesktopPlan desktop, int screenCount, bool strict)
+    {
+        IEnumerable<string> empty = desktop.Launch.Count == 0 ? [$"{desktop.Name}: virtual desktop is empty"] : [];
+        var placed = desktop.Launch
+            .Where(entry => entry.Placement is not null && IsActive(entry, plan.Features))
+            .Select(entry => (entry.Placement!.Screen, Rect: Geometry.NormalizedPlacementRect(entry.Placement)))
+            .ToList();
+        if (placed.Count == 0)
         {
-            if (desktop.Launch.Count == 0)
-            {
-                issues.Add($"{desktop.Name}: virtual desktop is empty");
-            }
-
-            var placed = desktop.Launch
-                .Where(entry => entry.Placement is not null && IsActive(entry, plan.Features))
-                .Select(entry => (entry.Placement!.Screen, Rect: Geometry.NormalizedPlacementRect(entry.Placement)))
-                .ToList();
-            if (placed.Count == 0)
-            {
-                continue;
-            }
-
-            var referenced = placed.Select(item => item.Screen).Distinct().Order().ToList();
-            if (screenCount > 0)
-            {
-                issues.AddRange(Enumerable.Range(1, screenCount).Except(referenced).Select(screen => $"{desktop.Name}: screen {screen} is empty"));
-            }
-
-            foreach (var screen in referenced)
-            {
-                if (screenCount > 0 && screen > screenCount)
-                {
-                    issues.Add($"{desktop.Name}: screen {screen} exceeds expected screen count {screenCount}");
-                    continue;
-                }
-
-                var coverage = Geometry.CoverageSummary([.. placed.Where(item => item.Screen == screen).Select(item => item.Rect)]);
-                if (coverage.Empty > Fraction.Zero)
-                {
-                    issues.Add($"{desktop.Name}: screen {screen} leaves {Percent(coverage.Empty)} empty");
-                }
-
-                if (strict && coverage.Overlap > Fraction.Zero)
-                {
-                    issues.Add($"{desktop.Name}: screen {screen} overlaps {Percent(coverage.Overlap)}");
-                }
-            }
+            return empty;
         }
 
-        return issues;
+        var referenced = placed.Select(item => item.Screen).Distinct().Order().ToList();
+        IEnumerable<string> emptyScreens = screenCount > 0
+            ? Enumerable.Range(1, screenCount).Except(referenced).Select(screen => $"{desktop.Name}: screen {screen} is empty")
+            : [];
+        return
+        [
+            .. empty,
+            .. emptyScreens,
+            .. referenced.SelectMany(screen => ScreenIssues(desktop, placed, screen, screenCount, strict)),
+        ];
+    }
+
+    private static IEnumerable<string> ScreenIssues(DesktopPlan desktop, List<(int Screen, UnitRect Rect)> placed, int screen, int screenCount, bool strict)
+    {
+        if (screenCount > 0 && screen > screenCount)
+        {
+            return [$"{desktop.Name}: screen {screen} exceeds expected screen count {screenCount}"];
+        }
+
+        var coverage = Geometry.CoverageSummary([.. placed.Where(item => item.Screen == screen).Select(item => item.Rect)]);
+        IEnumerable<string> empty = coverage.Empty > Fraction.Zero ? [$"{desktop.Name}: screen {screen} leaves {Percent(coverage.Empty)} empty"] : [];
+        IEnumerable<string> overlap = strict && coverage.Overlap > Fraction.Zero ? [$"{desktop.Name}: screen {screen} overlaps {Percent(coverage.Overlap)}"] : [];
+        return [.. empty, .. overlap];
     }
 
     /// <summary>
@@ -174,28 +182,17 @@ public static class Placement
     {
         ArgumentNullException.ThrowIfNull(placement);
         var prefix = $"{desktopName}/{entryName}";
-        var errors = new List<string>();
-        if (placement.Screen < 1)
+        IEnumerable<string> belowOne = placement.Screen < 1 ? [$"{prefix}: placement screen must be >= 1"] : [];
+        IEnumerable<string> pastMonitors = monitorCount != 0 && placement.Screen > monitorCount
+            ? [$"{prefix}: placement screen {placement.Screen} exceeds detected monitor count {monitorCount}"]
+            : [];
+        IEnumerable<string> subdivide = placement.Subdivide switch
         {
-            errors.Add($"{prefix}: placement screen must be >= 1");
-        }
-
-        if (monitorCount != 0 && placement.Screen > monitorCount)
-        {
-            errors.Add($"{prefix}: placement screen {placement.Screen} exceeds detected monitor count {monitorCount}");
-        }
-
-        errors.AddRange(LayoutErrors(placement.Layout, prefix));
-        if (placement.Subdivide is not null)
-        {
-            errors.AddRange(LayoutErrors(placement.Subdivide, prefix));
-            if (placement.Subdivide.Mode == "columns")
-            {
-                errors.Add($"{prefix}: columns applies to the screen, not a subdivide");
-            }
-        }
-
-        return errors;
+            null => [],
+            { Mode: "columns" } => [.. LayoutErrors(placement.Subdivide, prefix), $"{prefix}: columns applies to the screen, not a subdivide"],
+            _ => LayoutErrors(placement.Subdivide, prefix),
+        };
+        return [.. belowOne, .. pastMonitors, .. LayoutErrors(placement.Layout, prefix), .. subdivide];
     }
 
     /// <summary>
@@ -282,22 +279,11 @@ public static class Placement
         switch (entry.Type)
         {
             case "terminal":
-                var errors = new List<string>();
-                if (string.IsNullOrEmpty(entry.Command))
-                {
-                    errors.Add($"{where}: terminal missing command");
-                }
-
-                if (string.IsNullOrEmpty(entry.Cwd))
-                {
-                    errors.Add($"{where}: terminal missing cwd");
-                }
-                else if (paths is not null)
-                {
-                    errors.AddRange(FolderErrors(entry.Cwd, substitutions, where, paths));
-                }
-
-                return errors;
+                IEnumerable<string> command = string.IsNullOrEmpty(entry.Command) ? [$"{where}: terminal missing command"] : [];
+                IEnumerable<string> cwd = string.IsNullOrEmpty(entry.Cwd)
+                    ? [$"{where}: terminal missing cwd"]
+                    : paths is not null ? FolderErrors(entry.Cwd, substitutions, where, paths) : [];
+                return [.. command, .. cwd];
             case "app" when string.IsNullOrEmpty(entry.Path):
                 return [$"{where}: app missing path"];
             case "app" when paths is not null:
@@ -365,8 +351,7 @@ public static class Placement
             }
         }
 
-        errors.AddRange(localArgs.Where(arg => !paths.Exists(arg) && !LooksLikeObsidianVault(path, arg)).Select(arg => $"{where}: arg does not exist: {arg}"));
-        return errors;
+        return [.. errors, .. localArgs.Where(arg => !paths.Exists(arg) && !LooksLikeObsidianVault(path, arg)).Select(arg => $"{where}: arg does not exist: {arg}")];
     }
 
     private static List<string> FolderErrors(string rawValue, IReadOnlyDictionary<string, string> substitutions, string where, IPathProbe paths)

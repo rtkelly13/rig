@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rig.Core.Processes;
@@ -42,14 +43,13 @@ public static class PrResolver
     /// </summary>
     public static ApiRequest BuildQuery(string owner, string repo, IEnumerable<int> numbers, bool openList, string? after = null)
     {
-        var parts = new List<string>();
-        if (openList)
-        {
-            parts.Add($"open: pullRequests(states: OPEN, first: 100, after: $after) {{ {OpenFields} }}");
-        }
-
-        parts.AddRange(numbers.Select(number => string.Create(
-            CultureInfo.InvariantCulture, $"pr{number}: pullRequest(number: {number}) {{ {LookupFields} }}")));
+        IEnumerable<string> open = openList ? [$"open: pullRequests(states: OPEN, first: 100, after: $after) {{ {OpenFields} }}"] : [];
+        List<string> parts =
+        [
+            .. open,
+            .. numbers.Select(number => string.Create(
+                CultureInfo.InvariantCulture, $"pr{number}: pullRequest(number: {number}) {{ {LookupFields} }}")),
+        ];
         var declared = openList ? "$owner: String!, $name: String!, $after: String" : "$owner: String!, $name: String!";
         var query = $"query({declared}) {{ repository(owner: $owner, name: $name) {{ {string.Join(' ', parts)} }} }}";
         var variables = new Dictionary<string, object?>
@@ -91,7 +91,6 @@ public static class PrResolver
         })).ConfigureAwait(false);
 
         var states = new Dictionary<PrRef, PrState>();
-        var chains = new List<RepoChain>();
         var failed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (repo, result) in byRepo.Zip(resolved))
         {
@@ -104,12 +103,17 @@ public static class PrResolver
             {
                 states[new PrRef(repo.Owner, repo.Repo, number)] = state;
             }
-
-            var wanted = repo.Numbers.ToHashSet();
-            chains.AddRange(result.Chains.Where(chain => chain.Members.Any(wanted.Contains)).Select(chain => RepoChain.Of(repo.Owner, repo.Repo, chain)));
         }
 
+        List<RepoChain> chains = [.. byRepo.Zip(resolved).SelectMany(pair => WantedChains(pair.First.Owner, pair.First.Repo, pair.First.Numbers, pair.Second))];
         return new Resolution(states, chains, failed, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+    }
+
+    // The repository's chains that include a requested PR.
+    private static IEnumerable<RepoChain> WantedChains(string owner, string repo, List<int> numbers, RepoResolution result)
+    {
+        var wanted = numbers.ToHashSet();
+        return result.Chains.Where(chain => chain.Members.Any(wanted.Contains)).Select(chain => RepoChain.Of(owner, repo, chain));
     }
 
     /// <summary>Just the state of each PR in <paramref name="refs"/>.</summary>
@@ -131,30 +135,13 @@ public static class PrResolver
         var wanted = numbers.Distinct().Order().ToList();
         List<int[]> chunks = wanted.Count > 0 ? [.. wanted.Chunk(lookupsPerQuery)] : [[]];
         var states = new Dictionary<int, PrState>();
-        var openPrs = new List<OpenPr>();
+        List<OpenPr> openPrs;
         try
         {
-            string? cursor = null;
-            var complete = false;
-            for (var page = 0; page < MaxOpenPages && !complete; page++)
-            {
-                int[] lookups = page == 0 ? chunks[0] : [];
-                var answer = await RunAsync(github, BuildQuery(owner, repo, lookups, openList: true, cursor), cancellationToken).ConfigureAwait(false);
-                foreach (var number in lookups)
-                {
-                    states[number] = LookupState(answer, number);
-                }
-
-                var listing = OpenList(answer);
-                openPrs.AddRange(listing.Prs);
-                complete = !listing.HasNextPage;
-                cursor = listing.EndCursor ?? string.Empty;
-            }
-
-            if (!complete)
-            {
-                throw new GhException(string.Create(CultureInfo.InvariantCulture, $"more than {MaxOpenPages * 100} open PRs"));
-            }
+            openPrs = await OpenPagesAsync(github, owner, repo, chunks[0], states, cancellationToken)
+                .SelectMany(page => page)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
 
             foreach (var chunk in chunks.Skip(1))
             {
@@ -173,6 +160,39 @@ public static class PrResolver
         }
 
         return new RepoResolution(states, PrChains.Build(openPrs));
+    }
+
+    // The open-PR listing a page at a time, following the cursor; the first page also looks up firstLookups, whose
+    // states land in states. Throws when the listing runs past MaxOpenPages.
+    private static async IAsyncEnumerable<IReadOnlyList<OpenPr>> OpenPagesAsync(
+        IGitHubApi github,
+        string owner,
+        string repo,
+        int[] firstLookups,
+        Dictionary<int, PrState> states,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? cursor = null;
+        for (var page = 0; page < MaxOpenPages; page++)
+        {
+            int[] lookups = page == 0 ? firstLookups : [];
+            var answer = await RunAsync(github, BuildQuery(owner, repo, lookups, openList: true, cursor), cancellationToken).ConfigureAwait(false);
+            foreach (var number in lookups)
+            {
+                states[number] = LookupState(answer, number);
+            }
+
+            var listing = OpenList(answer);
+            yield return listing.Prs;
+            if (!listing.HasNextPage)
+            {
+                yield break;
+            }
+
+            cursor = listing.EndCursor ?? string.Empty;
+        }
+
+        throw new GhException(string.Create(CultureInfo.InvariantCulture, $"more than {MaxOpenPages * 100} open PRs"));
     }
 
     /// <summary>One node of the open-PR listing. Throws <see cref="FormatException"/> when it is misshapen.</summary>

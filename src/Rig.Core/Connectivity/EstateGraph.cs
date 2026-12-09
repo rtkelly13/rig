@@ -164,63 +164,67 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
             roots[identity] = identity == current ? checkout : scopes.ProjectDir(estateDir, spec.Name, spec.Repo);
         }
 
-        var publications = bindings
+        var bound = bindings
             .Select(binding => new Publication(
                 binding.Spec.Registry,
                 Manifests.Canonical(binding.Spec.Registry, binding.Spec.Name),
                 Slug(binding.Repo),
-                $"config/managed-projects.json · {binding.Spec.Manifest}"))
-            .ToList();
-        var consumptions = new List<Consumption>();
-        var projects = new List<GraphProject>();
-        var dependencies = new List<Dependency>();
-        foreach (var spec in specs)
-        {
-            var identity = Slug(spec.Repo);
-            var local = roots[identity];
-            var inventory = Directory.Exists(local) ? await Manifests.ReadAsync(git, paket, local, identity, listTimeout, cancellationToken).ConfigureAwait(false) : null;
-            if (inventory is not null)
-            {
-                publications.AddRange(inventory.Publications);
-                consumptions.AddRange(inventory.Consumptions);
-                foreach (var reference in inventory.ProjectRefs)
-                {
-                    dependencies.AddRange(roots
-                        .Where(upstream => upstream.Key != identity && PathResolution.IsUnder(reference.Target, PathResolution.Resolve(upstream.Value)))
-                        .Select(upstream => new Dependency(upstream.Key, identity, "project", Path.GetFileName(reference.Target), "project reference", "runtime", reference.Evidence)));
-                }
-            }
+                $"config/managed-projects.json · {binding.Spec.Manifest}"));
 
-            var provided = publications.Where(p => p.Repo == identity).Select(p => p.Package).Distinct().Order(StringComparer.Ordinal).ToList();
-            projects.Add(new GraphProject(
-                identity,
-                spec.Name,
-                spec.Description,
-                spec.Domain,
-                spec.Stack,
-                spec.Enabled,
-                inventory is { Scanned: true },
-                inventory?.Paths.Count ?? 0,
-                provided,
-                inventory is null ? [Unscanned] : [.. inventory.Warnings]));
-        }
+        // One repo at a time, in registry order.
+        var scanned = await specs.ToAsyncEnumerable()
+            .Select<ManagedRepoSpec, (ManagedRepoSpec Spec, string Identity, Inventory? Inventory)>(async (spec, token) =>
+            {
+                var identity = Slug(spec.Repo);
+                var local = roots[identity];
+                var inventory = Directory.Exists(local) ? await Manifests.ReadAsync(git, paket, local, identity, listTimeout, token).ConfigureAwait(false) : null;
+                return (spec, identity, inventory);
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var inventories = scanned.Where(scan => scan.Inventory is not null).Select(scan => (scan.Identity, Inventory: scan.Inventory!)).ToList();
+        List<Publication> publications = [.. bound, .. inventories.SelectMany(scan => scan.Inventory.Publications)];
+        List<Consumption> consumptions = [.. inventories.SelectMany(scan => scan.Inventory.Consumptions)];
+        var projectDependencies = inventories.SelectMany(scan => scan.Inventory.ProjectRefs.SelectMany(reference => roots
+            .Where(upstream => upstream.Key != scan.Identity && PathResolution.IsUnder(reference.Target, PathResolution.Resolve(upstream.Value)))
+            .Select(upstream => new Dependency(upstream.Key, scan.Identity, "project", Path.GetFileName(reference.Target), "project reference", "runtime", reference.Evidence))));
+
+        // Every publication of a repo carries that repo's identity, so the full list gives each project what it provides.
+        List<GraphProject> projects =
+        [
+            .. scanned.Select(scan => new GraphProject(
+                scan.Identity,
+                scan.Spec.Name,
+                scan.Spec.Description,
+                scan.Spec.Domain,
+                scan.Spec.Stack,
+                scan.Spec.Enabled,
+                scan.Inventory is { Scanned: true },
+                scan.Inventory?.Paths.Count ?? 0,
+                [.. publications.Where(p => p.Repo == scan.Identity).Select(p => p.Package).Distinct().Order(StringComparer.Ordinal)],
+                scan.Inventory is null ? [Unscanned] : [.. scan.Inventory.Warnings])),
+        ];
 
         var publishers = publications
             .GroupBy(p => (p.Registry, p.Package))
             .Select(group => (group.Key, Repos: group.Select(p => p.Repo).Distinct().Order(StringComparer.Ordinal).ToList()))
             .ToList();
         var providers = publishers.Where(p => p.Repos.Count == 1).ToDictionary(p => p.Key, p => p.Repos[0]);
-        dependencies.AddRange(consumptions
-            .Where(c => providers.TryGetValue((c.Registry, c.Package), out var provider) && provider != c.Repo)
-            .Select(c => new Dependency(providers[(c.Registry, c.Package)], c.Repo, c.Registry, c.Package, c.Requirement, c.Scope, c.Evidence))
-            .Distinct()
-            .OrderBy(d => d.Source, StringComparer.Ordinal)
-            .ThenBy(d => d.Target, StringComparer.Ordinal)
-            .ThenBy(d => d.Registry, StringComparer.Ordinal)
-            .ThenBy(d => d.Package, StringComparer.Ordinal)
-            .ThenBy(d => d.Scope, StringComparer.Ordinal)
-            .ThenBy(d => d.Evidence, StringComparer.Ordinal)
-            .ThenBy(d => d.Requirement, StringComparer.Ordinal));
+        List<Dependency> dependencies =
+        [
+            .. projectDependencies,
+            .. consumptions
+                .Where(c => providers.TryGetValue((c.Registry, c.Package), out var provider) && provider != c.Repo)
+                .Select(c => new Dependency(providers[(c.Registry, c.Package)], c.Repo, c.Registry, c.Package, c.Requirement, c.Scope, c.Evidence))
+                .Distinct()
+                .OrderBy(d => d.Source, StringComparer.Ordinal)
+                .ThenBy(d => d.Target, StringComparer.Ordinal)
+                .ThenBy(d => d.Registry, StringComparer.Ordinal)
+                .ThenBy(d => d.Package, StringComparer.Ordinal)
+                .ThenBy(d => d.Scope, StringComparer.Ordinal)
+                .ThenBy(d => d.Evidence, StringComparer.Ordinal)
+                .ThenBy(d => d.Requirement, StringComparer.Ordinal),
+        ];
         var warnings = publishers
             .Where(p => p.Repos.Count > 1)
             .OrderBy(p => p.Key.Registry, StringComparer.Ordinal)

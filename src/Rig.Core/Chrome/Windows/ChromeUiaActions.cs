@@ -271,31 +271,33 @@ public sealed partial class ChromeUiaActions(
     /// </summary>
     public IReadOnlyList<IUiaElement> PopupElements(int pid, UiaControlType type)
     {
-        var found = new List<IUiaElement>();
-        foreach (var handle in win32.TopLevelWindows())
-        {
-            var ours = win32.IsVisible(handle) && win32.ProcessIdOf(handle) == pid;
-            var browser = win32.ClassName(handle) == ChromeUiaReader.WindowClass
-                && UnicodeText.Strip(win32.Title(handle) ?? string.Empty).Length > 0;
-            if (!ours || browser)
+        return
+        [
+            .. win32.TopLevelWindows().SelectMany(IEnumerable<IUiaElement> (long handle) =>
             {
-                continue;
-            }
-
-            try
-            {
-                if (uia.ElementFromHandle(handle) is { } root)
+                var ours = win32.IsVisible(handle) && win32.ProcessIdOf(handle) == pid;
+                var browser = win32.ClassName(handle) == ChromeUiaReader.WindowClass
+                    && UnicodeText.Strip(win32.Title(handle) ?? string.Empty).Length > 0;
+                if (!ours || browser)
                 {
-                    found.AddRange(root.FindAll(UiaScope.Subtree, new UiaCondition(type)));
+                    return [];
                 }
-            }
-            catch (UiaException)
-            {
-                // The popup closed while it was read.
-            }
-        }
 
-        return found;
+                try
+                {
+                    if (uia.ElementFromHandle(handle) is { } root)
+                    {
+                        return [.. root.FindAll(UiaScope.Subtree, new UiaCondition(type))];
+                    }
+                }
+                catch (UiaException)
+                {
+                    // The popup closed while it was read.
+                }
+
+                return [];
+            }),
+        ];
     }
 
     /// <summary>The first open menu item whose stripped, lower-cased name is non-empty and matches.</summary>

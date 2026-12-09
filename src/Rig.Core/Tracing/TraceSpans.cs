@@ -53,18 +53,12 @@ public static class TraceSpans
     public static IReadOnlyList<FileSpan> Parse(string text, Action<string>? skipped = null, string source = "trace data")
     {
         ArgumentNullException.ThrowIfNull(text);
-        var spans = new List<FileSpan>();
-        var number = 0;
-        foreach (var line in UnicodeText.SplitLines(text))
-        {
-            number++;
-            if (UnicodeText.Strip(line).Length > 0)
-            {
-                spans.AddRange(Envelope(line, $"{source} line {number.ToString(CultureInfo.InvariantCulture)}", skipped));
-            }
-        }
-
-        return spans;
+        return
+        [
+            .. UnicodeText.SplitLines(text).SelectMany((line, index) => UnicodeText.Strip(line).Length > 0
+                ? Envelope(line, $"{source} line {(index + 1).ToString(CultureInfo.InvariantCulture)}", skipped)
+                : []),
+        ];
     }
 
     /// <summary>One copy per span: the complete one when both were written, otherwise the last.</summary>

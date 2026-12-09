@@ -114,7 +114,8 @@ public static partial class VaultYaml
     private static List<KeyValuePair<YamlValue, YamlValue>> Entries(Parser parser, Dictionary<string, YamlValue> anchors)
     {
         var entries = new List<KeyValuePair<YamlValue, YamlValue>>();
-        var merged = new List<YamlMap>();
+        // Each `<<` key's mappings, in the order the keys appear.
+        var merges = new List<IReadOnlyList<YamlMap>>();
         while (parser.MoveNext() && parser.Current is not MappingEnd)
         {
             var key = Build(parser, anchors);
@@ -128,19 +129,20 @@ public static partial class VaultYaml
             var value = Build(parser, anchors);
             if (key == new YamlString("<<"))
             {
-                merged.AddRange(value switch
+                IReadOnlyList<YamlMap> merge = value switch
                 {
                     YamlMap map => [map],
-                    YamlList list when list.Items.All(item => item is YamlMap) => list.Items.Cast<YamlMap>(),
+                    YamlList list when list.Items.All(item => item is YamlMap) => [.. list.Items.Cast<YamlMap>()],
                     _ => throw new VaultYamlException($"merge key '<<' needs a mapping or a sequence of mappings at {Where(valueAt)}"),
-                });
+                };
+                merges.Add(merge);
                 continue;
             }
 
             Put(entries, key, value, replace: true);
         }
 
-        foreach (var entry in merged.SelectMany(map => map.Entries))
+        foreach (var entry in merges.SelectMany(merge => merge).SelectMany(map => map.Entries))
         {
             Put(entries, entry.Key, entry.Value, replace: false);
         }

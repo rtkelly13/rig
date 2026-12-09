@@ -74,41 +74,40 @@ public sealed class RemoteAgentFiles(IProc proc)
     {
         ArgumentNullException.ThrowIfNull(owners);
         ArgumentNullException.ThrowIfNull(isRegistered);
-        var findings = new List<RemoteAgentFile>();
-        var unread = new List<string>();
-        foreach (var owner in owners)
+        // One owner, then one repository, at a time: each is a GitHub call.
+        var swept = await owners.ToAsyncEnumerable()
+            .SelectMany<string, Swept>(async (owner, token) => await SweepOwnerAsync(owner, isRegistered, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return new(
+            [.. swept.SelectMany(s => s.Findings).OrderBy(f => f.Repo, StringComparer.Ordinal).ThenBy(f => f.Path, StringComparer.Ordinal)],
+            [.. swept.Select(s => s.Unread).OfType<string>()]);
+    }
+
+    // One owner's repositories, each swept; an owner whose list cannot be read is one unread entry.
+    private async Task<IReadOnlyList<Swept>> SweepOwnerAsync(string owner, Func<string, bool> isRegistered, CancellationToken cancellationToken)
+    {
+        var repos = await ListOwnerReposAsync(owner, cancellationToken).ConfigureAwait(false);
+        if (repos is null)
         {
-            var repos = await ListOwnerReposAsync(owner, cancellationToken).ConfigureAwait(false);
-            if (repos is null)
-            {
-                unread.Add(owner);
-                continue;
-            }
-
-            foreach (var repo in repos)
-            {
-                if (repo.IsFork && !isRegistered(repo.NameWithOwner))
-                {
-                    continue;
-                }
-
-                if (repo.Branch.Length == 0)
-                {
-                    continue;
-                }
-
-                var paths = await DefaultBranchPathsAsync(repo.NameWithOwner, repo.Branch, cancellationToken).ConfigureAwait(false);
-                if (paths is null)
-                {
-                    unread.Add(repo.NameWithOwner);
-                    continue;
-                }
-
-                findings.AddRange(FindRedundant(paths).Select(path => new RemoteAgentFile(repo.NameWithOwner, path, repo.IsArchived)));
-            }
+            return [new Swept([], owner)];
         }
 
-        return new([.. findings.OrderBy(f => f.Repo, StringComparer.Ordinal).ThenBy(f => f.Path, StringComparer.Ordinal)], unread);
+        return await repos
+            .Where(repo => !(repo.IsFork && !isRegistered(repo.NameWithOwner)) && repo.Branch.Length > 0)
+            .ToAsyncEnumerable()
+            .Select<OwnerRepo, Swept>(async (repo, token) => await SweepRepoAsync(repo, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // One repository's redundant files, or the repository as unread when its tree cannot be read.
+    private async Task<Swept> SweepRepoAsync(OwnerRepo repo, CancellationToken cancellationToken)
+    {
+        var paths = await DefaultBranchPathsAsync(repo.NameWithOwner, repo.Branch, cancellationToken).ConfigureAwait(false);
+        return paths is null
+            ? new Swept([], repo.NameWithOwner)
+            : new Swept([.. FindRedundant(paths).Select(path => new RemoteAgentFile(repo.NameWithOwner, path, repo.IsArchived))], null);
     }
 
     private async Task<List<OwnerRepo>?> ListOwnerReposAsync(string owner, CancellationToken cancellationToken)
@@ -215,4 +214,7 @@ public sealed class RemoteAgentFiles(IProc proc)
         !node.ContainsKey(name) ? false : JsonShape.FieldBool(node, name);
 
     private sealed record OwnerRepo(string NameWithOwner, bool IsArchived, bool IsFork, string Branch);
+
+    // What sweeping one owner or repository found, and the owner or repository whose listing could not be read.
+    private sealed record Swept(IReadOnlyList<RemoteAgentFile> Findings, string? Unread);
 }

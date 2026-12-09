@@ -426,27 +426,20 @@ internal sealed partial class WrapupCommand(EstateHost host, Git git, IProc proc
     /// <summary>The targeting flags, handed to the background follower unchanged.</summary>
     internal static IReadOnlyList<string> FollowerArgs(Args args, string templateFile)
     {
-        List<string> argv = [args.Personal ? "--personal" : "--work"];
-        argv.AddRange(args.Repos.SelectMany(r => new[] { "--repo", r }));
-        if (args.All)
-        {
-            argv.Add("--all");
-        }
-
-        argv.AddRange(args.Worktrees.SelectMany(w => new[] { "--worktree", w }));
-        if (args.Children)
-        {
-            argv.Add("--children");
-        }
-
-        argv.AddRange(["--idle", args.Idle, "--max", args.Max.ToString(CultureInfo.InvariantCulture), "--wait", args.Wait]);
-        if (args.IncludeSettled)
-        {
-            argv.Add("--include-settled");
-        }
-
-        argv.AddRange(["--template", Path.GetFullPath(templateFile), "--apply"]);
-        return argv;
+        string[] all = args.All ? ["--all"] : [];
+        string[] children = args.Children ? ["--children"] : [];
+        string[] includeSettled = args.IncludeSettled ? ["--include-settled"] : [];
+        return
+        [
+            args.Personal ? "--personal" : "--work",
+            .. args.Repos.SelectMany(r => new[] { "--repo", r }),
+            .. all,
+            .. args.Worktrees.SelectMany(w => new[] { "--worktree", w }),
+            .. children,
+            "--idle", args.Idle, "--max", args.Max.ToString(CultureInfo.InvariantCulture), "--wait", args.Wait,
+            .. includeSettled,
+            "--template", Path.GetFullPath(templateFile), "--apply",
+        ];
     }
 
     /// <summary>The parsed flags of one run.</summary>

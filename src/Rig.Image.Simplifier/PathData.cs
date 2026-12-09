@@ -38,39 +38,7 @@ public static partial class PathData
             return [];
         }
 
-        var commands = new List<PathCommand>();
-        char? current = null;
-        var arguments = new List<double>();
-        foreach (Match match in TokenPattern().Matches(d))
-        {
-            if (match.Groups["cmd"].Success)
-            {
-                if (current is { } flushed)
-                {
-                    commands.AddRange(Split(flushed, arguments));
-                }
-
-                current = match.Groups["cmd"].Value[0];
-                arguments = [];
-                if (current is 'Z' or 'z')
-                {
-                    commands.Add(new PathCommand(current.Value, []));
-                    current = null;
-                }
-            }
-            else
-            {
-                current ??= 'M';
-                arguments.Add(double.Parse(match.Groups["num"].Value, CultureInfo.InvariantCulture));
-            }
-        }
-
-        if (current is { } last)
-        {
-            commands.AddRange(Split(last, arguments));
-        }
-
-        return commands;
+        return [.. Groups(d).SelectMany(group => Split(group.Command, group.Arguments))];
     }
 
     /// <summary>Splits path data into subpaths at each M or m.</summary>
@@ -109,6 +77,41 @@ public static partial class PathData
     public static string Serialize(IEnumerable<PathCommand> commands, int precision = 2)
     {
         return string.Join(' ', commands.Select(command => command.Serialize(precision)));
+    }
+
+    /// <summary>Each command letter with the numbers that follow it. A Z group always has no numbers.</summary>
+    private static IEnumerable<(char Command, List<double> Arguments)> Groups(string d)
+    {
+        char? current = null;
+        var arguments = new List<double>();
+        foreach (Match match in TokenPattern().Matches(d))
+        {
+            if (match.Groups["cmd"].Success)
+            {
+                if (current is { } flushed)
+                {
+                    yield return (flushed, arguments);
+                }
+
+                current = match.Groups["cmd"].Value[0];
+                arguments = [];
+                if (current is 'Z' or 'z')
+                {
+                    yield return (current.Value, arguments);
+                    current = null;
+                }
+            }
+            else
+            {
+                current ??= 'M';
+                arguments.Add(double.Parse(match.Groups["num"].Value, CultureInfo.InvariantCulture));
+            }
+        }
+
+        if (current is { } last)
+        {
+            yield return (last, arguments);
+        }
     }
 
     private static List<PathCommand> Split(char command, List<double> arguments)

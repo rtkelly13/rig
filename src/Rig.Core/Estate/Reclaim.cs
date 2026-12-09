@@ -139,27 +139,14 @@ public sealed class Reclaim(Git git, IDiskUsage disk) : IReconciler<ReclaimTarge
     {
         var trees = (await Worktree.ListAsync(git, repo, cancellationToken).ConfigureAwait(false)).Where(tree => !tree.IsMain).ToList();
         var worktrees = trees.Select(tree => PathResolution.Resolve(tree.Path)).ToHashSet(PathResolution.Comparer);
-        var entries = new List<Reclaimable>();
-        foreach (var category in Categories)
-        {
-            foreach (var name in category.Names)
-            {
-                foreach (var match in Matches(repo, name))
-                {
-                    if (category.MayHoldWorktrees)
-                    {
-                        entries.AddRange(await ExplodeTempAsync(match, worktrees, category, floor, cancellationToken).ConfigureAwait(false));
-                        continue;
-                    }
-
-                    var size = await disk.SizeAsync(match, cancellationToken).ConfigureAwait(false);
-                    if (size >= floor)
-                    {
-                        entries.Add(new Reclaimable(match, category.Name, size, category.Regenerate));
-                    }
-                }
-            }
-        }
+        // One match at a time, in category order: each is sized on disk.
+        var entries = await Categories
+            .SelectMany(category => category.Names.SelectMany(name => Matches(repo, name)).Select(match => (Category: category, Match: match)))
+            .ToAsyncEnumerable()
+            .SelectMany<(ReclaimCategory Category, string Match), Reclaimable>(async (item, token) =>
+                await MatchEntriesAsync(item.Match, worktrees, item.Category, floor, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
 
         // Registered worktrees outside the clone (an estate-level temp/, say) hold disk the clone answers for.
         var root = PathResolution.Resolve(repo);
@@ -416,34 +403,57 @@ public sealed class Reclaim(Git git, IDiskUsage disk) : IReconciler<ReclaimTarge
         HashSet<string> worktrees,
         ReclaimCategory category,
         long floor,
+        CancellationToken cancellationToken) =>
+        await Children(temp, directoriesOnly: false)
+            .ToAsyncEnumerable()
+            .SelectMany<string, Reclaimable>(async (child, token) =>
+                await TempChildEntriesAsync(child, worktrees, category, floor, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    private async Task<IReadOnlyList<Reclaimable>> TempChildEntriesAsync(
+        string child,
+        HashSet<string> worktrees,
+        ReclaimCategory category,
+        long floor,
         CancellationToken cancellationToken)
     {
-        var found = new List<Reclaimable>();
-        foreach (var child in Children(temp, directoriesOnly: false))
+        if (new FileInfo(child).LinkTarget is not null)
         {
-            if (new FileInfo(child).LinkTarget is not null)
-            {
-                continue;
-            }
-
-            var size = await disk.SizeAsync(child, cancellationToken).ConfigureAwait(false);
-            if (size < floor)
-            {
-                continue;
-            }
-
-            var resolved = PathResolution.Resolve(child);
-            var isTree = worktrees.Contains(resolved);
-            if (!isTree && worktrees.Any(tree => PathResolution.IsUnder(tree, resolved)))
-            {
-                // A folder of worktrees (temp/rig/<name>) goes one worktree at a time, each with its own guards.
-                found.AddRange(await ExplodeTempAsync(child, worktrees, category, floor, cancellationToken).ConfigureAwait(false));
-                continue;
-            }
-
-            found.Add(new Reclaimable(child, category.Name, size, isTree ? "git worktree add" : category.Regenerate, isTree));
+            return [];
         }
 
-        return found;
+        var size = await disk.SizeAsync(child, cancellationToken).ConfigureAwait(false);
+        if (size < floor)
+        {
+            return [];
+        }
+
+        var resolved = PathResolution.Resolve(child);
+        var isTree = worktrees.Contains(resolved);
+        if (!isTree && worktrees.Any(tree => PathResolution.IsUnder(tree, resolved)))
+        {
+            // A folder of worktrees (temp/rig/<name>) goes one worktree at a time, each with its own guards.
+            return await ExplodeTempAsync(child, worktrees, category, floor, cancellationToken).ConfigureAwait(false);
+        }
+
+        return [new Reclaimable(child, category.Name, size, isTree ? "git worktree add" : category.Regenerate, isTree)];
+    }
+
+    // One match in the clone: a temp/ folder is taken apart, anything else is one entry when it reaches the floor.
+    private async Task<IReadOnlyList<Reclaimable>> MatchEntriesAsync(
+        string match,
+        HashSet<string> worktrees,
+        ReclaimCategory category,
+        long floor,
+        CancellationToken cancellationToken)
+    {
+        if (category.MayHoldWorktrees)
+        {
+            return await ExplodeTempAsync(match, worktrees, category, floor, cancellationToken).ConfigureAwait(false);
+        }
+
+        var size = await disk.SizeAsync(match, cancellationToken).ConfigureAwait(false);
+        return size >= floor ? [new Reclaimable(match, category.Name, size, category.Regenerate)] : [];
     }
 }

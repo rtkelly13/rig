@@ -112,16 +112,10 @@ public static class WorkspaceRestore
             }
         }
 
-        var actions = RetireActions(plan);
-        actions.AddRange(execution.RenderActions());
+        List<string> planned = [.. RetireActions(plan), .. execution.RenderActions()];
         if (options.DryRun)
         {
-            if (targetIndex is null)
-            {
-                actions.AddRange(BackgroundApps.Planned(plan));
-            }
-
-            return actions;
+            return targetIndex is null ? [.. planned, .. BackgroundApps.Planned(plan)] : planned;
         }
 
         // CLI self-updates start up front so their runtime overlaps the restore instead of blocking each terminal.
@@ -168,20 +162,22 @@ public static class WorkspaceRestore
             previous = desktop.DesktopIndex;
         }
 
+        IReadOnlyList<string> fallbacks = [];
         if (run.Fallbacks.HasMissingPaths)
         {
             using (steps.Step("restore.missing_path_fallbacks"))
             {
-                actions.AddRange(port.OpenMissingPathFallbacks(run.Fallbacks, log));
+                fallbacks = port.OpenMissingPathFallbacks(run.Fallbacks, log);
             }
         }
 
+        IReadOnlyList<string> placed = [];
         if (secondPass.Count > 0)
         {
             var count = secondPass.Values.Sum(entries => entries.Count);
             using (steps.Step("restore.second_pass", tags: [new("entry.count", count)]))
             {
-                actions.AddRange(SecondPass(run, secondPass, count, targetIndex));
+                placed = SecondPass(run, secondPass, count, targetIndex);
             }
         }
         else
@@ -190,14 +186,16 @@ public static class WorkspaceRestore
         }
 
         // Only a full restore: restoring one desktop should not reach into apps the user may have opened on purpose.
+        IReadOnlyList<string> putAway = [];
         if (targetIndex is null && plan.Background.Count > 0)
         {
             using (steps.Step("restore.background_apps", tags: [new("app.count", plan.Background.Count)]))
             {
-                actions.AddRange(BackgroundApps.PutAway(run, invoking));
+                putAway = BackgroundApps.PutAway(run, invoking);
             }
         }
 
+        IReadOnlyList<string> returnToStart = [];
         if (startingDesktop is { } start)
         {
             bool returned;
@@ -207,13 +205,13 @@ public static class WorkspaceRestore
                 step.Set("desktop.confirmed", returned);
             }
 
-            actions.Add($"Return to starting desktop {start}");
+            returnToStart = [$"Return to starting desktop {start}"];
             log.Log($"Returned to starting desktop {start} ({(returned ? "confirmed" : "best-effort only")})");
         }
 
         steps.LogSummary();
         log.Log("Restore finished successfully");
-        return actions;
+        return [.. planned, .. fallbacks, .. placed, .. putAway, .. returnToStart];
     }
 
     // Retire switched-off desktops, top the count up, and return the starting desktop.

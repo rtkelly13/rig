@@ -257,19 +257,19 @@ public sealed class PressureReliefTests
         public Run(PressureReading? first, PressureReading? second, IEnumerable<RankedTab> tabs)
             : this(first, second)
         {
-            _tabs.AddRange(tabs);
+            _tabs = [.. tabs];
         }
 
         public Run(PressureReading? first, PressureReading? second, PressureReading? third, IEnumerable<RankedTab> tabs)
             : this(first, second, third)
         {
-            _tabs.AddRange(tabs);
+            _tabs = [.. tabs];
         }
 
         public Run(PressureReading? first, IEnumerable<RankedTab> tabs)
             : this(first)
         {
-            _tabs.AddRange(tabs);
+            _tabs = [.. tabs];
         }
 
         public ReliefOptions Options { get; init; } = new();

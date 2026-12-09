@@ -389,11 +389,9 @@ internal sealed class ShelveCommand(
         var chosen = all
             ? await clones(codeRoot(root), refresh, json, cancellationToken).ConfigureAwait(false)
             : [await oneClone(repo).ConfigureAwait(false)];
-        var rows = new List<ShelvedRow>();
-        foreach (var clone in chosen)
-        {
-            rows.AddRange(await RowsAsync(clone, prune, apply, cancellationToken).ConfigureAwait(false));
-        }
+        var rows = await chosen.ToAsyncEnumerable()
+            .SelectMany<string, ShelvedRow>(async (clone, token) => await RowsAsync(clone, prune, apply, token).ConfigureAwait(false))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var code = rows.Any(row => row.Pruned == false) ? 1 : 0; // a drop that was asked for and failed
         if (json)

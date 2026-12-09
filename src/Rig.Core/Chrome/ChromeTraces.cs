@@ -266,19 +266,20 @@ public static partial class ChromeTraces
     public static IReadOnlyList<TraceSpan> LoadSpans(string directory, DateOnly today, int? days = null, Action<string>? skipped = null)
     {
         var since = days is { } window ? today.AddDays(-window) : DateOnly.MinValue;
-        List<FileSpan> files = [];
-        foreach (var file in TraceFiles(directory).Where(file => file.Day >= since))
-        {
-            try
-            {
-                files.AddRange(TraceSpans.Parse(File.ReadAllText(file.Path, Encoding.UTF8), skipped, file.Path));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-
+        List<FileSpan> files = [.. TraceFiles(directory).Where(file => file.Day >= since).SelectMany(file => ReadSpans(file.Path, skipped))];
         return Choose(files, skipped);
+    }
+
+    private static IReadOnlyList<FileSpan> ReadSpans(string path, Action<string>? skipped)
+    {
+        try
+        {
+            return TraceSpans.Parse(File.ReadAllText(path, Encoding.UTF8), skipped, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     private static List<TraceSpan> Choose(IEnumerable<FileSpan> files, Action<string>? skipped)
@@ -454,7 +455,10 @@ public static partial class ChromeTraces
         ArgumentNullException.ThrowIfNull(summary);
         var rate = summary.SuccessRate is { } success ? $"{NumberText.Fixed(success * 100, 0)}%" : "-";
         var grouping = string.Join(", ", summary.Grouping.OrderByDescending(pair => pair.Value).Select(pair => $"{pair.Key} {pair.Value}"));
-        List<string> lines =
+        IEnumerable<string> blocks = summary.Blocks.Count > 0
+            ? ["  commonest blocks", .. summary.Blocks.Select(block => $"    {block.Count,4}  {block.Reason}")]
+            : [];
+        return
         [
             $"Last {days} days: {summary.Runs} runs, {summary.Completed} completed, {summary.Incomplete} incomplete",
             $"  success rate        {rate} ({summary.Ok}/{summary.Completed})",
@@ -463,14 +467,8 @@ public static partial class ChromeTraces
             $"p90 {Duration(Quantile(summary.Waits, 0.9))}",
             $"  run duration        median {Duration(Median(summary.Durations))}, p90 {Duration(Quantile(summary.Durations, 0.9))}",
             string.Create(CultureInfo.InvariantCulture, $"  tabs closed         {summary.Closed}"),
+            .. blocks,
         ];
-        if (summary.Blocks.Count > 0)
-        {
-            lines.Add("  commonest blocks");
-            lines.AddRange(summary.Blocks.Select(block => $"    {block.Count,4}  {block.Reason}"));
-        }
-
-        return lines;
     }
 
     internal static string? Str(IReadOnlyDictionary<string, object?> attributes, string key) =>

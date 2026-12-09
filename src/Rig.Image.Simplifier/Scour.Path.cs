@@ -58,7 +58,7 @@ internal static partial class Scour
 
                     break;
                 case 'A':
-                    ParseArcs(reader, data);
+                    data = [.. ParseArcs(reader).SelectMany(arc => arc)];
                     break;
                 default:
                     var pairs = char.ToUpperInvariant(command) switch
@@ -84,7 +84,7 @@ internal static partial class Scour
         return segments;
     }
 
-    private static void ParseArcs(PathTokenReader reader, List<ScourDecimal> arguments)
+    private static IEnumerable<ScourDecimal[]> ParseArcs(PathTokenReader reader)
     {
         while (reader.Current.IsNumber)
         {
@@ -105,7 +105,7 @@ internal static partial class Scour
             var sweep = reader.Flag();
             var x = reader.Coordinate();
             var y = reader.Coordinate();
-            arguments.AddRange([radiusX, radiusY, rotation, largeArc, sweep, x, y]);
+            yield return [radiusX, radiusY, rotation, largeArc, sweep, x, y];
         }
     }
 
@@ -434,7 +434,8 @@ internal static partial class Scour
             var newData = data;
             if (command == 'c')
             {
-                newData = [];
+                // The curves that are not straight lines run on from runStart, unbroken, until the next straight one.
+                var runStart = 0;
                 for (var i = 0; i < data.Count; i += 6)
                 {
                     // Relative, so the previous point is (0, 0) and the new one is (dx, dy).
@@ -445,19 +446,17 @@ internal static partial class Scour
                         : data[i + 1] == (dy / dx) * data[i] && data[i + 3] == (dy / dx) * data[i + 2];
                     if (straight)
                     {
-                        if (newData.Count > 0)
+                        if (i > runStart)
                         {
-                            result.Add(new ScourSegment(command, newData));
-                            newData = [];
+                            result.Add(new ScourSegment(command, data.GetRange(runStart, i - runStart)));
                         }
 
                         result.Add(new ScourSegment('l', [dx, dy]));
-                    }
-                    else
-                    {
-                        newData.AddRange(data.GetRange(i, 6));
+                        runStart = i + 6;
                     }
                 }
+
+                newData = data.GetRange(runStart, data.Count - runStart);
             }
 
             if (newData.Count > 0 || command is 'z' or 'Z')
@@ -475,59 +474,28 @@ internal static partial class Scour
     {
         if (mergeMoveLine)
         {
-            var merged = new List<ScourSegment>();
-            var previous = default(ScourSegment);
-            var hasPrevious = false;
-            foreach (var segment in path)
-            {
-                if (!hasPrevious)
-                {
-                    previous = segment;
-                    hasPrevious = true;
-                }
-                else if (segment.Command != 'm' && (segment.Command == previous.Command || (segment.Command == 'l' && previous.Command == 'm')))
-                {
-                    previous.Data.AddRange(segment.Data);
-                }
-                else
-                {
-                    merged.Add(previous);
-                    previous = segment;
-                }
-            }
-
-            merged.Add(previous);
-            return merged;
+            return [.. MergeRuns(path, 0, (head, segment) => segment.Command != 'm' && (segment.Command == head.Command || (segment.Command == 'l' && head.Command == 'm')))];
         }
 
-        var result = new List<ScourSegment> { path[0] };
-        var pending = default(ScourSegment);
-        var hasPending = false;
-        foreach (var segment in path.Skip(1))
+        // The first segment stands alone.
+        return [path[0], .. MergeRuns(path, 1, (head, segment) => segment.Command == head.Command && segment.Command != 'm')];
+    }
+
+    // Splits the path, from `start`, into runs of a head segment and the segments after it that join it, and writes each run as one
+    // segment: the head's command with every run member's numbers in order. A head that nothing joins is kept as it is.
+    private static IEnumerable<ScourSegment> MergeRuns(List<ScourSegment> path, int start, Func<ScourSegment, ScourSegment, bool> joins)
+    {
+        var head = start;
+        for (var index = start + 1; index <= path.Count; index++)
         {
-            if (hasPending && (segment.Command != pending.Command || segment.Command == 'm'))
+            if (index == path.Count || !joins(path[head], path[index]))
             {
-                result.Add(pending);
-                hasPending = false;
-            }
-
-            if (hasPending && segment.Command == pending.Command && segment.Command != 'm')
-            {
-                pending.Data.AddRange(segment.Data);
-            }
-            else
-            {
-                pending = segment;
-                hasPending = true;
+                yield return index - head == 1
+                    ? path[head]
+                    : new ScourSegment(path[head].Command, [.. path.GetRange(head, index - head).SelectMany(segment => segment.Data)]);
+                head = index;
             }
         }
-
-        if (hasPending)
-        {
-            result.Add(pending);
-        }
-
-        return result;
     }
 
     private static List<ScourSegment> ToShorthands(List<ScourSegment> path)
@@ -540,28 +508,27 @@ internal static partial class Scour
             {
                 case 'l':
                     {
-                        var run = new List<ScourDecimal>();
+                        // The pairs that are neither vertical nor horizontal run on from runStart, unbroken, until the next one that is.
+                        var runStart = 0;
                         for (var i = 0; i < data.Count; i += 2)
                         {
                             if (data[i].IsZero)
                             {
-                                FlushRun(result, ref command, run, advance: false);
+                                FlushRun(result, ref command, data.GetRange(runStart, i - runStart), advance: false);
                                 result.Add(new ScourSegment('v', [data[i + 1]]));
+                                runStart = i + 2;
                             }
                             else if (data[i + 1].IsZero)
                             {
-                                FlushRun(result, ref command, run, advance: false);
+                                FlushRun(result, ref command, data.GetRange(runStart, i - runStart), advance: false);
                                 result.Add(new ScourSegment('h', [data[i]]));
-                            }
-                            else
-                            {
-                                run.AddRange(data.GetRange(i, 2));
+                                runStart = i + 2;
                             }
                         }
 
-                        if (run.Count > 0)
+                        if (runStart < data.Count)
                         {
-                            result.Add(new ScourSegment('l', run));
+                            result.Add(new ScourSegment('l', data.GetRange(runStart, data.Count - runStart)));
                         }
 
                         break;
@@ -569,29 +536,27 @@ internal static partial class Scour
 
                 case 'm':
                     {
-                        // The implied relative linetos after the moveto.
-                        var run = new List<ScourDecimal> { data[0], data[1] };
+                        // The implied relative linetos after the moveto. The run starts with the moveto's own pair.
+                        var runStart = 0;
                         for (var i = 2; i < data.Count; i += 2)
                         {
                             if (data[i].IsZero)
                             {
-                                FlushRun(result, ref command, run, advance: true);
+                                FlushRun(result, ref command, data.GetRange(runStart, i - runStart), advance: true);
                                 result.Add(new ScourSegment('v', [data[i + 1]]));
+                                runStart = i + 2;
                             }
                             else if (data[i + 1].IsZero)
                             {
-                                FlushRun(result, ref command, run, advance: true);
+                                FlushRun(result, ref command, data.GetRange(runStart, i - runStart), advance: true);
                                 result.Add(new ScourSegment('h', [data[i]]));
-                            }
-                            else
-                            {
-                                run.AddRange(data.GetRange(i, 2));
+                                runStart = i + 2;
                             }
                         }
 
-                        if (run.Count > 0)
+                        if (runStart < data.Count)
                         {
-                            result.Add(new ScourSegment(command, run));
+                            result.Add(new ScourSegment(command, data.GetRange(runStart, data.Count - runStart)));
                         }
 
                         break;
@@ -620,8 +585,7 @@ internal static partial class Scour
             return;
         }
 
-        result.Add(new ScourSegment(advance ? command : 'l', [.. run]));
-        run.Clear();
+        result.Add(new ScourSegment(advance ? command : 'l', run));
         if (advance)
         {
             command = 'l';
@@ -639,31 +603,28 @@ internal static partial class Scour
             controlY = previous[^1] - previous[^3];
         }
 
-        var run = new List<ScourDecimal>();
+        // The curves that cannot be smooth run on from runStart, unbroken, until the next one that can.
+        var runStart = 0;
         for (var i = 0; i < data.Count; i += 6)
         {
             if (controlX == data[i] && controlY == data[i + 1])
             {
-                if (run.Count > 0)
+                if (i > runStart)
                 {
-                    result.Add(new ScourSegment('c', [.. run]));
-                    run.Clear();
+                    result.Add(new ScourSegment('c', data.GetRange(runStart, i - runStart)));
                 }
 
                 result.Add(new ScourSegment('s', data.GetRange(i + 2, 4)));
-            }
-            else
-            {
-                run.AddRange(data.GetRange(i, 6));
+                runStart = i + 6;
             }
 
             controlX = data[i + 4] - data[i + 2];
             controlY = data[i + 5] - data[i + 3];
         }
 
-        if (run.Count > 0)
+        if (runStart < data.Count)
         {
-            result.Add(new ScourSegment('c', run));
+            result.Add(new ScourSegment('c', data.GetRange(runStart, data.Count - runStart)));
         }
     }
 
@@ -671,31 +632,28 @@ internal static partial class Scour
     {
         ScourDecimal controlX = 0;
         ScourDecimal controlY = 0;
-        var run = new List<ScourDecimal>();
+        // The quadratics that cannot be smooth run on from runStart, unbroken, until the next one that can.
+        var runStart = 0;
         for (var i = 0; i < data.Count; i += 4)
         {
             if (controlX == data[i] && controlY == data[i + 1])
             {
-                if (run.Count > 0)
+                if (i > runStart)
                 {
-                    result.Add(new ScourSegment('q', [.. run]));
-                    run.Clear();
+                    result.Add(new ScourSegment('q', data.GetRange(runStart, i - runStart)));
                 }
 
                 result.Add(new ScourSegment('t', data.GetRange(i + 2, 2)));
-            }
-            else
-            {
-                run.AddRange(data.GetRange(i, 4));
+                runStart = i + 4;
             }
 
             controlX = data[i + 2] - data[i];
             controlY = data[i + 3] - data[i + 1];
         }
 
-        if (run.Count > 0)
+        if (runStart < data.Count)
         {
-            result.Add(new ScourSegment('q', run));
+            result.Add(new ScourSegment('q', data.GetRange(runStart, data.Count - runStart)));
         }
     }
 

@@ -19,25 +19,24 @@ public sealed class VaultGraphOracleTests
     [Fact]
     public async Task Runs_every_recorded_graph_command_as_recorded()
     {
-        var mismatches = new List<string>();
-        foreach (var node in JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Vault", "graph-oracle.json"), TestContext.Current.CancellationToken))!.AsArray())
-        {
-            var oracle = node!.AsObject();
-            if ((oracle["posix_only"]!.GetValue<bool>() && OperatingSystem.IsWindows()) || oracle["name"]!.GetValue<string>() == "strict")
+        var runs = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Vault", "graph-oracle.json"), TestContext.Current.CancellationToken))!.AsArray()
+            .Select(node => node!.AsObject())
+            .Where(oracle => !((oracle["posix_only"]!.GetValue<bool>() && OperatingSystem.IsWindows()) || oracle["name"]!.GetValue<string>() == "strict"))
+            .SelectMany(oracle =>
             {
-                continue;
-            }
-
-            var files = oracle["files"]!.AsArray();
-            var originals = files
-                .Select(f => f!.AsObject())
-                .Where(f => f["b64"] is not null)
-                .ToDictionary(f => f["path"]!.GetValue<string>(), f => Convert.FromBase64String(f["b64"]!.GetValue<string>()), StringComparer.Ordinal);
-            foreach (var run in oracle["runs"]!.AsArray().Select(r => r!.AsObject()))
-            {
-                mismatches.AddRange(await Run($"{oracle["name"]} {run["op"]}", files, originals, run));
-            }
-        }
+                var files = oracle["files"]!.AsArray();
+                var originals = files
+                    .Select(f => f!.AsObject())
+                    .Where(f => f["b64"] is not null)
+                    .ToDictionary(f => f["path"]!.GetValue<string>(), f => Convert.FromBase64String(f["b64"]!.GetValue<string>()), StringComparer.Ordinal);
+                return oracle["runs"]!.AsArray()
+                    .Select(r => r!.AsObject())
+                    .Select(run => (Label: $"{oracle["name"]} {run["op"]}", Files: files, Originals: originals, Recorded: run));
+            });
+        var mismatches = await runs.ToAsyncEnumerable()
+            .SelectMany<(string Label, JsonArray Files, Dictionary<string, byte[]> Originals, JsonObject Recorded), string>(
+                async (run, _) => await Run(run.Label, run.Files, run.Originals, run.Recorded))
+            .ToListAsync(TestContext.Current.CancellationToken);
 
         Assert.True(mismatches.Count == 0, $"{mismatches.Count} difference(s) from the recording:\n{string.Join('\n', mismatches.Take(60))}");
     }
@@ -50,33 +49,38 @@ public sealed class VaultGraphOracleTests
         try
         {
             VaultLintOracleTests.Materialize(root, files);
-            var differences = new List<string>();
-            var pass = 0;
-            foreach (var expected in run["passes"]!.AsArray().Select(p => p!.AsObject()))
-            {
-                var at = $"{label} pass {++pass}";
-                var said = new List<string>();
-                var graph = new VaultGraph(root, said.Add, new ObsidianOrphans(new FakeProc(), Path.Combine(parent, "home")));
-                JsonNode? result = op switch
-                {
-                    "links-list" => Report(graph.ListLinks()),
-                    "links-fix" => graph.FixLinks() is var f ? new JsonObject { ["broken_found"] = f.BrokenFound, ["fixed"] = f.Fixed } : null,
-                    "orphans-list" => new JsonArray([.. (await graph.ListOrphansAsync()).Select(o => JsonValue.Create(o))]),
-                    "orphans-link" => await graph.LinkOrphansAsync() is var l ? new JsonObject { ["orphans_found"] = l.OrphansFound, ["linked"] = l.Linked } : null,
-                    _ => await graph.RootHubsAsync() is var h ? new JsonObject { ["hubs_created"] = h.HubsCreated, ["links_added"] = h.LinksAdded } : null,
-                };
-
-                differences.AddRange(Result(at, result, expected["result"]));
-                differences.AddRange(Multiset($"{at} log", said, [.. expected["log"]!.AsArray().Select(l => Unmarked(l!.GetValue<string>()))]));
-                differences.AddRange(After(at, root, originals, expected["after"]!.AsObject(), lineEndingsKept: op == "links-fix"));
-            }
-
-            return differences;
+            // Passes run in order on the same copy, each compared before the next one changes it.
+            return await run["passes"]!.AsArray()
+                .Select((p, index) => (At: $"{label} pass {index + 1}", Expected: p!.AsObject()))
+                .ToAsyncEnumerable()
+                .SelectMany<(string At, JsonObject Expected), string>(async (pass, _) => await Pass(pass.At, parent, root, op, originals, pass.Expected))
+                .ToListAsync(TestContext.Current.CancellationToken);
         }
         finally
         {
             Directory.Delete(parent, recursive: true);
         }
+    }
+
+    private static async Task<List<string>> Pass(string at, string parent, string root, string op, Dictionary<string, byte[]> originals, JsonObject expected)
+    {
+        var said = new List<string>();
+        var graph = new VaultGraph(root, said.Add, new ObsidianOrphans(new FakeProc(), Path.Combine(parent, "home")));
+        JsonNode? result = op switch
+        {
+            "links-list" => Report(graph.ListLinks()),
+            "links-fix" => graph.FixLinks() is var f ? new JsonObject { ["broken_found"] = f.BrokenFound, ["fixed"] = f.Fixed } : null,
+            "orphans-list" => new JsonArray([.. (await graph.ListOrphansAsync()).Select(o => JsonValue.Create(o))]),
+            "orphans-link" => await graph.LinkOrphansAsync() is var l ? new JsonObject { ["orphans_found"] = l.OrphansFound, ["linked"] = l.Linked } : null,
+            _ => await graph.RootHubsAsync() is var h ? new JsonObject { ["hubs_created"] = h.HubsCreated, ["links_added"] = h.LinksAdded } : null,
+        };
+
+        return
+        [
+            .. Result(at, result, expected["result"]),
+            .. Multiset($"{at} log", said, [.. expected["log"]!.AsArray().Select(l => Unmarked(l!.GetValue<string>()))]),
+            .. After(at, root, originals, expected["after"]!.AsObject(), lineEndingsKept: op == "links-fix"),
+        ];
     }
 
     private static JsonObject Report(LinkReport report) => new()
