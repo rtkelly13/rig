@@ -2,9 +2,12 @@ using Rig.Web.TestSupport;
 
 namespace Rig.Web.Tests;
 
-/// <summary>The Asset Studio's template, stylesheet and script keep the structure the pages and the design system rely on.</summary>
+/// <summary>The legacy operations view's template, stylesheet and script keep the structure the page and the design system rely on.</summary>
 public sealed class FrontendAssetsTests
 {
+    private static readonly string[] HostEndpoints = ["/api/estate", "/api/status", "/api/db/backup", "/api/dev/mtime"];
+    private static readonly string[] StudioEndpoints = ["/api/projects", "/api/diff", "/api/snapshot", "RIG_ASSET_STUDIO_URL", "workbench"];
+
     [Fact]
     public void Index_html_has_the_expected_structure_and_design_system_tokens()
     {
@@ -12,16 +15,11 @@ public sealed class FrontendAssetsTests
 
         // The midnight theme and the bracketed headers.
         Assert.Contains("data-theme=\"midnight\"", content, StringComparison.Ordinal);
-        Assert.Contains("id=\"view-workbench\"", content, StringComparison.Ordinal);
-        Assert.Contains("[ REFERENCE_SEQUENCE ]", content, StringComparison.Ordinal);
-        Assert.Contains("[ PRODUCTION_CUTS ]", content, StringComparison.Ordinal);
-        Assert.Contains("[ VARIATIONS_&_SNAPSHOTS ]", content, StringComparison.Ordinal);
+        Assert.Contains("id=\"view-estate\"", content, StringComparison.Ordinal);
+        Assert.Contains("id=\"estate-grid\"", content, StringComparison.Ordinal);
 
-        // The agent feedback console was removed for a pure visual comparison focus.
-        Assert.DoesNotContain("AGENT_FEEDBACK_CONSOLE", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"feedback-notes\"", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"btn-copy-prompt\"", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"btn-save-feedback\"", content, StringComparison.Ordinal);
+        // The asset studio workbench went with image-drift's API.
+        Assert.DoesNotContain("id=\"view-workbench\"", content, StringComparison.Ordinal);
 
         // Linkage to the vendored design system and the custom studio styles.
         Assert.Contains("href=\"/static/app_assets/app.css\"", content, StringComparison.Ordinal);
@@ -29,11 +27,9 @@ public sealed class FrontendAssetsTests
         Assert.Contains("src=\"/static/app_assets/app.js\"", content, StringComparison.Ordinal);
         Assert.Contains("id=\"legacy-workspace\" hidden", content, StringComparison.Ordinal);
 
-        // Comparison modes and controls.
-        Assert.Contains("id=\"mode-side-by-side\"", content, StringComparison.Ordinal);
-        Assert.Contains("id=\"mode-split-slider\"", content, StringComparison.Ordinal);
-        Assert.Contains("id=\"mode-diff-heatmap\"", content, StringComparison.Ordinal);
-        Assert.Contains("id=\"btn-quick-snapshot\"", content, StringComparison.Ordinal);
+        // Operations controls.
+        Assert.Contains("id=\"btn-backup-db\"", content, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-refresh-estate\"", content, StringComparison.Ordinal);
         Assert.Contains("id=\"studio-status\"", content, StringComparison.Ordinal);
     }
 
@@ -54,19 +50,12 @@ public sealed class FrontendAssetsTests
     }
 
     [Fact]
-    public void Studio_js_defines_the_expected_endpoints_and_modes_and_drops_the_feedback_console()
+    public void Studio_js_calls_only_the_hosts_own_endpoints()
     {
         var content = Read("studio.js");
 
-        foreach (var expected in new[] { "/api/projects", "/api/diff", "/api/snapshot", "side-by-side", "split-slider", "diff-heatmap", "updateSliderPosition", "applyZoom" })
-        {
-            Assert.Contains(expected, content, StringComparison.Ordinal);
-        }
-
-        foreach (var removed in new[] { "buildPrompt", "dom.btnCopyPrompt", "dom.btnSaveFeedback" })
-        {
-            Assert.DoesNotContain(removed, content, StringComparison.Ordinal);
-        }
+        Assert.All(HostEndpoints, expected => Assert.Contains(expected, content, StringComparison.Ordinal));
+        Assert.All(StudioEndpoints, removed => Assert.DoesNotContain(removed, content, StringComparison.Ordinal));
     }
 
     private static string Read(string name)

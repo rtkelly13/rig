@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Rig.Image.Tests;
 
-/// <summary>The frozen Python simplifier oracle (tools/image-drift/oracle/dump_oracle.py --simplifier-out).</summary>
+/// <summary>The frozen Python simplifier oracle (image_drift's oracle/dump_oracle.py, deleted with the Python; see git history --simplifier-out).</summary>
 internal static class SimplifierOracleFixture
 {
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "SimplifierOracle");

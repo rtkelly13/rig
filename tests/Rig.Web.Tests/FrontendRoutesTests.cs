@@ -44,8 +44,6 @@ public sealed class FrontendRoutesTests : IAsyncLifetime
     [InlineData("/")]
     [InlineData("/index.html")]
     [InlineData("/estate")]
-    [InlineData("/studio")]
-    [InlineData("/optical")]
     [InlineData("/triage")]
     [InlineData("/ops")]
     [InlineData("/triage/inbox/owner/repo/1")]

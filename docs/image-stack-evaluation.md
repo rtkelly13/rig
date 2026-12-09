@@ -1,9 +1,9 @@
 # Image stack evaluation
 
 The measurements behind [ADR 0024](adr/0024-image-pipeline-in-csharp.md), which decided to port `image_drift` to C#
-with two renderers that cross-check each other. The harness is
-[`experiments/image-stack-eval/`](../experiments/image-stack-eval/README.md); every number below is in its generated
-[`results/results.md`](../experiments/image-stack-eval/results/results.md).
+with two renderers that cross-check each other. The harness was `experiments/image-stack-eval/`, deleted with
+`image_drift` once the port absorbed it (ADR 0024 item 6; it is in git history). Every number below is in its
+generated [results](image-stack-evaluation-results.md).
 
 ## Results
 
@@ -51,11 +51,11 @@ flag set and a different output, so it is not a drop-in. Windows x64 execution w
 
 ## Where the size split comes from
 
-The measurements behind the split: the macOS report in `results/results.md` has parquet favicon.16 at 0.5977 mean
+The measurements behind the split: the macOS report in [the results](image-stack-evaluation-results.md) has parquet favicon.16 at 0.5977 mean
 abs and 13.67% differing pixels, inside the thresholds below, so the favicon exception is a policy choice for small
 cuts rather than a threshold breach measured there. A 1.43 mean abs figure for parquet favicon.16 (with more than
 20% differing pixels at 16 and 32 px) was quoted from Linux and Windows runs that are not recorded in
-`results.md`. At 180 px on Linux and Windows parquet differs on 24.1% of pixels with mean abs inside its limit.
+the results. At 180 px on Linux and Windows parquet differs on 24.1% of pixels with mean abs inside its limit.
 Neither is a visible fault, and neither flips a verdict.
 
 ## The evaluation's recommendation

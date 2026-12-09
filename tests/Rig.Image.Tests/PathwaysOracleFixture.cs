@@ -1,6 +1,6 @@
 namespace Rig.Image.Tests;
 
-/// <summary>The frozen Python pathways oracle (tools/image-drift/oracle/dump_oracle.py --pathways-out) and the repository files it was taken from.</summary>
+/// <summary>The frozen Python pathways oracle (image_drift's oracle/dump_oracle.py, deleted with the Python; see git history --pathways-out) and the repository files it was taken from.</summary>
 internal static class PathwaysOracleFixture
 {
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "PathwaysOracle");
