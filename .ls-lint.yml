@@ -72,5 +72,6 @@ ignore:
   # Explicit repository exceptions:
   - config/obs/install.sh
   - mcp_server_wrapper.sh
-  - tools/image-drift
-  - experiments/image-stack-eval/reference
+  - tools/image-drift/**/*.py
+  - tools/image-drift/**/*.pyi
+  - experiments/image-stack-eval/reference/**/*.py
