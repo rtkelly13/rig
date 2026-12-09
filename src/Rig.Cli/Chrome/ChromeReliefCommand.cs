@@ -58,7 +58,7 @@ internal sealed class ChromeReliefCommand(
         maxCloses.Validators.Add(result => Range(result, maxCloses, 1, 200));
         var batch = new Option<int>("--batch") { Description = "Tabs closed between two memory readings.", DefaultValueFactory = _ => defaults.BatchSize };
         batch.Validators.Add(result => Range(result, batch, 1, 50));
-        var settleSeconds = new Option<int>("--settle-seconds") { Hidden = true, DefaultValueFactory = _ => DefaultSettleSeconds };
+        var settleSeconds = new Option<int>("--settle-seconds") { Description = "Seconds to wait between a batch and the next memory reading.", Hidden = true, DefaultValueFactory = _ => DefaultSettleSeconds };
         settleSeconds.Validators.Add(result => Range(result, settleSeconds, 0, 120));
         foreach (var option in new Option[] { dryRun, profile, noGithub, unattended, start, target, maxTier, maxCloses, batch, settleSeconds })
         {

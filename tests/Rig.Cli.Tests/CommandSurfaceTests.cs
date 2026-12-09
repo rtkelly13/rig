@@ -25,9 +25,10 @@ public sealed class CommandSurfaceTests
     {
         var commands = CommandSurface.Read(Clean());
 
-        Assert.Equal(["group", "group list", "solo"], commands.Select(c => c.Path));
-        Assert.False(commands[0].Runs);
-        var option = Assert.Single(commands[1].Options);
+        Assert.Equal(["", "group", "group list", "solo"], commands.Select(c => c.Path));
+        Assert.Contains(commands[0].Options, option => option is { Name: "--help", BuiltIn: true });
+        Assert.False(commands[1].Runs);
+        var option = Assert.Single(commands[2].Options);
         Assert.Equal(("--json", "-j", "Print JSON."), (option.Name, Assert.Single(option.Aliases), option.Description));
     }
 
@@ -39,6 +40,7 @@ public sealed class CommandSurfaceTests
     {
         var bad = Runs("Bad_Name", string.Empty);
         bad.Options.Add(new Option<bool>("--NoDescription"));
+        bad.Options.Add(new Option<bool>("--hidden") { Hidden = true });
         bad.Aliases.Add("solo");
         var root = new RootCommand("root") { bad, Runs("solo", "Alone."), new Command("empty", "Nothing here.") };
 
@@ -49,6 +51,7 @@ public sealed class CommandSurfaceTests
                 ("Bad_Name", "command-description"),
                 ("Bad_Name", "command-name"),
                 ("Bad_Name", "option-description"),
+                ("Bad_Name", "option-description"),
                 ("Bad_Name", "option-name"),
                 ("solo", "name-collision"),
                 ("empty", "dead-end"),
@@ -57,12 +60,23 @@ public sealed class CommandSurfaceTests
     }
 
     [Fact]
+    public void Options_the_root_declares_are_checked()
+    {
+        var root = new RootCommand("root") { Runs("solo", "Alone.") };
+        root.Options.Add(new Option<bool>("--Loud"));
+
+        Assert.Equal(["option-description", "option-name"], CommandSurface.Check(CommandSurface.Read(root)).Select(f => f.Rule));
+    }
+
+    [Fact]
     public void Json_and_tree_render_every_command()
     {
         var commands = CommandSurface.Read(Clean());
 
         using var json = JsonDocument.Parse(CommandSurface.ToJson(commands));
-        Assert.Equal("group list", json.RootElement[1].GetProperty("path").GetString());
-        Assert.Equal(["group (group)  A group.", "  list  List things.", "      --json, -j  Print JSON.", "solo  Alone."], CommandSurface.ToTree(commands));
+        Assert.Equal("group list", json.RootElement[2].GetProperty("path").GetString());
+        Assert.Equal(
+            ["  group (group)  A group.", "    list  List things.", "        --json, -j  Print JSON.", "  solo  Alone."],
+            CommandSurface.ToTree(commands).Where(line => !line.StartsWith("rig", StringComparison.Ordinal) && !line.StartsWith("    --", StringComparison.Ordinal)));
     }
 }
