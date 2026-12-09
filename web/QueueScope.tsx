@@ -21,6 +21,8 @@ export function QueueScope({ route, entries }: { route: Route; entries: Entry[] 
         onValueChange={(value) => {
           const query = new URLSearchParams(route.query);
           query.delete('repo');
+          // A repository scope hides the Organisation filter, so an org it does not belong to would empty the queue.
+          if (value !== 'all') query.delete('org');
           navigate(queueUrl(route.page as QueueView, value === 'all' ? '' : value, query));
         }}
       />
