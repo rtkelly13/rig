@@ -2,7 +2,7 @@ using Rig.Image;
 
 namespace Rig.Cli.Image;
 
-/// <summary>A brand project the explore commands work on, with the files they read.</summary>
+/// <summary>A brand project the image commands work on, with the files they read.</summary>
 /// <param name="Name">The canonical project key.</param>
 /// <param name="Svg">The committed master SVG.</param>
 /// <param name="Reference">The approved reference raster.</param>
@@ -10,6 +10,12 @@ internal sealed record ImageProject(string Name, string Svg, string Reference)
 {
     /// <summary>The feature boxes this project's drift score weights.</summary>
     public IReadOnlyList<FeatureBox> Regions => FeatureRegions.For(Name);
+
+    /// <summary>The committed small-size mark that <c>favicon*</c> cuts come from, beside the master.</summary>
+    public string Favicon => Path.Join(Path.GetDirectoryName(Svg), "favicon.svg");
+
+    /// <summary>The folder holding <c>production-cuts.csv</c> and the cuts it declares.</summary>
+    public string Cuts => Path.Join(Path.GetDirectoryName(Svg), "production-cuts");
 }
 
 /// <summary>Resolves project keys and aliases the way image_drift's <c>resolve_project</c> does.</summary>
