@@ -27,6 +27,7 @@ rig jobs install
 | [startup-and-display-guard.md](startup-and-display-guard.md) | Restore at sign-in, and keeping windows in place across monitor drop-outs and sleep |
 | [design.md](design.md) | Why the plan is curated rather than inferred, and the current machine layout |
 | [runtime.md](runtime.md) | The pinned copy the scheduled tasks run from: install, status, rollback |
+| [runtime-startup-cost.md](runtime-startup-cost.md) | What JIT, ReadyToRun and NativeAOT cost the background copy per tick; why it is ReadyToRun, not NativeAOT |
 | [work-items.md](work-items.md) | `work list`: branches, worktrees, PRs and Claude sessions joined per repo and branch, and its JSON schema |
 | [chrome-tabs-uia.md](chrome-tabs-uia.md) | `chrome-tabs list/prune`: reading and closing Chrome tabs through UI Automation |
 | [chrome-tab-groups.md](chrome-tab-groups.md) | How Chrome tabs are grouped, organised and saved |
