@@ -25,7 +25,7 @@ public sealed class GovernanceChecksCommandTests : IDisposable
         Policy("""{"defaults": {"required_checks": ["ci"]}}""");
         _ = _proc.Answer(new Ran(0, $"{Origin}\n", string.Empty), "git", "remote", "get-url", "origin")
             .Answer(new Ran(0, $"{Slug}\n", string.Empty), "gh", "repo", "view")
-            .Answer(new Ran(0, $$"""{"nameWithOwner": "{{Slug}}", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty), "gh", "repo", "view", Origin, "--json", "nameWithOwner,viewerPermission,isFork")
+            .Answer(new Ran(0, $$"""{"nameWithOwner": "{{Slug}}", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty), "gh", "repo", "view", Origin, "--json", "nameWithOwner,viewerPermission,isFork,visibility")
             .Answer(new Ran(0, string.Empty, string.Empty), "git", "fetch")
             .Answer(new Ran(0, "origin/HEAD -> origin/main\norigin/main\norigin/feat\norigin/stray\n", string.Empty), "git", "branch", "-r")
             .Answer(new Ran(0, """[{"number": 3, "headRefName": "feat"}]""", string.Empty), "gh", "pr", "list", "--state", "merged")

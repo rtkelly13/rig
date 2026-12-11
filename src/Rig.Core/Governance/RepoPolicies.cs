@@ -294,6 +294,9 @@ public sealed class RepoPolicies
     /// <summary>The licence the repo keyed <paramref name="key"/> should carry (<c>license</c>, a string or <c>{"type": …}</c>), else <c>MIT</c>.</summary>
     public string LicenseType(string key) => Resolve(key, layer => layer.License, identity: true) is { Length: > 0 } license ? license : "MIT";
 
+    /// <summary>Whether the repo keyed <paramref name="key"/> is declared as a fork or derived project whose upstream copyright notice must be retained.</summary>
+    public bool IsForkLicense(string key) => Resolve(key, layer => layer.LicenseFork, identity: true) == "true";
+
     /// <summary>The default branch the repo keyed <paramref name="key"/> should have (<c>expected_base_branch</c>), else <c>main</c>.</summary>
     public string ExpectedBaseBranch(string key) => Resolve(key, layer => layer.ExpectedBaseBranch) is { Length: > 0 } branch ? branch : "main";
 
@@ -625,6 +628,8 @@ public sealed class RepoPolicies
 
         public string? License { get; init; }
 
+        public string? LicenseFork { get; init; }
+
         public BranchCleanupRules? BranchCleanup { get; init; }
 
         public ScriptBanRules? ScriptBan { get; init; }
@@ -651,6 +656,7 @@ public sealed class RepoPolicies
                 CopyrightHolder = layer.CopyrightHolder,
                 ContactEmail = layer.ContactEmail,
                 License = LicenseOf(layer.License),
+                LicenseFork = layer.License?.Fork is { } fork ? (fork ? "true" : "false") : null,
                 BranchCleanup = CleanupOf(layer.BranchCleanup),
                 ScriptBan = ScriptBanOf(layer.ScriptBan),
                 Vercel = layer.Vercel is { } vercel

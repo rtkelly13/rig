@@ -3,6 +3,7 @@ using System.CommandLine;
 using System.Text.Json.Nodes;
 using Rig.Cli.Rendering;
 using Rig.Cli.Workspace;
+using Rig.Core.Config;
 using Rig.Core.Governance;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
@@ -21,13 +22,14 @@ internal sealed partial class GovernanceCommand
         var audit = new Option<bool>("--audit") { Description = "Audit license without mutating" };
         var enforce = new Option<bool>("--enforce") { Description = "Write/update canonical LICENSE file" };
         var spdx = new Option<bool>("--spdx") { Description = "Scan source files for SPDX headers" };
+        var deps = new Option<bool>("--deps") { Description = "Also audit dependency licences against config/license_policy.json" };
         var type = new Option<string?>("--type", "-t") { Description = "Expected license type (MIT, Apache-2.0, BSD-3-Clause, Unlicense)" };
         var holder = new Option<string?>("--holder") { Description = "Expected copyright holder" };
         var org = OrgOption();
         var all = AllOption();
-        var command = new Command("license", "Audits and enforces canonical open source licenses and SPDX headers.") { path, audit, enforce, spdx, type, holder, org, all };
+        var command = new Command("license", "Audits and enforces canonical open source licenses and SPDX headers.") { path, audit, enforce, spdx, deps, type, holder, org, all };
         command.SetAction((parsed, cancellationToken) => LicenseAsync(
-            new(parsed.GetValue(path), parsed.GetValue(audit), parsed.GetValue(enforce), parsed.GetValue(spdx), parsed.GetValue(type), parsed.GetValue(holder), parsed.GetValue(org), parsed.GetValue(all)),
+            new(parsed.GetValue(path), parsed.GetValue(audit), parsed.GetValue(enforce), parsed.GetValue(spdx), parsed.GetValue(deps), parsed.GetValue(type), parsed.GetValue(holder), parsed.GetValue(org), parsed.GetValue(all)),
             cancellationToken));
         return command;
     }
@@ -42,13 +44,23 @@ internal sealed partial class GovernanceCommand
         await output.WriteAsync(Panel($"License Governance ({options.Type ?? "policy config"})"), cancellationToken).ConfigureAwait(false);
         var year = time.GetUtcNow().Year;
         var failures = 0;
+        var table = options.All && !options.Enforce
+            ? new TextTable(
+                "Estate Licence Audit",
+                [("Repo", false), ("Visibility", false), ("Licence", false), ("Holder", false), ("Fork", false), ("Verdict", false), ("Fix", false)])
+            : null;
         foreach (var target in targets)
         {
             var name = FolderName(target);
-            var repo = await repos.GhRepoNameAsync(target, cancellationToken).ConfigureAwait(false) is { Length: > 0 } slug ? slug : name;
+            var identity = await repos.IdentityAsync(target, cancellationToken).ConfigureAwait(false);
+            var repo = identity.Resolved
+                ? identity.Slug
+                : await repos.GhRepoNameAsync(target, cancellationToken).ConfigureAwait(false) is { Length: > 0 } slug ? slug : name;
             var key = await PolicyKeys.OfAsync(git, scopes, target, cancellationToken).ConfigureAwait(false);
             var type = options.Type is { Length: > 0 } given ? given : policies.LicenseType(key);
             var holder = options.Holder is { Length: > 0 } named ? named : policies.CopyrightHolder(key);
+            var isFork = identity.IsFork || policies.IsForkLicense(key);
+            var isPrivate = string.Equals(identity.Visibility, "PRIVATE", StringComparison.OrdinalIgnoreCase);
             if (options.Enforce)
             {
                 var aligned = Licenses.Align(target, type, holder, year, dryRun: false);
@@ -56,14 +68,28 @@ internal sealed partial class GovernanceCommand
             }
             else
             {
-                var result = Licenses.Inspect(target, type, holder, year);
-                if (result.IsAligned)
+                var result = Licenses.Inspect(target, type, holder, year, isFork: isFork, isPrivate: isPrivate);
+                if (!result.IsAligned)
                 {
-                    await output.WriteLineAsync($"✓ {name} ({repo}): {result.DetectedType} (valid)", cancellationToken).ConfigureAwait(false);
+                    failures++;
+                }
+
+                if (table is not null)
+                {
+                    var visibility = identity.Visibility.Length > 0 ? identity.Visibility.ToLowerInvariant() : "unknown";
+                    var licenceText = result.Exists ? result.DetectedType ?? "unknown" : "none";
+                    var holderText = result.CopyrightLines.Count > 0 ? string.Join("; ", result.CopyrightLines) : "-";
+                    var forkText = isFork ? "yes" : "no";
+                    var verdict = result.IsAligned ? (result.Exists ? "ok" : "ok (private)") : "fail";
+                    var fix = result.IsAligned ? "-" : string.Join("; ", result.Details);
+                    _ = table.Add(repo, visibility, licenceText, holderText, forkText, verdict, fix);
+                }
+                else if (result.IsAligned)
+                {
+                    await output.WriteLineAsync($"✓ {name} ({repo}): {(result.Exists ? result.DetectedType : "none (private)")} (valid)", cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    failures++;
                     await output.WriteLineAsync($"✗ {name} ({repo}): not aligned", cancellationToken).ConfigureAwait(false);
                     foreach (var detail in result.Details)
                     {
@@ -81,15 +107,69 @@ internal sealed partial class GovernanceCommand
             }
         }
 
+        if (table is not null)
+        {
+            await output.WriteAsync(table.Render(), cancellationToken).ConfigureAwait(false);
+        }
+
+        var depViolations = 0;
+        var depIncomplete = 0;
+        if (options.Deps && audit)
+        {
+            LicensePolicy depPolicy;
+            try
+            {
+                depPolicy = LicensePolicy.Load(host.LicensePolicyFile);
+            }
+            catch (ConfigLoadException e)
+            {
+                await output.WriteLineAsync($"✗ {e.Message}", cancellationToken).ConfigureAwait(false);
+                return 2;
+            }
+
+            var depReports = new List<DependencyLicenseReport>();
+            foreach (var target in targets)
+            {
+                var identity = await repos.IdentityAsync(target, cancellationToken).ConfigureAwait(false);
+                var repo = identity.Resolved
+                    ? identity.Slug
+                    : await repos.GhRepoNameAsync(target, cancellationToken).ConfigureAwait(false) is { Length: > 0 } slug ? slug : FolderName(target);
+                var scans = await DependencyLicenses.ScanAsync(proc, target, cancellationToken).ConfigureAwait(false);
+                depReports.Add(DependencyLicenses.Evaluate(repo, depPolicy, scans));
+            }
+
+            var stale = DependencyLicenses.Stale(depPolicy, depReports);
+            var overdue = DependencyLicenses.Overdue(depPolicy, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime));
+            await output.WriteLineAsync(string.Empty, cancellationToken).ConfigureAwait(false);
+            await output.WriteAsync(RenderLicenseDeps(depPolicy, depReports, stale, overdue, list: false), cancellationToken).ConfigureAwait(false);
+            depViolations = depReports.Sum(r => r.Violations.Count);
+            depIncomplete = depReports.Count(r => r.Incomplete);
+        }
+
         if (!audit)
         {
             return 0;
         }
 
-        if (failures > 0)
+        if (failures > 0 || depViolations > 0)
         {
-            await output.WriteLineAsync($"\nFAILED: {failures} repo(s) failed license compliance.", cancellationToken).ConfigureAwait(false);
+            if (failures > 0)
+            {
+                await output.WriteLineAsync($"\nFAILED: {failures} repo(s) failed license compliance.", cancellationToken).ConfigureAwait(false);
+            }
+
+            if (depViolations > 0)
+            {
+                await output.WriteLineAsync($"\nFAILED: {depViolations} dependency licence violation(s).", cancellationToken).ConfigureAwait(false);
+            }
+
             return 1;
+        }
+
+        if (depIncomplete > 0)
+        {
+            await output.WriteLineAsync($"\nIncomplete: {depIncomplete} repo(s) had unreadable dependency manifests.", cancellationToken).ConfigureAwait(false);
+            return 2;
         }
 
         await output.WriteLineAsync("\nSUCCESS: all inspected repos have valid licenses.", cancellationToken).ConfigureAwait(false);
@@ -291,5 +371,5 @@ internal sealed partial class GovernanceCommand
 
     private sealed record GitignoreOptions(string? Path, bool All, string? Org, string? Language, bool Apply, bool DryRun, bool Json);
 
-    private sealed record LicenseOptions(string? Path, bool Audit, bool Enforce, bool Spdx, string? Type, string? Holder, string? Org, bool All);
+    private sealed record LicenseOptions(string? Path, bool Audit, bool Enforce, bool Spdx, bool Deps, string? Type, string? Holder, string? Org, bool All);
 }

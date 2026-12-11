@@ -287,12 +287,15 @@ public sealed record PagesConfig
     public bool? HttpsEnforced { get; init; }
 }
 
-/// <summary>A license, declared as a bare type or as an object with a <c>type</c>.</summary>
+/// <summary>A license, declared as a bare type or as an object with a <c>type</c> and optional <c>fork</c> flag.</summary>
 [JsonConverter(typeof(LicenseConfigJsonConverter))]
 public sealed record LicenseConfig
 {
     /// <summary>The license type, such as <c>MIT</c>.</summary>
     public string? Type { get; init; }
+
+    /// <summary>Whether the repo is a fork or derived project whose upstream copyright notice must be retained.</summary>
+    public bool? Fork { get; init; }
 
     /// <summary>Whether the file declared it as a bare string, so a roundtrip writes the same form.</summary>
     [JsonIgnore]

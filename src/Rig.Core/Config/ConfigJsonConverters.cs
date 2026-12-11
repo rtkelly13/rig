@@ -24,19 +24,24 @@ public sealed class LicenseConfigJsonConverter : JsonConverter<LicenseConfig>
 
         using var document = JsonDocument.ParseValue(ref reader);
         string? type = null;
+        bool? fork = null;
         foreach (var property in document.RootElement.EnumerateObject())
         {
-            if (!property.NameEquals("type"))
+            if (property.NameEquals("type"))
             {
-                continue;
+                type = property.Value.ValueKind == JsonValueKind.String
+                    ? property.Value.GetString()
+                    : throw new JsonException("license type is not a string");
             }
-
-            type = property.Value.ValueKind == JsonValueKind.String
-                ? property.Value.GetString()
-                : throw new JsonException("license type is not a string");
+            else if (property.NameEquals("fork"))
+            {
+                fork = property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? property.Value.GetBoolean()
+                    : throw new JsonException("license fork is not a boolean");
+            }
         }
 
-        return new LicenseConfig { Type = type };
+        return new LicenseConfig { Type = type, Fork = fork };
     }
 
     /// <inheritdoc/>
@@ -44,7 +49,7 @@ public sealed class LicenseConfigJsonConverter : JsonConverter<LicenseConfig>
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(value);
-        if (value.Bare)
+        if (value.Bare && value.Fork is null)
         {
             writer.WriteStringValue(value.Type);
             return;
@@ -54,6 +59,11 @@ public sealed class LicenseConfigJsonConverter : JsonConverter<LicenseConfig>
         if (value.Type is not null)
         {
             writer.WriteString("type", value.Type);
+        }
+
+        if (value.Fork is { } isFork)
+        {
+            writer.WriteBoolean("fork", isFork);
         }
 
         writer.WriteEndObject();
