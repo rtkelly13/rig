@@ -464,3 +464,98 @@ public sealed record EstatePersonalScopesConfig
     /// <summary>GitHub orgs whose repositories sit in a sibling folder named for the org.</summary>
     public IReadOnlyList<string>? Orgs { get; init; }
 }
+
+/// <summary>
+/// <c>config/license_policy.json</c>: which dependency licences a repo may use, by tier and by whether the package ships,
+/// and the named packages excepted from the rules.
+/// </summary>
+public sealed record LicensePolicyConfig
+{
+    /// <summary>The file's own name, as checked in.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The file's own version, as checked in; the inventory records it.</summary>
+    public string? Version { get; init; }
+
+    /// <summary>What the file is, for a reader.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>The tiers, keyed by name, such as <c>permissive</c>.</summary>
+    public IReadOnlyDictionary<string, LicenseTierConfig>? Tiers { get; init; }
+
+    /// <summary>The contexts a package is used in, keyed by <c>shipped</c> and <c>tooling</c>.</summary>
+    public IReadOnlyDictionary<string, LicenseContextConfig>? Contexts { get; init; }
+
+    /// <summary>Licences allowed only for font packages.</summary>
+    public LicenseRestrictionConfig? FontOnly { get; init; }
+
+    /// <summary>Licences written for data, allowed only in the contexts named.</summary>
+    public LicenseRestrictionConfig? DataOnly { get; init; }
+
+    /// <summary>Named packages excepted from the rules.</summary>
+    public IReadOnlyList<LicenseExceptionConfig>? Exceptions { get; init; }
+}
+
+/// <summary>One licence tier.</summary>
+public sealed record LicenseTierConfig
+{
+    /// <summary>Its number in the policy, 1 (permissive) to 4 (fee-gated).</summary>
+    public int? Tier { get; init; }
+
+    /// <summary>What it covers, for a reader.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>The SPDX ids in it.</summary>
+    public IReadOnlyList<string>? Licenses { get; init; }
+}
+
+/// <summary>Which tiers a context allows outright, and which only with a named exception.</summary>
+public sealed record LicenseContextConfig
+{
+    /// <summary>What the context is, for a reader.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>Tiers allowed with no exception.</summary>
+    public IReadOnlyList<string>? Allowed { get; init; }
+
+    /// <summary>Tiers allowed only for a package a named exception covers.</summary>
+    public IReadOnlyList<string>? WithException { get; init; }
+}
+
+/// <summary>Licences restricted to some packages (<c>font_only</c>) or some contexts (<c>data_only</c>).</summary>
+public sealed record LicenseRestrictionConfig
+{
+    /// <summary>What the restriction is, for a reader.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>The SPDX ids it restricts.</summary>
+    public IReadOnlyList<string>? Licenses { get; init; }
+
+    /// <summary>The package globs the licences are allowed for (<c>font_only</c>).</summary>
+    public IReadOnlyList<string>? Packages { get; init; }
+
+    /// <summary>The contexts the licences are allowed in (<c>data_only</c>).</summary>
+    public IReadOnlyList<string>? Contexts { get; init; }
+}
+
+/// <summary>A named package excepted from the rules.</summary>
+public sealed record LicenseExceptionConfig
+{
+    /// <summary>The package ecosystem, such as <c>npm</c>.</summary>
+    public string? Ecosystem { get; init; }
+
+    /// <summary>The package name, or an fnmatch glob over names.</summary>
+    public string? Package { get; init; }
+
+    /// <summary>The licence string the package reports, as reported.</summary>
+    public string? License { get; init; }
+
+    /// <summary>The context the package is approved in: <c>shipped</c> or <c>tooling</c>.</summary>
+    public string? Context { get; init; }
+
+    /// <summary>Why it is excepted. Required.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>When to look at it again, as <c>yyyy-MM-dd</c>; a past date is reported.</summary>
+    public string? ReviewBy { get; init; }
+}

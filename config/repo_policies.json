@@ -5,6 +5,7 @@
   "defaults": {
     "description": "Applied to every repo unless a profile overrides the same key.",
     "expected_owner": "rtkelly13",
+    "copyright_holder": "Ryan Kelly",
     "allowed_owners": [
       "rtkelly13",
       "rtkelly-labs",
@@ -219,7 +220,7 @@
       "allowed_owners": [
         "rtkelly-labs"
       ],
-      "copyright_holder": "rtkelly-labs",
+      "copyright_holder": "Ryan Kelly",
       "contact_email": "ryan@ryankelly.dev",
       "policies": [
         "squash_merge_only",
@@ -265,7 +266,7 @@
       "allowed_owners": [
         "rtkelly-labs"
       ],
-      "copyright_holder": "rtkelly-labs",
+      "copyright_holder": "Ryan Kelly",
       "contact_email": "ryan@ryankelly.dev",
       "policies": [
         "ai_policy",
@@ -308,7 +309,7 @@
       "allowed_owners": [
         "rtkelly-labs"
       ],
-      "copyright_holder": "rtkelly-labs",
+      "copyright_holder": "Ryan Kelly",
       "contact_email": "ryan@ryankelly.dev",
       "policies": [
         "ai_policy",

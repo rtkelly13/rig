@@ -79,6 +79,7 @@ public sealed class ConfigLoaderTests : IDisposable
         Assert.NotNull(ConfigLoader.Load(Path.Join(config, "repo_policies.json"), EstateConfigJsonContext.Default.RepoPoliciesConfig).Defaults);
         Assert.NotNull(ConfigLoader.Load(Path.Join(config, "cli-allowlists.json"), EstateConfigJsonContext.Default.CliAllowlistsConfig).Commands);
         Assert.NotEmpty(ConfigLoader.Load(Path.Join(config, "estate-scopes.json"), EstateConfigJsonContext.Default.EstateScopesConfig).Personal!.Orgs!);
+        Assert.NotEmpty(ConfigLoader.Load(Path.Join(config, "license_policy.json"), EstateConfigJsonContext.Default.LicensePolicyConfig).Exceptions!);
     }
 
     [Fact]

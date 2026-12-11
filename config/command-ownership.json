@@ -235,6 +235,7 @@
     {"Id": "cs:repo-governance gitignore","Capability": "repo-governance gitignore","Owner": "cs:repo-governance gitignore","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance issue-triage","Capability": "repo-governance issue-triage","Owner": "cs:repo-governance issue-triage","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance license","Capability": "repo-governance license","Owner": "cs:repo-governance license","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:repo-governance license-deps","Capability": "repo-governance license-deps","Owner": "cs:repo-governance license-deps","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance pages","Capability": "repo-governance pages","Owner": "cs:repo-governance pages","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance plan","Capability": "repo-governance plan","Owner": "cs:repo-governance plan","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance pr-triage","Capability": "repo-governance pr-triage","Owner": "cs:repo-governance pr-triage","Platforms": ["linux","macos","windows"],"AliasTo": null},
