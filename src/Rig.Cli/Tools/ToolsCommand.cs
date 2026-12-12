@@ -1,9 +1,11 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
+using Rig.Core.Text;
 using Rig.Core.Tools;
 
 namespace Rig.Cli.Tools;
@@ -12,7 +14,8 @@ namespace Rig.Cli.Tools;
 /// <param name="DbPath">The shared <c>rig.db</c>.</param>
 /// <param name="BackupDir">Where <c>db backup</c> writes its copies, normally <c>&lt;app data&gt;/backups</c>.</param>
 /// <param name="Clock">The clock a backup's timestamp comes from.</param>
-internal sealed record DatabaseToolHost(string DbPath, string BackupDir, TimeProvider Clock);
+/// <param name="Http">Optional HTTP client override used by <c>db pull</c> in tests.</param>
+internal sealed record DatabaseToolHost(string DbPath, string BackupDir, TimeProvider Clock, HttpClient? Http = null);
 
 /// <summary>
 /// <c>rig tools</c>: the background service lifecycle (<c>install</c>, <c>ensure</c>, <c>uninstall</c>, <c>status</c>) for
@@ -156,11 +159,31 @@ internal sealed class ToolsCommand(ServiceHost services, DatabaseToolHost databa
         migrate.SetAction((_, cancellationToken) => MigrateAsync(cancellationToken));
         var backup = new Command("backup", "Copy the database into backups/ with an ISO-8601 timestamp.");
         backup.SetAction((_, cancellationToken) => BackupAsync(cancellationToken));
-        return new Command("db", "The shared SQLite database: status, pending migrations, and immediate backups.")
+
+        var remoteOpt = new Option<string>("--remote") { Description = "Base URL or snapshot URL of the remote rig web server.", Required = true };
+        var replicaOpt = new Option<string?>("--replica") { Description = "Local read-only replica path (default: <db dir>/replica/rig-remote.db)." };
+        var backupDirOpt = new Option<string?>("--backup-dir") { Description = "Optional directory (e.g. Google Drive) to copy verified snapshots into." };
+        var jsonOpt = new Option<bool>("--json") { Description = "Emit machine-readable JSON." };
+        var pull = new Command("pull", "Pull an ETag-gated online snapshot from a remote rig web server into a local read-only replica.")
+        {
+            remoteOpt,
+            replicaOpt,
+            backupDirOpt,
+            jsonOpt,
+        };
+        pull.SetAction((parsed, cancellationToken) => PullReplicaAsync(
+            parsed.GetRequiredValue(remoteOpt),
+            parsed.GetValue(replicaOpt),
+            parsed.GetValue(backupDirOpt),
+            parsed.GetValue(jsonOpt),
+            cancellationToken));
+
+        return new Command("db", "The shared SQLite database: status, pending migrations, backups, and remote replica pulls.")
         {
             status,
             migrate,
             backup,
+            pull,
         };
     }
 
@@ -384,6 +407,56 @@ internal sealed class ToolsCommand(ServiceHost services, DatabaseToolHost databa
         {
             await error.WriteLineAsync($"rig tools db backup: {e.Message}", cancellationToken).ConfigureAwait(false);
             return FailureExit;
+        }
+    }
+
+    private async Task<int> PullReplicaAsync(
+        string remote,
+        string? replicaOverride,
+        string? backupDir,
+        bool json,
+        CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(remote, UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("http" or "https"))
+        {
+            await error.WriteLineAsync($"rig tools db pull: invalid --remote URL '{remote}'.", cancellationToken).ConfigureAwait(false);
+            return UsageExit;
+        }
+
+        var snapshotUri = baseUri.AbsolutePath.EndsWith("/api/db/snapshot", StringComparison.OrdinalIgnoreCase)
+            ? baseUri
+            : new Uri(baseUri.ToString().TrimEnd('/') + "/api/db/snapshot", UriKind.Absolute);
+        var replicaPath = replicaOverride ?? Path.Join(Path.GetDirectoryName(Path.GetFullPath(database.DbPath))!, "replica", "rig-remote.db");
+
+        HttpClient? owned = null;
+        try
+        {
+            var client = database.Http ?? (owned = new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+            var result = await ReplicaSync.PullAsync(client, snapshotUri, replicaPath, backupDir, database.Clock, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (json)
+            {
+                await output.WriteAsync((JsonSerializer.Serialize(result, JsonOutputOptions.SnakeCaseIndented) + "\n").AsMemory(), cancellationToken).ConfigureAwait(false);
+            }
+            else if (!result.Updated)
+            {
+                await output.WriteLineAsync($"Replica up to date ({result.ReplicaPath}, synced {result.SyncedAt}).", cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var backupNote = result.BackupCopyPath is not null ? $" · backup: {result.BackupCopyPath}" : string.Empty;
+                await output.WriteLineAsync($"Replica updated: {result.ReplicaPath} ({result.Bytes.ToString(CultureInfo.InvariantCulture)} bytes){backupNote}", cancellationToken).ConfigureAwait(false);
+            }
+
+            return 0;
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or TaskCanceledException)
+        {
+            await error.WriteLineAsync($"rig tools db pull: {e.Message}", cancellationToken).ConfigureAwait(false);
+            return FailureExit;
+        }
+        finally
+        {
+            owned?.Dispose();
         }
     }
 
