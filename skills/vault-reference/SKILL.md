@@ -10,6 +10,11 @@ description: What every vault skill shares - where the git and Drive copies live
 - **git vault (the record):** `~/code/personal/obsidian-vault`: notes in `Vault/`, scripts in
   `scripts/`, ledgers in `data/`, images in `Vault/Attachments/`. Skills run from any cwd,
   so use absolute paths.
+- **Who a note is for:** notes written for agents (estate defaults, package notes, rationale,
+  agent research, the generated bundles, plans) live under `Vault/Agent/` with
+  `audience: agent`; everything else is the owner's, with `audience: owner`. Start agent reads
+  at `Vault/Agent.md`. File a new agent-facing note under `Agent/`, and check placement with
+  `uv run --no-project scripts/okf-audience.py --check` (vault ADRs 0018, 0019).
 - **Drive vault (what Obsidian and the phone open):** one folder per Drive account under
   `~/Library/CloudStorage/`. Use the personal account's, never the work one:
 

@@ -55,8 +55,9 @@ history. `okf_version: 0.2` goes in a bundle root's `index.md` only.
 
 ## Repository entries
 
-Every repository has an entry under `Vault/Projects/Repos/`, and starred repositories are
-indexed by language under `Vault/Resources/Starred/`.
+Every repository has an entry under `Vault/Agent/Repos/`, and starred repositories are
+indexed by language under `Vault/Agent/Starred/`. Both bundles are written for agents, so
+they live under `Agent/` with `audience: agent` (vault ADR 0018).
 
 ```bash
 uv run --no-project ~/code/personal/obsidian-vault/scripts/okf-sync.py --dry-run
@@ -99,7 +100,7 @@ Clustering comes from topics and description, falling back to language.
 
 **Star counts are stored as orders of magnitude** (`s0`–`s5`, rendered `<10` … `100k+`), not
 exact numbers — see ADR 0011. A tier only moves when a repo crosses a power of ten, and when
-it does, the crossing is written to `Vault/Resources/Starred/log.md` and surfaced in the
+it does, the crossing is written to `Vault/Agent/Starred/log.md` and surfaced in the
 bundle index. The sync therefore produces a trend report rather than a wall of churn.
 
 Durable metadata lives in `data/starred.tsv`: cluster, tier, language, licence, state
@@ -114,7 +115,7 @@ becomes `drop`. **A human verdict in that file is never overwritten by a re-sync
 
 A documentation portal indexes; it does not duplicate. Docs living in a code repo stay
 there and get **linked** — they cross-reference their repo's ADRs and issue numbers, so a
-copy in the vault drifts within a week. See `Resources/Engineering/Repo Docs Index`.
+copy in the vault drifts within a week. See `Agent/Engineering/Repo Docs Index`.
 
 The test for pulling something in: does it answer a question you would ask again on a
 different project? Evaluations, comparisons, benchmarks and technique guides qualify. CI,
