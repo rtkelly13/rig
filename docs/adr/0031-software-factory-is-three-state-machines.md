@@ -37,6 +37,10 @@ needs the same: one loop every bot runs, with the rules built into the loop rath
 
 ## Consequences
 
+- Nothing here is built yet. [#514](https://github.com/rtkelly13/rig/issues/514) tracks the machines, and #512's
+  code moves onto them once it lands.
+- rig is public, so a policy pull request is a public write. Only public-zone bots open one; a private-vault bot's
+  refinement ends in a local report.
 - The fleet's invariants become properties of `Step`, checked by FsCheck over arbitrary event sequences, rather than
   sentences in prompts.
 - `rig bots doctor` checks the config rows against the machines (desired → observed → plan → apply) as well as
