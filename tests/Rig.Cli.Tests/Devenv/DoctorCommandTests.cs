@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Rig.Cli.Devenv;
+using Rig.Core.Devenv;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 
@@ -156,5 +157,35 @@ public sealed class DoctorCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Contains("Machine role         ✓ personal", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Out_of_sync_and_missing_agent_context_files_fail_doctor_with_fix_commands()
+    {
+        // Stale AGY context and stale estate rules, plus installed codex with missing context
+        await File.WriteAllTextAsync(_home.File(".gemini/GEMINI.md"), $"{RigGlobalContext.Begin}\nold block\n{RigGlobalContext.End}\n", Token);
+        await File.WriteAllTextAsync(_home.File("code/personal/AGENTS.md"), $"{EstateRules.Begin}\nstale estate\n{EstateRules.End}\n", Token);
+
+        var (code, output) = await RunAsync(find: program => program == "codex" ? "/usr/local/bin/codex" : null);
+
+        Assert.Equal(1, code);
+        Assert.Contains("AGY Context          ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv agy' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("Codex Context        ! Missing", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv codex' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("Estate Rules         ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv estate-rules' to sync.", output, StringComparison.Ordinal);
+
+        // Once synced, doctor reports up to date and exits 0
+        await File.WriteAllTextAsync(AgyRules.FilePath(_home.Path), AgyRules.Merge(null).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".codex/AGENTS.md"), RigGlobalContext.Merge(null, RigGlobalContext.HeaderFor("rig devenv codex")).Content, Token);
+        await File.WriteAllTextAsync(Path.Join(_home.Path, "code", "personal", "AGENTS.md"), EstateRules.Merge(null).Content, Token);
+
+        var (afterCode, afterOut) = await RunAsync(find: program => program == "codex" ? "/usr/local/bin/codex" : null);
+
+        Assert.Equal(0, afterCode);
+        Assert.Contains("AGY Context          ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("Codex Context        ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("Estate Rules         ✓ Up to date", afterOut, StringComparison.Ordinal);
     }
 }
