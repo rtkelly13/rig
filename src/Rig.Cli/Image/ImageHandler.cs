@@ -24,12 +24,22 @@ internal sealed class ImageHandler(ImageHost host, TextWriter output, TextWriter
     public static System.CommandLine.Command Build(ImageHost host, TextWriter output, TextWriter error)
     {
         var handler = new ImageHandler(host, output, error);
+        var lineage = new LineageHandler(output, error);
         return DeclarativeCommand.Build<ImageCommand>(new CliServices()
             .Handle<ImageCommand>(handler)
             .Handle<ImageCommand.CrossCheckCommand>(handler)
             .Handle(new SimplifyHandler(host, output, error))
             .Handle(new EdgesHandler(host, output, error))
-            .Handle(new PathwaysHandler(host, output, error)));
+            .Handle(new PathwaysHandler(host, output, error))
+            .Handle(new QaSheetHandler(host, output, error))
+            .Handle(new SynthHandler(host, output, error))
+            .Handle<LineageCommand>(lineage)
+            .Handle<LineageCommand.InitCommand>(lineage)
+            .Handle<LineageCommand.AddCommand>(lineage)
+            .Handle<LineageCommand.DecideCommand>(lineage)
+            .Handle<LineageCommand.RenderCommand>(lineage)
+            .Handle<LineageCommand.MermaidCommand>(lineage)
+            .Handle<LineageCommand.ShowCommand>(lineage));
     }
 
     /// <inheritdoc />
