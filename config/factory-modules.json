@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "host_mode": "dev-linux",
+  "quorum": {
+    "deterministic_weight": 2,
+    "llm_family_weight": 1,
+    "publish_weight_threshold": 2,
+    "high_confidence_threshold": 0.8,
+    "suppress_threshold": 0.25,
+    "max_discourse_rounds": 1,
+    "proximity_lines": 25
+  },
+  "modules": [
+    {
+      "id": "local-static",
+      "role": "Collector",
+      "trust_zone": "PublicSdlc",
+      "collector_kind": "Deterministic",
+      "model_family": "deterministic",
+      "argv": ["dotnet", "run", "scripts/bots-static-collector.cs"],
+      "enabled": true,
+      "timeout_seconds": 60
+    },
+    {
+      "id": "pi-bedrock-claude",
+      "role": "Collector",
+      "trust_zone": "PublicSdlc",
+      "collector_kind": "Llm",
+      "model_family": "anthropic-claude",
+      "argv": ["node", "scripts/bots-pi-bedrock.mjs", "--model", "anthropic.claude-sonnet", "--family", "anthropic-claude", "--mode", "review"],
+      "enabled": false,
+      "timeout_seconds": 180
+    },
+    {
+      "id": "pi-bedrock-nova",
+      "role": "Collector",
+      "trust_zone": "PublicSdlc",
+      "collector_kind": "Llm",
+      "model_family": "amazon-nova",
+      "argv": ["node", "scripts/bots-pi-bedrock.mjs", "--model", "amazon.nova-lite", "--family", "amazon-nova", "--mode", "review"],
+      "enabled": false,
+      "timeout_seconds": 120
+    },
+    {
+      "id": "kev-classifier",
+      "role": "Classifier",
+      "trust_zone": "PublicSdlc",
+      "argv": ["kev-classify", "--stdin-json"],
+      "enabled": false,
+      "timeout_seconds": 30
+    },
+    {
+      "id": "pi-bedrock-discourse",
+      "role": "DiscourseVoter",
+      "trust_zone": "PublicSdlc",
+      "model_family": "bedrock-council",
+      "argv": ["node", "scripts/bots-pi-bedrock.mjs", "--model", "anthropic.claude-sonnet", "--family", "bedrock-council", "--mode", "discourse"],
+      "enabled": false,
+      "timeout_seconds": 120
+    },
+    {
+      "id": "orca-bridge",
+      "role": "Platform",
+      "trust_zone": "PrivateVault",
+      "argv": ["orca", "orchestration", "send"],
+      "enabled": false,
+      "timeout_seconds": 30,
+      "allowed_mcp": ["open-knowledge"],
+      "public_github_write": false
+    },
+    {
+      "id": "estate-memory-git",
+      "role": "MemoryStore",
+      "trust_zone": "PublicSdlc",
+      "argv": ["dotnet", "run", "scripts/bots-git-memory.cs", "--", "--backend", "auto"],
+      "enabled": true,
+      "timeout_seconds": 60
+    },
+    {
+      "id": "estate-memory-beads-rust",
+      "role": "MemoryStore",
+      "trust_zone": "PublicSdlc",
+      "argv": ["dotnet", "run", "scripts/bots-git-memory.cs", "--", "--backend", "br", "--sync"],
+      "enabled": false,
+      "timeout_seconds": 60
+    },
+    {
+      "id": "estate-memory-beads-dolt",
+      "role": "MemoryStore",
+      "trust_zone": "PublicSdlc",
+      "argv": ["dotnet", "run", "scripts/bots-git-memory.cs", "--", "--backend", "bd"],
+      "enabled": false,
+      "timeout_seconds": 60
+    }
+  ]
+}

@@ -91,6 +91,7 @@ public sealed class RigWebHost : IAsyncDisposable
         var git = new Git(proc, codeRoot);
         ConnectivityRoutes.Map(app, settings, new EstateGraph(git, TimeProvider.System, new PaketSidecar(proc)), Rig.Core.Roots.CodeRoot.Personal(codeRoot));
         JobsRoutes.Map(app, ops);
+        BriefRoutes.Map(app, settings);
         C4Routes.Map(app, settings);
         return host;
     }

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Rig.Cli.Agent;
+using Rig.Cli.Bots;
 using Rig.Cli.Browser;
 using Rig.Cli.C4;
 using Rig.Cli.Chrome;
@@ -231,6 +232,7 @@ internal static class Program
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
                 () => FlagsHandler.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
+                () => BotsHandler.Build(proc, TimeProvider.System, Console.Out, Console.Error, Path.Join(AppData.Current(), "rig.db")),
                 () => Rig.Cli.Memory.MemoryHandler.Build(
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),

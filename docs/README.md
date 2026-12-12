@@ -17,6 +17,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [csharp-port/](csharp-port/README.md) | C# migration ownership, deprecation gate, rollout inventory and platform acceptance |
 | [agent-browser/](agent-browser/README.md) | Browser automation profiles, connection approaches, ChatGPT Work schedules |
 | [project-reviews/](project-reviews/README.md) | Live scheduled-review policies and their evaluation |
+| [bots/](bots/README.md) | Declarative OSS and vault bot fleet, trust zones, findings contract and daily briefing |
 | [brand-assets/](brand-assets/README.md) | **Authoritative** for brand asset layout, thresholds and the promotion gate |
 | [vault/](vault/README.md) | Maintaining the Obsidian vault with the `vault` CLI |
 | [adr/](adr/) | Architecture decision records |
