@@ -18,6 +18,29 @@ public enum ManagedRulesAction
 /// <param name="Action">Whether it is new, changed, or the same.</param>
 public sealed record ManagedRulesMerge(string Content, ManagedRulesAction Action);
 
+/// <summary>Sync status of one managed agent context or estate-rules file.</summary>
+public enum ContextSyncState
+{
+    /// <summary>The file exists and its managed block matches the current template.</summary>
+    UpToDate,
+
+    /// <summary>The file exists, but the managed block is stale or missing markers.</summary>
+    OutOfSync,
+
+    /// <summary>The assistant or estate folder is present, but the managed file has not been created yet.</summary>
+    Missing,
+
+    /// <summary>Neither the assistant binary nor its managed file is present on this machine.</summary>
+    NotInstalled,
+}
+
+/// <summary>Result of checking one agent context file against the current managed block.</summary>
+/// <param name="Label">Human-readable row label (for example <c>AGY Context</c>).</param>
+/// <param name="Path">Resolved file path checked.</param>
+/// <param name="State">Whether the file is up to date, out of sync, missing, or not installed.</param>
+/// <param name="FixCommand">Exact <c>rig devenv</c> command that brings this file back into sync.</param>
+public sealed record ContextSyncCheck(string Label, string Path, ContextSyncState State, string FixCommand);
+
 /// <summary>
 /// Canonical definitions and merging logic for global rig context injected across agent harnesses.
 /// Uses deterministic HTML comment markers so multiple external tools and human editors can interact
@@ -39,6 +62,7 @@ public static class RigGlobalContext
         - **Waiting on a PR**: `rig gh pr wait <PR>` waits for an already queued PR with backoff and settle time; detects review threads, merge queue stalls, failed checks.
         - **Review Threads**: `rig gh threads list <PR>` and `rig gh threads resolve <PR> <THREAD_ID> --sha <SHA>` to inspect and resolve review threads truthfully.
         - **Estate & Status**: `rig status` (health overview across estate repos), `rig estate orca-worktrees` (clean finished worktrees).
+        - **Estate Memory & Brief**: `rig bots memory ready` (unblocked cross-repo work/proposals; capture ideas via `rig bots memory add --tag proposal`; `rig bots brief` for daily escalations).
         - **Discovery**: `rig help` or `rig <group> --help` for on-demand details (adheres to progressive disclosure).
         """;
 
@@ -91,6 +115,64 @@ public static class RigGlobalContext
         }
 
         return new ManagedRulesMerge(merged, merged == existing ? ManagedRulesAction.Unchanged : ManagedRulesAction.Updated);
+    }
+
+    /// <summary>
+    /// Checks every known AI assistant global context file and optional estate <c>AGENTS.md</c> for drift against the
+    /// current managed blocks without writing anything.
+    /// </summary>
+    public static IReadOnlyList<ContextSyncCheck> CheckTargets(string home, Func<string, string?> findProgram, string? personalRoot = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(home);
+        ArgumentNullException.ThrowIfNull(findProgram);
+
+        var checks = new List<ContextSyncCheck>
+        {
+            CheckGlobalFile("Claude Code Context", ClaudeRules.FilePath(home), ClaudeRules.Header, "claude", "rig devenv claude", findProgram),
+            CheckGlobalFile("AGY Context", AgyRules.FilePath(home), header: null, "agy", "rig devenv agy", findProgram),
+            CheckGlobalFile("Codex Context", CodexPath(home), HeaderFor("rig devenv codex"), "codex", "rig devenv codex", findProgram),
+            CheckGlobalFile("OpenCode Context", OpencodePath(home), HeaderFor("rig devenv opencode"), "opencode", "rig devenv opencode", findProgram),
+        };
+
+        if (!string.IsNullOrWhiteSpace(personalRoot))
+        {
+            var estatePath = Path.Join(personalRoot, "AGENTS.md");
+            if (File.Exists(estatePath))
+            {
+                var current = File.ReadAllText(estatePath).ReplaceLineEndings("\n");
+                var state = EstateRules.Merge(current).Action == EstateRulesAction.Unchanged
+                    ? ContextSyncState.UpToDate
+                    : ContextSyncState.OutOfSync;
+                checks.Add(new ContextSyncCheck("Estate Rules", estatePath, state, "rig devenv estate-rules"));
+            }
+            else if (Directory.Exists(personalRoot))
+            {
+                checks.Add(new ContextSyncCheck("Estate Rules", estatePath, ContextSyncState.Missing, "rig devenv estate-rules"));
+            }
+        }
+
+        return checks;
+    }
+
+    private static ContextSyncCheck CheckGlobalFile(
+        string label,
+        string path,
+        string? header,
+        string binary,
+        string fixCommand,
+        Func<string, string?> findProgram)
+    {
+        if (File.Exists(path))
+        {
+            var current = File.ReadAllText(path).ReplaceLineEndings("\n");
+            var state = Merge(current, header).Action == ManagedRulesAction.Unchanged
+                ? ContextSyncState.UpToDate
+                : ContextSyncState.OutOfSync;
+            return new ContextSyncCheck(label, path, state, fixCommand);
+        }
+
+        var installed = findProgram(binary) is not null;
+        return new ContextSyncCheck(label, path, installed ? ContextSyncState.Missing : ContextSyncState.NotInstalled, fixCommand);
     }
 
     /// <summary>
