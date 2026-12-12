@@ -23,18 +23,25 @@ internal readonly record struct DriveSpace(long Total, long Free)
 }
 
 /// <summary>
-/// <c>rig estate volume</c> (Windows): where a whole drive's space went, from a WizTree MFT export. A drill-down of the
-/// largest folders, the dev artefacts under the code root with each subtree counted once, and the known Windows hogs
-/// with their remedies. Read-only.
+/// <c>rig estate volume</c>: where a whole drive's space went. On Windows, reads a WizTree MFT export (drill-down,
+/// dev-artefact partition, known Windows hogs). On macOS, inspects the APFS container (capacity, VM swap, snapshots),
+/// top folders, and known macOS hogs with APFS private vs. shared/cloned byte accounting. Read-only.
 /// </summary>
 /// <param name="host">The default <c>--code-root</c>.</param>
-/// <param name="export">Runs WizTree when no <c>--csv</c> is given.</param>
-/// <param name="environment">Expands the <c>%VAR%</c> in a hog's path.</param>
-/// <param name="space">Reads a drive's capacity and free space.</param>
+/// <param name="export">Runs WizTree when no <c>--csv</c> is given on Windows.</param>
+/// <param name="environment">Expands the <c>%VAR%</c> in a Windows hog's path.</param>
+/// <param name="space">Reads a Windows drive's capacity and free space.</param>
 /// <param name="output">Where the tables or the JSON go.</param>
 /// <param name="error">Where the scan's progress and a failure go.</param>
+/// <param name="mac">Native macOS volume scanner; null forces the Windows WizTree flow.</param>
 internal sealed class VolumeCommand(
-    EstateHost host, WizTreeExport export, Func<string, string?> environment, Func<string, DriveSpace> space, TextWriter output, TextWriter error)
+    EstateHost host,
+    WizTreeExport export,
+    Func<string, string?> environment,
+    Func<string, DriveSpace> space,
+    TextWriter output,
+    TextWriter error,
+    MacVolume? mac = null)
 {
     // Folders under a mebibyte are left out of the export as it loads: they cannot matter at this scale.
     private const long LoadFloor = 1024 * 1024;
@@ -45,14 +52,14 @@ internal sealed class VolumeCommand(
     /// <summary>The <c>volume</c> subcommand.</summary>
     public Command Build()
     {
-        var drive = new Option<string>("--drive") { Description = "Drive letter to scan", DefaultValueFactory = _ => "C" };
-        var csv = new Option<string?>("--csv") { Description = "Reuse an existing WizTree folder export instead of scanning" };
-        var keepCsv = new Option<bool>("--keep-csv") { Description = "Keep the export (it is ~400 MB) for a later --csv" };
-        var codeRoot = new Option<string?>("--code-root") { Description = "Clone root for the dev-artefact partition" };
-        var min = new Option<string>("--min") { Description = "Smallest folder shown in the drill-down", DefaultValueFactory = _ => "5GB" };
-        var depth = new Option<int>("--depth") { Description = "Drill-down depth below the drive root", DefaultValueFactory = _ => 4 };
+        var drive = new Option<string>("--drive") { Description = "(Windows) Drive letter to scan", DefaultValueFactory = _ => "C" };
+        var csv = new Option<string?>("--csv") { Description = "(Windows) Reuse an existing WizTree folder export instead of scanning" };
+        var keepCsv = new Option<bool>("--keep-csv") { Description = "(Windows) Keep the export (it is ~400 MB) for a later --csv" };
+        var codeRoot = new Option<string?>("--code-root") { Description = "Clone root for the code breakdown" };
+        var min = new Option<string>("--min") { Description = "Smallest folder shown in the top-folder breakdown", DefaultValueFactory = _ => "1GB" };
+        var depth = new Option<int>("--depth") { Description = "(Windows) Drill-down depth below the drive root", DefaultValueFactory = _ => 4 };
         var json = new Option<bool>("--json") { Description = "Emit for a machine" };
-        var command = new Command("volume", "(Windows) Where a whole drive's space went: drill-down, dev-artefact partition, known hogs.")
+        var command = new Command("volume", "Where a whole drive's space went: capacity, breakdown, and known hogs.")
         {
             drive, csv, keepCsv, codeRoot, min, depth, json,
         };
@@ -63,16 +70,23 @@ internal sealed class VolumeCommand(
                 parsed.GetValue(keepCsv),
                 parsed.GetValue(codeRoot) is { Length: > 0 } root ? root : host.CodeRoot,
                 parsed.GetValue(min)!,
-                parsed.GetValue(depth)),
+                parsed.GetValue(depth),
+                parsed.GetResult(min) is { Implicit: true }),
             parsed.GetValue(json),
             cancellationToken));
         return command;
     }
 
-    private sealed record Request(string Drive, string? Csv, bool KeepCsv, string CodeRoot, string Min, int Depth);
+    private sealed record Request(string Drive, string? Csv, bool KeepCsv, string CodeRoot, string Min, int Depth, bool MinImplicit);
 
     private async Task<int> RunAsync(Request request, bool json, CancellationToken cancellationToken)
     {
+        if (mac is not null && string.IsNullOrEmpty(request.Csv))
+        {
+            return await RunMacAsync(mac, request, json, cancellationToken).ConfigureAwait(false);
+        }
+
+        var minText = request.MinImplicit ? "5GB" : request.Min;
         IReadOnlyList<Folder> folders;
         DriveSpace usage;
         try
@@ -86,7 +100,7 @@ internal sealed class VolumeCommand(
             return 1;
         }
 
-        var drill = Volume.Tree(folders, Bytes.ParseSize(request.Min), request.Depth);
+        var drill = Volume.Tree(folders, Bytes.ParseSize(minText), request.Depth);
         var parts = Volume.Partition([.. folders], request.CodeRoot);
         var found = Volume.Hogs([.. folders], Volume.Catalogue, environment);
         var atRoot = Volume.RootFiles([.. folders]);
@@ -132,7 +146,7 @@ internal sealed class VolumeCommand(
             $"{request.Drive.Trim(':')}: {Bytes.Human(usage.Used)} used of {Bytes.Human(usage.Total)} · {Bytes.Human(usage.Free)} free ({share})\n".AsMemory(),
             cancellationToken).ConfigureAwait(false);
 
-        var largest = new TextTable($"Largest folders (>= {request.Min})", [("Folder", false), ("Allocated", true), ("Logical", true)]);
+        var largest = new TextTable($"Largest folders (>= {minText})", [("Folder", false), ("Allocated", true), ("Logical", true)]);
         foreach (var row in drill)
         {
             var label = row.Level == 0 ? row.Folder.Path : new string(' ', 2 * row.Level) + row.Folder.Path[(row.Folder.Path.LastIndexOf('\\', StringComparison.Ordinal) + 1)..];
@@ -159,6 +173,101 @@ internal sealed class VolumeCommand(
         await output.WriteAsync(string.Join("\n", largest.Render(), artefacts.Render(), hogs.Render()).AsMemory(), cancellationToken).ConfigureAwait(false);
         return 0;
     }
+
+    private async Task<int> RunMacAsync(MacVolume scanner, Request request, bool json, CancellationToken cancellationToken)
+    {
+        var minBytes = Bytes.ParseSize(request.Min);
+        var report = await scanner.InspectAsync(host.Home, request.CodeRoot, minBytes, HogFloor, cancellationToken).ConfigureAwait(false);
+        if (json)
+        {
+            var payload = new JsonObject
+            {
+                ["platform"] = "macos",
+                ["container"] = report.Container is { } c
+                    ? new JsonObject
+                    {
+                        ["name"] = c.Container,
+                        ["total"] = c.Total,
+                        ["used"] = c.Used,
+                        ["free"] = c.Free,
+                        ["data_used"] = c.DataUsed,
+                        ["vm_used"] = c.VmUsed,
+                        ["system_used"] = c.SystemUsed,
+                        ["snapshots"] = new JsonArray([.. c.Snapshots.Select(s => (JsonNode)s)]),
+                    }
+                    : null,
+                ["roots"] = new JsonArray([.. report.Roots.Select(entry => (JsonNode)new JsonObject
+                {
+                    ["path"] = entry.Path,
+                    ["freeable"] = entry.Size.Freeable,
+                    ["shared"] = entry.Size.Shared,
+                    ["total"] = entry.Size.Total,
+                })]),
+                ["hogs"] = new JsonArray([.. report.Hogs.Select(hit => (JsonNode)new JsonObject
+                {
+                    ["label"] = hit.Hog.Label,
+                    ["lifecycle"] = hit.Hog.Lifecycle,
+                    ["freeable"] = hit.Size.Freeable,
+                    ["shared"] = hit.Size.Shared,
+                    ["total"] = hit.Size.Total,
+                    ["paths"] = new JsonArray([.. hit.Paths.Select(path => (JsonNode)path)]),
+                    ["remedy"] = hit.Hog.Remedy,
+                    ["safety"] = hit.Hog.Safety,
+                })]),
+            };
+            await output.WriteLineAsync(JsonOutput.Format(payload).AsMemory(), cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        if (report.Container is { } container)
+        {
+            var freeShare = container.Total > 0 ? ((double)container.Free / container.Total).ToString("0.0%", CultureInfo.InvariantCulture) : "?";
+            await output.WriteLineAsync(
+                $"APFS {container.Container}: {Bytes.Human(container.Used)} used of {Bytes.Human(container.Total)} · {Bytes.Human(container.Free)} free ({freeShare})".AsMemory(),
+                cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync(
+                $"  Data {Bytes.Human(container.DataUsed)} · VM/swap {Bytes.Human(container.VmUsed)} · System/Preboot {Bytes.Human(container.SystemUsed)} · Snapshots {container.Snapshots.Count}\n".AsMemory(),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var roots = new TextTable(
+            $"Top folders (>= {request.Min}; APFS private vs. shared/cloned)",
+            [("Folder", false), ("Freeable", true), ("Shared", true), ("Total", true)]);
+        foreach (var entry in report.Roots)
+        {
+            _ = roots.Add(
+                ShortenHome(entry.Path, host.Home),
+                Bytes.Human(entry.Size.Freeable),
+                entry.Size.Shared > 0 ? Bytes.Human(entry.Size.Shared) : "-",
+                Bytes.Human(entry.Size.Total));
+        }
+
+        var hogs = new TextTable(
+            "Known macOS hogs (ordered by lifecycle: superseded -> situational -> history -> refillable)",
+            [("Lifecycle", false), ("Hog", false), ("Freeable", true), ("Shared", true), ("Remedy", false)]);
+        foreach (var hit in report.Hogs)
+        {
+            _ = hogs.Add(
+                hit.Hog.Lifecycle,
+                hit.Hog.Label,
+                Bytes.Human(hit.Size.Freeable),
+                hit.Size.Shared > 0 ? Bytes.Human(hit.Size.Shared) : "-",
+                hit.Hog.Remedy);
+        }
+
+        var byLifecycle = report.Hogs
+            .GroupBy(hit => hit.Hog.Lifecycle, StringComparer.Ordinal)
+            .OrderBy(group => MacVolume.LifecycleRank(group.Key))
+            .Select(group => $"{group.Key} {Bytes.Human(group.Sum(hit => hit.Size.Freeable))}")
+            .ToList();
+        var summary = byLifecycle.Count > 0 ? "\nFreeable by lifecycle: " + string.Join(" · ", byLifecycle) + "\n" : string.Empty;
+
+        await output.WriteAsync((string.Join("\n", roots.Render(), hogs.Render()) + summary).AsMemory(), cancellationToken).ConfigureAwait(false);
+        return 0;
+    }
+
+    private static string ShortenHome(string path, string home) =>
+        path.StartsWith(home + "/", StringComparison.Ordinal) ? "~" + path[home.Length..] : path;
 
     private async Task<IReadOnlyList<Folder>> LoadAsync(Request request, CancellationToken cancellationToken)
     {

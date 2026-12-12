@@ -16,10 +16,11 @@ public sealed record ReclaimCategory(string Name, IReadOnlyList<string> Names, s
 /// <summary>One folder that could go.</summary>
 /// <param name="Path">The folder.</param>
 /// <param name="Category">Its category's name.</param>
-/// <param name="Bytes">What it occupies on disk.</param>
+/// <param name="Bytes">Freeable bytes deleting it would reclaim.</param>
 /// <param name="Regenerate">How it comes back.</param>
 /// <param name="IsWorktree">A registered worktree: git removes it, never a recursive delete.</param>
-public sealed record Reclaimable(string Path, string Category, long Bytes, string Regenerate, bool IsWorktree = false) : IChange
+/// <param name="Shared">Bytes held outside this folder by a hardlink, APFS clone, or snapshot.</param>
+public sealed record Reclaimable(string Path, string Category, long Bytes, string Regenerate, bool IsWorktree = false, long Shared = 0) : IChange
 {
     private ChangeKind? _kind;
     private string? _detail;
@@ -152,10 +153,10 @@ public sealed class Reclaim(Git git, IDiskUsage disk) : IReconciler<ReclaimTarge
                         continue;
                     }
 
-                    var size = await disk.SizeAsync(match, cancellationToken).ConfigureAwait(false);
-                    if (size >= floor)
+                    var size = await disk.MeasureAsync(match, cancellationToken).ConfigureAwait(false);
+                    if (size.Freeable >= floor)
                     {
-                        entries.Add(new Reclaimable(match, category.Name, size, category.Regenerate));
+                        entries.Add(new Reclaimable(match, category.Name, size.Freeable, category.Regenerate, Shared: size.Shared));
                     }
                 }
             }
@@ -171,10 +172,10 @@ public sealed class Reclaim(Git git, IDiskUsage disk) : IReconciler<ReclaimTarge
                 continue;
             }
 
-            var size = await disk.SizeAsync(resolved, cancellationToken).ConfigureAwait(false);
-            if (size >= floor)
+            var size = await disk.MeasureAsync(resolved, cancellationToken).ConfigureAwait(false);
+            if (size.Freeable >= floor)
             {
-                entries.Add(new Reclaimable(tree.Path, "external worktree", size, "git worktree add", IsWorktree: true));
+                entries.Add(new Reclaimable(tree.Path, "external worktree", size.Freeable, "git worktree add", IsWorktree: true, Shared: size.Shared));
             }
         }
 
@@ -426,8 +427,8 @@ public sealed class Reclaim(Git git, IDiskUsage disk) : IReconciler<ReclaimTarge
                 continue;
             }
 
-            var size = await disk.SizeAsync(child, cancellationToken).ConfigureAwait(false);
-            if (size < floor)
+            var size = await disk.MeasureAsync(child, cancellationToken).ConfigureAwait(false);
+            if (size.Freeable < floor)
             {
                 continue;
             }
@@ -441,7 +442,7 @@ public sealed class Reclaim(Git git, IDiskUsage disk) : IReconciler<ReclaimTarge
                 continue;
             }
 
-            found.Add(new Reclaimable(child, category.Name, size, isTree ? "git worktree add" : category.Regenerate, isTree));
+            found.Add(new Reclaimable(child, category.Name, size.Freeable, isTree ? "git worktree add" : category.Regenerate, isTree, Shared: size.Shared));
         }
 
         return found;

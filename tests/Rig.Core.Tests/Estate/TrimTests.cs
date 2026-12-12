@@ -74,6 +74,35 @@ public sealed class TrimTests : IDisposable
     }
 
     [Fact]
+    public async Task An_APFS_clone_outside_the_tree_is_shared_and_two_clones_inside_count_once()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "APFS clonefile is macOS-only.");
+        const int size = 65536;
+        var tree = _temp.Folder("tree");
+        var outside = Write("outside.bin", size);
+        var clonedOut = Path.Join(tree, "cloned-out.bin");
+        var own = Write("tree/own.bin", size);
+        var ownClone = Path.Join(tree, "own-clone.bin");
+        var proc = new SystemProc();
+        Assert.True((await proc.RunAsync(new ProcRequest(["cp", "-c", outside, clonedOut]), Token)).Ok);
+        Assert.True((await proc.RunAsync(new ProcRequest(["cp", "-c", own, ownClone]), Token)).Ok);
+
+        var inspected = HardLinks.Inspect(clonedOut, size);
+        Assert.NotNull(inspected);
+        Assert.Equal(1UL, inspected.Value.Links);
+        Assert.Equal(0L, inspected.Value.Private);
+        Assert.True(inspected.Value.CloneRefCount >= 2);
+
+        var measure = TreeMeasure.Measure(tree);
+        Assert.Equal(3L * size, measure.Apparent);
+        Assert.Equal(size, measure.Freeable);
+        Assert.Equal(2L * size, measure.Shared);
+
+        var walked = DiskUsage.WalkTree(tree);
+        Assert.Equal(new TreeSize(size, size), walked);
+    }
+
+    [Fact]
     public void A_git_file_anywhere_below_stops_the_measure()
     {
         var tree = _temp.Folder("node_modules");
@@ -128,6 +157,20 @@ public sealed class TrimTests : IDisposable
 
         Assert.False(Directory.Exists(tree));
         Assert.True(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task Removal_deletes_a_dangling_directory_symlink_when_its_target_is_removed_first()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix dangling directory symlink.");
+        var tree = _temp.Folder("node_modules");
+        var pkg = Path.GetDirectoryName(Write("node_modules/.pnpm/pkg/index.js", 10))!;
+        _ = Directory.CreateSymbolicLink(Path.Join(tree, "a-pkg"), pkg);
+        _ = Directory.CreateSymbolicLink(Path.Join(tree, "z-pkg"), pkg);
+
+        await Removal().RemoveAsync(tree, Token);
+
+        Assert.False(Directory.Exists(tree));
     }
 
     [Fact]

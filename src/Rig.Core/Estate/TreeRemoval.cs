@@ -129,7 +129,9 @@ public sealed class TreeRemoval(IProc proc)
 
     private static void Delete(FileSystemInfo entry)
     {
-        if (entry is DirectoryInfo)
+        // On Unix every symlink (even a dangling symlink to a directory deleted earlier in this walk) is removed via
+        // unlink(2); Directory.Delete fails on dangling directory symlinks.
+        if (entry is DirectoryInfo && (OperatingSystem.IsWindows() || !entry.Attributes.HasFlag(FileAttributes.ReparsePoint)))
         {
             Directory.Delete(entry.FullName, recursive: false);
         }

@@ -8,6 +8,10 @@ public interface IDiskUsage
 {
     /// <summary>The bytes <paramref name="path"/> occupies; zero when it cannot be measured.</summary>
     Task<long> SizeAsync(string path, CancellationToken cancellationToken = default);
+
+    /// <summary>Freeable and shared/cloned bytes under <paramref name="path"/>.</summary>
+    async Task<TreeSize> MeasureAsync(string path, CancellationToken cancellationToken = default) =>
+        new(await SizeAsync(path, cancellationToken).ConfigureAwait(false), 0);
 }
 
 /// <summary>
@@ -25,7 +29,7 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
     /// <inheritdoc />
     public async Task<long> SizeAsync(string path, CancellationToken cancellationToken = default)
     {
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
         {
             return Walk(path);
         }
@@ -35,19 +39,59 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
         return long.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out var kib) ? kib * 1024 : 0;
     }
 
-    /// <summary>What deleting <paramref name="path"/> frees, by <see cref="WalkTree"/>; a lone file is its own rounded size.</summary>
-    public static long Walk(string path) =>
-        Directory.Exists(path) ? WalkTree(path).Freeable : File.Exists(path) ? Rounded(new FileInfo(path).Length) : 0;
+    /// <inheritdoc />
+    public async Task<TreeSize> MeasureAsync(string path, CancellationToken cancellationToken = default)
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+        {
+            return WalkSize(path);
+        }
+
+        return new TreeSize(await SizeAsync(path, cancellationToken).ConfigureAwait(false), 0);
+    }
+
+    /// <summary>What deleting <paramref name="path"/> frees, by <see cref="WalkSize"/>.</summary>
+    public static long Walk(string path) => WalkSize(path).Freeable;
+
+    /// <summary>Freeable and shared bytes of <paramref name="path"/> (folder or single file).</summary>
+    public static TreeSize WalkSize(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            return WalkTree(path);
+        }
+
+        if (!File.Exists(path))
+        {
+            return new TreeSize(0, 0);
+        }
+
+        var length = new FileInfo(path).Length;
+        if (OperatingSystem.IsMacOS() && HardLinks.Inspect(path, length) is { } alloc)
+        {
+            if (alloc.Links > 1)
+            {
+                return new TreeSize(0, alloc.Allocated);
+            }
+
+            var priv = Math.Min(alloc.Allocated, alloc.Private);
+            return new TreeSize(priv, Math.Max(0, alloc.Allocated - priv));
+        }
+
+        return new TreeSize(Rounded(length), 0);
+    }
 
     /// <summary>
-    /// Every file under <paramref name="path"/>, cluster-rounded, with each hardlinked file counted once and as freeable
-    /// only when every one of its names was met inside the tree. Links and junctions are not followed: their target is
-    /// not this tree's.
+    /// Every file under <paramref name="path"/>, cluster-rounded, with each hardlinked or APFS-cloned file counted once
+    /// and as freeable only when every link and clone was met inside the tree (and not pinned by a snapshot). Links and
+    /// junctions are not followed: their target is not this tree's.
     /// </summary>
     public static TreeSize WalkTree(string path)
     {
-        var linked = new Dictionary<(ulong Device, ulong Inode), (ulong Links, long Allocated, ulong Seen)>();
-        long plain = 0;
+        var apfs = OperatingSystem.IsMacOS();
+        var linked = new Dictionary<(ulong Device, ulong Inode), (ulong Links, long Allocated, long Private, ulong Seen)>();
+        var cloned = apfs ? new Dictionary<(ulong Device, ulong CloneId), (uint Refs, long Allocated, long PrivateSum, uint Seen)>() : null;
+        long plain = 0, plainShared = 0;
         var stack = new Stack<string>([path]);
         while (stack.TryPop(out var current))
         {
@@ -64,20 +108,83 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
                     continue;
                 }
 
-                var allocated = Rounded(((FileInfo)entry).Length);
-                if (HardLinks.Identify(entry.FullName) is not { Links: > 1 } identity)
+                var length = ((FileInfo)entry).Length;
+                if (apfs)
                 {
-                    plain += allocated;
+                    var alloc = HardLinks.Inspect(entry.FullName, length);
+                    var allocated = alloc?.Allocated ?? Rounded(length);
+                    if (alloc is { Links: > 1 })
+                    {
+                        var key = (alloc.Value.Device, alloc.Value.Inode);
+                        var priv = Math.Min(allocated, alloc.Value.Private);
+                        linked[key] = linked.TryGetValue(key, out var seen)
+                            ? seen with { Seen = seen.Seen + 1 }
+                            : (alloc.Value.Links, allocated, priv, 1);
+                    }
+                    else if (alloc is { CloneRefCount: > 1, CloneId: not 0 })
+                    {
+                        var key = (alloc.Value.Device, alloc.Value.CloneId);
+                        var priv = Math.Min(allocated, alloc.Value.Private);
+                        cloned![key] = cloned.TryGetValue(key, out var seen)
+                            ? (seen.Refs, Math.Max(seen.Allocated, allocated), seen.PrivateSum + priv, seen.Seen + 1)
+                            : (alloc.Value.CloneRefCount, allocated, priv, 1);
+                    }
+                    else
+                    {
+                        var priv = alloc is { } a ? Math.Min(allocated, a.Private) : allocated;
+                        plain += priv;
+                        plainShared += Math.Max(0, allocated - priv);
+                    }
+
                     continue;
                 }
 
-                var key = (identity.Device, identity.Inode);
-                linked[key] = linked.TryGetValue(key, out var seen) ? seen with { Seen = seen.Seen + 1 } : (identity.Links, allocated, 1);
+                var rounded = Rounded(length);
+                if (HardLinks.Identify(entry.FullName) is not { Links: > 1 } identity)
+                {
+                    plain += rounded;
+                    continue;
+                }
+
+                var linkKey = (identity.Device, identity.Inode);
+                linked[linkKey] = linked.TryGetValue(linkKey, out var existing)
+                    ? existing with { Seen = existing.Seen + 1 }
+                    : (identity.Links, rounded, rounded, 1);
             }
         }
 
-        var shared = linked.Values.Where(file => file.Seen < file.Links).Sum(file => file.Allocated);
-        return new TreeSize(plain + linked.Values.Where(file => file.Seen >= file.Links).Sum(file => file.Allocated), shared);
+        long freeable = plain, shared = plainShared;
+        foreach (var file in linked.Values)
+        {
+            if (file.Seen >= file.Links)
+            {
+                freeable += file.Private;
+                shared += Math.Max(0, file.Allocated - file.Private);
+            }
+            else
+            {
+                shared += file.Allocated;
+            }
+        }
+
+        if (cloned is not null)
+        {
+            foreach (var group in cloned.Values)
+            {
+                if (group.Seen >= group.Refs)
+                {
+                    freeable += group.Allocated;
+                }
+                else
+                {
+                    var priv = Math.Min(group.Allocated, group.PrivateSum);
+                    freeable += priv;
+                    shared += Math.Max(0, group.Allocated - priv);
+                }
+            }
+        }
+
+        return new TreeSize(freeable, shared);
     }
 
     private static long Rounded(long length) => (length + Cluster - 1) / Cluster * Cluster;

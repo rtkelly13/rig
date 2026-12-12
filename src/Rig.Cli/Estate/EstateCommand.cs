@@ -94,7 +94,13 @@ internal sealed class EstateCommand(
             new InstalledApps(proc, disk, time), InstalledApps.DefaultAppDirs(host.Home), OperatingSystem.IsWindows() ? new UninstallRegistry() : null, time, output).Build());
         estate.Subcommands.Add(new DownloadsCommand(new Downloads(disk), Downloads.DefaultFolder(host.Home), () => Downloads.DefaultCloudRoots(host.Home), output).Build());
         estate.Subcommands.Add(new VolumeCommand(
-            host, new WizTreeExport(proc, time, (delay, token) => Task.Delay(delay, time, token)), Environment.GetEnvironmentVariable, DriveSpace.Of, output, error).Build());
+            host,
+            new WizTreeExport(proc, time, (delay, token) => Task.Delay(delay, time, token)),
+            Environment.GetEnvironmentVariable,
+            DriveSpace.Of,
+            output,
+            error,
+            OperatingSystem.IsMacOS() ? new MacVolume(proc, DiskUsage.WalkSize) : null).Build());
         return estate;
     }
 
@@ -210,7 +216,7 @@ internal sealed class EstateCommand(
         var trim = new Command(
             "trim",
             "Regenerable output inside worktrees idle --idle-days or more. The worktree, its branch and its temp/ stay; "
-            + "sizes are freeable bytes, so a tree hardlinked from a store frees far less than it shows.")
+            + "sizes report private freeable bytes separately from hardlinked or APFS-cloned bytes.")
         {
             root, apply, refresh, idleDays, min,
         };
@@ -409,14 +415,16 @@ internal sealed class EstateCommand(
     private async Task<int> ReclaimAsync(string? root, bool apply, bool force, bool refresh, string min, CancellationToken cancellationToken)
     {
         var floor = Bytes.ParseSize(min);
-        var clones = await ClonesAsync(CodeRoot(root), refresh, quiet: false, cancellationToken).ConfigureAwait(false);
+        var scanRoot = CodeRoot(root);
+        var clones = await ClonesAsync(scanRoot, refresh, quiet: false, cancellationToken).ConfigureAwait(false);
         var table = new TextTable(
             "Reclaimable" + (apply ? string.Empty : " (dry run — pass --apply)"),
-            [("clone", false), ("path", false), ("size", true), ("comes back from", false), (string.Empty, true)]);
+            [("clone", false), ("path", false), ("frees", true), ("shared", true), ("comes back from", false), (string.Empty, true)]);
         var scanner = new Reclaim(git, new DiskUsage(proc));
         var removal = new TreeRemoval(proc);
         var busy = await Busy.SnapshotAsync(proc, cancellationToken).ConfigureAwait(false);
-        long freed = 0, pending = 0;
+        var freeBefore = apply ? TryFreeSpace(scanRoot) : null;
+        long freed = 0, pending = 0, shared = 0;
         var noted = new List<string>();
         foreach (var clone in clones)
         {
@@ -437,13 +445,35 @@ internal sealed class EstateCommand(
                 var status = await scanner.ApplyAsync(clone, entry, apply, force, removal, busy, cancellationToken).ConfigureAwait(false);
                 freed += status == "removed" ? entry.Bytes : 0;
                 pending += status == "would remove" ? entry.Bytes : 0;
-                _ = table.Add(Path.GetFileName(clone), Short(entry.Path, clone), Bytes.Human(entry.Bytes), entry.Regenerate, status);
+                if (status is "removed" or "would remove")
+                {
+                    shared += entry.Shared;
+                }
+
+                _ = table.Add(
+                    Path.GetFileName(clone),
+                    Short(entry.Path, clone),
+                    Bytes.Human(entry.Bytes),
+                    entry.Shared > 0 ? Bytes.Human(entry.Shared) : "-",
+                    entry.Regenerate,
+                    status);
             }
         }
 
         await output.WriteAsync(table.Render().AsMemory(), cancellationToken).ConfigureAwait(false);
-        await output.WriteLineAsync(
-            (apply ? $"\nFreed {Bytes.Human(freed)}" : $"\nWould free {Bytes.Human(pending)} — pass --apply to do it").AsMemory(), cancellationToken).ConfigureAwait(false);
+        var freeAfter = apply ? TryFreeSpace(scanRoot) : null;
+        var summary = apply ? $"\nFreed {Bytes.Human(freed)}" : $"\nWould free {Bytes.Human(pending)} — pass --apply to do it";
+        if (shared > 0)
+        {
+            summary += $" · {Bytes.Human(shared)} shared/cloned (held by another copy)";
+        }
+
+        if (apply && freed > 0 && freeBefore is { } before && freeAfter is { } after)
+        {
+            summary += $" · volume delta {FormatSignedBytes(after - before)}";
+        }
+
+        await output.WriteLineAsync(summary.AsMemory(), cancellationToken).ConfigureAwait(false);
         if (noted.Count > 0)
         {
             await output.WriteLineAsync(
@@ -463,13 +493,15 @@ internal sealed class EstateCommand(
     private async Task<int> TrimAsync(string? root, bool apply, bool refresh, int idleDays, string min, CancellationToken cancellationToken)
     {
         var floor = Bytes.ParseSize(min);
-        var clones = await ClonesAsync(CodeRoot(root), refresh, quiet: false, cancellationToken).ConfigureAwait(false);
+        var scanRoot = CodeRoot(root);
+        var clones = await ClonesAsync(scanRoot, refresh, quiet: false, cancellationToken).ConfigureAwait(false);
         var table = new TextTable(
             "Idle worktrees" + (apply ? string.Empty : " (dry run — pass --apply)"),
-            [("worktree", false), ("path", false), ("frees", true), (string.Empty, true)]);
+            [("worktree", false), ("path", false), ("frees", true), ("shared", true), (string.Empty, true)]);
         var trim = new Trim(git, time);
         var removal = new TreeRemoval(proc);
-        long freed = 0;
+        var freeBefore = apply ? TryFreeSpace(scanRoot) : null;
+        long freed = 0, shared = 0;
         foreach (var clone in clones)
         {
             foreach (var item in await trim.ScanAsync(clone, idleDays, floor).ConfigureAwait(false))
@@ -478,15 +510,53 @@ internal sealed class EstateCommand(
                 var status = refused.Length > 0 ? $"refused: {refused}"
                     : !apply ? "would remove"
                     : await Trim.RemoveAsync(item, removal, cancellationToken).ConfigureAwait(false);
-                freed += status is "removed" or "would remove" ? item.Size.Freeable : 0;
-                _ = table.Add(Path.GetFileName(item.Worktree), Short(item.Path, item.Worktree), Bytes.Human(item.Size.Freeable), status);
+                if (status is "removed" or "would remove")
+                {
+                    freed += item.Size.Freeable;
+                    shared += item.Size.Shared;
+                }
+
+                _ = table.Add(
+                    Path.GetFileName(item.Worktree),
+                    Short(item.Path, item.Worktree),
+                    Bytes.Human(item.Size.Freeable),
+                    item.Size.Shared > 0 ? Bytes.Human(item.Size.Shared) : "-",
+                    status);
             }
         }
 
         await output.WriteAsync(table.Render().AsMemory(), cancellationToken).ConfigureAwait(false);
-        await output.WriteLineAsync($"\n{(apply ? "Freed" : "Would free")} {Bytes.Human(freed)}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        var freeAfter = apply ? TryFreeSpace(scanRoot) : null;
+        var summary = $"\n{(apply ? "Freed" : "Would free")} {Bytes.Human(freed)}";
+        if (shared > 0)
+        {
+            summary += $" · {Bytes.Human(shared)} shared/cloned (held by another copy)";
+        }
+
+        if (apply && freed > 0 && freeBefore is { } before && freeAfter is { } after)
+        {
+            summary += $" · volume delta {FormatSignedBytes(after - before)}";
+        }
+
+        await output.WriteLineAsync(summary.AsMemory(), cancellationToken).ConfigureAwait(false);
         return 0;
     }
+
+    private static long? TryFreeSpace(string path)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            return root is { Length: > 0 } ? new DriveInfo(root).AvailableFreeSpace : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static string FormatSignedBytes(long delta) =>
+        delta >= 0 ? "+" + Bytes.Human(delta) : "-" + Bytes.Human(-delta);
 
     private async Task<int> AuditAsync(string? root, bool refresh, bool json, bool perBranch, CancellationToken cancellationToken)
     {

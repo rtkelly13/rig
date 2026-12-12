@@ -152,7 +152,7 @@ public sealed class PullRequestsAndReclaimTests
     [Fact]
     public async Task Disk_usage_reads_du_kilobytes_and_zero_on_failure()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "du is the POSIX path");
+        Assert.SkipWhen(!OperatingSystem.IsLinux(), "du is the Linux path; macOS and Windows walk the tree.");
         var proc = new FakeProc()
             .Answer(new Ran(0, "12\t/a\n", string.Empty), "du", "-sk", "/a")
             .Answer(new Ran(1, string.Empty, "nope"), "du", "-sk", "/b");

@@ -11,6 +11,9 @@ namespace Rig.Core.Estate;
 /// <param name="Estimated">Freeable was extrapolated from a sample of the small files.</param>
 public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckout = false, bool Estimated = false)
 {
+    /// <summary>Bytes also held by another link, APFS copy-on-write clone, or snapshot outside this tree.</summary>
+    public long Shared => Math.Max(0, Apparent - Freeable);
+
     /// <summary>A tree whose walk stopped at a <c>.git</c> or an unlistable folder; its sizes are unknown, not zero.</summary>
     public static readonly TreeMeasure Unmeasured = new(0, 0, HoldsCheckout: true);
 
@@ -24,18 +27,21 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
     /// Walks <paramref name="path"/> once, returning apparent and freeable bytes.
     /// </summary>
     /// <remarks>
-    /// uv hardlinks <c>.venv</c> files from its cache and pnpm hardlinks <c>node_modules</c> from its store, so a
-    /// 3.6 GB <c>node_modules</c> can free 89 MB: only files with a link count of one count as freeable. A link
-    /// inside the tree to another file inside it reads as shared, which undercounts; that is the safe direction for a
-    /// number that justifies deleting things. Reading a link count costs a file open on Windows, so there every large
-    /// file is read and one small file in <see cref="SampleStride"/>, and the result is flagged
-    /// <see cref="Estimated"/>; on Unix it is one <c>lstat</c> per file and exact. The walk ends at the first
-    /// <c>.git</c>: a caller that refuses checkouts needs no size for one, and links are never followed.
+    /// uv hardlinks <c>.venv</c> files from its cache, pnpm hardlinks or clones <c>node_modules</c> from its store, and
+    /// <c>dotnet build</c> on macOS APFS clones assemblies from <c>~/.nuget/packages</c>, so a 744 MB <c>bin</c> can
+    /// free 12 MB. On Windows and Linux only files with a link count of one count as freeable; on macOS,
+    /// <c>getattrlist(2)</c> also inspects APFS <c>ATTR_CMNEXT_PRIVATESIZE</c> and clone groups so copy-on-write clones
+    /// held outside the tree are not counted as freeable. Reading a link count costs a file open on Windows, so there
+    /// every large file is read and one small file in <see cref="SampleStride"/>, and the result is flagged
+    /// <see cref="Estimated"/>. The walk ends at the first <c>.git</c>: a caller that refuses checkouts needs no size
+    /// for one, and links are never followed.
     /// </remarks>
     public static TreeMeasure Measure(string path)
     {
         var sampled = OperatingSystem.IsWindows();
+        var apfs = OperatingSystem.IsMacOS();
         long apparent = 0, known = 0, smallTotal = 0, smallSeen = 0, sampledBytes = 0, sampledFreeable = 0;
+        var cloned = apfs ? new Dictionary<(ulong Device, ulong CloneId), (uint Refs, long Size, long PrivateSum, uint Seen)>() : null;
         var stack = new Stack<string>([path]);
         while (stack.TryPop(out var current))
         {
@@ -65,6 +71,32 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
 
                 var size = ((FileInfo)entry).Length;
                 apparent += size;
+                if (apfs)
+                {
+                    if (HardLinks.Inspect(entry.FullName, size) is not { } alloc)
+                    {
+                        known += size;
+                    }
+                    else if (alloc.Links > 1)
+                    {
+                        // Hardlinked elsewhere: keep the safe lower bound.
+                    }
+                    else if (alloc.CloneRefCount > 1 && alloc.CloneId != 0)
+                    {
+                        var key = (alloc.Device, alloc.CloneId);
+                        var priv = Math.Min(size, alloc.Private);
+                        cloned![key] = cloned.TryGetValue(key, out var seen)
+                            ? (seen.Refs, Math.Max(seen.Size, size), seen.PrivateSum + priv, seen.Seen + 1)
+                            : (alloc.CloneRefCount, size, priv, 1);
+                    }
+                    else
+                    {
+                        known += Math.Min(size, alloc.Private);
+                    }
+
+                    continue;
+                }
+
                 if (!sampled || size >= LargeFile)
                 {
                     known += HardLinks.Count(entry.FullName) <= 1 ? size : 0;
@@ -81,9 +113,17 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
             }
         }
 
+        if (cloned is not null)
+        {
+            foreach (var group in cloned.Values)
+            {
+                known += group.Seen >= group.Refs ? group.Size : Math.Min(group.Size, group.PrivateSum);
+            }
+        }
+
         if (smallTotal == 0)
         {
-            return new TreeMeasure(apparent, known);
+            return new TreeMeasure(apparent, Math.Min(known, apparent));
         }
 
         var share = sampledBytes == 0 ? 1.0 : (double)sampledFreeable / sampledBytes;
@@ -145,6 +185,10 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
 }
 
 /// <summary>A tree's allocation, split by whether deleting the tree frees it.</summary>
-/// <param name="Freeable">Bytes that go with the tree: every name of the file is inside it.</param>
-/// <param name="Shared">Bytes also named from outside the tree: deleting it frees none of them.</param>
-public sealed record TreeSize(long Freeable, long Shared);
+/// <param name="Freeable">Bytes that go with the tree: every link and clone of the file is inside it.</param>
+/// <param name="Shared">Bytes also held outside the tree by a hardlink, APFS clone, or snapshot: deleting it frees none of them.</param>
+public sealed record TreeSize(long Freeable, long Shared)
+{
+    /// <summary>Allocated bytes across both freeable and shared entries.</summary>
+    public long Total => Freeable + Shared;
+}
