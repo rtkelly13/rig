@@ -2,7 +2,8 @@
 
 The three state machines every bot runs on, the events that drive them, the effects they may ask for, and the
 properties that must hold for any sequence of events. [ADR 0031](../adr/0031-software-factory-is-three-state-machines.md)
-records why. How they are driven and kept aligned is in [loops.md](loops.md).
+records why. How they are driven and kept aligned is in [loops.md](loops.md). This is the proposed design and
+none of it is built yet; [#514](https://github.com/rtkelly13/rig/issues/514) tracks the work.
 
 ## Terms
 
@@ -25,6 +26,12 @@ Step(state, event) → (state', effects[])
 effect carries an idempotency key (stream id plus sequence number), so the host can retry it after a crash
 without doing it twice. A host loop is: fold the stream to get the state, take the next event, call `Step`, append
 the new events, carry out the effects, and append their results.
+
+Facts from outside reach `Step` only as event payloads. `Triggered` carries a snapshot of the bot's budgets: its
+open draft pull requests in this repo and its tokens left today. The lease key is bot plus repo, so only one run
+per bot touches a repo at a time and the per-repo cap is exact. The daily token budget can be overrun by at most
+the number of concurrent runs times the per-run cap. Counters that span runs live in the bot's `policy/<bot>`
+stream, which a run updates by appending events to it.
 
 ## Run
 
@@ -62,7 +69,8 @@ stateDiagram-v2
 - **Prechecking** spends nothing: it compares the bot's watermark with git or ledger state. An unchanged target skips.
 - **Classifying** correlates claims and scores them. Each cluster resolves as consensus, suppressed or ambiguous.
 - **Discoursing** is entered at most once per run, and only for ambiguous clusters. It has no path back to itself or
-  to Classifying, so a second round cannot be represented.
+  to Classifying, so a second round cannot be represented. Each cluster leaves as consensus, split or suppressed.
+  A split cluster can only become an `experiment` (its settling experiment), never a `draft-pr`.
 - **Gating** chooses each cluster's action: `notify`, `experiment` or `draft-pr`. `draft-pr` needs verified
   evidence (a failing test, a measured benchmark, a Diffra comparison), a bot whose effect set allows it, and room
   under the bot's open draft pull request cap.
@@ -116,8 +124,10 @@ stateDiagram-v2
     Healthy --> Noisy : PrecisionDropped or CalibrationRegressed
     Noisy --> Refining : RefinementStarted
     Noisy --> Quarantined : RefinementsExhausted
+    Noisy --> Healthy : PolicyMerged
     Refining --> AwaitingReview : PolicyPrOpened
-    Refining --> Noisy : NoWinner
+    Refining --> Noisy : RefinementCompleted, no winner
+    Refining --> Healthy : PolicyMerged
     AwaitingReview --> Healthy : PolicyMerged
     AwaitingReview --> Noisy : PolicyPrClosed
     Quarantined --> Healthy : PolicyMerged or QuarantineLifted
@@ -128,8 +138,41 @@ stateDiagram-v2
 - `CalibrationRegressed`: the bot's nightly packet suite scored below its recorded baseline. This catches a model
   upgrade that changes behaviour while the policy stays the same.
 - `RefinementsExhausted`: two refinements in a row found no winner.
-- `PolicyMerged` and `QuarantineLifted` need a human actor. `PolicyMerged` comes from the merge of a policy pull
-  request in rig.
+- `PolicyMerged` and `QuarantineLifted` need a human actor. `PolicyMerged` comes from the merge of any change to
+  the bot's policy file in rig, whether a person or a refinement wrote it. A merge while refining discards the
+  refinement's result.
+- The numbers above, and the brief's five items, are defaults in each bot's config row, not constants in the
+  machine.
+
+## Events
+
+The actor is who may append the event: the host carrying out an effect (system), a bot's own run (bot), or a
+person (human). The host refuses a human event from any other identity.
+
+| Event | Stream | Actor | Carries | Answers |
+|:------|:-------|:------|:--------|:--------|
+| `Triggered` | run | system | bot, target, trigger, budget snapshot | an Orca automation or webhook |
+| `PrecheckPassed`, `PrecheckSkipped` | run | system | watermark, reason | `ReadWatermark` |
+| `LeaseGranted`, `LeaseDenied`, `LeaseExpired` | run | system | lease id, time-to-live | `AcquireLease`, `RenewLease` |
+| `CollectorReturned`, `CollectorTimedOut` | run | system | module, claims | `RunCollector` |
+| `BarrierClosed` | run | system | modules returned and missing | the last collector, or the timeout |
+| `Resolved` | run | system | clusters: consensus, suppressed, ambiguous | `Classify` |
+| `VotesReturned` | run | system | cluster, votes | `RequestVotes` |
+| `EvidenceChecked` | run | system | cluster, pass or fail, evidence | `VerifyEvidence` |
+| `Emitted`, `Completed` | run | system | finding ids, draft pull request refs | the Emitting effects |
+| `EffectFailed` | any | system | effect key, fatal or retryable | any effect |
+| `FindingObserved` | finding | bot | evidence hash, run, policy and preferences commits | `EmitFinding` |
+| `NotReobserved` | finding | bot | commit | `EmitFinding` from a later run |
+| `FindingSurfaced` | finding | bot | brief id | `PublishBrief` |
+| `Verdict` | finding | human | useful, not useful, snooze until, accept risk | `rig web` or Orca bot chat |
+| `RevisitTriggerMet`, `SnoozeElapsed` | finding | system | new evidence hash | a watcher on the revisit trigger, or the clock |
+| `PrecisionDropped` | policy | system | rejection rate, sample size | tallying verdicts |
+| `CalibrationScored`, `CalibrationRegressed` | policy | system | score, baseline | `RunCalibration` |
+| `RefinementStarted`, `RefinementCompleted` | policy | system | winner or none, ledger entries | `RunRefinement` |
+| `PolicyPrOpened`, `PolicyPrClosed` | policy | system | pull request url | `OpenPolicyPr`, a GitHub webhook |
+| `PolicyMerged` | policy | human | policy commit | a GitHub merge webhook |
+| `QuarantineLifted` | policy | human | reason | `rig bots` from a person's shell |
+| `BudgetSpent` | policy | bot | tokens, draft pull requests | any effect that spends |
 
 ## Effects
 
@@ -176,16 +219,27 @@ What a bot may ask for is `RunState ∩ BotConfig ∩ PolicyState`.
 | Noisy, Refining, AwaitingReview | `OpenDraftPr` |
 | Quarantined | `OpenDraftPr`, `ApplyLabel`. Its findings stay out of the brief unless they are deterministic `P0`s |
 
-The Policy machine itself asks only for `RunRefinement`, `RunCalibration` and `OpenPolicyPr`.
+The Policy machine has its own table:
+
+| Policy state | Effects the state allows |
+|:-------------|:-------------------------|
+| Healthy, AwaitingReview, Quarantined | `RunCalibration` |
+| Noisy | `RunCalibration`, `RunRefinement` (at most one a week) |
+| Refining | `OpenPolicyPr`, once `RefinementCompleted` names a winner |
+
+rig is a public repository, so `OpenPolicyPr` is a public write. It is allowed only for public-zone bots. A
+private-vault bot's candidate policy is derived from vault material, so its refinement ends in a local report
+that a person reads.
 
 ## Properties
 
 Each property is an FsCheck test over arbitrary event sequences, and each one stops one way a bot could drift:
 
-1. Every effect `Step` returns is in `RunState ∩ BotConfig ∩ PolicyState`.
+1. Every effect a Run's `Step` returns is in `RunState ∩ BotConfig ∩ PolicyState`, and every effect the Policy
+   machine returns is in its state's row.
 2. A run enters Discoursing at most once.
-3. A private-vault bot never asks for `OpenDraftPr` or `ApplyLabel`, and a public bot never asks for
-   `PublishBrief`, `PostChat` or `StageVaultNote`.
+3. A private-vault bot, or its Policy machine, never asks for `OpenDraftPr`, `ApplyLabel` or `OpenPolicyPr`, and a
+   public bot never asks for `PublishBrief`, `PostChat` or `StageVaultNote`.
 4. No run that reached Expired asks for `EmitFinding`.
 5. Replay: folding a stream that was cut short at any event, then continuing, gives the same state and effects as an
    uninterrupted run. Re-sent effects keep their idempotency keys.

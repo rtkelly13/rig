@@ -1,7 +1,8 @@
 # Factory loops and alignment
 
 What drives the [factory machines](machines.md), the few mechanisms that coordinate them, and how a fleet of bots is
-kept pulling in the same direction.
+kept pulling in the same direction. This is the proposed design: the commands, tables and checks named here are not
+built yet, and [#514](https://github.com/rtkelly13/rig/issues/514) tracks them.
 
 ## The loops
 
