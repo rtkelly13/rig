@@ -72,7 +72,7 @@ public sealed record MacVolumeReport(
 /// <c>situational</c>, <c>history</c>) or refills immediately (<c>refillable</c>).
 /// </summary>
 /// <param name="proc">Runs <c>diskutil</c> and <c>tmutil</c>.</param>
-/// <param name="measure">Measures a path's freeable and shared bytes; <see cref="DiskUsage.WalkSize"/> outside tests.</param>
+/// <param name="measure">Measures a path's freeable and shared bytes; <see cref="DiskUsage.WalkSize(string)"/> outside tests.</param>
 public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
 {
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);

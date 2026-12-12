@@ -35,10 +35,14 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
     /// <see cref="Estimated"/>. The walk ends at the first <c>.git</c>: a caller that refuses checkouts needs no size
     /// for one, and links are never followed.
     /// </remarks>
-    public static TreeMeasure Measure(string path)
+    public static TreeMeasure Measure(string path) =>
+        Measure(path, OperatingSystem.IsMacOS() ? HardLinks.Inspect : null);
+
+    /// <summary>Walks <paramref name="path"/> using <paramref name="inspect"/> when provided for APFS-style allocation accounting.</summary>
+    internal static TreeMeasure Measure(string path, Func<string, long, FileAllocation?>? inspect)
     {
-        var sampled = OperatingSystem.IsWindows();
-        var apfs = OperatingSystem.IsMacOS();
+        var apfs = inspect is not null;
+        var sampled = !apfs && OperatingSystem.IsWindows();
         long apparent = 0, known = 0, externalShared = 0, smallTotal = 0, smallSeen = 0, sampledBytes = 0, sampledFreeable = 0;
         var cloned = apfs ? new Dictionary<(ulong Device, ulong CloneId), (uint Refs, long Size, long PrivateSum, uint Seen)>() : null;
         var stack = new Stack<string>([path]);
@@ -72,7 +76,7 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
                 apparent += size;
                 if (apfs)
                 {
-                    if (HardLinks.Inspect(entry.FullName, size) is not { } alloc)
+                    if (inspect!(entry.FullName, size) is not { } alloc)
                     {
                         known += size;
                     }

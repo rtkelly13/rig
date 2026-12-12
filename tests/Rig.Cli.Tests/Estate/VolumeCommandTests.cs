@@ -421,4 +421,11 @@ public sealed class VolumeCommandTests : IDisposable
         Assert.True(EstateCommand.TryFreeSpace(personal) > 0);
         Assert.True(EstateCommand.TryFreeSpace(Path.Join(personal, "not-yet-created")) > 0);
     }
+
+    [Theory]
+    [InlineData(1024, "+1.0KB")]
+    [InlineData(0, "+0B")]
+    [InlineData(-1024, "-1.0KB")]
+    public void The_volume_delta_is_signed_so_a_cleanup_that_grew_the_volume_reads_as_negative(long delta, string expected) =>
+        Assert.Equal(expected, EstateCommand.FormatSignedBytes(delta));
 }

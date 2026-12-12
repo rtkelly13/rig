@@ -55,15 +55,19 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
         return new TreeSize(await SizeAsync(path, cancellationToken).ConfigureAwait(false), 0);
     }
 
-    /// <summary>What deleting <paramref name="path"/> frees, by <see cref="WalkSize"/>.</summary>
+    /// <summary>What deleting <paramref name="path"/> frees, by <see cref="WalkSize(string)"/>.</summary>
     public static long Walk(string path) => WalkSize(path).Freeable;
 
     /// <summary>Freeable and shared bytes of <paramref name="path"/> (folder or single file).</summary>
-    public static TreeSize WalkSize(string path)
+    public static TreeSize WalkSize(string path) =>
+        WalkSize(path, OperatingSystem.IsMacOS() ? HardLinks.Inspect : null);
+
+    /// <summary>Freeable and shared bytes of <paramref name="path"/> using <paramref name="inspect"/> when provided.</summary>
+    internal static TreeSize WalkSize(string path, Func<string, long, FileAllocation?>? inspect)
     {
         if (Directory.Exists(path))
         {
-            return WalkTree(path);
+            return WalkTree(path, inspect);
         }
 
         if (!File.Exists(path))
@@ -72,7 +76,7 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
         }
 
         var length = new FileInfo(path).Length;
-        if (OperatingSystem.IsMacOS() && HardLinks.Inspect(path, length) is { } alloc)
+        if (inspect is not null && inspect(path, length) is { } alloc)
         {
             if (alloc.Links > 1)
             {
@@ -91,9 +95,13 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
     /// and as freeable only when every link and clone was met inside the tree (and not pinned by a snapshot). Links and
     /// junctions are not followed: their target is not this tree's.
     /// </summary>
-    public static TreeSize WalkTree(string path)
+    public static TreeSize WalkTree(string path) =>
+        WalkTree(path, OperatingSystem.IsMacOS() ? HardLinks.Inspect : null);
+
+    /// <summary>Walks <paramref name="path"/> using <paramref name="inspect"/> when provided for APFS-style allocation accounting.</summary>
+    internal static TreeSize WalkTree(string path, Func<string, long, FileAllocation?>? inspect)
     {
-        var apfs = OperatingSystem.IsMacOS();
+        var apfs = inspect is not null;
         var linked = new Dictionary<(ulong Device, ulong Inode), (ulong Links, long Allocated, long Private, ulong Seen)>();
         var cloned = apfs ? new Dictionary<(ulong Device, ulong CloneId), (uint Refs, long Allocated, long PrivateSum, uint Seen)>() : null;
         long plain = 0, plainShared = 0;
@@ -116,7 +124,7 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
                 var length = ((FileInfo)entry).Length;
                 if (apfs)
                 {
-                    var alloc = HardLinks.Inspect(entry.FullName, length);
+                    var alloc = inspect!(entry.FullName, length);
                     var allocated = alloc?.Allocated ?? Rounded(length);
                     if (alloc is { Links: > 1 })
                     {

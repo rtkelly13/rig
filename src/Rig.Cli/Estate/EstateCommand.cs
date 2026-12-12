@@ -575,7 +575,7 @@ internal sealed class EstateCommand(
         }
     }
 
-    private static string FormatSignedBytes(long delta) =>
+    internal static string FormatSignedBytes(long delta) =>
         delta >= 0 ? "+" + Bytes.Human(delta) : "-" + Bytes.Human(-delta);
 
     private async Task<int> AuditAsync(string? root, bool refresh, bool json, bool perBranch, CancellationToken cancellationToken)

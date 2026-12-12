@@ -227,4 +227,109 @@ public sealed class MacVolumeTests : IDisposable
 
         Assert.Equal(16 * GB, MacVolume.NonOverlappingFreeable(hits));
     }
+
+    [Fact]
+    public async Task ReadContainerAsync_returns_null_when_diskutil_fails()
+    {
+        var volume = new MacVolume(new FakeProc().Answer(new Ran(1, string.Empty, "err"), "diskutil"), _ => new TreeSize(0, 0));
+
+        Assert.Null(await volume.ReadContainerAsync(Token));
+    }
+
+    [Fact]
+    public void ParseApfsList_falls_back_to_a_data_role_container_when_nothing_mounts_the_boot_volume()
+    {
+        const string plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>Containers</key><array>
+              <dict>
+                <key>ContainerReference</key><string>disk1</string>
+                <key>CapacityCeiling</key><integer>100</integer>
+                <key>CapacityFree</key><integer>50</integer>
+                <key>Volumes</key><array/>
+              </dict>
+              <dict>
+                <key>ContainerReference</key><string>disk2</string>
+                <key>CapacityCeiling</key><integer>200</integer>
+                <key>CapacityFree</key><integer>40</integer>
+                <key>Volumes</key><array>
+                  <dict><key>MountPoint</key><string>/Volumes/Other</string><key>CapacityInUse</key><integer>120</integer><key>Roles</key><array><string>Data</string></array></dict>
+                </array>
+              </dict>
+            </array></dict></plist>
+            """;
+
+        Assert.Equal("disk2", MacVolume.ParseApfsList(plist)?.Container);
+    }
+
+    [Fact]
+    public void ParseApfsList_falls_back_to_the_largest_container_when_none_has_a_data_volume()
+    {
+        const string plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>Containers</key><array>
+              <dict><key>ContainerReference</key><string>disk1</string><key>CapacityCeiling</key><integer>100</integer><key>CapacityFree</key><integer>50</integer></dict>
+              <dict><key>ContainerReference</key><string>disk9</string><key>CapacityCeiling</key><integer>500</integer><key>CapacityFree</key><integer>200</integer></dict>
+            </array></dict></plist>
+            """;
+
+        Assert.Equal("disk9", MacVolume.ParseApfsList(plist)?.Container);
+    }
+
+    [Fact]
+    public void ExpandMatches_returns_home_itself_and_nothing_under_a_missing_parent()
+    {
+        var home = _root.Folder("home");
+
+        Assert.Equal([home], MacVolume.ExpandMatches("~", home));
+        Assert.Empty(MacVolume.ExpandMatches("~/missing-parent/*", home));
+    }
+
+    [Fact]
+    public void FindSupersededVersions_flags_nothing_for_a_missing_or_single_version_store()
+    {
+        var home = _root.Folder("home");
+        _ = _root.Folder("home/single/1.0");
+
+        Assert.Equal((null, []), MacVolume.FindSupersededVersions(new VersionedStore("None", "~/absent", "~/link", "del"), home));
+        Assert.Equal(("1.0", []), MacVolume.FindSupersededVersions(new VersionedStore("One", "~/single", "~/link", "del"), home));
+    }
+
+    [Fact]
+    public async Task ScanRootsAsync_measures_a_code_root_without_child_folders_as_a_whole()
+    {
+        var home = _root.Folder("home");
+        var emptyCode = _root.Folder("code");
+        var volume = new MacVolume(new FakeProc(), _ => new TreeSize(2 * GB, 0));
+
+        var roots = await volume.ScanRootsAsync(home, emptyCode, floor: GB, Token);
+
+        Assert.Contains(roots, r => Path.GetFullPath(r.Path) == Path.GetFullPath(emptyCode));
+    }
+
+    [Fact]
+    public async Task ScanHogsAsync_reports_superseded_versions_when_the_active_link_is_missing()
+    {
+        var home = _root.Folder("home");
+        var old = _root.Folder("home/stack/1.0");
+        var current = _root.Folder("home/stack/2.0");
+        Directory.SetLastWriteTimeUtc(old, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Directory.SetLastWriteTimeUtc(current, new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
+        var volume = new MacVolume(new FakeProc(), _ => new TreeSize(2 * GB, 0));
+
+        var hogs = await volume.ScanHogsAsync(home, [], [new VersionedStore("Old stack", "~/stack", "~/absent", "del")], floor: GB, Token);
+
+        var hit = Assert.Single(hogs);
+        Assert.Equal("superseded", hit.Hog.Lifecycle);
+        Assert.Equal([old], hit.Paths);
+    }
+
+    [Theory]
+    [InlineData("superseded", 0)]
+    [InlineData("situational", 1)]
+    [InlineData("history", 2)]
+    [InlineData("refillable", 3)]
+    [InlineData("other", 4)]
+    public void LifecycleRank_orders_permanent_wins_first_and_unknown_lifecycles_last(string lifecycle, int rank) =>
+        Assert.Equal(rank, MacVolume.LifecycleRank(lifecycle));
 }
