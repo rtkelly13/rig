@@ -50,4 +50,4 @@ This directory contains the durable architectural ledger for `shared-utilities`.
 | **[0026](0026-chrome-tabs-on-linux-through-an-extension.md)** | Chrome Tabs on Linux Work Through rig's Own Extension | Chrome Tabs | Proposed |
 | **[0027](0027-architecture-rules-without-netarchtest.md)** | Architecture Rules Use ArchUnitNET and Mono.Cecil, Not NetArchTest | QA & Testing | Proposed |
 | **[0028](0028-fscheck-for-property-tests.md)** | Property Tests Use FsCheck | QA & Testing | Proposed |
-| **[0031](0031-software-factory-is-three-state-machines.md)** | The Software Factory Is Three Event-Sourced State Machines | Bot Fleet | Proposed |
+| **[0031](0031-software-factory-state-machines.md)** | The Software Factory Is Event-Sourced State Machines That Triage and Ask | Bot Fleet | Proposed |
