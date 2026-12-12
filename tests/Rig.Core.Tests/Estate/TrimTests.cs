@@ -74,6 +74,108 @@ public sealed class TrimTests : IDisposable
     }
 
     [Fact]
+    public async Task An_APFS_clone_outside_the_tree_is_shared_and_two_clones_inside_count_once()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "APFS clonefile is macOS-only.");
+        const int size = 65536;
+        var tree = _temp.Folder("tree");
+        var outside = Write("outside.bin", size);
+        var clonedOut = Path.Join(tree, "cloned-out.bin");
+        var own = Write("tree/own.bin", size);
+        var ownClone = Path.Join(tree, "own-clone.bin");
+        var proc = new SystemProc();
+        Assert.True((await proc.RunAsync(new ProcRequest(["cp", "-c", outside, clonedOut]), Token)).Ok);
+        Assert.True((await proc.RunAsync(new ProcRequest(["cp", "-c", own, ownClone]), Token)).Ok);
+
+        var inspected = HardLinks.Inspect(clonedOut, size);
+        Assert.NotNull(inspected);
+        Assert.Equal(1UL, inspected.Value.Links);
+        Assert.Equal(0L, inspected.Value.Private);
+        Assert.True(inspected.Value.CloneRefCount >= 2);
+
+        var measure = TreeMeasure.Measure(tree);
+        Assert.Equal(3L * size, measure.Apparent);
+        Assert.Equal(size, measure.Freeable);
+        Assert.Equal(size, measure.Shared);
+
+        var walked = DiskUsage.WalkTree(tree);
+        Assert.Equal(new TreeSize(size, size), walked);
+        Assert.Equal(2L * size, await new DiskUsage(proc).SizeAsync(tree, Token));
+    }
+
+    // A tree whose files an APFS-style inspector reports as plain, cloned (inside and outside the tree, and one whose
+    // clone count rises mid-walk), hardlinked (inside and outside), snapshot-pinned, and unreadable.
+    private string ApfsTree()
+    {
+        var tree = _temp.Folder("apfs-sim");
+        _ = Write("apfs-sim/plain.bin", 4096);
+        _ = Write("apfs-sim/cloned-out.bin", 8192);
+        _ = Write("apfs-sim/inner-a.bin", 4096);
+        _ = Write("apfs-sim/inner-b.bin", 4096);
+        _ = Write("apfs-sim/growing-a.bin", 4096);
+        _ = Write("apfs-sim/growing-b.bin", 4096);
+        _ = Write("apfs-sim/linked-out.bin", 4096);
+        _ = Write("apfs-sim/linked-in-a.bin", 4096);
+        _ = Write("apfs-sim/linked-in-b.bin", 4096);
+        _ = Write("apfs-sim/snapshot.bin", 8192);
+        _ = Write("apfs-sim/fallback.bin", 4096);
+        return tree;
+    }
+
+    private static FileAllocation? ApfsInspect(string path, long length) => Path.GetFileName(path) switch
+    {
+        "plain.bin" => new FileAllocation(1, 1, 1, length, length),
+        "cloned-out.bin" => new FileAllocation(1, 2, 1, length, 0, CloneId: 100, CloneRefCount: 2),
+        "inner-a.bin" => new FileAllocation(1, 3, 1, length, 0, CloneId: 200, CloneRefCount: 2),
+        "inner-b.bin" => new FileAllocation(1, 4, 1, length, 0, CloneId: 200, CloneRefCount: 2),
+        "growing-a.bin" => new FileAllocation(1, 5, 1, length, 0, CloneId: 300, CloneRefCount: 2),
+        "growing-b.bin" => new FileAllocation(1, 6, 1, length, 0, CloneId: 300, CloneRefCount: 3),
+        "linked-out.bin" => new FileAllocation(1, 7, 2, length, length),
+        "linked-in-a.bin" or "linked-in-b.bin" => new FileAllocation(1, 8, 2, length, length),
+        "snapshot.bin" => new FileAllocation(1, 9, 1, length, 2048),
+        _ => null,
+    };
+
+    [Fact]
+    public void Measure_frees_only_private_bytes_and_clone_groups_held_wholly_inside_the_tree()
+    {
+        var measure = TreeMeasure.Measure(ApfsTree(), ApfsInspect);
+
+        // Freeable: plain 4096 + inner clone group once 4096 + snapshot private 2048 + uninspectable fallback 4096.
+        Assert.Equal(14336, measure.Freeable);
+        // Shared: cloned-out 8192 + growing group (count rose to 3) 4096 + every hardlink 3 * 4096 + snapshot 6144.
+        Assert.Equal(30720, measure.Shared);
+    }
+
+    [Fact]
+    public void WalkTree_also_frees_a_hardlink_group_whose_every_link_is_inside_the_tree()
+    {
+        var tree = ApfsTree();
+
+        // Freeable: plain 4096 + inner 4096 + linked-in group once 4096 + snapshot 2048 + fallback 4096.
+        // Shared: cloned-out 8192 + growing 4096 + linked-out 4096 + snapshot 6144.
+        Assert.Equal(new TreeSize(18432, 22528), DiskUsage.WalkTree(tree, ApfsInspect));
+    }
+
+    [Theory]
+    [InlineData("linked-out.bin", 0, 4096)]
+    [InlineData("snapshot.bin", 2048, 6144)]
+    [InlineData("plain.bin", 4096, 0)]
+    [InlineData("fallback.bin", 4096, 0)]
+    [InlineData("absent", 0, 0)]
+    public void WalkSize_of_a_single_file_splits_private_from_shared_bytes(string name, long freeable, long shared) =>
+        Assert.Equal(new TreeSize(freeable, shared), DiskUsage.WalkSize(Path.Join(ApfsTree(), name), ApfsInspect));
+
+    [Fact]
+    public void Inspect_reads_a_real_file_and_returns_null_for_a_missing_one()
+    {
+        var file = Write("real/plain.bin", 4096);
+
+        Assert.NotNull(HardLinks.Inspect(file, 4096));
+        Assert.Null(HardLinks.Inspect(Path.Join(_temp.Path, "absent"), 4096));
+    }
+
+    [Fact]
     public void A_git_file_anywhere_below_stops_the_measure()
     {
         var tree = _temp.Folder("node_modules");
@@ -128,6 +230,20 @@ public sealed class TrimTests : IDisposable
 
         Assert.False(Directory.Exists(tree));
         Assert.True(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task Removal_deletes_a_dangling_directory_symlink_when_its_target_is_removed_first()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix dangling directory symlink.");
+        var tree = _temp.Folder("node_modules");
+        var pkg = Path.GetDirectoryName(Write("node_modules/.pnpm/pkg/index.js", 10))!;
+        _ = Directory.CreateSymbolicLink(Path.Join(tree, "a-pkg"), pkg);
+        _ = Directory.CreateSymbolicLink(Path.Join(tree, "z-pkg"), pkg);
+
+        await Removal().RemoveAsync(tree, Token);
+
+        Assert.False(Directory.Exists(tree));
     }
 
     [Fact]
