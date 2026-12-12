@@ -3,17 +3,15 @@ namespace Rig.Core.Estate;
 
 /// <summary>What deleting a tree would free, and whether it may be deleted at all.</summary>
 /// <param name="Apparent">Every file's length.</param>
-/// <param name="Freeable">The lengths of files with no other name: deleting a hardlinked copy frees nothing.</param>
+/// <param name="Freeable">The lengths of files with no other copy outside this tree: deleting a hardlinked or externally cloned copy frees nothing.</param>
 /// <param name="HoldsCheckout">
 /// A <c>.git</c> file or folder exists below the root, or a folder below it could not be listed and might hold one; the
 /// walk stopped there.
 /// </param>
 /// <param name="Estimated">Freeable was extrapolated from a sample of the small files.</param>
-public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckout = false, bool Estimated = false)
+/// <param name="Shared">Bytes also held outside this tree by a hardlink, APFS clone, or snapshot (excludes duplicate clones contained within this tree).</param>
+public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckout = false, bool Estimated = false, long Shared = 0)
 {
-    /// <summary>Bytes also held by another link, APFS copy-on-write clone, or snapshot outside this tree.</summary>
-    public long Shared => Math.Max(0, Apparent - Freeable);
-
     /// <summary>A tree whose walk stopped at a <c>.git</c> or an unlistable folder; its sizes are unknown, not zero.</summary>
     public static readonly TreeMeasure Unmeasured = new(0, 0, HoldsCheckout: true);
 
@@ -24,14 +22,15 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
     public const int SampleStride = 32;
 
     /// <summary>
-    /// Walks <paramref name="path"/> once, returning apparent and freeable bytes.
+    /// Walks <paramref name="path"/> once, returning apparent, freeable, and externally shared bytes.
     /// </summary>
     /// <remarks>
     /// uv hardlinks <c>.venv</c> files from its cache, pnpm hardlinks or clones <c>node_modules</c> from its store, and
     /// <c>dotnet build</c> on macOS APFS clones assemblies from <c>~/.nuget/packages</c>, so a 744 MB <c>bin</c> can
     /// free 12 MB. On Windows and Linux only files with a link count of one count as freeable; on macOS,
     /// <c>getattrlist(2)</c> also inspects APFS <c>ATTR_CMNEXT_PRIVATESIZE</c> and clone groups so copy-on-write clones
-    /// held outside the tree are not counted as freeable. Reading a link count costs a file open on Windows, so there
+    /// held outside the tree are not counted as freeable, while duplicate clones wholly inside the tree are counted once
+    /// as freeable and not reported as externally shared. Reading a link count costs a file open on Windows, so there
     /// every large file is read and one small file in <see cref="SampleStride"/>, and the result is flagged
     /// <see cref="Estimated"/>. The walk ends at the first <c>.git</c>: a caller that refuses checkouts needs no size
     /// for one, and links are never followed.
@@ -40,7 +39,7 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
     {
         var sampled = OperatingSystem.IsWindows();
         var apfs = OperatingSystem.IsMacOS();
-        long apparent = 0, known = 0, smallTotal = 0, smallSeen = 0, sampledBytes = 0, sampledFreeable = 0;
+        long apparent = 0, known = 0, externalShared = 0, smallTotal = 0, smallSeen = 0, sampledBytes = 0, sampledFreeable = 0;
         var cloned = apfs ? new Dictionary<(ulong Device, ulong CloneId), (uint Refs, long Size, long PrivateSum, uint Seen)>() : null;
         var stack = new Stack<string>([path]);
         while (stack.TryPop(out var current))
@@ -80,18 +79,21 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
                     else if (alloc.Links > 1)
                     {
                         // Hardlinked elsewhere: keep the safe lower bound.
+                        externalShared += size;
                     }
                     else if (alloc.CloneRefCount > 1 && alloc.CloneId != 0)
                     {
                         var key = (alloc.Device, alloc.CloneId);
                         var priv = Math.Min(size, alloc.Private);
                         cloned![key] = cloned.TryGetValue(key, out var seen)
-                            ? (seen.Refs, Math.Max(seen.Size, size), seen.PrivateSum + priv, seen.Seen + 1)
+                            ? (Math.Max(seen.Refs, alloc.CloneRefCount), Math.Max(seen.Size, size), seen.PrivateSum + priv, seen.Seen + 1)
                             : (alloc.CloneRefCount, size, priv, 1);
                     }
                     else
                     {
-                        known += Math.Min(size, alloc.Private);
+                        var priv = Math.Min(size, alloc.Private);
+                        known += priv;
+                        externalShared += Math.Max(0, size - priv);
                     }
 
                     continue;
@@ -99,7 +101,15 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
 
                 if (!sampled || size >= LargeFile)
                 {
-                    known += HardLinks.Count(entry.FullName) <= 1 ? size : 0;
+                    if (HardLinks.Count(entry.FullName) <= 1)
+                    {
+                        known += size;
+                    }
+                    else
+                    {
+                        externalShared += size;
+                    }
+
                     continue;
                 }
 
@@ -117,17 +127,28 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
         {
             foreach (var group in cloned.Values)
             {
-                known += group.Seen >= group.Refs ? group.Size : Math.Min(group.Size, group.PrivateSum);
+                if (group.Seen >= group.Refs)
+                {
+                    known += group.Size;
+                }
+                else
+                {
+                    var priv = Math.Min(group.Size, group.PrivateSum);
+                    known += priv;
+                    externalShared += Math.Max(0, group.Size - priv);
+                }
             }
         }
 
         if (smallTotal == 0)
         {
-            return new TreeMeasure(apparent, Math.Min(known, apparent));
+            var freeable = Math.Min(known, apparent);
+            return new TreeMeasure(apparent, freeable, Shared: externalShared);
         }
 
         var share = sampledBytes == 0 ? 1.0 : (double)sampledFreeable / sampledBytes;
-        return new TreeMeasure(apparent, Math.Min(known + (long)(smallTotal * share), apparent), Estimated: true);
+        var estimatedFreeable = Math.Min(known + (long)(smallTotal * share), apparent);
+        return new TreeMeasure(apparent, estimatedFreeable, Estimated: true, Shared: Math.Max(0, apparent - estimatedFreeable));
     }
 
     /// <summary>

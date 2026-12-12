@@ -366,10 +366,10 @@ public sealed class VolumeCommandTests : IDisposable
             .Answer(new Ran(0, "Snapshots for disk /:\n", string.Empty), "tmutil", "listlocalsnapshots", "/");
         var sizes = new Dictionary<string, TreeSize>(StringComparer.Ordinal)
         {
-            [personal] = new(12 * GB, 48 * GB),
-            [nuget] = new(15 * GB, 0),
+            [Path.GetFullPath(personal)] = new(12 * GB, 48 * GB),
+            [Path.GetFullPath(nuget)] = new(15 * GB, 0),
         };
-        var mac = new MacVolume(proc, path => sizes.GetValueOrDefault(path, new TreeSize(0, 0)));
+        var mac = new MacVolume(proc, path => sizes.GetValueOrDefault(Path.GetFullPath(path), new TreeSize(0, 0)));
 
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -418,5 +418,7 @@ public sealed class VolumeCommandTests : IDisposable
         Assert.Equal("macos", (string?)parsed["platform"]);
         Assert.Equal("disk3", (string?)parsed["container"]!["name"]);
         Assert.Contains(parsed["hogs"]!.AsArray(), node => (string?)node!["lifecycle"] == "refillable");
+        Assert.True(EstateCommand.TryFreeSpace(personal) > 0);
+        Assert.True(EstateCommand.TryFreeSpace(Path.Join(personal, "not-yet-created")) > 0);
     }
 }

@@ -231,7 +231,8 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
             return null;
         }
 
-        ApfsVolumeSummary? chosen = null;
+        ApfsVolumeSummary? bootData = null;
+        ApfsVolumeSummary? roleData = null;
         ApfsVolumeSummary? largest = null;
         foreach (var dict in containers.Elements("dict"))
         {
@@ -239,7 +240,8 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
             var total = PlistLong(dict, "CapacityCeiling") ?? 0;
             var free = PlistLong(dict, "CapacityFree") ?? 0;
             long dataUsed = 0, vmUsed = 0, systemUsed = 0;
-            var hasData = false;
+            var hasBootDataMount = false;
+            var hasDataRole = false;
             if (PlistValue(dict, "Volumes") is { Name.LocalName: "array" } volumes)
             {
                 foreach (var volume in volumes.Elements("dict"))
@@ -247,11 +249,16 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
                     var used = PlistLong(volume, "CapacityInUse") ?? 0;
                     var mount = PlistString(volume, "MountPoint") ?? string.Empty;
                     var roles = PlistStrings(volume, "Roles");
-                    if (string.Equals(mount, "/System/Volumes/Data", StringComparison.Ordinal)
-                        || roles.Contains("Data", StringComparer.Ordinal))
+                    if (string.Equals(mount, "/System/Volumes/Data", StringComparison.Ordinal))
                     {
                         dataUsed += used;
-                        hasData = true;
+                        hasBootDataMount = true;
+                        hasDataRole = true;
+                    }
+                    else if (roles.Contains("Data", StringComparer.Ordinal))
+                    {
+                        dataUsed += used;
+                        hasDataRole = true;
                     }
                     else if (string.Equals(mount, "/System/Volumes/VM", StringComparison.Ordinal)
                         || roles.Contains("VM", StringComparer.Ordinal))
@@ -268,10 +275,15 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
             }
 
             var summary = new ApfsVolumeSummary(reference, total, free, dataUsed, vmUsed, systemUsed, snapshots ?? []);
-            if (hasData)
+            if (hasBootDataMount)
             {
-                chosen = summary;
+                bootData = summary;
                 break;
+            }
+
+            if (hasDataRole && roleData is null)
+            {
+                roleData = summary;
             }
 
             if (largest is null || summary.Total > largest.Total)
@@ -280,7 +292,7 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
             }
         }
 
-        return chosen ?? largest;
+        return bootData ?? roleData ?? largest;
     }
 
     /// <summary>Parses snapshot names from <c>tmutil listlocalsnapshots /</c>.</summary>
@@ -495,12 +507,50 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
         }
     }
 
-    private static string ExpandHome(string pattern, string home) =>
-        pattern.StartsWith("~/", StringComparison.Ordinal)
+    /// <summary>
+    /// Sums freeable bytes across <paramref name="hits"/> while excluding any hit whose matched paths are all nested
+    /// under another hit's path in the same collection (for example, <c>/opt/homebrew/share/android-commandlinetools</c>
+    /// inside <c>/opt/homebrew</c>).
+    /// </summary>
+    public static long NonOverlappingFreeable(IEnumerable<MacHogHit> hits)
+    {
+        ArgumentNullException.ThrowIfNull(hits);
+        var list = hits.ToList();
+        var allPaths = list
+            .SelectMany(hit => hit.Paths)
+            .Select(NormalizePrefix)
+            .ToList();
+        long total = 0;
+        foreach (var hit in list)
+        {
+            if (hit.Paths.Count > 0 && hit.Paths.All(path => IsNestedUnderAnother(NormalizePrefix(path), allPaths)))
+            {
+                continue;
+            }
+
+            total += hit.Size.Freeable;
+        }
+
+        return total;
+    }
+
+    private static string NormalizePrefix(string path) =>
+        Path.GetFullPath(path).Replace('\\', '/').TrimEnd('/') + "/";
+
+    private static bool IsNestedUnderAnother(string candidate, List<string> allPaths) =>
+        allPaths.Any(other => other.Length < candidate.Length && candidate.StartsWith(other, StringComparison.Ordinal));
+
+    private static string ExpandHome(string pattern, string home)
+    {
+        var raw = pattern.StartsWith("~/", StringComparison.Ordinal)
             ? Path.Join(home, pattern[2..])
             : pattern == "~"
                 ? home
                 : pattern;
+        return raw.Contains('*', StringComparison.Ordinal)
+            ? raw.Replace('/', Path.DirectorySeparatorChar)
+            : Path.GetFullPath(raw);
+    }
 
     private static string? ResolveActiveTarget(string linkPath)
     {

@@ -119,11 +119,11 @@ public sealed class MacVolumeTests : IDisposable
             .Answer(new Ran(0, "Snapshots for disk /:\ncom.apple.os.update-xyz\n", string.Empty), "tmutil", "listlocalsnapshots", "/");
         var sizes = new Dictionary<string, TreeSize>(StringComparer.Ordinal)
         {
-            [personal] = new(10 * GB, 50 * GB),
-            [nuget] = new(15 * GB, 0),
-            [gradle] = new(4 * GB, 0),
+            [Path.GetFullPath(personal)] = new(10 * GB, 50 * GB),
+            [Path.GetFullPath(nuget)] = new(15 * GB, 0),
+            [Path.GetFullPath(gradle)] = new(4 * GB, 0),
         };
-        var volume = new MacVolume(proc, path => sizes.GetValueOrDefault(path, new TreeSize(0, 0)));
+        var volume = new MacVolume(proc, path => sizes.GetValueOrDefault(Path.GetFullPath(path), new TreeSize(0, 0)));
 
         var report = await volume.InspectAsync(home, code, rootFloor: GB, hogFloor: GB, Token);
 
@@ -170,5 +170,61 @@ public sealed class MacVolumeTests : IDisposable
 
         Assert.Equal("2.0", active);
         Assert.Equal([oldDir], stale);
+    }
+
+    [Fact]
+    public void ParseApfsList_prefers_mounted_boot_data_volume_over_earlier_data_role_container()
+    {
+        const string multiInstallPlist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>Containers</key><array>
+              <dict>
+                <key>ContainerReference</key><string>disk2</string>
+                <key>CapacityCeiling</key><integer>500000000000</integer>
+                <key>CapacityFree</key><integer>400000000000</integer>
+                <key>Volumes</key><array>
+                  <dict>
+                    <key>MountPoint</key><string>/Volumes/OtherOS - Data</string>
+                    <key>CapacityInUse</key><integer>90000000000</integer>
+                    <key>Roles</key><array><string>Data</string></array>
+                  </dict>
+                </array>
+              </dict>
+              <dict>
+                <key>ContainerReference</key><string>disk3</string>
+                <key>CapacityCeiling</key><integer>245107195904</integer>
+                <key>CapacityFree</key><integer>21474836480</integer>
+                <key>Volumes</key><array>
+                  <dict>
+                    <key>MountPoint</key><string>/System/Volumes/Data</string>
+                    <key>CapacityInUse</key><integer>194386927616</integer>
+                    <key>Roles</key><array><string>Data</string></array>
+                  </dict>
+                </array>
+              </dict>
+            </array></dict></plist>
+            """;
+
+        var summary = MacVolume.ParseApfsList(multiInstallPlist);
+
+        Assert.NotNull(summary);
+        Assert.Equal("disk3", summary.Container);
+        Assert.Equal(194386927616L, summary.DataUsed);
+    }
+
+    [Fact]
+    public void NonOverlappingFreeable_excludes_nested_hog_paths_from_subtotal()
+    {
+        var outerPath = _root.Folder("opt/homebrew");
+        var innerPath = _root.Folder("opt/homebrew/share/android-commandlinetools");
+        var siblingPath = _root.Folder("opt/homebrew-extra");
+        MacHogHit[] hits =
+        [
+            new(new MacHog("Homebrew", outerPath, "clean", "review", "situational"), new TreeSize(14 * GB, 0), [outerPath]),
+            new(new MacHog("Android SDK", innerPath, "drop", "review", "situational"), new TreeSize(9 * GB, 0), [innerPath]),
+            new(new MacHog("Extra", siblingPath, "drop", "review", "situational"), new TreeSize(2 * GB, 0), [siblingPath]),
+        ];
+
+        Assert.Equal(16 * GB, MacVolume.NonOverlappingFreeable(hits));
     }
 }

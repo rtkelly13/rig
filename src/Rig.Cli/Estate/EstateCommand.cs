@@ -542,12 +542,32 @@ internal sealed class EstateCommand(
         return 0;
     }
 
-    private static long? TryFreeSpace(string path)
+    internal static long? TryFreeSpace(string path)
     {
         try
         {
-            var root = Path.GetPathRoot(Path.GetFullPath(path));
-            return root is { Length: > 0 } ? new DriveInfo(root).AvailableFreeSpace : null;
+            var full = Path.GetFullPath(path);
+            if (OperatingSystem.IsWindows())
+            {
+                var root = Path.GetPathRoot(full);
+                return root is { Length: > 0 } ? new DriveInfo(root).AvailableFreeSpace : null;
+            }
+
+            // On Unix, Path.GetPathRoot collapses `/Volumes/External/code` to `/`; pass the deepest existing
+            // directory directly so DriveInfo queries statvfs on the filesystem containing the scan root.
+            var probe = full;
+            while (probe.Length > 0 && !Directory.Exists(probe))
+            {
+                var parent = Path.GetDirectoryName(probe);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, probe, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                probe = parent;
+            }
+
+            return Directory.Exists(probe) ? new DriveInfo(probe).AvailableFreeSpace : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {

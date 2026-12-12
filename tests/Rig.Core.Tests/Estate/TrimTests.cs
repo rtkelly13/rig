@@ -96,10 +96,11 @@ public sealed class TrimTests : IDisposable
         var measure = TreeMeasure.Measure(tree);
         Assert.Equal(3L * size, measure.Apparent);
         Assert.Equal(size, measure.Freeable);
-        Assert.Equal(2L * size, measure.Shared);
+        Assert.Equal(size, measure.Shared);
 
         var walked = DiskUsage.WalkTree(tree);
         Assert.Equal(new TreeSize(size, size), walked);
+        Assert.Equal(2L * size, await new DiskUsage(proc).SizeAsync(tree, Token));
     }
 
     [Fact]

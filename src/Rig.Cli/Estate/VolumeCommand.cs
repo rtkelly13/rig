@@ -258,7 +258,7 @@ internal sealed class VolumeCommand(
         var byLifecycle = report.Hogs
             .GroupBy(hit => hit.Hog.Lifecycle, StringComparer.Ordinal)
             .OrderBy(group => MacVolume.LifecycleRank(group.Key))
-            .Select(group => $"{group.Key} {Bytes.Human(group.Sum(hit => hit.Size.Freeable))}")
+            .Select(group => $"{group.Key} {Bytes.Human(MacVolume.NonOverlappingFreeable(group))}")
             .ToList();
         var summary = byLifecycle.Count > 0 ? "\nFreeable by lifecycle: " + string.Join(" · ", byLifecycle) + "\n" : string.Empty;
 
@@ -266,8 +266,14 @@ internal sealed class VolumeCommand(
         return 0;
     }
 
-    private static string ShortenHome(string path, string home) =>
-        path.StartsWith(home + "/", StringComparison.Ordinal) ? "~" + path[home.Length..] : path;
+    private static string ShortenHome(string path, string home)
+    {
+        var normalizedPath = path.Replace('\\', '/');
+        var normalizedHome = home.Replace('\\', '/').TrimEnd('/');
+        return normalizedPath.StartsWith(normalizedHome + "/", StringComparison.Ordinal)
+            ? "~" + normalizedPath[normalizedHome.Length..]
+            : normalizedPath;
+    }
 
     private async Task<IReadOnlyList<Folder>> LoadAsync(Request request, CancellationToken cancellationToken)
     {

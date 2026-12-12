@@ -29,9 +29,14 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
     /// <inheritdoc />
     public async Task<long> SizeAsync(string path, CancellationToken cancellationToken = default)
     {
-        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+        if (OperatingSystem.IsWindows())
         {
             return Walk(path);
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return WalkSize(path).Total;
         }
 
         var ran = await proc.RunAsync(new ProcRequest(["du", "-sk", path]) { Timeout = Timeout }, cancellationToken).ConfigureAwait(false);
@@ -126,7 +131,7 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
                         var key = (alloc.Value.Device, alloc.Value.CloneId);
                         var priv = Math.Min(allocated, alloc.Value.Private);
                         cloned![key] = cloned.TryGetValue(key, out var seen)
-                            ? (seen.Refs, Math.Max(seen.Allocated, allocated), seen.PrivateSum + priv, seen.Seen + 1)
+                            ? (Math.Max(seen.Refs, alloc.Value.CloneRefCount), Math.Max(seen.Allocated, allocated), seen.PrivateSum + priv, seen.Seen + 1)
                             : (alloc.Value.CloneRefCount, allocated, priv, 1);
                     }
                     else
