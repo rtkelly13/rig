@@ -46,6 +46,37 @@ internal static class HostRoutes
                     statusCode: StatusCodes.Status500InternalServerError);
             }
         });
+        routes.MapGet("/api/db/snapshot", (HttpContext context) =>
+        {
+            try
+            {
+                var snapshot = RigDatabase.SnapshotGzip(settings.DbPath);
+                context.Response.Headers.CacheControl = "no-store";
+                context.Response.Headers.ETag = snapshot.ETag;
+                if (context.Request.Headers.TryGetValue("If-None-Match", out var inm)
+                    && string.Equals(inm.ToString().Trim(), snapshot.ETag, StringComparison.Ordinal))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
+
+                context.Response.Headers.ContentEncoding = "gzip";
+                return Results.Bytes(snapshot.GzipBytes.ToArray(), "application/x-sqlite3");
+            }
+            catch (FileNotFoundException e)
+            {
+                return Results.Text(
+                    System.Text.Json.JsonSerializer.Serialize(new BackupError(e.Message), WebJson.Options),
+                    WebJson.ContentType,
+                    statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                return Results.Text(
+                    System.Text.Json.JsonSerializer.Serialize(new BackupError($"Database snapshot failed: {e.Message}"), WebJson.Options),
+                    WebJson.ContentType,
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+        });
     }
 }
 

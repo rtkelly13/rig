@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 
 namespace Rig.Core.Storage;
@@ -75,6 +77,29 @@ public static class RigDatabase
                 observed_at TEXT NOT NULL,
                 PRIMARY KEY (machine_id, tool_id)
             );
+            """),
+        new(8, "008_bot_brief_telemetry", """
+            CREATE TABLE IF NOT EXISTS bot_clusters (
+                cluster_id TEXT PRIMARY KEY,
+                repo TEXT NOT NULL,
+                git_ref TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                weight INTEGER NOT NULL,
+                families TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                recorded_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_bot_clusters_recorded_at ON bot_clusters(recorded_at DESC);
+            CREATE TABLE IF NOT EXISTS bot_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cluster_id TEXT NOT NULL,
+                verdict TEXT NOT NULL,
+                note TEXT NOT NULL,
+                at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_bot_feedback_cluster ON bot_feedback(cluster_id, id);
             """),
     ];
 
@@ -164,6 +189,79 @@ public static class RigDatabase
 
         Prune(backupDirectory, maxBackups);
         return destination;
+    }
+
+    /// <summary>Opens <paramref name="path"/> read-only and returns whether <c>PRAGMA integrity_check</c> answers <c>ok</c>.</summary>
+    public static bool VerifyIntegrity(string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false,
+                DefaultTimeout = 5,
+            }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA integrity_check;";
+            var answer = command.ExecuteScalar() as string;
+            return string.Equals(answer, "ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Takes a consistent online SQLite snapshot of <paramref name="path"/>, computes its SHA-256 <c>ETag</c>,
+    /// and returns the gzip-compressed bytes (with zero <c>-wal</c>/<c>-shm</c> sidecars).
+    /// </summary>
+    public static DatabaseSnapshot SnapshotGzip(string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException($"Database file does not exist: {path}", path);
+        }
+
+        var staging = Path.Join(Path.GetTempPath(), $"rig-snap-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var source = Connect(path))
+            using (var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = staging, Pooling = false }.ToString()))
+            {
+                target.Open();
+                source.BackupDatabase(target);
+            }
+
+            var rawBytes = File.ReadAllBytes(staging);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(rawBytes));
+            var etag = $"\"sha256-{hash}\"";
+
+            using var buffer = new MemoryStream();
+            using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                gzip.Write(rawBytes);
+            }
+
+            return new DatabaseSnapshot(etag, buffer.ToArray(), rawBytes.LongLength);
+        }
+        finally
+        {
+            if (File.Exists(staging))
+            {
+                File.Delete(staging);
+            }
+        }
     }
 
     private static int Migrate(SqliteConnection connection, TimeProvider clock)
@@ -260,3 +358,9 @@ public sealed record AppliedMigration(int Version, string Name, string AppliedAt
 /// <param name="Version">The highest applied version, or 0 when nothing has been applied.</param>
 /// <param name="Applied">Every applied migration, oldest first.</param>
 public sealed record SchemaState(int Version, IReadOnlyList<AppliedMigration> Applied);
+
+/// <summary>An online, closed, gzip-compressed SQLite database snapshot with its content ETag.</summary>
+/// <param name="ETag">Quoted SHA-256 ETag of the uncompressed SQLite bytes.</param>
+/// <param name="GzipBytes">Gzip-compressed SQLite file payload.</param>
+/// <param name="RawBytes">Uncompressed SQLite byte length.</param>
+public sealed record DatabaseSnapshot(string ETag, ReadOnlyMemory<byte> GzipBytes, long RawBytes);
