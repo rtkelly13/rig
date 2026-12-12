@@ -1,8 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
+  "osvVulnerabilityAlerts": true,
   "paket": {
     "enabled": true,
     "lockFileMaintenance": {
@@ -15,6 +17,14 @@
       "matchDatasources": ["npm"],
       "minimumReleaseAge": "1 day",
       "internalChecksFilter": "strict"
+    },
+    {
+      "description": "Keep SHA-pinned GitHub Actions current in one weekly grouped PR with a 7-day cooldown (replaces .github/dependabot.yml).",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions",
+      "commitMessagePrefix": "ci:",
+      "minimumReleaseAge": "7 days",
+      "schedule": ["before 5am on monday"]
     }
   ]
 }

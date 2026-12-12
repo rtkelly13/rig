@@ -5,35 +5,32 @@ once, then `dotnet restore`. Versions live in `paket.dependencies`, and `paket.l
 
 ## Pinned and floating packages
 
-`paket.lock` records one exact version for every package, so a build is reproducible either way. What the line in
-`paket.dependencies` decides is which packages may move when the lock is regenerated.
+`paket.lock` records one exact version for every package, so a build is reproducible either way. `paket.dependencies`
+uses `lowest_matching: false` (floating by default with hard `~>` upper bounds) and `strategy: min` (unconstrained
+transitives stay at their floor):
 
 | Kind | Line | Moves when |
 |---|---|---|
-| Pinned | `nuget X = 1.2.3` | Someone edits the line. |
-| Floating | `nuget X ~> 1.2 lowest_matching: false` | `paket update` regenerates the lock: newest `1.*`, never `2.0`. |
+| Minor+patch float | `nuget X ~> 1.2` | `paket update` regenerates the lock: newest `1.*` (`< 2.0`). |
+| Patch-only float | `nuget X ~> 1.2.3` | `paket update` regenerates the lock: newest `1.2.*` (`< 1.3`), used for 0.x and fast-moving APIs. |
+| Exact pin | `nuget X = 1.2.3` | Someone edits the line (reserved for coupled versions). |
 
 - **`=`, not `==`.** Paket's `==` is a conflict override that forces a version over other packages' requirements. An
   exact pin is `=`.
-- **Floating lines need `lowest_matching: false`.** The file-wide `lowest_matching: true` would hold a `~>` range at
-  its floor. `strategy: min` still keeps transitives at their floor for both kinds.
-- **Pinned:**
-  - the CLI stack (ADR 0023 item 4);
-  - `Microsoft.Data.Sqlite`, kept with the .NET runtime;
-  - the 0.x packages (`Spectre.Console`, `Microsoft.Windows.CsWin32`);
-  - `ModelContextProtocol`;
+- **Exact pins (only where versions are coupled or break on patch):**
+  - `Paket.Core`, kept in step with the Paket tool in `.config/dotnet-tools.json`;
   - `Microsoft.CodeAnalysis.BannedApiAnalyzers`, because a new rule is a build error;
   - pairs that must move together:
     - `xunit.v3.mtp-v2` with `Microsoft.Testing.Extensions.TrxReport`;
     - `SkiaSharp.NativeAssets.Linux.NoDependencies` with the SkiaSharp that `Svg.Skia` brings in;
     - `Microsoft.Playwright` with `ChromiumRenderer.PinnedBrowserVersion`, since each release drives a different
-      Chromium build;
-  - the whole `Sidecar` group, so Paket.Core matches the Paket tool.
-- **Floating** (on `~> major.minor`):
-  - stable libraries: Markdig, YamlDotNet, Tomlyn, NetTopologySuite;
-  - test-only packages;
-  - the image stack evaluation packages (ImageSharp, Svg.Skia). Their upgrades can change rendered output, which the
-    image cross-check catches.
+      Chromium build.
+- **Floating with hard limits (`~>`):**
+  - patch-only (`~> x.y.z`): the CLI stack (`DotMake.CommandLine`, `System.CommandLine`, `Spectre.Console`),
+    `ModelContextProtocol*`, `Microsoft.Windows.CsWin32`, and legacy `4.3.*` `Sidecar` advisory floors;
+  - minor+patch (`~> x.y`): `Microsoft.Data.Sqlite`, `Sidecar` `10.*` advisory overrides (`WinHttpHandler`, `Pkcs`),
+    stable libraries (`Markdig`, `YamlDotNet`, `Tomlyn`, `NetTopologySuite`), test-only packages, and the image stack
+    evaluation packages (`ImageSharp`, `Svg.Skia`, guarded by the image cross-check).
 - **How changes arrive:**
   - Renovate's weekly lock-file maintenance runs `paket update`, which moves floating packages and transitives in one
     reviewable `paket.lock` diff.

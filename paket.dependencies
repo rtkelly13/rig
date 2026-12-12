@@ -2,53 +2,55 @@ source https://api.nuget.org/v3/index.json
 
 storage: none
 strategy: min
-lowest_matching: true
+lowest_matching: false
 framework: net11.0
 
-// Two kinds of line (ADR 0025):
-// - `= x.y.z` is an exact pin. It changes only when someone edits this file.
-// - `~> x.y lowest_matching: false` floats: it takes the newest x.* release when paket.lock is regenerated
-//   (`paket update`, or Renovate's lock-file maintenance), and never a new major.
-// paket.lock records one exact version for both kinds, so a build is reproducible either way.
+// Floating by default with hard upper bounds (`~>`), plus exact `=` pins where versions are coupled (ADR 0025):
+// - `~> x.y` floats minor and patch within major `x.*` (`>= x.y < (x+1).0`).
+// - `~> x.y.z` floats patch only within `x.y.*` (`>= x.y.z < x.(y+1)`), used for 0.x and fast-moving APIs.
+// - `= x.y.z` is an exact pin for packages coupled to another version (MTP, Playwright Chromium, SkiaSharp natives,
+//   analyzer rules, or the Paket CLI tool).
+// `lowest_matching: false` lets `~>` ranges float on `paket update` (and Renovate's lock-file maintenance) while
+// `strategy: min` keeps unconstrained transitives at their floor. paket.lock records one exact version for every package.
 
-// MCP: fast-moving API
-nuget ModelContextProtocol = 2.4.0
-nuget ModelContextProtocol.AspNetCore = 2.4.0
+// MCP: fast-moving API (patch-only float)
+nuget ModelContextProtocol ~> 2.4.0
+nuget ModelContextProtocol.AspNetCore ~> 2.4.0
 
-// Command line: pinned by ADR 0023; Spectre.Console is still 0.x
-nuget DotMake.CommandLine = 3.7.0
-nuget Spectre.Console = 0.57.2
-nuget System.CommandLine = 2.0.13
+// Command line: patch-only float (ADR 0023); Spectre.Console is still 0.x
+nuget DotMake.CommandLine ~> 3.7.0
+nuget Spectre.Console ~> 0.57.2
+nuget System.CommandLine ~> 2.0.13
 
 // C4 viewer: notes to HTML
-nuget Markdig ~> 1.5 lowest_matching: false
+nuget Markdig ~> 1.5
 
 // Vault
-nuget YamlDotNet ~> 18.1 lowest_matching: false
+nuget YamlDotNet ~> 18.1
 
 // Connectivity: pyproject.toml manifests
-nuget Tomlyn ~> 2.10 lowest_matching: false
+nuget Tomlyn ~> 2.10
 
-// Orca: kept in step with the .NET runtime
-nuget Microsoft.Data.Sqlite = 10.0.13
+// Orca: kept on the .NET 10 line with security patches floating
+nuget Microsoft.Data.Sqlite ~> 10.0
 
-// Desktop: still 0.x
-nuget Microsoft.Windows.CsWin32 = 0.3.366
+// Desktop: still 0.x (patch-only float)
+nuget Microsoft.Windows.CsWin32 ~> 0.3.366
 
 // Image stack evaluation (experiments/image-stack-eval, issue #317)
-nuget SixLabors.ImageSharp ~> 4.1 lowest_matching: false
-nuget Svg.Skia ~> 5.2 lowest_matching: false
+nuget SixLabors.ImageSharp ~> 4.1
+nuget Svg.Skia ~> 5.2
 
 // Tests
 // xunit.v3.mtp-v2 and TrxReport stay pinned together: TrxReport must match the Microsoft.Testing.Platform version
 // xunit.v3.mtp-v2 brings in, so they move in one edit.
 nuget xunit.v3.mtp-v2 = 4.0.3
 nuget Microsoft.Testing.Extensions.TrxReport = 2.5.2
-nuget FsCheck ~> 3.3 lowest_matching: false
-nuget coverlet.MTP ~> 10.1 lowest_matching: false
-nuget Mono.Cecil ~> 0.11 lowest_matching: false
-nuget TngTech.ArchUnitNET ~> 0.13 lowest_matching: false
-nuget Reqnroll.xunit.v3 ~> 3.3 lowest_matching: false
+nuget FsCheck ~> 3.3
+nuget coverlet.MTP ~> 10.1
+nuget Mono.Cecil ~> 0.11
+nuget TngTech.ArchUnitNET ~> 0.13
+nuget Reqnroll.xunit.v3 ~> 3.3
 
 // Browser tests: pinned, because each Playwright release drives a different Chromium build and rendered output is
 // checked against ChromiumRenderer.PinnedBrowserVersion; the two move in one edit. CI's browser cache is keyed on
@@ -57,10 +59,10 @@ nuget Microsoft.Playwright = 1.64.1
 
 // Images: pinned to the SkiaSharp version Svg.Skia brings in. Native assets that drift from the managed SkiaSharp
 // (and its macOS and Win32 natives) fail at run time, so this moves only together with that version.
-nuget SkiaSharp.NativeAssets.Linux.NoDependencies = 4.148.0
+nuget SkiaSharp.NativeAssets.Linux.NoDependencies = 4.151.1
 
 // Geometry
-nuget NetTopologySuite ~> 2.6 lowest_matching: false
+nuget NetTopologySuite ~> 2.6
 
 // Analyzers: a new rule is a build error (warnings are errors), so upgrades are deliberate
 nuget Microsoft.CodeAnalysis.BannedApiAnalyzers = 5.6.0
@@ -68,17 +70,19 @@ nuget Microsoft.CodeAnalysis.BannedApiAnalyzers = 5.6.0
 // The Rig.Paket sidecar parses Paket files with Paket's own parsers (ADR 0025). Its own group keeps Paket.Core, its
 // FSharp.Core, Newtonsoft.Json and the old NETStandard 1.x packages out of the Main lock, which every other project
 // resolves from. (Main has an FSharp.Core of its own through FsCheck, which only Rig.Core.Tests references: ADR 0028.)
-// Everything here is pinned: Paket.Core matches the Paket tool in .config/dotnet-tools.json.
+// Paket.Core stays pinned to match the Paket tool in .config/dotnet-tools.json; its advisory floor overrides float
+// within their major/minor lines so security patches land on `paket update`.
 group Sidecar
   source https://api.nuget.org/v3/index.json
 
   storage: none
   strategy: min
-  lowest_matching: true
+  lowest_matching: false
   framework: net11.0
 
   nuget Paket.Core = 12.0.0
-  // Paket.Core's transitive floors carry advisories (NU1902/NU1903); raise them past the fix.
-  nuget System.Net.Http = 4.3.4
-  nuget System.Security.Cryptography.Pkcs = 10.0.13
-  nuget System.Security.Cryptography.X509Certificates = 4.3.2
+  // Paket.Core's transitive floors carry advisories (NU1902/NU1903); float past the fix with hard upper bounds.
+  nuget System.Net.Http ~> 4.3.4
+  nuget System.Net.Http.WinHttpHandler ~> 10.0
+  nuget System.Security.Cryptography.Pkcs ~> 10.0
+  nuget System.Security.Cryptography.X509Certificates ~> 4.3.2

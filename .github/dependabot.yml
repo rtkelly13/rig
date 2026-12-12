@@ -1,5 +1,6 @@
-# Keeps the SHA-pinned actions in .github/workflows current. Each `uses:` is a
-# 40-char commit SHA with a `# vX.Y.Z` comment; Dependabot bumps both together.
+# Version updates are managed by Renovate (renovate.json); keep Dependabot
+# version-update PRs disabled so the two do not conflict (security alerts stay on
+# in repository settings).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,9 +9,4 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    groups:
-      github-actions:
-        patterns:
-          - "*"
-    commit-message:
-      prefix: ci
+    open-pull-requests-limit: 0
