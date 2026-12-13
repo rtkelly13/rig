@@ -193,7 +193,8 @@ Each property is an FsCheck test over arbitrary event sequences, and each one st
 6. Monotonic trust: no event with a bot or system actor grows any bot's allowed effects or unmutes a category.
 7. A `Rejected` finding reopens only on new evidence.
 8. A cluster supported only by untrusted claims never leads to `OpenDraftPr`, `PushPrBranch` or `RunTask`.
-9. `PushPrBranch` names the pull request the run holds a lease on, and never a default branch.
+9. `PushPrBranch` names the pull request the run holds a lease on, and never a default branch. A rebase is pushed
+   only for the pull request at the head of its repository's landing line.
 10. A fact-stating `notify` without a receipt is emitted as an `ask`.
 11. The Task machine properties in [overnight.md](overnight.md) hold.
 12. Each diagram in `docs/factory/` equals the one generated from the machine definitions.
