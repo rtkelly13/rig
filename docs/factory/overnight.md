@@ -13,7 +13,7 @@ queue first, and on new code last.
 
 | Order | Work | Machine | Writes |
 |:------|:-----|:--------|:-------|
-| 1 | **Shepherd**: keep the owner's open pull requests landable | Run | `PushPrBranch`, questions |
+| 1 | **Shepherd**: fix what broke, turn review threads into questions, land queued pull requests one at a time | Run | `PushPrBranch`, questions |
 | 2 | **Findings**: the fleet's ordinary runs, scheduled for quiet hours | Run | findings, questions |
 | 3 | **Tasks**: implement an issue whose "done" a check can decide | Task | one draft pull request |
 
@@ -21,18 +21,41 @@ Each step runs only when the step before it has nothing left to do or has hit it
 
 ## Shepherd
 
-A public-zone bot on the Run machine. Its target is one open pull request that is behind its base branch or has
-failing checks: one of the owner's, or a dependency bot's (Renovate, Dependabot).
+A public-zone bot on the Run machine that acts only when something about a pull request changes. Being behind its
+base branch is not a change worth acting on.
 
-- **What it may do.** Rebase the head branch onto its base, or push a fix for a failing check, with
-  `PushPrBranch`. Gating requires the repository's own checks to pass locally after the change. While it holds the
-  lease it sets the dependency bot's stop-updating label, so two bots do not rebase the same branch.
+### Why it never rebases on a schedule
+
+With linear history and strict required checks, every merge to the default branch leaves every other open pull
+request behind. Rebasing them all costs one CI run per open pull request per merge, so CI grows with the square of
+the queue and most of those runs are thrown away by the next merge. A pull request only needs to be current at
+the moment it lands, so that is the only time the shepherd brings it up to date.
+
+### Triggers
+
+Each trigger is a webhook, and the precheck watermark per pull request is its head commit plus the review threads
+seen. Nothing sweeps the open pull requests.
+
+| Event | What the shepherd does | CI runs |
+|:------|:-----------------------|:--------|
+| A pull request falls behind | Nothing | 0 |
+| A required check fails on the current head commit | One fix attempt for that commit, pushed with `PushPrBranch`; a second failure on the fix becomes a question | 1 |
+| The pull request starts to conflict with its base | Records it on the finding; nothing is pushed | 0 |
+| A new review thread | Turns it into a question ("the reviewer asked for X; I can do A or B") | 0 |
+| The owner queues it to land (enables auto-merge) | If it is next in line: one rebase, resolving any conflict, then waits for its checks | 1 |
+
+The landing line is one pull request per repository at a time, oldest queued first, which is a merge queue run by
+the shepherd: each merge costs one CI run on the pull request that lands, whatever the size of the queue. The
+merge itself stays the owner's act: queuing auto-merge is the human event, and GitHub merges once checks pass.
+A repository with GitHub's merge queue does not need this, and there the shepherd never rebases.
+
 - **What it never does.** Merge, mark ready, approve, resolve review threads, reply in public, push to a default
-  branch, or downgrade a dependency to make a check pass.
-- **Review threads and judgement calls become questions.** "The reviewer asked for X; I can do A or B" goes into
-  the brief as an `ask`, and the answer comes back to the shepherd's next run.
-- **Budget.** At most two fix attempts per pull request per night. A pull request it cannot make green becomes a
-  question, not a third attempt.
+  branch, rebase a pull request that is not landing, or downgrade a dependency to make a check pass.
+- **Dependency bots.** Renovate is configured with `rebaseWhen: conflicted`, so it stops rebasing on every merge
+  too. While the shepherd holds a lease on a dependency bot's pull request it sets that bot's stop-updating
+  label, so two bots never push to the same branch.
+- **Budget.** One fix attempt per head commit. A pull request it cannot make green becomes a question, not a
+  second attempt.
 
 ## Task
 
