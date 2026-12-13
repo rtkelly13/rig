@@ -269,6 +269,7 @@
     {
       "name": "Lake.NET",
       "repo": "git@github.com:rtkelly-labs/Lake.NET.git",
+      "renovate": true,
       "description": "Native .NET implementation of Apache Iceberg: tables, catalogs (Glue, REST, JDBC), writes, reads and maintenance.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",

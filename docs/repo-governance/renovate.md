@@ -61,10 +61,14 @@ the preset's own account) and with or without a `#tag` pin.
 
 ## Rolling it out
 
-The Renovate app is installed on every `rtkelly-labs` repo, but in December 2026 it had never opened a pull
-request there, not even in oxbow, which has a config. Check that the organisation is enabled in Mend's developer
-portal before relying on it. Once Renovate runs, a repo with old dependencies gets a burst of pull requests and CI
-runs, which is why each repo is enabled on its own: enable one, let it settle, then the next.
+The Renovate app is installed on every `rtkelly-labs` repo and runs wherever a repo has a config. A repo whose
+updates wait on a schedule or on dashboard approval shows them in its Dependency Dashboard issue, not as open pull
+requests, so an empty pull request list does not mean Renovate is idle. A newly enabled repo with old dependencies
+gets a burst of pull requests and CI runs, which is why each repo is enabled on its own: enable one, let it settle,
+then the next.
+
+Lake.NET's config is `.github/renovate.json5`, which the audit reports as `UNREADABLE` until it is converted to JSON
+and extends the preset.
 
 Check a repo's Dependency Dashboard issue after its first run: a preset Renovate cannot resolve shows there as a
 config error, and Renovate stops for that repo until it is fixed.
