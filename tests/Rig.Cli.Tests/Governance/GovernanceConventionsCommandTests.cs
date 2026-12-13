@@ -171,7 +171,7 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
             .Answer(new Ran(0, $"{slug}\n", string.Empty), "gh", "repo", "view")
             .Answer(
                 new Ran(0, $$"""{"nameWithOwner": "{{slug}}", "viewerPermission": "ADMIN", "isFork": false}""", string.Empty),
-                "gh", "repo", "view", $"git@github.com:{slug}.git", "--json", "nameWithOwner,viewerPermission,isFork");
+                "gh", "repo", "view", $"git@github.com:{slug}.git", "--json", "nameWithOwner,viewerPermission,isFork,visibility");
 
     private void Checkout(string? workflow = "on: [pull_request]\njobs:\n  ci:\n    steps:\n      - run: pnpm exec ls-lint\n")
     {
