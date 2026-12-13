@@ -417,7 +417,7 @@ public static partial class CheckNames
         value is YamlScalar { Rendered: "True" } || value is YamlString { Text: "true" or "True" };
 
     // `*.y*ml`, as pathlib's glob matches it.
-    private static bool IsWorkflowName(string name)
+    internal static bool IsWorkflowName(string name)
     {
         var dot = name.LastIndexOf('.', StringComparison.Ordinal);
         if (dot < 0)
@@ -430,7 +430,7 @@ public static partial class CheckNames
     }
 
     // The workflow's top-level mapping with string keys only, the YAML 1.1 `on: → True` key folded back; null when unreadable.
-    private static YamlMap? Load(string file)
+    internal static YamlMap? Load(string file)
     {
         YamlValue? loaded;
         try
@@ -465,7 +465,7 @@ public static partial class CheckNames
     }
 
     // The triggers a workflow's `on:` names: a mapping's keys, a list's items or a lone scalar.
-    private static HashSet<string> Triggers(YamlMap workflow) => Lookup(workflow, "on") switch
+    internal static HashSet<string> Triggers(YamlMap workflow) => Lookup(workflow, "on") switch
     {
         YamlMap events => [.. events.Entries.Select(e => KeyText(e.Key))],
         YamlList events => [.. events.Items.Select(KeyText)],
@@ -474,10 +474,10 @@ public static partial class CheckNames
     };
 
     // The last value under string key `key`.
-    private static YamlValue? Lookup(YamlMap map, string key) =>
+    internal static YamlValue? Lookup(YamlMap map, string key) =>
         map.Entries.LastOrDefault(e => e.Key is YamlString { Text: var text } && text == key).Value;
 
-    private static string KeyText(YamlValue value) => value switch
+    internal static string KeyText(YamlValue value) => value switch
     {
         YamlString text => text.Text,
         YamlScalar scalar => scalar.Rendered,

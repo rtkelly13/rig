@@ -129,3 +129,39 @@ auto-closes every PR based on it, and a closed PR can be neither reopened nor
 retargeted — recreating the branch afterwards does not undo it. Merge parents
 with the branch left in place, retarget the children, and delete afterwards or
 not at all.
+
+## CI runs only on the bottom of a stack
+
+Every pull request workflow in the estate filters its trigger to the default
+branch (`pull_request: branches: [main]`). A stacked PR is based on its parent's
+branch, so it gets **no CI at all** until the PRs below it merge and it sits on
+`main`. Review the whole stack at once, but land it one PR at a time from the
+bottom.
+
+This is for cost. Without the filter, a stack of *n* PRs runs CI *n* times on
+every rebase. Review fixes pile up at the bottom, so most pushes are rebases
+that re-run CI on every PR above.
+
+The filter goes on the **trigger**, never on a job's `if:`. GitHub counts a
+skipped job as a passed required check, so an `if:` would show an unbuilt PR as
+green. With no run at all, a required check that a gated workflow reports stays
+pending on `main`. A PR retargeted to `main` without a push therefore cannot
+merge untested, provided its repo requires such a check.
+
+Landing the next PR:
+
+1. Land the bottom PR: `rig gh pr land <n>`. It refuses any PR whose base is not
+   the default branch.
+2. GitHub retargets the child to `main`. Drop the parent's squashed commits and
+   push, which starts the child's CI:
+
+   ```bash
+   git rebase --onto origin/main <old-parent-branch-tip> <child-branch>
+   git push --force-with-lease
+   ```
+
+3. Repeat for the next PR up.
+
+`gh stack merge <top>` merges a whole stack at once, so it no longer works:
+every PR above the bottom has no CI result. `rig repo-governance audit` reports
+any workflow missing the filter as `Stacked-PR CI gate: UNGATED (<files>)`.

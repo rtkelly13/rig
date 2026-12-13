@@ -62,14 +62,14 @@ internal sealed partial class GovernanceCommand
         var table = new TextTable(
             "Convention Status Overview",
             [("Repository", false), ("GitHub Name", false), ("Owner", false), ("Base Branch", false), ("Repo Settings", false), ("GitHub Ruleset", false),
-                ("NPMRC Status", false), ("AGENTS.md", false), ("Pinned SHAs", false), ("ls-lint", false), ("Overall Alignment", false)]);
+                ("NPMRC Status", false), ("AGENTS.md", false), ("Pinned SHAs", false), ("Stack CI Gate", false), ("ls-lint", false), ("Overall Alignment", false)]);
         var advisories = new List<string>();
         foreach (var target in targets)
         {
             var existence = await conventions.ExistsAsync(target, cancellationToken).ConfigureAwait(false);
             if (!existence.Exists)
             {
-                _ = table.Add([FolderName(target), existence.Slug ?? "N/A", .. Enumerable.Repeat("-", 8), existence.Status]);
+                _ = table.Add([FolderName(target), existence.Slug ?? "N/A", .. Enumerable.Repeat("-", 9), existence.Status]);
                 continue;
             }
 

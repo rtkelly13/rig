@@ -21,6 +21,7 @@ internal sealed class LandingGitHub(IGitHubApi api, ThreadsGitHub threads)
     public const string LandingQuery = """
         query PullRequestLanding($owner: String!, $name: String!, $number: Int!, $cursor: String) {
           repository(owner: $owner, name: $name) {
+            defaultBranchRef { name }
             pullRequest(number: $number) {
               state
               isDraft
@@ -66,7 +67,7 @@ internal sealed class LandingGitHub(IGitHubApi api, ThreadsGitHub threads)
     public async Task<Snapshot> FetchSnapshotAsync(RepoSlug repo, int number, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(repo);
-        var pr = await LandingPageAsync(repo, number, null, cancellationToken).ConfigureAwait(false);
+        var (pr, defaultBranch) = await LandingPageAsync(repo, number, null, cancellationToken).ConfigureAwait(false);
         var contexts = ContextsOf(pr);
         IReadOnlyList<WireContext> nodes = [.. contexts.Nodes];
         HashSet<string> seen = new(StringComparer.Ordinal);
@@ -78,7 +79,7 @@ internal sealed class LandingGitHub(IGitHubApi api, ThreadsGitHub threads)
                 throw new GitHubException($"checks of {repo}#{number}: GitHub repeated a page cursor; the list is incomplete");
             }
 
-            contexts = ContextsOf(await LandingPageAsync(repo, number, cursor, cancellationToken).ConfigureAwait(false));
+            contexts = ContextsOf((await LandingPageAsync(repo, number, cursor, cancellationToken).ConfigureAwait(false)).Pr);
             nodes = [.. nodes, .. contexts.Nodes];
         }
 
@@ -96,6 +97,7 @@ internal sealed class LandingGitHub(IGitHubApi api, ThreadsGitHub threads)
             pr.AutoMergeRequest?.MergeMethod)
         {
             Url = pr.Url,
+            DefaultBranch = defaultBranch,
             ClassicThreadResolution = protection?.RequiresConversationResolution ?? false,
             ClassicRequiredChecks = protection?.RequiredStatusCheckContexts ?? [],
         };
@@ -148,12 +150,13 @@ internal sealed class LandingGitHub(IGitHubApi api, ThreadsGitHub threads)
         return new Observation(snapshot, rules, [.. all.Select(item => item.Thread).Where(thread => !thread.Resolved)]);
     }
 
-    private async Task<WirePullRequest> LandingPageAsync(RepoSlug repo, int number, string? cursor, CancellationToken cancellationToken)
+    private async Task<(WirePullRequest Pr, string DefaultBranch)> LandingPageAsync(RepoSlug repo, int number, string? cursor, CancellationToken cancellationToken)
     {
         var variables = new Dictionary<string, object?> { ["owner"] = repo.Owner, ["name"] = repo.Name, ["number"] = number, ["cursor"] = cursor };
         var data = await GraphQLCall.DataAsync<WireData>(api, $"landing state of {repo}#{number}", LandingQuery, variables, cancellationToken)
             .ConfigureAwait(false);
-        return data.Repository?.PullRequest ?? throw new GitHubException($"{repo}#{number}: no such pull request (or no access to it)");
+        var pr = data.Repository?.PullRequest ?? throw new GitHubException($"{repo}#{number}: no such pull request (or no access to it)");
+        return (pr, data.Repository.DefaultBranchRef?.Name ?? string.Empty);
     }
 
     private static WireContexts ContextsOf(WirePullRequest pr) =>
@@ -225,7 +228,9 @@ internal sealed class LandingGitHub(IGitHubApi api, ThreadsGitHub threads)
         WireBaseRef? BaseRef = null,
         WireCommits? Commits = null);
 
-    private sealed record WireRepository(WirePullRequest? PullRequest = null);
+    private sealed record WireRef(string Name = "");
+
+    private sealed record WireRepository(WirePullRequest? PullRequest = null, WireRef? DefaultBranchRef = null);
 
     private sealed record WireData(WireRepository? Repository = null);
 

@@ -139,7 +139,7 @@ public sealed class FakeLanding(FakeGraphQL threads, params FakeLandingState[] s
                 }),
             },
         };
-        return Ok(new JsonObject { ["repository"] = new JsonObject { ["pullRequest"] = pr } });
+        return Ok(new JsonObject { ["repository"] = new JsonObject { ["defaultBranchRef"] = new JsonObject { ["name"] = "main" }, ["pullRequest"] = pr } });
     }
 
     private static JsonNode CheckNode(FakeCheck check)
