@@ -57,6 +57,24 @@ A repository with GitHub's merge queue does not need this, and there the shepher
 - **Budget.** One fix attempt per head commit. A pull request it cannot make green becomes a question, not a
   second attempt.
 
+### Option: auto-merge classes (not adopted)
+
+Every pull request joins the landing line only when the owner queues it. If dependency updates outgrow that, the
+option is to let some classes of change queue themselves:
+
+- **Classes are rules, not judgement.** The estate's own actions tracking `main`, third-party action digests past
+  their release age, lock-file maintenance, and dev-dependency patches. Never majors, runtime dependencies of a
+  published package, release or publish workflows, or the preset and rulesets themselves.
+- **Declared and audited.** Renovate's `automerge` sits on those rules in the shared preset; each repository's
+  allowed classes sit in `repo_policies.json`, and the audit fails a repository whose config allows more.
+- **Through the landing line.** Renovate advises against `automerge` with `rebaseWhen: conflicted`, because a
+  behind branch never lands under strict checks. A class allowed to land joins the line like an owner-queued pull
+  request, so it still costs one rebase.
+- **Demoted on revert.** `RevertAttributed` counts against the class, and past the threshold the class goes back to
+  needing the owner.
+
+Private repositories on the free plan cannot auto-merge, so the option applies to public ones only.
+
 ## Task
 
 Implementation work lasts hours and can stop to ask a question, so it does not fit a Run. It is a separate machine
