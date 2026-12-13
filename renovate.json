@@ -4,6 +4,7 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
+  "rebaseWhen": "conflicted",
   "osvVulnerabilityAlerts": true,
   "paket": {
     "enabled": true,
