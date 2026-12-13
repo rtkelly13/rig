@@ -47,6 +47,7 @@
     {
       "name": "rig",
       "repo": "git@github.com:rtkelly13/rig.git",
+      "renovate": true,
       "description": "Central personal estate orchestration CLI, desktop workspace management, repo governance, and automation.",
       "domain": "Developer Tooling & Estate Governance",
       "stack": "Python / uv",
@@ -268,6 +269,7 @@
     {
       "name": "Lake.NET",
       "repo": "git@github.com:rtkelly-labs/Lake.NET.git",
+      "renovate": true,
       "description": "Native .NET implementation of Apache Iceberg: tables, catalogs (Glue, REST, JDBC), writes, reads and maintenance.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
@@ -458,6 +460,7 @@
     {
       "name": "oxbow",
       "repo": "git@github.com:rtkelly-labs/oxbow.git",
+      "renovate": true,
       "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves (the oxbow CLI).",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",

@@ -5,6 +5,7 @@ using Rig.Core.Governance;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Text;
+using Rig.Core.Workspace;
 
 namespace Rig.Cli.Governance;
 
@@ -13,7 +14,7 @@ namespace Rig.Cli.Governance;
 /// </summary>
 internal sealed partial class GovernanceCommand
 {
-    private static readonly string[] SkippedCells = [.. Enumerable.Repeat("skipped", 9)];
+    private static readonly string[] SkippedCells = [.. Enumerable.Repeat("skipped", 10)];
 
     private Command Status()
     {
@@ -62,14 +63,14 @@ internal sealed partial class GovernanceCommand
         var table = new TextTable(
             "Convention Status Overview",
             [("Repository", false), ("GitHub Name", false), ("Owner", false), ("Base Branch", false), ("Repo Settings", false), ("GitHub Ruleset", false),
-                ("NPMRC Status", false), ("AGENTS.md", false), ("Pinned SHAs", false), ("ls-lint", false), ("Overall Alignment", false)]);
+                ("NPMRC Status", false), ("AGENTS.md", false), ("Pinned SHAs", false), ("ls-lint", false), ("Renovate", false), ("Overall Alignment", false)]);
         var advisories = new List<string>();
         foreach (var target in targets)
         {
             var existence = await conventions.ExistsAsync(target, cancellationToken).ConfigureAwait(false);
             if (!existence.Exists)
             {
-                _ = table.Add([FolderName(target), existence.Slug ?? "N/A", .. Enumerable.Repeat("-", 8), existence.Status]);
+                _ = table.Add([FolderName(target), existence.Slug ?? "N/A", .. Enumerable.Repeat("-", 9), existence.Status]);
                 continue;
             }
 
@@ -141,7 +142,7 @@ internal sealed partial class GovernanceCommand
             "Enforcement Execution",
             [("Repository Path", false), ("GitHub Repo", false), ("Repo Settings", false), ("GitHub Ruleset", false), ("NPMRC Config", false),
                 ("AGENTS.md Config", false), (".gitignore /temp/", false), ("TODO.md File", false), ("Pre-Push Hook", false), ("Pinned SHAs", false),
-                ("ls-lint Config", false)]);
+                ("ls-lint Config", false), ("Renovate", false)]);
         var rulesetDrift = new List<(string Slug, IReadOnlyList<string> Drift)>();
         foreach (var target in targets)
         {
@@ -184,7 +185,8 @@ internal sealed partial class GovernanceCommand
 
                 // Reported, not rewritten: pinning is pinact + Dependabot + zizmor in each repo.
                 RepoHygiene.InspectPinnedShas(target).Status,
-                RepoHygiene.AlignLsLint(target, policies, key, dryRun).Status);
+                RepoHygiene.AlignLsLint(target, policies, key, dryRun).Status,
+                RepoHygiene.AlignRenovate(target, conventions.RenovateFor(slug, key), dryRun).Status);
         }
 
         await output.WriteAsync(table.Render(), cancellationToken).ConfigureAwait(false);
@@ -232,6 +234,11 @@ internal sealed partial class GovernanceCommand
         var (policies, repos) = Governed();
         var targets = await repos.ResolveTargetsAsync(path, all, host.PersonalDir, host.Cwd, org, cancellationToken).ConfigureAwait(false);
         var gitignores = new Gitignores(new Git(proc, host.CodeRoot), EstateScopes.Load(host.ScopesFile), policies);
-        return (targets, new Conventions(proc, Api, repos, gitignores, policies), gitignores, policies);
+        var renovateRepos = ManagedProjects.Load(host.ManagedProjectsFile)
+            .Where(spec => spec.Renovate)
+            .Select(spec => RepoSlug.FromRemote(spec.Repo)?.FullName)
+            .OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (targets, new Conventions(proc, Api, repos, gitignores, policies, renovateRepos), gitignores, policies);
     }
 }

@@ -47,6 +47,30 @@ public sealed class RepoPoliciesTests : IDisposable
     }
 
     [Fact]
+    public void The_renovate_preset_comes_from_the_nearest_layer_and_must_be_named()
+    {
+        var policies = RepoPolicies.Parse(
+            """
+            {
+              "defaults": {"renovate": {"preset": "github>acme/.github:renovate-config", "governed": {"rebaseWhen": "conflicted"}}},
+              "profiles": {"oss": {"repos": ["lake"]}},
+              "repo_overrides": {"vault": {"renovate": {"preset": "github>acme/.github:vault"}}}
+            }
+            """,
+            "policy.json");
+
+        var lake = policies.Renovate("lake")!;
+
+        Assert.Equal("github>acme/.github:renovate-config", lake.Preset);
+        Assert.Equal("\"conflicted\"", lake.Governed["rebaseWhen"].GetRawText());
+        Assert.Equal("github>acme/.github:vault", policies.Renovate("vault")!.Preset);
+        Assert.Null(RepoPolicies.Parse("""{"defaults": {}}""", "policy.json").Renovate("lake"));
+        Assert.Equal(
+            "policy.json: renovate.preset is missing: name the preset every Renovate-enabled repo extends",
+            Assert.Throws<InvalidDataException>(() => RepoPolicies.Parse("""{"defaults": {"renovate": {"governed": {}}}}""", "policy.json")).Message);
+    }
+
+    [Fact]
     public void Profiles_are_listed_in_the_file_order_with_their_repos_and_policy_files()
     {
         var policies = RepoPolicies.Parse(

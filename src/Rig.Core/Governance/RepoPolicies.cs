@@ -321,6 +321,9 @@ public sealed class RepoPolicies
     /// <summary>The Vercel account facts the deployment-creation audit reads (<c>vercel</c>).</summary>
     public VercelGatingRules VercelGating(string key) => Resolve(key, layer => layer.Vercel) ?? VercelGatingRules.Default;
 
+    /// <summary>The shared Renovate preset the repo extends (<c>renovate</c>), or null when no layer declares one.</summary>
+    public RenovatePolicy? Renovate(string key) => Resolve(key, layer => layer.Renovate);
+
     /// <summary>
     /// The script extensions a repo allows and bans: the <c>script_ban</c> lists when it declares any, otherwise the
     /// union of its languages' presets, in order, with <c>.py</c> never banned in a Python repo.
@@ -583,6 +586,14 @@ public sealed class RepoPolicies
                 block.AllowedScriptExtensions ?? ScriptBanRules.Default.AllowedScriptExtensions,
                 block.BannedScriptExtensions ?? ScriptBanRules.Default.BannedScriptExtensions);
 
+    // The nearest layer wins whole, so a block without a preset would leave the repos under it with nothing to extend.
+    private static RenovatePolicy? RenovateOf(RenovatePolicyConfig? block, string source) =>
+        block is null
+            ? null
+            : block.Preset is not { Length: > 0 } preset
+            ? throw Bad(source, "renovate.preset is missing: name the preset every Renovate-enabled repo extends")
+            : new(preset, block.Governed?.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal) ?? []);
+
     // license: a bare type, or {"type": …}; an object without a type declares the default.
     private static string? LicenseOf(LicenseConfig? license) => license is null ? null : license.Type ?? string.Empty;
 
@@ -631,6 +642,8 @@ public sealed class RepoPolicies
 
         public VercelGatingRules? Vercel { get; init; }
 
+        public RenovatePolicy? Renovate { get; init; }
+
         public static Layer From(PolicyLayerConfig layer, string source)
         {
             ArgumentNullException.ThrowIfNull(layer);
@@ -656,6 +669,7 @@ public sealed class RepoPolicies
                 Vercel = layer.Vercel is { } vercel
                     ? new(vercel.TeamId ?? string.Empty, vercel.WindowDays ?? VercelGatingRules.Default.WindowDays)
                     : null,
+                Renovate = RenovateOf(layer.Renovate, source),
             };
         }
     }
@@ -717,3 +731,8 @@ public sealed record ScriptBanRules(
 /// <param name="AllowedExtensions">Extensions allowed.</param>
 /// <param name="BannedExtensions">Extensions banned.</param>
 public sealed record RepoScriptRules(IReadOnlyList<string> AllowedExtensions, IReadOnlyList<string> BannedExtensions);
+
+/// <summary>The shared Renovate preset a Renovate-enabled repo extends.</summary>
+/// <param name="Preset">The <c>extends</c> entry, such as <c>github&gt;owner/.github:renovate-config</c>.</param>
+/// <param name="Governed">Top-level options the preset sets, with their values; a repo may repeat them but not change them.</param>
+public sealed record RenovatePolicy(string Preset, IReadOnlyDictionary<string, JsonElement> Governed);

@@ -49,6 +49,12 @@ public sealed record ManagedProjectEntry
     /// estate router; rig syncs and manages nothing from it.
     /// </summary>
     public string? ForkOf { get; init; }
+
+    /// <summary>
+    /// Whether Renovate is introduced to the repo: governance checks its config only when this is true, and reports a
+    /// Renovate config in a repo where it is not.
+    /// </summary>
+    public bool? Renovate { get; init; }
 }
 
 /// <summary>The <c>orca</c> block of a managed project.</summary>
@@ -163,6 +169,9 @@ public record PolicyLayerConfig
 
     /// <summary>The Vercel gating settings.</summary>
     public VercelGatingConfig? Vercel { get; init; }
+
+    /// <summary>The shared Renovate preset every repo extends.</summary>
+    public RenovatePolicyConfig? Renovate { get; init; }
 }
 
 /// <summary>A <c>.gitignore</c> entry a repo needs.</summary>
@@ -463,4 +472,16 @@ public sealed record EstatePersonalScopesConfig
 
     /// <summary>GitHub orgs whose repositories sit in a sibling folder named for the org.</summary>
     public IReadOnlyList<string>? Orgs { get; init; }
+}
+
+/// <summary>
+/// The shared Renovate preset a repo extends once <c>config/managed-projects.json</c> enables Renovate for it.
+/// </summary>
+public sealed record RenovatePolicyConfig
+{
+    /// <summary>The preset, as an <c>extends</c> entry, such as <c>github&gt;owner/.github:renovate-config</c>.</summary>
+    public string? Preset { get; init; }
+
+    /// <summary>Top-level options the preset sets and a repo may not set to anything else, with their values.</summary>
+    public IReadOnlyDictionary<string, JsonElement>? Governed { get; init; }
 }

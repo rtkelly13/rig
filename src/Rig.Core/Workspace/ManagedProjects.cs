@@ -13,6 +13,7 @@ namespace Rig.Core.Workspace;
 /// <param name="Enabled">False for a retired project, whose clone is kept as an archive.</param>
 /// <param name="OrcaGroup">The Orca group it is shown in.</param>
 /// <param name="ForkOf">The <c>owner/name</c> it is a GitHub fork of; shown only, never managed.</param>
+/// <param name="Renovate">Whether Renovate is introduced to it (<c>"renovate": true</c>).</param>
 public sealed record ManagedRepoSpec(
     string Name,
     string Repo,
@@ -22,7 +23,8 @@ public sealed record ManagedRepoSpec(
     string? Branch = null,
     bool Enabled = true,
     string? OrcaGroup = null,
-    string? ForkOf = null);
+    string? ForkOf = null,
+    bool Renovate = false);
 
 /// <summary>Reads the managed-project registry.</summary>
 public static class ManagedProjects
@@ -147,7 +149,8 @@ public static class ManagedProjects
                 entry.Branch,
                 on && !retired,
                 entry.Orca is { } orca ? Text(orca.Group) : null,
-                entry.ForkOf)
+                entry.ForkOf,
+                entry.Renovate == true)
             : null;
     }
 

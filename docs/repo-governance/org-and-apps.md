@@ -35,5 +35,7 @@ upgrade and race each other's CI. `audit` reports a repo with both as `CONFLICT`
 version-update entries, or setting their `open-pull-requests-limit` to `0`. Dependabot security alerts
 and security fixes are repository settings and stay on.
 
+Every governed repo also extends the shared Renovate preset: [renovate.md](renovate.md).
+
 For the candidate comparison and adoption path, see
 [Open Source Code Review Tooling](../open-source/code-review-tooling-adoption.md).

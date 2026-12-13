@@ -7,6 +7,7 @@ using Rig.Core.Processes;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 using Rig.Core.Text;
+using Rig.Core.Workspace;
 
 namespace Rig.Cli.Tests.Governance;
 
@@ -68,6 +69,25 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Enforce_introduces_renovate_only_to_repos_managed_projects_enables_it_for()
+    {
+        Checkout();
+        Policy("""{"defaults": {"expected_owner": "acme", "allowed_owners": ["acme"], "required_checks": ["ci"], "renovate": {"preset": "github>acme/.github:renovate-config"}}}""");
+        var renovate = Path.Join(Repo, "renovate.json");
+
+        var (_, off) = await RunAsync("enforce", Repo);
+        var offWritten = File.Exists(renovate);
+        await File.WriteAllTextAsync(
+            _root.File($"checkout/config/{ManagedProjects.FileName}"), """{"projects": [{"name": "widget", "repo": "git@github.com:acme/widget.git", "renovate": true}]}""", Token);
+        var (_, on) = await RunAsync("enforce", Repo);
+
+        Assert.False(offWritten);
+        Assert.Matches(@"widget\s.*\soff\s*\n", off);
+        Assert.Matches(@"widget\s.*\saligned\s*\n", on);
+        Assert.Equal(RepoHygiene.RenderRenovateConfig("github>acme/.github:renovate-config"), await File.ReadAllTextAsync(renovate, Token));
+    }
+
+    [Fact]
     public async Task Audit_fails_on_drift_and_on_a_missing_checkout()
     {
         Checkout();
@@ -109,7 +129,7 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
         Assert.StartsWith(GovernanceCommand.Panel("Repository Conventions: STATUS / PLAN") + "Convention Status Overview\nRepository ", output, StringComparison.Ordinal);
         Assert.Contains(" ✓ acme ", output, StringComparison.Ordinal);
         Assert.EndsWith($"· widget ({Slug}): not adopted: add it to profile acme_profile in config/repo_policies.json\n", output, StringComparison.Ordinal);
-        Assert.Matches(@"gone\s+N/A\s+(-\s+){8}NOT_LINKED_TO_GITHUB", unlinked);
+        Assert.Matches(@"gone\s+N/A\s+(-\s+){9}NOT_LINKED_TO_GITHUB", unlinked);
     }
 
     [Fact]

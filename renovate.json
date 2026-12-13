@@ -1,10 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests"
-  ],
-  "osvVulnerabilityAlerts": true,
+  "extends": ["github>rtkelly-labs/.github:renovate-config"],
   "paket": {
     "enabled": true,
     "lockFileMaintenance": {
@@ -19,12 +15,9 @@
       "internalChecksFilter": "strict"
     },
     {
-      "description": "Keep SHA-pinned GitHub Actions current in one weekly grouped PR with a 7-day cooldown (replaces .github/dependabot.yml).",
+      "description": "The shared preset groups GitHub Actions weekly; rig titles those pull requests as ci.",
       "matchManagers": ["github-actions"],
-      "groupName": "github-actions",
-      "commitMessagePrefix": "ci:",
-      "minimumReleaseAge": "7 days",
-      "schedule": ["before 5am on monday"]
+      "commitMessagePrefix": "ci:"
     }
   ]
 }

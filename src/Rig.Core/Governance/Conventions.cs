@@ -52,7 +52,7 @@ public sealed record AlignOutcome(string Status, IReadOnlyList<string> Drift);
 /// <param name="Pinned">The workflow pinned-SHA check.</param>
 /// <param name="LsLint">The <c>.ls-lint.yml</c> check.</param>
 /// <param name="Names">Required check names against the workflows.</param>
-/// <param name="Dependabot">The Dependabot / Renovate conflict check.</param>
+/// <param name="Renovate">The Renovate config: the shared preset, and no Dependabot version updates beside it.</param>
 public sealed record ConventionsReport(
     string Name,
     string Slug,
@@ -66,12 +66,12 @@ public sealed record ConventionsReport(
     HygieneResult Pinned,
     HygieneResult LsLint,
     CheckNamesResult Names,
-    HygieneResult Dependabot)
+    HygieneResult Renovate)
 {
     /// <summary>Alignment as <c>status</c> judges it: check names are left to <c>check-names</c>.</summary>
     public bool StatusAligned =>
         Owner.IsAligned && Settings.IsAligned && Ruleset.IsAligned && Npmrc.IsAligned && Agents.IsAligned
-        && Gitignore.IsAligned && Todo.IsAligned && Pinned.IsAligned && LsLint.IsAligned && Dependabot.IsAligned;
+        && Gitignore.IsAligned && Todo.IsAligned && Pinned.IsAligned && LsLint.IsAligned && Renovate.IsAligned;
 
     /// <summary>Alignment as <c>audit</c> judges it, check names included.</summary>
     public bool AuditAligned => StatusAligned && Names.IsAligned;
@@ -116,7 +116,7 @@ public sealed record ConventionsReport(
                 lines.Add($"     declared: {QuotedText.List(Names.Declared.Keys.Order(StringComparer.Ordinal))} — run 'repo-governance check-names' for detail");
             }
 
-            Detail(!Dependabot.IsAligned, $"Dependabot / Renovate conflict: {Dependabot.Reason}");
+            Detail(!Renovate.IsAligned, $"Renovate {Renovate.Status}: {Renovate.Reason}");
         }
 
         if (NotAdopted is { } advisory)
@@ -150,6 +150,7 @@ public sealed record ConventionsReport(
         Agents.Status,
         Pinned.Status,
         LsLint.Status,
+        Renovate.Status,
         StatusAligned ? "✓ ALIGNED" : "⚠ DRIFTED",
     ];
 }
@@ -163,7 +164,8 @@ public sealed record ConventionsReport(
 /// <param name="repos">Resolves a checkout's slug.</param>
 /// <param name="gitignores">The <c>.gitignore</c> check and the policy key.</param>
 /// <param name="policies">The policy.</param>
-public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos, Gitignores gitignores, RepoPolicies policies)
+/// <param name="renovateRepos">The <c>owner/name</c> of every repo <c>config/managed-projects.json</c> enables Renovate for.</param>
+public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos, Gitignores gitignores, RepoPolicies policies, IReadOnlySet<string> renovateRepos)
 {
     private const string NotServed = "N/A (Private Repo)";
 
@@ -212,7 +214,29 @@ public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos,
             RepoHygiene.InspectPinnedShas(repoPath),
             RepoHygiene.InspectLsLint(repoPath, policies, key),
             CheckNames.Inspect(repoPath, slug, policies),
-            RepoHygiene.InspectDependabotRenovate(repoPath));
+            RepoHygiene.InspectRenovate(repoPath, RenovateFor(slug, key)));
+    }
+
+    /// <summary>
+    /// What the Renovate check holds <paramref name="slug"/> to: off unless <c>config/managed-projects.json</c> enables
+    /// Renovate for it, and misconfigured when it is enabled but the app is disallowed on it or no policy names a preset.
+    /// </summary>
+    public RenovateRules RenovateFor(string slug, string key)
+    {
+        ArgumentNullException.ThrowIfNull(slug);
+        if (!renovateRepos.Contains(slug))
+        {
+            return RenovateRules.Off;
+        }
+
+        if (policies.IsAppDisallowed(slug, slug.Split('/')[0], "renovate"))
+        {
+            return RenovateRules.Misconfigured("managed-projects.json enables Renovate, but github_apps.renovate in config/repo_policies.json disallows the app on this repo");
+        }
+
+        return policies.Renovate(key) is { } policy
+            ? RenovateRules.For(policy)
+            : RenovateRules.Misconfigured("managed-projects.json enables Renovate, but config/repo_policies.json names no renovate preset for this repo");
     }
 
     /// <summary>The repo's merge settings and default branch against the policy.</summary>

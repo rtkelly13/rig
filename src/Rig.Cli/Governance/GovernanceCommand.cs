@@ -25,6 +25,9 @@ internal sealed record GovernanceHost(string CodeRoot, string Cwd, string Checko
     /// <summary>The policy: the working directory's <c>config/repo_policies.json</c> when it has one, else the checkout's.</summary>
     public string PolicyFile =>
         Path.Join(Cwd, "config", RepoPolicies.FileName) is var local && File.Exists(local) ? local : Path.Join(Checkout, "config", RepoPolicies.FileName);
+
+    /// <summary>The checkout's <c>config/managed-projects.json</c>, whose <c>renovate</c> flags gate Renovate per repo.</summary>
+    public string ManagedProjectsFile => RigCheckout.Config(Checkout, Rig.Core.Workspace.ManagedProjects.FileName);
 }
 
 /// <summary>

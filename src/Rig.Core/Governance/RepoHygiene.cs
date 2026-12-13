@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Rig.Core.Markup;
 using Rig.Core.Storage;
@@ -571,6 +573,117 @@ public static partial class RepoHygiene
     }
 
     /// <summary>
+    /// The repo's Renovate config against <paramref name="rules"/>. A repo Renovate is not enabled for is <c>OFF</c>, or
+    /// <c>NOT_ENABLED</c> when it has a config anyway. An enabled one is <c>MISCONFIGURED</c> (the enablement cannot be
+    /// honoured), <c>MISSING</c>, <c>UNREADABLE</c>, <c>NO_PRESET</c>, <c>OVERRIDES</c> (a governed option set to another
+    /// value) or <c>CONFIGURED</c>. Dependabot version updates beside a Renovate config are <c>CONFLICT</c> either way.
+    /// </summary>
+    public static HygieneResult InspectRenovate(string repoPath, RenovateRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        var split = InspectDependabotRenovate(repoPath);
+        if (!split.IsAligned)
+        {
+            return split;
+        }
+
+        if (!rules.Enabled)
+        {
+            return split.File is { } stray
+                ? new("NOT_ENABLED", File: stray, Reason: $"{Path.GetFileName(stray)} is here but config/managed-projects.json does not enable Renovate for this repo: set \"renovate\": true, or delete the config")
+                : new("OFF", true);
+        }
+
+        if (rules.Problem is { } problem)
+        {
+            return new("MISCONFIGURED", Reason: problem);
+        }
+
+        if (split.File is not { } file)
+        {
+            var dependabot = HasDependabotVersionUpdates(repoPath) ? "; Dependabot version updates must stop in the same change (open-pull-requests-limit: 0)" : string.Empty;
+            return new("MISSING", Reason: $"No Renovate config: add renovate.json extending {rules.Preset}{dependabot}");
+        }
+
+        if (!file.EndsWith(".json", StringComparison.Ordinal) && !file.EndsWith(".renovaterc", StringComparison.Ordinal))
+        {
+            return new("UNREADABLE", File: file, Reason: $"{Path.GetFileName(file)} is JSON5, which is not checked: convert it to renovate.json");
+        }
+
+        JsonObject config;
+        try
+        {
+            config = JsonNode.Parse(DocsTree.ReadText(file), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip }) as JsonObject
+                ?? throw new JsonException("the top level is not an object");
+        }
+        catch (JsonException e)
+        {
+            return new("UNREADABLE", File: file, Reason: $"{Path.GetFileName(file)} is not valid JSON: {e.Message}");
+        }
+
+        if (!ExtendsPreset(config, rules.Preset))
+        {
+            return new("NO_PRESET", File: file, Reason: $"{Path.GetFileName(file)}: extends does not include {rules.Preset}");
+        }
+
+        var overridden = rules.Governed
+            .Where(pair => config[pair.Key] is { } local && !JsonNode.DeepEquals(local, JsonNode.Parse(pair.Value.GetRawText())))
+            .Select(pair => $"{pair.Key} (preset: {pair.Value.GetRawText()}, here: {config[pair.Key]!.ToJsonString()})")
+            .ToList();
+        return overridden.Count > 0
+            ? new("OVERRIDES", File: file, Reason: $"{Path.GetFileName(file)} changes what the preset sets: {string.Join(", ", overridden)}")
+            : new("CONFIGURED", true, file);
+    }
+
+    /// <summary>
+    /// Writes a <c>renovate.json</c> that only extends the preset when the repo has no Renovate config. Anything else
+    /// is reported, never rewritten: an existing config carries the repo's own rules, and turning off Dependabot is a
+    /// change a person reviews.
+    /// </summary>
+    public static HygieneResult AlignRenovate(string repoPath, RenovateRules rules, bool dryRun)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        var current = InspectRenovate(repoPath, rules);
+        if (current.IsAligned)
+        {
+            return current with { Status = rules.Enabled ? "already_configured" : "off" };
+        }
+
+        if (current.Status != "MISSING" || HasDependabotVersionUpdates(repoPath))
+        {
+            return current with { Status = current.Status == "MISSING" ? "blocked_dependabot" : current.Status.ToLowerInvariant() };
+        }
+
+        var file = Path.Join(repoPath, "renovate.json");
+        Write(file, RenderRenovateConfig(rules.Preset), dryRun);
+        return new("aligned", File: file);
+    }
+
+    /// <summary>A Renovate config that extends <paramref name="preset"/> and nothing else.</summary>
+    public static string RenderRenovateConfig(string preset) =>
+        new JsonObject
+        {
+            ["$schema"] = "https://docs.renovatebot.com/renovate-schema.json",
+            ["extends"] = new JsonArray(preset),
+        }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
+
+    // `github>owner/repo:file` also matches `local>owner/repo:file`, which Renovate's onboarding writes for a repo on
+    // the preset's own account, and either with a `#tag` pin.
+    private static bool ExtendsPreset(JsonObject config, string preset)
+    {
+        var bare = Unpinned(Unhosted(preset));
+        return config["extends"] is JsonArray extends
+            && extends.Any(entry => entry is JsonValue value && value.TryGetValue<string>(out var text) && Unpinned(Unhosted(text)) == bare);
+
+        static string Unhosted(string entry) =>
+            entry.StartsWith("github>", StringComparison.Ordinal) ? entry["github>".Length..]
+            : entry.StartsWith("local>", StringComparison.Ordinal) ? entry["local>".Length..]
+            : entry;
+
+        static string Unpinned(string entry) => entry.Split('#')[0];
+    }
+
+    /// <summary>
     /// Whether Dependabot opens version-update PRs: an <c>updates</c> entry without <c>open-pull-requests-limit: 0</c>.
     /// A config that does not read as Dependabot's shape counts when it mentions <c>updates:</c>.
     /// </summary>
@@ -713,4 +826,25 @@ public static partial class RepoHygiene
 
     [GeneratedRegex("^[0-9a-fA-F]{40}$", RegexOptions.CultureInvariant)]
     private static partial Regex HexSha();
+}
+
+/// <summary>What the Renovate check holds one repo to.</summary>
+/// <param name="Enabled">Whether <c>config/managed-projects.json</c> enables Renovate for the repo.</param>
+/// <param name="Preset">The <c>extends</c> entry the repo's config must include.</param>
+/// <param name="Governed">Top-level options the preset sets, with their values; a repo may repeat them but not change them.</param>
+/// <param name="Problem">Why an enabled repo cannot be checked, such as no preset in the policy; null when it can.</param>
+public sealed record RenovateRules(bool Enabled, string Preset, IReadOnlyDictionary<string, JsonElement> Governed, string? Problem = null)
+{
+    /// <summary>Renovate is not enabled for the repo.</summary>
+    public static RenovateRules Off { get; } = new(false, string.Empty, new Dictionary<string, JsonElement>());
+
+    /// <summary>Enabled, against <paramref name="policy"/>.</summary>
+    public static RenovateRules For(RenovatePolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return new(true, policy.Preset, policy.Governed);
+    }
+
+    /// <summary>Enabled, but the enablement cannot be honoured, for <paramref name="problem"/>.</summary>
+    public static RenovateRules Misconfigured(string problem) => new(true, string.Empty, new Dictionary<string, JsonElement>(), problem);
 }
