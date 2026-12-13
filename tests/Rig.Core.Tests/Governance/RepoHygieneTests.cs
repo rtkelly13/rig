@@ -525,6 +525,14 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     [Fact]
+    public void A_dot_renovaterc_is_read_as_json()
+    {
+        Put(".renovaterc", """{"extends": ["github>acme/.github:renovate-config"]}""");
+
+        Assert.Equal("CONFIGURED", RepoHygiene.InspectRenovate(Repo, Governed).Status);
+    }
+
+    [Fact]
     public void Json5_configs_are_reported_rather_than_passed_unread()
     {
         Put("renovate.json5", "{extends: ['github>acme/.github:renovate-config']}");

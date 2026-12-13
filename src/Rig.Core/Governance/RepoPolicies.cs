@@ -586,12 +586,15 @@ public sealed class RepoPolicies
                 block.AllowedScriptExtensions ?? ScriptBanRules.Default.AllowedScriptExtensions,
                 block.BannedScriptExtensions ?? ScriptBanRules.Default.BannedScriptExtensions);
 
-    // A block without a preset governs nothing, whatever its enabled says.
-    private static RenovateRules? RenovateOf(RenovatePolicyConfig? block) =>
+    // The nearest layer wins whole, so a block that names no preset would silently switch governance off: only
+    // `enabled: false` may leave it out.
+    private static RenovateRules? RenovateOf(RenovatePolicyConfig? block, string source) =>
         block is null
             ? null
+            : block.Enabled != false && block.Preset is not { Length: > 0 }
+            ? throw Bad(source, "renovate.preset is missing: name the preset, or set renovate.enabled to false to opt the repo out")
             : new(
-                (block.Enabled ?? true) && block.Preset is { Length: > 0 },
+                block.Enabled != false,
                 block.Preset ?? string.Empty,
                 block.Governed?.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal) ?? []);
 
@@ -670,7 +673,7 @@ public sealed class RepoPolicies
                 Vercel = layer.Vercel is { } vercel
                     ? new(vercel.TeamId ?? string.Empty, vercel.WindowDays ?? VercelGatingRules.Default.WindowDays)
                     : null,
-                Renovate = RenovateOf(layer.Renovate),
+                Renovate = RenovateOf(layer.Renovate, source),
             };
         }
     }

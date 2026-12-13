@@ -16,9 +16,10 @@ the Renovate app is disallowed on in `github_apps.renovate` needs no config at a
 
 ## Why `rebaseWhen` is governed
 
-Rulesets here require linear history and up-to-date branches. Renovate's default, `rebaseWhen: auto`, sees that
-and rebases every Renovate branch that falls behind, so each merge to the default branch starts CI on every open
-Renovate pull request. The preset sets `conflicted`: a branch is rebased only when it stops merging cleanly, and it
+Rulesets here require linear history and up-to-date branches. Renovate's default, `rebaseWhen: auto`, switches to
+rebasing every branch that falls behind once it sees a repo requires up-to-date branches. Its docs name branch
+protection and do not say whether a ruleset counts, so the preset does not leave it to detection. Rebasing on every
+behind branch would start CI on every open Renovate pull request at each merge to the default branch. The preset sets `conflicted`: a branch is rebased only when it stops merging cleanly, and it
 is brought up to date once, when it lands. Renovate's own automerge would stall under that setting, which is one
 reason Renovate never merges here.
 
@@ -42,8 +43,16 @@ that adds `renovate.json` and sets every Dependabot `open-pull-requests-limit` t
 `extends` matches the preset written as `github>` or `local>` (Renovate's onboarding writes `local>` for a repo on
 the preset's own account) and with or without a `#tag` pin.
 
-## Onboarding a repo
+## Rolling it out
 
-The Renovate app is installed on every `rtkelly-labs` repo and on the `rtkelly13` account (see
-[org-and-apps.md](org-and-apps.md)). On a repo with no config, Renovate opens a "Configure Renovate" pull request
-that offers the organisation preset. Merging that, or the file `enforce` writes, is all a repo needs.
+The Renovate app is installed on every `rtkelly-labs` repo, but in December 2026 it had never opened a pull
+request there, not even in oxbow, which has a config. Check that the organisation is enabled in Mend's developer
+portal before relying on it. Once Renovate runs, a repo with old dependencies gets a burst of pull requests and CI
+runs. Run `enforce` one repo at a time, not
+with `--all`, and let each settle.
+
+Renovate's onboarding offers an organisation preset only from that owner's own `.github` or `renovate-config`
+repo, so it suggests this preset for `rtkelly-labs` repos only. Repos on other owners get the file from `enforce`.
+
+Check a repo's Dependency Dashboard issue after its first run: a preset Renovate cannot resolve shows there as a
+config error, and Renovate stops for that repo until it is fixed.

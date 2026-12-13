@@ -82,6 +82,25 @@ public sealed class ConventionsTests : IDisposable
             names ?? Named,
             renovate ?? new HygieneResult("OK", true));
 
+    [Fact]
+    public void A_repo_the_renovate_app_is_disallowed_on_needs_no_renovate_config()
+    {
+        var policies = RepoPolicies.Parse(
+            """
+            {
+              "defaults": {"renovate": {"preset": "github>acme/.github:renovate-config"}},
+              "github_apps": {"renovate": {"accounts": {"acme": {"all_repos": true, "disallow_repos": ["vault"]}}}}
+            }
+            """,
+            "policy.json");
+        var git = new Git(_proc, _root.Path);
+        var scopes = new EstateScopes([], []);
+        var conventions = new Conventions(_proc, new FakeGitHub(), new GovernedRepos(_proc, git, scopes, policies), new Gitignores(git, scopes, policies), policies);
+
+        Assert.True(conventions.RenovateFor(Slug, "widget").Enabled);
+        Assert.Same(RenovateRules.None, conventions.RenovateFor("acme/vault", "vault"));
+    }
+
     private Conventions Subject(IGitHubApi api)
     {
         var git = new Git(_proc, _root.Path);

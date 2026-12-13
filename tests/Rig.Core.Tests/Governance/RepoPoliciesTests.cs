@@ -65,7 +65,9 @@ public sealed class RepoPoliciesTests : IDisposable
         Assert.Equal("\"conflicted\"", lake.Governed["rebaseWhen"].GetRawText());
         Assert.False(policies.Renovate("vault").Enabled);
         Assert.Same(RenovateRules.None, RepoPolicies.Parse("""{"defaults": {}}""", "policy.json").Renovate("lake"));
-        Assert.False(RepoPolicies.Parse("""{"defaults": {"renovate": {"enabled": true}}}""", "policy.json").Renovate("lake").Enabled);
+        Assert.Equal(
+            "policy.json: renovate.preset is missing: name the preset, or set renovate.enabled to false to opt the repo out",
+            Assert.Throws<InvalidDataException>(() => RepoPolicies.Parse("""{"defaults": {"renovate": {"governed": {}}}}""", "policy.json")).Message);
     }
 
     [Fact]
