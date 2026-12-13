@@ -187,7 +187,7 @@ public sealed class RepoPoliciesTests : IDisposable
     public void The_checked_in_labs_profile_governs_the_org_and_exempts_the_demos()
     {
         Assert.Superset(new HashSet<string>([".github", "design-system", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("rtkelly-labs").ToHashSet());
-        Assert.Equal("rtkelly-labs", Shipped.CopyrightHolder("design-system"));
+        Assert.Equal("Ryan Kelly", Shipped.CopyrightHolder("design-system"));
         foreach (var demo in new[] { "MySQLEFConcurrencyBug", "AWSBatch-MapReduce" })
         {
             var decision = RepoSelection.ShouldManage(Shipped.SelectionRules(demo), Shipped.IsRegistered(demo), isFork: false, "ADMIN");

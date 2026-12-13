@@ -18,5 +18,6 @@ namespace Rig.Core.Config;
 [JsonSerializable(typeof(CliAllowlistsConfig))]
 [JsonSerializable(typeof(CliRuleConfig))]
 [JsonSerializable(typeof(EstateScopesConfig))]
+[JsonSerializable(typeof(LicensePolicyConfig))]
 [JsonSerializable(typeof(List<string>))]
 internal sealed partial class EstateConfigJsonContext : JsonSerializerContext;

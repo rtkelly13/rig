@@ -12,9 +12,10 @@ one of two ways, depending on whether the command works on GitHub or on disk:
 2. **Local filtering.** Commands that act on checkouts (`status`, `audit`, `enforce`, `license`,
    `gitignore`) keep the local repos whose remote, or declared `expected_owner`, is that organisation.
 
-The organisation's profile in `config/repo_policies.json` supplies its `copyright_holder`,
-`contact_email` and open-source policies (`license`, `community_templates`, `security_policy`), so
-nothing falls back to personal defaults.
+The organisation's profile in `config/repo_policies.json` supplies its `contact_email` and
+open-source policies (`license`, `community_templates`, `security_policy`), so nothing falls back to
+personal defaults. Its `copyright_holder` is `Ryan Kelly`, as everywhere else: `rtkelly-labs` is not a
+legal entity, so it cannot hold copyright.
 
 ## GitHub Apps across accounts
 

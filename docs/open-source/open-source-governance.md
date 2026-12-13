@@ -37,6 +37,7 @@ repo-governance <subcommand> [TARGET_DIR] [OPTIONS]
 | Command | Purpose | Mutates | Key Flags |
 | :--- | :--- | :---: | :--- |
 | **`license`** | Audit and enforce canonical licenses & SPDX headers | Yes (`--enforce`) | `--audit`, `--enforce`, `--spdx`, `--type`, `--holder`, `--org`, `--all` |
+| **`license-deps`** | Audit dependency licences against `config/license_policy.json` | No (`--emit` writes an inventory) | `--json`, `--emit`, `--list`, `--org`, `--all` |
 | **`sync-templates`** | Deploy issue forms, PR template, CONTRIBUTING, and CoC | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--org`, `--all` |
 | **`sync-labels`** | Synchronize standard GitHub label taxonomy and hex colors | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--org`, `--all` |
 | **`environments`** | Create/verify declared GitHub deployment environments (e.g. `release`) | Yes (`--apply`) | `--audit`, `--apply`, `--dry-run`, `--org`, `--all` |
@@ -74,6 +75,92 @@ rig repo-governance license --enforce --type MIT
 
 # Audit licenses across all personal repositories
 rig repo-governance license --all --audit
+```
+
+The copyright holder is `Ryan Kelly` for every repo, `rtkelly-labs` ones included: the organisation is not a legal
+entity. `copyright_holder` in `config/repo_policies.json` declares it, so `--audit` needs no `--holder`.
+
+### Dependency licences (`license-deps`)
+
+`license` checks a repo's own LICENSE. `license-deps` checks what the repo depends on, against the tiers in the
+vault note *Open Source Licensing and Package Adoption Policy*. Its machine-readable half is
+[`config/license_policy.json`](../../config/license_policy.json), and the two change together.
+
+**What ships decides the tier.** Each package is in one of two contexts:
+
+- **`shipped`**: in any workspace importer's production tree (`pnpm licenses list --prod`). That covers a published
+  package's `dependencies`, which npm installs for every consumer, and a private app's, which it deploys.
+- **`tooling`**: everything else, meaning build, test and lint tools whose code is not in the artifact.
+
+Out of the box, `shipped` allows Tier 1 (permissive), and Tier 2 (weak copyleft) with a named exception. `tooling`
+allows Tiers 1 and 2, and Tier 3 with a named exception (a standalone executable only). Tier 4 is never allowed.
+`font_only` licences (OFL-1.1) pass only for packages matching its globs (`@fontsource/*`). `data_only` licences
+(CC-BY-4.0) pass only in `tooling`. Licence strings are read as SPDX expressions:
+
+- `OR` takes the better side and `AND` the worse.
+- `WITH` clauses are ignored.
+- `-only`, `-or-later` and `+` read as the base id.
+- npm's `MIT and ISC` spelling is accepted.
+
+A string that does not parse, or names an id in no tier, is a violation unless excepted.
+
+**Exceptions** are `{ecosystem, package, license, context, reason, review_by?}`:
+
+- **Matching.** `package` is an fnmatch glob (`@img/sharp-libvips-*`), and `license` must equal what the package
+  reports.
+- **Context.** A `shipped` exception covers either context. A `tooling` exception covers tooling, and also a
+  package in a *private* app's production tree: it asserts the package is not in what the app serves, and the
+  package is then judged as tooling. It never covers a package that a *published* importer ships.
+- **Stale.** An exception that matches nothing in the repos audited is a warning, not a failure. So is a past
+  `review_by`. An exception counts as stale only when its ecosystem was read and no repo failed to read it. Otherwise it
+  is *undetermined*, so a .NET-only run or a clone without `node_modules` never calls the npm exceptions stale.
+
+**Ecosystems.** pnpm is read per importer (`pnpm ls --recursive --depth -1`, then `pnpm --filter <importer>
+licenses list` with and without `--prod`), so one app's tree is never counted against another package. Missing
+`node_modules` is reported as *unreadable*, never as clean: pnpm itself prints "no licences" there. npm and yarn
+lockfiles, NuGet and Python are reported as *not yet supported*.
+
+**Exit codes.** 0 when every package is allowed, 1 on any violation, and 2 when an ecosystem or the policy could not
+be read. A repo where nothing could be read yet (no manifests, or only unsupported ecosystems) is `unaudited`,
+shown as `·`, and does not fail.
+
+**Inventory (`--emit <path>`).** This is the JSON a per-commit tool diffs. Its schema is
+`rig.dependency-license-inventory`, `schema_version` 1. Bump the version when a field changes meaning or goes away;
+adding a field does not need a bump.
+
+```json
+{
+  "schema": "rig.dependency-license-inventory",
+  "schema_version": 1,
+  "policy_version": "1.0.0",
+  "repos": [{
+    "repo": "rtkelly-labs/design-system",
+    "verdict": "pass | violation | incomplete | unaudited",
+    "ecosystems": [{"ecosystem": "npm", "tool": "pnpm", "status": "read | unsupported | unreadable", "detail": null, "packages": 801}],
+    "contexts": {
+      "shipped": {"packages": 265, "licenses": [{"license": "MIT", "tier": "permissive", "packages": 228}]},
+      "tooling": {"packages": 536, "licenses": []}
+    },
+    "exceptions": [{"ecosystem": "npm", "package": "caniuse-lite", "license": "CC-BY-4.0", "context": "tooling",
+                    "review_by": null, "needed": true, "matched": ["caniuse-lite@1.0.30001806"]}],
+    "violations": [{"ecosystem": "npm", "package": "…", "license": "…", "context": "shipped", "tier": "…"}]
+  }],
+  "stale_exceptions": [{"ecosystem": "npm", "package": "…", "license": "…", "context": "tooling", "review_by": null}],
+  "undetermined_exceptions": []
+}
+```
+
+- **Sorting.** Everything is sorted ordinally, and no paths or timestamps appear, so the same tree gives the same
+  bytes.
+- **Counts.** Each package counts once per name and reported licence, in the context it was judged in.
+- **`needed`.** False when the policy would have allowed the package anyway.
+- **Platforms.** Optional native binaries such as `lightningcss-darwin-arm64` are per-platform, so counts can
+  differ between macOS and Linux.
+
+```bash
+rig repo-governance license-deps                       # the current repo
+rig repo-governance license-deps --org rtkelly-labs    # every local rtkelly-labs clone; stale is across them all
+rig repo-governance license-deps --emit temp/licences.json --json
 ```
 
 ---

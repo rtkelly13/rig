@@ -1,0 +1,138 @@
+{
+  "name": "dependency-license-policy",
+  "version": "1.0.0",
+  "description": "Which dependency licences a repo may use, read by `rig repo-governance license-deps`. The policy itself is the vault note 'Open Source Licensing and Package Adoption Policy'; this file is its machine-readable half and changes only with it. What ships decides the tier: a package in a repo's production dependency tree is `shipped`, anything else (build, test and lint tools) is `tooling`.",
+  "tiers": {
+    "permissive": {
+      "tier": 1,
+      "description": "Tier 1. No conditions beyond keeping the notice. OFL-1.1 is here for fonts only; see font_only.",
+      "licenses": [
+        "MIT",
+        "MIT-0",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "ISC",
+        "0BSD",
+        "Unlicense",
+        "CC0-1.0",
+        "BlueOak-1.0.0",
+        "OFL-1.1"
+      ]
+    },
+    "weak_copyleft": {
+      "tier": 2,
+      "description": "Tier 2. File- or library-scoped copyleft: changes to the dependency itself must be shared.",
+      "licenses": [
+        "MPL-2.0",
+        "LGPL-2.1",
+        "LGPL-3.0",
+        "EPL-1.0",
+        "EPL-2.0",
+        "CDDL-1.0",
+        "CDDL-1.1"
+      ]
+    },
+    "strong_copyleft": {
+      "tier": 3,
+      "description": "Tier 3. Strong copyleft and source-available: GPL, AGPL, SSPL, BSL, Commons Clause. Only ever as a standalone executable, never linked or bundled.",
+      "licenses": [
+        "GPL-2.0",
+        "GPL-3.0",
+        "AGPL-3.0",
+        "SSPL-1.0",
+        "BUSL-1.1",
+        "Commons-Clause"
+      ]
+    },
+    "fee_gated": {
+      "tier": 4,
+      "description": "Tier 4. Binaries behind a fee or a commercial licence. Never adopted; listed so a match is named rather than unknown.",
+      "licenses": []
+    }
+  },
+  "contexts": {
+    "shipped": {
+      "description": "In a production dependency tree: redistributed with a published package, or served by a deployed app.",
+      "allowed": [
+        "permissive"
+      ],
+      "with_exception": [
+        "weak_copyleft"
+      ]
+    },
+    "tooling": {
+      "description": "A build-time or test tool whose code is not in the published artifact and is used unmodified. Tier 3 only as a standalone executable, so it needs a named exception saying so.",
+      "allowed": [
+        "permissive",
+        "weak_copyleft"
+      ],
+      "with_exception": [
+        "strong_copyleft"
+      ]
+    }
+  },
+  "font_only": {
+    "description": "Font licences: allowed only for packages that are fonts.",
+    "licenses": [
+      "OFL-1.1"
+    ],
+    "packages": [
+      "@fontsource/*",
+      "@fontsource-variable/*"
+    ]
+  },
+  "data_only": {
+    "description": "Licences written for data rather than code. Fine for tooling, such as a browser-support table read at build time.",
+    "licenses": [
+      "CC-BY-4.0"
+    ],
+    "contexts": [
+      "tooling"
+    ]
+  },
+  "exceptions": [
+    {
+      "ecosystem": "npm",
+      "package": "lightningcss",
+      "license": "MPL-2.0",
+      "context": "tooling",
+      "reason": "Tailwind v4's CSS transformer: a build-time native binary, used unmodified, nothing of it in the published CSS."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "lightningcss-*",
+      "license": "MPL-2.0",
+      "context": "tooling",
+      "reason": "lightningcss's per-platform native binaries (lightningcss-darwin-arm64, lightningcss-linux-x64-gnu, ...), installed as optional dependencies."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "axe-core",
+      "license": "MPL-2.0",
+      "context": "tooling",
+      "reason": "The accessibility test engine: runs in the test browser only, used unmodified."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "@axe-core/playwright",
+      "license": "MPL-2.0",
+      "context": "tooling",
+      "reason": "Playwright's binding for axe-core: test-only."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "@img/sharp-libvips-*",
+      "license": "LGPL-3.0-or-later",
+      "context": "tooling",
+      "reason": "Next's optional image optimiser (sharp's libvips binaries). Unused under static export, so nothing of it is served."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "caniuse-lite",
+      "license": "CC-BY-4.0",
+      "context": "tooling",
+      "reason": "Browser-support data read by browserslist at build time: data, not code, and none of it is served."
+    }
+  ]
+}
