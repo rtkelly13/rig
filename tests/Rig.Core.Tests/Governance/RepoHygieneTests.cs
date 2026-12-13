@@ -451,6 +451,99 @@ public sealed class RepoHygieneTests : IDisposable
         Assert.Equal("NOT_REQUIRED", RepoHygiene.InspectLsLint(Repo, Policy("""{"defaults": {"required_checks": ["cancelled-only"]}}"""), "app").Status);
     }
 
+    private const string Preset = "github>acme/.github:renovate-config";
+
+    private static RenovateRules Governed => Policy($$$$$"""
+        {"defaults": {"renovate": {"preset": "{{{{{Preset}}}}}", "governed": {"rebaseWhen": "conflicted"}}}}
+        """).Renovate("app");
+
+    [Fact]
+    public void An_ungoverned_repo_only_needs_renovate_and_dependabot_not_to_overlap()
+    {
+        Assert.Equal(new HygieneResult("NO_RENOVATE", true), RepoHygiene.InspectRenovate(Repo, RenovateRules.None));
+        Assert.Equal("not_governed", RepoHygiene.AlignRenovate(Repo, RenovateRules.None, dryRun: false).Status);
+        Assert.False(File.Exists(Path.Join(Repo, "renovate.json")));
+    }
+
+    [Fact]
+    public void A_governed_repo_without_a_config_gets_one_that_only_extends_the_preset()
+    {
+        Assert.Equal("MISSING", RepoHygiene.InspectRenovate(Repo, Governed).Status);
+        Assert.Equal("aligned", RepoHygiene.AlignRenovate(Repo, Governed, dryRun: true).Status);
+        Assert.False(File.Exists(Path.Join(Repo, "renovate.json")));
+
+        Assert.Equal("aligned", RepoHygiene.AlignRenovate(Repo, Governed, dryRun: false).Status);
+
+        Assert.Equal(RepoHygiene.RenderRenovateConfig(Preset), Read("renovate.json"));
+        Assert.Equal(new HygieneResult("CONFIGURED", true, Path.Join(Repo, "renovate.json")), RepoHygiene.InspectRenovate(Repo, Governed));
+        Assert.Equal("already_configured", RepoHygiene.AlignRenovate(Repo, Governed, dryRun: false).Status);
+    }
+
+    [Fact]
+    public void A_repo_on_dependabot_version_updates_is_not_switched_without_a_person()
+    {
+        Put(".github/dependabot.yml", "version: 2\nupdates:\n  - package-ecosystem: npm\n");
+
+        var missing = RepoHygiene.InspectRenovate(Repo, Governed);
+        var aligned = RepoHygiene.AlignRenovate(Repo, Governed, dryRun: false);
+
+        Assert.Equal("MISSING", missing.Status);
+        Assert.Contains("open-pull-requests-limit: 0", missing.Reason, StringComparison.Ordinal);
+        Assert.Equal("blocked_dependabot", aligned.Status);
+        Assert.False(File.Exists(Path.Join(Repo, "renovate.json")));
+    }
+
+    [Theory]
+    [InlineData("""{"extends": ["config:recommended"]}""", "NO_PRESET")]
+    [InlineData("""{"extends": "github>acme/.github:renovate-config"}""", "NO_PRESET")]
+    [InlineData("""{"extends": ["github>acme/.github:renovate-config"], "rebaseWhen": "auto"}""", "OVERRIDES")]
+    [InlineData("""{"extends": ["github>acme/.github:renovate-config"], "rebaseWhen": "conflicted"}""", "CONFIGURED")]
+    [InlineData("""{"extends": ["local>acme/.github:renovate-config#v1"]}""", "CONFIGURED")]
+    [InlineData("""// onboarding left a comment\n{"extends": ["github>acme/.github:renovate-config"]}""", "CONFIGURED")]
+    [InlineData("""{"extends": [""", "UNREADABLE")]
+    [InlineData("""["github>acme/.github:renovate-config"]""", "UNREADABLE")]
+    public void An_existing_config_is_judged_by_its_extends_and_governed_options_and_never_rewritten(string config, string expected)
+    {
+        Put("renovate.json", config.Replace("\\n", "\n", StringComparison.Ordinal));
+
+        var inspected = RepoHygiene.InspectRenovate(Repo, Governed);
+        var aligned = RepoHygiene.AlignRenovate(Repo, Governed, dryRun: false);
+
+        Assert.Equal(expected, inspected.Status);
+        Assert.Equal(expected == "CONFIGURED" ? "already_configured" : expected.ToLowerInvariant(), aligned.Status);
+        Assert.Equal(config.Replace("\\n", "\n", StringComparison.Ordinal), Read("renovate.json"));
+    }
+
+    [Fact]
+    public void An_override_names_the_option_and_both_values()
+    {
+        Put(".github/renovate.json", """{"extends": ["github>acme/.github:renovate-config"], "rebaseWhen": "behind-base-branch"}""");
+
+        Assert.Equal(
+            """renovate.json changes what the preset sets: rebaseWhen (preset: "conflicted", here: "behind-base-branch")""",
+            RepoHygiene.InspectRenovate(Repo, Governed).Reason);
+    }
+
+    [Fact]
+    public void Json5_configs_are_reported_rather_than_passed_unread()
+    {
+        Put("renovate.json5", "{extends: ['github>acme/.github:renovate-config']}");
+
+        var result = RepoHygiene.InspectRenovate(Repo, Governed);
+
+        Assert.Equal("UNREADABLE", result.Status);
+        Assert.Equal("renovate.json5 is JSON5, which is not checked: convert it to renovate.json", result.Reason);
+    }
+
+    [Fact]
+    public void Governance_still_reports_renovate_beside_dependabot_version_updates_as_a_conflict()
+    {
+        Put("renovate.json", """{"extends": ["github>acme/.github:renovate-config"]}""");
+        Put(".github/dependabot.yml", "version: 2\nupdates:\n  - package-ecosystem: npm\n");
+
+        Assert.Equal("CONFLICT", RepoHygiene.InspectRenovate(Repo, Governed).Status);
+    }
+
     [Fact]
     public void Renovate_alone_or_with_security_only_dependabot_is_fine()
     {

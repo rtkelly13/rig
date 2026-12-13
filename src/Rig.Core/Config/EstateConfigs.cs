@@ -163,6 +163,9 @@ public record PolicyLayerConfig
 
     /// <summary>The Vercel gating settings.</summary>
     public VercelGatingConfig? Vercel { get; init; }
+
+    /// <summary>The shared Renovate preset every repo extends.</summary>
+    public RenovatePolicyConfig? Renovate { get; init; }
 }
 
 /// <summary>A <c>.gitignore</c> entry a repo needs.</summary>
@@ -463,4 +466,17 @@ public sealed record EstatePersonalScopesConfig
 
     /// <summary>GitHub orgs whose repositories sit in a sibling folder named for the org.</summary>
     public IReadOnlyList<string>? Orgs { get; init; }
+}
+
+/// <summary>The shared Renovate preset every governed repo extends.</summary>
+public sealed record RenovatePolicyConfig
+{
+    /// <summary>Whether the repo is held to the preset.</summary>
+    public bool? Enabled { get; init; }
+
+    /// <summary>The preset, as an <c>extends</c> entry, such as <c>github&gt;owner/.github:renovate-config</c>.</summary>
+    public string? Preset { get; init; }
+
+    /// <summary>Top-level options the preset sets and a repo may not set to anything else, with their values.</summary>
+    public IReadOnlyDictionary<string, JsonElement>? Governed { get; init; }
 }

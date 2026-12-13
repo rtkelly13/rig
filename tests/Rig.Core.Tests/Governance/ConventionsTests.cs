@@ -66,7 +66,7 @@ public sealed class ConventionsTests : IDisposable
         RulesetInspection? ruleset = null,
         HygieneResult? npmrc = null,
         CheckNamesResult? names = null,
-        HygieneResult? dependabot = null) =>
+        HygieneResult? renovate = null) =>
         new(
             "widget",
             Slug,
@@ -80,7 +80,7 @@ public sealed class ConventionsTests : IDisposable
             Ok,
             Ok,
             names ?? Named,
-            dependabot ?? new HygieneResult("OK", true));
+            renovate ?? new HygieneResult("OK", true));
 
     private Conventions Subject(IGitHubApi api)
     {
@@ -208,7 +208,7 @@ public sealed class ConventionsTests : IDisposable
 
         Assert.Equal(["✓ widget (acme/widget): FULLY COMPLIANT"], report.AuditLines());
         Assert.Equal(
-            ["widget", Slug, "✓ acme", "✓ main", "SQUASH+DELETE+AUTOMERGE", "ACTIVE (+THREADS RESOLVED)", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "✓ ALIGNED"],
+            ["widget", Slug, "✓ acme", "✓ main", "SQUASH+DELETE+AUTOMERGE", "ACTIVE (+THREADS RESOLVED)", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "OK", "✓ ALIGNED"],
             report.StatusRow());
     }
 
@@ -221,7 +221,7 @@ public sealed class ConventionsTests : IDisposable
             ruleset: new RulesetInspection("MISSING", false, null, []),
             npmrc: new HygieneResult("MISSING / DRIFTED"),
             names: Named with { Missing = ["build"], IsAligned = false },
-            dependabot: new HygieneResult("CONFLICT", Reason: "both configured"));
+            renovate: new HygieneResult("CONFLICT", Reason: "both configured"));
 
         Assert.Equal(
             [
@@ -233,11 +233,11 @@ public sealed class ConventionsTests : IDisposable
                 "   - .npmrc status: MISSING / DRIFTED",
                 "   - Required check(s) no pull_request job declares: ['build']",
                 "     declared: ['ci'] — run 'repo-governance check-names' for detail",
-                "   - Dependabot / Renovate conflict: both configured",
+                "   - Renovate CONFLICT: both configured",
             ],
             report.AuditLines());
         Assert.Equal(
-            ["widget", Slug, "✗ them", "✗ master (need main)", "DRIFTED", "MISSING", "MISSING / DRIFTED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "⚠ DRIFTED"],
+            ["widget", Slug, "✗ them", "✗ master (need main)", "DRIFTED", "MISSING", "MISSING / DRIFTED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFLICT", "⚠ DRIFTED"],
             report.StatusRow());
     }
 

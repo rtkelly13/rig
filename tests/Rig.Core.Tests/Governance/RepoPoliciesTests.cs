@@ -47,6 +47,28 @@ public sealed class RepoPoliciesTests : IDisposable
     }
 
     [Fact]
+    public void The_renovate_preset_comes_from_the_nearest_layer_and_a_repo_can_opt_out()
+    {
+        var policies = RepoPolicies.Parse(
+            """
+            {
+              "defaults": {"renovate": {"preset": "github>acme/.github:renovate-config", "governed": {"rebaseWhen": "conflicted"}}},
+              "profiles": {"oss": {"repos": ["lake", "vault"]}},
+              "repo_overrides": {"vault": {"renovate": {"enabled": false}}}
+            }
+            """,
+            "policy.json");
+
+        var lake = policies.Renovate("lake");
+
+        Assert.Equal((true, "github>acme/.github:renovate-config"), (lake.Enabled, lake.Preset));
+        Assert.Equal("\"conflicted\"", lake.Governed["rebaseWhen"].GetRawText());
+        Assert.False(policies.Renovate("vault").Enabled);
+        Assert.Same(RenovateRules.None, RepoPolicies.Parse("""{"defaults": {}}""", "policy.json").Renovate("lake"));
+        Assert.False(RepoPolicies.Parse("""{"defaults": {"renovate": {"enabled": true}}}""", "policy.json").Renovate("lake").Enabled);
+    }
+
+    [Fact]
     public void Profiles_are_listed_in_the_file_order_with_their_repos_and_policy_files()
     {
         var policies = RepoPolicies.Parse(

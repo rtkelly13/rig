@@ -163,6 +163,13 @@
       "description": "Account facts for `repo-governance vercel-gating` \u2014 see docs/repo-governance/vercel-gating.md. Hobby's 100 deployments/day is spent at creation, so branch pushes that create-then-skip deployments are budget burn even when the build is correctly ignored.",
       "team_id": "team_359p3EN2vzqqcyrxavcNdc1x",
       "window_days": 3
+    },
+    "renovate": {
+      "description": "Every repo extends one shared Renovate preset, so a dependency policy change is one pull request to rtkelly-labs/.github. `governed` lists options the preset sets: a repo may repeat them but not change them. See docs/repo-governance/renovate.md.",
+      "preset": "github>rtkelly-labs/.github:renovate-config",
+      "governed": {
+        "rebaseWhen": "conflicted"
+      }
     }
   },
   "profiles": {

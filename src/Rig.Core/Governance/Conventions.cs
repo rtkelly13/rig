@@ -52,7 +52,7 @@ public sealed record AlignOutcome(string Status, IReadOnlyList<string> Drift);
 /// <param name="Pinned">The workflow pinned-SHA check.</param>
 /// <param name="LsLint">The <c>.ls-lint.yml</c> check.</param>
 /// <param name="Names">Required check names against the workflows.</param>
-/// <param name="Dependabot">The Dependabot / Renovate conflict check.</param>
+/// <param name="Renovate">The Renovate config: the shared preset, and no Dependabot version updates beside it.</param>
 public sealed record ConventionsReport(
     string Name,
     string Slug,
@@ -66,12 +66,12 @@ public sealed record ConventionsReport(
     HygieneResult Pinned,
     HygieneResult LsLint,
     CheckNamesResult Names,
-    HygieneResult Dependabot)
+    HygieneResult Renovate)
 {
     /// <summary>Alignment as <c>status</c> judges it: check names are left to <c>check-names</c>.</summary>
     public bool StatusAligned =>
         Owner.IsAligned && Settings.IsAligned && Ruleset.IsAligned && Npmrc.IsAligned && Agents.IsAligned
-        && Gitignore.IsAligned && Todo.IsAligned && Pinned.IsAligned && LsLint.IsAligned && Dependabot.IsAligned;
+        && Gitignore.IsAligned && Todo.IsAligned && Pinned.IsAligned && LsLint.IsAligned && Renovate.IsAligned;
 
     /// <summary>Alignment as <c>audit</c> judges it, check names included.</summary>
     public bool AuditAligned => StatusAligned && Names.IsAligned;
@@ -116,7 +116,7 @@ public sealed record ConventionsReport(
                 lines.Add($"     declared: {QuotedText.List(Names.Declared.Keys.Order(StringComparer.Ordinal))} — run 'repo-governance check-names' for detail");
             }
 
-            Detail(!Dependabot.IsAligned, $"Dependabot / Renovate conflict: {Dependabot.Reason}");
+            Detail(!Renovate.IsAligned, $"Renovate {Renovate.Status}: {Renovate.Reason}");
         }
 
         if (NotAdopted is { } advisory)
@@ -150,6 +150,7 @@ public sealed record ConventionsReport(
         Agents.Status,
         Pinned.Status,
         LsLint.Status,
+        Renovate.Status,
         StatusAligned ? "✓ ALIGNED" : "⚠ DRIFTED",
     ];
 }
@@ -212,7 +213,18 @@ public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos,
             RepoHygiene.InspectPinnedShas(repoPath),
             RepoHygiene.InspectLsLint(repoPath, policies, key),
             CheckNames.Inspect(repoPath, slug, policies),
-            RepoHygiene.InspectDependabotRenovate(repoPath));
+            RepoHygiene.InspectRenovate(repoPath, RenovateFor(slug, key)));
+    }
+
+    /// <summary>
+    /// The Renovate policy for the repo keyed <paramref name="key"/>, or none when the Renovate app is disallowed on it:
+    /// a repo Renovate never runs on needs no config.
+    /// </summary>
+    public RenovateRules RenovateFor(string slug, string key)
+    {
+        ArgumentNullException.ThrowIfNull(slug);
+        var owner = slug.Split('/')[0];
+        return policies.IsAppDisallowed(slug, owner, "renovate") ? RenovateRules.None : policies.Renovate(key);
     }
 
     /// <summary>The repo's merge settings and default branch against the policy.</summary>

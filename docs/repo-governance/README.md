@@ -34,6 +34,7 @@ through `Licenses`, `OssTemplates`, `Gitignores` and `ReviewToolConfigs`, apps t
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
 | [filesystem-and-filename-governance.md](filesystem-and-filename-governance.md) | ls-lint: closed allowlists, the script language policy, and directory casing |
 | [org-and-apps.md](org-and-apps.md) | The `rtkelly-labs` organisation, and the GitHub Apps installed across both accounts |
+| [renovate.md](renovate.md) | Dependency updates: the shared Renovate preset, why `rebaseWhen` is governed, and moving a repo off Dependabot |
 
 Publishing packages to npm and NuGet, including setting up a new package, is in
 [../packages.md](../packages/README.md). `AGENTS.md` governance is in
