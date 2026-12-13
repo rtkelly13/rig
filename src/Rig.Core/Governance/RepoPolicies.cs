@@ -321,8 +321,8 @@ public sealed class RepoPolicies
     /// <summary>The Vercel account facts the deployment-creation audit reads (<c>vercel</c>).</summary>
     public VercelGatingRules VercelGating(string key) => Resolve(key, layer => layer.Vercel) ?? VercelGatingRules.Default;
 
-    /// <summary>The shared Renovate preset the repo extends (<c>renovate</c>); not governed when no layer declares one.</summary>
-    public RenovateRules Renovate(string key) => Resolve(key, layer => layer.Renovate) ?? RenovateRules.None;
+    /// <summary>The shared Renovate preset the repo extends (<c>renovate</c>), or null when no layer declares one.</summary>
+    public RenovatePolicy? Renovate(string key) => Resolve(key, layer => layer.Renovate);
 
     /// <summary>
     /// The script extensions a repo allows and bans: the <c>script_ban</c> lists when it declares any, otherwise the
@@ -586,17 +586,13 @@ public sealed class RepoPolicies
                 block.AllowedScriptExtensions ?? ScriptBanRules.Default.AllowedScriptExtensions,
                 block.BannedScriptExtensions ?? ScriptBanRules.Default.BannedScriptExtensions);
 
-    // The nearest layer wins whole, so a block that names no preset would silently switch governance off: only
-    // `enabled: false` may leave it out.
-    private static RenovateRules? RenovateOf(RenovatePolicyConfig? block, string source) =>
+    // The nearest layer wins whole, so a block without a preset would leave the repos under it with nothing to extend.
+    private static RenovatePolicy? RenovateOf(RenovatePolicyConfig? block, string source) =>
         block is null
             ? null
-            : block.Enabled != false && block.Preset is not { Length: > 0 }
-            ? throw Bad(source, "renovate.preset is missing: name the preset, or set renovate.enabled to false to opt the repo out")
-            : new(
-                block.Enabled != false,
-                block.Preset ?? string.Empty,
-                block.Governed?.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal) ?? []);
+            : block.Preset is not { Length: > 0 } preset
+            ? throw Bad(source, "renovate.preset is missing: name the preset every Renovate-enabled repo extends")
+            : new(preset, block.Governed?.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal) ?? []);
 
     // license: a bare type, or {"type": …}; an object without a type declares the default.
     private static string? LicenseOf(LicenseConfig? license) => license is null ? null : license.Type ?? string.Empty;
@@ -646,7 +642,7 @@ public sealed class RepoPolicies
 
         public VercelGatingRules? Vercel { get; init; }
 
-        public RenovateRules? Renovate { get; init; }
+        public RenovatePolicy? Renovate { get; init; }
 
         public static Layer From(PolicyLayerConfig layer, string source)
         {
@@ -736,12 +732,7 @@ public sealed record ScriptBanRules(
 /// <param name="BannedExtensions">Extensions banned.</param>
 public sealed record RepoScriptRules(IReadOnlyList<string> AllowedExtensions, IReadOnlyList<string> BannedExtensions);
 
-/// <summary>The shared Renovate preset a repo extends.</summary>
-/// <param name="Enabled">Whether the repo is held to it.</param>
+/// <summary>The shared Renovate preset a Renovate-enabled repo extends.</summary>
 /// <param name="Preset">The <c>extends</c> entry, such as <c>github&gt;owner/.github:renovate-config</c>.</param>
 /// <param name="Governed">Top-level options the preset sets, with their values; a repo may repeat them but not change them.</param>
-public sealed record RenovateRules(bool Enabled, string Preset, IReadOnlyDictionary<string, JsonElement> Governed)
-{
-    /// <summary>Not governed: no preset is required.</summary>
-    public static RenovateRules None { get; } = new(false, string.Empty, new Dictionary<string, JsonElement>());
-}
+public sealed record RenovatePolicy(string Preset, IReadOnlyDictionary<string, JsonElement> Governed);

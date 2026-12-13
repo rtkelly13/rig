@@ -83,29 +83,38 @@ public sealed class ConventionsTests : IDisposable
             renovate ?? new HygieneResult("OK", true));
 
     [Fact]
-    public void A_repo_the_renovate_app_is_disallowed_on_needs_no_renovate_config()
+    public void Renovate_is_checked_only_where_managed_projects_enables_it_and_can_be_honoured()
     {
-        var policies = RepoPolicies.Parse(
-            """
+        const string Policy = """
             {
               "defaults": {"renovate": {"preset": "github>acme/.github:renovate-config"}},
               "github_apps": {"renovate": {"accounts": {"acme": {"all_repos": true, "disallow_repos": ["vault"]}}}}
             }
-            """,
-            "policy.json");
-        var git = new Git(_proc, _root.Path);
-        var scopes = new EstateScopes([], []);
-        var conventions = new Conventions(_proc, new FakeGitHub(), new GovernedRepos(_proc, git, scopes, policies), new Gitignores(git, scopes, policies), policies);
+            """;
+        var withPreset = Built(RepoPolicies.Parse(Policy, "policy.json"));
+        var withoutPreset = Built(RepoPolicies.Parse("""{"defaults": {}}""", "policy.json"));
 
-        Assert.True(conventions.RenovateFor(Slug, "widget").Enabled);
-        Assert.Same(RenovateRules.None, conventions.RenovateFor("acme/vault", "vault"));
+        Assert.Same(RenovateRules.Off, withPreset.RenovateFor("acme/other", "other"));
+        Assert.Equal((true, "github>acme/.github:renovate-config", null), Shape(withPreset.RenovateFor("ACME/Widget", "widget")));
+        Assert.StartsWith("managed-projects.json enables Renovate, but github_apps.renovate", withPreset.RenovateFor("acme/vault", "vault").Problem, StringComparison.Ordinal);
+        Assert.StartsWith("managed-projects.json enables Renovate, but config/repo_policies.json names no renovate preset", withoutPreset.RenovateFor(Slug, "widget").Problem, StringComparison.Ordinal);
+
+        Conventions Built(RepoPolicies policies)
+        {
+            var git = new Git(_proc, _root.Path);
+            var scopes = new EstateScopes([], []);
+            var enabled = new HashSet<string>(["acme/widget", "acme/vault"], StringComparer.OrdinalIgnoreCase);
+            return new Conventions(_proc, new FakeGitHub(), new GovernedRepos(_proc, git, scopes, policies), new Gitignores(git, scopes, policies), policies, enabled);
+        }
+
+        static (bool, string, string?) Shape(RenovateRules rules) => (rules.Enabled, rules.Preset, rules.Problem);
     }
 
     private Conventions Subject(IGitHubApi api)
     {
         var git = new Git(_proc, _root.Path);
         var scopes = new EstateScopes([], []);
-        return new Conventions(_proc, api, new GovernedRepos(_proc, git, scopes, Policies), new Gitignores(git, scopes, Policies), Policies);
+        return new Conventions(_proc, api, new GovernedRepos(_proc, git, scopes, Policies), new Gitignores(git, scopes, Policies), Policies, new HashSet<string>());
     }
 
     private string Checkout(bool git = true)

@@ -49,6 +49,12 @@ public sealed record ManagedProjectEntry
     /// estate router; rig syncs and manages nothing from it.
     /// </summary>
     public string? ForkOf { get; init; }
+
+    /// <summary>
+    /// Whether Renovate is introduced to the repo: governance checks its config only when this is true, and reports a
+    /// Renovate config in a repo where it is not.
+    /// </summary>
+    public bool? Renovate { get; init; }
 }
 
 /// <summary>The <c>orca</c> block of a managed project.</summary>
@@ -468,12 +474,11 @@ public sealed record EstatePersonalScopesConfig
     public IReadOnlyList<string>? Orgs { get; init; }
 }
 
-/// <summary>The shared Renovate preset every governed repo extends.</summary>
+/// <summary>
+/// The shared Renovate preset a repo extends once <c>config/managed-projects.json</c> enables Renovate for it.
+/// </summary>
 public sealed record RenovatePolicyConfig
 {
-    /// <summary>Whether the repo is held to the preset.</summary>
-    public bool? Enabled { get; init; }
-
     /// <summary>The preset, as an <c>extends</c> entry, such as <c>github&gt;owner/.github:renovate-config</c>.</summary>
     public string? Preset { get; init; }
 

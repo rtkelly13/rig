@@ -573,17 +573,30 @@ public static partial class RepoHygiene
     }
 
     /// <summary>
-    /// Whether the repo's Renovate config extends the shared preset <paramref name="rules"/> names: <c>MISSING</c>,
-    /// <c>UNREADABLE</c>, <c>NO_PRESET</c>, <c>OVERRIDES</c> (a governed option set to another value), Dependabot's
-    /// <c>CONFLICT</c>, or <c>CONFIGURED</c>. A repo the policy does not govern gets <see cref="InspectDependabotRenovate"/>.
+    /// The repo's Renovate config against <paramref name="rules"/>. A repo Renovate is not enabled for is <c>OFF</c>, or
+    /// <c>NOT_ENABLED</c> when it has a config anyway. An enabled one is <c>MISCONFIGURED</c> (the enablement cannot be
+    /// honoured), <c>MISSING</c>, <c>UNREADABLE</c>, <c>NO_PRESET</c>, <c>OVERRIDES</c> (a governed option set to another
+    /// value) or <c>CONFIGURED</c>. Dependabot version updates beside a Renovate config are <c>CONFLICT</c> either way.
     /// </summary>
     public static HygieneResult InspectRenovate(string repoPath, RenovateRules rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
         var split = InspectDependabotRenovate(repoPath);
-        if (!split.IsAligned || !rules.Enabled)
+        if (!split.IsAligned)
         {
             return split;
+        }
+
+        if (!rules.Enabled)
+        {
+            return split.File is { } stray
+                ? new("NOT_ENABLED", File: stray, Reason: $"{Path.GetFileName(stray)} is here but config/managed-projects.json does not enable Renovate for this repo: set \"renovate\": true, or delete the config")
+                : new("OFF", true);
+        }
+
+        if (rules.Problem is { } problem)
+        {
+            return new("MISCONFIGURED", Reason: problem);
         }
 
         if (split.File is not { } file)
@@ -633,7 +646,7 @@ public static partial class RepoHygiene
         var current = InspectRenovate(repoPath, rules);
         if (current.IsAligned)
         {
-            return current with { Status = rules.Enabled ? "already_configured" : "not_governed" };
+            return current with { Status = rules.Enabled ? "already_configured" : "off" };
         }
 
         if (current.Status != "MISSING" || HasDependabotVersionUpdates(repoPath))
@@ -813,4 +826,25 @@ public static partial class RepoHygiene
 
     [GeneratedRegex("^[0-9a-fA-F]{40}$", RegexOptions.CultureInvariant)]
     private static partial Regex HexSha();
+}
+
+/// <summary>What the Renovate check holds one repo to.</summary>
+/// <param name="Enabled">Whether <c>config/managed-projects.json</c> enables Renovate for the repo.</param>
+/// <param name="Preset">The <c>extends</c> entry the repo's config must include.</param>
+/// <param name="Governed">Top-level options the preset sets, with their values; a repo may repeat them but not change them.</param>
+/// <param name="Problem">Why an enabled repo cannot be checked, such as no preset in the policy; null when it can.</param>
+public sealed record RenovateRules(bool Enabled, string Preset, IReadOnlyDictionary<string, JsonElement> Governed, string? Problem = null)
+{
+    /// <summary>Renovate is not enabled for the repo.</summary>
+    public static RenovateRules Off { get; } = new(false, string.Empty, new Dictionary<string, JsonElement>());
+
+    /// <summary>Enabled, against <paramref name="policy"/>.</summary>
+    public static RenovateRules For(RenovatePolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return new(true, policy.Preset, policy.Governed);
+    }
+
+    /// <summary>Enabled, but the enablement cannot be honoured, for <paramref name="problem"/>.</summary>
+    public static RenovateRules Misconfigured(string problem) => new(true, string.Empty, new Dictionary<string, JsonElement>(), problem);
 }

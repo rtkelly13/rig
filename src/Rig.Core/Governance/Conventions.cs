@@ -164,7 +164,8 @@ public sealed record ConventionsReport(
 /// <param name="repos">Resolves a checkout's slug.</param>
 /// <param name="gitignores">The <c>.gitignore</c> check and the policy key.</param>
 /// <param name="policies">The policy.</param>
-public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos, Gitignores gitignores, RepoPolicies policies)
+/// <param name="renovateRepos">The <c>owner/name</c> of every repo <c>config/managed-projects.json</c> enables Renovate for.</param>
+public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos, Gitignores gitignores, RepoPolicies policies, IReadOnlySet<string> renovateRepos)
 {
     private const string NotServed = "N/A (Private Repo)";
 
@@ -217,14 +218,25 @@ public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos,
     }
 
     /// <summary>
-    /// The Renovate policy for the repo keyed <paramref name="key"/>, or none when the Renovate app is disallowed on it:
-    /// a repo Renovate never runs on needs no config.
+    /// What the Renovate check holds <paramref name="slug"/> to: off unless <c>config/managed-projects.json</c> enables
+    /// Renovate for it, and misconfigured when it is enabled but the app is disallowed on it or no policy names a preset.
     /// </summary>
     public RenovateRules RenovateFor(string slug, string key)
     {
         ArgumentNullException.ThrowIfNull(slug);
-        var owner = slug.Split('/')[0];
-        return policies.IsAppDisallowed(slug, owner, "renovate") ? RenovateRules.None : policies.Renovate(key);
+        if (!renovateRepos.Contains(slug))
+        {
+            return RenovateRules.Off;
+        }
+
+        if (policies.IsAppDisallowed(slug, slug.Split('/')[0], "renovate"))
+        {
+            return RenovateRules.Misconfigured("managed-projects.json enables Renovate, but github_apps.renovate in config/repo_policies.json disallows the app on this repo");
+        }
+
+        return policies.Renovate(key) is { } policy
+            ? RenovateRules.For(policy)
+            : RenovateRules.Misconfigured("managed-projects.json enables Renovate, but config/repo_policies.json names no renovate preset for this repo");
     }
 
     /// <summary>The repo's merge settings and default branch against the policy.</summary>

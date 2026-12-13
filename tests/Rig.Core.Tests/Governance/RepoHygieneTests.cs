@@ -453,15 +453,40 @@ public sealed class RepoHygieneTests : IDisposable
 
     private const string Preset = "github>acme/.github:renovate-config";
 
-    private static RenovateRules Governed => Policy($$$$$"""
+    private static RenovateRules Governed => RenovateRules.For(Policy($$$$$"""
         {"defaults": {"renovate": {"preset": "{{{{{Preset}}}}}", "governed": {"rebaseWhen": "conflicted"}}}}
-        """).Renovate("app");
+        """).Renovate("app")!);
 
     [Fact]
-    public void An_ungoverned_repo_only_needs_renovate_and_dependabot_not_to_overlap()
+    public void A_repo_renovate_is_not_enabled_for_is_off_and_gets_no_config()
     {
-        Assert.Equal(new HygieneResult("NO_RENOVATE", true), RepoHygiene.InspectRenovate(Repo, RenovateRules.None));
-        Assert.Equal("not_governed", RepoHygiene.AlignRenovate(Repo, RenovateRules.None, dryRun: false).Status);
+        Assert.Equal(new HygieneResult("OFF", true), RepoHygiene.InspectRenovate(Repo, RenovateRules.Off));
+        Assert.Equal("off", RepoHygiene.AlignRenovate(Repo, RenovateRules.Off, dryRun: false).Status);
+        Assert.False(File.Exists(Path.Join(Repo, "renovate.json")));
+    }
+
+    [Fact]
+    public void A_renovate_config_in_a_repo_not_enabled_for_it_is_reported_and_left_alone()
+    {
+        Put("renovate.json", "{}");
+
+        var inspected = RepoHygiene.InspectRenovate(Repo, RenovateRules.Off);
+
+        Assert.Equal("NOT_ENABLED", inspected.Status);
+        Assert.Equal(
+            "renovate.json is here but config/managed-projects.json does not enable Renovate for this repo: set \"renovate\": true, or delete the config",
+            inspected.Reason);
+        Assert.Equal("not_enabled", RepoHygiene.AlignRenovate(Repo, RenovateRules.Off, dryRun: false).Status);
+        Assert.Equal("{}", Read("renovate.json"));
+    }
+
+    [Fact]
+    public void An_enablement_that_cannot_be_honoured_is_reported_without_writing()
+    {
+        var rules = RenovateRules.Misconfigured("no preset");
+
+        Assert.Equal(new HygieneResult("MISCONFIGURED", Reason: "no preset"), RepoHygiene.InspectRenovate(Repo, rules));
+        Assert.Equal("misconfigured", RepoHygiene.AlignRenovate(Repo, rules, dryRun: false).Status);
         Assert.False(File.Exists(Path.Join(Repo, "renovate.json")));
     }
 

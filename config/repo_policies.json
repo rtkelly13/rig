@@ -165,7 +165,7 @@
       "window_days": 3
     },
     "renovate": {
-      "description": "Every repo extends one shared Renovate preset, so a dependency policy change is one pull request to rtkelly-labs/.github. `governed` lists options the preset sets: a repo may repeat them but not change them. See docs/repo-governance/renovate.md.",
+      "description": "The shared Renovate preset every repo extends once config/managed-projects.json enables Renovate for it (\"renovate\": true). A dependency policy change is one pull request to rtkelly-labs/.github. `governed` lists options the preset sets: a repo may repeat them but not change them. See docs/repo-governance/renovate.md.",
       "preset": "github>rtkelly-labs/.github:renovate-config",
       "governed": {
         "rebaseWhen": "conflicted"
