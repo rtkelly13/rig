@@ -51,8 +51,8 @@ A repository with GitHub's merge queue does not need this, and there the shepher
 
 - **What it never does.** Merge, mark ready, approve, resolve review threads, reply in public, push to a default
   branch, rebase a pull request that is not landing, or downgrade a dependency to make a check pass.
-- **Dependency bots.** Renovate is configured with `rebaseWhen: conflicted`, so it stops rebasing on every merge
-  too. While the shepherd holds a lease on a dependency bot's pull request it sets that bot's stop-updating
+- **Dependency bots.** Renovate needs `rebaseWhen: conflicted`. Its default, `auto`, rebases every branch that
+  falls behind when the base branch requires up-to-date checks, which is the same cycle. While the shepherd holds a lease on a dependency bot's pull request it sets that bot's stop-updating
   label, so two bots never push to the same branch.
 - **Budget.** One fix attempt per head commit. A pull request it cannot make green becomes a question, not a
   second attempt.
