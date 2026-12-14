@@ -59,6 +59,16 @@
     }
   },
   {
+    "id": "hex",
+    "name": "Hex",
+    "description": "Local voice dictation: hold a key, speak, and the text is pasted at the cursor",
+    "category": "ai",
+    "install": {
+      "brew": "anomalyco/tap/hex",
+      "check_cmd": "hex"
+    }
+  },
+  {
     "id": "aider",
     "name": "Aider",
     "description": "AI pair programming in your terminal",
