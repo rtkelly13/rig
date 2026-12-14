@@ -343,6 +343,11 @@
         "ci"
       ]
     },
+    "oxbow": {
+      "frozen_branches": [
+        "fixture/**"
+      ]
+    },
     "blog": {
       "script_ban": {
         "allowed_exceptions": [

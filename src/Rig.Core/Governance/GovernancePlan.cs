@@ -15,6 +15,7 @@ public static class GovernancePlan
     [
         new RepoSettingsResource(),
         new RulesetResource(),
+        new FrozenBranchesResource(),
         new EnvironmentsResource(),
         new LabelsResource(),
         new PagesResource(),
