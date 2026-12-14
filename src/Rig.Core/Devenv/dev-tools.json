@@ -65,7 +65,11 @@
     "category": "ai",
     "install": {
       "brew": "anomalyco/tap/hex",
-      "check_cmd": "hex"
+      "check_cmd": "hex",
+      "script": {
+        "windows": "iwr https://anoma.ly/hex/files/install-windows.ps1 -OutFile \"$env:TEMP\\hex-install-windows.ps1\"; & \"$env:TEMP\\hex-install-windows.ps1\"",
+        "linux": "curl -fsSL https://anoma.ly/hex/install-linux.sh | sh"
+      }
     }
   },
   {
