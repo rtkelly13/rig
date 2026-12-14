@@ -114,13 +114,47 @@ public sealed class Winget(IProc proc) : PackageManager(proc)
     private static string[] Flags(string[] command, bool quiet) => [.. command, .. Agreements, .. quiet ? Unattended : []];
 }
 
-/// <summary>Checks and installs catalog tools: a tool is installed when its program is on the PATH or its package is.</summary>
+/// <summary>Runs a tool's own install command through the platform's shell: PowerShell on Windows, <c>sh</c> elsewhere.</summary>
+/// <param name="proc">Runs the shell.</param>
+/// <param name="windows">Whether this is Windows.</param>
+/// <param name="macOS">Whether this is macOS.</param>
+public sealed class InstallScripts(IProc proc, bool windows, bool macOS)
+{
+    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(10);
+
+    /// <summary>The command that installs <paramref name="install"/> on this platform, or null when it has none.</summary>
+    public string? CommandOf(ToolInstall install)
+    {
+        ArgumentNullException.ThrowIfNull(install);
+        return windows ? install.Script?.Windows : macOS ? install.Script?.MacOS : install.Script?.Linux;
+    }
+
+    /// <summary>Runs <paramref name="command"/>, attached to the console unless <paramref name="quiet"/>.</summary>
+    public async Task<bool> RunAsync(string command, bool quiet, CancellationToken cancellationToken)
+    {
+        string[] argv = windows ? ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command] : ["sh", "-c", command];
+        return (await proc.RunAsync(new ProcRequest(argv) { Timeout = Limit, Attached = !quiet }, cancellationToken).ConfigureAwait(false)).Ok;
+    }
+}
+
+/// <summary>
+/// Checks and installs catalog tools: a tool is installed when its program is on the PATH or its package is. A tool
+/// with an install script for this platform is installed by it; every other tool by the package manager.
+/// </summary>
 /// <param name="manager">The platform's package manager, or null when there is none.</param>
 /// <param name="find">Finds a program on the PATH, or null.</param>
-public sealed class DevTools(PackageManager? manager, Func<string, string?> find)
+/// <param name="scripts">Runs install scripts, or null to install through the package manager only.</param>
+public sealed class DevTools(PackageManager? manager, Func<string, string?> find, InstallScripts? scripts = null)
 {
     /// <summary>The package manager, or null.</summary>
     public PackageManager? Manager => manager;
+
+    /// <summary>What installs <paramref name="tool"/> here: its install script, the package manager's name, or null when nothing does.</summary>
+    public string? MeansOf(DevTool tool)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        return scripts?.CommandOf(tool.Install) is not null ? "its install script" : manager?.IdOf(tool.Install) is null ? null : manager.Name;
+    }
 
     /// <summary>Whether <paramref name="tool"/> is installed.</summary>
     public async Task<bool> IsInstalledAsync(DevTool tool, CancellationToken cancellationToken)
@@ -135,10 +169,15 @@ public sealed class DevTools(PackageManager? manager, Func<string, string?> find
         return manager?.IdOf(tool.Install) is { } id && await manager.IsInstalledAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Installs <paramref name="tool"/>; false when there is no package manager or package for it, or the install fails.</summary>
+    /// <summary>Installs <paramref name="tool"/>; false when there is no script, package manager or package for it, or the install fails.</summary>
     public async Task<bool> InstallAsync(DevTool tool, bool quiet, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tool);
+        if (scripts?.CommandOf(tool.Install) is { } command)
+        {
+            return await scripts.RunAsync(command, quiet, cancellationToken).ConfigureAwait(false);
+        }
+
         return manager?.IdOf(tool.Install) is { } id && await manager.InstallAsync(id, quiet, cancellationToken).ConfigureAwait(false);
     }
 }

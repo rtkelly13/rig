@@ -43,7 +43,7 @@ internal sealed class ToolsCommands(DevenvHost host, IProc proc, TextWriter outp
 
     private string WorkingDirectory => host.WorkingDirectory ?? host.Home;
 
-    private DevTools Tools() => new(PackageManager.For(host.Windows, host.Find, proc), host.Find);
+    private DevTools Tools() => new(PackageManager.For(host.Windows, host.Find, proc), host.Find, new InstallScripts(proc, host.Windows, host.MacOS));
 
     private async Task<int> ToolsAsync(string home, string mode, bool dryRun, bool quiet, bool check, bool upgrade, CancellationToken cancellationToken)
     {
@@ -85,13 +85,13 @@ internal sealed class ToolsCommands(DevenvHost host, IProc proc, TextWriter outp
         return failed ? 1 : 0;
     }
 
-    // True when an install failed. A tool with no package on this platform's manager is named and skipped, not failed.
+    // True when an install failed. A tool with no install script or package on this platform is named and skipped, not failed.
     private async Task<bool> InstallAsync(DevTools tools, List<DevTool> missing, bool dryRun, bool quiet, CancellationToken cancellationToken)
     {
         var wanted = new List<DevTool>();
         foreach (var tool in missing)
         {
-            if (tools.Manager is { } manager && manager.IdOf(tool.Install) is null)
+            if (tools.Manager is { } manager && tools.MeansOf(tool) is null)
             {
                 await output.WriteLineAsync($"- {tool.Name}: no {manager.Name} package; install it by hand.", cancellationToken).ConfigureAwait(false);
             }
@@ -123,7 +123,7 @@ internal sealed class ToolsCommands(DevenvHost host, IProc proc, TextWriter outp
             }
             else
             {
-                await error.WriteLineAsync($"! Failed to install {tool.Name} via {tools.Manager?.Name ?? "a package manager (none found)"}.", cancellationToken).ConfigureAwait(false);
+                await error.WriteLineAsync($"! Failed to install {tool.Name} via {tools.MeansOf(tool) ?? tools.Manager?.Name ?? "a package manager (none found)"}.", cancellationToken).ConfigureAwait(false);
                 failed = true;
             }
         }
