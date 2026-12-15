@@ -33,10 +33,13 @@ function App() {
   const [legacyError, setLegacyError] = useState('');
   const [theme, setTheme] = useState(() => {
     try {
-      return localStorage.getItem('rig:theme') === 'sketch' ? 'sketch' : 'midnight';
+      const stored = localStorage.getItem('rig:theme');
+      if (stored === 'midnight' || stored === 'sketch') return stored;
     } catch {
-      return 'midnight';
+      /* Storage may be disabled. */
     }
+    // Nothing chosen yet: follow the system. Only the toggle stores a choice.
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'midnight' : 'sketch';
   });
   const launcher = useRef<HTMLDialogElement>(null);
   const [compactNavigation, setCompactNavigation] = useState(
@@ -79,11 +82,6 @@ function App() {
   }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem('rig:theme', theme);
-    } catch {
-      /* Storage may be disabled. */
-    }
   }, [theme]);
   useEffect(() => {
     document.title = `Rig / ${route.page === 'references' ? 'UI references' : route.page === 'estate' ? 'Estate' : isOpsPage(route.page) ? `Operations / ${OPS_TITLES[route.page]}` : legacy ? route.page : 'Triage'}`;
@@ -226,7 +224,15 @@ function App() {
           <Badge accent="quiet">{environment}</Badge>
           <button
             className="text-button theme-toggle"
-            onClick={() => setTheme(theme === 'midnight' ? 'sketch' : 'midnight')}
+            onClick={() => {
+              const next = theme === 'midnight' ? 'sketch' : 'midnight';
+              setTheme(next);
+              try {
+                localStorage.setItem('rig:theme', next);
+              } catch {
+                /* Storage may be disabled. */
+              }
+            }}
           >
             {theme === 'midnight' ? 'Sketch theme' : 'Midnight theme'}
           </button>

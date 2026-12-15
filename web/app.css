@@ -22,6 +22,15 @@
   font-weight: 600 900;
   font-display: swap;
 }
+/* The design system's icon glyphs (private use area): its theme.css names this family in every font stack, but
+   only its styles.css, which this build does not import, declares the face. */
+@font-face {
+  font-family: 'Symbols Nerd Font Mono';
+  src: url('/static/app_assets/symbols.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFF, U+23FB-23FE, U+2B58;
+}
 :root {
   --app-header: 64px;
   --app-sidebar: 216px;
