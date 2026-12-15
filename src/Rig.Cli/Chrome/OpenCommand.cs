@@ -1,4 +1,5 @@
 using DotMake.CommandLine;
+using Rig.Cli.Commands;
 using Rig.Core;
 
 namespace Rig.Cli.Chrome;

@@ -187,7 +187,7 @@
       },
       "repos": [
         "Resultful",
-        "FluentAssertions.Resultful",
+        "Union.Assertions",
         "blog",
         "ProceduralGeneration3DMazes"
       ],
@@ -210,7 +210,6 @@
       "repos": [
         "obsidian-vault",
         "rig",
-        "ynab-budget-companion",
         "hearth"
       ]
     },
@@ -290,7 +289,8 @@
         "Diffra.Guardrails",
         "Lake.NET",
         "mermaid-toolkit",
-        "oxbow"
+        "oxbow",
+        "matchmark"
       ]
     },
     "rtkelly_labs_forks": {
@@ -315,7 +315,7 @@
         "lake-ci"
       ],
       "repos": [
-        "parquet-dotnet"
+        "Lake.Parquet"
       ]
     }
   },
@@ -364,7 +364,7 @@
         "build"
       ]
     },
-    "FluentAssertions.Resultful": {
+    "Union.Assertions": {
       "expected_owner": "Resultful",
       "allowed_owners": [
         "Resultful"
@@ -389,6 +389,14 @@
     "Diffra.Guardrails": {
       "required_checks": [
         "lint"
+      ]
+    },
+    "matchmark": {
+      "required_checks": [
+        "test",
+        "container image",
+        "package consumption",
+        "derived evidence"
       ]
     },
     "Parquet.SourceGenerator": {
@@ -420,18 +428,12 @@
         "ci"
       ]
     },
-    "ynab-budget-companion": {
-      "required_checks": [
-        "ci"
-      ]
-    },
     "mermaid-toolkit": {
       "required_checks": [
         "pr-checks"
       ]
     },
-    "parquet-dotnet": {
-      "expected_base_branch": "master",
+    "Lake.Parquet": {
       "fork": {
         "upstream": "aloneguid/parquet-dotnet",
         "upstream_branch": "master"

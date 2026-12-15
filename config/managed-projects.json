@@ -185,19 +185,12 @@
       }
     },
     {
-      "name": "FluentAssertions.Resultful",
-      "repo": "git@github.com:Resultful/FluentAssertions.Resultful.git",
-      "description": "FluentAssertions extensions for Resultful and OneOf union types.",
+      "name": "Union.Assertions",
+      "repo": "git@github.com:Resultful/Union.Assertions.git",
+      "description": "Assertion packages for OneOf and other union types across assertion libraries.",
       "domain": "Functional Architecture & .NET",
       "stack": ".NET 10 / C#",
       "packages": [
-        {
-          "registry": "nuget",
-          "name": "FluentAssertions.Resultful",
-          "manifest": "src/FluentAssertions.Resultful/FluentAssertions.Resultful.csproj",
-          "workflow": "ci.yml",
-          "auth": "token"
-        },
         {
           "registry": "nuget",
           "name": "FluentAssertions.OneOf",
@@ -222,16 +215,6 @@
       ],
       "orca": {
         "group": "Resultful"
-      }
-    },
-    {
-      "name": "ynab-budget-companion",
-      "repo": "git@github.com:rtkelly13/ynab-budget-companion.git",
-      "description": "Local personal budget companion with FastAPI backend and React frontend.",
-      "domain": "Personal Finance & Full-Stack Application",
-      "stack": "FastAPI / React",
-      "orca": {
-        "group": "personal/apps"
       }
     },
     {
@@ -476,6 +459,16 @@
       "name": "oxbow",
       "repo": "git@github.com:rtkelly-labs/oxbow.git",
       "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves (the oxbow CLI).",
+      "domain": "Developer Tooling & Quality",
+      "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
+    },
+    {
+      "name": "matchmark",
+      "repo": "git@github.com:rtkelly-labs/matchmark.git",
+      "description": "Spec-first ASP.NET Core: a Roslyn generator turns OpenAPI and AsyncAPI documents into contracts, fakes and regression suites.",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
       "orca": {

@@ -134,12 +134,16 @@ With `--unattended`, which is what the scheduled task runs:
   or sharing a tab or the desktop, when a call site's tab is audible, or when
   Windows' privacy settings show Chrome using the microphone or camera right
   now. That last signal catches a muted call and a Meet app window, which
-  has no tab strip to read;
+  has no tab strip to read. A tab whose audio and alerts are unknown (macOS
+  without Accessibility evidence) never counts: a meeting page keeps its
+  address after the call ends. An open meeting page of that kind holds back
+  grouping only, and closing goes ahead;
 - pruning holds back the selected tab of every window and every tab in the
   foreground window, as `prune --unattended` does;
 - grouping starts only when the keyboard and mouse have been idle for
   `--idle-minutes` (default 5), and never while a call is live. Otherwise it
-  is deferred to the next run;
+  is deferred to the next run. When no tab carries Accessibility evidence,
+  grouping is skipped and the run says why (`Grouping skipped: …`);
 - grouping stops at the first key press or mouse move after one of its own
   steps. It then opens a Notepad note, `chrome-tidy-paused.txt`, asking you to
   leave the machine alone. Once the keyboard and mouse have been idle for 30
@@ -299,12 +303,13 @@ The commands are C#; `organise` and the scheduled entry point are still Python.
 | Area | Where | Role |
 |---|---|---|
 | Command | `src/Rig.Cli/Chrome/ChromeTabsCommand.cs` | The `rig chrome-tabs` group: every command, its flags and its output |
-| Drivers | `src/Rig.Cli/Chrome/WindowsChrome.cs`, `MacOSChrome.cs` | Open a Chrome session for a command: the Windows UIA tree or the macOS scripting and accessibility API |
+| Drivers | `src/Rig.Cli/Chrome/WindowsChrome.cs`, `MacOSChrome.cs`, `LinuxChrome.cs` | Open a Chrome session for a command: the Windows UIA tree, the macOS scripting and accessibility API, or rig's extension on Linux ([chrome-tabs-extension.md](chrome-tabs-extension.md)) |
 | Tabs and windows | `src/Rig.Core/Chrome/ChromeTabs.cs` | Tab identity (RuntimeId), window records and accessible-name parsing |
 | Windows adapter | `src/Rig.Core/Chrome/Windows/ChromeUiaReader.cs`, `ChromeUiaActions.cs` (and `.Grouping.cs`) | Read windows and tabs, find and invoke elements, close and group tabs, read saved-group chips, foreground a window |
 | Windows shell | `src/Rig.Core/Chrome/Windows/NativeChromeWindowShell.cs` | Chrome's top-level windows through Win32: handles, profile, rect, monitor |
 | Virtual desktops | `src/Rig.Core/Chrome/Windows/ChromeVirtualDesktops.cs` | Move windows between desktops and report the current one |
 | macOS adapter | `src/Rig.Core/Chrome/MacOS/` | JXA scripts and native accessibility reads (`AxReader`, `MacUi`, `NativeAxApi`) |
+| Linux adapter | `src/Rig.Core/Chrome/Extension/`, `extensions/chrome-tabs/` | The extension, its native host relay, and the driver over Chrome's tab and group APIs |
 | PR planning | `src/Rig.Core/Chrome/PrPrune.cs`, `ClosePlans.cs` | Pure PR chain and queue planning, and the close executor both planners share |
 | Site rules | `src/Rig.Core/Chrome/SiteRules.cs`, `SiteHosts.cs` | Per-site title rules and the `config/chrome-site-groups.json` host map |
 | Dedupe | `src/Rig.Core/Chrome/Dedupe.cs` | Pure planner for non-PR duplicate pages |
@@ -377,7 +382,12 @@ building.
 | Unknown state (resolver error) | report only; never closed, even as a duplicate | |
 
 Pinned and audible tabs are never closed. They appear under the report heading
-together with the rule that would have closed them. If a repo's open-PR list
+together with the rule that would have closed them. One exception: on macOS,
+when Accessibility cannot read the tab strip (no permission, or Chrome on
+another Space), every tab carries placeholder pinned and audible flags. A tab
+of a merged or closed PR still closes then, if its address is that PR's page
+and it is not its window's active tab. A tab that really is pinned can
+therefore close while the strip is unreadable. If a repo's open-PR list
 fails to load, the chain rules are skipped for that repo.
 
 ## Site rules

@@ -1,7 +1,6 @@
-using Rig.Core.Desktop.Windows;
-using Rig.Core.Desktop.Windows.Uia;
 using Rig.Core.Text;
-using Rig.Core.Vault;
+using Rig.Core.Windows;
+using Rig.Core.Windows.Uia;
 
 namespace Rig.Core.Chrome.Windows;
 
@@ -76,7 +75,7 @@ public sealed partial class ChromeUiaActions(
     }
 
     /// <inheritdoc/>
-    CloseOutcome IChromeTabActions.CloseTab(ChromeTab tab) => CloseTab(tab);
+    IReadOnlyList<CloseOutcome> IChromeTabActions.CloseTabs(IReadOnlyList<ChromeTab> tabs) => [.. tabs.Select(tab => CloseTab(tab))];
 
     /// <summary>
     /// Selects the tab, presses its close button and waits for it to leave the strip. Refuses, touching nothing, when
