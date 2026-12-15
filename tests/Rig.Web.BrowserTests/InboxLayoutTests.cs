@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
+using Rig.Core.ReviewQueue;
 using static Microsoft.Playwright.Assertions;
 
 namespace Rig.Web.BrowserTests;
@@ -114,11 +115,14 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         Assert.True(await Page.EvaluateAsync<bool>("window.injected === undefined"));
         await Expect(description.Locator(".markdown-alert-warning .markdown-alert-title")).ToHaveTextAsync("Warning");
         await Expect(description.Locator(".task-list-item input[type=checkbox]")).ToBeCheckedAsync();
-        await Expect(description.Link("1")).ToHaveAttributeAsync("href", "#user-content-fn-1");
-        await Expect(description.Locator("#user-content-fn-1")).ToContainTextAsync("The footnote.");
+        // Each body has its own id prefix, so follow the link rather than assume the id.
+        var footnoteRef = description.Link("1");
+        await Expect(footnoteRef).ToHaveAttributeAsync("href", new Regex("^#user-content-[\\w-]+-fn-1$"));
+        var target = (await footnoteRef.GetAttributeAsync("href"))![1..];
+        await Expect(description.Locator($"[id=\"{target}\"]")).ToContainTextAsync("The footnote.");
         var diagram = description.Locator(".mermaid-diagram img");
         await Expect(diagram).ToHaveAttributeAsync("src", new Regex("^data:image/svg\\+xml"));
-        Assert.True(await diagram.EvaluateAsync<bool>("img => img.complete && img.naturalWidth > 0"));
+        Assert.True(await diagram.EvaluateAsync<bool>("img => img.decode().then(() => img.naturalWidth > 0)"));
     }
 
     [Fact]
@@ -208,6 +212,44 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         var bounds = await dialog.BoxAsync();
         Assert.True(bounds.X >= 0 && bounds.X + bounds.Width <= 390);
         Assert.True(await Page.FitsWidthAsync());
+    }
+
+    [Fact]
+    public async Task Organisation_filters_on_its_own_and_narrows_the_repositories()
+    {
+        Save(new QueueItem("acme/tool", 4, "pr", "Bump the tool", "OPEN", "2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z", new string('d', 40), 1, 0, 6));
+        await Page.GotoAsync(Origin + "/triage/inbox");
+        await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(3);
+        await Page.Button("Queue filters").ClickAsync();
+        var dialog = Page.Modal("Queue filters", exact: true);
+        var organisation = dialog.Combobox("Organisation");
+        await Expect(organisation).ToHaveTextAsync("All organisations");
+        await organisation.ClickAsync();
+        await Page.Option("acme").ClickAsync();
+        await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox?org=acme");
+        await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
+        await dialog.Combobox("Repository").ClickAsync();
+        await Expect(Page.GetByRole(AriaRole.Option)).ToHaveCountAsync(2);
+        await Expect(Page.Option("owner/repo")).ToHaveCountAsync(0);
+        await Page.Option("acme/tool").ClickAsync();
+        await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox?org=acme&repo=acme%2Ftool");
+        await organisation.ClickAsync();
+        await Page.Option("owner").ClickAsync();
+        await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox?org=owner");
+        await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(2);
+        await dialog.Button("Done").ClickAsync();
+        await Expect(Page.Locator(".filter-summary")).ToHaveTextAsync("owner");
+    }
+
+    [Fact]
+    public async Task A_pr_row_shows_its_additions_and_deletions_in_colour()
+    {
+        Save(new QueueItem("acme/tool", 4, "pr", "Bump the tool", "OPEN", "2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z", new string('d', 40), 1, 0, 1240) { Additions = 1200, Deletions = 40 });
+        await Page.GotoAsync(Origin + "/triage/inbox");
+        var delta = Page.Locator(".queue-row", new() { HasText = "Bump the tool" }).GetByLabel("1,200 lines added, 40 lines deleted");
+        await Expect(delta).ToHaveTextAsync("+1,200−40");
+        var colours = await delta.EvaluateAsync<string[]>("d => [...d.children].map(c => getComputedStyle(c).color)");
+        Assert.NotEqual(colours[0], colours[1]);
     }
 
     [Fact]

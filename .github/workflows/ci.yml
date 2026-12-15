@@ -20,7 +20,9 @@ permissions: {}
 jobs:
   # Docs-only changes skip the heavy jobs here rather than through paths-ignore:
   # a workflow that never starts never reports the required `ci` check, so a
-  # docs-only PR could not merge.
+  # docs-only PR could not merge. The list below is a blocklist of documentation
+  # paths: anything not matching it counts as code, so a new source folder runs CI
+  # by default rather than being silently skipped.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -79,17 +81,31 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Cache NuGet packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('paket.lock', '**/*.csproj', 'global.json') }}
+      # This job runs for docs-only PRs too: docs-audit and command-ownership both
+      # consume these artifacts. Restore only the two projects they need in that case
+      # instead of the whole solution, whose test projects never get built here.
       - name: Restore
-        run: dotnet restore rig.slnx
+        env:
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+        run: |
+          if [ "${CODE_CHANGED}" = "true" ]; then
+            dotnet restore rig.slnx
+          else
+            # `dotnet restore` takes one target per invocation.
+            dotnet restore src/Rig.Cli
+            dotnet restore tools/command-ownership
+          fi
       # Only the two artifacts other jobs consume, not every test project. `dotnet` still
       # builds the full solution for its tests in parallel. Analyzers stay off here: this
-      # job only has to produce runnable output, and the two `dotnet` shards run them on
-      # the same projects. Cutting them takes this build from ~1m50 to ~1m.
+      # job only has to produce runnable output, and `analyze` runs them over the whole
+      # solution. Cutting them takes this build from ~1m50 to ~1m.
       - name: Build rig CLI
         run: >-
           dotnet build src/Rig.Cli -c Release -o "${{ runner.temp }}/rig-cli" --no-restore
@@ -305,10 +321,12 @@ jobs:
               tests/Rig.Architecture.Tests/Rig.Architecture.Tests.csproj
               tests/Rig.Cli.Tests/Rig.Cli.Tests.csproj
               tests/Rig.CommandOwnership.Tests/Rig.CommandOwnership.Tests.csproj
-              tests/Rig.Image.Tests/Rig.Image.Tests.csproj
               tests/Rig.LocReport.Tests/Rig.LocReport.Tests.csproj
               tests/Rig.Specs/Rig.Specs.csproj
               tests/Rig.Web.Tests/Rig.Web.Tests.csproj
+          # The image oracle tests take ~2m under coverage, as long as Rig.Cli.Tests; serial in app they pushed it to ~8m of a 10m timeout.
+          - shard: image
+            projects: tests/Rig.Image.Tests/Rig.Image.Tests.csproj
           # The SPA tests and the image renderer's tests drive headless Chromium through Playwright.
           - shard: browser
             projects: >-
@@ -321,40 +339,42 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Cache NuGet packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('paket.lock', '**/*.csproj', 'global.json') }}
       - name: Restore
         run: dotnet restore rig.slnx
-      # Warnings are errors, and the analyzers run here, so a shard fails the PR on a
-      # diagnostic in anything it compiles, product projects included.
+      # Analyzers are two thirds of compile time and `analyze` runs them once over the whole
+      # solution, so the shards skip them rather than each re-analyzing Rig.Core.
       - name: Build
         run: |
           set -euo pipefail
           for project in $PROJECTS; do
-            dotnet build "$project" --no-restore -c Release
+            dotnet build "$project" --no-restore -c Release -p:RunAnalyzers=false
           done
       # Cache Playwright's browser binaries to avoid the download on every run; the version pin lives in
-      # Directory.Packages.props, so the key follows it.
+      # paket.lock, so the key follows it.
       - name: Cache Playwright Chromium
         if: matrix.shard == 'browser'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-dotnet-linux-${{ hashFiles('Directory.Packages.props') }}
+          key: playwright-dotnet-linux-${{ hashFiles('paket.lock') }}
       - name: Install Playwright Chromium
         if: matrix.shard == 'browser' && steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pwsh tests/Rig.Web.BrowserTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+        run: pwsh tests/Rig.Web.BrowserTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       # The COM source generator's stubs and CsWin32's interop (Desktop/Windows) are Windows-only and generated, so
       # they are left out like the [ExcludeFromCodeCoverage] interop they serve; the Windows job exercises them.
       - name: Test with coverage
         run: |
           set -euo pipefail
           for project in $PROJECTS; do
-            dotnet test --project "$project" --no-build -c Release --coverlet --coverlet-output-format json \
+            dotnet test --project "$project" --no-build -c Release --report-trx --coverlet --coverlet-output-format json \
               --coverlet-exclude-by-file "**/Microsoft.Interop.ComInterfaceGenerator/**" \
               --coverlet-exclude-by-file "**/Microsoft.Windows.CsWin32/**"
           done
@@ -365,6 +385,46 @@ jobs:
           name: dotnet-coverage-${{ matrix.shard }}
           path: TestResults/coverage.*.json
           retention-days: 1
+      # One TRX per test project: per-test durations, so a slow run names its slow tests.
+      - name: Upload test results
+        if: always() && hashFiles('TestResults/*.trx') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dotnet-trx-${{ matrix.shard }}
+          path: TestResults/*.trx
+          retention-days: 14
+
+  # Warnings are errors with every analyzer on (ADR 0022). One build of the whole solution here
+  # enforces them for every project, so `build` and the `dotnet` shards compile without them.
+  analyze:
+    name: analyze
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('paket.lock', '**/*.csproj', 'global.json') }}
+      - name: Restore
+        run: dotnet restore rig.slnx
+      - name: Build with analyzers
+        run: dotnet build rig.slnx --no-restore -c Release
 
   # A ratchet: the floor never falls, must follow coverage up to 95%. It reads
   # every shard's report, so the split above cannot lower the measured number.
@@ -424,11 +484,13 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Cache NuGet packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('paket.lock', '**/*.csproj', 'global.json') }}
       - name: Restore
         run: dotnet restore rig.slnx
       - name: Format changed files
@@ -448,7 +510,7 @@ jobs:
             exit 0
           fi
           range="${base}...HEAD"
-          if git diff --name-only --no-renames "${range}" | grep -Eq '(^|/)(\.editorconfig|\.globalconfig|Directory\.Build\.props|Directory\.Packages\.props)$'; then
+          if git diff --name-only --no-renames "${range}" | grep -Eq '(^|/)(\.editorconfig|\.globalconfig|Directory\.Build\.props|Directory\.Build\.targets|paket\.dependencies|paket\.lock)$'; then
             full
             exit 0
           fi
@@ -486,6 +548,8 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Build
         run: dotnet build rig.slnx -c Release
       - name: Cache Playwright Chromium
@@ -493,10 +557,10 @@ jobs:
         id: playwright-cache
         with:
           path: ~\AppData\Local\ms-playwright
-          key: playwright-dotnet-windows-${{ hashFiles('Directory.Packages.props') }}
+          key: playwright-dotnet-windows-${{ hashFiles('paket.lock') }}
       - name: Install Playwright Chromium
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pwsh tests/Rig.Web.BrowserTests/bin/Release/net10.0/playwright.ps1 install chromium
+        run: pwsh tests/Rig.Web.BrowserTests/bin/Release/net11.0/playwright.ps1 install chromium
       # One test module at a time: every module starting git at once on the 4-core runner pushed single git calls
       # past their 10-30s timeouts, failing a different git-backed test on each run.
       - name: Test
@@ -544,14 +608,13 @@ jobs:
               ;;
           esac
 
-  # Always inspect GitHub's merged result, even for a docs-only PR: a concurrent
-  # port must not leave two owners after each branch's individual tests passed.
   # Report only (ADR 0024, #321): renders the masters with Chromium and Svg.Skia and reports how far they diverge.
   # Not in `ci`'s needs, so it never blocks a PR; the Chromium-dependent tests that do block run in the browser shard.
+  # A docs-only change cannot move a renderer, so it skips this with the other code jobs.
   image-cross-check:
     name: image-cross-check
-    needs: build
-    if: github.event_name != 'schedule'
+    needs: [changes, build]
+    if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 10
@@ -568,6 +631,8 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Download rig CLI
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -578,7 +643,7 @@ jobs:
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-dotnet-linux-${{ hashFiles('Directory.Packages.props') }}
+          key: playwright-dotnet-linux-${{ hashFiles('paket.lock') }}
       # upload-artifact drops file modes, and the install below runs this node driver, so restore its bit first.
       - name: Restore the Playwright driver's execute bit
         run: chmod +x "${{ runner.temp }}/rig-cli/.playwright/node/linux-x64/node"
@@ -602,6 +667,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Always inspect GitHub's merged result, even for a docs-only PR: a concurrent
+  # port must not leave two owners after each branch's individual tests passed.
   command-ownership:
     name: command-ownership
     needs: build
@@ -618,6 +685,8 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Download rig CLI
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -646,7 +715,8 @@ jobs:
   # SHORT-TERM: replaced by `diffra record --name loc` once rtkelly-labs/Diffra#159 ships; delete with #320.
   loc-report:
     name: loc-report
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -661,6 +731,8 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Restore .NET tools (Paket)
+        run: dotnet tool restore
       - name: Build the report tool
         continue-on-error: true
         run: dotnet build tools/loc-report -v q
@@ -672,7 +744,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [changes, build, format, lint, docs-audit, image-drift, image-drift-windows, dotnet, dotnet-coverage, dotnet-windows, command-ownership]
+    needs: [changes, build, format, lint, docs-audit, image-drift, image-drift-windows, analyze, dotnet, dotnet-coverage, dotnet-windows, command-ownership]
     runs-on: ubuntu-latest
     permissions:
       contents: read

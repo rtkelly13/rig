@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Restore the workspace, then run due housekeeping (desktop-manager jobs, logon).</Description>
-    <URI>\Rig\Logon</URI>
+    <Description>rig collector (preview): run once at sign-in.</Description>
+    <URI>\Rig\Collector Preview</URI>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -36,7 +36,7 @@
   <Actions Context="Author">
     <Exec>
       <Command>C:\Python\pythonw.exe</Command>
-      <Arguments>-I -c "import os,subprocess,sys;os.environ['RIG_PARENT_PID']=str(os.getpid());sys.exit(subprocess.call(sys.argv[1:],creationflags=0x08000000))" "C:\rig &amp; tools\rig.exe" jobs run --trigger logon --scheduled</Arguments>
+      <Arguments>-I -c "wrapper" "C:\rig &amp; tools\rig.exe" web</Arguments>
       <WorkingDirectory>C:\rig &amp; tools</WorkingDirectory>
     </Exec>
   </Actions>
