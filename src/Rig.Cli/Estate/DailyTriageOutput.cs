@@ -9,9 +9,11 @@ namespace Rig.Cli.Estate;
 internal static class DailyTriageOutput
 {
     /// <summary>The report as the orchestrator reads it. The shape is documented in <c>docs/daily-orchestrator/policy.md</c>.</summary>
-    public static JsonObject Json(DailyTriageReport report, string root, IEnumerable<string> owners, DateTimeOffset now) => new()
+    public static JsonObject Json(DailyTriageReport report, string root, string role, IEnumerable<string> owners, string? author, DateTimeOffset now) => new()
     {
         ["root"] = root,
+        ["role"] = role,
+        ["author"] = author,
         ["generated_at"] = now.ToString("o", CultureInfo.InvariantCulture),
         ["owners"] = new JsonArray([.. owners.Select(owner => (JsonNode)owner)]),
         ["repos"] = new JsonArray([.. report.Repos.Select(repo => (JsonNode)new JsonObject

@@ -12,6 +12,11 @@ only through PRs.
 | [bootstrap.md](bootstrap.md) | the automation's whole prompt, and how to roll it out |
 | [config/orca-automations.json](../../config/orca-automations.json) | the binding: automation id, profile, trigger, timezone, agent, workspace, policy path, memory issue |
 
+The run follows the machine's role (`tools.machine.role`: `personal` by default, or `work`). A
+personal machine looks after the personal estate; a work machine looks after the work orgs in
+`tools.estate.work_orgs`, and nothing personal. `uv run estate scopes` shows the role and how every
+owner of the clones on the machine is classed: personal, work or other.
+
 `uv run estate daily-triage --root C:/code --json` gathers the PR half of the findings (open PRs,
 failing checks, conflicts, stale bases, unresolved threads, superseded PRs) so the agent only decides
 and dispatches. Its lanes are documented in the policy and in `--help`.
@@ -19,7 +24,7 @@ and dispatches. Its lanes are documented in the policy and in `--help`.
 ## Editing
 
 1. Change `policy.md` in a PR. Keep the schedule key, which the bootstrap checks.
-2. Review what changed in scope, writable owners, the dispatch table and the cap: those are what
+2. Review what changed in scope, the roles, the dispatch table and the cap: those are what
    widen or narrow what an unattended run may start.
 3. Squash merge. The next run fetches the new main; nothing else to do.
 

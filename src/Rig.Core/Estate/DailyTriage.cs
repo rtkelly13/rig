@@ -93,9 +93,6 @@ public sealed record DailyTriageReport(IReadOnlyList<TriagedRepo> Repos, IReadOn
 /// <param name="time">The clock staleness is measured by.</param>
 public sealed class DailyTriage(Git git, IGitHubApi github, TimeProvider time)
 {
-    /// <summary>The owners whose repositories the orchestrator may push to, merge in and start sessions for.</summary>
-    public static readonly IReadOnlyList<string> DefaultOwners = ["rtkelly13", "rtkelly-labs", "Resultful"];
-
     /// <summary>Days without activity before a PR is stale; the same as <c>pr_triage.py</c>.</summary>
     public const int DefaultStaleDays = 14;
 
@@ -130,11 +127,16 @@ public sealed class DailyTriage(Git git, IGitHubApi github, TimeProvider time)
     /// <param name="clones">The clones to consider; worktrees of one repository dedupe to the first clone listed.</param>
     /// <param name="owners">The owners that may be written to, compared without case.</param>
     /// <param name="staleDays">Days without activity before a PR is stale.</param>
+    /// <param name="author">
+    /// When set, only this login's PRs are listed (any case); a repository's <c>open_prs</c> counts those only. A work
+    /// org holds other people's PRs, and no session may push to their branches.
+    /// </param>
     /// <param name="cancellationToken">Cancels the calls.</param>
     public async Task<DailyTriageReport> ScanAsync(
         IReadOnlyList<string> clones,
         IReadOnlyCollection<string> owners,
         int staleDays = DefaultStaleDays,
+        string? author = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(clones);
@@ -161,11 +163,30 @@ public sealed class DailyTriage(Git git, IGitHubApi github, TimeProvider time)
 
             var trusted = !git.IsUntrusted(clone);
             var (found, problem) = await ReadAsync(slug, clone, trusted, staleDays, cancellationToken).ConfigureAwait(false);
+            if (author is not null)
+            {
+                _ = found.RemoveAll(pull => !string.Equals(pull.Author, author, StringComparison.OrdinalIgnoreCase));
+            }
+
             repos.Add(new TriagedRepo(slug.FullName, clone, trusted, problem is null ? found.Count : null, problem));
             pulls.AddRange(found);
         }
 
         return new DailyTriageReport(repos, reportOnly, pulls);
+    }
+
+    /// <summary>The login GitHub is called as, or null when it cannot be read.</summary>
+    public async Task<string?> ViewerAsync(CancellationToken cancellationToken = default)
+    {
+        var ran = await github.CallAsync(ApiRequest.GraphQL("query { viewer { login } }", new Dictionary<string, object?>()), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return ran.Ok && !string.IsNullOrWhiteSpace(ran.Out) ? Text(JsonNode.Parse(ran.Out)?["data"]?["viewer"]?["login"]) : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     private async Task<(List<TriagedPull> Pulls, string? Error)> ReadAsync(RepoSlug slug, string clone, bool trusted, int staleDays, CancellationToken cancellationToken)

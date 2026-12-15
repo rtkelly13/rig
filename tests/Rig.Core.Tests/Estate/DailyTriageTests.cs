@@ -29,7 +29,7 @@ public sealed class DailyTriageTests : IDisposable
     }
 
     private Task<DailyTriageReport> ScanAsync(params string[] clones) =>
-        new DailyTriage(new Git(_proc, _root.Path), _github, new ManualClock(Now)).ScanAsync(clones, DailyTriage.DefaultOwners, cancellationToken: Token);
+        new DailyTriage(new Git(_proc, _root.Path), _github, new ManualClock(Now)).ScanAsync(clones, ["rtkelly13", "rtkelly-labs"], cancellationToken: Token);
 
     [Fact]
     public async Task Owned_repos_are_asked_once_and_every_other_clone_is_report_only()
