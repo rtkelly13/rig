@@ -84,15 +84,13 @@ internal sealed class FakeChromeDesktops : IChromeDesktops
     /// <summary>Windows closed while the run worked.</summary>
     public HashSet<long> Gone { get; } = [];
 
-    /// <summary>When true, every call but <see cref="Current"/>'s first throws.</summary>
+    /// <summary>When true, <see cref="Current"/> throws.</summary>
     public bool Broken { get; set; }
 
     /// <summary>When true, <see cref="DesktopOf"/> throws.</summary>
     public bool UnreadableWindows { get; set; }
 
-    private int _currentReads;
-
-    public int? Current() => Broken && _currentReads++ > 0 ? throw new InvalidOperationException("desktops") : Number;
+    public int? Current() => Broken ? throw new InvalidOperationException("desktops") : Number;
 
     public int? DesktopOf(long handle) =>
         UnreadableWindows ? throw new InvalidOperationException("desktops") : Windows.TryGetValue(handle, out var number) ? number : null;
