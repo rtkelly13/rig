@@ -198,6 +198,9 @@ class OrcaLiveSettings:
 @dataclass(frozen=True, slots=True)
 class _OneSettings:
     settings: OrcaLiveSettings
+
+
+@dataclass(frozen=True, slots=True)
 class Worktree:
     """A workspace, as `worktree.list` reports it: a project's main checkout or a linked worktree."""
 
@@ -359,6 +362,7 @@ class OrcaRuntime:
         """Replace the whole agent-arguments map; Orca does not merge it, so pass every agent's entry."""
         reply = self.call(_OneSettings, "settings.update", {"agentDefaultArgs": args})
         return reply.settings.agent_default_args or {}
+
     def worktrees(self) -> tuple[Worktree, ...]:
         return self.call(_Worktrees, "worktree.list", {}).worktrees
 
@@ -370,10 +374,11 @@ class OrcaRuntime:
             raise OrcaUnavailableError(msg)
         return answer.worktrees
 
-    def remove_worktree(self, worktree_id: str) -> None:
-        """Remove a worktree the way Orca's own delete does.
+    def remove_worktree(self, worktree_id: str) -> bool:
+        """Remove a worktree the way Orca's own delete does; True when Orca says it is gone.
 
         Orca stops its terminals and runs `git worktree remove`, which refuses a dirty tree
         because `force` is never sent. It deletes the branch too, unless git calls it unmerged.
+        False means Orca accepted the request but has not finished it, so check `worktrees()`.
         """
-        _ = self.call(_Removed, "worktree.rm", {"worktree": f"id:{worktree_id}"})
+        return self.call(_Removed, "worktree.rm", {"worktree": f"id:{worktree_id}"}).removed
