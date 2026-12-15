@@ -13,6 +13,13 @@ With `--simplifier-out <dir>` it instead freezes the SVG simplifier's outputs (r
     cd tools/image-drift && uv run --locked python -I oracle/dump_oracle.py \\
         --simplifier-out ../../tests/Rig.Image.Tests/SimplifierOracle
 
+With `--pathways-out <dir>` it freezes the pathways, edge-regularity, parametric-builder and builder outputs
+(rig issue #326) as `pathways-oracle.json` plus the larger SVGs beside it. It needs no Chromium and no vtracer, and
+touches none of the other oracle files:
+
+    cd tools/image-drift && uv run --locked python -I oracle/dump_oracle.py \\
+        --pathways-out ../../tests/Rig.Image.Tests/PathwaysOracle
+
 Without it, the generator renders every brand master and cut with image_drift's own HTML wrapper, scores them
 with image_drift's own metrics and promotion gate, builds the ICO the way production_cuts.py does,
 and writes the numbers as
@@ -577,7 +584,478 @@ def _synthetic_documents() -> list[tuple[str, str]]:
                 f'<rect width="4" height="4" ab:x="1"/></svg>'
             ),
         ),
+        *_scour_path_documents(ns),
     ]
+
+
+def _scour_path_documents(ns: str) -> list[tuple[str, str]]:
+    """Documents for the scour passes that rewrite path data, points, transforms, gradients and groups."""
+    xl = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
+    paths = {
+        "path-relative": "M 10 10 L 20 10 L 20 20 L 10 20 Z",
+        "path-lines": "M10,10 L20,10 L30,10 L30,20 L30,30 M 5 5 l 0 0 l 3 4",
+        "path-curves": "M 0 0 C 10 0 20 10 30 10 C 40 10 50 0 60 0 S 80 20 90 10 c 5 5 10 5 15 0",
+        "path-straight-curve": "M 0 0 C 10 10 20 20 30 30 C 40 40 50 50 60 60",
+        "path-quadratics": "M 0 0 Q 10 10 20 0 T 40 0 Q 50 10 60 0 q 5 5 10 0 t 10 0",
+        "path-arcs": "M 0 0 A 10 10 0 0 1 20 0 a 10 10 0 1 0 20 0 A5 5 0 01 60 10",
+        "path-horizontal-vertical": "M 0 0 H 10 H 20 V 10 V 20 h 5 h 5 v 5 v 5 z",
+        "path-implicit-lineto": "M 0 0 10 10 20 20 30 30",
+        "path-implicit-relative": "m 1 1 2 2 3 3 4 4",
+        "path-multiple-subpaths": "M 0 0 L 10 10 Z M 20 20 L 30 30 Z m 5 5 l 1 1",
+        "path-closed-noops": "M 0 0 L 10 0 L 10 10 L 0 0 Z",
+        "path-empty-segments": "M 1 1 l 0 0 h 0 v 0 c 0 0 0 0 0 0 z",
+        "path-same-direction": "M 0 0 l 10 0 l 20 0 l -5 0 l -5 0 l 0 5 l 0 10 l 0 -3",
+        "path-exponent": "M 1e2 1E-2 L 1.5e1 2.5e-1 l .5 .5 l -.5 -.5",
+        "path-precision": "M 1.23456789 2.34567891 L 3.45678912 4.56789123 l 0.00001234 100000.5",
+        "path-compact-numbers": "M0-5L-1.5.5-2.5-.5",
+        "path-shorter-kept": "M 0.5 0.5 L 0.5 0.5",
+    }
+    documents = [(name, f'<svg {ns} viewBox="0 0 24 24"><path d="{d}"/></svg>') for name, d in paths.items()]
+    documents += [
+        ("path-empty-d", f'<svg {ns} viewBox="0 0 24 24"><path d=""/><path/></svg>'),
+        ("polygon-points", f'<svg {ns} viewBox="0 0 24 24"><polygon points="1,1 2.5,2.5 3,4.123456789"/></svg>'),
+        ("polyline-points", f'<svg {ns} viewBox="0 0 24 24"><polyline points="10 10 20 10 30 10.00001"/></svg>'),
+        ("polygon-empty", f'<svg {ns} viewBox="0 0 24 24"><polygon points=""/><polyline points="1"/></svg>'),
+        ("polygon-odd-count", f'<svg {ns} viewBox="0 0 24 24"><polygon points="1 2 3"/></svg>'),
+        ("polygon-exponent", f'<svg {ns} viewBox="0 0 24 24"><polygon points="1e1,2e-1 .5,-.5"/></svg>'),
+        (
+            "transform-translate",
+            (f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(5 0)"><rect width="1" height="1"/></g></svg>'),
+        ),
+        (
+            "transform-translate-run",
+            f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(5) translate(3 4) translate(-8 -4)">'
+            f'<rect width="1" height="1"/></g></svg>',
+        ),
+        (
+            "transform-identity",
+            (f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(0 0)"><rect width="1" height="1"/></g></svg>'),
+        ),
+        (
+            "transform-scale",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="scale(2 2) scale(3)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-scale-identity",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="scale(2) scale(0.5)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-scale-mixed",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="scale(2) scale(3 4) scale(5 6) scale(2)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-rotate",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="rotate(30) rotate(60 0 0) rotate(400)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-rotate-centre",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="rotate(30 5 5) rotate(300 5 5)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-rotate-wrap",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="rotate(-100)"><rect width="1" height="1"/></g>'
+                f'<g transform="rotate(-720)"><rect width="1" height="1"/></g><g transform="rotate(280)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-skew-zero",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="skewX(0) skewY(0) rotate(0) translate(1 1)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-identity",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="matrix(1 0 0 1 0 0)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-translate",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="matrix(1 0 0 1 10 20)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-scale",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="matrix(2 0 0 3 0 0)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-rotate",
+            (
+                f'<svg {ns} viewBox="0 0 24 24">'
+                f'<g transform="matrix(0.5 0.8660254037844386 -0.8660254037844386 0.5 0 0)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-rotate-back",
+            (
+                f'<svg {ns} viewBox="0 0 24 24">'
+                f'<g transform="matrix(-0.5 0.8660254037844386 -0.8660254037844386 -0.5 0 0)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-rotate-neg",
+            (
+                f'<svg {ns} viewBox="0 0 24 24">'
+                f'<g transform="matrix(-0.5 -0.8660254037844386 0.8660254037844386 -0.5 0 0)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-matrix-general",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="matrix(1 2 3 4 5 6)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-pattern-gradient",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><defs><pattern id="p" patternTransform="translate(0 0)"/>'
+                f'<linearGradient id="g" gradientTransform="translate(1 2) translate(2 3)"/></defs>'
+                f'<rect fill="url(#p)" stroke="url(#g)" width="1" height="1"/></svg>'
+            ),
+        ),
+        (
+            "transform-longer-kept",
+            (f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(1,2)"><rect width="1" height="1"/></g></svg>'),
+        ),
+        (
+            "transform-nested",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(0 0)"><g transform="scale(1 1)">'
+                f'<rect width="1" height="1" transform="rotate(360)"/></g></g></svg>'
+            ),
+        ),
+        (
+            "transform-exponent",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(1e1 2e-1) scale(.5)">'
+                f'<rect width="1" height="1"/></g></svg>'
+            ),
+        ),
+        (
+            "transform-invalid",
+            (f'<svg {ns} viewBox="0 0 24 24"><g transform="translate(1 2"><rect width="1" height="1"/></g></svg>'),
+        ),
+        (
+            "transform-unknown",
+            (f'<svg {ns} viewBox="0 0 24 24"><g transform="wobble(1)"><rect width="1" height="1"/></g></svg>'),
+        ),
+        (
+            "gradient-collapse",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="a"><stop offset="0" stop-color="#f00"/>'
+                f'<stop offset="1" stop-color="#00f"/></linearGradient>'
+                f'<linearGradient id="b" xlink:href="#a" x1="0" x2="1"/></defs>'
+                f'<rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-collapse-attributes",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs>'
+                f'<radialGradient id="a" cx="1" cy="2" r="3" fx="1" fy="2"'
+                f' gradientUnits="userSpaceOnUse" spreadMethod="reflect" gradientTransform="scale(2)">'
+                f'<stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></radialGradient>'
+                f'<radialGradient id="b" xlink:href="#a" r="9"/></defs>'
+                f'<rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-collapse-chain",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="a">'
+                f'<stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="b" xlink:href="#a"/><linearGradient id="c" xlink:href="#b" x1="1"/></defs>'
+                f'<rect fill="url(#c)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-collapse-kind-mismatch",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="a" x1="1" cx="5">'
+                f'<stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<radialGradient id="b" xlink:href="#a"/></defs><rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-collapse-own-stops",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="a">'
+                f'<stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="b" xlink:href="#a"><stop offset="1" stop-color="#0f0"/></linearGradient></defs>'
+                f'<rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-collapse-no-href",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="a">'
+                f'<stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="b" xlink:href="#a"/></defs><rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-collapse-forwarded-href",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="a">'
+                f'<stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="m" xlink:href="#a"/><linearGradient id="b" xlink:href="#m" x1="1"/>'
+                f'<linearGradient id="c" xlink:href="#m" x1="2"/></defs>'
+                f'<rect fill="url(#b)" stroke="url(#c)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-dedupe",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><defs>'
+                f'<linearGradient id="a" x1="0" x2="1"><stop offset="0" stop-color="#f00"/>'
+                f'<stop offset="1" stop-color="#00f"/></linearGradient>'
+                f'<linearGradient id="b" x1="0" x2="1"><stop offset="0" stop-color="#f00"/>'
+                f'<stop offset="1" stop-color="#00f"/></linearGradient>'
+                f'<linearGradient id="c" x1="0" x2="1"><stop offset="0" stop-color="#f00"/>'
+                f'<stop offset="1" stop-color="#00f"/></linearGradient>'
+                f'</defs><rect fill="url(#a)" width="4" height="4"/>'
+                f'<rect fill="url(#b)" stroke="url(\'#c\')" width="4" height="4"/>'
+                f'<rect style="fill:url(&quot;#c&quot;);stroke:url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-dedupe-radial",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><defs>'
+                f'<radialGradient id="a" cx="1"><stop offset="0" stop-color="#f00"/></radialGradient>'
+                f'<radialGradient id="b" cx="1"><stop offset="0" stop-color="#f00"/></radialGradient></defs>'
+                f'<rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-dedupe-master-no-id",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><defs>'
+                f'<linearGradient><stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="b"><stop offset="0" stop-color="#f00"/></linearGradient></defs>'
+                f'<rect fill="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-dedupe-href",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs>'
+                f'<linearGradient id="base"><stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="a" xlink:href="#base" x1="1"/><linearGradient id="b" xlink:href="#base" x1="1"/>'
+                f'<linearGradient id="c" xlink:href="#a"/><linearGradient id="d" xlink:href="#b"/></defs>'
+                f'<rect fill="url(#c)" stroke="url(#d)" width="4" height="4"/>'
+                f'<rect fill="url(#a)" stroke="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "gradient-different-kept",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><defs>'
+                f'<linearGradient id="a"><stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<linearGradient id="b"><stop offset="0" stop-color="#00f"/></linearGradient></defs>'
+                f'<rect fill="url(#a)" stroke="url(#b)" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "group-merge",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g fill="red"><rect width="1" height="1"/></g><g fill="red">'
+                f'<rect width="2" height="2"/></g>'
+                f'<g fill="red"><rect width="3" height="3"/></g></svg>'
+            ),
+        ),
+        (
+            "group-merge-text-between",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g fill="red"><rect width="1" height="1"/>'
+                f'</g> text <g fill="red"><rect width="2" height="2"/></g></svg>'
+            ),
+        ),
+        (
+            "group-merge-different",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g fill="red"><rect width="1" height="1"/></g><g fill="blue">'
+                f'<rect width="2" height="2"/></g>'
+                f'<g fill="blue"><rect width="3" height="3"/></g></svg>'
+            ),
+        ),
+        (
+            "group-merge-title",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g fill="red"><rect width="1" height="1"/></g><g fill="red">'
+                f'<title>t</title><rect width="2" height="2"/></g></svg>'
+            ),
+        ),
+        (
+            "group-merge-no-attributes",
+            f'<svg {ns} viewBox="0 0 24 24"><g><rect width="1" height="1"/></g><g><rect width="2" height="2"/>'
+            f"</g></svg>",
+        ),
+        (
+            "group-merge-nested",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g id="o"><g fill="red"><rect width="1" height="1"/></g>'
+                f'<g fill="red"><rect width="2" height="2"/></g></g></svg>'
+            ),
+        ),
+        (
+            "group-merge-interrupted",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g fill="red"><rect width="1" height="1"/></g>'
+                f'<rect width="5" height="5"/>'
+                f'<g fill="red"><rect width="2" height="2"/></g><g fill="red"><rect width="3" height="3"/></g></svg>'
+            ),
+        ),
+        (
+            "common-attributes",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g><rect width="1" height="1" fill="red" stroke="blue"/>'
+                f'<rect width="2" height="2" fill="red" stroke="green"/>'
+                f'<circle r="3" fill="red" stroke="blue"/></g></svg>'
+            ),
+        ),
+        (
+            "common-attributes-referenced-child",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><defs><rect id="r" width="1" height="1" fill="red"/></defs><g>'
+                f'<use href="#r" fill="red"/>'
+                f'<rect width="2" height="2" fill="red"/><rect width="3" height="3" fill="red"/></g></svg>'
+            ),
+        ),
+        (
+            "common-attributes-text",
+            f'<svg {ns} viewBox="0 0 24 24"><g> x <rect width="1" height="1" fill="red"/>'
+            f'<rect width="2" height="2" fill="red"/></g></svg>',
+        ),
+        (
+            "common-attributes-animation",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g><rect width="1" height="1" fill="red"/>'
+                f'<animate attributeName="x" fill="freeze"/>'
+                f'<rect width="2" height="2" fill="red"/></g></svg>'
+            ),
+        ),
+        (
+            "unused-parent-attributes",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g fill="red" stroke="blue" opacity="0.5">'
+                f'<rect width="1" height="1" fill="green"/>'
+                f'<rect width="2" height="2" fill="inherit"/></g></svg>'
+            ),
+        ),
+        (
+            "style-repair-inherited",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g style="fill:red;stroke:blue">'
+                f'<rect width="1" height="1" style="fill:red;stroke:green"/></g></svg>'
+            ),
+        ),
+        (
+            "style-repair-defaults",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g style="fill:red"><g style="fill:red;opacity:1">'
+                f'<rect width="1" height="1" style="fill:inherit"/></g></g></svg>'
+            ),
+        ),
+        (
+            "style-repair-child-overrides",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g style="fill:red">'
+                f'<rect width="1" height="1" style="fill:blue"/>'
+                f'<rect width="2" height="2" style="fill:green"/></g></svg>'
+            ),
+        ),
+        (
+            "style-repair-non-inherited",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g style="opacity:0.5;display:none">'
+                f'<rect width="1" height="1" style="opacity:0.5;display:none"/></g></svg>'
+            ),
+        ),
+        (
+            "style-repair-text",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><g style="font-size:12px">'
+                f'<text style="font-size:12px;fill:red">a<tspan style="font-size:12px">b</tspan></text></g>'
+                f"</svg>"
+            ),
+        ),
+        (
+            "doctype-public",
+            (
+                '<?xml version="1.0"?>\n'
+                '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"'
+                ' "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
+                f'<svg {ns} viewBox="0 0 24 24"><rect width="1" height="1"/></svg>'
+            ),
+        ),
+        (
+            "doctype-system",
+            (f'<!DOCTYPE svg SYSTEM "x.dtd"><svg {ns} viewBox="0 0 24 24"><rect width="1" height="1"/></svg>'),
+        ),
+        ("doctype-plain", f'<!DOCTYPE svg><svg {ns} viewBox="0 0 24 24"><rect width="1" height="1"/></svg>'),
+        (
+            "processing-instructions",
+            f'<?xml-stylesheet href="a.css"?><svg {ns} viewBox="0 0 24 24"><rect width="1" height="1"/></svg>'
+            f"<?after data?>",
+        ),
+        (
+            "style-element-references",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><style>.a {{ fill: url(#g); clip-path: url(#c) }}</style><defs>'
+                f'<linearGradient id="g"><stop offset="0" stop-color="#f00"/></linearGradient>'
+                f'<clipPath id="c"><rect width="1" height="1"/></clipPath>'
+                f'<linearGradient id="unused"><stop offset="0" stop-color="#f00"/></linearGradient></defs>'
+                f'<rect class="a" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "style-element-unreferenced",
+            (
+                f'<svg {ns} viewBox="0 0 24 24"><style>.a {{ fill: red }}</style><defs>'
+                f'<rect id="gone" width="1" height="1"/></defs>'
+                f'<rect class="a" width="4" height="4"/></svg>'
+            ),
+        ),
+        (
+            "references-animation",
+            (
+                f'<svg {ns} {xl} viewBox="0 0 24 24"><defs><linearGradient id="g">'
+                f'<stop offset="0" stop-color="#f00"/></linearGradient></defs>'
+                f'<rect width="1" height="1">'
+                f'<animate attributeName="fill" values="url(#g);red" begin="a.begin"/></rect></svg>'
+            ),
+        ),
+    ]
+    return documents
 
 
 def _simplifier_documents(inputs: list[tuple[str, str]]) -> list[dict[str, Any]]:
@@ -678,8 +1156,285 @@ def _simplifier_oracle(out: Path) -> None:
     target.write_text(json.dumps(document, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="")
 
 
+PATHWAYS_EDGE_DOCUMENTS: list[tuple[str, str]] = [
+    ("rtkelly-labs.master", "assets/rtkelly-labs/rtkelly-labs.svg"),
+    ("parquet-source-generator.master", "assets/parquet-source-generator/parquet-diamond.svg"),
+    ("rtkelly-labs.autotraced", "tests/Rig.Image.Tests/Oracle/candidates/rtkelly-labs.autotraced.svg"),
+    (
+        "parquet-source-generator.autotraced",
+        "tests/Rig.Image.Tests/Oracle/candidates/parquet-source-generator.autotraced.svg",
+    ),
+    ("rtkelly-labs.regularized", "tests/Rig.Image.Tests/Oracle/candidates/rtkelly-labs.regularized.svg"),
+    ("rtkelly-labs.parametric", "tests/Rig.Image.Tests/Oracle/candidates/rtkelly-labs.parametric.svg"),
+]
+
+PATHWAYS_VIEWBOX_INPUTS: list[str] = [
+    '<?xml version="1.0" encoding="UTF-8"?>\n<!-- Generator: visioncortex VTracer 0.6.4 -->\n'
+    '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">\n<path d="M0,0 Z"/>\n</svg>\n',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="12.5" height="30" viewBox="0 0 1 1"><g/></svg>',
+    '<svg width="10"><g/></svg>',
+    '<svg height="10"><g/></svg>',
+    '<svg width="10" height="20"></svg><svg width="1" height="2"></svg>',
+    '<svg\nwidth="7"\nheight="9">\n<g/></svg>',
+    "<g/>",
+]
+
+
+def _py_describe(report: Any) -> dict[str, Any]:
+    """The defects: how many, a digest of every line, and the first few in full."""
+    lines = [d.describe() for d in report.defects]
+    return {
+        "count": len(lines),
+        "linesSha256": hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(),
+        "first": _py_defects(report.defects[:40]),
+    }
+
+
+def _py_defects(defects: Any) -> list[dict[str, Any]]:
+    return [
+        {
+            "kind": d.kind,
+            "pathIndex": d.path_index,
+            "segmentIndex": d.segment_index,
+            "length": d.length,
+            "angle": d.angle,
+            "deviation": d.deviation,
+            "describe": d.describe(),
+        }
+        for d in defects
+    ]
+
+
+def _fit_loss(svg_text: str) -> float:
+    """A loss with only eight levels, taken from the SVG's SHA-256 so it is the same in every language and run."""
+    return float(int.from_bytes(hashlib.sha256(svg_text.encode("utf-8")).digest()[:4], "big") % 8)
+
+
+def _fit_trace(ctx_params: Any, loss: Any, fields: Any = None, steps: Any = None) -> dict[str, Any]:
+    import dataclasses
+
+    evaluations: list[dict[str, Any]] = []
+    best: list[float] = []
+
+    def recording(svg_text: str) -> float:
+        value = loss(svg_text)
+        accepted = not best or value < best[0]
+        tie = bool(best) and value == best[0]
+        if accepted:
+            best[:] = [value]
+        evaluations.append(
+            {"loss": value, "accepted": accepted, "tie": tie, "sha256": hashlib.sha256(svg_text.encode()).hexdigest()}
+        )
+        return value
+
+    ctx = pathways.PathwayContext(master_svg="", reference_path=Path("unused"), params=ctx_params, score=recording)
+    kwargs: dict[str, Any] = {}
+    if fields is not None:
+        kwargs["fields"] = fields
+    if steps is not None:
+        kwargs["steps"] = steps
+    result = pathways.fit_parameters(ctx, **kwargs)
+    return {
+        "evaluations": evaluations,
+        "finalLoss": result.loss,
+        "params": {
+            f.name: (
+                {"x": getattr(result.params, f.name).x, "y": getattr(result.params, f.name).y}
+                if f.name in {"center", "loop_center"}
+                else getattr(result.params, f.name)
+            )
+            for f in dataclasses.fields(result.params)
+            if f.name != "lighting"
+        },
+        "svgSha256": hashlib.sha256(labs_parametric.generate_svg(params=result.params).encode()).hexdigest(),
+    }
+
+
+def _pathways_oracle(out: Path) -> None:
+    from image_drift import diamond_parquet_builder
+    from image_drift.edge_regularity import ISOMETRIC_AXES, analyze_edges
+    from image_drift.hex_geometry import Point, hexagon_vertices
+    from image_drift.labs_parametric import IsoLoopParams
+    from image_drift.variants import UnknownVariantError
+
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    files = out / "svg"
+    files.mkdir()
+
+    def sha(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def write(name: str, text: str) -> str:
+        (files / name).write_text(text, encoding="utf-8", newline="")
+        return name
+
+    hexagons = [
+        {
+            "radius": r,
+            "center": {"x": c.x, "y": c.y},
+            "vertices": [{"x": v.x, "y": v.y} for v in hexagon_vertices(r, c)],
+        }
+        for r, c in [
+            (158.0, Point(440.0, 440.0)),
+            (114.0, Point(584.0, 584.0)),
+            (72.0, Point(250.0, 250.0)),
+            (33.3, Point(12.345, 98.765)),
+            (1.0, Point(0.0, 0.0)),
+        ]
+    ]
+
+    viewboxes: list[dict[str, Any]] = []
+    for text in PATHWAYS_VIEWBOX_INPUTS:
+        try:
+            viewboxes.append({"input": text, "output": pathways._with_viewbox(text)})
+        except ValueError as exc:
+            viewboxes.append({"input": text, "error": str(exc)})
+
+    edges: list[dict[str, Any]] = []
+    for name, rel in PATHWAYS_EDGE_DOCUMENTS:
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        entry: dict[str, Any] = {"id": name, "file": rel}
+        for label, axes in (("hex", None), ("iso", ISOMETRIC_AXES)):
+            kw: dict[str, Any] = {} if axes is None else {"axes": axes}
+            report = analyze_edges(text, **kw)
+            regularized = regularize_svg(text, **kw)
+            entry[label] = {
+                "totalEdges": report.total_edges,
+                "totalLength": report.total_length,
+                "conformingLength": report.conforming_length,
+                "axisConformancePct": report.axis_conformance_pct,
+                "summary": report.summary,
+                "defects": _py_describe(report),
+                "regularizedSha256": sha(regularized),
+                "afterConformancePct": analyze_edges(regularized, **kw).axis_conformance_pct,
+            }
+        edges.append(entry)
+    custom = analyze_edges(
+        (ROOT / PATHWAYS_EDGE_DOCUMENTS[0][1]).read_text(encoding="utf-8"),
+        exact_tol=1.0,
+        angle_tol=3.0,
+        min_segment=12.0,
+    )
+    edge_options = {
+        "exactTol": 1.0,
+        "angleTol": 3.0,
+        "minSegment": 12.0,
+        "totalEdges": custom.total_edges,
+        "axisConformancePct": custom.axis_conformance_pct,
+        "defects": len(custom.defects),
+    }
+
+    synthetic = (
+        '<svg><polygon points="0,0 100,3 100,100 0,100" />'
+        '<path d="M 0,0 L 10,0 L 10,10 Z M 20,20 L 40,20.2 L 40,40 L 20,40 Z" />'
+        '<path d="M0,0 C 1,1 2,2 3,3" /><polygon points="1,1 2,2" /></svg>'
+    )
+    synthetic_case = {
+        "svg": synthetic,
+        "report": {
+            "totalEdges": analyze_edges(synthetic).total_edges,
+            "defects": _py_describe(analyze_edges(synthetic)),
+            "conformancePct": analyze_edges(synthetic).axis_conformance_pct,
+        },
+        "regularized": regularize_svg(synthetic),
+        "regularizedPrecision0": regularize_svg(synthetic, precision=0),
+    }
+
+    parametric: dict[str, Any] = {"presets": {}}
+    for preset in labs_parametric.PRESETS:
+        text = labs_parametric.generate_svg(preset)
+        parametric["presets"][preset] = {"sha256": sha(text), "file": write(f"parametric.{preset}.svg", text)}
+    parametric["variants"] = {
+        k: {"name": v.name, "description": v.description} for k, v in labs_parametric.VARIANTS.items()
+    }
+    overrides = {
+        "r_outer": "150",
+        "center": "500, 520",
+        "loop_center": "430.5,441",
+        "canvas": "900",
+        "background": "#000000",
+        "gap": "7.25",
+    }
+    overridden = labs_parametric.PRESETS["baseline"].with_overrides(overrides)
+    text = labs_parametric.generate_svg(params=overridden)
+    parametric["overrides"] = {
+        "values": overrides,
+        "sha256": sha(text),
+        "file": write("parametric.overrides.svg", text),
+    }
+    try:
+        labs_parametric.PRESETS["baseline"].with_overrides({"nope": "1"})
+    except KeyError as exc:
+        parametric["unknownParameter"] = exc.args[0]
+    try:
+        labs_parametric.generate_svg("nope")
+    except UnknownVariantError as exc:
+        parametric["unknownVariant"] = str(exc)
+    try:
+        labs_parametric.PRESETS["baseline"].with_overrides({"r_outer": "wide"})
+    except ValueError:
+        parametric["badNumber"] = True
+
+    builders = {
+        "labs": {
+            "master": sha(labs_builder.generate_svg("master")),
+            "favicon": sha(labs_builder.generate_svg("favicon")),
+            "default": sha(labs_builder.generate_svg()),
+            "variants": {k: {"name": v.name, "description": v.description} for k, v in labs_builder.VARIANTS.items()},
+            "manifest": labs_builder.manifest().to_json(),
+        },
+        "parquet": {
+            "master": sha(diamond_parquet_builder.generate_svg("master")),
+            "favicon": sha(diamond_parquet_builder.generate_svg("favicon")),
+            "variants": {
+                k: {"name": v.name, "description": v.description} for k, v in diamond_parquet_builder.VARIANTS.items()
+            },
+        },
+    }
+    try:
+        labs_builder.generate_svg("nope")
+    except UnknownVariantError as exc:
+        builders["unknownVariant"] = str(exc)
+
+    fit_fields = [f.name for f in pathways.FIT_FIELDS]
+    fit = {
+        "fields": fit_fields,
+        "steps": list(pathways.FIT_STEPS),
+        "hashLoss": _fit_trace(None, _fit_loss),
+        "hashLossFromChunky": _fit_trace(labs_parametric.PRESETS["chunky"], _fit_loss),
+        "constantLoss": _fit_trace(None, lambda _svg: 5.0),
+        "skipsSmallValues": _fit_trace(
+            IsoLoopParams(r_inner=3.0, r_mid=40.0), lambda _svg: 5.0, fields=pathways.FIT_FIELDS[:3], steps=(2.0, 1.0)
+        ),
+    }
+
+    document = {
+        "provenance": {
+            "generator": "tools/image-drift/oracle/dump_oracle.py --pathways-out",
+            "python": platform.python_version(),
+            "image_drift": metadata.version("image-drift"),
+        },
+        "hexagons": hexagons,
+        "viewBoxes": viewboxes,
+        "edges": edges,
+        "edgeOptions": edge_options,
+        "syntheticEdges": synthetic_case,
+        "parametric": parametric,
+        "builders": builders,
+        "fit": fit,
+    }
+    (out / "pathways-oracle.json").write_text(
+        json.dumps(document, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline=""
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--pathways-out", type=Path, help="Freeze only the pathways, edge-regularity and builder outputs here."
+    )
     parser.add_argument("--simplifier-out", type=Path, help="Freeze only the SVG simplifier's outputs here.")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--regions-out", type=Path)
@@ -688,6 +1443,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.simplifier_out is not None:
         _simplifier_oracle(args.simplifier_out.resolve())
+        return 0
+    if args.pathways_out is not None:
+        _pathways_oracle(args.pathways_out.resolve())
         return 0
     if args.out is None or args.regions_out is None or args.chromium is None:
         parser.error("--out, --regions-out and --chromium are required unless --simplifier-out is given")
