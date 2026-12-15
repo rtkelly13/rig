@@ -89,26 +89,108 @@ The shim carries a `Written by desktop-manager runtime install` line. A file at 
 belongs to something else: install leaves it alone and says so. `~/.local/bin` must be on `PATH`, and
 a shell function or alias named `rig` takes precedence over it.
 
-### Checking that `rig` is this copy
+## macOS: keeping the Accessibility grant across installs
 
-`rig doctor` (section 6, "rig on PATH") lists every `rig` on `PATH` in the order the shell tries
-them, marks the one `rig` runs with `>`, and says what each one is. It changes nothing. It counts
-as an issue when:
+macOS stores an Accessibility grant for a bare executable against its real path and its designated
+requirement. A .NET apphost is ad-hoc signed, so its requirement is the build's hash. Every install
+then has a new path and a new hash, macOS treats it as a new program, and the grant has to be given
+again. Two changes keep one grant valid:
 
-- the first `rig` is neither the shim nor `current`'s own `rig` (a pinned copy under the runtime
-  folder counts, because it never follows an install or rollback);
-- neither the shim nor `current` is on `PATH`, or the shim file is missing;
-- any `rig` sits in a Python virtualenv's `Scripts` or `bin` folder. That is the old Python CLI and
-  fails with `ModuleNotFoundError`; delete the virtualenv or take its folder off `PATH`.
+- **A stable signature.** The first `rig runtime install` run from a terminal creates a self-signed
+  certificate called `rig local code signing` in the login keychain. The key is usable only by
+  `codesign`. Install then trusts that certificate for code signing and nothing else; macOS asks for
+  your password in a dialog. From then on every install signs the copy's `rig` with that certificate
+  and the fixed identifier `dev.rtkelly.rig`, so the requirement stays the same from build to build.
+  Setup checks this by signing a throwaway file. An identity that already exists is never touched:
+  its hash is part of the requirement, so a new certificate means granting again. An install with no
+  terminal (stdin or stdout redirected, as from an agent) never creates or trusts one: it installs an
+  ad-hoc build and lists `signing-missing` as remaining. The first signature may make macOS ask
+  whether `codesign` may use the key: click **Always Allow**. Plain Allow lets one signature through,
+  and every later install then waits on the same dialog until `codesign` times out after 60 seconds.
+  Setup signs a second time to show the answer stuck.
+- **A loud signing failure.** When the identity exists but `codesign` fails or times out, install
+  still makes the new copy current, but it leaves a signed launch folder on the build it already
+  runs, so the grant holds. It says so and exits 1. The next install that signs refreshes the folder.
+- **A fixed path.** `runtime/launch/` is a real folder that holds an APFS clone of the current copy.
+  Install and rollback refresh it, and pruning never removes it. `current` is a symlink, and macOS
+  resolves it to the copy's own `<sha12>` path. Reinstalling the current commit rebuilds a missing
+  launch folder and re-signs one that is unsigned.
 
-Other copies further down, such as a `bin/Debug` build, are listed for information only.
+`rig jobs install` writes the jobs LaunchAgent, `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist`,
+pointing at the launch folder, and reloads it. Its `ProgramArguments[0]` and `WorkingDirectory` are:
 
-`rig runtime install` runs the same check after it writes the shim and prints its findings. On
-Windows it then fixes the **User** PATH (`HKCU\Environment\Path`), and nothing else:
+```text
+~/Library/Application Support/rig/runtime/launch/rig/rig   jobs run --trigger tick --scheduled
+~/Library/Application Support/rig/runtime/launch           (WorkingDirectory)
+```
 
-- it removes entries that are a Python virtualenv's `Scripts` folder holding a `rig`;
-- when neither `~/.local/bin` nor `current`'s `rig` folder is on it, it puts `~/.local/bin` first.
+`rig jobs install --dry-run` prints the plist without writing it. `rig jobs status` reports an agent
+that starts any other `rig`.
 
-Other entries keep their `%VARIABLE%`s, because the value is read and written unexpanded. The
-Machine PATH, shell profile lines and other builds are reported, never changed; off Windows install
-only reports. Open a new shell to pick up a changed PATH.
+### `rig runtime doctor`
+
+`rig runtime doctor` lists every runtime finding, each with the command that resolves it, in the shape
+`rig estate doctor` uses. `--json` prints them as `{root, platform, issues, findings: [{id, severity,
+subject, message, fix, install_fixes}]}`. It exits 1 while any finding above `info` is open. Off macOS
+the only check is whether anything is installed.
+
+| Check | Severity | Fix |
+|---|---|---|
+| `runtime-missing` | error | `rig runtime install` |
+| `signing-missing`, `signing-untrusted` | warn | `rig runtime install`, from a terminal |
+| `launch-missing` | error | `rig runtime install` |
+| `launch-stale`: the launch copy is not the current commit | warn | `rig runtime install` |
+| `launch-unsigned`: the launch copy is ad-hoc signed | warn | `rig runtime install`, once signing is fixed |
+| `agent-not-launch`: an installed rig LaunchAgent starts an installed copy other than the launch copy | warn | `rig runtime install` |
+| `agent-workdir-copy`: an installed rig LaunchAgent's `WorkingDirectory` is a runtime copy install prunes | warn | `rig runtime install` |
+| `agent-unreadable`: a rig LaunchAgent's plist cannot be read or parsed; the others are still checked | warn | check the plist, or reinstall the agent |
+| `accessibility-untrusted` | warn | `rig runtime install`, from a terminal |
+| `accessibility-unknown`: the check gave no verdict | warn | rerun the doctor; check the launch copy starts |
+| `accessibility-unchecked`: the launch copy is too old to answer | info | `rig runtime install` |
+| `accessibility-job-lingering`: booting the check's job out took over 10s | warn | the `launchctl bootout` it names |
+
+The doctor is read-only, and the command policy lets agents run it without asking. It never signs,
+writes a LaunchAgent or prompts. Its Accessibility check only reads trust.
+
+### What install fixes
+
+After the copy is in place, `rig runtime install` works through the doctor's findings in order, and
+leaves alone anything already right:
+
+1. With no trusted signing identity, it sets one up as above, but only from a terminal.
+2. It signs and refreshes the launch folder, and fails loudly when signing does.
+3. It points installed rig LaunchAgents (`dev.rtkelly.rig.jobs` and `com.rtkelly.rig.*`) that start
+   another installed copy at the launch copy, by the rule `jobs install` and `tools install` follow. An
+   agent whose `WorkingDirectory` is a runtime copy (a `<sha>` folder or `current`) moves to the launch
+   folder in the same write, since pruning that copy would leave launchd unable to start it. Only
+   `ProgramArguments[0]` and `WorkingDirectory` change; every other byte of the plist stays. A loaded agent is reloaded. An
+   agent that is not loaded only has its plist changed, so install never starts one that was stopped.
+   It never installs an agent. An agent that runs a checkout or `dotnet` is left alone.
+4. When the launch copy lacks Accessibility, an install from a terminal has macOS ask (below) and waits
+   for the switch. With no terminal it prints one line saying to rerun it from one.
+
+It ends with a `Fixed:` line for each finding it cleared, then `Runtime: no open findings.` or
+`Remaining (n):` and the table of what is left. Remaining findings do not fail the install. It exits 1
+only when the install itself, signing or signing setup failed.
+
+### Asking for Accessibility
+
+macOS credits a terminal's children to the terminal, so neither command asks from the terminal.
+Instead, each writes a one-shot plist next to the jobs state, never in `~/Library/LaunchAgents`, and
+bootstraps it under a unique label. launchd then starts the launch folder's hidden
+`rig runtime accessibility --check`, or `--prompt`. The caller reads the verdict from the job's output
+as soon as it is written or the job exits (`launchctl print` shows it not running after a run), then
+boots the job out and deletes its plist and log. The bootout gets 10 seconds; the files are deleted
+either way, and a bootout that ran over is reported as `accessibility-job-lingering`. A job that exits without a verdict, such as an older
+copy without the command, is reported at once as `accessibility-unknown`. The doctor only ever runs `--check`, which reads trust and never shows a dialog.
+Install runs `--prompt` only from a terminal. That calls `AXIsProcessTrustedWithOptions` with the prompt
+option, which adds `rig` to the Accessibility list and offers to open System Settings, then waits up to
+two minutes for the switch. Only a launch copy built from the current commit is asked; an older one may
+not have the command.
+
+Programs a job starts, such as `chrome-tabs organise`, inherit the job's responsible
+process, so they need no grant of their own. `rig tools install` points the services it installs,
+`rig web` among them, at the launch copy too, so every rig LaunchAgent runs the one signed build.
+
+A tick that starts while the launch folder is being swapped can load files from two versions. The
+swap is a pair of renames, so the window is short. The next tick, 15 minutes later, runs cleanly.

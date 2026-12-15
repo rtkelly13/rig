@@ -277,7 +277,7 @@ public sealed class ServiceManager(ServiceHost host)
             .Append('\n')
             .Append("[Service]\n")
             .Append("Type=simple\n")
-            .Append("ExecStart=").Append(string.Join(' ', command.Select(QuoteUnit))).Append('\n')
+            .Append("ExecStart=").Append(SystemdJobsAgent.ExecLine(command)).Append('\n')
             .Append("WorkingDirectory=").Append(host.WorkingDirectory).Append('\n')
             .Append(restart)
             .Append('\n')
@@ -415,9 +415,4 @@ public sealed class ServiceManager(ServiceHost host)
         string.Join(' ', command.Select(argument => argument.Contains(' ', StringComparison.Ordinal) || argument.Contains('"', StringComparison.Ordinal)
             ? '"' + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + '"'
             : argument));
-
-    private static string QuoteUnit(string argument) =>
-        argument.Contains(' ', StringComparison.Ordinal) || argument.Contains('"', StringComparison.Ordinal)
-            ? '"' + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + '"'
-            : argument;
 }

@@ -65,6 +65,9 @@ public static class JobRegistry
     /// <summary><c>workspace restore</c> found fewer screens than the plan places windows on and opened nothing.</summary>
     public const int RestoreDeferred = 4;
 
+    /// <summary>When <c>chrome-relieve</c> is killed: three batches with their settling take about a minute.</summary>
+    public const int ChromeRelieveLimitMinutes = 5;
+
     /// <summary>When <c>chrome-organise</c> is killed: five minutes after its idle wait, which ends five before the next tick.</summary>
     public const int ChromeOrganiseLimitMinutes = Job.TickMinutes + 5;
 
@@ -90,30 +93,49 @@ public static class JobRegistry
             ? Path.Join(appData, "workspace-manager", "windows-workspace.json")
             : Path.Join(home, ".config", "workspace-manager", "windows-workspace.json");
 
-    /// <summary>Every job for <paramref name="env"/>, in run order; the workspace ones only when it names a workspace repo.</summary>
+    /// <summary>
+    /// Every job for <paramref name="env"/>, in run order; the desktop ones only on Windows, and the workspace ones only when it
+    /// names a workspace repo.
+    /// </summary>
     public static IReadOnlyList<Job> Default(JobsEnvironment env)
     {
         ArgumentNullException.ThrowIfNull(env);
         var rig = env.Script("rig");
         var plan = env.Plan;
         var code = env.CodeRoot;
+
+        // Restore and align place windows through the Windows desktop API; elsewhere they could only fail every run.
+        Job[] restore = env.Windows
+            ?
+            [
+                new("restore", "Open and place every window in the workspace plan.",
+                    [rig, "desktop", "workspace", "restore", "--config", plan], Logon, JobCadence.EveryRun, 45)
+                {
+                    Requires = [plan],
+                    RetryExitCodes = new HashSet<int> { RestoreDeferred },
+                },
+            ]
+            : [];
+        Job[] align = env.Windows
+            ?
+            [
+                new("align", "Put open plan windows back on their desktop and slot, launching nothing.",
+                    [rig, "desktop", "workspace", "align", "--config", plan], Tick, JobCadence.EveryRun, 5)
+                {
+                    Requires = [plan],
+                    IdleMinutes = AlignIdleMinutes,
+                },
+            ]
+            : [];
         List<Job> jobs =
         [
-            new("restore", "Open and place every window in the workspace plan.",
-                [rig, "desktop", "workspace", "restore", "--config", plan], Logon, JobCadence.EveryRun, 45)
-            {
-                Requires = [plan],
-                RetryExitCodes = new HashSet<int> { RestoreDeferred },
-            },
+            .. restore,
+            new("chrome-relieve", "Close the lowest-tier Chrome tabs when free memory runs low (macOS), before organise waits for idle.",
+                [rig, "chrome-tabs", "relieve", "--unattended"], Tick, JobCadence.EveryRun, ChromeRelieveLimitMinutes),
             new("chrome-organise", "Close merged, duplicate and superseded Chrome tabs, and group the rest, once idle.",
                 [rig, "chrome-tabs", "organise", "--unattended", "--consolidate-saved", "--trigger", "scheduled", "--wait-minutes", $"{Job.TickMinutes - 5}"],
                 Tick, JobCadence.EveryRun, ChromeOrganiseLimitMinutes),
-            new("align", "Put open plan windows back on their desktop and slot, launching nothing.",
-                [rig, "desktop", "workspace", "align", "--config", plan], Tick, JobCadence.EveryRun, 5)
-            {
-                Requires = [plan],
-                IdleMinutes = AlignIdleMinutes,
-            },
+            .. align,
             new("estate-sync", "`git fetch --prune` across every clone in the estate, so later checks see gone branches.",
                 [rig, "estate", "sync", "--root", code], Both, JobCadence.Daily, 30),
             new("estate-risk", "Report clones across the estate holding uncommitted or unpushed work.",
@@ -135,6 +157,8 @@ public static class JobRegistry
                 [rig, "otel-stack", "collector", "ensure"], Both, JobCadence.EveryRun, 5),
             new("estate-prune-caches", "Prune the uv, pnpm, NuGet http and Docker build caches, and Claude temp idle 7+ days.",
                 [rig, "estate", "prune-caches", "--apply"], Both, JobCadence.Daily, 60),
+            new("memory-sample", "Record a memory sample: pressure, swap and the largest process families, for `rig memory history`.",
+                [rig, "memory", "record"], Tick, JobCadence.EveryRun, 2),
         ];
         if (env.WorkspaceRoot is not null)
         {

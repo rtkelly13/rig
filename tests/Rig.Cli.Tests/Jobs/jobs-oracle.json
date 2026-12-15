@@ -40,6 +40,25 @@
    "feature": null
   },
   {
+   "name": "chrome-relieve",
+   "description": "Close the lowest-tier Chrome tabs when free memory runs low (macOS), before organise waits for idle.",
+   "argv": [
+    "/rig/.venv/bin/rig",
+    "chrome-tabs",
+    "relieve",
+    "--unattended"
+   ],
+   "triggers": [
+    "tick"
+   ],
+   "cadence": "every-run",
+   "timeout_minutes": 5,
+   "requires": [],
+   "idle_minutes": 0,
+   "retry_exit_codes": [],
+   "feature": null
+  },
+  {
    "name": "chrome-organise",
    "description": "Close merged, duplicate and superseded Chrome tabs, and group the rest, once idle.",
    "argv": [
@@ -244,6 +263,24 @@
    "feature": null
   },
   {
+   "name": "memory-sample",
+   "description": "Record a memory sample: pressure, swap and the largest process families, for `rig memory history`.",
+   "argv": [
+    "/rig/.venv/bin/rig",
+    "memory",
+    "record"
+   ],
+   "triggers": [
+    "tick"
+   ],
+   "cadence": "every-run",
+   "timeout_minutes": 2,
+   "requires": [],
+   "idle_minutes": 0,
+   "retry_exit_codes": [],
+   "feature": null
+  },
+  {
    "name": "worktree-reclaim",
    "description": "Remove merged worktrees across every work repo (`workspace worktree reclaim`).",
    "argv": [
@@ -321,6 +358,7 @@
  ],
  "registry_without_workspace": [
   "restore",
+  "chrome-relieve",
   "chrome-organise",
   "align",
   "estate-sync",
@@ -330,6 +368,7 @@
   "orca-sync",
   "otel-collector",
   "estate-prune-caches",
+  "memory-sample",
   "estate-decisions"
  ],
  "state_writes": [

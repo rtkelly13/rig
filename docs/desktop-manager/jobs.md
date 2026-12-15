@@ -1,7 +1,8 @@
 # Machine jobs (`rig jobs`)
 
 Everything that keeps this machine aligned runs from one registry
-(`src/Rig.Core/Jobs/JobRegistry.cs`). Two scheduled tasks drive it, so there
+(`src/Rig.Core/Jobs/JobRegistry.cs`). Scheduled tasks drive it on Windows, and a tick agent on macOS
+and Linux ([below](#macos-and-linux)), so there
 is one place to see what runs at logon, what runs every 15 minutes, and what runs
 daily.
 
@@ -13,7 +14,8 @@ rig jobs last --trigger tick
 rig jobs log chrome-organise
 rig jobs run --dry-run                 # what a tick would run now
 rig jobs run --only estate-risk        # one job, due or not
-rig jobs install                       # register the tasks (run from the runtime copy)
+rig jobs install                       # register the tasks (Windows) or the tick agent (macOS, Linux)
+rig jobs install --dry-run             # macOS and Linux: print the agent files, change nothing
 ```
 
 All `rig jobs` subcommands run in C# (`src/Rig.Cli/Jobs`, over `src/Rig.Core/Jobs`).
@@ -58,6 +60,28 @@ Runtime installations always register paths through `current` and use its bundle
 missing, as it is under `dotnet run` or a dev `RIG_HOME`; run `rig runtime install`. `jobs status` reports the same
 as a finding without failing.
 
+## macOS and Linux
+
+There is one scheduler entry, for the tick. The sign-in run and the display guard are Windows tasks.
+`jobs install` writes the entry and loads it, replacing an earlier one, whichever `rig` runs it. The
+entry starts the runtime's `rig` at its fixed path, not the copy that ran install:
+
+| Platform | Entry | Starts |
+|:---------|:------|:-------|
+| macOS | LaunchAgent `~/Library/LaunchAgents/dev.rtkelly.rig.jobs.plist` (`RunAtLoad`, `StartInterval` 900, `Nice` 10, background) | `runtime/launch/rig/rig`, so an Accessibility grant survives installs ([runtime.md](runtime.md)) |
+| Linux | `rig-jobs.timer` in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`) (a minute after the user manager starts, then 15 minutes after each run finishes) and the oneshot `rig-jobs.service` | `runtime/current/rig/rig` |
+
+Both run `jobs run --trigger tick --scheduled` with `CODE_ROOT`, `HOME`, `SHARED_UTILITIES_TRACE_HOME`
+and the installing shell's `PATH`, `LOCALAPPDATA` and `XDG_DATA_HOME` (when set), because the scheduler's own environment is nearly empty. Reinstall
+after any of them changes. The scheduler's own stdout and stderr go to `launchd.log` and `launchd-error.log`
+(macOS) or `systemd.log` and `systemd-error.log` (Linux) in the jobs folder; the run's narrative is
+in `coordinator.log` as on Windows.
+
+`install` refuses, changing nothing, when that `rig` is missing; run `rig runtime install` first.
+`--dry-run` prints the files instead; on Windows it refuses. `jobs status` reports a missing entry, or one that starts a
+different command, as a finding. `jobs uninstall` stops and deletes it, and on Linux stops a tick that is running. The Windows options
+(`--launcher`, `--pythonw`, `--start`, `--no-start`) do nothing here.
+
 ### Launchers
 
 A console program started by Task Scheduler gets a console window. `--launcher` picks how the tasks avoid it:
@@ -70,7 +94,8 @@ A console program started by Task Scheduler gets a console window. `--launcher` 
 The `pythonw` wrapper is a one-line program in the task's arguments (`JobsInstallTarget.Wrapper`), so no script
 ships with rig. It starts rig with `CREATE_NO_WINDOW`, passes rig's exit code back, and sets `RIG_PARENT_PID` so
 rig exits when the wrapper does: Task Scheduler stops only the process it started, so without it, stopping or
-reinstalling the Display Guard would leave the old guard running. `--pythonw <path>` picks the interpreter;
+reinstalling the Display Guard would leave the old guard running. Rig removes the variable from its own environment once
+it has read it, so the terminals and agents a logon run opens do not hand a dead PID to every rig they start later. `--pythonw <path>` picks the interpreter;
 otherwise `uv python find --managed-python --no-project` names it, whose minor-version folder outlives patch
 upgrades. `--detach-console` must come first; rig frees its console before anything else runs. `rig tools install`
 takes the same two options for the dashboard's and the collector's logon tasks.
@@ -91,6 +116,7 @@ A run takes its jobs in registry order, one at a time:
 |:----|:---------|:--------|:-------------|
 | `restore` | logon | every run | `workspace restore --defer-logon-commands` against the plan |
 | `claude-sessions` | logon | every run, flag `claude-session-restore` | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
+| `chrome-relieve` | tick | every run | `chrome-tabs relieve --unattended`: close the lowest-tier tabs when free memory is at or below 20%, back to 30% (macOS; a no-op elsewhere) |
 | `chrome-organise` | tick | every run | `chrome-tabs organise --unattended`, waiting up to 10 minutes for an idle machine |
 | `align` | tick | every run, idle 3 min | `workspace align`: put open plan windows back on their desktop and slot, launching nothing |
 | `estate-sync` | logon, tick | daily | `estate sync`: fetch and prune every clone under the code root (`C:\code`: personal, the org and work folders, external) |
@@ -114,7 +140,9 @@ A run takes its jobs in registry order, one at a time:
   `worktree-reclaim` and `workspace-maintain` run the work workspace repo's own
   CLI, and are registered only when `tools.estate.workspace_repo` in
   `~/.workspace/config.json` names that checkout (a folder under the code root, or
-  a path). Without it, those two jobs are not listed at all.
+  a path). Without it, those two jobs are not listed at all. `restore` and `align`
+  place windows through the Windows desktop API, so they are registered only on
+  Windows; on macOS and Linux they are not listed.
 - **Isolation.** Each job is a subprocess with no console window and its own
   timeout. A failing or hung job does not stop the jobs after it.
 - **Idle-gated jobs.** A job with `idle_minutes` is skipped, with no outcome

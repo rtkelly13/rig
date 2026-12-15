@@ -15,7 +15,10 @@ namespace Rig.Cli.Image;
 /// <param name="pin">The release to use; defaults to the one for this machine.</param>
 internal sealed class VtracerTool(IProc proc, string folder, Func<Uri, CancellationToken, Task<byte[]>> download, VtracerPin? pin = null) : IVtracer
 {
+    private const int StartAttempts = 5;
+
     private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan StartRetryDelay = TimeSpan.FromMilliseconds(200);
 
     /// <summary>Downloads with an <see cref="HttpClient"/>.</summary>
     public static async Task<byte[]> Fetch(Uri url, CancellationToken cancellationToken)
@@ -33,7 +36,7 @@ internal sealed class VtracerTool(IProc proc, string folder, Func<Uri, Cancellat
         try
         {
             string[] argv = [binary, .. config.Arguments(Path.GetFullPath(referencePath), output)];
-            var ran = await proc.RunAsync(new ProcRequest(argv) { Timeout = RunTimeout }, cancellationToken).ConfigureAwait(false);
+            var ran = await RunAsync(argv, binary, cancellationToken).ConfigureAwait(false);
             if (!ran.Ok)
             {
                 throw new InvalidOperationException($"expected vtracer to exit 0, found {ran.Code}: {ran.Err.Trim()}");
@@ -45,6 +48,22 @@ internal sealed class VtracerTool(IProc proc, string folder, Func<Uri, Cancellat
         {
             File.Delete(output);
         }
+    }
+
+    // A binary written a moment ago can refuse to start with ETXTBSY: a process forked elsewhere in this one, such as a parallel
+    // test, can still hold the write handle until it execs. That surfaces as 127 although the file is there, so the run is
+    // retried a few times before the failure stands.
+    private async Task<Ran> RunAsync(string[] argv, string binary, CancellationToken cancellationToken)
+    {
+        var request = new ProcRequest(argv) { Timeout = RunTimeout };
+        var ran = await proc.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        for (var attempt = 1; attempt < StartAttempts && ran.Code == Ran.NotFound && File.Exists(binary); attempt++)
+        {
+            await Task.Delay(StartRetryDelay, cancellationToken).ConfigureAwait(false);
+            ran = await proc.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        return ran;
     }
 
     private async Task<string> EnsureBinaryAsync(CancellationToken cancellationToken)
