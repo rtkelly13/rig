@@ -63,6 +63,9 @@ public sealed class TriageInbox : IDisposable
         return Rows(entries, await SignalsAsync(cancellationToken).ConfigureAwait(false));
     }
 
+    /// <summary>How far the running refresh has got; null when none is running.</summary>
+    public RefreshProgress? Progress => _service.Progress;
+
     /// <summary>Observes one selected item once, then answers the queue again.</summary>
     /// <param name="repo">Repository slug.</param>
     /// <param name="number">PR or issue number.</param>

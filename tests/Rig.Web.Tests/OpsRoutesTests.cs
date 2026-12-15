@@ -60,6 +60,16 @@ public sealed class OpsRoutesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refresh_progress_is_null_when_no_refresh_is_running()
+    {
+        using var response = await _client.GetAsync(new Uri("/api/triage/refresh", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Null(body["progress"]);
+    }
+
+    [Fact]
     public async Task Triage_refresh_watch_and_interact_answer_the_queue_again()
     {
         _harness.Source.Items = [Item(1, "pr", "Refresh me", priority: 1, readiness: 0, head: new string('a', 40))];

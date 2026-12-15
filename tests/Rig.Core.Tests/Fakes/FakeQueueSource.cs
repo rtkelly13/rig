@@ -39,9 +39,14 @@ public sealed class FakeQueueSource : IQueueSource
         return Task.FromResult(Discussions.GetValueOrDefault(item.Reference, []));
     }
 
+    // A refresh reads several repositories at once.
     private void Call(string operation)
     {
-        Calls.Add(operation);
+        lock (Calls)
+        {
+            Calls.Add(operation);
+        }
+
         if (operation == FailAt)
         {
             throw new InvalidDataException("GitHub unavailable");

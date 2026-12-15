@@ -11,6 +11,7 @@ namespace Rig.Web;
 /// | route | answer |
 /// |---|---|
 /// | <c>GET /api/triage</c> | <see cref="TriageAnswer"/> |
+/// | <c>GET /api/triage/refresh</c> | <see cref="RefreshStatus"/>, how far a running refresh has got |
 /// | <c>POST /api/triage/refresh</c> | <see cref="TriageAnswer"/>, after refreshing every managed repository |
 /// | <c>POST /api/triage/watch</c> | <see cref="TriageAnswer"/>, after observing <c>{"repo", "number"}</c> once |
 /// | <c>POST /api/triage/interact</c> | <see cref="TriageAnswer"/>, after recording an interaction |
@@ -30,6 +31,8 @@ internal static class TriageRoutes
     {
         routes.MapGet(Prefix, Handler(context => OpsJson.Run(async () =>
             OpsJson.Ok(context, Answer(await inbox.EntriesAsync(context.RequestAborted).ConfigureAwait(false), inbox)))));
+        routes.MapGet($"{Prefix}/refresh", Handler(context => OpsJson.Run(() =>
+            Task.FromResult(OpsJson.Ok(context, new RefreshStatus(inbox.Progress))))));
         routes.MapPost($"{Prefix}/refresh", Handler(context => OpsJson.Run(async () =>
         {
             _ = await OpsJson.BodyAsync(context).ConfigureAwait(false);
@@ -62,3 +65,7 @@ internal static class TriageRoutes
 /// <param name="Entries">Every tracked item, in the versioned order.</param>
 /// <param name="QueuePath">The Markdown projection the queue was exported to.</param>
 public sealed record TriageAnswer(IReadOnlyList<TriageEntry> Entries, string QueuePath);
+
+/// <summary>The answer to <c>GET /api/triage/refresh</c>.</summary>
+/// <param name="Progress">How far the running refresh has got; null when none is running.</param>
+public sealed record RefreshStatus(RefreshProgress? Progress);

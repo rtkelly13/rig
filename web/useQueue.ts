@@ -18,6 +18,19 @@ async function request(path: string, body?: object, signal?: AbortSignal): Promi
   return result;
 }
 
+export interface RefreshProgress {
+  done: number;
+  total: number;
+  seconds: number;
+}
+
+async function progress(): Promise<{ done: number; total: number } | null> {
+  const response = await fetch('/api/triage/refresh');
+  if (!response.ok) return null;
+  const result: { progress: { done: number; total: number } | null } = await response.json();
+  return result.progress;
+}
+
 export function useQueue() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -26,6 +39,7 @@ export function useQueue() {
   const [notice, setNotice] = useState('');
   const [checked, setChecked] = useState('');
   const [checkedScope, setCheckedScope] = useState('selected');
+  const [refreshing, setRefreshing] = useState<RefreshProgress | null>(null);
   const busy = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -51,6 +65,26 @@ export function useQueue() {
     setPending(path);
     setError('');
     setNotice('');
+    const started = Date.now();
+    const poll =
+      path === '/refresh'
+        ? window.setInterval(() => {
+            progress()
+              .then((latest) => {
+                if (!mounted.current) return;
+                const seconds = Math.round((Date.now() - started) / 1000);
+                setRefreshing((current) => ({
+                  done: latest?.done ?? current?.done ?? 0,
+                  total: latest?.total ?? current?.total ?? 0,
+                  seconds,
+                }));
+              })
+              .catch(() => {
+                /* The refresh's own answer reports failures. */
+              });
+          }, 1000)
+        : 0;
+    if (poll) setRefreshing({ done: 0, total: 0, seconds: 0 });
     try {
       const data = await request(path, body);
       if (mounted.current) {
@@ -73,10 +107,14 @@ export function useQueue() {
       }
       return false;
     } finally {
+      window.clearInterval(poll);
       busy.current = false;
-      if (mounted.current) setPending('');
+      if (mounted.current) {
+        setPending('');
+        setRefreshing(null);
+      }
     }
   }, []);
-  return { entries, loading, pending, error, notice, checked, checkedScope, perform };
+  return { entries, loading, pending, refreshing, error, notice, checked, checkedScope, perform };
 }
 export type QueueState = ReturnType<typeof useQueue>;

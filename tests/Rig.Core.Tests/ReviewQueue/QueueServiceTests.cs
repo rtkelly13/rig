@@ -29,7 +29,28 @@ public sealed class QueueServiceTests : IDisposable
         Assert.Equal("Original", Assert.Single(Store.Read()).Item.Title);
         Assert.Single(Store.Read()[0].Events);
         Assert.Equal(before, await File.ReadAllBytesAsync(Output, TestContext.Current.CancellationToken));
-        Assert.Equal(["repositories:managed.json", "fetch:owner/repo:pr", "fetch:owner/repo:issue", "fetch:owner/failure:pr"], _source.Calls);
+        Assert.Equal("repositories:managed.json", _source.Calls[0]);
+        Assert.Contains("fetch:owner/failure:pr", _source.Calls);
+        Assert.DoesNotContain("fetch:owner/failure:issue", _source.Calls);
+        Assert.Null(service.Progress);
+    }
+
+    [Fact]
+    public async Task Repositories_are_read_concurrently_and_every_one_is_kept()
+    {
+        _source.Repos.Clear();
+        foreach (var index in Enumerable.Range(1, 9))
+        {
+            _source.Repos.Add($"owner/repo{index}");
+            _source.Items.Add(Item() with { Repo = $"owner/repo{index}", Number = index });
+        }
+
+        using var service = Service;
+        var entries = await service.RefreshAsync("managed.json", TestContext.Current.CancellationToken);
+
+        Assert.Equal(9, entries.Count);
+        Assert.Equal(18, _source.Calls.Count(call => call.StartsWith("fetch:", StringComparison.Ordinal)));
+        Assert.Null(service.Progress);
     }
 
     [Fact]

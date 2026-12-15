@@ -8,6 +8,11 @@ public sealed class QueueService(QueueStore store, IQueueSource source, string o
 {
     private static readonly string[] Kinds = ["pr", "issue"];
     private readonly SemaphoreSlim _serial = new(1, 1);
+    private int _done;
+    private int _total;
+
+    /// <summary>How many GitHub reads a refresh runs at once.</summary>
+    public const int Concurrency = 4;
 
     /// <inheritdoc/>
     public void Dispose() => _serial.Dispose();
@@ -21,39 +26,42 @@ public sealed class QueueService(QueueStore store, IQueueSource source, string o
             // Initialize the database before observing, as the previous command did.
             store.Read();
             var repos = source.Repositories(registry);
-            var items = new List<QueueItem>();
-            foreach (var repo in repos)
+            Interlocked.Exchange(ref _done, 0);
+            Volatile.Write(ref _total, repos.Count);
+            var fetched = new IReadOnlyList<QueueItem>[repos.Count];
+            await Bounded(repos.Count, async (index, token) =>
             {
+                var found = new List<QueueItem>();
                 foreach (var kind in Kinds)
                 {
-                    foreach (var item in await source.FetchAsync(repo, kind, cancellationToken).ConfigureAwait(false))
-                    {
-                        items.Add(item);
-                    }
+                    found.AddRange(await source.FetchAsync(repos[index], kind, token).ConfigureAwait(false));
                 }
-            }
 
-            var found = items.Select(item => item.Reference).ToHashSet(StringComparer.Ordinal);
+                fetched[index] = found;
+                Interlocked.Increment(ref _done);
+            }, cancellationToken).ConfigureAwait(false);
+            var items = fetched.SelectMany(found => found).ToList();
+
+            var references = items.Select(item => item.Reference).ToHashSet(StringComparer.Ordinal);
             var previous = store.Read();
-            foreach (var entry in previous)
-            {
-                if (!repos.Contains(entry.Item.Repo, StringComparer.Ordinal) && entry.Item.InScope)
-                {
-                    items.Add(entry.Item with { InScope = false });
-                }
-                else if (repos.Contains(entry.Item.Repo, StringComparer.Ordinal) && entry.Item.State == "OPEN" && !found.Contains(entry.Item.Reference))
-                {
-                    items.Add(await source.ObserveAsync(entry.Item, cancellationToken).ConfigureAwait(false));
-                }
-            }
+            items.AddRange(previous
+                .Where(entry => !repos.Contains(entry.Item.Repo, StringComparer.Ordinal) && entry.Item.InScope)
+                .Select(entry => entry.Item with { InScope = false }));
+            var missing = previous
+                .Where(entry => repos.Contains(entry.Item.Repo, StringComparer.Ordinal) && entry.Item.State == "OPEN" && !references.Contains(entry.Item.Reference))
+                .Select(entry => entry.Item)
+                .ToList();
+            var observed = new QueueItem[missing.Count];
+            await Bounded(missing.Count, async (index, token) =>
+                observed[index] = await source.ObserveAsync(missing[index], token).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            items.AddRange(observed);
 
             var retained = previous.Where(entry => entry.Events.Any(e => e.Action is "archived" or "reviewed" or "changes_requested"))
                 .Select(entry => entry.Item.Reference).ToHashSet(StringComparer.Ordinal);
-            var discussions = new List<DiscussionImport>();
-            foreach (var item in items.Where(item => item.InScope && retained.Contains(item.Reference)))
-            {
-                discussions.Add(new DiscussionImport(item, await source.ActivityAsync(item, cancellationToken).ConfigureAwait(false)));
-            }
+            var active = items.Where(item => item.InScope && retained.Contains(item.Reference)).ToList();
+            var discussions = new DiscussionImport[active.Count];
+            await Bounded(active.Count, async (index, token) =>
+                discussions[index] = new DiscussionImport(active[index], await source.ActivityAsync(active[index], token).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
             store.Update(writer =>
@@ -68,9 +76,20 @@ public sealed class QueueService(QueueStore store, IQueueSource source, string o
         }
         finally
         {
+            Volatile.Write(ref _total, 0);
             _serial.Release();
         }
     }
+
+    /// <summary>How far the running refresh has got through its repositories; null when none is running.</summary>
+    public RefreshProgress? Progress => Volatile.Read(ref _total) is > 0 and var total ? new RefreshProgress(Volatile.Read(ref _done), total) : null;
+
+    // GitHub's secondary limits punish bursts, so reads overlap only a few at a time.
+    private static Task Bounded(int count, Func<int, CancellationToken, ValueTask> body, CancellationToken cancellationToken) =>
+        Parallel.ForEachAsync(
+            Enumerable.Range(0, count),
+            new ParallelOptions { MaxDegreeOfParallelism = Concurrency, CancellationToken = cancellationToken },
+            body);
 
     /// <summary>One bounded observation of a selected item; callers own the polling lifecycle.</summary>
     public async Task<QueueItem> WatchAsync(string repo, int number, CancellationToken cancellationToken = default)

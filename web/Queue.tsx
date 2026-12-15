@@ -4,7 +4,7 @@ import { filterEntries, inView, readiness, ref } from './model';
 import type { Entry } from './model';
 import { itemUrl, navigate, queueUrl as queuePath, updateQuery } from './router';
 import type { QueueView, Route } from './router';
-import type { QueueState } from './useQueue';
+import type { QueueState, RefreshProgress } from './useQueue';
 import { Detail } from './Detail';
 import { Icon } from './Icon';
 import { QueueFilters } from './QueueFilters';
@@ -21,6 +21,11 @@ const titles: Record<QueueView, string> = {
   done: 'Done',
   history: 'History',
 };
+function refreshLabel({ done, total, seconds }: RefreshProgress) {
+  const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  return total ? `Refreshing ${done}/${total} repos · ${elapsed}` : `Refreshing… ${elapsed}`;
+}
+
 export function Queue({ route, state }: { route: Route; state: QueueState }) {
   const columns = useRef<HTMLDivElement>(null);
   const [actualWidth, setActualWidth] = useState(320);
@@ -225,13 +230,12 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           size="sm"
           variant="inverse"
           className="quiet-button workspace-refresh"
-          pending={state.pending === '/refresh'}
-          pendingLabel="Refreshing managed repositories"
-          disabled={Boolean(state.pending && state.pending !== '/refresh')}
+          aria-busy={state.refreshing !== null}
+          disabled={Boolean(state.pending)}
           onClick={() => state.perform('/refresh', {}, 'All managed repositories refreshed.')}
         >
           <Icon name="refresh" />
-          Refresh estate
+          {state.refreshing ? refreshLabel(state.refreshing) : 'Refresh estate'}
         </Button>
       </div>
       {state.error ? (
