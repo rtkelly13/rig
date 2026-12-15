@@ -299,7 +299,8 @@
         "Lake.NET",
         "mermaid-toolkit",
         "oxbow",
-        "matchmark"
+        "matchmark",
+        "design-system-samples"
       ]
     },
     "rtkelly_labs_derived": {

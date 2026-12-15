@@ -57,6 +57,7 @@ the app moves, its tabs stay ungrouped.
 | design-system | 8100–8109 | 8100 Storybook, 8101 site dev, 8102 site start, 8103 Playwright Storybook, 8104 serve-deploy (rtkelly-labs/design-system#435) |
 | blog | 8110–8119 | 8110 `next dev`, 8111 Storybook, 8112 `next start` and Playwright, 8113 docker-compose (rtkelly13/blog#190) |
 | docs | 8120–8129 | 8120 `next dev`, 8121 `next start` (rtkelly-labs/docs#11) |
+| design-system-samples | 8130–8139 | 8130 blind-trial judge, 8131 `next dev`, 8132 static `out/`, 8133–8138 variants under trial |
 
 Blog and design-system Storybooks both used 6006, and blog and docs both used
 3000, so those ports can name no repo and stay unclaimed.
