@@ -72,15 +72,21 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
     {
         var configDir = Path.GetDirectoryName(host.ManagedProjectsFile) ?? string.Empty;
         var manifest = string.IsNullOrEmpty(config) ? Path.Join(configDir, AutomationManifest.FileName) : Path.GetFullPath(config);
-        var checkout = Path.GetDirectoryName(Path.GetDirectoryName(manifest)) ?? string.Empty;
+        var rig = Slashes(Path.GetDirectoryName(Path.GetDirectoryName(manifest)) ?? string.Empty);
+        var personal = Slashes(PathResolution.Resolve(host.PersonalDir));
+        var privateManifest = MachineConfig.PrivateAutomations(host.MachineConfigFile) is { } named
+            ? Expand(named.Replace("{personal}", personal, StringComparison.Ordinal))
+            : null;
         IReadOnlyList<AutomationSpec> all;
         try
         {
-            all = AutomationManifest.Load(manifest);
+            all = privateManifest is null
+                ? AutomationManifest.Load(manifest)
+                : AutomationManifest.Combine(AutomationManifest.Load(manifest), AutomationManifest.Load(privateManifest));
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            await orca.Error.WriteLineAsync($"Cannot read {manifest}: {e.Message}").ConfigureAwait(false);
+            await orca.Error.WriteLineAsync($"Cannot read {manifest}{(privateManifest is null ? string.Empty : " with " + privateManifest)}: {e.Message}").ConfigureAwait(false);
             return 2;
         }
 
@@ -92,10 +98,35 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         }
 
         var role = MachineConfig.Role(host.MachineConfigFile) ?? MachineRole.Personal;
-        var personal = PathResolution.Resolve(host.PersonalDir).Replace('\\', '/');
-        var wanted = specs
-            .Select(s => (s with { WorkspacePath = s.WorkspacePath.Replace("{personal}", personal, StringComparison.Ordinal) }, AutomationManifest.Prompt(s, checkout)))
-            .ToList();
+        var knowledge = MachineConfig.Knowledge(host.MachineConfigFile);
+        if (knowledge is null && specs.Any(s => s.Roles.Contains(role)))
+        {
+            await orca.Error.WriteLineAsync(
+                $"No knowledge source for the automations' policies: set {MachineConfig.KnowledgeKey} (checkout, branch, folder) "
+                + "in the machine config.").ConfigureAwait(false);
+            return 2;
+        }
+
+        var context = new AutomationContext(
+            rig,
+            personal,
+            knowledge is null ? string.Empty : Slashes(Expand(knowledge.Checkout.Replace("{personal}", personal, StringComparison.Ordinal))),
+            knowledge?.Branch ?? "main",
+            knowledge?.Folder.Replace('\\', '/') ?? string.Empty);
+        List<(AutomationSpec, string)> wanted = [];
+        try
+        {
+            // Another role's automations are skipped without calling Orca, so their prompts are never rendered.
+            wanted.AddRange(specs.Select(s => s.Roles.Contains(role)
+                ? (s with { WorkspacePath = context.Fill(s.WorkspacePath) }, AutomationManifest.Prompt(s, context))
+                : (s, string.Empty)));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            await orca.Error.WriteLineAsync($"Cannot render a prompt: {e.Message}").ConfigureAwait(false);
+            return 2;
+        }
+
         var reconciler = new AutomationReconciler(instance => new OrcaCliRunner(proc, MachineConfig.OrcaInstance(host.MachineConfigFile, instance) is { } data ? Expand(data) : null));
         var changes = await reconciler.ReconcileAsync(wanted, role, apply, cancellationToken).ConfigureAwait(false);
 
@@ -143,6 +174,8 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         var home = expanded == "~" || expanded.StartsWith("~/", StringComparison.Ordinal) ? Path.Join(host.Home, expanded[1..]) : expanded;
         return Path.GetFullPath(home);
     }
+
+    private static string Slashes(string path) => path.Replace('\\', '/').TrimEnd('/');
 
     private static Option<string?> ConfigOption() => new("--config", "-c") { Description = "Path to orca.json" };
 

@@ -18,9 +18,11 @@ namespace Rig.Core.Orca;
 /// <param name="GraceMinutes">How late a missed run may still start.</param>
 /// <param name="Agent">The Orca agent id, such as <c>claude</c> or <c>codex</c>.</param>
 /// <param name="ReuseSession">Whether a run reuses the previous live session.</param>
-/// <param name="WorkspacePath">The existing checkout it runs in; <c>{personal}</c> is this machine's personal estate folder.</param>
-/// <param name="Bootstrap">The doc, relative to the checkout, whose <c>text</c> block is the prompt.</param>
-/// <param name="PolicyPath">The policy the prompt points at.</param>
+/// <param name="WorkspacePath">
+/// The existing checkout it runs in, default <c>{knowledge}</c>; see <see cref="AutomationContext.Fill"/> for the placeholders.
+/// </param>
+/// <param name="Bootstrap">The doc whose <c>text</c> block is the prompt: relative to the rig checkout, or starting with a placeholder.</param>
+/// <param name="PolicyPath">The policy the prompt points at, relative to the machine's knowledge folder.</param>
 /// <param name="MemoryIssue">The issue the run writes to, or null.</param>
 /// <param name="Enabled">Whether it is switched on.</param>
 public sealed record AutomationSpec(
@@ -39,6 +41,31 @@ public sealed record AutomationSpec(
     string PolicyPath,
     string? MemoryIssue,
     bool Enabled);
+
+/// <summary>
+/// The machine-specific places an automation is rendered against, all with forward slashes and no trailing one. The
+/// committed manifest names none of them, so it is the same on every machine and never names a private repository.
+/// </summary>
+/// <param name="Rig">The rig checkout: where bootstraps are read from and rig commands run.</param>
+/// <param name="Personal">This machine's personal estate folder.</param>
+/// <param name="Knowledge">The checkout policies are read from (<c>tools.automations.knowledge.checkout</c>).</param>
+/// <param name="Branch">The branch of <c>origin</c> a run fetches and pins.</param>
+/// <param name="Folder">The folder within the knowledge repository that policy paths are relative to; empty for its root.</param>
+public sealed record AutomationContext(string Rig, string Personal, string Knowledge, string Branch, string Folder)
+{
+    /// <summary><paramref name="path"/> with <c>{rig}</c>, <c>{personal}</c> and <c>{knowledge}</c> replaced.</summary>
+    public string Fill(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return path
+            .Replace("{rig}", Rig, StringComparison.Ordinal)
+            .Replace("{personal}", Personal, StringComparison.Ordinal)
+            .Replace("{knowledge}", Knowledge, StringComparison.Ordinal);
+    }
+
+    /// <summary>A policy's path within the knowledge repository, as <c>git show</c> takes it.</summary>
+    public string PolicyPath(string policy) => Folder.Length == 0 ? policy : Folder + "/" + policy;
+}
 
 /// <summary>Reads <c>config/orca-automations.json</c> and renders each automation's prompt.</summary>
 public static partial class AutomationManifest
@@ -69,6 +96,17 @@ public static partial class AutomationManifest
             specs.Add(Spec(node as JsonObject ?? throw new InvalidDataException("automations: expected objects")));
         }
 
+        return Combine(specs);
+    }
+
+    /// <summary>
+    /// The automations of several manifests (the committed one and this machine's private one) as one list.
+    /// </summary>
+    /// <exception cref="InvalidDataException">A key, or a name within one Orca instance, appears twice.</exception>
+    public static IReadOnlyList<AutomationSpec> Combine(params IEnumerable<AutomationSpec>[] manifests)
+    {
+        ArgumentNullException.ThrowIfNull(manifests);
+        var specs = manifests.SelectMany(m => m).ToList();
         if (specs.GroupBy(s => s.Key, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } key)
         {
             throw new InvalidDataException($"automations: key \"{key.Key}\" is declared twice");
@@ -83,26 +121,35 @@ public static partial class AutomationManifest
     }
 
     /// <summary>
-    /// The prompt for <paramref name="spec"/>: the single <c>```text</c> block of its bootstrap doc under
-    /// <paramref name="checkout"/>, with <c>{{key}}</c>, <c>{{name}}</c>, <c>{{policy_path}}</c> and <c>{{memory_issue}}</c> filled in.
+    /// The prompt for <paramref name="spec"/> on this machine: the single <c>```text</c> block of its bootstrap doc with
+    /// <c>{{key}}</c>, <c>{{name}}</c>, <c>{{roles}}</c>, <c>{{policy_path}}</c>, <c>{{policy_dir}}</c>, <c>{{memory_issue}}</c>,
+    /// <c>{{knowledge}}</c>, <c>{{branch}}</c> and <c>{{rig}}</c> filled in from it and <paramref name="context"/>.
     /// </summary>
     /// <exception cref="InvalidDataException">The doc has no single text block, or the block names an unknown placeholder.</exception>
-    public static string Prompt(AutomationSpec spec, string checkout)
+    public static string Prompt(AutomationSpec spec, AutomationContext context)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        var doc = File.ReadAllText(Path.Join(checkout, spec.Bootstrap)).ReplaceLineEndings("\n");
+        ArgumentNullException.ThrowIfNull(context);
+        var bootstrap = context.Fill(spec.Bootstrap);
+        var doc = File.ReadAllText(Path.IsPathRooted(bootstrap) ? bootstrap : Path.Join(context.Rig, bootstrap)).ReplaceLineEndings("\n");
         var blocks = TextBlock().Matches(doc);
         if (blocks.Count != 1)
         {
             throw new InvalidDataException($"{spec.Bootstrap}: expected one ```text block, found {blocks.Count}");
         }
 
+        var policy = context.PolicyPath(spec.PolicyPath);
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["key"] = spec.Key,
             ["name"] = spec.Name,
-            ["policy_path"] = spec.PolicyPath,
+            ["roles"] = string.Join(" or ", spec.Roles.Select(MachineConfig.RoleName)),
+            ["policy_path"] = policy,
+            ["policy_dir"] = policy.Contains('/', StringComparison.Ordinal) ? policy[..policy.LastIndexOf('/')] : ".",
             ["memory_issue"] = spec.MemoryIssue ?? "(none)",
+            ["knowledge"] = context.Knowledge,
+            ["branch"] = context.Branch,
+            ["rig"] = context.Rig,
         };
         return Placeholder().Replace(blocks[0].Groups["body"].Value, m =>
             values.TryGetValue(m.Groups["name"].Value, out var value)
@@ -116,7 +163,7 @@ public static partial class AutomationManifest
         var orca = OrcaJson.Object(entry, "orca") ?? throw new InvalidDataException($"{key}.orca: required");
         var trigger = OrcaJson.Object(entry, "trigger") ?? throw new InvalidDataException($"{key}.trigger: required");
         var provider = OrcaJson.Object(entry, "provider") ?? throw new InvalidDataException($"{key}.provider: required");
-        var workspace = OrcaJson.Object(entry, "workspace") ?? throw new InvalidDataException($"{key}.workspace: required");
+        var workspace = OrcaJson.Object(entry, "workspace") ?? [];
         if ((OrcaJson.String(workspace, "mode") ?? "existing") != "existing")
         {
             throw new InvalidDataException($"{key}.workspace.mode: only \"existing\" is supported");
@@ -144,7 +191,7 @@ public static partial class AutomationManifest
             grace is >= 0 and <= 7 * 24 * 60 ? (int)grace : throw new InvalidDataException($"{key}.trigger.missed_run_grace_minutes: must be 0 to 10080"),
             Required(provider, "agent", key + ".provider"),
             OrcaJson.Bool(provider, "reuse_session") ?? false,
-            Required(workspace, "path", key + ".workspace"),
+            OrcaJson.String(workspace, "path") is { Length: > 0 } path ? path : "{knowledge}",
             Required(entry, "bootstrap", key),
             Required(entry, "policy_path", key),
             OrcaJson.String(entry, "memory_issue"),

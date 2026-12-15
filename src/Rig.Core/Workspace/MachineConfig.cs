@@ -14,6 +14,15 @@ public enum MachineRole
 }
 
 /// <summary>
+/// Where this machine's automation policies live: a git checkout, the branch each run fetches, and the folder inside it
+/// that policy paths are relative to. Values are as written in the machine config (unexpanded).
+/// </summary>
+/// <param name="Checkout">The checkout's path; <c>{personal}</c>, <c>%VAR%</c> and a leading <c>~</c> are expanded by the caller.</param>
+/// <param name="Branch">The branch of <c>origin</c> each run fetches and pins.</param>
+/// <param name="Folder">The folder within the repository that policy paths are relative to; empty for its root.</param>
+public sealed record KnowledgeSource(string Checkout, string Branch, string Folder);
+
+/// <summary>
 /// This machine's <c>~/.workspace/config.json</c>: settings that differ between machines. A missing or malformed
 /// file, or a setting of the wrong type, reads as unset. Ported from <c>rig.workspace_config</c>.
 /// </summary>
@@ -27,6 +36,12 @@ public static class MachineConfig
 
     /// <summary>The key mapping Orca instance names to user-data folders.</summary>
     public const string OrcaInstancesKey = "tools.orca.instances";
+
+    /// <summary>Where the automations' knowledge source is set, as shown in messages.</summary>
+    public const string KnowledgeKey = "tools.automations.knowledge";
+
+    /// <summary>Where a private automations manifest is named, as shown in messages.</summary>
+    public const string PrivateAutomationsKey = "tools.automations.manifest";
 
     /// <summary>
     /// <c>tools.estate.skip_repos</c> in <paramref name="path"/>: the managed-project names this machine never clones or
@@ -71,6 +86,22 @@ public static class MachineConfig
             ? folder
             : null;
 
+    /// <summary>
+    /// <c>tools.automations.knowledge</c> in <paramref name="path"/>: the checkout this machine's automation policies are
+    /// read from (<c>checkout</c>, required), the branch to fetch (<c>branch</c>, default <c>main</c>) and the folder policy
+    /// paths are relative to (<c>folder</c>, default the root). Null when unset or without a checkout.
+    /// </summary>
+    public static KnowledgeSource? Knowledge(string path) =>
+        Section(path, "automations")?["knowledge"] is JsonObject knowledge && Text(knowledge, "checkout") is { } checkout
+            ? new(checkout, Text(knowledge, "branch") ?? "main", (Text(knowledge, "folder") ?? string.Empty).Trim('/', '\\'))
+            : null;
+
+    /// <summary>
+    /// <c>tools.automations.manifest</c> in <paramref name="path"/>: a manifest of automations this machine runs that are
+    /// never committed, as written (unexpanded); null when unset.
+    /// </summary>
+    public static string? PrivateAutomations(string path) => Section(path, "automations") is { } automations ? Text(automations, "manifest") : null;
+
     /// <summary>The role <paramref name="name"/> names (<c>personal</c> or <c>work</c>, any case), or null.</summary>
     public static MachineRole? ParseRole(string name) =>
         (name ?? string.Empty).Trim().ToUpperInvariant() switch
@@ -82,6 +113,11 @@ public static class MachineConfig
 
     /// <summary>How config files and reports write <paramref name="role"/>: <c>personal</c> or <c>work</c>.</summary>
     public static string RoleName(MachineRole role) => role == MachineRole.Work ? "work" : "personal";
+
+    private static string? Text(JsonObject parent, string field) =>
+        parent[field] is JsonValue value && value.GetValueKind() == JsonValueKind.String && value.GetValue<string>().Trim() is { Length: > 0 } text
+            ? text
+            : null;
 
     private static JsonObject? Section(string path, string name) =>
         (Read(path) as JsonObject)?["tools"] is JsonObject tools ? tools[name] as JsonObject : null;
