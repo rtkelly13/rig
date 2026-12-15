@@ -20,8 +20,8 @@ rig desktop workspace restore --desktop Work   # restore one desktop in place
   same executable launch in list order and each gets its own window.
 - `window_pid_file` names a JSON file with a `pid` key. Reuse only claims a window
   owned by that pid, and a missing file means the app is not running, so restore
-  launches it. Orca entries use their profile's
-  `orca-runtime.json`, since every Orca window is `Orca.exe` titled "Orca".
+  launches it. The Work desktop's two Orca entries use each profile's
+  `orca-runtime.json`, since both windows are `Orca.exe` titled "Orca".
 - Terminal entries launch through `wt.exe` with an explicit starting directory and
   an encoded PowerShell command, which avoids extra tabs and quoting problems at sign-in.
 - `--defer-logon-commands` is for the sign-in run only. It opens terminals marked
@@ -37,7 +37,7 @@ rig desktop workspace restore --desktop Work   # restore one desktop in place
   runs over 15 seconds (90 for a desktop) is logged as `Slow step:` when it ends. A
   closing `Step timings:` line lists every phase.
 - Before inventorying windows, restore applies or waits out a staged Warp update.
-  A plan that launches no Warp window, such as the machine plan while `personal-desktop` is off, skips
+  A plan that launches no Warp window, for example with `warp-terminals` off, skips
   the check.
 - The same phase installs a staged Orca update while no Orca is running, so the
   restore then launches both Orca profiles on the new build. With Orca running it
