@@ -246,6 +246,7 @@
     {"Id": "cs:repo-governance vercel-gating","Capability": "repo-governance vercel-gating","Owner": "cs:repo-governance vercel-gating","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance vercel-projects","Capability": "repo-governance vercel-projects","Owner": "cs:repo-governance vercel-projects","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:repo-governance verify-pr-checks","Capability": "repo-governance verify-pr-checks","Owner": "cs:repo-governance verify-pr-checks","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:repo-governance vision-audit","Capability": "repo-governance vision-audit","Owner": "cs:repo-governance vision-audit","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:runtime","Capability": "runtime","Owner": "cs:runtime","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:runtime accessibility","Capability": "runtime accessibility","Owner": "cs:runtime accessibility","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:runtime doctor","Capability": "runtime doctor","Owner": "cs:runtime doctor","Platforms": ["linux","macos","windows"],"AliasTo": null},
