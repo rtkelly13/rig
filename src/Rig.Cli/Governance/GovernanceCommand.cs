@@ -56,6 +56,7 @@ internal sealed partial class GovernanceCommand(
     {
         var governance = new Command("repo-governance", Description);
         governance.Subcommands.Add(AgentsAudit());
+        governance.Subcommands.Add(VisionAuditCommand());
         governance.Subcommands.Add(Plan());
         governance.Subcommands.Add(SyncLabels());
         governance.Subcommands.Add(Environments());
