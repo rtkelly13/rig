@@ -162,6 +162,7 @@ public sealed class RepoPoliciesTests : IDisposable
         Assert.Contains("ci", CheckNames.DiscoverPrCheckNames(Checkout).Keys);
         Assert.Equal(["ci", "regression"], Shipped.RequiredChecks("rtkelly-labs/design-system"));
         Assert.Equal(["build"], Shipped.RequiredChecks("docs"));
+        Assert.Equal(["ci"], Shipped.RequiredChecks("rtkelly-labs/foundations"));
     }
 
     [Fact]
@@ -186,7 +187,7 @@ public sealed class RepoPoliciesTests : IDisposable
     [Fact]
     public void The_checked_in_labs_profile_governs_the_org_and_exempts_the_demos()
     {
-        Assert.Superset(new HashSet<string>([".github", "design-system", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("rtkelly-labs").ToHashSet());
+        Assert.Superset(new HashSet<string>([".github", "design-system", "foundations", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("rtkelly-labs").ToHashSet());
         Assert.Equal("rtkelly-labs", Shipped.CopyrightHolder("design-system"));
         foreach (var demo in new[] { "MySQLEFConcurrencyBug", "AWSBatch-MapReduce" })
         {
