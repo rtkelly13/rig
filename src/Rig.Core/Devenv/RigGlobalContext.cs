@@ -1,3 +1,5 @@
+using Rig.Core.Workspace;
+
 namespace Rig.Core.Devenv;
 
 /// <summary>What writing a marker-managed rules file would do.</summary>
@@ -43,6 +45,21 @@ public static class RigGlobalContext
         """;
 
     /// <summary>
+    /// Why a factory machine does not use the <c>gh</c> login. Appended to <see cref="ManagedBlock"/> and to the
+    /// estate rules only when this machine's role is <see cref="MachineRole.Factory"/>. A personal machine keeps that login.
+    /// </summary>
+    public const string FactoryGitHub =
+        "This machine is the software factory. A bare `gh` command uses the human login stored in `gh auth`, so it acts as a person. "
+        + "GitHub calls go through `rig factory gh --account <login> -- …`. The installation token is for that one process, "
+        + "is reused while more than five minutes remain, is never printed, and is never written into `gh auth`.";
+
+    /// <summary>The harness block. A factory machine gets <see cref="FactoryGitHub"/>; every other role gets <see cref="ManagedBlock"/> alone.</summary>
+    public static string Block(MachineRole role) =>
+        role == MachineRole.Factory
+            ? ManagedBlock.TrimEnd('\n') + "\n- **GitHub identity**: " + FactoryGitHub + "\n"
+            : ManagedBlock;
+
+    /// <summary>
     /// Codex's global instructions under <paramref name="home"/>: <c>~/.codex/AGENTS.md</c>, which Codex loads before
     /// any project <c>AGENTS.md</c> (an <c>AGENTS.override.md</c> beside it would replace it).
     /// </summary>
@@ -59,16 +76,17 @@ public static class RigGlobalContext
         Edit outside the markers — content there is preserved across runs.
         """;
 
-    /// <summary>The managed block, marker-wrapped with trailing newline.</summary>
-    public static string Render() => $"{Begin}\n{ManagedBlock.ReplaceLineEndings("\n").TrimEnd('\n')}\n{End}\n";
+    /// <summary>The managed block for <paramref name="role"/>, marker-wrapped with a trailing newline.</summary>
+    public static string Render(MachineRole role = MachineRole.Unset) =>
+        $"{Begin}\n{Block(role).ReplaceLineEndings("\n").TrimEnd('\n')}\n{End}\n";
 
     /// <summary>
-    /// Splices the managed block into <paramref name="existing"/>, or starts a new file when null with optional <paramref name="header"/>.
-    /// Preserves everything outside the markers.
+    /// Splices the managed block for <paramref name="role"/> into <paramref name="existing"/>, or starts a new file when null
+    /// with optional <paramref name="header"/>. Preserves everything outside the markers.
     /// </summary>
-    public static ManagedRulesMerge Merge(string? existing, string? header = null)
+    public static ManagedRulesMerge Merge(string? existing, string? header = null, MachineRole role = MachineRole.Unset)
     {
-        var block = Render();
+        var block = Render(role);
         if (existing is null)
         {
             var content = string.IsNullOrWhiteSpace(header)

@@ -1,4 +1,5 @@
 using Rig.Core.Devenv;
+using Rig.Core.Workspace;
 
 namespace Rig.Core.Tests.Devenv;
 
@@ -41,6 +42,19 @@ public sealed class ClaudeRulesTests
 
         Assert.Equal(ClaudeRulesAction.Updated, merge.Action);
         Assert.Equal(before + ClaudeRules.Render() + "\n## Personal Note\n\nNote text\n", merge.Content);
+    }
+
+    [Fact]
+    public void A_factory_machine_adds_why_bare_gh_is_the_wrong_identity()
+    {
+        var personal = ClaudeRules.Merge(null, MachineRole.Personal);
+        var factory = ClaudeRules.Merge(null, MachineRole.Factory);
+
+        Assert.Equal(ClaudeRulesAction.Created, factory.Action);
+        Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, personal.Content, StringComparison.Ordinal);
+        Assert.Contains("- **GitHub identity**: " + RigGlobalContext.FactoryGitHub, factory.Content, StringComparison.Ordinal);
+        Assert.Equal(ClaudeRulesAction.Updated, ClaudeRules.Merge(personal.Content, MachineRole.Factory).Action);
+        Assert.Equal(new ClaudeRulesMerge(factory.Content, ClaudeRulesAction.Unchanged), ClaudeRules.Merge(factory.Content, MachineRole.Factory));
     }
 
     [Fact]

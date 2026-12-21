@@ -3,10 +3,12 @@ using Rig.Cli.Devenv;
 using Rig.Core.Devenv;
 using Rig.Core.Layout;
 using Rig.Core.Roots;
+using Rig.Core.Storage;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Devenv;
 using Rig.Core.Tests.Fakes;
 using Rig.Core.Tests.Policy;
+using Rig.Core.Workspace;
 
 namespace Rig.Cli.Tests.Devenv;
 
@@ -29,9 +31,9 @@ public sealed class DevenvCommandTests : IDisposable
 
     private string Hook => SessionLedger.HookPath(_home.Path);
 
-    private Command Build(TextWriter output, TextWriter error, string? policy = null) =>
+    private Command Build(TextWriter output, TextWriter error, string? policy = null, string? roleDb = null) =>
         new DevenvCommand(
-            new DevenvHost(Path.Join(_home.Path, "not-this-home"), policy ?? PolicyFiles.Real, false, Checkout, Path.Join(_home.Path, "not-this-root"), "/bin/zsh", p => p == "claude" ? "/bin/claude" : null),
+            new DevenvHost(Path.Join(_home.Path, "not-this-home"), policy ?? PolicyFiles.Real, false, Checkout, Path.Join(_home.Path, "not-this-root"), "/bin/zsh", p => p == "claude" ? "/bin/claude" : null, RoleDb: roleDb),
             _server.Plugins,
             _fonts.Fonts,
             _proc,
@@ -45,11 +47,11 @@ public sealed class DevenvCommandTests : IDisposable
     private async Task<(int Code, string Out, string Err)> RunWithAsync(string? policy, params string[] args) =>
         await InvokeAsync(policy, ["claude", .. args]);
 
-    private async Task<(int Code, string Out, string Err)> InvokeAsync(string? policy, string[] args)
+    private async Task<(int Code, string Out, string Err)> InvokeAsync(string? policy, string[] args, string? roleDb = null)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        var code = await Build(output, error, policy)
+        var code = await Build(output, error, policy, roleDb)
             .Parse([.. args, "--home", _home.Path])
             .InvokeAsync(new InvocationConfiguration { Output = output, Error = error }, TestContext.Current.CancellationToken);
         return (code, output.ToString().ReplaceLineEndings("\n"), error.ToString().ReplaceLineEndings("\n"));
@@ -314,6 +316,47 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.StartsWith("Failed to write estate rules: ", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_factory_machine_tells_each_harness_why_bare_gh_is_the_wrong_identity()
+    {
+        var db = Path.Join(_home.Path, "rig.db");
+        LocalMachine.SetRole(db, MachineRole.Factory, TimeProvider.System);
+
+        foreach (var (command, path) in new (string Command, string Path)[]
+        {
+            ("claude", ClaudeRules.FilePath(_home.Path)),
+            ("agy", AgyRules.FilePath(_home.Path)),
+            ("codex", RigGlobalContext.CodexPath(_home.Path)),
+            ("opencode", RigGlobalContext.OpencodePath(_home.Path)),
+        })
+        {
+            var (code, _, error) = await InvokeAsync(null, [command], db);
+            Assert.Equal(0, code);
+            Assert.Empty(error);
+            Assert.Contains(RigGlobalContext.FactoryGitHub, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        }
+
+        var rules = Path.Join(_home.Path, "code", "personal");
+        _ = Directory.CreateDirectory(rules);
+        var (estate, _, estateError) = await InvokeAsync(null, ["estate-rules"], db);
+        Assert.Equal(0, estate);
+        Assert.Empty(estateError);
+        Assert.Contains(RigGlobalContext.FactoryGitHub, await File.ReadAllTextAsync(Path.Join(rules, "AGENTS.md"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_personal_machine_keeps_the_gh_login_out_of_the_factory_sentence()
+    {
+        var db = Path.Join(_home.Path, "rig.db");
+        LocalMachine.SetRole(db, MachineRole.Personal, TimeProvider.System);
+
+        var (code, _, error) = await InvokeAsync(null, ["claude"], db);
+
+        Assert.Equal(0, code);
+        Assert.Empty(error);
+        Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, await File.ReadAllTextAsync(ClaudeRules.FilePath(_home.Path), TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     [Fact]

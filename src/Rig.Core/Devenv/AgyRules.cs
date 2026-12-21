@@ -1,3 +1,5 @@
+using Rig.Core.Workspace;
+
 namespace Rig.Core.Devenv;
 
 /// <summary>What writing the AGY (Antigravity) global context would do.</summary>
@@ -37,16 +39,16 @@ public static class AgyRules
     /// <summary>Default file path under <paramref name="home"/>: <c>~/.gemini/GEMINI.md</c>.</summary>
     public static string FilePath(string home) => Path.Join(home, ".gemini", "GEMINI.md");
 
-    /// <summary>The managed block, marker-wrapped with trailing newline.</summary>
-    public static string Render() => RigGlobalContext.Render();
+    /// <summary>The managed block for <paramref name="role"/>, marker-wrapped with a trailing newline.</summary>
+    public static string Render(MachineRole role = MachineRole.Unset) => RigGlobalContext.Render(role);
 
     /// <summary>
-    /// Splices the managed block into <paramref name="existing"/>, or starts a new file when null.
-    /// Preserves everything outside the markers.
+    /// Splices the managed block for <paramref name="role"/> into <paramref name="existing"/>, or starts a new file when null.
+    /// Preserves everything outside the markers. A personal or unset role omits the factory GitHub sentence.
     /// </summary>
-    public static AgyRulesMerge Merge(string? existing)
+    public static AgyRulesMerge Merge(string? existing, MachineRole role = MachineRole.Unset)
     {
-        var result = RigGlobalContext.Merge(existing);
+        var result = RigGlobalContext.Merge(existing, role: role);
         return new AgyRulesMerge(result.Content, (AgyRulesAction)result.Action);
     }
 }

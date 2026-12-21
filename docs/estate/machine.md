@@ -52,6 +52,8 @@ key file is. A leading `~` is the home directory. The key itself stays a mode `6
 any checkout and outside `~/.rig/`. The token cache is `tokens/<login>.json` beside that key, also
 mode `600`. Neither file is written into `machine.json`.
 
+On a factory machine, `rig devenv claude`, `rig devenv codex`, `rig devenv opencode`, and `rig devenv agy` add one sentence to the managed block they already write for each harness. Grok reads the Claude file. The estate `AGENTS.md` gets the same sentence. It says a bare `gh` command uses the human login in `gh auth`, so GitHub calls go through `rig factory gh --account <login> -- …`. The token is for that one process, is never printed, and is never written into `gh auth`. A personal or unset machine does not get the sentence, and keeps the `gh` login. Cursor has no global rules file in this set.
+
 `rig factory doctor` reads the role and, on a factory machine, the key. It never opens the key.
 `rig factory token --account <login>` mints an installation token and prints whether it was fresh
 or minted and when it expires. A token with more than five minutes left is reused and the key
