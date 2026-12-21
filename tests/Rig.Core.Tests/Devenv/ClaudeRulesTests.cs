@@ -1,5 +1,5 @@
 using Rig.Core.Devenv;
-using Rig.Core.Workspace;
+using Rig.Core.Storage;
 
 namespace Rig.Core.Tests.Devenv;
 

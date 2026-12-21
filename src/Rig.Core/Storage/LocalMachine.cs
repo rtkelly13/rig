@@ -1,6 +1,5 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
-using Rig.Core.Workspace;
 
 namespace Rig.Core.Storage;
 

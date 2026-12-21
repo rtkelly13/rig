@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Rig.Core.Storage;
 using Rig.Core.Text;
 
 namespace Rig.Core.Workspace;
@@ -13,19 +14,6 @@ public sealed record FactoryApp(string AppId, string KeyPath);
 /// <param name="Role">Personal, factory, or unset.</param>
 /// <param name="App">The factory GitHub App, when one is configured. The key file is not opened.</param>
 public sealed record MachineView(MachineRole Role, FactoryApp? App);
-
-/// <summary>Whether this machine is a person's workstation or the software factory. Unset when <c>role</c> is missing or not one of those two words.</summary>
-public enum MachineRole
-{
-    /// <summary><c>role</c> is absent, blank, or not <c>personal</c> or <c>factory</c>.</summary>
-    Unset,
-
-    /// <summary>A person's machine. GitHub stays the <c>gh</c> login. Factory tokens are not minted here.</summary>
-    Personal,
-
-    /// <summary>The software factory. GitHub calls use the installation token.</summary>
-    Factory,
-}
 
 /// <summary>
 /// Settings that differ between machines. Estate, desktop and the other tool blocks stay in
@@ -81,6 +69,20 @@ public static class MachineConfig
     {
         ArgumentNullException.ThrowIfNull(home);
         return Path.Join(home, ".rig", "machine.json");
+    }
+
+    /// <summary>
+    /// <c>config.json</c> in <paramref name="workspaceHome"/>, or in <c>~/.workspace</c> under <paramref name="home"/>
+    /// when <paramref name="workspaceHome"/> is null or empty. A <paramref name="workspaceHome"/> that starts with <c>~</c>
+    /// is the rest of that path under <paramref name="home"/>.
+    /// </summary>
+    public static string WorkspaceFile(string? workspaceHome, string home)
+    {
+        ArgumentNullException.ThrowIfNull(home);
+        var folder = string.IsNullOrEmpty(workspaceHome)
+            ? Path.Join(home, ".workspace")
+            : workspaceHome.StartsWith('~', StringComparison.Ordinal) ? Path.Join(home, workspaceHome[1..]) : workspaceHome;
+        return Path.Join(folder, "config.json");
     }
 
     /// <summary>

@@ -1,5 +1,4 @@
 using Rig.Core.Storage;
-using Rig.Core.Workspace;
 
 namespace Rig.Core.Tests.Storage;
 

@@ -1,6 +1,5 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
-using Rig.Cli.Agent;
 using Rig.Core.GitHub;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
@@ -98,7 +97,7 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
     // The machine's role is required. A factory machine also needs its key present and private; the key is not opened.
     private async Task<int> RoleAsync(CancellationToken cancellationToken)
     {
-        var config = host.WorkspaceConfig ?? AgentHost.ConfigUnder(null, host.Home);
+        var config = host.WorkspaceConfig ?? MachineConfig.WorkspaceFile(null, host.Home);
         var view = MachineConfig.Load(host.Home, config);
         var role = LocalMachine.Effective(host.RoleDb, view.Role);
         var mark = role == MachineRole.Unset ? "-" : "✓";

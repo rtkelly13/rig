@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
 using Rig.Core.Text;
+using Rig.Core.Workspace;
 
 namespace Rig.Cli.Agent;
 
@@ -69,13 +70,8 @@ internal sealed record AgentLaunch(string Id, string DisplayName, string Executa
 internal sealed record AgentHost(string ConfigPath, string WorkingDirectory, Func<string, string?> Which)
 {
     /// <summary>The workspace config path for <paramref name="workspaceHome"/> (may be null) and <paramref name="home"/>.</summary>
-    public static string ConfigUnder(string? workspaceHome, string home)
-    {
-        var folder = string.IsNullOrEmpty(workspaceHome)
-            ? Path.Join(home, ".workspace")
-            : workspaceHome.StartsWith('~', StringComparison.Ordinal) ? Path.Join(home, workspaceHome[1..]) : workspaceHome;
-        return Path.Join(folder, "config.json");
-    }
+    public static string ConfigUnder(string? workspaceHome, string home) =>
+        MachineConfig.WorkspaceFile(workspaceHome, home);
 }
 
 /// <summary>

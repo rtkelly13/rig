@@ -1,5 +1,3 @@
-using Rig.Core.Workspace;
-
 namespace Rig.Core.Storage;
 
 /// <summary>One line of a fleet tool comparison.</summary>

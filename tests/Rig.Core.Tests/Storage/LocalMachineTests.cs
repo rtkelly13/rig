@@ -1,7 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Rig.Core.Storage;
 using Rig.Core.Tests.Otel;
-using Rig.Core.Workspace;
 
 namespace Rig.Core.Tests.Storage;
 

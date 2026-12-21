@@ -1,7 +1,6 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
 using System.Text.Json;
-using Rig.Cli.Agent;
 using Rig.Core.Devenv;
 using Rig.Core.Layout;
 using Rig.Core.Policy;
@@ -462,7 +461,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     // Reading a missing database does not create it.
     private MachineRole ActingRole(string home)
     {
-        var config = host.WorkspaceConfig ?? AgentHost.ConfigUnder(null, home);
+        var config = host.WorkspaceConfig ?? MachineConfig.WorkspaceFile(null, home);
         return LocalMachine.Effective(host.RoleDb, MachineConfig.Load(home, config).Role);
     }
 
