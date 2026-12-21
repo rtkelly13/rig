@@ -23,6 +23,7 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
     {
         var factory = new Command("factory", "The software factory's GitHub App on this machine. Tokens are minted here and never printed.");
         factory.Subcommands.Add(Doctor());
+        factory.Subcommands.Add(Machines());
         factory.Subcommands.Add(Role());
         factory.Subcommands.Add(Token());
         factory.Subcommands.Add(Gh());
@@ -52,6 +53,13 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         gh.TreatUnmatchedTokensAsErrors = false;
         gh.SetAction((parsed, cancellationToken) => GhAsync(parsed.GetValue(account)!, Args(parsed), cancellationToken));
         return gh;
+    }
+
+    private Command Machines()
+    {
+        var machines = new Command("machines", "The machines in rig.db. A factory row is in the bot fleet. This machine writes only its own row.");
+        machines.SetAction((_, cancellationToken) => MachinesAsync(cancellationToken));
+        return machines;
     }
 
     private Command Role()
@@ -133,6 +141,26 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
             await error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
             return null;
         }
+    }
+
+    private async Task<int> MachinesAsync(CancellationToken cancellationToken)
+    {
+        var role = Acting().Role;
+        var members = LocalMachine.Machines(host.DbPath);
+        var mine = members.FirstOrDefault(member => member.Local);
+        await output.WriteLineAsync($"this={mine?.MachineId ?? "-"} role={MachineConfig.RoleName(role)}", cancellationToken).ConfigureAwait(false);
+        var fleet = members.Where(member => member.Role == MachineRole.Factory).ToArray();
+        if (fleet.Length == 0)
+        {
+            await output.WriteLineAsync("fleet none", cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var member in fleet)
+        {
+            await output.WriteLineAsync(member.Local ? $"fleet {member.MachineId} local" : $"fleet {member.MachineId}", cancellationToken).ConfigureAwait(false);
+        }
+
+        return role == MachineRole.Unset ? 1 : 0;
     }
 
     private async Task<int> RoleAsync(string? requested, CancellationToken cancellationToken)

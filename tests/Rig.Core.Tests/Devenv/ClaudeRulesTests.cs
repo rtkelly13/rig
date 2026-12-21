@@ -52,6 +52,7 @@ public sealed class ClaudeRulesTests
 
         Assert.Equal(ClaudeRulesAction.Created, factory.Action);
         Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, personal.Content, StringComparison.Ordinal);
+        Assert.Contains(RigGlobalContext.PersonalGitHub, personal.Content, StringComparison.Ordinal);
         Assert.Contains("- **GitHub identity**: " + RigGlobalContext.FactoryGitHub, factory.Content, StringComparison.Ordinal);
         Assert.Equal(ClaudeRulesAction.Updated, ClaudeRules.Merge(personal.Content, MachineRole.Factory).Action);
         Assert.Equal(new ClaudeRulesMerge(factory.Content, ClaudeRulesAction.Unchanged), ClaudeRules.Merge(factory.Content, MachineRole.Factory));

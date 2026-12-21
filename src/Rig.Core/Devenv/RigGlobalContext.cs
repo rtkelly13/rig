@@ -45,19 +45,30 @@ public static class RigGlobalContext
         """;
 
     /// <summary>
-    /// Why a factory machine does not use the <c>gh</c> login. Appended to <see cref="ManagedBlock"/> and to the
-    /// estate rules only when this machine's role is <see cref="MachineRole.Factory"/>. A personal machine keeps that login.
+    /// Why a factory machine does not use the <c>gh</c> login, and that it is the machine that runs the bot fleet.
+    /// Appended when this machine's role is <see cref="MachineRole.Factory"/>.
     /// </summary>
     public const string FactoryGitHub =
-        "This machine is the software factory. A bare `gh` command uses the human login stored in `gh auth`, so it acts as a person. "
+        "This machine is the software factory and it manages the bot fleet. Bots run here and not on a personal machine. "
+        + "A bare `gh` command uses the human login stored in `gh auth`, so it acts as a person. "
         + "GitHub calls go through `rig factory gh --account <login> -- …`. The installation token is for that one process, "
         + "is reused while more than five minutes remain, is never printed, and is never written into `gh auth`.";
 
-    /// <summary>The harness block. A factory machine gets <see cref="FactoryGitHub"/>; every other role gets <see cref="ManagedBlock"/> alone.</summary>
+    /// <summary>
+    /// Why a personal machine does not run the fleet. Appended when this machine's role is <see cref="MachineRole.Personal"/>.
+    /// An unset role gets neither sentence.
+    /// </summary>
+    public const string PersonalGitHub =
+        "This machine is personal. It does not run or sync the bot fleet, and GitHub stays on the login in `gh auth`.";
+
+    /// <summary>The harness block. Factory and personal machines each get their sentence. An unset role gets <see cref="ManagedBlock"/> alone.</summary>
     public static string Block(MachineRole role) =>
-        role == MachineRole.Factory
-            ? ManagedBlock.TrimEnd('\n') + "\n- **GitHub identity**: " + FactoryGitHub + "\n"
-            : ManagedBlock;
+        role switch
+        {
+            MachineRole.Factory => ManagedBlock.TrimEnd('\n') + "\n- **GitHub identity**: " + FactoryGitHub + "\n",
+            MachineRole.Personal => ManagedBlock.TrimEnd('\n') + "\n- **GitHub identity**: " + PersonalGitHub + "\n",
+            _ => ManagedBlock,
+        };
 
     /// <summary>
     /// Codex's global instructions under <paramref name="home"/>: <c>~/.codex/AGENTS.md</c>, which Codex loads before

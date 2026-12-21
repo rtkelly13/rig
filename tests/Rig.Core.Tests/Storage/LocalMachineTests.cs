@@ -42,4 +42,28 @@ public sealed class LocalMachineTests : IDisposable
         command.CommandText = "SELECT COUNT(*) FROM local_machine";
         Assert.Equal(1L, command.ExecuteScalar());
     }
+
+    [Fact]
+    public void The_fleet_is_the_factory_rows_and_a_missing_file_is_not_created()
+    {
+        Assert.Empty(LocalMachine.Machines(Db));
+        Assert.False(File.Exists(Db));
+
+        LocalMachine.SetRole(Db, MachineRole.Personal, _clock);
+        using (var connection = RigDatabase.Open(Db))
+        using (var insert = connection.CreateCommand())
+        {
+            insert.CommandText = "INSERT INTO machine_role(machine_id, role, updated_at) VALUES ('peer', 'factory', '2020-01-01T00:00:00Z')";
+            insert.ExecuteNonQuery();
+        }
+
+        var members = LocalMachine.Machines(Db);
+
+        Assert.Equal(2, members.Count);
+        Assert.Equal(MachineRole.Factory, Assert.Single(members, member => member.MachineId == "peer").Role);
+        Assert.False(members.Single(member => member.MachineId == "peer").Local);
+        var mine = Assert.Single(members, member => member.Local);
+        Assert.Equal(MachineRole.Personal, mine.Role);
+        Assert.Equal(32, mine.MachineId.Length);
+    }
 }

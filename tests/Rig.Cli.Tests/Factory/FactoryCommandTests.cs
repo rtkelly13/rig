@@ -145,6 +145,43 @@ public sealed class FactoryCommandTests : IDisposable
         Assert.Empty(_http.Requested);
     }
 
+    [Fact]
+    public async Task Machines_lists_the_factory_fleet_and_does_not_create_a_missing_database()
+    {
+        var db = Path.Join(_dir.Path, "rig.db");
+        var config = _dir.File("config.json");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(config, """{"role":"unset"}""", token);
+        using var client = _http.Client();
+        var command = new FactoryCommand(new FactoryHost(config, _dir.Path, db), _proc, client, TimeProvider.System, _out, _err);
+
+        var missing = await command.Build().Parse(["machines"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+
+        Assert.Equal(1, missing);
+        Assert.Equal("this=- role=unset\nfleet none\n", _out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal));
+        Assert.False(File.Exists(db));
+
+        _out.GetStringBuilder().Clear();
+        var joined = await command.Build().Parse(["role", "factory"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+        Assert.Equal(0, joined);
+        using (var connection = Rig.Core.Storage.RigDatabase.Open(db))
+        using (var insert = connection.CreateCommand())
+        {
+            insert.CommandText = "INSERT INTO machine_role(machine_id, role, updated_at) VALUES ('peer', 'factory', '2020-01-01T00:00:00Z')";
+            await insert.ExecuteNonQueryAsync(token);
+        }
+
+        _out.GetStringBuilder().Clear();
+        var listed = await command.Build().Parse(["machines"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+        var output = _out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Equal(0, listed);
+        Assert.Contains("role=factory", output, StringComparison.Ordinal);
+        Assert.Contains("fleet peer\n", output, StringComparison.Ordinal);
+        Assert.Matches("fleet [0-9a-f]{32} local", output);
+        Assert.DoesNotContain("fleet none", output, StringComparison.Ordinal);
+    }
+
     private sealed class RecordingHttp : HttpMessageHandler
     {
         public Dictionary<string, string> Routes { get; } = new(StringComparer.Ordinal);

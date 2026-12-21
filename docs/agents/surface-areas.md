@@ -66,7 +66,7 @@ Modern AI assistants support dedicated rule directories rather than relying sole
 | **Grok Build** | Reads `~/.claude/rules/rig.md` through its Claude compatibility (`compat.claude.rules`, on by default); `grok inspect` lists it | Global User | `rig devenv claude` |
 | **Cursor** | `.cursor/rules/*.mdc` | Workspace / Project | Project configuration |
 
-A factory machine adds one sentence to that same managed block, and to the estate `AGENTS.md`: a bare `gh` command uses the human login, so GitHub calls go through `rig factory gh`. A personal or unset machine does not get the sentence. Cursor has no global file here, so it sees the sentence only from the estate `AGENTS.md` when it loads that file. See [Machine config](../estate/machine.md).
+A factory machine adds one sentence to that same managed block, and to the estate `AGENTS.md`: it manages the bot fleet, and a bare `gh` command uses the human login, so GitHub calls go through `rig factory gh`. A personal machine gets the other sentence: it does not run the fleet, and GitHub stays on the `gh` login. An unset role gets neither. Cursor has no global file here, so it sees the sentence only from the estate `AGENTS.md` when it loads that file. See [Machine config](../estate/machine.md).
 
 ______________________________________________________________________
 

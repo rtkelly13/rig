@@ -58,6 +58,7 @@ public sealed class EstateRulesTests
         var factory = EstateRules.Render(MachineRole.Factory);
 
         Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, personal, StringComparison.Ordinal);
+        Assert.Contains(RigGlobalContext.PersonalGitHub, personal, StringComparison.Ordinal);
         Assert.Contains("**GitHub on this machine.** " + RigGlobalContext.FactoryGitHub, factory, StringComparison.Ordinal);
         Assert.Equal(EstateRulesAction.Unchanged, EstateRules.Merge(factory, MachineRole.Factory).Action);
     }

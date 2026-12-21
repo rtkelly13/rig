@@ -38,6 +38,41 @@ public static class LocalMachine
     public static MachineRole Effective(string? path, MachineRole fallback) =>
         path is not null && Role(path) is var stored && stored != MachineRole.Unset ? stored : fallback;
 
+    /// <summary>
+    /// Every machine this database knows. A <see cref="MachineRole.Factory"/> row is a member of the fleet.
+    /// The local row is the only one this process may write. A missing file is an empty list and is not created.
+    /// </summary>
+    public static IReadOnlyList<MachineMember> Machines(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var connection = RigDatabase.Open(path);
+        using var local = connection.CreateCommand();
+        local.CommandText = "SELECT machine_id FROM local_machine WHERE id = 1";
+        var mine = local.ExecuteScalar() as string;
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT machine_id, role FROM machine_role ORDER BY machine_id";
+        using var reader = command.ExecuteReader();
+        var members = new List<MachineMember>();
+        while (reader.Read())
+        {
+            var id = reader.GetString(0);
+            var role = reader.GetString(1) switch
+            {
+                "personal" => MachineRole.Personal,
+                "factory" => MachineRole.Factory,
+                _ => MachineRole.Unset,
+            };
+            members.Add(new MachineMember(id, role, mine is not null && id == mine));
+        }
+
+        return members;
+    }
+
     /// <summary>Record <paramref name="role"/> for this machine only. The row is created on first write.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="role"/> is <see cref="MachineRole.Unset"/>.</exception>
     public static void SetRole(string path, MachineRole role, TimeProvider clock)
@@ -102,3 +137,9 @@ public static class LocalMachine
         return id;
     }
 }
+
+/// <summary>One machine recorded in <c>machine_role</c>.</summary>
+/// <param name="MachineId">The stable id. A peer's id is not this database's.</param>
+/// <param name="Role">The role that machine recorded for itself.</param>
+/// <param name="Local">Whether this is the database's own row. This process writes only that row.</param>
+public sealed record MachineMember(string MachineId, MachineRole Role, bool Local);

@@ -41,6 +41,11 @@ on macOS, `~/.local/share/rig/rig.db` elsewhere) whose `machine_id` is this data
 A row for a different `machine_id` can sit in the table so a peer's role can be seen later, and it
 is not this machine's role. When this machine has no row yet, the JSON below still applies.
 
+The bot fleet is those rows whose role is `factory`. `rig factory machines` prints them.
+`rig factory role factory` records this machine and joins the fleet. `rig factory role personal`
+leaves it. A peer's row is shown and never written. Bots run on a factory machine. A personal
+machine does not run or sync them. Joining the fleet does not copy another machine's database.
+
 `role` is `personal` or `factory`, compared ignoring case. `personal` keeps GitHub on the `gh`
 login and never mints. `factory` is the software factory, and the only role that mints. Any other
 word is `unset`, and it counts: `rig doctor` exits 1, and `rig factory token` and `rig factory gh`
@@ -52,7 +57,7 @@ key file is. A leading `~` is the home directory. The key itself stays a mode `6
 any checkout and outside `~/.rig/`. The token cache is `tokens/<login>.json` beside that key, also
 mode `600`. Neither file is written into `machine.json`.
 
-On a factory machine, `rig devenv claude`, `rig devenv codex`, `rig devenv opencode`, and `rig devenv agy` add one sentence to the managed block they already write for each harness. Grok reads the Claude file. The estate `AGENTS.md` gets the same sentence. It says a bare `gh` command uses the human login in `gh auth`, so GitHub calls go through `rig factory gh --account <login> -- …`. The token is for that one process, is never printed, and is never written into `gh auth`. A personal or unset machine does not get the sentence, and keeps the `gh` login. Cursor has no global rules file in this set.
+On a factory machine, `rig devenv claude`, `rig devenv codex`, `rig devenv opencode`, and `rig devenv agy` add one sentence to the managed block they already write for each harness. Grok reads the Claude file. The estate `AGENTS.md` gets the same sentence. It says this machine manages the bot fleet, and that a bare `gh` command uses the human login in `gh auth`, so GitHub calls go through `rig factory gh --account <login> -- …`. The token is for that one process, is never printed, and is never written into `gh auth`. A personal machine gets the other sentence: it does not run or sync the fleet, and GitHub stays on the `gh` login. An unset role gets neither. Cursor has no global rules file in this set.
 
 `rig factory doctor` reads the role and, on a factory machine, the key. It never opens the key.
 `rig factory token --account <login>` mints an installation token and prints whether it was fresh

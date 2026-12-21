@@ -158,6 +158,7 @@
     {"Id": "cs:factory","Capability": "factory","Owner": "cs:factory","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:factory doctor","Capability": "factory doctor","Owner": "cs:factory doctor","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:factory gh","Capability": "factory gh","Owner": "cs:factory gh","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:factory machines","Capability": "factory machines","Owner": "cs:factory machines","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:factory role","Capability": "factory role","Owner": "cs:factory role","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:factory token","Capability": "factory token","Owner": "cs:factory token","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:flags","Capability": "flags","Owner": "cs:flags","Platforms": ["linux","macos","windows"],"AliasTo": null},

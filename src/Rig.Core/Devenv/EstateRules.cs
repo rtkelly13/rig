@@ -85,13 +85,17 @@ public static class EstateRules
         """;
 
     /// <summary>
-    /// The estate rules for <paramref name="role"/>. A factory machine adds why a bare <c>gh</c> command is the wrong
-    /// identity. Every other role keeps <see cref="ManagedBlock"/>.
+    /// The estate rules for <paramref name="role"/>. A factory machine says it runs the fleet and why a bare <c>gh</c>
+    /// command is the wrong identity. A personal machine says it does not run the fleet. An unset role keeps
+    /// <see cref="ManagedBlock"/>.
     /// </summary>
     public static string Block(MachineRole role) =>
-        role == MachineRole.Factory
-            ? ManagedBlock.TrimEnd('\n') + "\n\n**GitHub on this machine.** " + RigGlobalContext.FactoryGitHub + "\n"
-            : ManagedBlock;
+        role switch
+        {
+            MachineRole.Factory => ManagedBlock.TrimEnd('\n') + "\n\n**GitHub on this machine.** " + RigGlobalContext.FactoryGitHub + "\n",
+            MachineRole.Personal => ManagedBlock.TrimEnd('\n') + "\n\n**GitHub on this machine.** " + RigGlobalContext.PersonalGitHub + "\n",
+            _ => ManagedBlock,
+        };
 
     /// <summary>The managed block for <paramref name="role"/>, marker-wrapped.</summary>
     public static string Render(MachineRole role = MachineRole.Unset) =>

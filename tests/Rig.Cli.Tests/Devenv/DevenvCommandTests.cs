@@ -356,7 +356,9 @@ public sealed class DevenvCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Empty(error);
-        Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, await File.ReadAllTextAsync(ClaudeRules.FilePath(_home.Path), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        var written = await File.ReadAllTextAsync(ClaudeRules.FilePath(_home.Path), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, written, StringComparison.Ordinal);
+        Assert.Contains(RigGlobalContext.PersonalGitHub, written, StringComparison.Ordinal);
     }
 
     [Fact]
