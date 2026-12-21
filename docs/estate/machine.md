@@ -1,0 +1,66 @@
+# Machine config: `~/.rig/`
+
+**Up:** [Estate](README.md) · [Worktree state](../repo-governance/worktree-state.md)
+
+Some settings belong to the machine, not to a checkout and not to one worktree. The role of the
+machine is one of them. So is the GitHub App the software factory mints with. Those values have
+one file.
+
+## The two `.rig` folders
+
+| Folder | Holds | Deleting it |
+|---|---|---|
+| `~/.rig/` | What this machine is. One file per concern, kept. | Loses the machine's own settings |
+| `<worktree>/temp/.rig/` | Notes about that worktree, such as wrap-up history | Loses history only. It is meant to be disposable |
+
+`~/.workspace/config.json` stays the place for settings that differ by machine but are not this
+file: `tools.estate`, `tools.desktop`, and the other `tools` blocks. `WORKSPACE_HOME` still moves
+that file. It does not move `~/.rig/`.
+
+## `machine.json`
+
+The file is `~/.rig/machine.json`. Its `schema` is `rig.machine/1`. A missing file means the
+machine has not said. A file that cannot be parsed is the same. A `schema` other than
+`rig.machine/1` is ignored, so a newer file is not read as this one.
+
+```json
+{ "schema": "rig.machine/1", "role": "personal" }
+```
+
+```json
+{
+  "schema": "rig.machine/1",
+  "role": "factory",
+  "factory": { "app_id": "6327930", "key_path": "~/.config/labs-factory/private-key.pem" }
+}
+```
+
+The role this machine acts on is the `machine_role` row in `rig.db` (`~/Library/Application Support/rig/rig.db`
+on macOS, `~/.local/share/rig/rig.db` elsewhere) whose `machine_id` is this database's own id.
+`rig factory role personal` or `rig factory role factory` writes that row and no other.
+A row for a different `machine_id` can sit in the table so a peer's role can be seen later, and it
+is not this machine's role. When this machine has no row yet, the JSON below still applies.
+
+`role` is `personal` or `factory`, compared ignoring case. `personal` keeps GitHub on the `gh`
+login and never mints. `factory` is the software factory, and the only role that mints. Any other
+word is `unset`, and it counts: `rig doctor` exits 1, and `rig factory token` and `rig factory gh`
+refuse. A machine that has not said is `unset` as well. `rig doctor` prints the role, and when it
+is unset it prints this path.
+
+`factory` names the GitHub App. `app_id` is the numeric app id. `key_path` is where the private
+key file is. A leading `~` is the home directory. The key itself stays a mode `600` file outside
+any checkout and outside `~/.rig/`. The token cache is `tokens/<login>.json` beside that key, also
+mode `600`. Neither file is written into `machine.json`.
+
+`rig factory doctor` reads the role and, on a factory machine, the key. It never opens the key.
+`rig factory token --account <login>` mints an installation token and prints whether it was fresh
+or minted and when it expires. A token with more than five minutes left is reused and the key
+stays closed. `rig factory gh --account <login>` runs `gh` with that token for one process.
+Neither command prints the token, and neither changes `gh auth`.
+
+## When both files say something
+
+`~/.rig/machine.json` wins for a `role` it states, including a word that is not valid. When it
+does not state a role, `role` in `~/.workspace/config.json` still applies. The app is the machine
+file's `factory` block, or `tools.factory` in the workspace file when the machine file has none.
+Write new values in `~/.rig/machine.json`.

@@ -55,6 +55,18 @@ public static class RigDatabase
                 PRIMARY KEY (sample_id, family)
             );
             """),
+        new(6, "006_machine_role", """
+            CREATE TABLE local_machine (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                machine_id TEXT NOT NULL,
+                event_seq INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE machine_role (
+                machine_id TEXT PRIMARY KEY,
+                role TEXT NOT NULL CHECK (role IN ('personal', 'factory')),
+                updated_at TEXT NOT NULL
+            );
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

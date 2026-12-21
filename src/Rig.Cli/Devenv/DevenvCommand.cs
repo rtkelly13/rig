@@ -22,7 +22,9 @@ namespace Rig.Cli.Devenv;
 /// <param name="LocalAppData">The <c>LOCALAPPDATA</c> variable, where Windows Terminal's settings live; ignored under another <c>--home</c>.</param>
 /// <param name="Input">Where <c>git --interactive</c> reads its answers (default: none, so every prompt takes its default).</param>
 /// <param name="Layouts"></param>
-internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, string Checkout, string CodeRoot, string? Shell, Func<string, string?> Find, string? ConfigHome = null, bool MacOS = false, string? WorkingDirectory = null, string? LocalAppData = null, TextReader? Input = null, Func<string, EstateLayout>? Layouts = null)
+/// <param name="WorkspaceConfig">This machine's <c>~/.workspace/config.json</c>. <c>role</c> and the factory app are read from <c>~/.rig/machine.json</c> first; this file supplies a value that file does not state.</param>
+/// <param name="RoleDb">This machine's <c>rig.db</c>. A <c>machine_role</c> row for its own id wins over the JSON files.</param>
+internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, string Checkout, string CodeRoot, string? Shell, Func<string, string?> Find, string? ConfigHome = null, bool MacOS = false, string? WorkingDirectory = null, string? LocalAppData = null, TextReader? Input = null, Func<string, EstateLayout>? Layouts = null, string? WorkspaceConfig = null, string? RoleDb = null)
 {
     /// <summary>The estate layout for <paramref name="home"/>, which a command's <c>--home</c> may point elsewhere.</summary>
     public EstateLayout LayoutFor(string home) => (Layouts ?? EstateLayout.Isolated)(home);
