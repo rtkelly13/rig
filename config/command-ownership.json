@@ -161,6 +161,7 @@
     {"Id": "cs:factory machines","Capability": "factory machines","Owner": "cs:factory machines","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:factory role","Capability": "factory role","Owner": "cs:factory role","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:factory token","Capability": "factory token","Owner": "cs:factory token","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:factory tools","Capability": "factory tools","Owner": "cs:factory tools","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:flags","Capability": "flags","Owner": "cs:flags","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:flags disable","Capability": "flags disable","Owner": "cs:flags disable","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:flags enable","Capability": "flags enable","Owner": "cs:flags enable","Platforms": ["linux","macos","windows"],"AliasTo": null},

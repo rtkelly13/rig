@@ -5,8 +5,8 @@ using Rig.Core.Workspace;
 namespace Rig.Core.Storage;
 
 /// <summary>
-/// This database's own identity and the <c>machine_role</c> row it is allowed to write.
-/// A row for any other <c>machine_id</c> can sit in the same table later; reading and writing the role never touch it.
+/// This database's own identity and the rows it is allowed to write: its <c>machine_role</c> and its <c>machine_tools</c>.
+/// A row for any other <c>machine_id</c> can sit in the same tables later. Writing the role or the tools never touches it.
 /// </summary>
 public static class LocalMachine
 {
@@ -100,6 +100,75 @@ public static class LocalMachine
         transaction.Commit();
     }
 
+    /// <summary>
+    /// Every tool snapshot this database holds. A missing file is an empty list and is not created.
+    /// </summary>
+    public static IReadOnlyList<MachineTool> Tools(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var connection = RigDatabase.Open(path);
+        using var local = connection.CreateCommand();
+        local.CommandText = "SELECT machine_id FROM local_machine WHERE id = 1";
+        var mine = local.ExecuteScalar() as string;
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT machine_id, tool_id, present FROM machine_tools ORDER BY machine_id, tool_id";
+        using var reader = command.ExecuteReader();
+        var rows = new List<MachineTool>();
+        while (reader.Read())
+        {
+            var id = reader.GetString(0);
+            rows.Add(new MachineTool(id, reader.GetString(1), reader.GetInt64(2) != 0, mine is not null && id == mine));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// Replace this machine's tool rows with <paramref name="observed"/>. The snapshot is the whole catalog just seen:
+    /// a tool that is no longer in it is deleted here. Rows for any other <c>machine_id</c> stay. The database and
+    /// this machine's id are created on first write. Returns that id.
+    /// </summary>
+    public static string RecordTools(string path, IReadOnlyList<ToolObservation> observed, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(observed);
+        ArgumentNullException.ThrowIfNull(clock);
+        using var connection = RigDatabase.Open(path, clock);
+        using var transaction = connection.BeginTransaction();
+        var id = Ensure(connection, transaction);
+        using (var delete = connection.CreateCommand())
+        {
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM machine_tools WHERE machine_id = $id";
+            delete.Parameters.AddWithValue("$id", id);
+            delete.ExecuteNonQuery();
+        }
+
+        var at = clock.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.ffffffzzz", CultureInfo.InvariantCulture);
+        foreach (var tool in observed)
+        {
+            ArgumentNullException.ThrowIfNull(tool);
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO machine_tools(machine_id, tool_id, present, observed_at) VALUES ($id, $tool, $present, $at)
+                """;
+            insert.Parameters.AddWithValue("$id", id);
+            insert.Parameters.AddWithValue("$tool", tool.ToolId);
+            insert.Parameters.AddWithValue("$present", tool.Present ? 1 : 0);
+            insert.Parameters.AddWithValue("$at", at);
+            insert.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        return id;
+    }
+
     /// <summary>The next <c>local/&lt;machine&gt;/&lt;sequence&gt;</c> key. The sequence advances in <paramref name="transaction"/>.</summary>
     internal static string NextEventKey(SqliteConnection connection, SqliteTransaction transaction)
     {
@@ -143,3 +212,15 @@ public static class LocalMachine
 /// <param name="Role">The role that machine recorded for itself.</param>
 /// <param name="Local">Whether this is the database's own row. This process writes only that row.</param>
 public sealed record MachineMember(string MachineId, MachineRole Role, bool Local);
+
+/// <summary>One catalog tool as this machine just observed it. The table stores the id and whether it was present.</summary>
+/// <param name="ToolId">The catalog id.</param>
+/// <param name="Present">Whether the tool was on the PATH or installed by the package manager.</param>
+public sealed record ToolObservation(string ToolId, bool Present);
+
+/// <summary>One stored tool snapshot.</summary>
+/// <param name="MachineId">The machine that recorded it.</param>
+/// <param name="ToolId">The catalog id.</param>
+/// <param name="Present">Whether that machine recorded the tool as present.</param>
+/// <param name="Local">Whether this is the database's own row. This process replaces only those rows.</param>
+public sealed record MachineTool(string MachineId, string ToolId, bool Present, bool Local);

@@ -67,6 +67,15 @@ public static class RigDatabase
                 updated_at TEXT NOT NULL
             );
             """),
+        new(7, "007_machine_tools", """
+            CREATE TABLE machine_tools (
+                machine_id TEXT NOT NULL,
+                tool_id TEXT NOT NULL,
+                present INTEGER NOT NULL CHECK (present IN (0, 1)),
+                observed_at TEXT NOT NULL,
+                PRIMARY KEY (machine_id, tool_id)
+            );
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

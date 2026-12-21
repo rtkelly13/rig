@@ -367,7 +367,13 @@ internal static class Program
                 workspace.Build,
                 workspace.BuildSync,
                 new FactoryCommand(
-                    new FactoryHost(AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home), home, Path.Join(AppData.Current(), "rig.db")),
+                    new FactoryHost(
+                        AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
+                        home,
+                        Path.Join(AppData.Current(), "rig.db"),
+                        ProgramPath.Find,
+                        OperatingSystem.IsWindows(),
+                        Environment.CurrentDirectory),
                     proc,
                     factoryHttp,
                     TimeProvider.System,

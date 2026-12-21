@@ -1,8 +1,11 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Rig.Cli.Factory;
+using Rig.Core.Devenv;
 using Rig.Core.Processes;
+using Rig.Core.Storage;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 using Rig.Core.Workspace;
@@ -180,6 +183,88 @@ public sealed class FactoryCommandTests : IDisposable
         Assert.Contains("fleet peer\n", output, StringComparison.Ordinal);
         Assert.Matches("fleet [0-9a-f]{32} local", output);
         Assert.DoesNotContain("fleet none", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Tools_records_this_machine_and_names_drift_against_a_factory_peer()
+    {
+        var db = Path.Join(_dir.Path, "rig.db");
+        var config = _dir.File("config.json");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(config, """{"role":"personal"}""", token);
+        using (var connection = RigDatabase.Open(db))
+        using (var insert = connection.CreateCommand())
+        {
+            insert.CommandText = """
+                INSERT INTO machine_role(machine_id, role, updated_at) VALUES ('peer', 'factory', '2020-01-01T00:00:00Z');
+                INSERT INTO machine_role(machine_id, role, updated_at) VALUES ('quiet', 'factory', '2020-01-01T00:00:00Z');
+                INSERT INTO machine_role(machine_id, role, updated_at) VALUES ('person', 'personal', '2020-01-01T00:00:00Z');
+                INSERT INTO machine_tools(machine_id, tool_id, present, observed_at) VALUES ('peer', 'git', 0, '2020-01-01T00:00:00Z');
+                INSERT INTO machine_tools(machine_id, tool_id, present, observed_at) VALUES ('peer', 'zz-only-peer', 1, '2020-01-01T00:00:00Z');
+                INSERT INTO machine_tools(machine_id, tool_id, present, observed_at) VALUES ('person', 'git', 0, '2020-01-01T00:00:00Z');
+                """;
+            await insert.ExecuteNonQueryAsync(token);
+        }
+
+        using var client = _http.Client();
+        var command = new FactoryCommand(
+            new FactoryHost(config, _dir.Path, db, name => name is "git" or "gh" ? "/bin/" + name : null, WorkingDirectory: _dir.Path),
+            _proc,
+            client,
+            TimeProvider.System,
+            _out,
+            _err);
+
+        var code = await command.Build().Parse(["tools"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+        var output = _out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Equal(1, code);
+        Assert.Empty(_err.ToString());
+        Assert.Empty(_proc.Requests);
+        Assert.Empty(_http.Requested);
+        var id = Regex.Match(output, @"this=([0-9a-f]{32}) role=personal").Groups[1].Value;
+        Assert.Equal(32, id.Length);
+        Assert.Contains("tool git present\n", output, StringComparison.Ordinal);
+        Assert.Contains("tool gh present\n", output, StringComparison.Ordinal);
+        Assert.Contains("tool antigravity missing required\n", output, StringComparison.Ordinal);
+        Assert.Contains("fleet peer install git here=1 there=0\n", output, StringComparison.Ordinal);
+        Assert.Contains("fleet peer catalog antigravity\n", output, StringComparison.Ordinal);
+        Assert.Contains("fleet peer catalog zz-only-peer\n", output, StringComparison.Ordinal);
+        Assert.Contains("fleet quiet unreported\n", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("fleet person", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("fleet quiet catalog", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("fleet only-this", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("fleet none", output, StringComparison.Ordinal);
+        using var read = RigDatabase.Open(db);
+        using var check = read.CreateCommand();
+        check.CommandText = "SELECT COUNT(*) FROM machine_tools WHERE machine_id = $id";
+        check.Parameters.AddWithValue("$id", id);
+        Assert.Equal(ToolCatalog.Load(_dir.Path, _dir.Path).Count, (int)(long)(await check.ExecuteScalarAsync(token))!);
+        check.CommandText = "SELECT present FROM machine_tools WHERE machine_id = $id AND tool_id = 'git'";
+        Assert.Equal(1L, (long)(await check.ExecuteScalarAsync(token))!);
+        check.Parameters.Clear();
+        check.CommandText = "SELECT present FROM machine_tools WHERE machine_id = 'peer' AND tool_id = 'git'";
+        Assert.Equal(0L, (long)(await check.ExecuteScalarAsync(token))!);
+        check.CommandText = "SELECT observed_at FROM machine_tools WHERE machine_id = 'peer' AND tool_id = 'zz-only-peer'";
+        Assert.Equal("2020-01-01T00:00:00Z", (string)(await check.ExecuteScalarAsync(token))!);
+    }
+
+    [Fact]
+    public async Task A_misshapen_catalog_records_nothing()
+    {
+        var db = Path.Join(_dir.Path, "rig.db");
+        var folder = Path.Join(_dir.Path, ".config", "devenv", "tools");
+        Directory.CreateDirectory(folder);
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(Path.Join(folder, "broken.json"), "not-json", token);
+        using var client = _http.Client();
+        var command = new FactoryCommand(new FactoryHost(_dir.File("missing.json"), _dir.Path, db, WorkingDirectory: _dir.Path), _proc, client, TimeProvider.System, _out, _err);
+
+        var code = await command.Build().Parse(["tools"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+
+        Assert.Equal(1, code);
+        Assert.Contains("Could not read the tool catalog", _err.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(db));
     }
 
     private sealed class RecordingHttp : HttpMessageHandler

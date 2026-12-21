@@ -46,6 +46,19 @@ The bot fleet is those rows whose role is `factory`. `rig factory machines` prin
 leaves it. A peer's row is shown and never written. Bots run on a factory machine. A personal
 machine does not run or sync them. Joining the fleet does not copy another machine's database.
 
+`rig factory tools` records the same developer tool catalog `rig devenv tools` checks, into
+`machine_tools` on this machine only. Each row is a catalog id and whether the tool was present.
+The write replaces this machine's rows with the catalog it just saw, so a tool that left the catalog
+leaves the snapshot. A peer's rows are read and never written. The command then compares this
+snapshot with the other factory machines. A factory machine with no tool rows has not reported, and
+a tool is called absent only on a machine that has reported. A tool both recorded with a different
+present bit differs in what is installed (`install`). A tool only one of them recorded differs in
+the catalog (`catalog`), because each report is the whole catalog. When this machine is the only
+factory machine, the command says `fleet only-this`: only this machine has reported, which is not a
+fleet that lines up. When it is not a factory machine and no factory machine is recorded, the line
+is `fleet none`. The command exits 1 when a required tool is missing here or a factory machine that
+has reported disagrees.
+
 `role` is `personal` or `factory`, compared ignoring case. `personal` keeps GitHub on the `gh`
 login and never mints. `factory` is the software factory, and the only role that mints. Any other
 word is `unset`, and it counts: `rig doctor` exits 1, and `rig factory token` and `rig factory gh`

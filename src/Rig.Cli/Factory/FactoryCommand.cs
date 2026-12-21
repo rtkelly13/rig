@@ -1,5 +1,6 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
+using Rig.Core.Devenv;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
 using Rig.Core.Workspace;
@@ -10,11 +11,15 @@ namespace Rig.Cli.Factory;
 /// <param name="ConfigPath"><c>$WORKSPACE_HOME/config.json</c>, else <c>~/.workspace/config.json</c>. <c>~/.rig/machine.json</c> under <paramref name="Home"/> is read first.</param>
 /// <param name="Home">The home folder. <c>~/.rig/machine.json</c> lives here, and a leading <c>~</c> in the key path stands for it.</param>
 /// <param name="DbPath">This machine's <c>rig.db</c>. The role row for its own id wins over the JSON files.</param>
-internal sealed record FactoryHost(string ConfigPath, string Home, string DbPath);
+/// <param name="Find">Finds a program on the PATH. Null finds nothing, so a tool check records it missing unless a package manager reports it.</param>
+/// <param name="Windows">Whether the package manager is winget. Otherwise it is Homebrew when <c>brew</c> is on the PATH.</param>
+/// <param name="WorkingDirectory">The folder whose <c>.devenv/tools</c> joins the catalog. Null uses <paramref name="Home"/>.</param>
+internal sealed record FactoryHost(string ConfigPath, string Home, string DbPath, Func<string, string?>? Find = null, bool Windows = false, string? WorkingDirectory = null);
 
 /// <summary>
 /// <c>rig factory</c>: the software factory's GitHub App on this machine. <c>doctor</c> never opens the key.
 /// <c>token</c> and <c>gh</c> open it only to mint an installation token, which is cached beside the key and never printed.
+/// <c>tools</c> records this machine's developer-tool catalog and compares it with the other factory machines.
 /// </summary>
 internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient http, TimeProvider time, TextWriter output, TextWriter error)
 {
@@ -24,6 +29,7 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         var factory = new Command("factory", "The software factory's GitHub App on this machine. Tokens are minted here and never printed.");
         factory.Subcommands.Add(Doctor());
         factory.Subcommands.Add(Machines());
+        factory.Subcommands.Add(Tools());
         factory.Subcommands.Add(Role());
         factory.Subcommands.Add(Token());
         factory.Subcommands.Add(Gh());
@@ -60,6 +66,13 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         var machines = new Command("machines", "The machines in rig.db. A factory row is in the bot fleet. This machine writes only its own row.");
         machines.SetAction((_, cancellationToken) => MachinesAsync(cancellationToken));
         return machines;
+    }
+
+    private Command Tools()
+    {
+        var tools = new Command("tools", "Record this machine's developer tools and compare them with the other factory machines. A peer's rows are never written.");
+        tools.SetAction((_, cancellationToken) => ToolsAsync(cancellationToken));
+        return tools;
     }
 
     private Command Role()
@@ -161,6 +174,53 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         }
 
         return role == MachineRole.Unset ? 1 : 0;
+    }
+
+    private async Task<int> ToolsAsync(CancellationToken cancellationToken)
+    {
+        IReadOnlyList<DevTool> catalog;
+        try
+        {
+            catalog = ToolCatalog.Load(host.Home, host.WorkingDirectory ?? host.Home);
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            await error.WriteLineAsync($"Could not read the tool catalog: {e.Message}", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        var find = host.Find ?? (_ => null);
+        var checker = new DevTools(PackageManager.For(host.Windows, find, proc), find);
+        var observed = new List<ToolObservation>(catalog.Count);
+        var requiredMissing = false;
+        foreach (var tool in catalog)
+        {
+            var installed = await checker.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false);
+            observed.Add(new ToolObservation(tool.Id, installed));
+            if (!installed && tool.Required)
+            {
+                requiredMissing = true;
+            }
+        }
+
+        var id = LocalMachine.RecordTools(host.DbPath, observed, time);
+        var view = Acting();
+        await output.WriteLineAsync($"this={id} role={MachineConfig.RoleName(view.Role)}", cancellationToken).ConfigureAwait(false);
+        for (var i = 0; i < catalog.Count; i++)
+        {
+            var tool = catalog[i];
+            var state = observed[i].Present ? "present" : tool.Required ? "missing required" : "missing";
+            await output.WriteLineAsync($"tool {tool.Id} {state}", cancellationToken).ConfigureAwait(false);
+        }
+
+        var drift = false;
+        foreach (var line in ToolAlignment.FleetLines(view.Role == MachineRole.Factory, id, observed, LocalMachine.Machines(host.DbPath), LocalMachine.Tools(host.DbPath)))
+        {
+            drift |= line.Drift;
+            await output.WriteLineAsync(line.Text, cancellationToken).ConfigureAwait(false);
+        }
+
+        return requiredMissing || drift ? 1 : 0;
     }
 
     private async Task<int> RoleAsync(string? requested, CancellationToken cancellationToken)
