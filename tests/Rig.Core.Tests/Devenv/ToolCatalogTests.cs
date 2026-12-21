@@ -23,6 +23,7 @@ public sealed class ToolCatalogTests : IDisposable
 
         Assert.Equal(tools.Count, tools.Select(t => t.Id).Distinct().Count());
         Assert.Equal(new DevTool("git", "Git", "Distributed version control system", "core", new ToolInstall("Git.Git", "git", "git"), true), tools.Single(t => t.Id == "git"));
+        Assert.Equal(new DevTool("grok", "Grok Build", "xAI's agentic CLI coding assistant", "ai", new ToolInstall("xAI.GrokBuild", "grok-build", "grok"), false), tools.Single(t => t.Id == "grok"));
         Assert.Equal("ai", tools.Single(t => t.Id == "cursor").Category);
         Assert.Contains(tools, t => t.Id == "uv");
         Assert.Contains(tools, t => t.Id == "fnm");
