@@ -51,6 +51,13 @@ convention (`Rig.Core.Roots.EstateScopes`):
 `workspace_repo` names the work workspace checkout, resolved the same way. The scheduled
 `worktree-reclaim` and `workspace-maintain` jobs run its CLI, and exist only when it is set.
 
+The software factory's GitHub App key is named in the same file, and the key itself stays a
+mode `600` file outside any checkout. `rig factory doctor` reads this and never opens the key:
+
+```json
+{ "tools": { "factory": { "app_id": "6327930", "key_path": "~/.config/labs-factory/private-key.pem" } } }
+```
+
 ## The commands
 
 | | | more |

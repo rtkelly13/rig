@@ -7,6 +7,7 @@ using Rig.Cli.Chrome;
 using Rig.Cli.Desktop;
 using Rig.Cli.Devenv;
 using Rig.Cli.Estate;
+using Rig.Cli.Factory;
 using Rig.Cli.Flags;
 using Rig.Cli.Forwarding;
 using Rig.Cli.Governance;
@@ -360,6 +361,9 @@ internal static class Program
                 new DoctorCommand(devenvHost, proc, TimeProvider.System, Console.Out).Build,
                 workspace.Build,
                 workspace.BuildSync,
+                new FactoryCommand(
+                    new FactoryHost(AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home), home),
+                    Console.Out).Build,
                 new EstateCommand(
                     new EstateHost(
                         codeRoot,
