@@ -89,10 +89,44 @@ Each measure answers a different question. None of them is a target on its own.
 | Measure | Answers | Command |
 |:--------|:--------|:--------|
 | Line + branch coverage | What code runs at all? | `scripts/coverage-floor.cs` over coverlet reports ([below](#the-c-coverage-floor)) |
-| Mutation score | Would the tests notice if this code were wrong? | Not wired up for C#; run a mutation tool locally before deleting a test that adds no unique coverage |
+| Surviving mutants | Would the tests notice if this code were wrong? | `mutation-tests.yml` ([below](#mutation-testing)) |
+| Steadiness | Does a result depend on order, time zone, locale or load? | `test-diagnose.cs` in [foundations](https://github.com/rtkelly-labs/foundations/blob/main/docs/mutation.md#finding-unsteady-tests) |
 
 Coverage says code was *executed*. Mutation testing says it was *checked*: a suite can run nearly every line of a
 module and assert on little of it.
+
+### Mutation testing
+
+`.github/workflows/mutation-tests.yml` changes `Rig.Core` one small piece at a time with Stryker.NET and reports the
+changes no test notices. A PR mutates the lines it changes. Each Saturday three areas of
+[`mutation.json`](../mutation.json) have their turn, so the whole project comes round about every nine weeks; run an area
+sooner by starting the workflow with its name, such as `core/policy`. A new folder falls in the area `rest` until it is listed.
+
+It is report only and must not become a required check. Read the survivors, not the score: lines no test reaches
+first, then blocks that can be removed unnoticed, then single changes. Some survivors behave exactly like the
+original, such as a removed `ArgumentNullException.ThrowIfNull` in front of a call that throws anyway. When a survivor
+matters, write the test that fails with it. foundations'
+[mutation.md](https://github.com/rtkelly-labs/foundations/blob/main/docs/mutation.md) covers the report.
+`rig workspace ci mutation` shows the newest result for every area of every managed repository, worst first. GitHub
+keeps a report for 90 days.
+
+Three things about rig make this work:
+
+- `MutationRun=true` makes `Rig.Core.csproj` compile CsWin32's output as ordinary source, because Stryker cannot run
+  that generator. No other build does this.
+- Stryker's test server has no console, so a test of an attached process starts a child that prints nothing.
+- Permission tests fail as root. In a container, run Stryker without the bypass:
+  `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+To run one area locally:
+
+```bash
+dotnet tool install dotnet-stryker --version 5.1.0 --tool-path temp/tools
+cd tests/Rig.Core.Tests
+MutationRun=true ../../temp/tools/dotnet-stryker -m 'Policy/**/*.cs' --output ../../temp/stryker
+```
+
+About eight minutes of every run go on finding out which test reaches which mutant, however small the area.
 
 ### The C# coverage floor
 

@@ -1,0 +1,38 @@
+{
+  "projects": [
+    {
+      "name": "core",
+      "project": "src/Rig.Core/Rig.Core.csproj",
+      "tests": "tests/Rig.Core.Tests",
+      "areas": {
+        "policy": ["Policy/**/*.cs"],
+        "chrome-tabs": ["Chrome/ChromeReads.cs", "Chrome/ChromeSession.cs", "Chrome/ChromeInstall.cs", "Chrome/*Tab*.cs", "Chrome/Group*.cs", "Chrome/Organise*.cs", "Chrome/Dedupe.cs", "Chrome/Saved*.cs", "Chrome/Unattended*.cs"],
+        "chrome-closing": ["Chrome/Pressure*.cs", "Chrome/PrPrune.cs", "Chrome/*Close*.cs", "Chrome/Site*.cs", "Chrome/ChromeDriver.cs", "Chrome/ChromeHistory.cs", "Chrome/Presence.cs", "Chrome/Extension/**/*.cs"],
+        "chrome-mac": ["Chrome/MacOS/**/*.cs"],
+        "chrome-windows": ["Chrome/Windows/**/*.cs", "Chrome/ChromeTraces.cs"],
+        "estate-shelving": ["Estate/Shel*.cs", "Estate/Wrapup*.cs", "Estate/Tidy.cs", "Estate/Pull*.cs"],
+        "estate-orca": ["Estate/Orca*.cs", "Estate/GitWorktree*.cs", "Estate/Worktree*.cs", "Estate/Busy.cs", "Estate/GitHubArchived.cs", "Estate/RepoChecks.cs", "Estate/Decision*.cs"],
+        "estate-disk": ["Estate/*Volume.cs", "Estate/Reclaim.cs", "Estate/Trim.cs", "Estate/Caches.cs", "Estate/HardLinks.cs", "Estate/InstalledApps.cs", "Estate/Tree*.cs", "Estate/Downloads.cs", "Estate/DiskUsage.cs", "Estate/Exposure.cs", "Estate/Bytes.cs", "Estate/Ago.cs"],
+        "desktop-windows": ["Desktop/Align.cs", "Desktop/Placement.cs", "Desktop/Display*.cs", "Desktop/Window*.cs", "Desktop/Geometry.cs", "Desktop/Fraction.cs", "Desktop/IDesktopPort.cs", "Desktop/Virtual*.cs"],
+        "desktop-plans": ["Desktop/Restore*.cs", "Desktop/Workspace*.cs", "Desktop/Plan*.cs", "Desktop/Desktop*.cs", "Desktop/Placeholders.cs", "Desktop/BackgroundApps.cs", "Desktop/FileRunLog.cs"],
+        "desktop-native": ["Desktop/Windows/**/*.cs"],
+        "governance-files": ["Governance/Agents*.cs", "Governance/RepoHygiene.cs", "Governance/Conventions.cs", "Governance/DocsTree.cs", "Governance/Remote*.cs", "Governance/Bespoke*.cs", "Governance/Gitignore*.cs", "Governance/Oss*.cs", "Governance/Licenses.cs"],
+        "governance-policies": ["Governance/RepoPolicies.cs", "Governance/Policy*.cs", "Governance/CheckNames.cs", "Governance/Governed*.cs", "Governance/GovernancePlan.cs", "Governance/RepoOwners.cs", "Governance/RepoSelection.cs", "Governance/Triage.cs", "Governance/Review*.cs", "Governance/Resources.cs"],
+        "governance-github": ["Governance/Rulesets.cs", "Governance/Vercel*.cs", "Governance/GitHub*.cs", "Governance/Environments.cs", "Governance/Labels.cs", "Governance/Pages.cs", "Governance/Branch*.cs"],
+        "vault": ["Vault/**/*.cs"],
+        "c4": ["C4/**/*.cs"],
+        "otel": ["Otel/**/*.cs"],
+        "work": ["Work/**/*.cs"],
+        "orca": ["Orca/**/*.cs"],
+        "jobs": ["Jobs/**/*.cs"],
+        "devenv": ["Devenv/**/*.cs", "Connectivity/**/*.cs"],
+        "workspace": ["Workspace/**/*.cs", "Processes/**/*.cs"],
+        "github": ["GitHub/**/*.cs", "ReviewQueue/**/*.cs"],
+        "packages": ["Packages/**/*.cs", "Skills/**/*.cs"],
+        "runtime": ["Runtime/**/*.cs", "Memory/**/*.cs"],
+        "machine": ["Storage/**/*.cs", "Observability/**/*.cs", "Tracing/**/*.cs", "Tools/**/*.cs", "Windows/**/*.cs", "Services/**/*.cs", "Browser/**/*.cs"],
+        "text": ["Text/**/*.cs", "Mail/**/*.cs", "Config/**/*.cs"]
+      }
+    }
+  ]
+}

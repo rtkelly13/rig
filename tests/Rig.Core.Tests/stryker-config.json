@@ -1,0 +1,9 @@
+{
+  "stryker-config": {
+    "project": "Rig.Core.csproj",
+    "test-runner": "mtp",
+    "break-on-initial-test-failure": true,
+    "reporters": ["json", "html"],
+    "thresholds": { "high": 80, "low": 60, "break": 0 }
+  }
+}

@@ -304,7 +304,11 @@ public sealed record NativeProjection(string System, string? Path, bool Windows,
             {
                 foreach (var shell in shells)
                 {
-                    _ = shell.TryAdd(rule, effect);
+                    // An effect already there may be the user's, so it stands unless the policy denies the rule.
+                    if (!shell.TryAdd(rule, effect) && effect == "deny")
+                    {
+                        shell[rule] = effect;
+                    }
                 }
             }
         }

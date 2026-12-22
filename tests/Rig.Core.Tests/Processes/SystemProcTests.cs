@@ -6,6 +6,10 @@ namespace Rig.Core.Tests.Processes;
 /// <summary>Real processes. git is on every CI runner and dev machine, so it stands in for "a program".</summary>
 public sealed class SystemProcTests
 {
+    // Exits 1 and writes nothing. An attached child writes to the test host's own streams, and a host that has closed
+    // them (Stryker's test server does) kills a child that writes, so its exit code would be the signal's.
+    private static readonly string[] SilentFailure = ["git", "config", "--get", "rig.no-such-key"];
+
     private readonly SystemProc _proc = new();
 
     [Theory]
@@ -36,13 +40,21 @@ public sealed class SystemProcTests
     }
 
     [Fact]
-    public async Task An_attached_process_keeps_its_exit_code_and_captures_nothing()
+    public async Task An_attached_process_keeps_its_exit_code()
     {
-        var ran = await _proc.RunAsync(new ProcRequest(["git", "not-a-command"]) { Attached = true }, TestContext.Current.CancellationToken);
+        var ran = await _proc.RunAsync(new ProcRequest(SilentFailure) { Attached = true }, TestContext.Current.CancellationToken);
 
         Assert.Equal(1, ran.Code);
-        Assert.Empty(ran.Out);
-        Assert.Empty(ran.Err);
+    }
+
+    [Theory]
+    [InlineData("--version")] // writes to standard output
+    [InlineData("not-a-command")] // writes to standard error
+    public async Task An_attached_process_s_output_is_not_captured(string argument)
+    {
+        var ran = await _proc.RunAsync(new ProcRequest(["git", argument]) { Attached = true }, TestContext.Current.CancellationToken);
+
+        Assert.Equal((string.Empty, string.Empty), (ran.Out, ran.Err));
     }
 
     [Fact]
@@ -292,13 +304,21 @@ public sealed class SystemProcTests
     }
 
     [Fact]
-    public void Run_keeps_an_attached_process_s_exit_code_and_captures_nothing()
+    public void Run_keeps_an_attached_process_s_exit_code()
     {
-        var ran = _proc.Run(new ProcRequest(["git", "not-a-command"]) { Attached = true });
+        var ran = _proc.Run(new ProcRequest(SilentFailure) { Attached = true });
 
         Assert.Equal(1, ran.Code);
-        Assert.Empty(ran.Out);
-        Assert.Empty(ran.Err);
+    }
+
+    [Theory]
+    [InlineData("--version")] // writes to standard output
+    [InlineData("not-a-command")] // writes to standard error
+    public void Run_does_not_capture_an_attached_process_s_output(string argument)
+    {
+        var ran = _proc.Run(new ProcRequest(["git", argument]) { Attached = true });
+
+        Assert.Equal((string.Empty, string.Empty), (ran.Out, ran.Err));
     }
 
     [Fact]

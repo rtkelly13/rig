@@ -400,22 +400,95 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
         var audit = new Command("audit", "Audit recent CI runs and billable runner minutes.") { repo, limit, config };
         audit.SetAction((parsed, cancellationToken) => CiAuditAsync(parsed.GetValue(repo), parsed.GetValue(limit), parsed.GetValue(config), cancellationToken));
         group.Subcommands.Add(audit);
+        var mutation = new Command("mutation", "Show what each repository's tests fail to notice, from its newest mutation reports. Worst area first.") { repo, config };
+        mutation.SetAction((parsed, cancellationToken) => CiMutationAsync(parsed.GetValue(repo), parsed.GetValue(config), cancellationToken));
+        group.Subcommands.Add(mutation);
         return group;
     }
 
-    // A --repo matches a project's name exactly or any part of its remote, ignoring case.
-    private async Task<int> CiAuditAsync(string? repo, int limit, string? config, CancellationToken cancellationToken)
+    private async Task<int> CiMutationAsync(string? repo, string? config, CancellationToken cancellationToken)
+    {
+        if (await MatchingAsync(repo, config, cancellationToken).ConfigureAwait(false) is not { } specs)
+        {
+            return 1;
+        }
+
+        var reports = new MutationReports(new GhApi(proc), proc);
+        var table = new TextTable(
+            "Mutants No Test Notices",
+            [("Repository", false), ("Area", false), ("Undetected", true), ("Not Reached", true), ("Reached, Unchecked", true), ("Measured", false), ("Run", true)]);
+        var (measured, unmeasured, problems) = (0, new List<string>(), new List<string>());
+        foreach (var spec in specs)
+        {
+            if (RepoSlug.FromRemote(spec.Repo) is not { } slug)
+            {
+                continue;
+            }
+
+            var (areas, problem) = await reports.ReadAsync(spec.Name, slug.FullName, cancellationToken).ConfigureAwait(false);
+            foreach (var area in areas)
+            {
+                measured++;
+                _ = table.Add(spec.Name, area.Area, Percent(area.Undetected), Percent(area.NotReached), Percent(area.Unchecked),
+                    area.Measured.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), area.RunId.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (problem is not null)
+            {
+                problems.Add($"{spec.Name}: {problem}");
+            }
+            else if (areas.Count == 0)
+            {
+                unmeasured.Add(spec.Name);
+            }
+        }
+
+        if (measured > 0)
+        {
+            await output.WriteLineAsync(table.Render(), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (unmeasured.Count > 0)
+        {
+            await output.WriteLineAsync($"No mutation reports: {string.Join(", ", unmeasured)}", cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var problem in problems)
+        {
+            await output.WriteLineAsync($"Error: {problem}", cancellationToken).ConfigureAwait(false);
+        }
+
+        return problems.Count == 0 ? 0 : 1;
+    }
+
+    private static string Percent(double value) => value.ToString("F1", CultureInfo.InvariantCulture) + "%";
+
+    // The managed projects a --repo names, or null once it has said there are none. It matches a project's name exactly
+    // or any part of its remote, ignoring case.
+    private async Task<IReadOnlyList<ManagedRepoSpec>?> MatchingAsync(string? repo, string? config, CancellationToken cancellationToken)
     {
         var specs = Specs(config);
-        if (!string.IsNullOrEmpty(repo))
+        if (string.IsNullOrEmpty(repo))
         {
-            specs = [.. specs.Where(spec => string.Equals(spec.Name, repo, StringComparison.OrdinalIgnoreCase)
-                || spec.Repo.Contains(repo, StringComparison.OrdinalIgnoreCase))];
-            if (specs.Count == 0)
-            {
-                await output.WriteLineAsync($"Error: repository '{repo}' not found in managed projects.", cancellationToken).ConfigureAwait(false);
-                return 1;
-            }
+            return specs;
+        }
+
+        specs = [.. specs.Where(spec => string.Equals(spec.Name, repo, StringComparison.OrdinalIgnoreCase)
+            || spec.Repo.Contains(repo, StringComparison.OrdinalIgnoreCase))];
+        if (specs.Count > 0)
+        {
+            return specs;
+        }
+
+        await output.WriteLineAsync($"Error: repository '{repo}' not found in managed projects.", cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task<int> CiAuditAsync(string? repo, int limit, string? config, CancellationToken cancellationToken)
+    {
+        if (await MatchingAsync(repo, config, cancellationToken).ConfigureAwait(false) is not { } specs)
+        {
+            return 1;
         }
 
         var telemetry = new CiTelemetry(new GhApi(proc));

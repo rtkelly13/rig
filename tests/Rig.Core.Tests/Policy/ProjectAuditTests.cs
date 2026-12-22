@@ -43,6 +43,7 @@ public sealed class ProjectAuditTests : IDisposable
     [Theory]
     [InlineData("release", "npm publish", CommandRisk.External)]
     [InlineData("fmt", "prettier --write .", CommandRisk.Local)]
+    [InlineData("lint", "eslint --fix", CommandRisk.Local)] // it writes, though its name reads as a check
     [InlineData("typecheck", "tsc", CommandRisk.Safe)]
     [InlineData("misc", "node x.js", CommandRisk.Local)]
     public void A_script_is_tiered_by_its_name_and_command(string name, string source, CommandRisk risk) =>
@@ -52,6 +53,7 @@ public sealed class ProjectAuditTests : IDisposable
     public void Only_the_project_scripts_table_is_read()
     {
         const string toml = """
+            before = "any:table"
             [project]
             name = "x"
 

@@ -39,6 +39,8 @@ public sealed class CommandPolicyTests : IDisposable
     [InlineData("git status > out")]
     [InlineData("git log \"unclosed")]
     [InlineData("git log '|'")]
+    [InlineData("`git status`")]
+    [InlineData("# git status")]
     [InlineData("")]
     [InlineData("   ")]
     public void A_composed_or_unparseable_line_is_denied_before_matching(string command) =>
@@ -106,6 +108,7 @@ public sealed class CommandPolicyTests : IDisposable
 
         Assert.Equal(CommandRisk.Safe, policy.Check("GIT STATUS"));
         Assert.Equal(CommandRisk.Denied, PolicyFiles.Load().Check("GIT STATUS"));
+        Assert.Equal(CommandRisk.Safe, new CommandPolicy([], [new("Tools/Lint *", CommandRisk.Safe)], windows: true).Check("tools\\lint src"));
     }
 
     [Fact]

@@ -21,6 +21,16 @@ public sealed class TextFormatTests
     [InlineData("axb", "a.b", false)]
     [InlineData("line\nbreak", "line*", true)]
     [InlineData("a\\b", "a[\\]b", true)]
+    [InlineData("a]", "a[]b]", true)] // a `]` first in the set is a member, not its end
+    [InlineData("ab", "a[]b]", true)]
+    [InlineData("a]", "a[!]]", false)]
+    [InlineData("ab", "a[!]]", true)]
+    [InlineData("^", "[^a]", true)] // only `!` negates
+    [InlineData("a", "[^a]", true)]
+    [InlineData("b", "[^a]", false)]
+    [InlineData("a[!", "a[!", true)] // unclosed, so literal
+    [InlineData("a[]", "a[]", true)]
+    [InlineData("[a", "[a", true)]
     public void Globs_match_as_fnmatch_does(string name, string pattern, bool matches) =>
         Assert.Equal(matches, Glob.Matches(name, pattern, windows: false));
 

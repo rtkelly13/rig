@@ -1,0 +1,34 @@
+name: mutation tests
+
+# Would the tests notice if this code were wrong? Report only, and not a required check. A PR mutates the lines it
+# changes; each week three areas of mutation.json have their turn, so each is measured again before its last report expires. docs/testing.md says how to read the result.
+on:
+  pull_request:
+    paths:
+      - "src/Rig.Core/**/*.cs"
+  schedule:
+    - cron: "17 2 * * 6" # Saturday, 02:17 UTC
+  workflow_dispatch:
+    inputs:
+      area:
+        description: An area to run, such as core/policy. Empty takes this week's.
+        type: string
+        default: ""
+
+concurrency:
+  group: mutation-tests-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  mutation:
+    name: mutation
+    permissions:
+      contents: read
+    uses: rtkelly-labs/foundations/.github/workflows/mutation.yml@82a8ecf8a16a195ceb9a65d5f0f918148daa85db
+    with:
+      foundations-ref: 82a8ecf8a16a195ceb9a65d5f0f918148daa85db
+      mode: ${{ inputs.area && 'area' || '' }}
+      area: ${{ inputs.area }}
+      count: 3

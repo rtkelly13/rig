@@ -67,10 +67,30 @@ their execution traces.
 | Measure | Tool | Where |
 |:--|:--|:--|
 | Line and branch coverage, floor 95% | `scripts/coverage-floor.cs` over coverlet reports | Every CI run ([testing.md](testing.md#the-c-coverage-floor)) |
+| Surviving mutants | Stryker.NET through `mutation-tests.yml` | The changed lines of each PR, and three areas a week ([testing.md](testing.md#mutation-testing)) |
 
-The per-test footprint, size probe and mutation tooling were Python-only (pytest-cov contexts, an audit hook,
-mutmut) and went with the Python suite in #285. The 2026-11 baseline they produced is in git history. A C# mutation
-tool is the open measurement: it would decide which tests with no unique lines can really go.
+The per-test footprint and size probe were Python-only (pytest-cov contexts, an audit hook) and went with the Python
+suite in #285. The 2026-11 baseline they produced is in git history. A test's real size is the open measurement.
+
+## A rewrite tried: Policy, December 2026
+
+Would tests written afresh from the code and [its guide](agents/command-policy.md) beat the ones that grew with
+`Rig.Core.Policy`? Each suite ran alone against the same 520 mutants:
+
+| Suite | Tests | Mutants caught |
+|---|---|---|
+| Existing | 177 | 387 (74.4%) |
+| Written afresh | 116 | 356 (68.5%) |
+| Both | 293 | 448 (86.2%) |
+| Existing, plus tests for its survivors and two properties | 218 | 418 (80.4%) |
+
+The fresh suite missed 92 mutants the existing one catches and caught 61 it misses, so no old test was deleted. Its 11
+test methods that caught something new were kept, and the rest dropped. With the tests elsewhere in the project that
+also reach Policy, 474 of 520 (91.2%) are now caught, from 77.5%.
+
+The one bug came from a property, not from a rewritten example: "no agent may run what the policy denies" showed that
+OpenCode kept an earlier `allow` after its rule moved to `denied`. For the next area, read the survivors and write
+properties first; rewrite only what those cannot reach.
 
 ## Where the evidence disagrees
 

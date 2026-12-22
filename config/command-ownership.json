@@ -324,6 +324,7 @@
     {"Id": "cs:workspace audit","Capability": "workspace audit","Owner": "cs:workspace audit","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:workspace ci","Capability": "workspace ci","Owner": "cs:workspace ci","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:workspace ci audit","Capability": "workspace ci audit","Owner": "cs:workspace ci audit","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:workspace ci mutation","Capability": "workspace ci mutation","Owner": "cs:workspace ci mutation","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:workspace clean","Capability": "workspace clean","Owner": "cs:workspace clean","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:workspace doctor","Capability": "workspace doctor","Owner": "cs:workspace doctor","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:workspace gitignore","Capability": "workspace gitignore","Owner": "cs:workspace gitignore","Platforms": ["linux","macos","windows"],"AliasTo": null},

@@ -33,5 +33,22 @@
     <EmbeddedResource Include="Governance/Templates/review/*" LogicalName="Rig.Core.Governance.Templates.review.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Governance/Templates/dotnet/.editorconfig" LogicalName="Rig.Core.Governance.Templates.dotnet..editorconfig" />
   </ItemGroup>
+  <!-- Mutation runs only (MutationRun=true, docs/testing.md). Stryker.NET compiles its mutants itself and CsWin32's
+       generator adds nothing there (stryker-net #3698), so Rig.Core would not compile. This compiles the generator's own
+       output as ordinary source instead: an inner build writes it out, and the generator is dropped from the outer one.
+       Stryker first asks for the compiler's arguments with compiling off, which the inner build must not inherit. -->
+  <PropertyGroup>
+    <RigInteropPath>$(MSBuildProjectDirectory)/obj/mutation/</RigInteropPath>
+  </PropertyGroup>
+  <Target Name="MutationRunInterop" BeforeTargets="CoreCompile" Condition="'$(MutationRun)' == 'true'">
+    <MakeDir Directories="$(RigInteropPath)generated" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile" Properties="MutationRun=false;DesignTimeBuild=false;SkipCompilerExecution=false;ProvideCommandLineArgs=false;RunAnalyzers=false;IntermediateOutputPath=$(RigInteropPath);EmitCompilerGeneratedFiles=true;CompilerGeneratedFilesOutputPath=$(RigInteropPath)generated" />
+    <ItemGroup>
+      <RigInteropSource Include="$(RigInteropPath)generated/Microsoft.Windows.CsWin32/**/*.cs" />
+      <Compile Include="@(RigInteropSource)" />
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'Microsoft.Windows.CsWin32'" />
+    </ItemGroup>
+    <Error Condition="'@(RigInteropSource)' == ''" Text="The inner build wrote no CsWin32 source under $(RigInteropPath)generated." />
+  </Target>
   <Import Project="..\..\.paket\Paket.Restore.targets" />
 </Project>

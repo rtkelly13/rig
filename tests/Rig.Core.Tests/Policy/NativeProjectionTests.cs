@@ -287,6 +287,115 @@ public sealed class NativeProjectionTests : IDisposable
         Assert.True(shell.IndexOf("acme destroy *") > shell.IndexOf("acme *"));
     }
 
+    [Theory]
+    [InlineData("allow", "deny", "deny")]
+    [InlineData("deny", "allow", "deny")]
+    [InlineData("allow", "ask", "ask")]
+    [InlineData("ask", "allow", "ask")]
+    [InlineData("ask", "deny", "deny")]
+    [InlineData("allow", "allow", "allow")]
+    public void A_rule_the_opencode_maps_disagree_on_takes_the_stricter_effect_in_both(string shell, string bash, string effect)
+    {
+        SeedOpencode("acme *", shell, bash);
+
+        _ = Sync("opencode");
+
+        Assert.Equal((effect, effect), OpencodeEffects("acme *"));
+    }
+
+    [Theory]
+    [InlineData("allow", "ask")] // a permissive fallback is tightened: a command no rule matches must prompt
+    [InlineData("ask", "ask")]
+    [InlineData("deny", "deny")]
+    public void The_opencode_fallback_is_never_looser_than_ask(string seeded, string effect)
+    {
+        SeedOpencode("*", seeded, seeded);
+
+        _ = Sync("opencode");
+
+        Assert.Equal((effect, effect), OpencodeEffects("*"));
+    }
+
+    [Theory]
+    [InlineData("allow", null)] // what an earlier sync wrote
+    [InlineData("deny", "deny")] // the user's own answer
+    public void Excluding_opencode_from_a_rule_removes_only_the_copy_sync_wrote(string seeded, string? left)
+    {
+        SeedOpencode("acme *", seeded, seeded);
+
+        Apply("opencode", Opencode, new CommandRule("acme *", CommandRisk.Safe, "", ["opencode"]));
+
+        Assert.Equal((left, left), OpencodeEffects("acme *"));
+    }
+
+    [Theory]
+    [InlineData(CommandRisk.Denied, "deny")] // else moving a rule to denied would leave the allow an earlier sync wrote
+    [InlineData(CommandRisk.Local, "allow")] // short of a deny, the user's own answer stands
+    public void Only_a_denied_rule_replaces_an_allow_already_in_opencode(CommandRisk risk, string effect)
+    {
+        SeedOpencode("acme *", "allow", "allow");
+
+        Apply("opencode", Opencode, new CommandRule("acme *", risk));
+
+        Assert.Equal((effect, effect), OpencodeEffects("acme *"));
+    }
+
+    [Fact]
+    public void A_pattern_both_safe_and_denied_is_denied_in_opencode()
+    {
+        Apply("opencode", Opencode, new("acme *", CommandRisk.Safe), new("acme *", CommandRisk.Denied));
+
+        Assert.Equal(("deny", "deny"), OpencodeEffects("acme *"));
+    }
+
+    [Fact]
+    public void Only_allows_are_held_back_by_a_deny_the_surface_cannot_express()
+    {
+        Apply("opencode", Opencode, new("acme sync *", CommandRisk.Local), new("acme list *", CommandRisk.Safe), new("acme * --prune", CommandRisk.Denied));
+
+        Assert.Equal(("ask", "ask"), OpencodeEffects("acme sync *"));
+        Assert.Equal((null, null), OpencodeEffects("acme list *"));
+    }
+
+    [Fact]
+    public void A_deny_that_excludes_the_surface_holds_nothing_back_there()
+    {
+        Apply("opencode", Opencode, new("acme *", CommandRisk.Safe), new CommandRule("acme * --prune", CommandRisk.Denied, "", ["opencode"]));
+
+        Assert.Equal(("allow", "allow"), OpencodeEffects("acme *"));
+    }
+
+    [Fact]
+    public void A_deny_with_a_star_inside_a_word_holds_back_that_word_s_allows()
+    {
+        Apply("opencode", Opencode, new("acme prune *", CommandRisk.Safe), new("other *", CommandRisk.Safe), new("acme pr*e now", CommandRisk.Denied));
+
+        Assert.Equal((null, null), OpencodeEffects("acme prune *"));
+        Assert.Equal(("allow", "allow"), OpencodeEffects("other *"));
+    }
+
+    [Fact]
+    public void Codex_rules_with_only_one_marker_are_kept_and_the_block_is_added()
+    {
+        Seed(Codex, "# BEGIN shared-utilities policy\nmine\n");
+
+        Assert.Equal(ProjectionStatus.Applied, Assert.Single(Sync("codex")).Status);
+
+        Assert.StartsWith("# BEGIN shared-utilities policy\nmine\n\n# BEGIN shared-utilities policy\nprefix_rule(\n", File.ReadAllText(Codex), StringComparison.Ordinal);
+    }
+
+    private static void Apply(string system, string path, params CommandRule[] rules) =>
+        Assert.Equal(ProjectionStatus.Applied, new NativeProjection(system, path, false, "~/code").Apply(new CommandPolicy([], rules, windows: false), dryRun: false).Status);
+
+    private void SeedOpencode(string rule, string shell, string bash) =>
+        Seed(Opencode, new JsonObject { ["permission"] = new JsonObject { ["shell"] = new JsonObject { [rule] = shell }, ["bash"] = new JsonObject { [rule] = bash } } }.ToJsonString());
+
+    private (string? Shell, string? Bash) OpencodeEffects(string rule)
+    {
+        var permission = JsonNode.Parse(File.ReadAllText(Opencode))!["permission"]!;
+        return ((string?)permission["shell"]![rule], (string?)permission["bash"]![rule]);
+    }
+
     [Fact]
     public void An_unknown_system_is_rejected()
     {
@@ -324,6 +433,7 @@ public sealed class NativeProjectionTests : IDisposable
 
     [Theory]
     [InlineData("gh pr merge * --auto")]
+    [InlineData("* --auto")]
     [InlineData("git ?")]
     [InlineData("*")]
     [InlineData("   ")]
@@ -336,6 +446,7 @@ public sealed class NativeProjectionTests : IDisposable
     [InlineData("gh  pr merge *  --auto", "Bash(gh pr merge * --auto)")]
     [InlineData("git ?", null)]
     [InlineData("echo * \"x", null)]
+    [InlineData("'* x", null)]
     [InlineData("*", "Bash(*)")]
     public void Claude_rules_take_the_prefix_form_or_the_glob_verbatim(string pattern, string? rule) =>
         Assert.Equal(rule, NativeProjection.ClaudeRule(pattern));

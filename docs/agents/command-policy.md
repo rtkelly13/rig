@@ -35,8 +35,9 @@ rig policy sync --dry-run               # show the diff without writing
 Antigravity uses `command(...)` rules only; the legacy `unsandboxed(...)` form is
 being retired (#170).
 
-Matching is `fnmatch` over the **whole command string**, and the first matching rule
-wins, so a `denied` prefix always beats the `safe` family it sits inside.
+Matching is `fnmatch` over the **whole command string**, and the strictest matching tier
+wins, so a `denied` prefix always beats the `safe` family it sits inside. In OpenCode an
+effect already in the file stands, since it may be yours, unless the policy denies the rule.
 
 ### Patterns carry a trailing space deliberately
 
