@@ -225,7 +225,7 @@ NUGET
     xunit.v3.runner.inproc.console (4.0.3)
       xunit.v3.extensibility.core (4.0.3)
       xunit.v3.runner.common (4.0.3)
-    YamlDotNet (18.1.1)
+    YamlDotNet (18.1.2)
 
 GROUP Sidecar
 STORAGE: NONE
