@@ -42,6 +42,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [triage.md](triage.md) | `rig triage`: the estate-wide PR and issue queue and its `rig web` page |
 | [triage-signals.md](triage-signals.md) | The action signals and groups `rig triage` sorts the queue by |
 | [web-ops.md](web-ops.md) | The Operations pages under `/ops` in `rig web` |
+| [mcp-tooling.md](mcp-tooling.md) | MCP footprint measurements, estate audit and opt-in lifecycle setup |
 | [orca.md](orca.md) | `workspace orca doctor/sync/lost-tabs`: agent launch flags, worktree folders and per-repo setup |
 | [orca-setup.md](orca-setup.md) | Orca repo icons, per-repo setup and archive scripts, and updates |
 | [orca-driving.md](orca-driving.md) | Recovering agent tabs after a Windows shutdown, and driving Orca from outside |
