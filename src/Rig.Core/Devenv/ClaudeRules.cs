@@ -1,3 +1,5 @@
+using Rig.Core.Storage;
+
 namespace Rig.Core.Devenv;
 
 /// <summary>What writing the Claude Code global rules would do.</summary>
@@ -46,16 +48,16 @@ public static class ClaudeRules
     /// <summary>Default file path under <paramref name="home"/>: <c>~/.claude/rules/rig.md</c>.</summary>
     public static string FilePath(string home) => Path.Join(home, ".claude", "rules", "rig.md");
 
-    /// <summary>The managed block, marker-wrapped with trailing newline.</summary>
-    public static string Render() => RigGlobalContext.Render();
+    /// <summary>The managed block for <paramref name="role"/>, marker-wrapped with a trailing newline.</summary>
+    public static string Render(MachineRole role = MachineRole.Unset) => RigGlobalContext.Render(role);
 
     /// <summary>
-    /// Splices the managed block into <paramref name="existing"/>, or starts a new file when null.
-    /// Preserves everything outside the markers.
+    /// Splices the managed block for <paramref name="role"/> into <paramref name="existing"/>, or starts a new file when null.
+    /// Preserves everything outside the markers. A personal or unset role omits the factory GitHub sentence.
     /// </summary>
-    public static ClaudeRulesMerge Merge(string? existing)
+    public static ClaudeRulesMerge Merge(string? existing, MachineRole role = MachineRole.Unset)
     {
-        var result = RigGlobalContext.Merge(existing, Header);
+        var result = RigGlobalContext.Merge(existing, Header, role);
         return new ClaudeRulesMerge(result.Content, (ClaudeRulesAction)result.Action);
     }
 

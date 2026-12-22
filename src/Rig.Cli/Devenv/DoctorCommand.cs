@@ -2,6 +2,8 @@
 using System.CommandLine;
 using Rig.Core.GitHub;
 using Rig.Core.Processes;
+using Rig.Core.Storage;
+using Rig.Core.Workspace;
 
 namespace Rig.Cli.Devenv;
 
@@ -35,6 +37,7 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
         var platform = host.Windows ? "windows" : host.MacOS ? "macos" : "linux";
         var issues = 0;
         await output.WriteLineAsync($"\n=== Development Environment Doctor ({platform}) ===\n", cancellationToken).ConfigureAwait(false);
+        issues += await RoleAsync(cancellationToken).ConfigureAwait(false);
 
         await output.WriteLineAsync("1. Tools & Utilities", cancellationToken).ConfigureAwait(false);
         // tools --check exits 1 when a required tool is missing; terminal --check when snapToGrid risks jitter.
@@ -90,6 +93,29 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
         await output.WriteLineAsync($"\n! Found {issues} missing required component(s). Run 'rig devenv setup' to resolve.", cancellationToken).ConfigureAwait(false);
         return 1;
     }
+
+    // The machine's role is required. A factory machine also needs its key present and private; the key is not opened.
+    private async Task<int> RoleAsync(CancellationToken cancellationToken)
+    {
+        var config = host.WorkspaceConfig ?? MachineConfig.WorkspaceFile(null, host.Home);
+        var view = MachineConfig.Load(host.Home, config);
+        var role = LocalMachine.Effective(host.RoleDb, view.Role);
+        var mark = role == MachineRole.Unset ? "-" : "✓";
+        var where = role == MachineRole.Unset ? $"  {MachineConfig.MachineFile(host.Home)}" : string.Empty;
+        await output.WriteLineAsync($"Machine role         {mark} {MachineConfig.RoleName(role)}{where}", cancellationToken).ConfigureAwait(false);
+        if (role != MachineRole.Factory)
+        {
+            return role == MachineRole.Unset ? 1 : 0;
+        }
+
+        var key = FactoryKey.Inspect(view.App, File.Exists, Mode);
+        await output.WriteLineAsync($"Factory key          {FactoryKey.Line(key)}", cancellationToken).ConfigureAwait(false);
+        return FactoryKey.ExitCode(key.State);
+    }
+
+    // Unix permission bits, or null on a platform that has no mode. A mode with group or other bits is loose.
+    private static int? Mode(string path) =>
+        OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? (int)File.GetUnixFileMode(path) : null;
 
     // 1 when the line exits non-zero, so the caller can add it to the issues.
     private async Task<int> FailsAsync(Command root, string[] line, CancellationToken cancellationToken) =>

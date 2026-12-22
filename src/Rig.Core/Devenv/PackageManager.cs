@@ -3,8 +3,9 @@ using Rig.Core.Processes;
 namespace Rig.Core.Devenv;
 
 /// <summary>
-/// The platform's package manager: winget on Windows, Homebrew elsewhere. Every call is a process; a failure is
-/// <see langword="false"/>, never an exception.
+/// The platform's package manager: winget on Windows, Homebrew elsewhere. An install or upgrade that fails is
+/// <see langword="false"/>. A Homebrew inventory that cannot be read throws <see cref="PackageInspectionException"/>;
+/// a package that is simply absent is still <see langword="false"/>.
 /// </summary>
 /// <param name="proc">Runs the package manager.</param>
 public abstract class PackageManager(IProc proc)
@@ -40,7 +41,28 @@ public abstract class PackageManager(IProc proc)
         proc.RunAsync(new ProcRequest(argv) { Timeout = Limit, Attached = !quiet }, cancellationToken);
 }
 
-/// <summary>Homebrew: what is installed comes from one <c>brew list</c>, read once.</summary>
+/// <summary>The package inventory could not be read. The previous snapshot stays in place.</summary>
+public sealed class PackageInspectionException : Exception
+{
+    /// <summary>A failure with no message.</summary>
+    public PackageInspectionException()
+    {
+    }
+
+    /// <summary>A failure described by <paramref name="message"/>.</summary>
+    public PackageInspectionException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>A failure described by <paramref name="message"/>, caused by <paramref name="innerException"/>.</summary>
+    public PackageInspectionException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>Homebrew: what is installed comes from one <c>brew list</c>, read once. A failed list is not an empty inventory.</summary>
 /// <param name="proc">Runs brew.</param>
 public sealed class Homebrew(IProc proc) : PackageManager(proc)
 {
@@ -56,14 +78,21 @@ public sealed class Homebrew(IProc proc) : PackageManager(proc)
         return install.Brew;
     }
 
-    /// <inheritdoc />
+    /// <summary>Whether <paramref name="id"/> is in <c>brew list</c>. A tapped formula matches on its last segment.</summary>
+    /// <exception cref="PackageInspectionException"><c>brew list</c> failed. Nothing is cached, so a later call can try again.</exception>
     public override async Task<bool> IsInstalledAsync(string id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
         if (_installed is null)
         {
             var listed = await RunAsync(["brew", "list"], quiet: true, cancellationToken).ConfigureAwait(false);
-            _installed = new HashSet<string>((listed.Ok ? listed.Out : string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(n => n.ToLowerInvariant()), StringComparer.Ordinal);
+            if (!listed.Ok)
+            {
+                throw new PackageInspectionException("brew list failed.");
+            }
+
+            var names = listed.Out.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(n => n.ToLowerInvariant());
+            _installed = new HashSet<string>(names, StringComparer.Ordinal);
         }
 
         // A tapped formula (owner/tap/name) is listed by its last segment.

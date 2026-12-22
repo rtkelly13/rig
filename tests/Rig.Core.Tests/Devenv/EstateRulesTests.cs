@@ -1,4 +1,5 @@
 using Rig.Core.Devenv;
+using Rig.Core.Storage;
 
 namespace Rig.Core.Tests.Devenv;
 
@@ -49,4 +50,16 @@ public sealed class EstateRulesTests
     [Fact]
     public void A_blank_tail_after_the_block_is_dropped() =>
         Assert.Equal(EstateRules.Render(), EstateRules.Merge(EstateRules.Begin + "\nold\n" + EstateRules.End + "\n\n  \n").Content);
+
+    [Fact]
+    public void A_factory_machine_adds_why_bare_gh_is_the_wrong_identity()
+    {
+        var personal = EstateRules.Render(MachineRole.Personal);
+        var factory = EstateRules.Render(MachineRole.Factory);
+
+        Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, personal, StringComparison.Ordinal);
+        Assert.Contains(RigGlobalContext.PersonalGitHub, personal, StringComparison.Ordinal);
+        Assert.Contains("**GitHub on this machine.** " + RigGlobalContext.FactoryGitHub, factory, StringComparison.Ordinal);
+        Assert.Equal(EstateRulesAction.Unchanged, EstateRules.Merge(factory, MachineRole.Factory).Action);
+    }
 }

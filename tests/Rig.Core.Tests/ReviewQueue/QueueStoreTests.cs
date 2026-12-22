@@ -28,7 +28,7 @@ public sealed class QueueStoreTests : IDisposable
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(oracle.RootElement.GetProperty("payload").GetString()!), JsonNode.Parse(QueueJson.EncodeItem(entries[0].Item))));
         Store.Update(writer => writer.Save([entries[0].Item]));
         Assert.Equal(3, Store.Read()[0].Events.Count);
-        Assert.Equal(5L, Scalar("SELECT COUNT(*) FROM schema_migrations"));
+        Assert.Equal(7L, Scalar("SELECT COUNT(*) FROM schema_migrations"));
         Assert.Equal(1L, Scalar("SELECT enabled FROM feature_flags WHERE name='legacy-flag'"));
         Assert.Equal("legacy-job", Scalar("SELECT job_name FROM job_runs"));
     }
@@ -140,6 +140,30 @@ public sealed class QueueStoreTests : IDisposable
         });
         Assert.Equal([1, 3, 2], QueueStore.Active(Store.Read()).Select(entry => entry.Item.Number));
         Assert.Equal(4, Store.Read().Count);
+    }
+
+    [Fact]
+    public void A_local_decision_keeps_a_source_key_and_a_later_time_wins_over_arrival_order()
+    {
+        var item = Item(1);
+        Store.Update(writer =>
+        {
+            writer.Save([item]);
+            writer.Interact(new QueueInteraction(item.Repo, 1, "resumed", item.Head));
+        });
+        var resume = Assert.Single(Store.Read()[0].Events, e => e.Action == "resumed");
+        Assert.Matches("^local/[0-9a-f]{32}/0000000001$", resume.SourceKey);
+
+        Store.Update(writer => writer.ImportActivity(item, [new QueueActivity("local/peer/0000000001", "2026-11-13T09:30:04.000000+00:00", "local", "deferred", item.Head, "")]));
+        Assert.False(Store.Read()[0].Deferred);
+
+        Store.Update(writer => writer.ImportActivity(item, [
+            new QueueActivity("local/peer/0000000001", "2026-11-13T12:00:00.000000+00:00", "local", "deferred", item.Head, "again"),
+            new QueueActivity("local/peer/0000000002", "2026-11-13T12:00:00.000000+00:00", "local", "deferred", item.Head, "later"),
+        ]));
+        Assert.True(Store.Read()[0].Deferred);
+        Assert.Equal(4, Store.Read()[0].Events.Count);
+        Assert.Equal("later", Assert.Single(Store.Read()[0].Events, e => e.SourceKey == "local/peer/0000000002").Note);
     }
 
     [Fact]

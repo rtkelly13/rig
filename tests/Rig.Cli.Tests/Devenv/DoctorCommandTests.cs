@@ -33,8 +33,14 @@ public sealed class DoctorCommandTests : IDisposable
         return command;
     }
 
-    private async Task<(int Code, string Out)> RunAsync(bool windows = false, Func<string, string?>? find = null, string? workingDirectory = null)
+    private async Task<(int Code, string Out)> RunAsync(bool windows = false, Func<string, string?>? find = null, string? workingDirectory = null, bool role = true)
     {
+        if (role)
+        {
+            Directory.CreateDirectory(Path.Join(_home.Path, ".workspace"));
+            await File.WriteAllTextAsync(Path.Join(_home.Path, ".workspace", "config.json"), """{"role":"personal"}""", Token);
+        }
+
         using var output = new StringWriter();
         var host = new DevenvHost(_home.Path, "/none.json", windows, "/rig", Path.Join(_home.Path, "code"), "/bin/zsh", find ?? (_ => null), WorkingDirectory: workingDirectory ?? _home.Path);
         var devenv = new Command("devenv");
@@ -56,6 +62,7 @@ public sealed class DoctorCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.Equal(["tools --check", "git --check", "gh --check", "fonts --check", "claude --check", "agents"], _ran);
         Assert.Contains("=== Development Environment Doctor (linux) ===", output, StringComparison.Ordinal);
+        Assert.Contains("Machine role         ✓ personal", output, StringComparison.Ordinal);
         Assert.Contains("Repository Folder    - Local/non-GitHub   No remote origin URL configured or not a git repository", output, StringComparison.Ordinal);
         Assert.Contains("Claude Code Settings - Not seeded", output, StringComparison.Ordinal);
         Assert.EndsWith("✓ All required development components are healthy!\n", output, StringComparison.Ordinal);
@@ -126,5 +133,28 @@ public sealed class DoctorCommandTests : IDisposable
         Assert.Contains("- Unresolved   Could not resolve repository 'rtkelly13/gone' on GitHub", output, StringComparison.Ordinal);
         Assert.Contains(_proc.Requests, request => request.Argv.Take(2).SequenceEqual(["gh", "api"]));
         Assert.DoesNotContain(_proc.Requests, request => request.Argv[0] == "uv" || request.Argv[0] == "dotnet");
+    }
+
+    [Fact]
+    public async Task A_machine_that_has_not_named_its_role_is_counted()
+    {
+        var (code, output) = await RunAsync(role: false);
+
+        Assert.Equal(1, code);
+        Assert.Contains("Machine role         - unset", output, StringComparison.Ordinal);
+        Assert.Contains(Path.Join(_home.Path, ".rig", "machine.json"), output, StringComparison.Ordinal);
+        Assert.EndsWith("! Found 1 missing required component(s). Run 'rig devenv setup' to resolve.\n", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_role_in_the_machine_file_is_the_one_doctor_prints()
+    {
+        Directory.CreateDirectory(Path.Join(_home.Path, ".rig"));
+        await File.WriteAllTextAsync(Path.Join(_home.Path, ".rig", "machine.json"), """{"schema":"rig.machine/1","role":"personal"}""", Token);
+
+        var (code, output) = await RunAsync(role: false);
+
+        Assert.Equal(0, code);
+        Assert.Contains("Machine role         ✓ personal", output, StringComparison.Ordinal);
     }
 }

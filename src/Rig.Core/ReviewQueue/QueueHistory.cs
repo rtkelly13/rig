@@ -11,7 +11,8 @@ namespace Rig.Core.ReviewQueue;
 /// <param name="Head">Head SHA at the time.</param>
 /// <param name="Note">Recorded text.</param>
 /// <param name="Actor">Local user, rig, or GitHub login.</param>
-public sealed record QueueEvent(long Id, string At, string Action, string Head, string Note, string Actor);
+/// <param name="SourceKey">Identity shared by both machines. The same key is the same event. Empty for a snapshot observation.</param>
+public sealed record QueueEvent(long Id, string At, string Action, string Head, string Note, string Actor, [property: JsonIgnore] string? SourceKey = null);
 
 /// <summary>A remote discussion event, deduplicated by its source key.</summary>
 /// <param name="Key">Source identity including edit version.</param>
@@ -47,23 +48,30 @@ public sealed record QueueInteraction(string Repo, int Number, string Action, st
 /// <param name="Events">Append-only history.</param>
 public sealed record QueueEntry(QueueItem Item, IReadOnlyList<QueueEvent> Events)
 {
-    /// <summary>The last defer/resume decision is defer; refreshing never clears it.</summary>
+    /// <summary>The later defer or resume wins. The source key breaks a tie, so arrival order does not.</summary>
     [JsonIgnore]
-    public bool Deferred => Events.LastOrDefault(e => e.Action is "deferred" or "resumed")?.Action == "deferred";
+    public bool Deferred => Latest("deferred", "resumed")?.Action == "deferred";
 
-    /// <summary>Archive holds only for the same head, until a later human GitHub event or explicit unarchive.</summary>
+    /// <summary>Archive holds only for the same head, until a later human GitHub event or explicit unarchive. The later decision wins.</summary>
     [JsonIgnore]
     public bool Archived
     {
         get
         {
-            var decision = Events.LastOrDefault(e => e.Action is "archived" or "unarchived");
+            var decision = Latest("archived", "unarchived");
             return decision is { Action: "archived" } && decision.Head == Item.Head
                 && !Events.Any(e => e.Action.StartsWith("github:", StringComparison.Ordinal)
                     && !e.Actor.Contains("[bot]", StringComparison.Ordinal)
                     && DateTimeOffset.Parse(e.At, CultureInfo.InvariantCulture) > DateTimeOffset.Parse(decision.At, CultureInfo.InvariantCulture));
         }
     }
+
+    // The decision both machines compute once they hold the same rows. Timestamp first, then the shared source key.
+    private QueueEvent? Latest(params string[] actions) =>
+        Events.Where(e => actions.Contains(e.Action))
+            .OrderBy(e => DateTimeOffset.Parse(e.At, CultureInfo.InvariantCulture))
+            .ThenBy(e => e.SourceKey ?? string.Empty, StringComparer.Ordinal)
+            .LastOrDefault();
 
     /// <summary>Whether it appears in the active queue; history remains even when it does not.</summary>
     [JsonIgnore]

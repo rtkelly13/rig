@@ -4,9 +4,16 @@ namespace Rig.Web.Ops;
 
 /// <summary>One inbox entry as the SPA receives it.</summary>
 /// <param name="Item">Its latest snapshot.</param>
-/// <param name="Events">Its append-only history.</param>
+/// <param name="Events">Its append-only history, in insertion order. Placement uses <see cref="Deferred"/> and <see cref="Archived"/>, which follow time rather than that order.</param>
 /// <param name="Agent">The wrap-up verdict of the worktree on its branch, or null.</param>
-public sealed record TriageEntry(QueueItem Item, IReadOnlyList<QueueEvent> Events, AgentSignal? Agent);
+public sealed record TriageEntry(QueueItem Item, IReadOnlyList<QueueEvent> Events, AgentSignal? Agent)
+{
+    /// <summary>Whether the later defer or resume is a defer.</summary>
+    public bool Deferred { get; init; }
+
+    /// <summary>Whether the later archive still holds for this head.</summary>
+    public bool Archived { get; init; }
+}
 
 /// <summary>A selected item to observe once, as the SPA's poll asks.</summary>
 /// <param name="Repo">Repository slug.</param>
@@ -117,7 +124,11 @@ public sealed class TriageInbox : IDisposable
     {
         var item = entry.Item;
         var branch = item is { Kind: "pr", Facts: { CrossRepository: false } facts } ? facts.Head : string.Empty;
-        return new TriageEntry(item, entry.Events, AgentSignals.ForPr(signals, item.Repo, branch));
+        return new TriageEntry(item, entry.Events, AgentSignals.ForPr(signals, item.Repo, branch))
+        {
+            Deferred = entry.Deferred,
+            Archived = entry.Archived,
+        };
     }
 
     /// <summary>Decodes a watch request, refusing an item number that cannot name one.</summary>

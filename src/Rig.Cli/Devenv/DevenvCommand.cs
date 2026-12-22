@@ -5,6 +5,9 @@ using Rig.Core.Devenv;
 using Rig.Core.Layout;
 using Rig.Core.Policy;
 using Rig.Core.Processes;
+using Rig.Core.Roots;
+using Rig.Core.Storage;
+using Rig.Core.Workspace;
 
 namespace Rig.Cli.Devenv;
 
@@ -22,7 +25,9 @@ namespace Rig.Cli.Devenv;
 /// <param name="LocalAppData">The <c>LOCALAPPDATA</c> variable, where Windows Terminal's settings live; ignored under another <c>--home</c>.</param>
 /// <param name="Input">Where <c>git --interactive</c> reads its answers (default: none, so every prompt takes its default).</param>
 /// <param name="Layouts"></param>
-internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, string Checkout, string CodeRoot, string? Shell, Func<string, string?> Find, string? ConfigHome = null, bool MacOS = false, string? WorkingDirectory = null, string? LocalAppData = null, TextReader? Input = null, Func<string, EstateLayout>? Layouts = null)
+/// <param name="WorkspaceConfig">This machine's <c>~/.workspace/config.json</c>. <c>role</c> and the factory app are read from <c>~/.rig/machine.json</c> first; this file supplies a value that file does not state.</param>
+/// <param name="RoleDb">This machine's <c>rig.db</c>. A <c>machine_role</c> row for its own id wins over the JSON files.</param>
+internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, string Checkout, string CodeRoot, string? Shell, Func<string, string?> Find, string? ConfigHome = null, bool MacOS = false, string? WorkingDirectory = null, string? LocalAppData = null, TextReader? Input = null, Func<string, EstateLayout>? Layouts = null, string? WorkspaceConfig = null, string? RoleDb = null)
 {
     /// <summary>The estate layout for <paramref name="home"/>, which a command's <c>--home</c> may point elsewhere.</summary>
     public EstateLayout LayoutFor(string home) => (Layouts ?? EstateLayout.Isolated)(home);
@@ -294,7 +299,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
 
         var merge = ClaudeBaseline.Merge(existing, SessionLedger.Command(hook));
         var stale = !SessionLedger.ScriptCurrent(hook);
-        var rulesMerge = ClaudeRules.Merge(ReadLf(rulesPath));
+        var rulesMerge = ClaudeRules.Merge(ReadLf(rulesPath), ActingRole(home, dryRun));
         var rulesStale = rulesMerge.Action != ClaudeRulesAction.Unchanged;
 
         if (merge.Changes.Count == 0 && !stale && !rulesStale)
@@ -379,7 +384,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     private int Opencode(bool dryRun, string home)
     {
         var config = OpencodeConfig(dryRun, home);
-        var context = GlobalContext("OpenCode", RigGlobalContext.OpencodePath(home), RigGlobalContext.HeaderFor("rig devenv opencode"), dryRun);
+        var context = GlobalContext("OpenCode", RigGlobalContext.OpencodePath(home), RigGlobalContext.HeaderFor("rig devenv opencode"), dryRun, home);
         return Math.Max(config, context);
     }
 
@@ -423,19 +428,20 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     }
 
     // The AGY global context in ~/.gemini/GEMINI.md: only the marked block is managed.
-    private int Agy(bool dryRun, string home) => GlobalContext("AGY", AgyRules.FilePath(home), header: null, dryRun);
+    private int Agy(bool dryRun, string home) => GlobalContext("AGY", AgyRules.FilePath(home), header: null, dryRun, home);
 
     // Codex: the global context in ~/.codex/AGENTS.md, then the estate command policy in ~/.codex/rules/.
     private int Codex(bool dryRun, string home)
     {
-        var context = GlobalContext("Codex", RigGlobalContext.CodexPath(home), RigGlobalContext.HeaderFor("rig devenv codex"), dryRun);
+        var context = GlobalContext("Codex", RigGlobalContext.CodexPath(home), RigGlobalContext.HeaderFor("rig devenv codex"), dryRun, home);
         return Math.Max(context, Project("codex", dryRun, home));
     }
 
     // The rig global context block in an agent's global instructions file: only the marked block is managed.
-    private int GlobalContext(string agent, string target, string? header, bool dryRun)
+    // A factory machine's block says why a bare gh command is the wrong identity.
+    private int GlobalContext(string agent, string target, string? header, bool dryRun, string home)
     {
-        var merge = RigGlobalContext.Merge(ReadLf(target), header);
+        var merge = RigGlobalContext.Merge(ReadLf(target), header, ActingRole(home, dryRun));
         if (merge.Action == ManagedRulesAction.Unchanged)
         {
             output.WriteLine($"✓ {agent} global context up to date: {target}");
@@ -452,6 +458,21 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         return Attempt($"Failed to write {agent} global context", () => RigGlobalContext.Write(target, merge.Content, host.Windows)) ? 0 : 1;
     }
 
+    // This machine's role when home is the operator. Another --home reads that home's own database and JSON,
+    // never the operator's rig.db or workspace config. Reading a missing database does not create it.
+    // A dry-run does not migrate: a database whose role tables are not there yet keeps the JSON role.
+    private MachineRole ActingRole(string home, bool dryRun)
+    {
+        var ownHome = string.Equals(home, host.Home, StringComparison.Ordinal);
+        var config = ownHome && host.WorkspaceConfig is { } hostConfig
+            ? hostConfig
+            : MachineConfig.WorkspaceFile(null, home);
+        var db = ownHome
+            ? host.RoleDb
+            : Path.Join(AppData.Resolve(null, null, home, OperatingSystem.IsMacOS()), "rig.db");
+        return LocalMachine.Effective(db, MachineConfig.Load(home, config).Role, migrate: !dryRun);
+    }
+
     // The estate-wide AGENTS.md: only the marked block is managed. 1 when the write fails.
     private int Rules(bool dryRun, string home)
     {
@@ -464,7 +485,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
 
         var target = Path.Join(root, "AGENTS.md");
         // Read and compared with \n line ends; written with the platform's.
-        var merge = EstateRules.Merge(ReadLf(target));
+        var merge = EstateRules.Merge(ReadLf(target), ActingRole(home, dryRun));
         var action = merge.Action.ToString().ToLowerInvariant();
         if (merge.Action == EstateRulesAction.Unchanged)
         {

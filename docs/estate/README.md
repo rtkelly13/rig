@@ -51,6 +51,10 @@ convention (`Rig.Core.Roots.EstateScopes`):
 `workspace_repo` names the work workspace checkout, resolved the same way. The scheduled
 `worktree-reclaim` and `workspace-maintain` jobs run its CLI, and exist only when it is set.
 
+What the machine is lives in this machine's `rig.db` role row. `~/.rig/machine.json` is the
+fallback, and it is where the factory GitHub App is named. See [Machine config](machine.md).
+`temp/.rig/` is the other `.rig` folder: disposable notes about one worktree.
+
 ## The commands
 
 | | | more |

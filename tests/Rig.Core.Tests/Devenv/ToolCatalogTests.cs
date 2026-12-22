@@ -23,6 +23,7 @@ public sealed class ToolCatalogTests : IDisposable
 
         Assert.Equal(tools.Count, tools.Select(t => t.Id).Distinct().Count());
         Assert.Equal(new DevTool("git", "Git", "Distributed version control system", "core", new ToolInstall("Git.Git", "git", "git"), true), tools.Single(t => t.Id == "git"));
+        Assert.Equal(new DevTool("grok", "Grok Build", "xAI's agentic CLI coding assistant", "ai", new ToolInstall("xAI.GrokBuild", "grok-build", "grok"), false), tools.Single(t => t.Id == "grok"));
         Assert.Equal("ai", tools.Single(t => t.Id == "cursor").Category);
         Assert.Contains(tools, t => t.Id == "uv");
         Assert.Contains(tools, t => t.Id == "fnm");
@@ -95,7 +96,9 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.False(await brew.IsInstalledAsync("gh", Token));
         Assert.Single(proc.Requests);
         Assert.True(proc.Requests[0] is { Attached: false, Timeout.TotalMinutes: 5 });
-        Assert.False(await new Homebrew(new FakeProc()).IsInstalledAsync("git", Token));
+        Assert.False(await new Homebrew(new FakeProc().Answer(new Ran(0, string.Empty, string.Empty), "brew", "list")).IsInstalledAsync("git", Token));
+        var failed = await Assert.ThrowsAsync<PackageInspectionException>(() => new Homebrew(new FakeProc().Answer(new Ran(1, string.Empty, "Error: brew"), "brew", "list")).IsInstalledAsync("git", Token));
+        Assert.Equal("brew list failed.", failed.Message);
     }
 
     [Fact]

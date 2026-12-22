@@ -1,4 +1,6 @@
 
+using Rig.Core.Storage;
+
 namespace Rig.Core.Devenv;
 
 /// <summary>What writing the estate rules would do.</summary>
@@ -82,16 +84,30 @@ public static class EstateRules
 
         """;
 
-    /// <summary>The managed block, marker-wrapped.</summary>
-    public static string Render() => $"{Begin}\n{ManagedBlock.ReplaceLineEndings("\n")}{End}\n";
+    /// <summary>
+    /// The estate rules for <paramref name="role"/>. A factory machine says it runs the fleet and why a bare <c>gh</c>
+    /// command is the wrong identity. A personal machine says it does not run the fleet. An unset role keeps
+    /// <see cref="ManagedBlock"/>.
+    /// </summary>
+    public static string Block(MachineRole role) =>
+        role switch
+        {
+            MachineRole.Factory => ManagedBlock.TrimEnd('\n') + "\n\n**GitHub on this machine.** " + RigGlobalContext.FactoryGitHub + "\n",
+            MachineRole.Personal => ManagedBlock.TrimEnd('\n') + "\n\n**GitHub on this machine.** " + RigGlobalContext.PersonalGitHub + "\n",
+            _ => ManagedBlock,
+        };
+
+    /// <summary>The managed block for <paramref name="role"/>, marker-wrapped.</summary>
+    public static string Render(MachineRole role = MachineRole.Unset) =>
+        $"{Begin}\n{Block(role).ReplaceLineEndings("\n")}{End}\n";
 
     /// <summary>
-    /// Splices the managed block into <paramref name="existing"/>, or starts a new file when it is null. A file without
-    /// both markers gets the block appended: the user's file wins.
+    /// Splices the managed block for <paramref name="role"/> into <paramref name="existing"/>, or starts a new file when it
+    /// is null. A file without both markers gets the block appended: the user's file wins.
     /// </summary>
-    public static EstateRulesMerge Merge(string? existing)
+    public static EstateRulesMerge Merge(string? existing, MachineRole role = MachineRole.Unset)
     {
-        var block = Render();
+        var block = Render(role);
         if (existing is null)
         {
             return new EstateRulesMerge($"{Header.ReplaceLineEndings("\n")}\n{block}", EstateRulesAction.Created);

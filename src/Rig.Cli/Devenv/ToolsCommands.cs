@@ -63,7 +63,17 @@ internal sealed class ToolsCommands(DevenvHost host, IProc proc, TextWriter outp
         await output.WriteLineAsync("Development tools:", cancellationToken).ConfigureAwait(false);
         foreach (var tool in catalog)
         {
-            var installed = await tools.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false);
+            bool installed;
+            try
+            {
+                installed = await tools.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false);
+            }
+            catch (PackageInspectionException e)
+            {
+                await error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
+                return 1;
+            }
+
             await output.WriteLineAsync($"  {tool.Name,-28} {tool.Category,-10} {(installed ? "installed" : tool.Required ? "missing (required)" : "missing"),-18} {tool.Description}", cancellationToken).ConfigureAwait(false);
             if (!installed)
             {
@@ -174,7 +184,18 @@ internal sealed class ToolsCommands(DevenvHost host, IProc proc, TextWriter outp
         })
         {
             var tool = bundled.Single(t => t.Id == id);
-            if (!await tools.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false))
+            bool installed;
+            try
+            {
+                installed = await tools.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false);
+            }
+            catch (PackageInspectionException e)
+            {
+                await error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
+                return 1;
+            }
+
+            if (!installed)
             {
                 await output.WriteLineAsync(dryRun ? $"Dry run: would install {tool.Name}" : $"Installing {tool.Name}...", cancellationToken).ConfigureAwait(false);
                 if (!dryRun && !await tools.InstallAsync(tool, quiet, cancellationToken).ConfigureAwait(false))

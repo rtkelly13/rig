@@ -30,7 +30,7 @@ through `Licenses`, `OssTemplates`, `Gitignores` and `ReviewToolConfigs`, apps t
 | [action-pinning.md](action-pinning.md) | SHA-pinning workflow actions with pinact, Dependabot and zizmor, and what replaced rig's own pinner |
 | [rulesets.md](rulesets.md) | What the ruleset payload declares, and how `enforce` finds and repairs a live ruleset that has drifted |
 | [policy-config.md](policy-config.md) | `config/repo_policies.json`, which repos governance touches, and shared `.gitignore` entries |
-| [worktree-state.md](worktree-state.md) | A feature needs to remember something per worktree: the `temp/.rig/` standard and how the gitignore audit enforces it |
+| [worktree-state.md](worktree-state.md) | A feature needs to remember something per worktree: the `temp/.rig/` standard and how the gitignore audit enforces it. Machine-wide values belong in [machine config](../estate/machine.md), not here |
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
 | [filesystem-and-filename-governance.md](filesystem-and-filename-governance.md) | ls-lint: closed allowlists, the script language policy, and directory casing |
 | [org-and-apps.md](org-and-apps.md) | The `rtkelly-labs` organisation, and the GitHub Apps installed across both accounts |

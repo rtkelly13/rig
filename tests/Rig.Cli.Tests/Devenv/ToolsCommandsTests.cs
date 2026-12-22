@@ -107,6 +107,7 @@ public sealed class ToolsCommandsTests : IDisposable
     public async Task A_dry_run_names_what_it_would_install_and_installs_nothing()
     {
         Missing("gh");
+        _proc.Answer(Done, "brew", "list");
 
         var (code, output, _) = await RunAsync("tools", "--dry-run", "--update", "--mode", "express");
 
@@ -133,13 +134,26 @@ public sealed class ToolsCommandsTests : IDisposable
     public async Task A_failed_install_or_upgrade_exits_1()
     {
         Missing("gh");
-        _proc.Answer(new Ran(1, string.Empty, "boom"), "brew");
+        _proc.Answer(new Ran(1, string.Empty, "boom"), "brew").Answer(Done, "brew", "list");
 
         var (code, _, error) = await RunAsync("tools", "--update");
 
         Assert.Equal(1, code);
         Assert.Contains("! Failed to install GitHub CLI via brew.\n", error, StringComparison.Ordinal);
         Assert.Contains("Package upgrade failed: brew exited non-zero.\n", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_brew_list_exits_1_and_installs_nothing()
+    {
+        Missing("gh");
+        _proc.Answer(new Ran(1, string.Empty, "Error: brew"), "brew", "list");
+
+        var (code, _, error) = await RunAsync("tools", "--dry-run");
+
+        Assert.Equal(1, code);
+        Assert.Equal("brew list failed.\n", error);
+        Assert.DoesNotContain(Ran, argv => argv.Count > 1 && argv[1] == "install");
     }
 
     [Fact]
@@ -227,6 +241,7 @@ public sealed class ToolsCommandsTests : IDisposable
     public async Task A_runtimes_dry_run_runs_nothing()
     {
         Missing("fnm");
+        _proc.Answer(Done, "brew", "list");
 
         var (code, output, _) = await RunAsync("runtimes", "--dry-run");
 

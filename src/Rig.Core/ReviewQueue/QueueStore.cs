@@ -109,7 +109,7 @@ public sealed class QueueWriter
             throw new ArgumentException("This item is already merged or closed");
         }
 
-        AddEvent(request.Repo, request.Number, Now(), request.Action, request.Head, request.Note, "local", null);
+        AddEvent(request.Repo, request.Number, Now(), request.Action, request.Head, request.Note, "local", LocalMachine.NextEventKey(_connection, _transaction));
     }
 
     /// <summary>Deduplicate remote discussion versions across polls.</summary>
@@ -125,13 +125,20 @@ public sealed class QueueWriter
 
     private List<QueueEvent> Events(QueueItem item)
     {
-        using var command = Command("SELECT id, at, action, head, note, actor FROM triage_events WHERE repo = $repo AND number = $number ORDER BY id",
+        using var command = Command("SELECT id, at, action, head, note, actor, source_key FROM triage_events WHERE repo = $repo AND number = $number ORDER BY id",
             ("$repo", item.Repo), ("$number", item.Number));
         using var reader = command.ExecuteReader();
         var events = new List<QueueEvent>();
         while (reader.Read())
         {
-            events.Add(new QueueEvent(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5)));
+            events.Add(new QueueEvent(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                reader.GetString(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
         }
 
         return events;

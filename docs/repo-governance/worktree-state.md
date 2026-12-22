@@ -6,7 +6,9 @@ Some rig features need to remember things about one worktree between runs, such 
 was asked to wrap up and what it answered. That memory belongs to the worktree, not to rig's
 checkout or a central database, so it travels with the folder and goes when the folder goes. This
 page is the standard for where that state lives and how it is written. `WorktreeState` in `src/Rig.Core/Wrapups/WrapupState.cs`
-implements it, and every feature uses that type rather than choosing its own path.
+implements it, and every feature uses that type rather than choosing its own path. What the machine
+is, including whether it is personal or the factory, is not worktree state. That record is
+[machine config](../estate/machine.md).
 
 ## The rules
 

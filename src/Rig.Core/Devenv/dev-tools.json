@@ -39,6 +39,17 @@
     }
   },
   {
+    "id": "grok",
+    "name": "Grok Build",
+    "description": "xAI's agentic CLI coding assistant",
+    "category": "ai",
+    "install": {
+      "winget": "xAI.GrokBuild",
+      "brew": "grok-build",
+      "check_cmd": "grok"
+    }
+  },
+  {
     "id": "cursor",
     "name": "Cursor Agent",
     "description": "AI-first editor and terminal agent",

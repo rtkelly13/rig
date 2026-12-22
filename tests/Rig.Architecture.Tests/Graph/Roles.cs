@@ -76,6 +76,7 @@ internal static class Roles
         ["Desktop"] = Role.Feature,
         ["Devenv"] = Role.Feature,
         ["Estate"] = Role.Feature,
+        ["Factory"] = Role.Feature,
         ["Flags"] = Role.Feature,
         ["Gh"] = Role.Feature,
         ["Governance"] = Role.Feature,

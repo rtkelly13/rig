@@ -7,6 +7,7 @@ using Rig.Cli.Chrome;
 using Rig.Cli.Desktop;
 using Rig.Cli.Devenv;
 using Rig.Cli.Estate;
+using Rig.Cli.Factory;
 using Rig.Cli.Flags;
 using Rig.Cli.Forwarding;
 using Rig.Cli.Governance;
@@ -108,6 +109,9 @@ internal static class Program
         using var otlp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The Vercel API, read by `repo-governance vercel-gating` and `vercel-projects`; the token is resolved on first use.
         using var vercelHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // The factory GitHub App. Redirects are off so the app JWT is not sent on to another host.
+        using var factoryHandler = new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true };
+        using var factoryHttp = new HttpClient(factoryHandler) { Timeout = TimeSpan.FromSeconds(60) };
         var vercel = new Rig.Core.Governance.VercelApi(vercelHttp, new Rig.Core.Governance.VercelToken(Environment.GetEnvironmentVariable, home, proc, TimeProvider.System).ResolveAsync);
         var otelPaths = new OtelPaths(AppData.Current());
         var detached = OperatingSystem.IsWindows() ? (IDetachedStart)new WindowsDetachedStart() : new UnixDetachedStart(proc);
@@ -127,7 +131,9 @@ internal static class Program
             Environment.CurrentDirectory,
             Environment.GetEnvironmentVariable("LOCALAPPDATA"),
             Console.In,
-            layout.ForHome);
+            layout.ForHome,
+            AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
+            Path.Join(AppData.Current(), "rig.db"));
         var github = new GhApi(proc);
         Gh.OriginReader origin = async _ => RepoSlug.FromRemote(await git.OutAsync(null, "remote", "get-url", "origin").ConfigureAwait(false));
         var servicePlatform = exportWindowsTree || (!exportTree && OperatingSystem.IsWindows())
@@ -360,6 +366,20 @@ internal static class Program
                 new DoctorCommand(devenvHost, proc, TimeProvider.System, Console.Out).Build,
                 workspace.Build,
                 workspace.BuildSync,
+                new FactoryCommand(
+                    new FactoryHost(
+                        AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
+                        home,
+                        Path.Join(AppData.Current(), "rig.db"),
+                        ProgramPath.Find,
+                        OperatingSystem.IsWindows(),
+                        Environment.CurrentDirectory,
+                        GitHubRepo: Environment.GetEnvironmentVariable("GH_REPO")),
+                    proc,
+                    factoryHttp,
+                    TimeProvider.System,
+                    Console.Out,
+                    Console.Error).Build,
                 new EstateCommand(
                     new EstateHost(
                         codeRoot,
