@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Formats.Tar;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rig.Core.Files;
@@ -293,7 +294,7 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
             progress?.Invoke("Publishing rig");
             try
             {
-                Publish(copy);
+                Publish(copy, progress);
             }
             catch (RuntimeInstallException)
             {
@@ -487,8 +488,21 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
         }
     }
 
+    /// <summary>
+    /// The arguments that publish <paramref name="project"/> ReadyToRun for this machine's runtime identifier, still
+    /// framework-dependent: the tick starts a fresh rig for every job, and precompiled code takes about a third off each
+    /// start (docs/desktop-manager/runtime-startup-cost.md).
+    /// </summary>
+    public static IReadOnlyList<string> ReadyToRunPublish(string copy, string project) =>
+        ["dotnet", "publish", Path.Join(copy, "src", project), "-c", "Release", "-r", RuntimeInformation.RuntimeIdentifier, "--self-contained", "false",
+            "-p:PublishReadyToRun=true", "-o", PublishedFolder(copy), "-m:2", "-v", "q"];
+
+    /// <summary>The arguments that publish <paramref name="project"/> as plain IL, which ReadyToRun falls back to.</summary>
+    public static IReadOnlyList<string> PlainPublish(string copy, string project) =>
+        ["dotnet", "publish", Path.Join(copy, "src", project), "-c", "Release", "-o", PublishedFolder(copy), "-m:2", "-v", "q"];
+
     // rig first: publishing only the launcher leaves out rig.deps.json, so rig cannot find its native libraries (SQLite).
-    private void Publish(string copy)
+    private void Publish(string copy, Action<string>? progress)
     {
         // Paket's restore targets call the paket local tool, which a fresh account has not restored yet.
         if (File.Exists(Path.Join(copy, ".config", "dotnet-tools.json")))
@@ -498,13 +512,29 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
 
         foreach (var project in PublishedProjects)
         {
-            _ = Must(["dotnet", "publish", Path.Join(copy, "src", project), "-c", "Release", "-o", PublishedFolder(copy), "-m:2", "-v", "q"], copy);
+            PublishReadyToRun(copy, project, progress);
         }
 
         if (HasSidecar(copy))
         {
             _ = Must(["dotnet", "publish", Path.Join(copy, "src", "Rig.Paket"), "-c", "Release", "-o", PublishedSidecarFolder(copy), "-m:2", "-v", "q"], copy);
         }
+    }
+
+    // A ReadyToRun publish can fail where a plain one would not (no crossgen pack for the runtime identifier, an older
+    // revision), and a slower rig still beats no install: it falls back to plain IL and says why.
+    private void PublishReadyToRun(string copy, string project, Action<string>? progress)
+    {
+        var readyToRun = ReadyToRunPublish(copy, project);
+        var ran = Run(readyToRun, copy);
+        if (ran.Ok)
+        {
+            return;
+        }
+
+        progress?.Invoke($"ReadyToRun publish of {project} failed ({ran.Code}), so it is published without it: {Tail((ran.Out + ran.Err).Trim(), 2000)}");
+        TryRemoveTree(PublishedFolder(copy));
+        _ = Must(PlainPublish(copy, project), copy);
     }
 
     /// <summary>Whether the revision being installed has the <c>Rig.Paket</c> sidecar; commits before it install without one.</summary>

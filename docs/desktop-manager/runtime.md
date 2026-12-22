@@ -38,6 +38,8 @@ a restore has worked from the new copy, the old folder can be deleted.
 A copy keeps the repo's layout, so the workspace plan (`desktop-manager/`) and
 anything else found relative to the code is pinned with it. It has no Python environment. `rig` is
 published from the commit's `src/Rig.Cli` into `rig\` with `dotnet publish`.
+It is published ReadyToRun for the host's runtime identifier, and falls back to plain IL, saying why, when that
+publish fails; [runtime-startup-cost.md](runtime-startup-cost.md) has the measurements and why not NativeAOT.
 A `rig` started from `<copy>\rig\` (by its own name or through `current`) runs as
 that copy: its jobs use the copy's bundled plan.
 
