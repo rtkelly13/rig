@@ -1,7 +1,8 @@
 # Factory loops and alignment
 
-What starts the [work machine](machines.md), and how a fleet stays pointed the same way. The commands and tables
-named here are not built yet. [#514](https://github.com/rtkelly13/rig/issues/514) tracks them.
+What starts the [work machine](machines.md), and how a fleet stays pointed the same way. The machine is
+`WorkMachine.Step`. The commands and tables named here are not built yet.
+[#514](https://github.com/rtkelly13/rig/issues/514) tracks them.
 
 ## Triggers
 
@@ -11,12 +12,14 @@ These are the events that append `Triggered`.
 | Trigger | When | The item is |
 |:--------|:-----|:------------|
 | Schedule or webhook | `rig bots precheck <bot>` says the watermark moved | an ordinary finding run |
-| Brief | 08:00 Europe/London | `brief`, which reads Open findings and emits at most five |
+| Brief | 08:00 Europe/London | `brief`, which reads surfaced findings and emits at most five. Held ideas stay out |
 | Feedback | a person, in `rig web` at `/ops/brief` or in Orca bot chat | a `Verdict` or an `Answer` on an existing item |
 | Calibration | nightly, per bot | a packet replay that only records a score |
 | Refinement | the stand-down projection is Narrowed, and this week has no refinement yet | a policy pull request, or nothing |
 | Task | the owner labels an issue `ready-for-agent` | one draft, or a question |
+| Improvement | once a month, after the host resets the month counter | one research packet, one review, and at most one draft that adds no surface |
 | Shepherd | a pull request's checks, threads, conflict or auto-merge flag change, or the landing head merges | one fix, one question, or one rebase of the new head |
+| Triage | the shepherd has stopped on a conflict or a blocking check, and the owner or the factory app opened the pull request | one resolution, or one check fix |
 | Reconcile | every rig pull request, and a daily schedule | `rig bots doctor`. This one does not start a work item |
 
 `brief` is where findings meet. Specialists never read each other.
@@ -27,7 +30,7 @@ No bot messages another bot. There is no supervisor and no shared chat.
 
 1. **One stream.** `factory_events` in `rig-shared.db` holds `work/<id>`. The finding record and the `bot/<id>`
    stand-down projection are folds of that stream. Either can be rebuilt from it.
-2. **Precheck.** Orca runs it before spending anything. The watermark is the head, the required-check
+2. **Precheck.** Orca runs it before a harness session starts. The watermark is the head, the required-check
    conclusions, the review threads, and the conflict and auto-merge flags. An unchanged watermark exits.
 3. **Lease and reservation together.** One conditional update grants the lease and takes the cap slot. A
    conflict parks the item. Heartbeats cover Held, Judged, Changing and Checking. A dead worker loses the lease,
@@ -37,9 +40,10 @@ No bot messages another bot. There is no supervisor and no shared chat.
 5. **Idempotent effects.** The key is `work/<id>:<sequence>:<index>`. The index distinguishes effects from the
    same event. A retry repeats the index and the host skips it. Draft branches are `bot/<bot>/<slug>`, so a
    retry finds the existing pull request.
-6. **Budgets.** Each cap in [machines.md](machines.md#caps-and-leases) is a counter `Step` checks. A full daily
-   token counter, draft counter or pull-request counter parks the item until `CapacityFreed`. A spent per-item
-   token counter expires it and releases the slot. A second refinement in a week is Dropped. Two refinements
+6. **Budgets.** Each cap in [machines.md](machines.md#caps-and-leases) is a counter `Step` checks. The host
+   copies the subscription window Orca reports for the harness into the daily and per-item counters. A spent
+   daily window, draft counter or pull-request counter parks the item until `CapacityFreed`. A spent per-item
+   window expires it and releases the slot. A second refinement in a week is Dropped. Two refinements
    with no winner set the bot Quarantined. Parked items resume on the same stream when the counter allows. They
    do not start over.
 7. **Liveness.** Each bot declares how often it should run. A missed window appends `RunMissed`, and the brief
@@ -73,7 +77,11 @@ These are rig-side checks. The factory uses Diffra only as typed evidence in Che
 ## Hosts
 
 A host loads bots, folds `work/<id>`, calls `Step` and carries out effects. The machine is the same on every
-host. Only the executors change.
+host. Only the executors change. A harness effect is the host asking Orca to scaffold and start a session.
+That covers `RunCollector`, `Classify`, `RequestVotes`, `ProduceChange`, `RunResearch` and `RunReview`.
+`RunReview` uses a harness other than the one that produced the diff. The host reads the
+subscription window Orca reports and copies it into the counters before `Step`. `VerifyEvidence` is the host
+running the frozen commands in a sandbox.
 
 | Host | Fits |
 |:-----|:-----|

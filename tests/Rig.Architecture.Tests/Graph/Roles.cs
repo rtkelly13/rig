@@ -21,6 +21,7 @@ internal static class Roles
         ["Storage"] = Role.Leaf,
         ["Text"] = Role.Leaf,
 
+        ["Factory"] = Role.Domain,
         ["Policy"] = Role.Domain,
         ["Reconciliation"] = Role.Domain,
         ["Screens"] = Role.Domain,

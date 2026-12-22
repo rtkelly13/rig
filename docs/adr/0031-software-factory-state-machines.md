@@ -1,7 +1,7 @@
 # ADR 0031: The Software Factory Is One Event-Sourced State Machine That Triages and Asks
 
 - **Status:** Proposed
-- **Applies to:** `Rig.Core.Bots`, `rig bots`, the bot fleet's config and ledger
+- **Applies to:** `Rig.Core.Factory`, `rig bots`, the bot fleet's config and ledger
 - **Related:** the bot fleet proposed in [rtkelly13/rig#512](https://github.com/rtkelly13/rig/pull/512) (ADRs 0029
   and 0030 there); [target-architecture.md](../target-architecture.md); [factory/](../factory/README.md)
 
@@ -13,13 +13,15 @@ was designed on its own. Their rules (one discourse round, no merging, no vault 
 editing your own policy) live in prompts, a contract document and scattered thresholds, so nothing stops a new bot,
 a new module or a refinement from quietly breaking them, and every bot added is one more thing to keep aligned.
 
-pi, the coding agent, stays small by keeping one irreducible loop and making everything else a plug-in. The factory
-needs the same shape. One machine models the operation. Findings, stand-down, the shepherd and tasks are layers
-under its states, so a new bot is a config row and a plug-in rather than a new machine to keep aligned.
+The work design stays small: one loop, and everything else a plug-in. One machine models the operation.
+Findings, stand-down, the shepherd and tasks are layers under its states, so a new bot is a config row and a
+plug-in rather than a new machine to keep aligned. Orca scaffolds each harness. A plug-in session spends the
+subscription of the lab that ships that harness.
 
 The owner's limit is review, not implementation: more than a hundred open pull requests across personal and work
 repositories. Agent-written code adds to that queue. What helps is independent bots that triage, keep existing pull
-requests landable, and turn what they cannot decide into precise questions.
+requests landable, and turn what they cannot decide into precise questions. An idea gets a basic feasibility
+check. The best are surfaced for review. The others are held for a later triage, and none of them is built.
 
 ## Decision
 
@@ -48,8 +50,10 @@ requests landable, and turn what they cannot decide into precise questions.
 
 ## Consequences
 
-- Nothing here is built yet. [#514](https://github.com/rtkelly13/rig/issues/514) tracks the machine, and #512's
-  code moves onto it once it lands.
+- `WorkMachine.Step` in `Rig.Core.Factory` is the pure function. [#514](https://github.com/rtkelly13/rig/issues/514)
+  tracks the host that carries effects out, and #512's code moves onto this machine once it lands.
+- Once a month one improvement item researches, reviews, and may open one draft that adds no surface. A line
+  count is not the gate. It does not grade itself: a person merges the draft, and the pass cannot clear stand-down.
 - rig is public, so a policy pull request is a public write. Only public-zone bots open one; a private-vault bot's
   refinement ends in a local report.
 - The fleet's invariants become properties of the one `Step`, checked by FsCheck over arbitrary event sequences,
@@ -61,7 +65,13 @@ requests landable, and turn what they cannot decide into precise questions.
 - Findings need stable identity across runs: #512's per-run cluster IDs (`C001`) give way to `finding_id`.
 - Leases need a time-to-live and heartbeats, so a crashed worker's claim expires and another worker can take it.
 - `ProduceChange`, `PushPrBranch` and `OpenDraftPr` are in the effect set for public-zone bots only, under a lease
-  and a budget. The producer never holds a token. Merge and mark-ready stay out.
+  and a budget. Orca scaffolds the harness, and the session spends the lab subscription. The producer holds no
+  GitHub credential. The host copies the subscription window Orca reports into the counters `Step` already checks.
+  A spent daily window parks the item. A spent per-item window expires it. A draft stays a draft through one
+  review on another harness. The author then marks it ready, once. CodeRabbit reviews after that, and the author
+  actions those comments. A fix evaluates one gate. After the shepherd stops on a conflict or a blocking check,
+  triage may take one more pass, and only when the owner or the factory app opened the pull request. Merge and
+  approval stay out.
 - Drafts and findings expire when nobody looks at them, so the queue cannot grow without limit.
 - Precision thresholds are per bot, and categories can be muted on their own. A revert of a bot's change counts
   against it.
