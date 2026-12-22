@@ -42,6 +42,9 @@ public sealed record FlagState(Flag Flag, bool? Override)
 /// </summary>
 public static class FeatureFlags
 {
+    /// <summary>The flag that makes <c>rig factory apply</c> print its clip and leave the plan pending.</summary>
+    public const string FactoryDryRun = "factory-dry-run";
+
     /// <summary>Every declared flag, in the order <c>rig flags list</c> shows them.</summary>
     public static IReadOnlyList<Flag> All { get; } =
     [
@@ -49,6 +52,7 @@ public static class FeatureFlags
         new("personal-desktop", false, "The Personal virtual desktop."),
         new("experimental-desktop", false, "The Lab virtual desktop."),
         new("claude-session-restore", false, "At sign-in, resume cut-off Claude sessions and start `claude` in empty terminals."),
+        new(FactoryDryRun, true, "Factory apply prints the clipped batch and does not start work."),
     ];
 
     /// <summary>The flag called <paramref name="name"/>.</summary>

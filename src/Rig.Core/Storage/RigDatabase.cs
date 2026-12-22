@@ -112,6 +112,21 @@ public static class RigDatabase
                 at TEXT NOT NULL
             );
             """),
+        new(9, "009_factory_plan", """
+            CREATE TABLE factory_plan (
+                work_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                bot_id TEXT NOT NULL,
+                target TEXT NOT NULL,
+                watermark TEXT NOT NULL,
+                pull TEXT,
+                gate TEXT,
+                author TEXT,
+                observation TEXT NOT NULL,
+                applied INTEGER NOT NULL CHECK (applied IN (0, 1)),
+                position INTEGER NOT NULL
+            );
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

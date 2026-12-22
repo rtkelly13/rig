@@ -332,6 +332,27 @@
    "feature": null
   },
   {
+   "name": "factory-daily",
+   "description": "Gather the factory plan and apply one clipped batch. Dry-run prints the clip.",
+   "argv": [
+    "/rig/.venv/bin/rig",
+    "factory",
+    "daily",
+    "--clip",
+    "1"
+   ],
+   "triggers": [
+    "logon",
+    "tick"
+   ],
+   "cadence": "daily",
+   "timeout_minutes": 10,
+   "requires": [],
+   "idle_minutes": 0,
+   "retry_exit_codes": [],
+   "feature": null
+  },
+  {
    "name": "workspace-maintain",
    "description": "The workspace repo's own due housekeeping (`workspace maintain run --due`).",
    "argv": [
@@ -369,7 +390,8 @@
   "otel-collector",
   "estate-prune-caches",
   "memory-sample",
-  "estate-decisions"
+  "estate-decisions",
+  "factory-daily"
  ],
  "state_writes": [
   {

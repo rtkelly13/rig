@@ -172,6 +172,9 @@ public static class JobRegistry
         jobs.Add(new("estate-decisions", "Write the feed of worktrees and directories only a human can decide about.",
             [rig, "estate", "decisions", .. env.EstateRoots.SelectMany(root => new[] { "--root", root }), "--write", env.DecisionsFeed], Both,
             JobCadence.Daily, 30));
+        // The command itself skips a machine whose role is not factory, so the same registry stays quiet elsewhere.
+        jobs.Add(new("factory-daily", "Gather the factory plan and apply one clipped batch. Dry-run prints the clip.",
+            [rig, "factory", "daily", "--clip", "1"], Both, JobCadence.Daily, 10));
         if (env.WorkspaceRoot is not null)
         {
             jobs.Add(new("workspace-maintain", "The workspace repo's own due housekeeping (`workspace maintain run --due`).",

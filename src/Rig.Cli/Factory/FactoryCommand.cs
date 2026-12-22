@@ -1,6 +1,7 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
 using Rig.Core.Devenv;
+using Rig.Core.Factory;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
 using Rig.Core.Workspace;
@@ -36,6 +37,9 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         factory.Subcommands.Add(Gh());
         factory.Subcommands.Add(Run());
         factory.Subcommands.Add(Brief());
+        factory.Subcommands.Add(Plan());
+        factory.Subcommands.Add(Apply());
+        factory.Subcommands.Add(Daily());
         return factory;
     }
 
@@ -346,6 +350,39 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         var brief = new Command("brief", "The surfaced findings, at most five. A held idea is left out.");
         brief.SetAction((_, _) => Task.FromResult(FactoryRun.Brief(host.DbPath, output)));
         return brief;
+    }
+
+    private Command Plan()
+    {
+        var observations = new Option<string?>("--observations") { Description = "The gather file. A missing file stores an empty plan." };
+        var plan = new Command("plan", "Gather ideas and candidate actions into the stored plan.") { observations };
+        plan.SetAction((parsed, _) =>
+        {
+            var path = parsed.GetValue(observations) ?? FactoryDaily.ObservationsPath(host.DbPath);
+            return Task.FromResult(FactoryDaily.Plan(host.DbPath, path, output, error));
+        });
+        return plan;
+    }
+
+    private Command Apply()
+    {
+        var clip = new Option<int>("--clip") { Description = "How many pending actions this batch evaluates.", DefaultValueFactory = _ => FactoryPlan.DefaultClip };
+        var apply = new Command("apply", "Evaluate one clip of the stored plan. Dry-run prints the clip.") { clip };
+        apply.SetAction((parsed, _) => Task.FromResult(FactoryDaily.Apply(host.DbPath, parsed.GetValue(clip), output, error, time)));
+        return apply;
+    }
+
+    private Command Daily()
+    {
+        var observations = new Option<string?>("--observations") { Description = "The gather file. A missing file stores an empty plan." };
+        var clip = new Option<int>("--clip") { Description = "How many pending actions this batch evaluates.", DefaultValueFactory = _ => FactoryPlan.DefaultClip };
+        var daily = new Command("daily", "Gather the plan and evaluate one clip. The factory machine runs this once a day.") { observations, clip };
+        daily.SetAction((parsed, _) =>
+        {
+            var path = parsed.GetValue(observations) ?? FactoryDaily.ObservationsPath(host.DbPath);
+            return Task.FromResult(FactoryDaily.Daily(host.DbPath, host.Home, host.ConfigPath, path, parsed.GetValue(clip), output, error, time));
+        });
+        return daily;
     }
 
     private static Option<string> AccountOption() =>

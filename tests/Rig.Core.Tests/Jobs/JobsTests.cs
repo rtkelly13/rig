@@ -1,3 +1,5 @@
+using System.Globalization;
+using Rig.Core.Factory;
 using Rig.Core.Jobs;
 using Rig.Core.Processes;
 using Rig.Core.Runtime;
@@ -164,5 +166,17 @@ public sealed class JobsTests : IDisposable
                 _ => Path.Combine("/code", expected),
             },
             MachineConfig.WorkspaceRepo(path, "/code", "/home"));
+    }
+
+    [Fact]
+    public void The_factory_loop_is_a_daily_job_and_the_dry_run_flag_does_not_schedule_it()
+    {
+        var env = new JobsEnvironment("/rig/bin", "plan", null, "/code/personal", [], "feed", "orca", Windows: false);
+        var job = Assert.Single(JobRegistry.Default(env), candidate => candidate.Name == "factory-daily");
+
+        Assert.Equal(["/rig/bin/rig", "factory", "daily", "--clip", FactoryPlan.DefaultClip.ToString(CultureInfo.InvariantCulture)], job.Argv);
+        Assert.Equal(JobCadence.Daily, job.Cadence);
+        Assert.Equal([JobTrigger.Logon, JobTrigger.Tick], job.Triggers.Order().ToArray());
+        Assert.Null(job.Feature);
     }
 }

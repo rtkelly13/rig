@@ -1,8 +1,9 @@
 # Factory loops and alignment
 
 What starts the [work machine](machines.md), and how a fleet stays pointed the same way. The machine is
-`WorkMachine.Step`. The commands and tables named here are not built yet.
-[#514](https://github.com/rtkelly13/rig/issues/514) tracks them.
+`WorkMachine.Step`. `rig factory plan` gathers. `rig factory apply` evaluates one clip of that plan.
+The daily job runs both. The other commands named here are still
+[#514](https://github.com/rtkelly13/rig/issues/514).
 
 ## Triggers
 
@@ -23,6 +24,22 @@ These are the events that append `Triggered`.
 | Reconcile | every rig pull request, and a daily schedule | `rig bots doctor`. This one does not start a work item |
 
 `brief` is where findings meet. Specialists never read each other.
+
+## Plan and apply
+
+Gathering and applying are separate, so a day can batch the work instead of doing the whole plan.
+
+`rig factory plan` reads `factory-observations.json` beside this machine's `rig.db` and stores the gather in
+`factory_plan`. An idea stays an idea. A candidate action is a pull whose watermark moved. An unchanged
+watermark is left out. The command does not start work and it does not call GitHub. A missing file stores an
+empty plan.
+
+`rig factory apply --clip N` evaluates the first N pending actions. The rest stay for a later batch. An idea
+is never applied. The flag `factory-dry-run` defaults on, so apply prints the clip and leaves every row
+pending. `rig flags disable factory-dry-run` is what lets that clip call `rig factory run`.
+
+`rig factory daily --clip 1` is the central loop. The `factory-daily` job runs it once a day on the existing
+jobs timer. A machine whose role is not factory prints its role and leaves the plan alone.
 
 ## How the host runs an item
 
