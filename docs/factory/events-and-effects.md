@@ -50,7 +50,8 @@ The closed set. The host has an executor for each, and nothing else can be asked
 | `ProduceChange` | Run a producer in a sandbox with no push credentials. It returns a diff and does not push |
 | `VerifyEvidence` | Run the frozen commands in a fresh sandbox. Fail if a hashed test file changed |
 | `EmitFinding` | Record the finding on this work item |
-| `OpenDraftPr`, `ApplyLabel` | Open a draft from a diff `ProduceChange` returned, or set a label |
+| `OpenDraftPr` | Open a draft from a diff `ProduceChange` returned |
+| `ApplyLabel` | Set or clear one label on the leased pull request. The shepherd uses it for a dependency bot's stop-updating label |
 | `CloseDraftPr` | Close one of this bot's own drafts that aged out, and release its slot |
 | `PushPrBranch` | Push a diff `ProduceChange` returned onto the leased pull request, with `--force-with-lease` |
 | `PublishBrief`, `PostChat` | Store the brief and post its summary to Orca bot chat |
@@ -70,9 +71,9 @@ What a bot may ask for is the row below, intersected with its config, minus what
 |:------|:---------------------------------------------------|
 | Queued | `ReadWatermark`, `AcquireLease` |
 | Parked | none |
-| Held | `RunCollector`, `RenewLease` |
+| Held | `RunCollector`, `ApplyLabel`, `RenewLease` |
 | Judged | `Classify`, `RequestVotes`, `EmitFinding`, `PublishBrief`, `PostChat`, `StageVaultNote`, `ReleaseLease`, `RenewLease` |
-| Changing | `ProduceChange`, `EmitFinding`, `ReleaseLease`, `RenewLease` |
+| Changing | `ProduceChange`, `ApplyLabel`, `EmitFinding`, `ReleaseLease`, `RenewLease` |
 | Checking | `VerifyEvidence`, `OpenDraftPr`, `PushPrBranch`, `ApplyLabel`, `CloseDraftPr`, `EmitFinding`, `OpenPolicyPr`, `ReleaseLease`, `RenewLease` |
 | Waiting, Asking, Skipped, Dropped, Closed, Failed, Expired | none |
 
