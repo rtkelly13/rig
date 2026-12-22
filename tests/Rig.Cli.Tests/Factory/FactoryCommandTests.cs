@@ -90,6 +90,52 @@ public sealed class FactoryCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Doctor_reports_an_unset_machine_and_a_personal_one()
+    {
+        using var client = _http.Client();
+        var unset = new FactoryCommand(new FactoryHost(_dir.File("missing.json"), _dir.Path, Path.Join(_dir.Path, "rig.db")), _proc, client, TimeProvider.System, _out, _err);
+        var unsetCode = await unset.Build().Parse(["doctor"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, unsetCode);
+        Assert.Contains("role=unset", _out.ToString(), StringComparison.Ordinal);
+
+        var key = _dir.File("private-key.pem");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(key, _rsa.ExportPkcs8PrivateKeyPem(), token);
+        var config = _dir.File("personal.json");
+        await File.WriteAllTextAsync(config, JsonSerializer.Serialize(new { role = "personal", tools = new { factory = new { app_id = "6327930", key_path = key } } }), token);
+        await using var personalOut = new StringWriter();
+        var personal = new FactoryCommand(new FactoryHost(config, _dir.Path, Path.Join(_dir.Path, "personal.db")), _proc, client, TimeProvider.System, personalOut, _err);
+        var personalCode = await personal.Build().Parse(["doctor"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = personalOut, Error = _err }, token);
+
+        Assert.Equal(0, personalCode);
+        Assert.Equal("role=personal\n", personalOut.ToString().Replace("\r\n", "\n", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Token_prints_the_mint_and_a_bad_role_is_refused()
+    {
+        var key = _dir.File("private-key.pem");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(key, _rsa.ExportPkcs8PrivateKeyPem(), token);
+        var config = _dir.File("config.json");
+        await File.WriteAllTextAsync(config, JsonSerializer.Serialize(new { role = "factory", tools = new { factory = new { app_id = "6327930", key_path = key } } }), token);
+        _http.Routes["https://api.github.com/app/installations"] = """[{"id":42,"account":{"login":"rtkelly13"}}]""";
+        _http.Routes["https://api.github.com/app/installations/42/access_tokens"] = "{\"token\":\"" + Token + "\",\"expires_at\":\"2099-01-01T00:00:00Z\"}";
+        using var client = _http.Client();
+        var command = new FactoryCommand(new FactoryHost(config, _dir.Path, Path.Join(_dir.Path, "rig.db")), _proc, client, TimeProvider.System, _out, _err);
+
+        var minted = await command.Build().Parse(["token", "--account", "rtkelly13"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+        var refused = await command.Build().Parse(["role", "nope"]).InvokeAsync(new System.CommandLine.InvocationConfiguration { Output = _out, Error = _err }, token);
+
+        Assert.Equal(0, minted);
+        Assert.Contains("minted account=rtkelly13 expires_at=2099-01-01T00:00:00Z", _out.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, _out.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, refused);
+        Assert.Contains("role is personal or factory", _err.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_machine_file_names_the_role_and_the_app()
     {
         var key = _dir.File("private-key.pem");

@@ -80,6 +80,31 @@ public sealed class FactoryTokenTests : IDisposable
     }
 
     [Fact]
+    public async Task A_bad_payload_and_a_bad_key_fail_without_printing_a_token()
+    {
+        Assert.IsType<FactoryTokenException>(new FactoryTokenException());
+        var wrapped = new FactoryTokenException("wrapped", new InvalidOperationException("cause"));
+        Assert.Equal("wrapped", wrapped.Message);
+        Assert.IsType<InvalidOperationException>(wrapped.InnerException);
+        Assert.Equal("The factory key path has no directory.", Assert.Throws<FactoryTokenException>(() => FactoryToken.CachePath("key.pem", Account)).Message);
+        Assert.Null(FactoryToken.TryRead("{}", Account));
+        Assert.Null(FactoryToken.Installation("{}", Account));
+        Assert.Null(FactoryToken.Installation("[]", Account));
+        Assert.Null(FactoryToken.Installation("{", Account));
+        Assert.Null(FactoryToken.Issued("{}"));
+        Assert.Null(FactoryToken.Issued("{"));
+        Assert.Null(FactoryTokenStore.Read(Path.Join(_dir.Path, "missing-cache.json")));
+
+        using var http = new RecordingHttp();
+        using var client = http.Client();
+        var missing = await Assert.ThrowsAsync<FactoryTokenException>(() => FactorySession.EnsureAsync(new FactoryApp("6327930", Path.Join(_dir.Path, "absent.pem")), Account, client, TimeProvider.System, TestContext.Current.CancellationToken));
+
+        Assert.Contains("missing", missing.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, missing.Message, StringComparison.Ordinal);
+        Assert.Empty(http.Requested);
+    }
+
+    [Fact]
     public async Task A_fresh_cache_is_reused_and_a_stale_one_is_minted_without_the_token_in_the_line()
     {
         var key = _dir.File("private-key.pem");
