@@ -1,4 +1,4 @@
-# ADR 0031: The Software Factory Is Event-Sourced State Machines That Triage and Ask
+# ADR 0031: The Software Factory Is One Event-Sourced State Machine That Triages and Asks
 
 - **Status:** Proposed
 - **Applies to:** `Rig.Core.Bots`, `rig bots`, the bot fleet's config and ledger
@@ -14,7 +14,8 @@ editing your own policy) live in prompts, a contract document and scattered thre
 a new module or a refinement from quietly breaking them, and every bot added is one more thing to keep aligned.
 
 pi, the coding agent, stays small by keeping one irreducible loop and making everything else a plug-in. The factory
-needs the same: one loop every bot runs, with the rules built into the loop rather than into each bot.
+needs the same shape. One machine models the operation. Findings, stand-down, the shepherd and tasks are layers
+under its states, so a new bot is a config row and a plug-in rather than a new machine to keep aligned.
 
 The owner's limit is review, not implementation: more than a hundred open pull requests across personal and work
 repositories. Agent-written code adds to that queue. What helps is independent bots that triage, keep existing pull
@@ -22,21 +23,20 @@ requests landable, and turn what they cannot decide into precise questions.
 
 ## Decision
 
-1. **The factory is four state machines, each a pure function** `Step(state, event) → (state, effects)`:
-   - **Run**: one bot working one target, from trigger to emitted findings. Every bot, including `brief`, `scout`
-     and the pull request shepherd, is a Run with different plug-ins.
-   - **Finding**: one finding's life across runs, keyed by its stable `finding_id`, through human verdicts. A
-     finding can be a question, which a person answers.
-   - **Policy**: one bot's trust, from healthy through noisy and refinement to a policy pull request.
-   - **Task**: one issue a person marked ready, implemented in a sandbox and checked by commands frozen when it was
-     marked, ending in at most one draft pull request. Capped, and only started while the review queue is short.
-     [overnight.md](../factory/overnight.md) sets the order: shepherd first, findings second, tasks last.
-2. **Machines talk only through an append-only event ledger.** No bot messages another bot. A machine's state is the
-   fold of its stream's events, so a crash at any point resumes by replay.
+1. **The factory is one state machine,** a pure function `Step(state, event) → (state, effects)`. One work item is
+   one bot over one target, from trigger to a question, a draft, or a drop. `brief`, `scout`, the shepherd, a
+   refinement and a task are that machine with different triggers and plug-ins.
+   [overnight.md](../factory/overnight.md) sets the order when several items are waiting: shepherd first, findings
+   second, tasks last.
+2. **The layers are records and guards, not further machines.** A finding is a record on the work item. Stand-down
+   is a projection that only removes effects. The producer, the frozen checks and the caps sit inside Changing,
+   Checking and the lease. A crash resumes by replaying `work/<id>`.
 3. **Effects are a closed set.** Merge, approve, mark-ready, public comments and editing a policy file are not in it,
-   so no state, bot or plug-in can produce them. Adding an effect needs a new ADR.
-4. **What a bot may do is an intersection:** the effects its Run state allows, its own config, and what its Policy
-   state still permits. Automatic events can only narrow that set; only a human-merged pull request widens it.
+   so no state, bot or plug-in can produce them. Adding an effect needs a new ADR. `ProduceChange` creates a diff.
+   `PushPrBranch` and `OpenDraftPr` only send a diff that effect already returned.
+4. **What a bot may do is an intersection:** the effects its state allows, its own config, and whatever stand-down
+   has not removed. Automatic events can only narrow that set. Only a person puts an effect back, by merging a
+   policy change or by unmuting a category.
 5. **A bot is a config row**, not code: its trust zone, scope, schedule, plug-ins and effect set.
 6. **The machine definitions are data in code.** The diagrams in [factory/](../factory/README.md) are generated
    from them and a test fails when they differ.
@@ -48,23 +48,23 @@ requests landable, and turn what they cannot decide into precise questions.
 
 ## Consequences
 
-- Nothing here is built yet. [#514](https://github.com/rtkelly13/rig/issues/514) tracks the machines, and #512's
-  code moves onto them once it lands.
+- Nothing here is built yet. [#514](https://github.com/rtkelly13/rig/issues/514) tracks the machine, and #512's
+  code moves onto it once it lands.
 - rig is public, so a policy pull request is a public write. Only public-zone bots open one; a private-vault bot's
   refinement ends in a local report.
-- The fleet's invariants become properties of `Step`, checked by FsCheck over arbitrary event sequences, rather than
-  sentences in prompts.
-- `rig bots doctor` checks the config rows against the machines (desired → observed → plan → apply) as well as
+- The fleet's invariants become properties of the one `Step`, checked by FsCheck over arbitrary event sequences,
+  rather than sentences in prompts.
+- `rig bots doctor` checks the config rows against the machine (desired → observed → plan → apply) as well as
   against live Orca automations.
 - Refinement never writes a policy file. `PromoteCanary` in #512 changes from writing the file to opening a pull
   request.
 - Findings need stable identity across runs: #512's per-run cluster IDs (`C001`) give way to `finding_id`.
 - Leases need a time-to-live and heartbeats, so a crashed worker's claim expires and another worker can take it.
-- Pushing to a pull request's own branch (`PushPrBranch`) and running an implementer (`RunTask`) join the effect
-  set, for public-zone bots only, under a lease and a budget. Merge and mark-ready stay out.
+- `ProduceChange`, `PushPrBranch` and `OpenDraftPr` are in the effect set for public-zone bots only, under a lease
+  and a budget. The producer never holds a token. Merge and mark-ready stay out.
 - Drafts and findings expire when nobody looks at them, so the queue cannot grow without limit.
 - Precision thresholds are per bot, and categories can be muted on their own. A revert of a bot's change counts
   against it.
 - The first host is the two Linux boxes, which have the capacity; no new machine is needed.
 - Hosts (`rig bots run`, a dev-linux daemon, an ECS task, a Cloudflare Durable Object) differ only in how they carry
-  out effects. The machines stay free of reflection and I/O, so the same code can be compiled to WebAssembly later.
+  out effects. `Step` stays free of reflection and I/O, so the same code can be compiled to WebAssembly later.

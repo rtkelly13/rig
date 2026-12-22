@@ -1,200 +1,188 @@
-# Factory machines
+# Factory machine
 
-The state machines every bot runs on and the properties that must hold for any sequence of events.
-[ADR 0031](../adr/0031-software-factory-state-machines.md) records why. How they are driven and kept aligned is in [loops.md](loops.md); the fourth machine, Task, and the
-overnight lane are in [overnight.md](overnight.md). Events, effects and what each state may ask for are in
-[events-and-effects.md](events-and-effects.md). This is the proposed design and none of it is built yet;
+One state machine models the whole operation. A bot, a finding, a policy and a task are layers under it, not
+machines of their own. [ADR 0031](../adr/0031-software-factory-state-machines.md) records why. Triggers and
+alignment are in [loops.md](loops.md). The overnight order is in [overnight.md](overnight.md). Events and the
+closed effect set are in [events-and-effects.md](events-and-effects.md). Nothing here is built yet;
 [#514](https://github.com/rtkelly13/rig/issues/514) tracks the work.
 
-The factory's main output is not code. It is triaged findings and questions for a person, raised by bots that
-judge independently and meet only in the brief.
+The factory's main output is triaged findings and questions. Bots judge independently and meet only in the brief.
 
 ## Terms
 
 | Term | Meaning |
 |:-----|:--------|
-| Bot | A config row: id, trust zone, scope (repos and domain), schedule, plug-ins, effect set, policy file |
-| Plug-in | A process speaking JSON on stdin and stdout in one role: collector, classifier, voter, verifier, proposer, implementer |
-| Untrusted input | Text a person outside the estate can write: issue and pull request bodies, comments, fork diffs, feeds, web pages |
-| Question | A finding whose action is `ask`: the bot cannot decide without a person, and says exactly what it needs |
-| Run | One execution of the Run machine: one bot, one target (`repo@ref`, the ledger, or a feed) |
-| Finding | A durable record with a stable `finding_id` (`<owner>/<repo>:<domain>:<slug>`) |
-| Event | An append-only ledger record: stream, sequence, kind, actor, payload, idempotency key, time |
-| Effect | A request from `Step` to the host. The host carries it out and reports the result as an event |
+| Bot | A config row: id, trust zone, scope, schedule, plug-ins, effect set, policy file |
+| Work item | One pass of the machine: one bot, one target. Its stream is `work/<id>` |
+| Plug-in | A process speaking JSON on stdin and stdout: collector, classifier, voter, verifier, producer |
+| Finding | A record on a work item, with a stable `finding_id` (`<owner>/<repo>:<domain>:<slug>`) |
+| Stand-down | A projection of a bot's verdicts. It only removes effects. A person puts them back |
+| Event | An append-only ledger record: stream, sequence, kind, actor, payload, time |
+| Effect | A request from `Step` to the host. The host carries it out and appends the result |
 
-## The core
+## The machine
 
 ```text
 Step(state, event) → (state', effects[])
 ```
 
-`Step` is pure: no I/O, no clock, no randomness. Time arrives as events (`LeaseExpired`, `SnoozeElapsed`). Each
-effect carries an idempotency key (stream id plus sequence number), so the host can retry it after a crash
-without doing it twice. A host loop is: fold the stream to get the state, take the next event, call `Step`, append
-the new events, carry out the effects, and append their results.
+`Step` is pure: no I/O, no clock, no randomness. Time arrives as events. The host folds `work/<id>`, calls
+`Step`, appends the new events, carries out the effects, and appends their results. Replaying a prefix and then
+the rest yields the same state and the same effects.
 
-Facts from outside reach `Step` only as event payloads. `Triggered` carries a snapshot of the bot's budgets: its
-open draft pull requests in this repo and its tokens left today. The lease key is bot plus repo, so only one run
-per bot touches a repo at a time and the per-repo cap is exact. The daily token budget can be overrun by at most
-the number of concurrent runs times the per-run cap. Counters that span runs live in the bot's `policy/<bot>`
-stream, which a run updates by appending events to it.
+An effect's idempotency key is `work/<id>:<sequence>:<index>`. The index is that effect's position in the list
+`Step` returned for that event. A retry of the same event returns the same list, so the same index. Two
+collectors requested together are index 0 and index 1, and the host can tell a second collector from a retry of
+the first. The host records keys it has carried out.
 
-## Run
-
-One bot over one target. Collectors run blind and in parallel, a barrier waits for all of them or a timeout, and
-only then are claims compared.
-
-<!-- generated:run-machine -->
+<!-- generated:work-machine -->
 ```mermaid
 stateDiagram-v2
-    [*] --> Prechecking : Triggered
-    Prechecking --> Skipped : PrecheckSkipped
-    Prechecking --> Claiming : PrecheckPassed
-    Claiming --> Skipped : LeaseDenied
-    Claiming --> Leased : LeaseGranted
-    state Leased {
-        [*] --> Collecting
-        Collecting --> Emitting : barrier closed, no claims
-        Collecting --> Classifying : barrier closed
-        Classifying --> Gating : Resolved, none ambiguous
-        Classifying --> Discoursing : Resolved, some ambiguous
-        Discoursing --> Gating : all votes returned
-        Gating --> Emitting : all evidence checked
-        Emitting --> [*] : Emitted
-    }
-    Leased --> Done : Completed
-    Leased --> Expired : LeaseExpired
-    Leased --> Failed : fatal EffectFailed
-    Skipped --> [*]
-    Done --> [*]
-    Expired --> [*]
-    Failed --> [*]
+    [*] --> Queued : Triggered
+    Queued --> Skipped : nothing changed
+    Queued --> Parked : cap held by someone else
+    Parked --> Queued : CapacityFreed
+    Queued --> Held : lease and slot reserved together
+    Held --> Judged : collected and classified
+    Judged --> Asking : a person has to decide
+    Judged --> Changing : a change is allowed
+    Judged --> Dropped : muted, duplicate, or suppressed
+    Changing --> Checking : change produced
+    Changing --> Asking : the producer asks
+    Checking --> Changing : check failed, one attempt left
+    Checking --> Waiting : branch pushed or draft opened
+    Checking --> Failed : attempts used
+    Asking --> Closed : verdict, answer, or aged out
+    Waiting --> Closed : a person acted, or the draft expired
+    Held --> Expired : lease expired
+    Judged --> Expired : lease expired
+    Changing --> Expired : lease expired
+    Checking --> Expired : lease expired
 ```
-<!-- /generated:run-machine -->
+<!-- /generated:work-machine -->
 
-- **Prechecking** spends nothing: it compares the bot's watermark with git or ledger state. An unchanged target skips.
-- **Collecting** marks each claim trusted or untrusted by its inputs. A collector that reads untrusted input gets it
-  as a data field, never as instructions, and runs with no shell, no credentials and no network writes; `doctor`
-  checks its plug-in spec.
-- **Classifying** correlates claims and scores them. Each cluster resolves as consensus, suppressed or ambiguous.
-  Before that, a claim is suppressed when its category is muted for the bot, or when the classifier finds it like
-  three or more findings the bot had rejected.
-- **Discoursing** is entered at most once per run, and only for ambiguous clusters. It has no path back to itself or
-  to Classifying, so a second round cannot be represented. Each cluster leaves as consensus, split or suppressed.
-  A split cluster can only become an `experiment` (its settling experiment), never a `draft-pr`.
-- **Gating** chooses each cluster's action: `notify`, `ask`, `experiment` or `draft-pr`. `draft-pr` needs verified
-  evidence (a failing test, a measured benchmark, a Diffra comparison), a bot whose effect set allows it, and room
-  under the bot's open draft pull request cap. A `notify` that states a fact about the world ("already fixed",
-  "duplicate of", "safe to close") needs a receipt too: a commit, a reproduction run or a linked issue. Without one
-  it becomes an `ask`. A cluster supported only by untrusted claims can be `notify` or `ask`, nothing that writes.
-- **Emitting** writes findings first, then any draft pull request, which names its finding. It also closes the
-  bot's own draft pull requests that have had no human activity for the bot's expiry period, which frees the cap.
-  Expiry of the lease before Emitting writes nothing.
+- **Queued.** `Triggered` names the bot, the target and why. The precheck reads the watermark. An unchanged
+  watermark goes to Skipped and spends nothing.
+- **Parked.** A cap refused the reservation. The same work item continues when `CapacityFreed` or the daily
+  reset says the counter allows it. It is not a new run.
+- **Held.** The lease and the slot are one conditional update. If the counter changed since it was read, the
+  lease is not granted and the item is Parked. Heartbeats run in Held, Judged, Changing and Checking. Expiry in
+  any of those releases the slot and pushes nothing.
+- **Judged.** Collectors, the classifier and at most one discourse round happen here. They are a layer, not
+  states. The outcome is Asking, Changing or Dropped.
+- **Changing.** `ProduceChange` runs a producer plug-in in a sandbox with no push credentials and no GitHub
+  token. It returns a diff. It does not push.
+- **Checking.** The host runs the frozen checks in a fresh sandbox the producer never touched. One failed check
+  may go back to Changing. A second failure is Failed, or, for the shepherd, Asking.
+- **Waiting.** The host has pushed the branch or opened the draft, then released the lease. Merging stays with
+  a person.
+- **Asking and Closed.** A question, a verdict or an expiry. Terminal states ask for nothing.
 
-`brief` and `scout` are Runs too. `brief` collects open findings from the ledger, classifies them by deduplicating
-and ranking, gates them with the Top-5 cap, and emits a brief. `scout` collects feeds, gates them with
-`rig vault lint`, and emits staged vault notes. Neither enters Discoursing.
+## Layers
 
-## Finding
+The diagram stops at the operation. Each layer is data and guards inside a state.
 
-One finding across runs and verdicts. The states are the bot contract's, plus `Acknowledged`, for a finding a
-person agreed with but has not fixed yet, `Answered`, for a question a person has answered, and `Expired`.
+### Notice
 
-<!-- generated:finding-machine -->
-```mermaid
-stateDiagram-v2
-    [*] --> Open : FindingObserved
-    Open --> Open : re-observed or surfaced in a brief
-    Open --> Acknowledged : Verdict useful
-    Open --> Rejected : Verdict not useful
-    Open --> Snoozed : Verdict snooze
-    Open --> AcceptedRisk : Verdict accept risk
-    Open --> Answered : Answer
-    Open --> Resolved : NotReobserved
-    Open --> Expired : AgedOut
-    Acknowledged --> Resolved : NotReobserved
-    Acknowledged --> Open : re-observed with new evidence
-    Answered --> Resolved : NotReobserved
-    Answered --> Open : re-observed with new evidence
-    Snoozed --> Open : SnoozeElapsed or RevisitTriggerMet
-    AcceptedRisk --> Open : RevisitTriggerMet
-    Rejected --> Open : RevisitTriggerMet
-    Expired --> Open : re-observed with new evidence
-    Resolved --> Open : re-observed, a regression
-```
-<!-- /generated:finding-machine -->
+The watermark is the head commit, the required-check conclusions, the review-thread watermark, and whether the
+pull request conflicts or is queued to land. A failed check, a new thread, a conflict or an auto-merge flag is
+a change even when the head is not. Falling behind the base is not.
 
-- `Verdict` and `Answer` events need a human actor.
-- A question names what would settle it: a choice between options, a fact only the owner knows, or permission for
-  an experiment. Its answer goes into the asking bot's next run as input; a bot may read its own findings, never
-  another bot's.
-- `brief` ranks unanswered questions above notifications of the same severity: they are the work only a person can
-  do.
-- `AgedOut`: an `Open` finding that has not been surfaced, re-observed or answered within its bot's expiry period
-  leaves the queue. It counts as neither useful nor not useful.
-- `NotReobserved` is emitted by a later run of the same bot over the same scope at a newer commit.
-- `RevisitTriggerMet` must carry an evidence hash different from the one recorded at the verdict. Without new
-  evidence, a rejected finding stays rejected.
-- `brief` only considers `Open` findings. Rejections and usefulness verdicts count towards the reporting bot's
-  precision.
+When the head of a repository's landing line merges, the host appends `Triggered` for the new head. A pull
+request that is queued but not head stays queued and is not rebased.
 
-## Policy
+### Judge
 
-One bot's standing. It narrows what the bot may do when its output gets worse, and only a person widens it again.
+Collectors for one item start together, see only the target, and meet at a barrier. A claim from untrusted
+input is data, never instructions. The classifier drops a claim whose category is muted for this bot, and a
+claim like three findings this bot already had rejected. Discourse runs at most once, and only for an ambiguous
+cluster. A fact with no receipt (a commit, a reproduction, or an issue) is Asking. A cluster of only untrusted
+claims can be Asking or Dropped, never Changing.
 
-<!-- generated:policy-machine -->
-```mermaid
-stateDiagram-v2
-    [*] --> Healthy
-    Healthy --> Healthy : PolicyMerged
-    Healthy --> Healthy : CategoryMuted
-    Healthy --> Noisy : PrecisionDropped, CalibrationRegressed or RevertAttributed
-    Noisy --> Refining : RefinementStarted
-    Noisy --> Quarantined : RefinementsExhausted
-    Noisy --> Healthy : PolicyMerged
-    Refining --> AwaitingReview : PolicyPrOpened
-    Refining --> Noisy : RefinementCompleted, no winner
-    Refining --> Healthy : PolicyMerged
-    AwaitingReview --> Healthy : PolicyMerged
-    AwaitingReview --> Noisy : PolicyPrClosed
-    Quarantined --> Healthy : PolicyMerged or QuarantineLifted
-```
-<!-- /generated:policy-machine -->
+### Record
 
-- `PrecisionDropped`: over the last 20 or more verdicts, more than the bot's threshold were "not useful". The
-  default is 10%, Tricorder's bar for deterministic analysers. Judgement-heavy bots (`architect`, `perf`) need a
-  looser one: mature LLM review bots aim for about 75% useful.
-- `CategoryMuted`: precision is also tallied per category. A category over the threshold is muted for that bot
-  automatically, so one bad pattern stops without the whole bot turning `Noisy`. Only a person unmutes it.
-- `RevertAttributed`: a revert of a change that came from one of the bot's pull requests counts as "not useful"
-  and moves a `Healthy` bot straight to `Noisy`.
-- `CalibrationRegressed`: the bot's nightly packet suite scored below its recorded baseline. This catches a model
-  upgrade that changes behaviour while the policy stays the same.
-- `RefinementsExhausted`: two refinements in a row found no winner.
-- `PolicyMerged` and `QuarantineLifted` need a human actor. `PolicyMerged` comes from the merge of any change to
-  the bot's policy file in rig, whether a person or a refinement wrote it. A merge while refining discards the
-  refinement's result.
-- The numbers above, and the brief's five items, are defaults in each bot's config row, not constants in the
-  machine.
+The finding is a record on the work item: evidence hash, action, verdict. `brief` lists Open records and does
+not reset their age. A later run of the same bot over the same scope does not reset it either. The age clock
+resets only on an event whose actor is human. An Open record with no human event inside the bot's expiry
+becomes Closed. Closed work does not resume. New evidence is a new `Triggered` item, and the judge may still
+drop it.
+
+A bot reads its own findings and answers. It never reads another bot's. Bots meet only in the brief.
+
+### Change
+
+`ProduceChange` creates the diff. `PushPrBranch` and `OpenDraftPr` send a diff that effect already returned,
+and only for the pull request this item holds (or held, in the same step) a lease on. Never a default branch,
+never another person's fork.
+
+A task starts from an issue the owner labelled `ready-for-agent`. The host checks the label was applied by a
+person. The issue's "Done when" list must contain a command a machine can run, or the item is Asking and never
+Changing. At that moment the host freezes the commands and a hash of the test files they read. Checking fails
+if those files differ from the hash, so a producer cannot weaken the tests to pass. Two rounds, then Failed.
+
+The shepherd is the same machine on a pull request. One `ProduceChange` per head commit. The push is
+`PushPrBranch`. A second failure on that commit is Asking, not another attempt.
+
+### Stand-down
+
+Verdicts, reverts and calibration scores fold into a projection `bot/<id>`. It is a read model, not a machine.
+Its flags only remove effects:
+
+| Flag | Removes |
+|:-----|:--------|
+| Clear | nothing |
+| Narrowed | `ProduceChange`, `OpenDraftPr`, `PushPrBranch` |
+| Quarantined | those, plus `ApplyLabel`. Findings stay out of the brief except a deterministic `P0` |
+
+Narrowed follows from the last 20 or more verdicts crossing the bot's "not useful" threshold (default 10% for a
+deterministic checker, about 75% useful for `architect` and `perf`), from a calibration score under the
+baseline, or from a revert of that bot's pull request. A category over its own threshold is muted for that bot
+only. A system or bot event cannot clear a flag or a mute. A person does, by merging a policy change or by
+`rig bots unmute`.
+
+A narrowed bot may start one refinement work item a week. That item's only write is `OpenPolicyPr`, and only
+when the held-out packets name a winner. The contract, this machine and the held-out packets are immutable to
+it. Two refinements with no winner set Quarantined. A private-vault bot does not open that pull request. Its
+candidate is a local report.
+
+### Caps and leases
+
+Every cap is one counter and a compare-and-set, taken with the lease and released on Skipped, Dropped, Closed,
+Failed, Expired, and when a draft closes.
+
+| Cap | Default | While it is full |
+|:----|:--------|:-----------------|
+| Open task drafts, estate-wide | 2 | the task stays Parked |
+| Open drafts of one bot in one repo | the bot's config | that bot's item stays Parked |
+| Owner's open pull requests | 20 | no task starts; the shepherd still runs |
+| Tokens today | the bot's config | further items stay Parked until the next day |
+| Tokens this item | the bot's config | Expired, slot released |
+| Refinements this week | 1 | the refinement trigger is Dropped |
+| Verify rounds | 2 | Failed |
+
+The shepherd sets a dependency bot's stop-updating label when it enters Held on that pull request, and removes
+the label when it leaves Held, Changing or Checking, including on expiry.
 
 ## Properties
 
-The allowed sets named below are tabled in [events-and-effects.md](events-and-effects.md#what-may-be-asked-for-and-when).
-Each property is an FsCheck test over arbitrary event sequences, and each one stops one way a bot could drift:
+Each one is an FsCheck test over event sequences.
 
-1. Every effect a Run's `Step` returns is in `RunState ∩ BotConfig ∩ PolicyState`, and every effect the Policy
-   machine returns is in its state's row.
-2. A run enters Discoursing at most once.
-3. A private-vault bot, or its Policy machine, never asks for `OpenDraftPr`, `PushPrBranch`, `RunTask`,
-   `ApplyLabel` or `OpenPolicyPr`, and a public bot never asks for `PublishBrief`, `PostChat` or `StageVaultNote`.
-4. No run that reached Expired asks for `EmitFinding`.
-5. Replay: folding a stream that was cut short at any event, then continuing, gives the same state and effects as an
-   uninterrupted run. Re-sent effects keep their idempotency keys.
-6. Monotonic trust: no event with a bot or system actor grows any bot's allowed effects or unmutes a category.
-7. A `Rejected` finding reopens only on new evidence.
-8. A cluster supported only by untrusted claims never leads to `OpenDraftPr`, `PushPrBranch` or `RunTask`.
-9. `PushPrBranch` names the pull request the run holds a lease on, and never a default branch. A rebase is pushed
-   only for the pull request at the head of its repository's landing line.
-10. A fact-stating `notify` without a receipt is emitted as an `ask`.
-11. The Task machine properties in [overnight.md](overnight.md) hold.
-12. Each diagram in `docs/factory/` equals the one generated from the machine definitions.
+1. Every effect is in the state's set, the bot's config, and whatever stand-down has not removed.
+2. The idempotency key is `work/<id>:<sequence>:<index>`, and a replay emits the same indexes.
+3. Discourse happens at most once per work item.
+4. A private-vault bot never asks for `OpenDraftPr`, `PushPrBranch`, `ProduceChange`, `ApplyLabel` or
+   `OpenPolicyPr`. A public bot never asks for `PublishBrief`, `PostChat` or `StageVaultNote`.
+5. A terminal state asks for nothing.
+6. Folding a stream cut at any event, then continuing, matches an uninterrupted fold.
+7. No bot or system event clears a stand-down flag or unmutes a category.
+8. Closed, Dropped, Skipped, Failed and Expired have no path back. New evidence is a new work item.
+9. A cluster of only untrusted claims never enters Changing.
+10. `PushPrBranch` names the leased pull request and never a default branch.
+11. A fact with no receipt is Asking.
+12. A denied reservation does not grant the lease.
+13. `PushPrBranch` and `OpenDraftPr` carry a diff `ProduceChange` already returned.
+14. Checking runs the commands frozen at the human label, and fails if a hashed test file changed.
+15. The age clock resets only on a human event.
+16. The stop-updating label is gone once the shepherd leaves Held, Changing and Checking.
+17. A merge of the landing head appends `Triggered` for the next queued pull request in that repository, and for
+    no other.
