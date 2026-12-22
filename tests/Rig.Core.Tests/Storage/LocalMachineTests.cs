@@ -17,7 +17,59 @@ public sealed class LocalMachineTests : IDisposable
     public void A_missing_database_has_no_role_and_is_not_created()
     {
         Assert.Equal(MachineRole.Unset, LocalMachine.Role(Db));
+        Assert.Equal(MachineRole.Unset, LocalMachine.ReadRole(Db));
+        Assert.Null(LocalMachine.Id(Db));
         Assert.False(File.Exists(Db));
+    }
+
+    [Fact]
+    public void ReadRole_leaves_a_version_5_database_unmigrated_and_the_fallback_stands()
+    {
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Db, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version = 5;";
+            command.ExecuteNonQuery();
+        }
+
+        Assert.Equal(MachineRole.Unset, LocalMachine.ReadRole(Db));
+        Assert.Equal(MachineRole.Personal, LocalMachine.Effective(Db, MachineRole.Personal, migrate: false));
+        Assert.Equal(5L, UserVersion(Db));
+        Assert.False(Table(Db, "machine_role"));
+
+        Assert.Equal(MachineRole.Factory, LocalMachine.Effective(Db, MachineRole.Factory, migrate: true));
+        Assert.Equal((long)RigDatabase.CurrentVersion, UserVersion(Db));
+        Assert.True(Table(Db, "machine_role"));
+    }
+
+    [Fact]
+    public void ReadRole_returns_a_stored_role_without_migrating_further()
+    {
+        LocalMachine.SetRole(Db, MachineRole.Factory, _clock);
+        var version = UserVersion(Db);
+
+        Assert.Equal(MachineRole.Factory, LocalMachine.ReadRole(Db));
+        Assert.Equal(MachineRole.Factory, LocalMachine.Effective(Db, MachineRole.Personal, migrate: false));
+        Assert.Equal(version, UserVersion(Db));
+    }
+
+    [Fact]
+    public void The_local_id_is_readable_without_a_role_row()
+    {
+        _ = RigDatabase.Migrate(Db);
+        const string id = "77ca52c7094e444e9a58bf7f4b50d435";
+        using (var connection = RigDatabase.Open(Db))
+        using (var insert = connection.CreateCommand())
+        {
+            insert.CommandText = "INSERT INTO local_machine(id, machine_id, event_seq) VALUES (1, $id, 0)";
+            insert.Parameters.AddWithValue("$id", id);
+            insert.ExecuteNonQuery();
+        }
+
+        Assert.Equal(id, LocalMachine.Id(Db));
+        Assert.Empty(LocalMachine.Machines(Db));
+        Assert.Equal(MachineRole.Unset, LocalMachine.Role(Db));
     }
 
     [Fact]
@@ -105,5 +157,34 @@ public sealed class LocalMachineTests : IDisposable
         Assert.Equal("factory", command.ExecuteScalar());
         command.CommandText = "SELECT COUNT(*) FROM local_machine";
         Assert.Equal(1L, command.ExecuteScalar());
+    }
+
+    private static long UserVersion(string path)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA user_version";
+        return (long)command.ExecuteScalar()!;
+    }
+
+    private static bool Table(string path, string name)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name";
+        command.Parameters.AddWithValue("$name", name);
+        return (long)command.ExecuteScalar()! == 1;
     }
 }

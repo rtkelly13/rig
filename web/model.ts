@@ -36,6 +36,8 @@ export interface Entry {
   item: Item;
   events: Event[];
   agent?: AgentSignal | null;
+  deferred: boolean;
+  archived: boolean;
 }
 export interface QueueResponse {
   entries: Entry[];
@@ -56,9 +58,7 @@ export type Action =
   | 'note';
 export const readiness = ['Clean', 'Behind base', 'Blocked', 'Draft / unknown'];
 export const ref = (item: Item) => `${item.repo}#${item.number}`;
-export const isDeferred = (entry: Entry) =>
-  entry.events.filter((event) => ['deferred', 'resumed'].includes(event.action)).at(-1)?.action ===
-  'deferred';
+export const isDeferred = (entry: Entry) => entry.deferred;
 export function hasNewDiscussion(entry: Entry, at: string): boolean {
   return entry.events.some(
     (event) =>
@@ -68,10 +68,7 @@ export function hasNewDiscussion(entry: Entry, at: string): boolean {
   );
 }
 export function isArchived(entry: Entry): boolean {
-  const event = entry.events.filter((event) => ['archived', 'unarchived'].includes(event.action)).at(-1);
-  return Boolean(
-    event?.action === 'archived' && event.head === entry.item.head && !hasNewDiscussion(entry, event.at),
-  );
+  return entry.archived;
 }
 export const isActive = (entry: Entry) =>
   entry.item.in_scope && entry.item.state === 'OPEN' && !isDeferred(entry) && !isArchived(entry);

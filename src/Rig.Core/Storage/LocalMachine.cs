@@ -9,7 +9,10 @@ namespace Rig.Core.Storage;
 /// </summary>
 public static class LocalMachine
 {
-    /// <summary>The role recorded for this machine, or <see cref="MachineRole.Unset"/> when the file or the row is absent.</summary>
+    /// <summary>
+    /// The role recorded for this machine, or <see cref="MachineRole.Unset"/> when the file or the row is absent.
+    /// Opening the file applies pending migrations.
+    /// </summary>
     public static MachineRole Role(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -19,23 +22,59 @@ public static class LocalMachine
         }
 
         using var connection = RigDatabase.Open(path);
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT machine_role.role FROM machine_role
-            JOIN local_machine ON local_machine.machine_id = machine_role.machine_id
-            WHERE local_machine.id = 1
-            """;
-        return (command.ExecuteScalar() as string) switch
-        {
-            "personal" => MachineRole.Personal,
-            "factory" => MachineRole.Factory,
-            _ => MachineRole.Unset,
-        };
+        return Stored(connection);
     }
 
-    /// <summary>The stored role when this machine has one, otherwise <paramref name="fallback"/>.</summary>
-    public static MachineRole Effective(string? path, MachineRole fallback) =>
-        path is not null && Role(path) is var stored && stored != MachineRole.Unset ? stored : fallback;
+    /// <summary>
+    /// The role recorded for this machine, without creating the file or applying migrations.
+    /// A missing file, or a database that has no <c>local_machine</c> and <c>machine_role</c> tables yet, is
+    /// <see cref="MachineRole.Unset"/> and the file is left as it was.
+    /// </summary>
+    public static MachineRole ReadRole(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (!File.Exists(path))
+        {
+            return MachineRole.Unset;
+        }
+
+        using var connection = OpenReadOnly(path);
+        if (!RoleTables(connection))
+        {
+            return MachineRole.Unset;
+        }
+
+        return Stored(connection);
+    }
+
+    /// <summary>The stored role when this machine has one, otherwise <paramref name="fallback"/>. The read applies pending migrations.</summary>
+    public static MachineRole Effective(string? path, MachineRole fallback) => Effective(path, fallback, migrate: true);
+
+    /// <summary>
+    /// The stored role when this machine has one, otherwise <paramref name="fallback"/>.
+    /// When <paramref name="migrate"/> is false, pending migrations are not applied: a database with no role tables yet
+    /// stays as it is and <paramref name="fallback"/> is the role.
+    /// </summary>
+    public static MachineRole Effective(string? path, MachineRole fallback, bool migrate) =>
+        path is not null && (migrate ? Role(path) : ReadRole(path)) is var stored && stored != MachineRole.Unset ? stored : fallback;
+
+    /// <summary>
+    /// This database's own <c>machine_id</c>, or null when the file or the identity row is absent.
+    /// A missing file is not created. A <c>machine_role</c> row is not required.
+    /// </summary>
+    public static string? Id(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        using var connection = RigDatabase.Open(path);
+        using var local = connection.CreateCommand();
+        local.CommandText = "SELECT machine_id FROM local_machine WHERE id = 1";
+        return local.ExecuteScalar() as string;
+    }
 
     /// <summary>
     /// Every machine this database knows. A <see cref="MachineRole.Factory"/> row is a member of the fleet.
@@ -183,6 +222,51 @@ public static class LocalMachine
         read.CommandText = "SELECT event_seq FROM local_machine WHERE id = 1";
         var seq = (long)read.ExecuteScalar()!;
         return $"local/{id}/{seq.ToString("D10", CultureInfo.InvariantCulture)}";
+    }
+
+    // The role joined to this database's own id. The caller has already opened the connection.
+    private static MachineRole Stored(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT machine_role.role FROM machine_role
+            JOIN local_machine ON local_machine.machine_id = machine_role.machine_id
+            WHERE local_machine.id = 1
+            """;
+        return (command.ExecuteScalar() as string) switch
+        {
+            "personal" => MachineRole.Personal,
+            "factory" => MachineRole.Factory,
+            _ => MachineRole.Unset,
+        };
+    }
+
+    private static bool RoleTables(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('local_machine', 'machine_role')";
+        return (long)command.ExecuteScalar()! == 2;
+    }
+
+    // A read that cannot create the file, change its journal mode, or apply a migration.
+    private static SqliteConnection OpenReadOnly(string path)
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        try
+        {
+            connection.Open();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     // The one identity row. A missing row gets a new id; an existing row is kept.

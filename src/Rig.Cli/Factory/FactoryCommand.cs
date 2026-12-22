@@ -14,7 +14,8 @@ namespace Rig.Cli.Factory;
 /// <param name="Find">Finds a program on the PATH. Null finds nothing, so a tool check records it missing unless a package manager reports it.</param>
 /// <param name="Windows">Whether the package manager is winget. Otherwise it is Homebrew when <c>brew</c> is on the PATH.</param>
 /// <param name="WorkingDirectory">The folder whose <c>.devenv/tools</c> joins the catalog. Null uses <paramref name="Home"/>.</param>
-internal sealed record FactoryHost(string ConfigPath, string Home, string DbPath, Func<string, string?>? Find = null, bool Windows = false, string? WorkingDirectory = null);
+/// <param name="GitHubRepo">The <c>GH_REPO</c> variable. A host other than github.com is refused before a token is minted.</param>
+internal sealed record FactoryHost(string ConfigPath, string Home, string DbPath, Func<string, string?>? Find = null, bool Windows = false, string? WorkingDirectory = null, string? GitHubRepo = null);
 
 /// <summary>
 /// <c>rig factory</c>: the software factory's GitHub App on this machine. <c>doctor</c> never opens the key.
@@ -54,7 +55,7 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
     private Command Gh()
     {
         var account = AccountOption();
-        var gh = new Command("gh", "Run gh with this machine's installation token. Refreshes it within five minutes of expiry. Does not change gh auth.") { account };
+        var gh = new Command("gh", "Run gh against github.com with this machine's installation token. Refuses gh auth. The expiry line goes to stderr.") { account };
         // The rest of the line is gh's own arguments, flags included.
         gh.TreatUnmatchedTokensAsErrors = false;
         gh.SetAction((parsed, cancellationToken) => GhAsync(parsed.GetValue(account)!, Args(parsed), cancellationToken));
@@ -114,12 +115,45 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
 
     private async Task<int> GhAsync(string account, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
-        if (await EnsureAsync(account, cancellationToken).ConfigureAwait(false) is not { } result)
+        if (FactoryGh.Reject(args, host.GitHubRepo) is { } rejected)
         {
+            await error.WriteLineAsync(rejected, cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
-        await output.WriteLineAsync(result.Line, cancellationToken).ConfigureAwait(false);
+        var view = Acting();
+        if (view.Role != MachineRole.Factory)
+        {
+            await error.WriteLineAsync(RoleLine(view.Role), cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        if (view.App is not { } app)
+        {
+            await error.WriteLineAsync("unconfigured", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        var remotes = await proc.RunAsync(new ProcRequest(["git", "remote", "-v"]), cancellationToken).ConfigureAwait(false);
+        if (remotes.Code == 0 && FactoryGh.ForeignRemote(remotes.Out) is not null)
+        {
+            await error.WriteLineAsync("The repository remote is not github.com.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        FactoryTokenResult result;
+        try
+        {
+            result = await FactorySession.EnsureAsync(app, account, http, time, cancellationToken).ConfigureAwait(false);
+        }
+        catch (FactoryTokenException e)
+        {
+            await error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        // stderr, so gh's own stdout stays machine-readable.
+        await error.WriteLineAsync(result.Line, cancellationToken).ConfigureAwait(false);
         var ran = await proc.RunAsync(FactoryToken.Gh(args, result.Credential.Token), cancellationToken).ConfigureAwait(false);
         if (ran.Code == Ran.NotFound && ran.Err.Length > 0)
         {
@@ -160,8 +194,8 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
     {
         var role = Acting().Role;
         var members = LocalMachine.Machines(host.DbPath);
-        var mine = members.FirstOrDefault(member => member.Local);
-        await output.WriteLineAsync($"this={mine?.MachineId ?? "-"} role={MachineConfig.RoleName(role)}", cancellationToken).ConfigureAwait(false);
+        var mine = LocalMachine.Id(host.DbPath);
+        await output.WriteLineAsync($"this={mine ?? "-"} role={MachineConfig.RoleName(role)}", cancellationToken).ConfigureAwait(false);
         var fleet = members.Where(member => member.Role == MachineRole.Factory).ToArray();
         if (fleet.Length == 0)
         {
@@ -195,7 +229,17 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         var requiredMissing = false;
         foreach (var tool in catalog)
         {
-            var installed = await checker.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false);
+            bool installed;
+            try
+            {
+                installed = await checker.IsInstalledAsync(tool, cancellationToken).ConfigureAwait(false);
+            }
+            catch (PackageInspectionException e)
+            {
+                await error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
+                return 1;
+            }
+
             observed.Add(new ToolObservation(tool.Id, installed));
             if (!installed && tool.Required)
             {
@@ -260,32 +304,12 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
     private static Option<string> AccountOption() =>
         new("--account") { Description = "The GitHub account whose installation this machine mints for.", Required = true };
 
-    // gh's arguments in order. --account and its value belong to rig; a lone -- is the parser's separator.
+    // gh's arguments in order. The option parser keeps rig's --account. A leading -- is that parser's separator; a later -- belongs to gh.
     private static List<string> Args(ParseResult parsed)
     {
-        var skipValue = false;
-        var args = new List<string>();
-        foreach (var token in parsed.UnmatchedTokens)
-        {
-            if (skipValue)
-            {
-                skipValue = false;
-                continue;
-            }
-
-            if (token == "--account")
-            {
-                skipValue = true;
-                continue;
-            }
-
-            if (token != "--")
-            {
-                args.Add(token);
-            }
-        }
-
-        return args;
+        var tokens = parsed.UnmatchedTokens;
+        var start = tokens.Count > 0 && tokens[0] == "--" ? 1 : 0;
+        return tokens.Skip(start).ToList();
     }
 
     // Unix permission bits, or null on a platform that has no mode. A mode with group or other bits is loose.

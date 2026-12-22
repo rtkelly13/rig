@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Microsoft.Data.Sqlite;
 using Rig.Cli.Devenv;
 using Rig.Core.Devenv;
 using Rig.Core.Layout;
@@ -321,8 +322,7 @@ public sealed class DevenvCommandTests : IDisposable
     [Fact]
     public async Task A_factory_machine_tells_each_harness_why_bare_gh_is_the_wrong_identity()
     {
-        var db = Path.Join(_home.Path, "rig.db");
-        LocalMachine.SetRole(db, MachineRole.Factory, TimeProvider.System);
+        await StateRoleAsync("factory");
 
         foreach (var (command, path) in new (string Command, string Path)[]
         {
@@ -332,7 +332,7 @@ public sealed class DevenvCommandTests : IDisposable
             ("opencode", RigGlobalContext.OpencodePath(_home.Path)),
         })
         {
-            var (code, _, error) = await InvokeAsync(null, [command], db);
+            var (code, _, error) = await InvokeAsync(null, [command]);
             Assert.Equal(0, code);
             Assert.Empty(error);
             Assert.Contains(RigGlobalContext.FactoryGitHub, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), StringComparison.Ordinal);
@@ -340,7 +340,7 @@ public sealed class DevenvCommandTests : IDisposable
 
         var rules = Path.Join(_home.Path, "code", "personal");
         _ = Directory.CreateDirectory(rules);
-        var (estate, _, estateError) = await InvokeAsync(null, ["estate-rules"], db);
+        var (estate, _, estateError) = await InvokeAsync(null, ["estate-rules"]);
         Assert.Equal(0, estate);
         Assert.Empty(estateError);
         Assert.Contains(RigGlobalContext.FactoryGitHub, await File.ReadAllTextAsync(Path.Join(rules, "AGENTS.md"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
@@ -349,16 +349,111 @@ public sealed class DevenvCommandTests : IDisposable
     [Fact]
     public async Task A_personal_machine_keeps_the_gh_login_out_of_the_factory_sentence()
     {
-        var db = Path.Join(_home.Path, "rig.db");
-        LocalMachine.SetRole(db, MachineRole.Personal, TimeProvider.System);
+        await StateRoleAsync("personal");
 
-        var (code, _, error) = await InvokeAsync(null, ["claude"], db);
+        var (code, _, error) = await InvokeAsync(null, ["claude"]);
 
         Assert.Equal(0, code);
         Assert.Empty(error);
         var written = await File.ReadAllTextAsync(ClaudeRules.FilePath(_home.Path), TestContext.Current.CancellationToken);
         Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, written, StringComparison.Ordinal);
         Assert.Contains(RigGlobalContext.PersonalGitHub, written, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_home_uses_its_own_role_and_not_the_operator_database()
+    {
+        var db = Path.Join(_home.Path, "operator.db");
+        LocalMachine.SetRole(db, MachineRole.Factory, TimeProvider.System);
+        var workspace = _home.File("operator-workspace.json");
+        await File.WriteAllTextAsync(workspace, """{"role":"factory"}""", TestContext.Current.CancellationToken);
+        var other = _home.Folder("other-home");
+        Directory.CreateDirectory(Path.Join(other, ".rig"));
+        await File.WriteAllTextAsync(Path.Join(other, ".rig", "machine.json"), """{"schema":"rig.machine/1","role":"personal"}""", TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = await new DevenvCommand(
+            new DevenvHost(Path.Join(_home.Path, "not-this-home"), PolicyFiles.Real, false, Checkout, Path.Join(_home.Path, "not-this-root"), "/bin/zsh", p => p == "claude" ? "/bin/claude" : null, WorkspaceConfig: workspace, RoleDb: db),
+            _server.Plugins,
+            _fonts.Fonts,
+            _proc,
+            output,
+            error).Build().Parse(["claude", "--home", other]).InvokeAsync(new InvocationConfiguration { Output = output, Error = error }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, code);
+        Assert.Empty(error.ToString());
+        var written = await File.ReadAllTextAsync(ClaudeRules.FilePath(other), TestContext.Current.CancellationToken);
+        Assert.Contains(RigGlobalContext.PersonalGitHub, written, StringComparison.Ordinal);
+        Assert.DoesNotContain(RigGlobalContext.FactoryGitHub, written, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_operator_home_still_lets_its_database_role_win()
+    {
+        var home = _home.Folder("this-home");
+        var db = Path.Join(home, "rig.db");
+        LocalMachine.SetRole(db, MachineRole.Factory, TimeProvider.System);
+        Directory.CreateDirectory(Path.Join(home, ".rig"));
+        await File.WriteAllTextAsync(Path.Join(home, ".rig", "machine.json"), """{"schema":"rig.machine/1","role":"personal"}""", TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = await new DevenvCommand(
+            new DevenvHost(home, PolicyFiles.Real, false, Checkout, Path.Join(_home.Path, "not-this-root"), "/bin/zsh", p => p == "claude" ? "/bin/claude" : null, RoleDb: db),
+            _server.Plugins,
+            _fonts.Fonts,
+            _proc,
+            output,
+            error).Build().Parse(["claude", "--home", home]).InvokeAsync(new InvocationConfiguration { Output = output, Error = error }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, code);
+        var written = await File.ReadAllTextAsync(ClaudeRules.FilePath(home), TestContext.Current.CancellationToken);
+        Assert.Contains(RigGlobalContext.FactoryGitHub, written, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_dry_run_does_not_migrate_a_database_without_role_tables()
+    {
+        var home = _home.Folder("dry-home");
+        var db = Path.Join(home, "rig.db");
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Pooling = false }.ToString()))
+        {
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            using var version = connection.CreateCommand();
+            version.CommandText = "PRAGMA user_version = 5;";
+            _ = await version.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        Directory.CreateDirectory(Path.Join(home, ".rig"));
+        await File.WriteAllTextAsync(Path.Join(home, ".rig", "machine.json"), """{"schema":"rig.machine/1","role":"personal"}""", TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = await new DevenvCommand(
+            new DevenvHost(home, PolicyFiles.Real, false, Checkout, Path.Join(_home.Path, "not-this-root"), "/bin/zsh", _ => null, RoleDb: db),
+            _server.Plugins,
+            _fonts.Fonts,
+            _proc,
+            output,
+            error).Build().Parse(["agy", "--dry-run", "--home", home]).InvokeAsync(new InvocationConfiguration { Output = output, Error = error }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, code);
+        Assert.Contains("Dry run: no changes written.", output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(AgyRules.FilePath(home)));
+        using var read = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+        await read.OpenAsync(TestContext.Current.CancellationToken);
+        using var check = read.CreateCommand();
+        check.CommandText = "PRAGMA user_version";
+        Assert.Equal(5L, (long)(await check.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
+        check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'machine_role'";
+        Assert.Equal(0L, (long)(await check.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
+    }
+
+    private async Task StateRoleAsync(string role)
+    {
+        Directory.CreateDirectory(Path.Join(_home.Path, ".rig"));
+        await File.WriteAllTextAsync(
+            MachineConfig.MachineFile(_home.Path),
+            "{\"schema\":\"" + MachineConfig.MachineSchema + "\",\"role\":\"" + role + "\"}",
+            TestContext.Current.CancellationToken);
     }
 
     [Fact]

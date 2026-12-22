@@ -90,7 +90,8 @@ public static class MachineConfig
     /// A <c>role</c> stated there wins, including a word that is not personal or factory.
     /// When that file does not state one, <c>role</c> in <paramref name="workspaceConfig"/> applies.
     /// The app is the machine file's <c>factory</c> block, or <c>tools.factory</c> in the workspace file when the machine file has none.
-    /// A machine file whose <c>schema</c> is present and is not <see cref="MachineSchema"/> is skipped.
+    /// A missing <c>schema</c> is still read. A <c>schema</c> that is present and is not the text
+    /// <see cref="MachineSchema"/> — another word, a blank, or a value that is not text — is skipped.
     /// </summary>
     public static MachineView Load(string home, string workspaceConfig)
     {
@@ -151,7 +152,8 @@ public static class MachineConfig
         return aliases;
     }
 
-    // The machine file when it can be read as this schema. A missing file, malformed JSON, or a different schema is not a statement.
+    // The machine file when it can be read as this schema. A missing file or malformed JSON is not a statement.
+    // An absent schema is still this file. A present schema that is not the text rig.machine/1 is not, so a number or a blank cannot select a role.
     private static JsonObject? Accepted(string path)
     {
         if (JsonFile.TryParse(path) is not JsonObject root)
@@ -159,7 +161,12 @@ public static class MachineConfig
             return null;
         }
 
-        return Text(root, "schema") is { } schema && !schema.Equals(MachineSchema, StringComparison.Ordinal) ? null : root;
+        if (!root.ContainsKey("schema"))
+        {
+            return root;
+        }
+
+        return Text(root, "schema") is { } schema && schema.Equals(MachineSchema, StringComparison.Ordinal) ? root : null;
     }
 
     // Null when role is absent. Unset when the word is present and is neither personal nor factory.

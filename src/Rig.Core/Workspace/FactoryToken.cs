@@ -87,13 +87,25 @@ public static class FactoryToken
             && account.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
     }
 
-    /// <summary><c>tokens/&lt;account&gt;.json</c> in the private key's directory.</summary>
-    public static string CachePath(string keyPath, string account)
+    /// <summary>Whether <paramref name="appId"/> can be a cache-file name: digits only, so it cannot leave the tokens directory.</summary>
+    public static bool AppIdAllowed(string appId)
+    {
+        ArgumentNullException.ThrowIfNull(appId);
+        return appId.Length is > 0 and <= 20 && appId.All(char.IsAsciiDigit);
+    }
+
+    /// <summary><c>tokens/&lt;app-id&gt;-&lt;account&gt;.json</c> in the private key's directory. A different app does not reuse this file.</summary>
+    public static string CachePath(string keyPath, string account, string appId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(keyPath);
         if (!AccountAllowed(account))
         {
             throw new FactoryTokenException("A factory account is letters, digits and hyphens.");
+        }
+
+        if (!AppIdAllowed(appId))
+        {
+            throw new FactoryTokenException("A factory app id is digits.");
         }
 
         var directory = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(keyPath));
@@ -102,7 +114,7 @@ public static class FactoryToken
             throw new FactoryTokenException("The factory key path has no directory.");
         }
 
-        return Path.Join(directory, "tokens", account + ".json");
+        return Path.Join(directory, "tokens", appId + "-" + account + ".json");
     }
 
     /// <summary>Whether <paramref name="expiresAt"/> is far enough past <paramref name="now"/> to reuse.</summary>
@@ -136,17 +148,23 @@ public static class FactoryToken
         return $"{header}.{payload}.{Base64Url(signature)}";
     }
 
-    /// <summary>The cached credential for <paramref name="account"/>, or null when the JSON is not one.</summary>
-    public static FactoryCredential? TryRead(string json, string account)
+    /// <summary>
+    /// The cached credential for <paramref name="account"/> and <paramref name="appId"/>, or null when the JSON is not one.
+    /// A file written before the app id was stored is a miss, so a different app cannot reuse it.
+    /// </summary>
+    public static FactoryCredential? TryRead(string json, string account, string appId)
     {
         ArgumentNullException.ThrowIfNull(json);
         ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(appId);
         try
         {
             if (JsonNode.Parse(json) is not JsonObject obj
                 || Text(obj, "token") is not { Length: > 0 } token
                 || Text(obj, "account") is not { } stored
                 || !stored.Equals(account, StringComparison.Ordinal)
+                || Text(obj, "app_id") is not { } storedApp
+                || !storedApp.Equals(appId, StringComparison.Ordinal)
                 || obj["installation_id"] is not JsonValue id
                 || !id.TryGetValue<long>(out var installation)
                 || Text(obj, "expires_at") is not { } expires
@@ -161,6 +179,34 @@ public static class FactoryToken
         {
             return null;
         }
+    }
+
+    /// <summary>The <c>rel="next"</c> URL in a GitHub <c>Link</c> header, when it stays on <c>api.github.com</c>.</summary>
+    public static string? NextPage(string? link)
+    {
+        if (string.IsNullOrEmpty(link))
+        {
+            return null;
+        }
+
+        foreach (var part in link.Split(','))
+        {
+            var pieces = part.Split(';', 2);
+            if (pieces.Length < 2 || !pieces[1].Contains("rel=\"next\"", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var url = pieces[0].Trim().TrimStart('<').TrimEnd('>').Trim();
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                && uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return uri.AbsoluteUri;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The installation id whose account login is <paramref name="account"/>, from <c>GET /app/installations</c>.</summary>
@@ -220,20 +266,25 @@ public static class FactoryToken
         }
     }
 
-    /// <summary>The cache file body for <paramref name="credential"/>.</summary>
-    public static string CacheJson(FactoryCredential credential)
+    /// <summary>The cache file body for <paramref name="credential"/> minted by <paramref name="appId"/>.</summary>
+    public static string CacheJson(FactoryCredential credential, string appId)
     {
         ArgumentNullException.ThrowIfNull(credential);
+        ArgumentNullException.ThrowIfNull(appId);
         return new JsonObject
         {
             ["token"] = credential.Token,
             ["installation_id"] = credential.InstallationId,
             ["account"] = credential.Account,
+            ["app_id"] = appId,
             ["expires_at"] = credential.ExpiresAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         }.ToJsonString();
     }
 
-    /// <summary><c>gh</c> with <paramref name="arguments"/>, <c>GH_TOKEN</c> set for that process only. The token is not an argument.</summary>
+    /// <summary>
+    /// <c>gh</c> with <paramref name="arguments"/>, <c>GH_TOKEN</c> set for that process only. The token is not an argument.
+    /// The child talks to github.com: an inherited enterprise token or host is removed.
+    /// </summary>
     public static ProcRequest Gh(IReadOnlyList<string> arguments, string token)
     {
         ArgumentNullException.ThrowIfNull(arguments);
@@ -241,8 +292,12 @@ public static class FactoryToken
         return new ProcRequest(["gh", .. arguments])
         {
             Attached = true,
-            Environment = new Dictionary<string, string> { ["GH_TOKEN"] = token },
-            Unset = ["GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"],
+            Environment = new Dictionary<string, string>
+            {
+                ["GH_TOKEN"] = token,
+                ["GH_HOST"] = FactoryGh.GithubHost,
+            },
+            Unset = ["GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"],
         };
     }
 
@@ -291,25 +346,66 @@ public static class FactoryTokenStore
         return ((int)File.GetUnixFileMode(path) & 0x3f) == 0;
     }
 
-    /// <summary>Writes <paramref name="json"/> so only the owner can read it, replacing any file already there.</summary>
+    /// <summary>
+    /// Writes <paramref name="json"/> so only the owner can read it, replacing any file already there.
+    /// The directory is private before the write, and the temporary file is created owner-only under a unique name.
+    /// </summary>
     public static void Write(string path, string json)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(json);
-        var directory = Path.GetDirectoryName(path) ?? throw new FactoryTokenException("The token cache has no directory.");
+        var directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(directory))
+        {
+            throw new FactoryTokenException("The token cache has no directory.");
+        }
+
         Directory.CreateDirectory(directory);
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, json);
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
         {
             File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
 
-        File.Move(temporary, path, overwrite: true);
-        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        var temporary = Path.Join(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) + ".tmp");
+        try
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+            };
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            using (var stream = new FileStream(temporary, options))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                writer.Write(json);
+            }
+
+            File.Move(temporary, path, overwrite: true);
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            throw;
         }
     }
 }
@@ -334,11 +430,17 @@ public static class FactorySession
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(time);
-        var cachePath = FactoryToken.CachePath(app.KeyPath, account);
+        var cachePath = FactoryToken.CachePath(app.KeyPath, account, app.AppId);
         var now = time.GetUtcNow();
-        if (FactoryTokenStore.Private(cachePath) && FactoryToken.TryRead(FactoryTokenStore.Read(cachePath) ?? string.Empty, account) is { } cached && FactoryToken.IsFresh(cached.ExpiresAt, now))
+        if (FactoryTokenStore.Private(cachePath) && FactoryToken.TryRead(FactoryTokenStore.Read(cachePath) ?? string.Empty, account, app.AppId) is { } cached && FactoryToken.IsFresh(cached.ExpiresAt, now))
         {
             return new FactoryTokenResult(FactoryTokenState.Fresh, cached);
+        }
+
+        var inspection = FactoryKey.Inspect(app, File.Exists, UnixMode);
+        if (inspection.State != FactoryKeyState.Present)
+        {
+            throw new FactoryTokenException(FactoryKey.Line(inspection));
         }
 
         var pem = ReadKey(app.KeyPath);
@@ -352,15 +454,42 @@ public static class FactorySession
             throw new FactoryTokenException("The factory key could not be read.", e);
         }
 
-        var installations = await SendAsync(http, jwt, HttpMethod.Get, Installations, null, cancellationToken).ConfigureAwait(false);
-        var installation = FactoryToken.Installation(installations, account)
+        var installation = await FindInstallationAsync(http, jwt, account, cancellationToken).ConfigureAwait(false)
             ?? throw new FactoryTokenException(string.Create(CultureInfo.InvariantCulture, $"No GitHub App installation for {account}."));
-        var issuedJson = await SendAsync(http, jwt, HttpMethod.Post, $"{Installations}/{installation.ToString(CultureInfo.InvariantCulture)}/access_tokens", "{}", cancellationToken).ConfigureAwait(false);
-        var issued = FactoryToken.Issued(issuedJson) ?? throw new FactoryTokenException("GitHub returned no installation token.");
+        var issuedPage = await SendAsync(http, jwt, HttpMethod.Post, $"{Installations}/{installation.ToString(CultureInfo.InvariantCulture)}/access_tokens", "{}", cancellationToken).ConfigureAwait(false);
+        var issued = FactoryToken.Issued(issuedPage.Body) ?? throw new FactoryTokenException("GitHub returned no installation token.");
         var credential = new FactoryCredential(issued.Token, installation, account, issued.ExpiresAt);
-        FactoryTokenStore.Write(cachePath, FactoryToken.CacheJson(credential));
+        FactoryTokenStore.Write(cachePath, FactoryToken.CacheJson(credential, app.AppId));
         return new FactoryTokenResult(FactoryTokenState.Minted, credential);
     }
+
+    // One page is not the whole installation list. Follow GitHub's next link until the account appears, and never leave api.github.com.
+    private static async Task<long?> FindInstallationAsync(HttpClient http, string jwt, string account, CancellationToken cancellationToken)
+    {
+        var url = Installations;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (seen.Add(url))
+        {
+            var page = await SendAsync(http, jwt, HttpMethod.Get, url, null, cancellationToken).ConfigureAwait(false);
+            if (FactoryToken.Installation(page.Body, account) is { } found)
+            {
+                return found;
+            }
+
+            if (page.Next is not { } next)
+            {
+                return null;
+            }
+
+            url = next;
+        }
+
+        return null;
+    }
+
+    // Unix permission bits, or null where the platform has no mode. Doctor uses the same rule.
+    private static int? UnixMode(string path) =>
+        OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? (int)File.GetUnixFileMode(path) : null;
 
     private static string ReadKey(string path)
     {
@@ -374,7 +503,7 @@ public static class FactorySession
         }
     }
 
-    private static async Task<string> SendAsync(HttpClient http, string jwt, HttpMethod method, string url, string? body, CancellationToken cancellationToken)
+    private static async Task<Page> SendAsync(HttpClient http, string jwt, HttpMethod method, string url, string? body, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
@@ -394,7 +523,9 @@ public static class FactorySession
                 throw new FactoryTokenException(string.Create(CultureInfo.InvariantCulture, $"GitHub answered HTTP {(int)response.StatusCode}."));
             }
 
-            return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var link = response.Headers.TryGetValues("Link", out var values) ? string.Join(", ", values) : null;
+            return new Page(text, FactoryToken.NextPage(link));
         }
         catch (FactoryTokenException)
         {
@@ -409,4 +540,6 @@ public static class FactorySession
             throw new FactoryTokenException("GitHub timed out.", e);
         }
     }
+
+    private sealed record Page(string Body, string? Next);
 }

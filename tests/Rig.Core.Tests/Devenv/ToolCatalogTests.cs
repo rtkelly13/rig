@@ -96,7 +96,9 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.False(await brew.IsInstalledAsync("gh", Token));
         Assert.Single(proc.Requests);
         Assert.True(proc.Requests[0] is { Attached: false, Timeout.TotalMinutes: 5 });
-        Assert.False(await new Homebrew(new FakeProc()).IsInstalledAsync("git", Token));
+        Assert.False(await new Homebrew(new FakeProc().Answer(new Ran(0, string.Empty, string.Empty), "brew", "list")).IsInstalledAsync("git", Token));
+        var failed = await Assert.ThrowsAsync<PackageInspectionException>(() => new Homebrew(new FakeProc().Answer(new Ran(1, string.Empty, "Error: brew"), "brew", "list")).IsInstalledAsync("git", Token));
+        Assert.Equal("brew list failed.", failed.Message);
     }
 
     [Fact]

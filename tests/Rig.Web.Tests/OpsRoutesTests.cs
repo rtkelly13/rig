@@ -62,6 +62,22 @@ public sealed class OpsRoutesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Triage_places_resume_and_unarchive_by_time_when_older_events_arrive_later()
+    {
+        var item = Item(1, "pr", "Resumed", priority: 1, readiness: 0, head: new string('a', 40));
+        _harness.ImportOlderDeferAndArchive(item);
+
+        using var response = await _client.GetAsync(new Uri("/api/triage", UriKind.Relative), TestContext.Current.CancellationToken);
+        var entry = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["entries"]![0]!;
+        var actions = entry["events"]!.AsArray().Select(node => (string?)node!["action"]).ToArray();
+
+        Assert.True(Array.IndexOf(actions, "resumed") < Array.IndexOf(actions, "deferred"));
+        Assert.True(Array.IndexOf(actions, "unarchived") < Array.IndexOf(actions, "archived"));
+        Assert.False((bool)entry["deferred"]!);
+        Assert.False((bool)entry["archived"]!);
+    }
+
+    [Fact]
     public async Task Triage_refresh_watch_and_interact_answer_the_queue_again()
     {
         _harness.Source.Items = [Item(1, "pr", "Refresh me", priority: 1, readiness: 0, head: new string('a', 40))];
@@ -384,6 +400,19 @@ public sealed class OpsRoutesTests : IAsyncLifetime
             {
                 writer.Save(items);
                 writer.Interact(new QueueInteraction("owner/repo", items[0].Number, "unread", items[0].Head));
+            });
+        }
+
+        public void ImportOlderDeferAndArchive(QueueItem item)
+        {
+            var store = new QueueStore(DbPath);
+            store.Update(writer =>
+            {
+                writer.Save([item]);
+                writer.Interact(new QueueInteraction(item.Repo, item.Number, "resumed", item.Head));
+                writer.ImportActivity(item, [new QueueActivity("local/peer/0000000001", "2020-01-01T00:00:00Z", "local", "deferred", item.Head, "")]);
+                writer.Interact(new QueueInteraction(item.Repo, item.Number, "unarchived", item.Head));
+                writer.ImportActivity(item, [new QueueActivity("local/peer/0000000002", "2020-01-01T00:00:00Z", "local", "archived", item.Head, "")]);
             });
         }
 

@@ -5,6 +5,7 @@ using Rig.Core.Devenv;
 using Rig.Core.Layout;
 using Rig.Core.Policy;
 using Rig.Core.Processes;
+using Rig.Core.Roots;
 using Rig.Core.Storage;
 using Rig.Core.Workspace;
 
@@ -298,7 +299,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
 
         var merge = ClaudeBaseline.Merge(existing, SessionLedger.Command(hook));
         var stale = !SessionLedger.ScriptCurrent(hook);
-        var rulesMerge = ClaudeRules.Merge(ReadLf(rulesPath), ActingRole(home));
+        var rulesMerge = ClaudeRules.Merge(ReadLf(rulesPath), ActingRole(home, dryRun));
         var rulesStale = rulesMerge.Action != ClaudeRulesAction.Unchanged;
 
         if (merge.Changes.Count == 0 && !stale && !rulesStale)
@@ -440,7 +441,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     // A factory machine's block says why a bare gh command is the wrong identity.
     private int GlobalContext(string agent, string target, string? header, bool dryRun, string home)
     {
-        var merge = RigGlobalContext.Merge(ReadLf(target), header, ActingRole(home));
+        var merge = RigGlobalContext.Merge(ReadLf(target), header, ActingRole(home, dryRun));
         if (merge.Action == ManagedRulesAction.Unchanged)
         {
             output.WriteLine($"✓ {agent} global context up to date: {target}");
@@ -457,12 +458,19 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         return Attempt($"Failed to write {agent} global context", () => RigGlobalContext.Write(target, merge.Content, host.Windows)) ? 0 : 1;
     }
 
-    // This machine's role. The database row wins. The JSON under home applies when that row is absent.
-    // Reading a missing database does not create it.
-    private MachineRole ActingRole(string home)
+    // This machine's role when home is the operator. Another --home reads that home's own database and JSON,
+    // never the operator's rig.db or workspace config. Reading a missing database does not create it.
+    // A dry-run does not migrate: a database whose role tables are not there yet keeps the JSON role.
+    private MachineRole ActingRole(string home, bool dryRun)
     {
-        var config = host.WorkspaceConfig ?? MachineConfig.WorkspaceFile(null, home);
-        return LocalMachine.Effective(host.RoleDb, MachineConfig.Load(home, config).Role);
+        var ownHome = string.Equals(home, host.Home, StringComparison.Ordinal);
+        var config = ownHome && host.WorkspaceConfig is { } hostConfig
+            ? hostConfig
+            : MachineConfig.WorkspaceFile(null, home);
+        var db = ownHome
+            ? host.RoleDb
+            : Path.Join(AppData.Resolve(null, null, home, OperatingSystem.IsMacOS()), "rig.db");
+        return LocalMachine.Effective(db, MachineConfig.Load(home, config).Role, migrate: !dryRun);
     }
 
     // The estate-wide AGENTS.md: only the marked block is managed. 1 when the write fails.
@@ -477,7 +485,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
 
         var target = Path.Join(root, "AGENTS.md");
         // Read and compared with \n line ends; written with the platform's.
-        var merge = EstateRules.Merge(ReadLf(target), ActingRole(home));
+        var merge = EstateRules.Merge(ReadLf(target), ActingRole(home, dryRun));
         var action = merge.Action.ToString().ToLowerInvariant();
         if (merge.Action == EstateRulesAction.Unchanged)
         {

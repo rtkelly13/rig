@@ -20,8 +20,9 @@ that file. It does not move `~/.rig/`.
 ## `machine.json`
 
 The file is `~/.rig/machine.json`. Its `schema` is `rig.machine/1`. A missing file means the
-machine has not said. A file that cannot be parsed is the same. A `schema` other than
-`rig.machine/1` is ignored, so a newer file is not read as this one.
+machine has not said. A file that cannot be parsed is the same. A missing `schema` is still read.
+A `schema` that is present and is not the text `rig.machine/1` is ignored, whether it is another
+word, blank, or not text, so a newer file is not read as this one.
 
 ```json
 { "schema": "rig.machine/1", "role": "personal" }
@@ -35,8 +36,10 @@ machine has not said. A file that cannot be parsed is the same. A `schema` other
 }
 ```
 
-The role this machine acts on is the `machine_role` row in `rig.db` (`~/Library/Application Support/rig/rig.db`
-on macOS, `~/.local/share/rig/rig.db` elsewhere) whose `machine_id` is this database's own id.
+The role this machine acts on is the `machine_role` row in `rig.db` whose `machine_id` is this
+database's own id. That file is `~/Library/Application Support/rig/rig.db` on macOS,
+`%LOCALAPPDATA%\rig\rig.db` on Windows, and `~/.local/share/rig/rig.db` elsewhere. `LOCALAPPDATA`,
+when set, wins on every platform, and `XDG_DATA_HOME` wins after it, so either override moves the file.
 `rig factory role personal` or `rig factory role factory` writes that row and no other.
 A row for a different `machine_id` can sit in the table so a peer's role can be seen later, and it
 is not this machine's role. When this machine has no row yet, the JSON below still applies.
@@ -67,16 +70,22 @@ is unset it prints this path.
 
 `factory` names the GitHub App. `app_id` is the numeric app id. `key_path` is where the private
 key file is. A leading `~` is the home directory. The key itself stays a mode `600` file outside
-any checkout and outside `~/.rig/`. The token cache is `tokens/<login>.json` beside that key, also
-mode `600`. Neither file is written into `machine.json`.
+any checkout and outside `~/.rig/`. The token cache is `tokens/<app-id>-<login>.json` beside that key,
+also mode `600`, and the file names the app id. A cache written without an app id is ignored.
+Neither file is written into `machine.json`.
 
 On a factory machine, `rig devenv claude`, `rig devenv codex`, `rig devenv opencode`, and `rig devenv agy` add one sentence to the managed block they already write for each harness. Grok reads the Claude file. The estate `AGENTS.md` gets the same sentence. It says this machine manages the bot fleet, and that a bare `gh` command uses the human login in `gh auth`, so GitHub calls go through `rig factory gh --account <login> -- …`. The token is for that one process, is never printed, and is never written into `gh auth`. A personal machine gets the other sentence: it does not run or sync the fleet, and GitHub stays on the `gh` login. An unset role gets neither. Cursor has no global rules file in this set.
 
 `rig factory doctor` reads the role and, on a factory machine, the key. It never opens the key.
 `rig factory token --account <login>` mints an installation token and prints whether it was fresh
 or minted and when it expires. A token with more than five minutes left is reused and the key
-stays closed. `rig factory gh --account <login>` runs `gh` with that token for one process.
-Neither command prints the token, and neither changes `gh auth`.
+stays closed. `rig factory gh --account <login>` runs `gh` with that token for one process, against
+github.com only. `gh auth` is refused before a token is minted. The expiry line goes to stderr, so
+`gh`'s own stdout stays intact. A `--` that belongs to `gh` is forwarded. Neither command prints the
+token, and neither changes `gh auth`.
+
+`rig devenv --home <other>` writes that home's role into its rules. The operator's `rig.db` and
+workspace config stay on the operator's own home.
 
 ## When both files say something
 

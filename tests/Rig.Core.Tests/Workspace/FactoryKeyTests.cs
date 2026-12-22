@@ -87,6 +87,18 @@ public sealed class FactoryKeyTests : IDisposable
         File.WriteAllText(machine, """{"schema":"rig.machine/1","role":"lab"}""");
 
         Assert.Equal(MachineRole.Unset, MachineConfig.Load(home, workspace).Role);
+
+        File.WriteAllText(machine, """{"schema":2,"role":"factory"}""");
+        Assert.Equal(MachineRole.Personal, MachineConfig.Load(home, workspace).Role);
+
+        File.WriteAllText(machine, """{"schema":" ","role":"factory"}""");
+        Assert.Equal(MachineRole.Personal, MachineConfig.Load(home, workspace).Role);
+
+        File.WriteAllText(machine, """{"schema":null,"role":"factory"}""");
+        Assert.Equal(MachineRole.Personal, MachineConfig.Load(home, workspace).Role);
+
+        File.WriteAllText(machine, """{"role":"factory"}""");
+        Assert.Equal(MachineRole.Factory, MachineConfig.Load(home, workspace).Role);
     }
 
     [Fact]
