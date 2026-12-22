@@ -28,10 +28,12 @@ These are the events that append `Triggered`.
 
 No bot messages another bot. There is no supervisor and no shared chat.
 
-1. **One stream.** `factory_events` in `rig-shared.db` holds `work/<id>`. The finding record and the `bot/<id>`
-   stand-down projection are folds of that stream. Either can be rebuilt from it.
-2. **Precheck.** Orca runs it before a harness session starts. The watermark is the head, the required-check
+1. **One stream.** `factory_events` holds `work/<id>`. The finding record and the `bot/<id>`
+   stand-down projection are folds of that stream. Either can be rebuilt from it. The first host writes that
+   stream in this machine's `rig.db`. `rig factory run` is the daily pull. Webhooks stay off.
+2. **Precheck.** Once a day the host reads each open pull request. The watermark is the head, the required-check
    conclusions, the review threads, and the conflict and auto-merge flags. An unchanged watermark exits.
+   A moved watermark with no gate is recorded and starts nothing. A named gate starts the item.
 3. **Lease and reservation together.** One conditional update grants the lease and takes the cap slot. A
    conflict parks the item. Heartbeats cover Held, Judged, Changing and Checking. A dead worker loses the lease,
    the slot returns, and the next trigger starts a new item.
@@ -41,7 +43,9 @@ No bot messages another bot. There is no supervisor and no shared chat.
    same event. A retry repeats the index and the host skips it. Draft branches are `bot/<bot>/<slug>`, so a
    retry finds the existing pull request.
 6. **Budgets.** Each cap in [machines.md](machines.md#caps-and-leases) is a counter `Step` checks. The host
-   copies the subscription window Orca reports for the harness into the daily and per-item counters. A spent
+   copies the subscription window Orca reports for the harness into the daily and per-item counters. Antigravity's
+   Gemini allowance is Google AI Ultra 5x: five times AI Pro, refreshing every five hours until a weekly cap.
+   Google publishes that multiple, not a token count. A spent
    daily window, draft counter or pull-request counter parks the item until `CapacityFreed`. A spent per-item
    window expires it and releases the slot. A second refinement in a week is Dropped. Two refinements
    with no winner set the bot Quarantined. Parked items resume on the same stream when the counter allows. They

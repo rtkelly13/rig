@@ -34,6 +34,8 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         factory.Subcommands.Add(Role());
         factory.Subcommands.Add(Token());
         factory.Subcommands.Add(Gh());
+        factory.Subcommands.Add(Run());
+        factory.Subcommands.Add(Brief());
         return factory;
     }
 
@@ -300,6 +302,51 @@ internal sealed class FactoryCommand(FactoryHost host, IProc proc, HttpClient ht
         role == MachineRole.Unset
             ? $"role=unset path={MachineConfig.MachineFile(host.Home)}"
             : $"role={MachineConfig.RoleName(role)}";
+
+    private Command Run()
+    {
+        var bot = new Option<string>("--bot") { Description = "The bot id.", Required = true };
+        var target = new Option<string>("--target") { Description = "The repository this pull read.", Required = true };
+        var trigger = new Option<string>("--trigger") { Description = "shepherd or triage.", Required = true };
+        var watermark = new Option<string>("--watermark") { Description = "Head, required checks, review threads, conflict and auto-merge.", Required = true };
+        var pull = new Option<string?>("--pull") { Description = "The pull request. Required when a gate is set." };
+        var gate = new Option<string?>("--gate") { Description = "The one fix gate this pull named." };
+        var author = new Option<string?>("--author") { Description = "owner, factory-app, or other." };
+        var stopped = new Option<bool>("--primary-stopped") { Description = "The shepherd has already stopped on this head." };
+        var run = new Command("run", "Record one daily pull. An unchanged watermark starts nothing. A harness effect is left waiting.")
+        {
+            bot,
+            target,
+            trigger,
+            watermark,
+            pull,
+            gate,
+            author,
+            stopped,
+        };
+        run.SetAction((parsed, _) =>
+        {
+            var request = new FactoryRunRequest(
+                parsed.GetValue(bot)!,
+                parsed.GetValue(target)!,
+                parsed.GetValue(trigger)!,
+                parsed.GetValue(watermark)!,
+                parsed.GetValue(pull),
+                parsed.GetValue(gate),
+                parsed.GetValue(author),
+                parsed.GetValue(stopped));
+            var code = FactoryRun.Execute(host.DbPath, request, output, error, time);
+            return Task.FromResult(code);
+        });
+        return run;
+    }
+
+    private Command Brief()
+    {
+        var brief = new Command("brief", "The surfaced findings, at most five. A held idea is left out.");
+        brief.SetAction((_, _) => Task.FromResult(FactoryRun.Brief(host.DbPath, output)));
+        return brief;
+    }
 
     private static Option<string> AccountOption() =>
         new("--account") { Description = "The GitHub account whose installation this machine mints for.", Required = true };

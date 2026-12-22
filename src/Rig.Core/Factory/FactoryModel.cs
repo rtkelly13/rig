@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Rig.Core.Factory;
 
 /// <summary>Where a work item sits. The names are the states of the one work machine.</summary>
@@ -275,6 +277,37 @@ public enum PullAuthor
 }
 
 /// <summary>An append-only ledger record. The actor is fixed by the event type, and the host checks who claimed it.</summary>
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(Triggered), "triggered")]
+[JsonDerivedType(typeof(PrecheckPassed), "precheck-passed")]
+[JsonDerivedType(typeof(PrecheckSkipped), "precheck-skipped")]
+[JsonDerivedType(typeof(LeaseGranted), "lease-granted")]
+[JsonDerivedType(typeof(LeaseDenied), "lease-denied")]
+[JsonDerivedType(typeof(CapacityFreed), "capacity-freed")]
+[JsonDerivedType(typeof(LeaseExpired), "lease-expired")]
+[JsonDerivedType(typeof(CollectorReturned), "collector-returned")]
+[JsonDerivedType(typeof(CollectorTimedOut), "collector-timed-out")]
+[JsonDerivedType(typeof(BarrierClosed), "barrier-closed")]
+[JsonDerivedType(typeof(Resolved), "resolved")]
+[JsonDerivedType(typeof(VotesReturned), "votes-returned")]
+[JsonDerivedType(typeof(EvidenceChecked), "evidence-checked")]
+[JsonDerivedType(typeof(ChangeProduced), "change-produced")]
+[JsonDerivedType(typeof(ReviewReturned), "review-returned")]
+[JsonDerivedType(typeof(GateObserved), "gate-observed")]
+[JsonDerivedType(typeof(Emitted), "emitted")]
+[JsonDerivedType(typeof(EffectFailed), "effect-failed")]
+[JsonDerivedType(typeof(Verdict), "verdict")]
+[JsonDerivedType(typeof(Answer), "answer")]
+[JsonDerivedType(typeof(LabelledReady), "labelled-ready")]
+[JsonDerivedType(typeof(QueuedToLand), "queued-to-land")]
+[JsonDerivedType(typeof(RevertAttributed), "revert-attributed")]
+[JsonDerivedType(typeof(CalibrationScored), "calibration-scored")]
+[JsonDerivedType(typeof(RefinementCompleted), "refinement-completed")]
+[JsonDerivedType(typeof(PolicyMerged), "policy-merged")]
+[JsonDerivedType(typeof(CategoryUnmuted), "category-unmuted")]
+[JsonDerivedType(typeof(QuarantineLifted), "quarantine-lifted")]
+[JsonDerivedType(typeof(RunMissed), "run-missed")]
+[JsonDerivedType(typeof(AgedOut), "aged-out")]
 public abstract record WorkEvent
 {
     /// <summary>Who may append it. A caller cannot overwrite it.</summary>

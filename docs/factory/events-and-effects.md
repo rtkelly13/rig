@@ -1,8 +1,9 @@
 # Events and effects
 
 The vocabulary of the [work machine](machines.md). One stream, `work/<id>`, replays the item. Stand-down is a
-projection of those events, not a second stream. The records live in `Rig.Core.Factory`. The host executors
-are still [#514](https://github.com/rtkelly13/rig/issues/514).
+projection of those events, not a second stream. The records live in `Rig.Core.Factory`. `rig factory run`
+writes the stream into this machine's `rig.db`, carries out the watermark check, the lease and a finding, and
+stops at a harness effect. The remaining executors are still [#514](https://github.com/rtkelly13/rig/issues/514).
 
 ## Events
 

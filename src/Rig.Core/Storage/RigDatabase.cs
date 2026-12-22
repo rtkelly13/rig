@@ -76,6 +76,42 @@ public static class RigDatabase
                 PRIMARY KEY (machine_id, tool_id)
             );
             """),
+        new(8, "008_factory_events", """
+            CREATE TABLE factory_events (
+                stream TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                at TEXT NOT NULL,
+                PRIMARY KEY (stream, seq),
+                UNIQUE (idempotency_key)
+            );
+            CREATE TABLE factory_effects (
+                idempotency_key TEXT PRIMARY KEY,
+                stream TEXT NOT NULL,
+                carried_at TEXT NOT NULL
+            );
+            CREATE TABLE factory_leases (
+                work_id TEXT PRIMARY KEY,
+                lease_id TEXT NOT NULL,
+                held INTEGER NOT NULL CHECK (held IN (0, 1))
+            );
+            CREATE TABLE factory_watermarks (
+                bot_id TEXT NOT NULL,
+                target TEXT NOT NULL,
+                watermark TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                PRIMARY KEY (bot_id, target)
+            );
+            CREATE TABLE factory_findings (
+                effect_key TEXT PRIMARY KEY,
+                work_id TEXT NOT NULL,
+                held_for_later INTEGER NOT NULL CHECK (held_for_later IN (0, 1)),
+                at TEXT NOT NULL
+            );
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>
