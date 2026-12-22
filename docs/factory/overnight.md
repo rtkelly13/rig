@@ -46,9 +46,9 @@ does not rebase there.
 The shepherd never merges, marks ready, approves, resolves a thread, replies in public, pushes a default
 branch, rebases a pull request that is not the landing head, or downgrades a dependency to make a check pass.
 
-Renovate uses `rebaseWhen: conflicted` in the estate's shared preset. While the shepherd is in Held, Changing
-or Checking on a dependency bot's pull request it sets that bot's stop-updating label. It removes the label
-when it leaves those states, including when the lease expires.
+Renovate uses `rebaseWhen: conflicted` in the estate's shared preset. On entering Held for a dependency bot's
+pull request the shepherd returns `ApplyLabel` to set that bot's stop-updating label. On leaving Held, Changing
+or Checking, including when the lease expires, it returns `ApplyLabel` to clear the label.
 
 ### Option: auto-merge classes (not adopted)
 

@@ -160,8 +160,9 @@ Failed, Expired, and when a draft closes.
 | Refinements this week | 1 | the refinement trigger is Dropped |
 | Verify rounds | 2 | Failed |
 
-The shepherd sets a dependency bot's stop-updating label when it enters Held on that pull request, and removes
-the label when it leaves Held, Changing or Checking, including on expiry.
+The shepherd returns `ApplyLabel` to set a dependency bot's stop-updating label when the item enters Held, and
+returns `ApplyLabel` to clear it when the item leaves Held, Changing or Checking, including on expiry. That is
+the only label effect.
 
 ## Properties
 
