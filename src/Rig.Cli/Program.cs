@@ -284,7 +284,7 @@ internal static class Program
                             : OperatingSystem.IsLinux()
                                 ? () => LinuxChrome.Open(Environment.GetEnvironmentVariable, home)
                                 : null;
-                    var tabFeedDir = Rig.Core.Chrome.TabTriageFeed.DefaultDirectory(home, Environment.GetEnvironmentVariable("RIG_FEEDS_DIR"));
+                    var tabFeedPath = Rig.Core.Chrome.TabTriageFeed.DefaultPath(home, Environment.GetEnvironmentVariable("RIG_FEEDS_DIR"));
                     var tabHost = new TabTriageHost(
                         openChrome,
                         github,
@@ -301,9 +301,9 @@ internal static class Program
                             urls),
                         profileDir => Rig.Core.Chrome.ChromeBookmarks.ReadByUrl(
                             Rig.Core.Chrome.ChromeHistory.ProfileFilePath(Environment.GetEnvironmentVariable, home, profileDir, "Bookmarks")),
-                        Rig.Core.Chrome.TabTriageFeed.DefaultLedgerPath(tabFeedDir),
+                        Path.Join(triageDir, "chrome-vault-candidates.tsv"),
                         TimeProvider.System,
-                        FeedDirectory: tabFeedDir);
+                        FeedPath: tabFeedPath);
                     return TriageHandler.Build(
                         new TriageHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(triageDir, "queue.md"), registry, tabHost),
                         new QueueGitHub(github),

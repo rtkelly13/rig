@@ -79,9 +79,7 @@ interface TabTriageResponse {
   summary: TabSummary;
   last_refreshed_at: string | null;
   ledger_path: string;
-  feed_dir?: string;
-  outbox_path?: string;
-  snapshot_path?: string;
+  feed_path?: string;
   chrome_available: boolean;
   notice: string | null;
   closed_count: number;
@@ -769,7 +767,7 @@ export function TabTriage({ route }: { route: Route }) {
         {ledgerTsv ? (
           <Card
             title="Published tab triage feed"
-            description={`Published to ${data?.feed_dir || '~/.rig/feeds/tab-triage'} (outbox.ndjson, queued.json, ${data?.ledger_path || 'vault-candidates.tsv'}).`}
+            description={`Published atomically to ${data?.feed_path || '~/.rig/feeds/tab-triage.json'} (TSV preview below).`}
             accent="info"
           >
             <CodeBlock copyable>{ledgerTsv}</CodeBlock>

@@ -115,12 +115,6 @@ rig triage tabs list --bucket vault --idle-only
 
 Open length and idleness combine rig's persisted snapshot observations (`first_seen_at`, `last_active_at`), Chrome Memory Saver's discarded state (`Loaded == false`), and Chrome's per-profile `History` `last_visit_time` (read read-only/immutable). Easy closes combine `PrPrune` (merged/closed/stacked/duplicate PRs), `Dedupe` (duplicate pages), blank/auth/404 pages, and idle recoverable tabs (searches, generic app home/dashboards, Chrome bookmarks, URLs already in the Obsidian vault, and PRs/issues already tracked in `rig triage`). Protected tabs (video calls, audible/recording media, pinned tabs, active visible tabs) and user-kept tabs are never auto-closed. Valuable links not yet in the vault are scored, mapped to suggested `vault-triage` taxonomy folders, and published without blindly writing vault notes.
 
-### Decoupled publish feed (`~/.rig/feeds/tab-triage/`)
+### Published feed (`~/.rig/feeds/tab-triage.json`)
 
-Whenever tabs are queued (`vault_queue` / `vault_queue_and_close`) or published (`rig triage tabs vault --write`, `POST /api/triage/tabs/export`), `rig` writes to a standard cross-platform directory under `~/.rig/feeds/tab-triage/` (overridable via `RIG_FEEDS_DIR`) so any external tool or consumer can ingest queued links without `rig` knowing who reads them:
-
-| File | Format / Schema | Semantics |
-| --- | --- | --- |
-| `~/.rig/feeds/tab-triage/outbox.ndjson` | Append-only NDJSON (`rig.tab-triage.event/1`) | One self-contained event per queued/updated item (`event_id`, `idempotency_key`, `event_type`, `occurred_at`, `url`, `canonical_url`, `title`, `suggested_folder`, `category`, `reason`, `note`, `profile`, `starred`, `disposition`, `closed_in_browser`). Consumers track their own cursor and deduplicate by `idempotency_key`. |
-| `~/.rig/feeds/tab-triage/queued.json` | Atomic JSON (`rig.tab-triage.feed/1`) | Point-in-time snapshot of all currently published items, replaced atomically via temp file + rename. |
-| `~/.rig/feeds/tab-triage/vault-candidates.tsv` | Atomic TSV | `vault-triage`-compatible tab-separated ledger, replaced atomically (or written to `--export <path>` when explicitly overridden). |
+Whenever tabs are queued (`vault_queue` / `vault_queue_and_close`) or published (`rig triage tabs vault --write`, `POST /api/triage/tabs/export`), `rig` atomically writes a single JSON feed (`rig.tab-triage.feed/1`) to `~/.rig/feeds/tab-triage.json` (overridable via `RIG_FEEDS_DIR`). External tools can either read that file directly or query `rig triage tabs vault --queued-only --no-refresh --json` / `rig triage tabs list --bucket queued --json` without `rig` knowing who consumes it. `--export <path>` optionally writes a `vault-triage`-compatible TSV ledger to an explicit path.

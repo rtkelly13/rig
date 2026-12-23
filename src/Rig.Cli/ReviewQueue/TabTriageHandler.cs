@@ -19,10 +19,10 @@ namespace Rig.Cli.ReviewQueue;
 /// <param name="ReadVault">Reads saved URLs and starred repos from the given Obsidian vault path (null = default vault).</param>
 /// <param name="ReadVisits">Reads Chrome History visits for a profile directory and set of URLs.</param>
 /// <param name="ReadBookmarks">Reads Chrome Bookmarks for a profile directory.</param>
-/// <param name="LedgerPath">Default output path for the TSV ledger.</param>
+/// <param name="LedgerPath">Default output path for optional TSV export.</param>
 /// <param name="Clock">Clock for timestamps; defaults to <see cref="TimeProvider.System"/>.</param>
 /// <param name="Input">Optional stdin reader for <c>triage tabs apply -</c>; defaults to <see cref="Console.In"/>.</param>
-/// <param name="FeedDirectory">Standard decoupled publish directory (for example <c>~/.rig/feeds/tab-triage</c>).</param>
+/// <param name="FeedPath">Standard atomic JSON feed path (for example <c>~/.rig/feeds/tab-triage.json</c>).</param>
 internal sealed record TabTriageHost(
     Func<ChromeSession>? OpenChrome,
     IGitHubApi? GitHub,
@@ -32,7 +32,7 @@ internal sealed record TabTriageHost(
     string LedgerPath,
     TimeProvider? Clock = null,
     TextReader? Input = null,
-    string? FeedDirectory = null);
+    string? FeedPath = null);
 
 /// <summary>Executes <see cref="TriageCommand.TabsCommand"/> and its subcommands.</summary>
 internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextWriter error)
@@ -126,10 +126,11 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
                 .ThenByDescending(tab => tab.OpenMinutes)
                 .ToList();
 
-            TabTriagePublishResult? published = null;
+            string? writtenPath = null;
+            var writtenRows = 0;
             if (!string.IsNullOrWhiteSpace(command.ExportPath) || command.WriteDefault)
             {
-                published = service.PublishFeed(candidates, queuedOnly: command.QueuedOnly, outputPath: command.ExportPath);
+                (writtenPath, writtenRows) = service.ExportVaultLedger(candidates, queuedOnly: command.QueuedOnly, outputPath: command.ExportPath);
             }
 
             if (command.Json)
@@ -137,12 +138,9 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
                 var node = new JsonObject
                 {
                     ["count"] = candidates.Count,
-                    ["feed_dir"] = published?.Directory ?? service.FeedDirectory,
-                    ["outbox_path"] = published?.OutboxPath,
-                    ["snapshot_path"] = published?.SnapshotPath,
-                    ["ledger_path"] = published?.LedgerPath,
-                    ["ledger_rows"] = published?.SnapshotCount ?? 0,
-                    ["outbox_events_appended"] = published?.EventsAppended ?? 0,
+                    ["feed_path"] = service.FeedPath,
+                    ["ledger_path"] = writtenPath,
+                    ["ledger_rows"] = writtenRows,
                     ["candidates"] = new JsonArray([.. candidates.Select(tab => (JsonNode)TabJson(tab))]),
                 };
                 await output.WriteLineAsync(JsonOutput.Format(node, keepNonAscii: true).AsMemory(), ct).ConfigureAwait(false);
@@ -183,11 +181,11 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
                 }
             }
 
-            if (published is not null)
+            if (writtenPath is not null)
             {
                 await output.WriteLineAsync(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Published {published.SnapshotCount} vault candidate(s) to {published.Directory} ({published.EventsAppended} outbox event(s), ledger {published.LedgerPath})").AsMemory(), ct).ConfigureAwait(false);
+                    $"Published {writtenRows} vault candidate(s) to {service.FeedPath} (TSV: {writtenPath})").AsMemory(), ct).ConfigureAwait(false);
             }
 
             return (int)ExitCode.Clean;
@@ -392,13 +390,12 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
             await output.WriteLineAsync(string.Create(
                 CultureInfo.InvariantCulture,
                 $"{prefix}closed {result.Closed}, already_closed {result.AlreadyClosed}, vault_queued {result.VaultQueued}, updated {result.Updated}, skipped {result.Skipped}, refused {result.Refused}, failed {result.Failed}.").AsMemory(), ct).ConfigureAwait(false);
-            if (result.LedgerPath is not null)
+            if (result.FeedPath is not null)
             {
                 var verb = result.DryRun ? "Would publish" : "Published";
-                var feedNote = result.OutboxPath is not null ? $" (outbox: {result.OutboxPath}, +{result.OutboxEventsAppended})" : string.Empty;
                 await output.WriteLineAsync(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{verb} {result.LedgerRows} vault candidate(s) to {result.LedgerPath}{feedNote}").AsMemory(), ct).ConfigureAwait(false);
+                    $"{verb} {result.LedgerRows} vault candidate(s) to {result.FeedPath}").AsMemory(), ct).ConfigureAwait(false);
             }
 
             return result.HasProblems ? (int)ExitCode.Drift : (int)ExitCode.Clean;
@@ -430,7 +427,7 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
             tabs.ReadBookmarks,
             tabs.LedgerPath,
             clock,
-            tabs.FeedDirectory);
+            tabs.FeedPath);
         return new TabTriageService(store, ports);
     }
 
@@ -454,9 +451,7 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
     private static JsonObject SnapshotJson(TabTriageSnapshot snapshot, TabTriageService service) => new()
     {
         ["last_refreshed_at"] = snapshot.LastRefreshedAt,
-        ["feed_dir"] = service.FeedDirectory,
-        ["outbox_path"] = service.OutboxPath,
-        ["snapshot_path"] = service.SnapshotPath,
+        ["feed_path"] = service.FeedPath,
         ["ledger_path"] = service.LedgerPath,
         ["summary"] = SummaryJson(snapshot.Summary),
         ["tabs"] = new JsonArray([.. snapshot.Tabs.Select(tab => (JsonNode)TabJson(tab))]),

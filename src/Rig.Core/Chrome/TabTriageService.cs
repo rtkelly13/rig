@@ -36,11 +36,9 @@ public sealed record TabCleanResult(
 /// <param name="UpdatedCount">Tabs whose triage decision was updated.</param>
 /// <param name="ClosedCount">Tabs closed in Chrome as part of this action.</param>
 /// <param name="CloseErrors">Any per-tab Chrome close refusals or failures.</param>
-/// <param name="LedgerPath">Path written when the vault candidate ledger was updated, or null.</param>
-/// <param name="LedgerRowCount">Number of unique URLs in the written ledger.</param>
-/// <param name="OutboxPath">Append-only NDJSON outbox path when published, or null.</param>
-/// <param name="SnapshotPath">Atomic JSON snapshot path when published, or null.</param>
-/// <param name="OutboxEventsAppended">Number of new events appended to the outbox.</param>
+/// <param name="LedgerPath">Path written when the TSV ledger was updated, or null.</param>
+/// <param name="LedgerRowCount">Number of unique URLs in the written feed/ledger.</param>
+/// <param name="FeedPath">Standard JSON feed path (<c>~/.rig/feeds/tab-triage.json</c>) when published, or null.</param>
 public sealed record TabActionResult(
     TabTriageSnapshot Snapshot,
     int UpdatedCount,
@@ -48,9 +46,7 @@ public sealed record TabActionResult(
     IReadOnlyList<string> CloseErrors,
     string? LedgerPath,
     int LedgerRowCount,
-    string? OutboxPath = null,
-    string? SnapshotPath = null,
-    int OutboxEventsAppended = 0);
+    string? FeedPath = null);
 
 /// <summary>External ports <see cref="TabTriageService"/> needs from its host.</summary>
 /// <param name="OpenChrome">Opens a live Chrome session; null where Chrome automation is unavailable.</param>
@@ -58,9 +54,9 @@ public sealed record TabActionResult(
 /// <param name="ReadVault">Reads saved URLs and GitHub stars from the Obsidian vault.</param>
 /// <param name="ReadVisits">Reads Chrome History visits for a profile directory and set of URLs.</param>
 /// <param name="ReadBookmarks">Reads Chrome Bookmarks for a profile directory.</param>
-/// <param name="LedgerPath">Default path for the TSV capture ledger (usually inside <paramref name="FeedDirectory"/>).</param>
+/// <param name="LedgerPath">Default path for optional TSV ledger export.</param>
 /// <param name="Clock">Clock for timestamps; defaults to <see cref="TimeProvider.System"/>.</param>
-/// <param name="FeedDirectory">Standard decoupled publish directory (for example <c>~/.rig/feeds/tab-triage</c>); defaults to the parent folder of <paramref name="LedgerPath"/>.</param>
+/// <param name="FeedPath">Standard atomic JSON feed path (for example <c>~/.rig/feeds/tab-triage.json</c>); defaults beside <paramref name="LedgerPath"/>.</param>
 public sealed record TabTriagePorts(
     Func<ChromeSession>? OpenChrome,
     IGitHubApi? GitHub,
@@ -69,11 +65,11 @@ public sealed record TabTriagePorts(
     Func<string, IReadOnlyDictionary<string, string>> ReadBookmarks,
     string LedgerPath,
     TimeProvider? Clock = null,
-    string? FeedDirectory = null);
+    string? FeedPath = null);
 
 /// <summary>
 /// Coordinates Chrome tab triage across live Chrome windows, Chrome History/Bookmarks, GitHub PR resolution,
-/// Obsidian vault deduplication, SQLite persistence, and decoupled feed publishing (<c>~/.rig/feeds/tab-triage/</c>).
+/// Obsidian vault deduplication, SQLite persistence, and the atomic JSON feed (<c>~/.rig/feeds/tab-triage.json</c>).
 /// </summary>
 public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
 {
@@ -82,18 +78,12 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
     /// <summary>Whether live Chrome reading and closing are available on this host.</summary>
     public bool ChromeAvailable => ports.OpenChrome is not null;
 
-    /// <summary>Standard decoupled publish directory (<c>outbox.ndjson</c>, <c>queued.json</c>, <c>vault-candidates.tsv</c>).</summary>
-    public string FeedDirectory => !string.IsNullOrWhiteSpace(ports.FeedDirectory)
-        ? ports.FeedDirectory
-        : Path.GetDirectoryName(Path.GetFullPath(ports.LedgerPath)) ?? ".";
+    /// <summary>Standard atomic JSON feed path (<c>~/.rig/feeds/tab-triage.json</c>).</summary>
+    public string FeedPath => !string.IsNullOrWhiteSpace(ports.FeedPath)
+        ? ports.FeedPath
+        : Path.Join(Path.GetDirectoryName(Path.GetFullPath(ports.LedgerPath)) ?? ".", TabTriageFeed.FileName);
 
-    /// <summary>Append-only NDJSON outbox path inside <see cref="FeedDirectory"/>.</summary>
-    public string OutboxPath => TabTriageFeed.OutboxPath(FeedDirectory);
-
-    /// <summary>Atomic latest JSON snapshot path inside <see cref="FeedDirectory"/>.</summary>
-    public string SnapshotPath => TabTriageFeed.SnapshotPath(FeedDirectory);
-
-    /// <summary>Default TSV export path for queued Obsidian vault links.</summary>
+    /// <summary>Default TSV export path for optional <c>vault-triage</c> ledger output.</summary>
     public string LedgerPath => ports.LedgerPath;
 
     /// <summary>Reads the latest persisted snapshot without touching Chrome.</summary>
@@ -225,7 +215,6 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         var plannedCloses = new List<(TabPlanEntry Entry, TriagedTab LiveTab)>();
         var nonCloseUpdates = new List<(TabPlanEntry Entry, TriagedTab? Tab, string Action)>();
         var vaultEntries = new List<TriagedTab>();
-        var vaultNotesByKey = new Dictionary<string, string>(StringComparer.Ordinal);
 
         var closedCount = 0;
         var alreadyClosedCount = 0;
@@ -283,12 +272,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
 
                         alreadyClosedCount++;
                         vaultQueuedCount++;
-                        var closedSynthetic = synthetic with { OpenNow = false };
-                        vaultEntries.Add(closedSynthetic);
-                        if (!string.IsNullOrWhiteSpace(entry.Note))
-                        {
-                            vaultNotesByKey[closedSynthetic.TabKey] = entry.Note.Trim();
-                        }
+                        vaultEntries.Add(synthetic with { OpenNow = false });
                         if (!dryRun)
                         {
                             if (matchedStored is not null)
@@ -377,10 +361,6 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
 
                 vaultQueuedCount++;
                 vaultEntries.Add(record);
-                if (!string.IsNullOrWhiteSpace(entry.Note))
-                {
-                    vaultNotesByKey[record.TabKey] = entry.Note.Trim();
-                }
                 if (!dryRun)
                 {
                     if (matchedStored is not null)
@@ -448,13 +428,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                     if (TabPlanActions.QueuesForVault(action))
                     {
                         vaultQueuedCount++;
-                        var queuedRecord = BuildVaultRecord(entry, live, folder, noteText, now) with { OpenNow = !appliedClose.Closed };
-                        vaultEntries.Add(queuedRecord);
-                        if (!string.IsNullOrWhiteSpace(entry.Note))
-                        {
-                            vaultNotesByKey[queuedRecord.TabKey] = entry.Note.Trim();
-                        }
-
+                        vaultEntries.Add(BuildVaultRecord(entry, live, folder, noteText, now) with { OpenNow = !appliedClose.Closed });
                         _ = store.RecordAction(live.TabKey, TabDispositions.VaultQueued, noteText, markClosed: appliedClose.Closed, suggestedFolder: folder);
                         updatedCount++;
                     }
@@ -512,32 +486,24 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         }
 
         string? ledgerPath = null;
-        string? feedDir = null;
-        string? outboxPath = null;
-        string? snapshotPath = null;
+        string? feedPath = null;
         var ledgerRows = 0;
-        var outboxAppended = 0;
         if (!dryRun && vaultEntries.Count > 0)
         {
             var refreshed = store.ReadSnapshot();
             var combined = vaultEntries
                 .Concat(refreshed.Tabs.Where(tab => tab.Disposition == TabDispositions.VaultQueued))
                 .ToList();
+            feedPath = FeedPath;
+            _ = TabTriageFeed.Write(feedPath, combined, now);
             var destination = string.IsNullOrWhiteSpace(exportPath) ? ports.LedgerPath : exportPath;
-            var published = TabTriageFeed.Publish(FeedDirectory, combined, vaultEntries, now, ledgerPath: destination, notesByTabKey: vaultNotesByKey);
-            ledgerPath = published.LedgerPath;
-            ledgerRows = published.SnapshotCount;
-            feedDir = published.Directory;
-            outboxPath = published.OutboxPath;
-            snapshotPath = published.SnapshotPath;
-            outboxAppended = published.EventsAppended;
+            ledgerRows = TabTriageLedger.WriteTsv(destination, combined, now);
+            ledgerPath = destination;
         }
         else if (dryRun && vaultQueuedCount > 0)
         {
+            feedPath = FeedPath;
             ledgerPath = string.IsNullOrWhiteSpace(exportPath) ? ports.LedgerPath : exportPath;
-            feedDir = FeedDirectory;
-            outboxPath = OutboxPath;
-            snapshotPath = SnapshotPath;
             ledgerRows = vaultQueuedCount;
         }
 
@@ -554,10 +520,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             LedgerPath: ledgerPath,
             LedgerRows: ledgerRows,
             Outcomes: outcomes,
-            FeedDir: feedDir,
-            OutboxPath: outboxPath,
-            SnapshotPath: snapshotPath,
-            OutboxEventsAppended: outboxAppended);
+            FeedPath: feedPath);
     }
 
     /// <summary>
@@ -689,33 +652,26 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
 
         var after = store.ReadSnapshot(idleThresholdMinutes);
         string? ledgerPath = null;
-        string? outboxPath = null;
-        string? snapshotPath = null;
+        string? feedPath = null;
         var ledgerRows = 0;
-        var outboxAppended = 0;
         if (wantsVault)
         {
-            var keySet = keys.ToHashSet(StringComparer.Ordinal);
-            var newlyQueued = after.Tabs
-                .Where(tab => keySet.Contains(tab.TabKey) && tab.Disposition == TabDispositions.VaultQueued)
-                .ToList();
             var allQueued = after.Tabs.Where(tab => tab.Disposition == TabDispositions.VaultQueued).ToList();
-            var published = TabTriageFeed.Publish(FeedDirectory, allQueued, newlyQueued, _clock.GetUtcNow(), ledgerPath: ports.LedgerPath, note: note);
-            ledgerPath = published.LedgerPath;
-            ledgerRows = published.SnapshotCount;
-            outboxPath = published.OutboxPath;
-            snapshotPath = published.SnapshotPath;
-            outboxAppended = published.EventsAppended;
+            var now = _clock.GetUtcNow();
+            feedPath = FeedPath;
+            _ = TabTriageFeed.Write(feedPath, allQueued, now);
+            ledgerRows = TabTriageLedger.WriteTsv(ports.LedgerPath, allQueued, now);
+            ledgerPath = ports.LedgerPath;
         }
 
-        return new TabActionResult(after, updated, closedKeys.Count, closeErrors, ledgerPath, ledgerRows, outboxPath, snapshotPath, outboxAppended);
+        return new TabActionResult(after, updated, closedKeys.Count, closeErrors, ledgerPath, ledgerRows, feedPath);
     }
 
     /// <summary>
-    /// Publishes queued (or all candidate) tabs to the standard decoupled feed directory
-    /// (<c>outbox.ndjson</c>, <c>queued.json</c>, and <c>vault-candidates.tsv</c>).
+    /// Writes queued (or all candidate) vault tabs atomically to <see cref="FeedPath"/>
+    /// (<c>~/.rig/feeds/tab-triage.json</c>) and the TSV ledger, returning the TSV path and row count.
     /// </summary>
-    public TabTriagePublishResult PublishFeed(
+    public (string Path, int RowCount) ExportVaultLedger(
         IEnumerable<TriagedTab>? tabs = null,
         bool queuedOnly = false,
         string? outputPath = null)
@@ -725,18 +681,11 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             ? source.Where(tab => tab.Disposition == TabDispositions.VaultQueued)
             : source.Where(tab => tab.Disposition == TabDispositions.VaultQueued
                 || (tab.OpenNow && tab.Bucket == TabBuckets.VaultCandidate && tab.Disposition != TabDispositions.Dropped))).ToList();
+        var now = _clock.GetUtcNow();
+        _ = TabTriageFeed.Write(FeedPath, selected, now);
         var destination = string.IsNullOrWhiteSpace(outputPath) ? ports.LedgerPath : outputPath;
-        return TabTriageFeed.Publish(FeedDirectory, selected, selected, _clock.GetUtcNow(), ledgerPath: destination);
-    }
-
-    /// <summary>Exports queued (or all candidate) vault tabs to the publish feed and returns the TSV path and row count.</summary>
-    public (string Path, int RowCount) ExportVaultLedger(
-        IEnumerable<TriagedTab>? tabs = null,
-        bool queuedOnly = false,
-        string? outputPath = null)
-    {
-        var published = PublishFeed(tabs, queuedOnly, outputPath);
-        return (published.LedgerPath, published.SnapshotCount);
+        var rows = TabTriageLedger.WriteTsv(destination, selected, now);
+        return (destination, rows);
     }
 
     private async Task<(TabTriagePlan Plan, IReadOnlyList<ChromeWindow> Windows, ChromeSession Session, DateTimeOffset Now, IReadOnlyList<(string ProfileKey, string? ProfileDir, string? ProfileName)> AllAliases)> BuildPlanAsync(

@@ -97,8 +97,10 @@ public sealed class OpsRoutes : IDisposable
             : OperatingSystem.IsLinux()
                 ? () => OpenLinuxChrome(env, home)
                 : null;
-        var feedDir = TabTriageFeed.DefaultDirectory(home, env("RIG_FEEDS_DIR"));
-        var ledgerPath = TabTriageFeed.DefaultLedgerPath(feedDir);
+        var feedPath = TabTriageFeed.DefaultPath(home, env("RIG_FEEDS_DIR"));
+        var ledgerPath = Path.Join(
+            Path.GetDirectoryName(settings.QueuePath) ?? settings.WorkingDirectory,
+            "chrome-vault-candidates.tsv");
         var vaultRoot = ResolveVaultPath(env, home, settings.EstateRoot);
         var ports = new TabTriagePorts(
             openChrome,
@@ -115,7 +117,7 @@ public sealed class OpsRoutes : IDisposable
                 ChromeHistory.ProfileFilePath(env, home, profileDir, "Bookmarks")),
             ledgerPath,
             TimeProvider.System,
-            feedDir);
+            feedPath);
         return new TabTriageService(new TabTriageStore(settings.DbPath, TimeProvider.System), ports);
     }
 
