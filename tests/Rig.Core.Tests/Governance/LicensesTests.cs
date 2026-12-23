@@ -171,8 +171,7 @@ public sealed class LicensesTests : IDisposable
     [Fact]
     public void Verbatim_apache_2_passes_audit_and_align_leaves_it_untouched()
     {
-        var verbatim = "Apache License\nVersion 2.0, January 2004\nAPPENDIX: How to apply the Apache License to your work.\nCopyright [yyyy] [name of copyright owner]\n";
-        var file = License(verbatim);
+        var file = License(Licenses.Apache2VerbatimText);
 
         var audit = Licenses.Inspect(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026);
         Assert.True(audit.IsAligned);
@@ -180,6 +179,81 @@ public sealed class LicensesTests : IDisposable
 
         var change = Licenses.Align(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026, dryRun: false);
         Assert.False(change.Changed);
-        Assert.Equal(verbatim, File.ReadAllText(file));
+        Assert.Equal(Licenses.Apache2VerbatimText, File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void Verbatim_apache_2_accepts_terms_only_and_https_variants()
+    {
+        var termsOnly = Licenses.Apache2VerbatimText[..Licenses.Apache2VerbatimText.IndexOf("\n\nAPPENDIX:", StringComparison.Ordinal)]
+            .Replace("http://www.apache.org/licenses/", "https://www.apache.org/licenses/", StringComparison.Ordinal);
+        License(termsOnly);
+
+        var audit = Licenses.Inspect(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026);
+        Assert.True(audit.IsAligned);
+        Assert.Empty(audit.CopyrightLines);
+    }
+
+    [Fact]
+    public void Incomplete_or_edited_apache_2_is_not_exempt_and_align_repairs_it()
+    {
+        var incomplete = "Apache License\nVersion 2.0, January 2004\nAPPENDIX: How to apply the Apache License to your work.\nCopyright [yyyy] [name of copyright owner]\n";
+        var file = License(incomplete);
+
+        var audit = Licenses.Inspect(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026);
+        Assert.False(audit.IsAligned);
+
+        var change = Licenses.Align(_repo.Path, "Apache-2.0", "Ryan Kelly", 2026, dryRun: false);
+        Assert.True(change.Changed);
+        Assert.Contains("Copyright 2026 Ryan Kelly", File.ReadAllText(file), StringComparison.Ordinal);
+
+        var edited = Licenses.Apache2VerbatimText.Replace("Sections 1 through 9", "Sections 1 through 8", StringComparison.Ordinal);
+        Assert.False(Licenses.IsVerbatimApache2(edited));
+    }
+
+    [Fact]
+    public void Markdown_formatted_copyright_notices_are_extracted_for_fork_audits()
+    {
+        var markdownMit = Licenses.Generate("MIT", "Timothy Lin", 2021)
+            .Replace(
+                "Copyright (c) 2021 Timothy Lin",
+                "**Copyright (c) 2021 Timothy Lin**\n**Copyright (c) 2026 Ryan Kelly**",
+                StringComparison.Ordinal);
+        File.WriteAllText(Path.Join(_repo.Path, "LICENSE.md"), markdownMit);
+
+        var audit = Licenses.Inspect(_repo.Path, "MIT", "Ryan Kelly", 2026, isFork: true);
+
+        Assert.True(audit.IsAligned);
+        Assert.True(audit.HasUpstreamNotice);
+        Assert.True(audit.HolderValid);
+        Assert.True(audit.YearsValid);
+        Assert.Equal(["Copyright (c) 2021 Timothy Lin", "Copyright (c) 2026 Ryan Kelly"], audit.CopyrightLines);
+    }
+
+    [Fact]
+    public void Markdown_normalization_preserves_underscores_inside_holder_names()
+    {
+        var lines = Licenses.ExtractCopyrightLines(
+            "> _Copyright (c) 2021 some_upstream_org_\n- ***Copyright (c) 2026 Ryan Kelly***\n");
+
+        Assert.Equal(["Copyright (c) 2021 some_upstream_org", "Copyright (c) 2026 Ryan Kelly"], lines);
+    }
+
+    [Fact]
+    public void Wrapped_bsd_disclaimer_prose_does_not_count_as_upstream_notice()
+    {
+        var wrappedBsd = Licenses.Generate("BSD-3-Clause", "Ryan Kelly", 2026)
+            .Replace(
+                "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"",
+                "THIS SOFTWARE IS PROVIDED BY THE\nCOPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"",
+                StringComparison.Ordinal);
+        License(wrappedBsd);
+
+        var audit = Licenses.Inspect(_repo.Path, "BSD-3-Clause", "Ryan Kelly", 2026, isFork: true);
+
+        Assert.False(audit.IsAligned);
+        Assert.False(audit.HasUpstreamNotice);
+        Assert.Equal(["Copyright (c) 2026, Ryan Kelly"], audit.CopyrightLines);
+        Assert.Contains("Fork is missing an upstream copyright notice.", audit.Details);
     }
 }
