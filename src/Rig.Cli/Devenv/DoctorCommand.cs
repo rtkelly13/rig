@@ -1,5 +1,6 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
+using Rig.Core.Devenv;
 using Rig.Core.GitHub;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
@@ -80,6 +81,27 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
         {
             await output.WriteLineAsync("  Run 'rig devenv claude' to install the session-ledger hook.", cancellationToken).ConfigureAwait(false);
             issues++;
+        }
+
+        foreach (var contextCheck in RigGlobalContext.CheckTargets(host.Home, host.Find, host.LayoutFor(host.Home).Personal))
+        {
+            if (contextCheck.State == ContextSyncState.NotInstalled)
+            {
+                continue;
+            }
+
+            var statusText = contextCheck.State switch
+            {
+                ContextSyncState.UpToDate => $"✓ Up to date ({contextCheck.Path})",
+                ContextSyncState.OutOfSync => $"! Out of sync ({contextCheck.Path})",
+                _ => $"! Missing ({contextCheck.Path})",
+            };
+            await output.WriteLineAsync($"  {contextCheck.Label,-20} {statusText}", cancellationToken).ConfigureAwait(false);
+            if (contextCheck.State is ContextSyncState.OutOfSync or ContextSyncState.Missing)
+            {
+                await output.WriteLineAsync($"  Run '{contextCheck.FixCommand}' to sync.", cancellationToken).ConfigureAwait(false);
+                issues++;
+            }
         }
 
         _ = await FailsAsync(root, ["devenv", "agents"], cancellationToken).ConfigureAwait(false);
