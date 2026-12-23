@@ -47,6 +47,23 @@ public sealed class McpTests
     }
 
     [Fact]
+    public async Task Http_transport_is_stateless_on_latest_protocol()
+    {
+        await using var harness = await Harness.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var get = await harness.Http.GetAsync(new Uri("/api/mcp", UriKind.Relative), ct);
+        Assert.Equal(System.Net.HttpStatusCode.MethodNotAllowed, get.StatusCode);
+
+        using var delete = await harness.Http.DeleteAsync(new Uri("/api/mcp", UriKind.Relative), ct);
+        Assert.Equal(System.Net.HttpStatusCode.MethodNotAllowed, delete.StatusCode);
+
+        await using var client = await harness.ConnectAsync();
+        Assert.Equal("2026-07-28", client.NegotiatedProtocolVersion);
+        Assert.Null(client.SessionId);
+    }
+
+    [Fact]
     public async Task Attention_lists_failing_jobs_and_says_why_there_are_no_decisions()
     {
         await using var harness = await Harness.StartAsync();
