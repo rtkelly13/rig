@@ -335,11 +335,21 @@ public sealed record SvgAuditReport(int ElementCount, bool HasViewBox, IReadOnly
 /// Static deterministic hygiene checks for brand SVGs: rejects embedded rasters, Gaussian blur filters,
 /// missing <c>viewBox</c>, and accidental full-canvas background rects in transparent cuts.
 /// </summary>
+/// <remarks>
+/// The backdrop check resolves presentation attributes and inline <c>style</c>, with inheritance. It does not evaluate
+/// <c>&lt;style&gt;</c> sheets, transforms or <c>&lt;use&gt;</c> references.
+/// </remarks>
 public static class SvgAudit
 {
     private static readonly HashSet<string> GeometryTags = new(StringComparer.OrdinalIgnoreCase)
     {
         "path", "polygon", "rect", "circle", "ellipse", "polyline", "line",
+    };
+
+    /// <summary>Containers whose children define geometry or paint for reference and draw nothing themselves.</summary>
+    private static readonly HashSet<string> DefinitionTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "defs", "clipPath", "mask", "pattern", "symbol", "marker",
     };
 
     /// <summary>Audits <paramref name="svgContent"/> and returns every hygiene finding.</summary>
@@ -368,7 +378,7 @@ public static class SvgAudit
         }
 
         var viewBoxAttr = root.Attribute("viewBox")?.Value;
-        var hasViewBox = TryParseViewBox(viewBoxAttr, out var vbWidth, out var vbHeight);
+        var hasViewBox = TryParseViewBox(viewBoxAttr, out var viewBox);
         if (!hasViewBox)
         {
             issues.Add(new SvgAuditIssue("missing-viewbox", "<svg> must declare a valid 4-number viewBox"));
@@ -408,7 +418,7 @@ public static class SvgAudit
             if (expectTransparent
                 && hasViewBox
                 && string.Equals(local, "rect", StringComparison.OrdinalIgnoreCase)
-                && IsFullCanvasOpaqueRect(el, vbWidth, vbHeight))
+                && IsFullCanvasPaintedRect(el, viewBox))
             {
                 hasFullBgRect = true;
             }
@@ -426,7 +436,7 @@ public static class SvgAudit
 
         if (hasFullBgRect)
         {
-            issues.Add(new SvgAuditIssue("opaque-backdrop-in-transparent", "transparent cut contains a full-canvas opaque <rect> backdrop"));
+            issues.Add(new SvgAuditIssue("opaque-backdrop-in-transparent", "transparent cut contains a painted full-canvas <rect> backdrop"));
         }
 
         if (geomCount == 0)
@@ -437,40 +447,104 @@ public static class SvgAudit
         return new SvgAuditReport(geomCount, hasViewBox, issues);
     }
 
-    private static bool TryParseViewBox(string? value, out double width, out double height)
+    private static bool TryParseViewBox(string? value, out ViewBox viewBox)
     {
-        width = 0;
-        height = 0;
-        if (string.IsNullOrWhiteSpace(value))
+        viewBox = default;
+        var parts = (value ?? string.Empty).Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 4
+            || !double.TryParse(parts[0], CultureInfo.InvariantCulture, out var minX)
+            || !double.TryParse(parts[1], CultureInfo.InvariantCulture, out var minY)
+            || !double.TryParse(parts[2], CultureInfo.InvariantCulture, out var width)
+            || !double.TryParse(parts[3], CultureInfo.InvariantCulture, out var height)
+            || width <= 0
+            || height <= 0)
         {
             return false;
         }
 
-        var parts = value.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 4)
-        {
-            return false;
-        }
-
-        return double.TryParse(parts[0], CultureInfo.InvariantCulture, out _)
-            && double.TryParse(parts[1], CultureInfo.InvariantCulture, out _)
-            && double.TryParse(parts[2], CultureInfo.InvariantCulture, out width)
-            && double.TryParse(parts[3], CultureInfo.InvariantCulture, out height)
-            && width > 0
-            && height > 0;
+        viewBox = new ViewBox(minX, minY, width, height);
+        return true;
     }
 
-    private static bool IsFullCanvasOpaqueRect(XElement rect, double vbWidth, double vbHeight)
+    private static bool IsFullCanvasPaintedRect(XElement rect, ViewBox viewBox)
     {
-        var fill = rect.Attribute("fill")?.Value;
-        if (string.IsNullOrWhiteSpace(fill) || string.Equals(fill, "none", StringComparison.OrdinalIgnoreCase))
+        if (rect.Ancestors().Any(a => DefinitionTags.Contains(a.Name.LocalName)) || !IsPainted(rect))
         {
             return false;
         }
 
-        var wOk = TryParseLength(rect.Attribute("width")?.Value, vbWidth, out var w);
-        var hOk = TryParseLength(rect.Attribute("height")?.Value, vbHeight, out var h);
-        return wOk && hOk && w >= vbWidth * 0.99 && h >= vbHeight * 0.99;
+        return TryParseLength(Property(rect, "width"), viewBox.Width, out var width)
+            && TryParseLength(Property(rect, "height"), viewBox.Height, out var height)
+            && TryParseLength(Property(rect, "x") ?? "0", viewBox.Width, out var x)
+            && TryParseLength(Property(rect, "y") ?? "0", viewBox.Height, out var y)
+            && Covers(x, width, viewBox.MinX, viewBox.Width)
+            && Covers(y, height, viewBox.MinY, viewBox.Height);
+    }
+
+    /// <summary>Whether a span covers the canvas on one axis, allowing 1% of slack at each end.</summary>
+    private static bool Covers(double start, double length, double canvasStart, double canvasLength)
+    {
+        var slack = canvasLength * 0.01;
+        return start <= canvasStart + slack && start + length >= canvasStart + canvasLength - slack;
+    }
+
+    /// <summary>Whether the element's fill leaves visible paint. A translucent wash counts: a transparent cut must have no backdrop at all.</summary>
+    private static bool IsPainted(XElement element)
+    {
+        if (element.AncestorsAndSelf().Any(a => string.Equals(Property(a, "display"), "none", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        var alpha = FillAlpha(Inherited(element, "fill") ?? "black") * ParseOpacity(Inherited(element, "fill-opacity"));
+        foreach (var ancestor in element.AncestorsAndSelf())
+        {
+            alpha *= ParseOpacity(Property(ancestor, "opacity"));
+        }
+
+        return alpha > 0.001;
+    }
+
+    private static double FillAlpha(string fill)
+    {
+        if (string.Equals(fill, "none", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fill, "transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0.0;
+        }
+
+        // #rgba and #rrggbbaa carry their own alpha; every other form is treated as paint.
+        var digits = fill.Length switch
+        {
+            5 when fill[0] == '#' => new string(fill[4], 2),
+            9 when fill[0] == '#' => fill[7..],
+            _ => "ff",
+        };
+        return int.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var alpha) ? alpha / 255.0 : 1.0;
+    }
+
+    private static double ParseOpacity(string? text) =>
+        TryParseLength(text, 1.0, out var value) ? Math.Clamp(value, 0.0, 1.0) : 1.0;
+
+    private static string? Inherited(XElement element, string name) =>
+        element.AncestorsAndSelf()
+            .Select(a => Property(a, name))
+            .FirstOrDefault(value => value is not null && !string.Equals(value, "inherit", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A property set on the element itself; inline <c>style</c> wins over the presentation attribute, as in CSS.</summary>
+    private static string? Property(XElement element, string name)
+    {
+        var value = element.Attribute(name)?.Value;
+        foreach (var declaration in (element.Attribute("style")?.Value ?? string.Empty).Split(';'))
+        {
+            var colon = declaration.IndexOf(':', StringComparison.Ordinal);
+            if (colon > 0 && string.Equals(declaration[..colon].Trim(), name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = declaration[(colon + 1)..].Replace("!important", string.Empty, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     private static bool TryParseLength(string? text, double reference, out double value)
@@ -494,4 +568,6 @@ public static class SvgAudit
 
         return double.TryParse(text, CultureInfo.InvariantCulture, out value);
     }
+
+    private readonly record struct ViewBox(double MinX, double MinY, double Width, double Height);
 }

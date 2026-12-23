@@ -328,8 +328,22 @@ public sealed class LineageGraph
     public static LineageGraph FromJson(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
-        var dto = JsonSerializer.Deserialize<LineageDto>(json, JsonOptions)
-            ?? throw new InvalidDataException("expected a lineage JSON object, found null");
+        LineageDto dto;
+        try
+        {
+            dto = JsonSerializer.Deserialize<LineageDto>(json, JsonOptions)
+                ?? throw new InvalidDataException("expected a lineage JSON object, found null");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"expected a valid lineage JSON object: {exception.Message}", exception);
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.Project))
+        {
+            throw new InvalidDataException("expected a lineage JSON object with a non-empty project");
+        }
+
         return new LineageGraph(dto.Project, dto.Goal, dto.Nodes ?? [], dto.Edges ?? []);
     }
 
@@ -341,6 +355,11 @@ public sealed class LineageGraph
             if (string.IsNullOrWhiteSpace(n.Id))
             {
                 throw new InvalidDataException("every lineage node must have a non-empty id");
+            }
+
+            if (!Enum.IsDefined(n.Status))
+            {
+                throw new InvalidDataException($"lineage node '{n.Id}' has unknown status '{n.Status}'");
             }
 
             if (!seen.Add(n.Id))

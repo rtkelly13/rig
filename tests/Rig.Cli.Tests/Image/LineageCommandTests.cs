@@ -59,6 +59,59 @@ public sealed class LineageCommandTests : IDisposable
         Assert.Equal(2, await Run("image", "lineage", "add", "--file", file, "--id", "a", "--label", "A", "--status", "invalid-status"));
     }
 
+    [Fact]
+    public async Task Lineage_init_refuses_to_replace_a_recorded_graph()
+    {
+        var file = Path.Combine(_temp.Path, "lineage.json");
+        Assert.Equal(0, await Run("image", "lineage", "init", "--file", file, "--project", "demo"));
+        Assert.Equal(0, await Run("image", "lineage", "add", "--file", file, "--id", "a", "--label", "A"));
+        var recorded = await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, await Run("image", "lineage", "init", "--file", file, "--project", "demo"));
+
+        Assert.Contains("already exists", _err.ToString(), StringComparison.Ordinal);
+        Assert.Equal(recorded, await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken));
+        Assert.Equal([file], Directory.GetFiles(_temp.Path));
+    }
+
+    [Fact]
+    public async Task Lineage_exports_refuse_to_overwrite_their_input_graph()
+    {
+        var file = Path.Combine(_temp.Path, "lineage.html");
+        Assert.Equal(0, await Run("image", "lineage", "init", "--file", file, "--project", "demo"));
+        var recorded = await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, await Run("image", "lineage", "render", "--file", file));
+        Assert.Equal(2, await Run("image", "lineage", "render", "--file", file, "--out", file));
+        Assert.Equal(2, await Run("image", "lineage", "mermaid", "--file", file, "--out", file));
+
+        Assert.Equal(recorded, await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("""{"project":"demo","nodes":[{"id":"a","label":"A","generator":"g","status":999}]}""")]
+    public async Task Lineage_reports_an_unreadable_graph_as_an_error(string json)
+    {
+        var file = Path.Combine(_temp.Path, "lineage.json");
+        await File.WriteAllTextAsync(file, json, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, await Run("image", "lineage", "show", "--file", file));
+        Assert.StartsWith("Error: ", _err.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Lineage_decide_rejects_an_undefined_numeric_status()
+    {
+        var file = Path.Combine(_temp.Path, "lineage.json");
+        Assert.Equal(0, await Run("image", "lineage", "init", "--file", file, "--project", "demo"));
+        Assert.Equal(0, await Run("image", "lineage", "add", "--file", file, "--id", "a", "--label", "A"));
+
+        Assert.Equal(2, await Run("image", "lineage", "decide", "--file", file, "--id", "a", "--status", "999"));
+        Assert.Contains("found '999'", _err.ToString(), StringComparison.Ordinal);
+    }
+
     private Task<int> Run(params string[] args)
     {
         var host = new ImageHost(

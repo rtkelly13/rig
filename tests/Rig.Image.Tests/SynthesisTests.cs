@@ -172,4 +172,74 @@ public sealed class SynthesisTests
             }
         }
     }
+
+    [Theory]
+    [InlineData("<rect width='100' height='100'/>", true)]
+    [InlineData("<g fill='#fff'><rect width='100' height='100'/></g>", true)]
+    [InlineData("<rect width='100' height='100' style='fill:#fff'/>", true)]
+    [InlineData("<rect width='100' height='100' fill='#fff' opacity='0.5'/>", true)]
+    [InlineData("<rect width='100' height='100' fill='none' style='fill:#fff'/>", true)]
+    [InlineData("<rect width='100' height='100' fill='none'/>", false)]
+    [InlineData("<g fill='none'><rect width='100' height='100'/></g>", false)]
+    [InlineData("<rect width='100' height='100' fill='#000' opacity='0'/>", false)]
+    [InlineData("<rect width='100' height='100' fill='#000' fill-opacity='0%'/>", false)]
+    [InlineData("<g opacity='0'><rect width='100' height='100' fill='#000'/></g>", false)]
+    [InlineData("<rect width='100' height='100' fill='#00000000'/>", false)]
+    [InlineData("<rect x='100' width='100' height='100' fill='#000'/>", false)]
+    [InlineData("<clipPath id='c'><rect width='100' height='100' fill='#000'/></clipPath>", false)]
+    public void SvgAudit_flags_only_rects_that_paint_the_whole_canvas(string body, bool flagged)
+    {
+        var report = SvgAudit.Inspect($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{body}</svg>", expectTransparent: true);
+
+        Assert.Equal(flagged, report.Issues.Any(i => i.Code == "opaque-backdrop-in-transparent"));
+    }
+
+    [Fact]
+    public void SvgAudit_measures_the_backdrop_from_the_viewBox_origin()
+    {
+        const string body = "<rect x='-50' y='-50' width='100' height='100'/>";
+
+        Assert.False(SvgAudit.Inspect($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'>{body}</svg>", expectTransparent: true).Passed);
+        Assert.True(SvgAudit.Inspect($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{body}</svg>", expectTransparent: true).Passed);
+    }
+
+    [Theory]
+    [InlineData(4, 2, 3)]
+    [InlineData(8, 3, 5)]
+    public void CubicLattice3D_mesh_has_two_faces_per_edge_and_one_fan_per_vertex(int n, int a, int b)
+    {
+        var faces = CubicLattice3D.CyclicTrefoil(n, a, b).ExportObj().Split('\n')
+            .Where(line => line.StartsWith("f ", StringComparison.Ordinal))
+            .Select(line => line[2..].Split(' ').Select(i => int.Parse(i, System.Globalization.CultureInfo.InvariantCulture)).ToArray())
+            .ToList();
+
+        var edges = faces.SelectMany(f => Enumerable.Range(0, 4).Select(i => (Math.Min(f[i], f[(i + 1) % 4]), Math.Max(f[i], f[(i + 1) % 4]))));
+        Assert.All(edges.GroupBy(e => e), e => Assert.Equal(2, e.Count()));
+
+        foreach (var vertex in faces.SelectMany(f => f).Distinct())
+        {
+            // Each incident face joins the vertex's two neighbours in it; the links must close into a single ring.
+            var links = faces.Where(f => f.Contains(vertex))
+                .Select(f => (From: f[(Array.IndexOf(f, vertex) + 3) % 4], To: f[(Array.IndexOf(f, vertex) + 1) % 4]))
+                .ToList();
+            var ring = new HashSet<int> { links[0].From };
+            while (links.Any(l => ring.Contains(l.From) != ring.Contains(l.To)))
+            {
+                ring.UnionWith(links.Where(l => ring.Contains(l.From) || ring.Contains(l.To)).SelectMany(l => new[] { l.From, l.To }));
+            }
+
+            Assert.All(links, l => Assert.Contains(l.From, ring));
+        }
+    }
+
+    [Fact]
+    public void CubicLattice3D_rejects_a_mesh_whose_voxels_touch_only_along_an_edge()
+    {
+        // The loop's two ends of the w=0 run pass diagonally at (1,1) and (2,2) without a shared face.
+        var lattice = CubicLattice3D.FromClosedLoop([
+            new(0, 1, 0), new(1, 1, 0), new(1, 1, 3), new(4, 1, 3), new(4, 1, 6), new(4, 5, 6), new(4, 5, 0), new(2, 5, 0), new(2, 2, 0), new(2, 2, -3), new(0, 2, -3), new(0, 1, -3),
+        ]);
+
+        Assert.Throws<InvalidOperationException>(() => lattice.ExportObj());
+    }
 }

@@ -28,8 +28,16 @@ internal sealed class LineageHandler(TextWriter output, TextWriter error)
     {
         var path = Path.GetFullPath(command.File);
         var graph = LineageGraph.Create(command.Project, command.Goal);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, graph.ToJson(), Utf8NoBom, context.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            await WriteAtomicallyAsync(path, graph.ToJson(), overwrite: false, context.CancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException) when (Path.Exists(path))
+        {
+            await error.WriteLineAsync($"Error: {path} already exists; init never replaces a recorded lineage".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            return (int)ExitCode.Error;
+        }
+
         await output.WriteLineAsync($"Initialized lineage graph for '{graph.Project}' at {path}".AsMemory(), context.CancellationToken).ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
@@ -67,7 +75,7 @@ internal sealed class LineageHandler(TextWriter output, TextWriter error)
                 DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
 
             var updated = graph.WithNode(node, incoming);
-            await File.WriteAllTextAsync(path, updated.ToJson(), Utf8NoBom, context.CancellationToken).ConfigureAwait(false);
+            await WriteAtomicallyAsync(path, updated.ToJson(), overwrite: true, context.CancellationToken).ConfigureAwait(false);
             await output.WriteLineAsync($"Added node '{node.Id}' ({node.Status}) to {path}".AsMemory(), context.CancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Clean;
         }
@@ -94,7 +102,7 @@ internal sealed class LineageHandler(TextWriter output, TextWriter error)
             var status = ParseStatus(command.Status);
             var scores = ParseScores(command.Scores);
             var updated = graph.WithDecision(command.Id, status, command.Reason, scores.Count > 0 ? scores : null);
-            await File.WriteAllTextAsync(path, updated.ToJson(), Utf8NoBom, context.CancellationToken).ConfigureAwait(false);
+            await WriteAtomicallyAsync(path, updated.ToJson(), overwrite: true, context.CancellationToken).ConfigureAwait(false);
             await output.WriteLineAsync($"Updated node '{command.Id}' -> {status}".AsMemory(), context.CancellationToken).ConfigureAwait(false);
             return (int)ExitCode.Clean;
         }
@@ -121,6 +129,7 @@ internal sealed class LineageHandler(TextWriter output, TextWriter error)
             var outPath = command.Out is not null
                 ? Path.GetFullPath(command.Out)
                 : Path.ChangeExtension(path, ".html");
+            RequireDistinctOutput(path, outPath);
             Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
             var html = LineageVisualizer.RenderHtml(graph);
             await File.WriteAllTextAsync(outPath, html, Utf8NoBom, context.CancellationToken).ConfigureAwait(false);
@@ -151,6 +160,7 @@ internal sealed class LineageHandler(TextWriter output, TextWriter error)
             if (command.Out is not null)
             {
                 var outPath = Path.GetFullPath(command.Out);
+                RequireDistinctOutput(path, outPath);
                 Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
                 await File.WriteAllTextAsync(outPath, mermaid, Utf8NoBom, context.CancellationToken).ConfigureAwait(false);
                 await output.WriteLineAsync($"Wrote Mermaid lineage diagram to {outPath}".AsMemory(), context.CancellationToken).ConfigureAwait(false);
@@ -227,9 +237,38 @@ internal sealed class LineageHandler(TextWriter output, TextWriter error)
         }
     }
 
+    /// <summary>Writes a sibling staging file and moves it into place, so an interrupted write never truncates the recorded history.</summary>
+    private static async Task WriteAtomicallyAsync(string path, string text, bool overwrite, CancellationToken cancellationToken)
+    {
+        var target = ResolveLink(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var staging = $"{target}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(staging, text, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            File.Move(staging, target, overwrite);
+        }
+        finally
+        {
+            File.Delete(staging);
+        }
+    }
+
+    private static void RequireDistinctOutput(string input, string outPath)
+    {
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(ResolveLink(input), ResolveLink(outPath), comparison))
+        {
+            throw new InvalidDataException($"expected an output path other than the lineage file, found {outPath}; pass a different --out");
+        }
+    }
+
+    private static string ResolveLink(string path) =>
+        new FileInfo(path).LinkTarget is null ? path : File.ResolveLinkTarget(path, returnFinalTarget: true)!.FullName;
+
     private static NodeStatus ParseStatus(string raw)
     {
-        if (Enum.TryParse<NodeStatus>(raw, ignoreCase: true, out var status))
+        if (Enum.TryParse<NodeStatus>(raw, ignoreCase: true, out var status) && Enum.IsDefined(status))
         {
             return status;
         }

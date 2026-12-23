@@ -3,6 +3,7 @@ using System.Text;
 using DotMake.CommandLine;
 using Rig.Cli.Commands;
 using Rig.Core;
+using Rig.Core.Roots;
 using Rig.Image;
 using Rig.Image.Synthesis;
 
@@ -47,6 +48,12 @@ internal sealed class SynthHandler(ImageHost host, TextWriter output, TextWriter
         var outDir = command.OutDir is not null
             ? Path.GetFullPath(command.OutDir)
             : Path.Combine(host.RepoRoot, "temp", "synth", presetSlug);
+        if (ProtectedTree(outDir) is { } protectedTree)
+        {
+            await error.WriteLineAsync($"Error: expected an --out-dir outside {protectedTree}, found {outDir}; assets change only through promotion".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            return (int)ExitCode.Error;
+        }
+
         Directory.CreateDirectory(outDir);
 
         var utf8NoBom = new UTF8Encoding(false);
@@ -89,5 +96,21 @@ internal sealed class SynthHandler(ImageHost host, TextWriter output, TextWriter
         text.AppendLine("Nothing was promoted into assets/. Review the outputs before promoting.");
         await output.WriteAsync(text.ToString().AsMemory(), cancellationToken).ConfigureAwait(false);
         return (int)ExitCode.Clean;
+    }
+
+    /// <summary>The brand asset tree holding <paramref name="outDir"/>, in the host's checkout or whichever checkout contains the folder; else null.</summary>
+    private string? ProtectedTree(string outDir)
+    {
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        string?[] checkouts = [Path.GetFullPath(host.RepoRoot), RigCheckout.FromBuildOutput(outDir)];
+        return checkouts
+            .OfType<string>()
+            .SelectMany(root => new[]
+            {
+                Path.Join(root, "assets"),
+                Path.Join(root, "tools", "image-drift", "src", "image_drift", "builder_assets"),
+            })
+            .FirstOrDefault(tree => (Path.TrimEndingDirectorySeparator(outDir) + Path.DirectorySeparatorChar)
+                .StartsWith(tree + Path.DirectorySeparatorChar, comparison));
     }
 }

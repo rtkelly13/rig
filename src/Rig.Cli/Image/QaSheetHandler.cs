@@ -47,6 +47,19 @@ internal sealed class QaSheetHandler(ImageHost host, TextWriter output, TextWrit
         var items = new List<QaSheetItem>(svgPaths.Count);
         var totalIssues = 0;
         var summary = new StringBuilder();
+
+        async Task AuditAsync(string path)
+        {
+            var content = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            var audit = SvgAudit.Inspect(content, command.ExpectTransparent);
+            totalIssues += audit.Issues.Count;
+            summary.AppendLine(CultureInfo.InvariantCulture, $"SVG_AUDIT: {Path.GetFileName(path)}  elements={audit.ElementCount}  viewBox={(audit.HasViewBox ? "ok" : "missing")}  status={(audit.Passed ? "pass" : $"{audit.Issues.Count} issue(s)")}");
+            foreach (var issue in audit.Issues)
+            {
+                summary.AppendLine(CultureInfo.InvariantCulture, $"  - [{issue.Code}] {issue.Message}");
+            }
+        }
+
         foreach (var svgPath in svgPaths)
         {
             if (!File.Exists(svgPath))
@@ -55,16 +68,13 @@ internal sealed class QaSheetHandler(ImageHost host, TextWriter output, TextWrit
                 return (int)ExitCode.Error;
             }
 
-            var content = await File.ReadAllTextAsync(svgPath, cancellationToken).ConfigureAwait(false);
-            var audit = SvgAudit.Inspect(content, command.ExpectTransparent);
-            totalIssues += audit.Issues.Count;
-            summary.AppendLine(CultureInfo.InvariantCulture, $"SVG_AUDIT: {Path.GetFileName(svgPath)}  elements={audit.ElementCount}  viewBox={(audit.HasViewBox ? "ok" : "missing")}  status={(audit.Passed ? "pass" : $"{audit.Issues.Count} issue(s)")}");
-            foreach (var issue in audit.Issues)
-            {
-                summary.AppendLine(CultureInfo.InvariantCulture, $"  - [{issue.Code}] {issue.Message}");
-            }
-
+            await AuditAsync(svgPath).ConfigureAwait(false);
             items.Add(new QaSheetItem(svgPath, faviconPath));
+        }
+
+        if (faviconPath is not null && !string.Equals(faviconPath, svgPaths[0], StringComparison.Ordinal))
+        {
+            await AuditAsync(faviconPath).ConfigureAwait(false);
         }
 
         var useAuthoritative = command.Authoritative || command.Chromium is not null;

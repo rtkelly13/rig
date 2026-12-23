@@ -68,4 +68,20 @@ public sealed class LineageTests
         Assert.Throws<KeyNotFoundException>(() => baseGraph.WithDecision("nope", NodeStatus.Discarded));
         Assert.Throws<KeyNotFoundException>(() => baseGraph.AncestorLineage("nope"));
     }
+
+    [Fact]
+    public void Visualizer_never_places_graph_values_in_markup()
+    {
+        const string hostile = "<img src=x onerror=alert(1)>";
+        var graph = LineageGraph.Create(hostile, hostile)
+            .WithNode(new LineageNode("a", hostile, hostile, hostile, DecisionReason: hostile));
+
+        var html = LineageVisualizer.RenderHtml(graph);
+
+        Assert.DoesNotContain(hostile, html, StringComparison.Ordinal);
+        // The page may assign innerHTML only from its own constants and counters, never from a node.
+        Assert.DoesNotContain("${n.label}</", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("el.innerHTML", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("insp.innerHTML", html, StringComparison.Ordinal);
+    }
 }

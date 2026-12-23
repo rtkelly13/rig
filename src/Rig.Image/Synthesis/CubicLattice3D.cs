@@ -282,38 +282,62 @@ public sealed class CubicLattice3D
         return expanded;
     }
 
-    /// <summary>Exports the exterior surface of this lattice as a manifold Wavefront <c>.obj</c> mesh.</summary>
+    /// <summary>
+    /// Exports the exterior surface of this lattice as a manifold Wavefront <c>.obj</c> mesh. Where the surface only
+    /// touches itself at a point, each fan of faces gets its own copy of that vertex, so every vertex link is one cycle.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Two voxels touch along an edge only, which no vertex split can make printable.</exception>
     public string ExportObj(string headerComment = "Rig.Image.Synthesis CubicLattice3D manifold mesh")
     {
-        var vertexIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-        var vertices = new List<Vec3>();
-        var faces = new List<int[]>();
-
+        var faces = new List<VoxelCoord[]>();
         foreach (var v in _voxels.OrderBy(c => c.U).ThenBy(c => c.V).ThenBy(c => c.W))
         {
             foreach (var (_, dx, dy, dz, _, corners) in FaceDefs)
             {
-                if (_voxels.Contains(new VoxelCoord(v.U + dx, v.V + dy, v.W + dz)))
+                if (!_voxels.Contains(new VoxelCoord(v.U + dx, v.V + dy, v.W + dz)))
+                {
+                    faces.Add(Array.ConvertAll(corners, c => new VoxelCoord(v.U + (int)c.X, v.V + (int)c.Y, v.W + (int)c.Z)));
+                }
+            }
+        }
+
+        var facesByEdge = FacesByEdge(faces);
+        var vertices = new List<Vec3>();
+        var indices = new int[faces.Count][];
+        for (var f = 0; f < faces.Count; f++)
+        {
+            indices[f] = new int[4];
+        }
+
+        var pending = new Stack<int>();
+        for (var f = 0; f < faces.Count; f++)
+        {
+            for (var c = 0; c < 4; c++)
+            {
+                if (indices[f][c] != 0)
                 {
                     continue;
                 }
 
-                var idxs = new int[4];
-                for (var i = 0; i < 4; i++)
+                // One vertex per fan: walk across the edges that meet at this point, claiming each face on the way round.
+                var point = faces[f][c];
+                vertices.Add(ToWorld(new Vec3(point.U, point.V, point.W)));
+                pending.Push(f);
+                while (pending.TryPop(out var face))
                 {
-                    var wp = ToWorld(new Vec3(v.U + corners[i].X, v.V + corners[i].Y, v.W + corners[i].Z));
-                    var key = string.Create(CultureInfo.InvariantCulture, $"{wp.X:F4},{wp.Y:F4},{wp.Z:F4}");
-                    if (!vertexIndex.TryGetValue(key, out var idx))
+                    var corner = Array.IndexOf(faces[face], point);
+                    if (indices[face][corner] != 0)
                     {
-                        vertices.Add(wp);
-                        idx = vertices.Count;
-                        vertexIndex[key] = idx;
+                        continue;
                     }
 
-                    idxs[i] = idx;
+                    indices[face][corner] = vertices.Count;
+                    foreach (var neighbour in new[] { faces[face][(corner + 1) % 4], faces[face][(corner + 3) % 4] })
+                    {
+                        var (first, second) = facesByEdge[EdgeKey(point, neighbour)];
+                        pending.Push(first == face ? second : first);
+                    }
                 }
-
-                faces.Add(idxs);
             }
         }
 
@@ -324,7 +348,7 @@ public sealed class CubicLattice3D
             sb.Append(CultureInfo.InvariantCulture, $"v {v.X:F4} {v.Y:F4} {v.Z:F4}\n");
         }
 
-        foreach (var f in faces)
+        foreach (var f in indices)
         {
             sb.Append(CultureInfo.InvariantCulture, $"f {f[0]} {f[1]} {f[2]} {f[3]}\n");
         }
@@ -509,6 +533,35 @@ public sealed class CubicLattice3D
 
         return SvgCanvas.EmitSuite(polygons, gradients, backdrop, objMesh: ExportObj());
     }
+
+    private static Dictionary<(VoxelCoord A, VoxelCoord B), (int First, int Second)> FacesByEdge(List<VoxelCoord[]> faces)
+    {
+        var byEdge = new Dictionary<(VoxelCoord A, VoxelCoord B), (int First, int Second)>();
+        for (var f = 0; f < faces.Count; f++)
+        {
+            for (var c = 0; c < 4; c++)
+            {
+                var edge = EdgeKey(faces[f][c], faces[f][(c + 1) % 4]);
+                if (!byEdge.TryGetValue(edge, out var pair))
+                {
+                    byEdge[edge] = (f, -1);
+                }
+                else if (pair.Second < 0)
+                {
+                    byEdge[edge] = (pair.First, f);
+                }
+                else
+                {
+                    throw new InvalidOperationException($"3D lattice is not manifold: voxels touch only along the edge {edge.A} to {edge.B}");
+                }
+            }
+        }
+
+        return byEdge;
+    }
+
+    private static (VoxelCoord A, VoxelCoord B) EdgeKey(VoxelCoord a, VoxelCoord b) =>
+        (a.U, a.V, a.W).CompareTo((b.U, b.V, b.W)) <= 0 ? (a, b) : (b, a);
 
     private Vec3 ToWorld(Vec3 latticePt) => latticePt - _centroid;
 

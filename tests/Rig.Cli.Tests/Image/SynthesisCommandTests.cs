@@ -104,6 +104,35 @@ public sealed class SynthesisCommandTests : IDisposable
         Assert.Contains("Error: no chromium", _err.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("assets")]
+    [InlineData("assets/test-synth")]
+    [InlineData("tools/image-drift/src/image_drift/builder_assets/x")]
+    public async Task Synth_refuses_to_write_into_the_brand_asset_trees(string relative)
+    {
+        var outDir = Path.Combine(_temp.Path, relative);
+
+        Assert.Equal(2, await Run("image", "synth", "--preset", "lake-parquet-pinwheel", "--out-dir", outDir));
+
+        Assert.Contains("only through promotion", _err.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(outDir));
+    }
+
+    [Fact]
+    public async Task QaSheet_audits_a_separate_favicon_under_strict_mode()
+    {
+        var suite = BrandPresets.BuildLakeParquetPinwheel();
+        var mark = Path.Combine(_temp.Path, "mark.svg");
+        var favicon = Path.Combine(_temp.Path, "favicon.svg");
+        await File.WriteAllTextAsync(mark, suite.TransparentSvg, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(favicon, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"><rect width=\"32\" height=\"32\" fill=\"#fff\"/></svg>", TestContext.Current.CancellationToken);
+
+        var exit = await Run("image", "qa-sheet", "--svg", mark, "--favicon", favicon, "--out", Path.Combine(_temp.Path, "qa.png"), "--expect-transparent", "--strict");
+
+        Assert.Equal(1, exit);
+        Assert.Contains("SVG_AUDIT: favicon.svg", _out.ToString(), StringComparison.Ordinal);
+    }
+
     private Task<int> Run(params string[] args)
     {
         var host = new ImageHost(_temp.Path, _temp.Path, _authoritative, _fast);

@@ -87,7 +87,7 @@ public static class LineageVisualizer
   .stats { display: flex; gap: 10px; font-size: 11.5px; color: #94a3b8; }
   .stat b { color: #f8fafc; }
   .workspace { flex: 1; display: grid; grid-template-columns: 1fr 330px; min-height: 0; }
-  @media (max-width: 960px) { .workspace { grid-template-columns: 1fr; } .inspector { display: none; } }
+  @media (max-width: 960px) { .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .inspector { border-left: 0; border-top: 1px solid #1e293b; } }
   .viewport { position: relative; overflow: auto; background: radial-gradient(circle at 20px 20px, #162130 1px, transparent 1px) 0 0 / 24px 24px #090e15; padding: 28px; }
   .stage { position: relative; min-width: 100%; min-height: 100%; }
   svg.links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
@@ -95,6 +95,7 @@ public static class LineageVisualizer
   .layer-label { position: absolute; top: 4px; left: 10px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.09em; color: #64748b; font-weight: 700; }
   .node { position: absolute; width: 224px; background: #111a26; border: 1.5px solid #243347; border-radius: 12px; overflow: hidden; cursor: pointer; transition: transform 0.14s ease, border-color 0.14s ease, opacity 0.18s ease; }
   .node:hover { transform: translateY(-2px); border-color: #64748b; }
+  .node:focus-visible { outline: 2px solid #f8fafc; outline-offset: 3px; }
   .node.selected { box-shadow: 0 0 0 2px #38bdf8, 0 12px 28px rgba(0,0,0,0.45); border-color: #38bdf8; }
   .node.status-promoted { border-color: #fb923c; box-shadow: 0 0 0 1px rgba(251,146,60,0.35), 0 10px 24px rgba(234,88,12,0.18); }
   .node.status-kept { border-color: #34d399; box-shadow: 0 0 0 1px rgba(52,211,153,0.3); }
@@ -157,6 +158,29 @@ let showDiscarded = true;
 let winningOnly = false;
 let whiteThumbs = false;
 let selectedId = null;
+
+// Builds DOM nodes; graph values only ever become text or attributes, never markup.
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, v));
+  children.flat().forEach(c => { if (c !== null && c !== undefined) el.append(c); });
+  return el;
+}
+
+function preview(n) {
+  return n.assetPath
+    ? h('img', { src: n.assetPath, alt: n.label || '' })
+    : h('span', { class: 'placeholder' }, 'no asset');
+}
+
+function select(id) {
+  selectedId = (selectedId === id) ? null : id;
+  render();
+  renderInspector();
+  // render() rebuilds the cards, so put keyboard focus back on the one that was activated.
+  const card = [...document.querySelectorAll('.node')].find(el => el.dataset.id === id);
+  if (card) card.focus({ preventScroll: true });
+}
 
 function computeStats() {
   const counts = { total: DATA.nodes.length, promoted: 0, kept: 0, discarded: 0 };
@@ -262,21 +286,26 @@ function render() {
     el.className = `node status-${n.status}${dim}${sel}`;
     el.style.left = p.x + 'px';
     el.style.top = p.y + 'px';
-    const scoreHtml = n.scores
-      ? Object.entries(n.scores).slice(0, 3).map(([k, v]) => `<span class="score-chip">${k}:${v}</span>`).join('')
-      : '';
-    el.innerHTML = `
-      <div class="thumb${whiteThumbs ? ' light' : ''}">
-        ${n.assetPath ? `<img src="${n.assetPath}" alt="${n.label}" />` : `<span class="placeholder">no asset</span>`}
-        <span class="pill ${n.status}">${n.status}</span>
-      </div>
-      <div class="card-body">
-        <div class="card-gen">${n.generator}</div>
-        <div class="card-title">${n.label}</div>
-        <p class="card-reason">${n.reason || '&nbsp;'}</p>
-        ${scoreHtml ? `<div class="score-row">${scoreHtml}</div>` : ''}
-      </div>`;
-    el.onclick = () => { selectedId = (selectedId === n.id) ? null : n.id; render(); renderInspector(); };
+    el.dataset.id = n.id;
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-pressed', String(selectedId === n.id));
+    el.setAttribute('aria-label', `${n.label} (${n.status})`);
+    const chips = Object.entries(n.scores || {}).slice(0, 3)
+      .map(([k, v]) => h('span', { class: 'score-chip' }, `${k}:${v}`));
+    el.append(
+      h('div', { class: whiteThumbs ? 'thumb light' : 'thumb' },
+        preview(n),
+        h('span', { class: `pill ${n.status}` }, n.status)),
+      h('div', { class: 'card-body' },
+        h('div', { class: 'card-gen' }, n.generator),
+        h('div', { class: 'card-title' }, n.label),
+        h('p', { class: 'card-reason' }, n.reason || '\u00a0'),
+        chips.length ? h('div', { class: 'score-row' }, chips) : null));
+    el.onclick = () => select(n.id);
+    el.onkeydown = ev => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); select(n.id); }
+    };
     stage.appendChild(el);
   });
 }
@@ -285,23 +314,26 @@ function renderInspector() {
   const insp = document.getElementById('inspector');
   const n = DATA.nodes.find(x => x.id === selectedId);
   if (!n) {
-    insp.innerHTML = `<h2>Node Inspector</h2><p style="font-size:12.5px;color:#94a3b8;margin:0;">Click any node to highlight its ancestor trajectory and inspect its decision critique, parameters, and reward scores.</p>`;
+    insp.replaceChildren(
+      h('h2', null, 'Node Inspector'),
+      h('p', { style: 'font-size:12.5px;color:#94a3b8;margin:0;' }, 'Select any node to highlight its ancestor trajectory and inspect its decision critique, parameters, and reward scores.'));
     return;
   }
-  const scoreRows = n.scores ? Object.entries(n.scores).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') : '';
-  const paramRows = n.parameters ? Object.entries(n.parameters).map(([k, v]) => `<tr><td>${k}</td><td><code>${v}</code></td></tr>`).join('') : '';
-  insp.innerHTML = `
-    <h2>${n.label}</h2>
-    <div class="insp-preview${whiteThumbs ? ' light' : ''}">${n.assetPath ? `<img src="${n.assetPath}" alt="${n.label}" />` : '<span class="placeholder">no asset</span>'}</div>
-    <div class="reason-box"><strong>Decision (${n.status}):</strong><br/>${n.reason || 'No critique recorded yet.'}</div>
-    <table class="kv">
-      <tr><td>ID</td><td><code>${n.id}</code></td></tr>
-      <tr><td>Layer</td><td>Generation ${n.layer}</td></tr>
-      <tr><td>Generator</td><td>${n.generator}</td></tr>
-      ${n.assetPath ? `<tr><td>Asset</td><td><code>${n.assetPath}</code></td></tr>` : ''}
-      ${scoreRows}
-      ${paramRows}
-    </table>`;
+  const row = (key, value, code) => h('tr', null, h('td', null, key), h('td', null, code ? h('code', null, value) : value));
+  insp.replaceChildren(
+    h('h2', null, n.label),
+    h('div', { class: whiteThumbs ? 'insp-preview light' : 'insp-preview' }, preview(n)),
+    h('div', { class: 'reason-box' },
+      h('strong', null, `Decision (${n.status}):`),
+      h('br'),
+      n.reason || 'No critique recorded yet.'),
+    h('table', { class: 'kv' },
+      row('ID', n.id, true),
+      row('Layer', `Generation ${n.layer}`),
+      row('Generator', n.generator),
+      n.assetPath ? row('Asset', n.assetPath, true) : null,
+      Object.entries(n.scores || {}).map(([k, v]) => row(k, String(v))),
+      Object.entries(n.parameters || {}).map(([k, v]) => row(k, v, true))));
 }
 
 function toggleDiscarded() {
