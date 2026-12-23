@@ -92,9 +92,21 @@ public sealed class CodeRootTests
         Assert.Equal(Path.Combine(Path.GetFullPath(home.Path), "Work"), CodeRoot.FromCheckout(checkout));
     }
 
+    [Fact]
+    public void A_worktree_beside_the_checkout_implies_the_same_root()
+    {
+        using var start = new TempDir();
+        using var home = new TempDir();
+        home.Folder("code");
+        var worktree = Path.Join(WorktreeHome.For(home.Folder("Work/personal/rig")), "factory-daily");
+
+        Assert.Equal(Path.Combine(Path.GetFullPath(home.Path), "Work"), CodeRoot.Resolve(null, start.Path, home.Path, worktree));
+    }
+
     [Theory]
     [InlineData("rig")]
     [InlineData("elsewhere/rig")]
+    [InlineData("elsewhere/.worktrees/rig/x")]
     public void A_checkout_outside_a_personal_folder_implies_nothing(string under)
     {
         using var home = new TempDir();
