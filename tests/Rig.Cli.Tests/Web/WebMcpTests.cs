@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Rig.Core.Tests;
 
 namespace Rig.Cli.Tests.Web;
 
@@ -7,8 +8,15 @@ namespace Rig.Cli.Tests.Web;
 public sealed class WebMcpTests
 {
     [Fact]
-    public async Task Stdio_answers_initialize_and_lists_the_eleven_tools()
+    public async Task Stdio_answers_initialize_lists_all_tools_and_serves_skills_from_skills_dir()
     {
+        using var skillsDir = new TempDir();
+        Directory.CreateDirectory(Path.Join(skillsDir.Path, "demo-skill"));
+        await File.WriteAllTextAsync(
+            Path.Join(skillsDir.Path, "demo-skill", "SKILL.md"),
+            "---\nname: demo-skill\ndescription: Stdio discovery test.\n---\n# Demo\nLoaded over stdio.",
+            TestContext.Current.CancellationToken);
+
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardInput = true,
@@ -19,6 +27,8 @@ public sealed class WebMcpTests
         start.ArgumentList.Add(Path.Join(AppContext.BaseDirectory, "rig.dll"));
         start.ArgumentList.Add("web");
         start.ArgumentList.Add("mcp");
+        start.ArgumentList.Add("--skills-dir");
+        start.ArgumentList.Add(skillsDir.Path);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
 
         await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""");
@@ -29,14 +39,20 @@ public sealed class WebMcpTests
         await process.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
         var listed = await ReadAsync(process, id: 2, TestContext.Current.CancellationToken);
 
+        await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_skill","arguments":{"name":"demo-skill"}}}""");
+        await process.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
+        var read = await ReadAsync(process, id: 3, TestContext.Current.CancellationToken);
+
         process.StandardInput.Close();
         await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal("rig-ops", (string?)initialized["result"]!["serverInfo"]!["name"]);
         Assert.Equal(
-            "apply_trim, attention, decisions, disk_usage, list_jobs, list_runs, list_traces, run_output, start_run, telemetry_status, trim_candidates",
+            "apply_trim, attention, decisions, disk_usage, list_jobs, list_runs, list_skills, list_traces, read_skill, run_output, search_skills, start_run, telemetry_status, trim_candidates",
             string.Join(", ", listed["result"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).Order(StringComparer.Ordinal)));
+        var content = read["result"]!["content"]![0]!["text"]!.ToString();
+        Assert.Contains("Loaded over stdio.", content, StringComparison.Ordinal);
         Assert.Equal(0, process.ExitCode);
         Assert.True(string.IsNullOrWhiteSpace(error), error);
     }

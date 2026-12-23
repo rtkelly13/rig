@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Rig.Web;
 
 /// <summary>Where the web host listens and the files and state it serves.</summary>
@@ -16,6 +18,7 @@ namespace Rig.Web;
 /// <param name="TracesDir">This checkout's own <c>temp/traces/sdk</c>, one of the roots telemetry reads.</param>
 /// <param name="C4StaticDir">The C4 viewer's page and static files (<c>/c4/</c>).</param>
 /// <param name="C4SampleBundle">The sample C4 bundle the viewer opens first; its siblings are offered too. Empty when the checkout has no <c>experiments/</c>.</param>
+/// <param name="SkillsDirs">Folders scanned for <c>SKILL.md</c> documents served over MCP; null defaults to the vault skill library under <paramref name="EstateRoot"/>.</param>
 public sealed record WebHostSettings(
     string Host,
     int Port,
@@ -31,15 +34,24 @@ public sealed record WebHostSettings(
     string TracesDir,
     string CodeRoot = "",
     string C4StaticDir = "",
-    string C4SampleBundle = "")
+    string C4SampleBundle = "",
+    IReadOnlyList<string>? SkillsDirs = null)
 {
     /// <summary>The code root, falling back to the parent of EstateRoot if empty.</summary>
     public string EffectiveCodeRoot => string.IsNullOrEmpty(CodeRoot) ? (Path.GetDirectoryName(EstateRoot) ?? "") : CodeRoot;
+
     /// <summary>The production dashboard's port.</summary>
     public const int ProductionPort = 8090;
 
     /// <summary>The preview dashboard's port, used when <c>--preview</c> is given without a port.</summary>
     public const int PreviewPort = 8091;
+
+    /// <summary>The dedicated HTTP MCP service's port (<c>rig tools install mcp</c>).</summary>
+    public const int McpPort = 8092;
+
+    /// <summary>The streamable HTTP MCP endpoint URL for <paramref name="port"/>.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1055", Justification = "Compared and passed to agent CLIs as text, matching KnowledgeServer.McpUrl.")]
+    public static string McpUrl(int port = McpPort) => $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}/api/mcp";
 
     /// <summary>What <c>/api/status</c> calls the environment.</summary>
     public string Environment => IsPreview ? "PREVIEW" : "PROD";

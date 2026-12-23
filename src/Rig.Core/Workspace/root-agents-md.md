@@ -41,17 +41,22 @@ and coding standards live in each child repository's localized `AGENTS.md`.
 5. **Domain Skills Live in the Vault, Not in Context**: Only ~33 *harness* skills (review, TDD,
    debugging, plans, worktrees, writing) are loaded. Guidance for **.NET/EF Core, Redis,
    Elasticsearch, OpenTelemetry, Postgres/MySQL, React, Tailwind, SEO, Vercel and Obsidian** is
-   **not** loaded — it lives in the vault's OpenKnowledge library, uninstalled by design. Before
-   answering a question in one of those areas from memory, check the library first:
+   **not** loaded — it lives in the vault's skill library (`obsidian-vault/.agents/skills/`),
+   uninstalled by design, and is served by Rig's native .NET MCP server (`rig-ops`, hosted by
+   `rig web` at `/api/mcp` or over stdio via `rig web mcp`). Before answering a question in one of
+   those areas from memory, check the library first:
 
    ```
-   mcp__open-knowledge__skills({ cwd: "/Users/ryankelly/code/personal/obsidian-vault" })
-   mcp__open-knowledge__skills({ cwd: "/Users/ryankelly/code/personal/obsidian-vault", name: "efcore-patterns" })
+   mcp__rig-ops__list_skills()
+   mcp__rig-ops__search_skills({ query: "efcore" })
+   mcp__rig-ops__read_skill({ name: "efcore-patterns" })
+   mcp__rig-ops__read_skill({ name: "efcore-patterns", reference: "references/..." })
    ```
 
-   List, then read the one that matches. The library always comes from the vault's **main checkout**,
-   even inside a vault worktree: the one shared OpenKnowledge server is bound to it and does not
-   serve other roots. Load a worktree's copy only when asked to, by reading
-   `<worktree>/.agents/skills/<name>/SKILL.md` directly. Do not re-derive guidance a skill already covers, and do
-   not re-add a domain skill to `shared-utilities` to make it reachable — see
+   Search or list, then read the skill (and any companion reference files it lists) that matches.
+   The library defaults to the vault's **main checkout** (`obsidian-vault/.agents/skills/`), even
+   inside a vault worktree (override with `--skills-dir` or `RIG_SKILLS_DIRS`). Load a worktree's
+   copy only when asked to, by reading `<worktree>/.agents/skills/<name>/SKILL.md` directly. Do not
+   re-derive guidance a skill already covers, and do not re-add a domain skill to `shared-utilities`
+   to make it reachable — see
    `shared-utilities/docs/adr/0019-skills-split-between-harness-baseline-and-vault-library.md`.
