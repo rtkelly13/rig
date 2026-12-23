@@ -281,12 +281,141 @@ public sealed class SessionTriageTests : IDisposable
         Assert.Contains("became dirty", applied[1].Detail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Judge_and_Apply_fail_closed_when_git_inspection_fails_or_path_vanishes()
+    {
+        var missingPath = Path.Join(_temp.Path, "gone-wt");
+        var statusFailPath = _temp.Folder("status-fail");
+        var revFailPath = _temp.Folder("rev-fail");
+        var proc = new FakeProc()
+            .AnswerIn(statusFailPath, new Ran(128, string.Empty, "not a git repo"), "git", "status")
+            .AnswerIn(statusFailPath, new Ran(0, string.Empty, string.Empty), "git", "show-ref")
+            .AnswerIn(statusFailPath, new Ran(0, "0\n", string.Empty), "git", "rev-list")
+            .AnswerIn(revFailPath, new Ran(0, string.Empty, string.Empty), "git", "status")
+            .AnswerIn(revFailPath, new Ran(0, string.Empty, string.Empty), "git", "show-ref")
+            .AnswerIn(revFailPath, new Ran(128, string.Empty, "bad rev"), "git", "rev-list");
+
+        Assert.StartsWith("git-status-failed", SessionTriage.Judge(Session(dirtyFiles: null), Target(), new SessionTriagePolicy()).Reason, StringComparison.Ordinal);
+        Assert.StartsWith("git-rev-list-failed", SessionTriage.Judge(Session(dirtyFiles: 0, unpushed: null, hasRemoteBranch: true), Target(), new SessionTriagePolicy()).Reason, StringComparison.Ordinal);
+
+        var bridge = new FakeSessionBridge();
+        var offload = new SessionOffload(bridge, new Git(proc, _temp.Path));
+        SessionDecision[] plan =
+        [
+            new(Session(displayName: "gone", path: missingPath), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "bad-status", path: statusFailPath), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "bad-rev", path: revFailPath), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+        ];
+
+        var applied = await offload.ApplyAsync(plan, removeLocal: true, Token);
+
+        Assert.Equal("skipped", applied[0].Outcome);
+        Assert.Equal("failed", applied[1].Outcome);
+        Assert.Contains("git status failed", applied[1].Detail, StringComparison.Ordinal);
+        Assert.Equal("failed", applied[2].Outcome);
+        Assert.Contains("git rev-list failed", applied[2].Detail, StringComparison.Ordinal);
+        Assert.Empty(bridge.CreatedNames);
+        Assert.Empty(bridge.RemovedLocalIds);
+    }
+
+    [Fact]
+    public async Task EnrichGitStateAsync_counts_commits_ahead_of_destination_origin_branch()
+    {
+        var wtPath = _temp.Folder("behind-origin");
+        var proc = new FakeProc()
+            .AnswerIn(wtPath, new Ran(0, string.Empty, string.Empty), "git", "status")
+            .AnswerIn(wtPath, new Ran(0, string.Empty, string.Empty), "git", "show-ref", "--verify", "--quiet", "refs/remotes/origin/rtkelly13/feat")
+            .AnswerIn(wtPath, new Ran(0, "3\n", string.Empty), "git", "rev-list", "--count", "refs/remotes/origin/rtkelly13/feat..HEAD");
+
+        var offload = new SessionOffload(new FakeSessionBridge(), new Git(proc, _temp.Path));
+        LocalSessionSnapshot[] input =
+        [
+            Session(repo: "Proofmark", branch: "rtkelly13/feat", path: wtPath, dirtyFiles: null, unpushed: null, hasRemoteBranch: false),
+            Session(repo: "rig", branch: "rtkelly13/skip-me", path: wtPath),
+        ];
+
+        var enriched = await offload.EnrichGitStateAsync(input, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Proofmark" }, new SessionTriagePolicy(), Token);
+
+        var only = Assert.Single(enriched);
+        Assert.True(only.HasRemoteBranch);
+        Assert.Equal(3, only.UnpushedCommits);
+        Assert.Equal(SessionTriage.PushThenMove, SessionTriage.Judge(only, Target(), new SessionTriagePolicy()).Verdict);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_reports_push_create_working_and_remove_local_outcomes()
+    {
+        var pushFail = _temp.Folder("push-fail");
+        var createFail = _temp.Folder("create-fail");
+        var workingPath = _temp.Folder("working-wt");
+        var removeFail = _temp.Folder("remove-fail");
+        var proc = new FakeProc();
+        foreach (var path in new[] { pushFail, createFail, workingPath, removeFail })
+        {
+            _ = proc
+                .AnswerIn(path, new Ran(0, string.Empty, string.Empty), "git", "status")
+                .AnswerIn(path, new Ran(0, string.Empty, string.Empty), "git", "show-ref")
+                .AnswerIn(path, new Ran(0, "0\n", string.Empty), "git", "rev-list");
+        }
+
+        _ = proc.AnswerIn(pushFail, new Ran(1, string.Empty, "rejected"), "git", "push");
+
+        var bridge = new FakeSessionBridge { FailCreateFor = "create-fail", FailRemoveFor = $"id::{removeFail}" };
+        var offload = new SessionOffload(bridge, new Git(proc, _temp.Path));
+        SessionDecision[] plan =
+        [
+            new(Session(displayName: "push-fail", path: pushFail, unpushed: 1), SessionTriage.PushThenMove, "push", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "create-fail", path: createFail), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "working-wt", path: workingPath, status: "working"), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "remove-fail", path: removeFail), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "kept-item", path: workingPath), SessionTriage.Keep, "dirty"),
+        ];
+
+        var applied = await offload.ApplyAsync(plan, removeLocal: true, Token);
+
+        Assert.Equal("failed", applied[0].Outcome);
+        Assert.Contains("git push failed", applied[0].Detail, StringComparison.Ordinal);
+        Assert.Equal("failed", applied[1].Outcome);
+        Assert.Equal("moved", applied[2].Outcome);
+        Assert.Contains("working", applied[2].Detail, StringComparison.Ordinal);
+        Assert.Equal("moved", applied[3].Outcome);
+        Assert.Contains("local removal failed", applied[3].Detail, StringComparison.Ordinal);
+        Assert.Null(applied[4].Outcome);
+    }
+
+    [Fact]
+    public async Task OrcaSessionCli_creates_removes_resolves_executable_and_rejects_bad_json()
+    {
+        Assert.Equal("/custom/orca", OrcaSessionCli.ResolveExecutable(k => k == "ORCA_CLI_COMMAND" ? "/custom/orca" : null));
+
+        var proc = new FakeProc()
+            .Answer(new Ran(0, """{"ok": true, "result": {"worktree": {"id": "r1::/remote/wt"}, "launch": {"outcome": {"handle": "term_1"}}}}""", string.Empty), "orca", "worktree", "create")
+            .Answer(new Ran(0, """{"ok": true, "result": {"removed": true}}""", string.Empty), "orca", "worktree", "rm");
+        var cli = new OrcaSessionCli(proc, "orca");
+
+        var created = await cli.CreateRemoteWorktreeAsync("100.66.13.122", "r1", "wt", "feat", "origin/feat", 42, "codex", "Go", Token);
+        Assert.Equal("r1::/remote/wt", created.WorktreeId);
+        Assert.Equal("term_1", created.AgentHandle);
+        Assert.True(await cli.RemoveLocalWorktreeAsync("r1::/local/wt", Token));
+
+        var badJson = new OrcaSessionCli(new FakeProc().Answer(new Ran(0, "{bad", string.Empty), "orca"), "orca");
+        _ = await Assert.ThrowsAsync<Rig.Core.Orca.OrcaUnavailableException>(() => badJson.ListEnvironmentsAsync(Token));
+
+        var notOk = new OrcaSessionCli(new FakeProc().Answer(new Ran(1, """{"ok": false, "error": {"message": "offline"}}""", string.Empty), "orca"), "orca");
+        _ = await Assert.ThrowsAsync<Rig.Core.Orca.OrcaUnavailableException>(() => notOk.ListEnvironmentsAsync(Token));
+
+        var empty = new OrcaSessionCli(new FakeProc().Answer(new Ran(1, string.Empty, "boom"), "orca"), "orca");
+        _ = await Assert.ThrowsAsync<Rig.Core.Orca.OrcaUnavailableException>(() => empty.ListEnvironmentsAsync(Token));
+    }
+
     private static string JsonEscape(string path) => JsonValue.Create(path)!.ToJsonString().Trim('"');
 
     private sealed class FakeSessionBridge : IOrcaSessionBridge
     {
         public List<string> CreatedNames { get; } = [];
         public List<string> RemovedLocalIds { get; } = [];
+        public string? FailCreateFor { get; init; }
+        public string? FailRemoveFor { get; init; }
 
         public Task<IReadOnlyList<PairedEnvironment>> ListEnvironmentsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<PairedEnvironment>>([]);
@@ -300,12 +429,22 @@ public sealed class SessionTriageTests : IDisposable
         public Task<RemoteWorktreeCreated> CreateRemoteWorktreeAsync(
             string environment, string repoId, string name, string branch, string baseBranch, int? prNumber, string? agent, string? prompt, CancellationToken cancellationToken = default)
         {
+            if (name == FailCreateFor)
+            {
+                throw new Rig.Core.Orca.OrcaUnavailableException("remote failed");
+            }
+
             CreatedNames.Add(name);
             return Task.FromResult(new RemoteWorktreeCreated($"remote::{name}", "orca_session_id:abc"));
         }
 
         public Task<bool> RemoveLocalWorktreeAsync(string worktreeId, CancellationToken cancellationToken = default)
         {
+            if (worktreeId == FailRemoveFor)
+            {
+                throw new Rig.Core.Orca.OrcaUnavailableException("nested worktree");
+            }
+
             RemovedLocalIds.Add(worktreeId);
             return Task.FromResult(true);
         }

@@ -146,6 +146,7 @@
     {"Id": "cs:estate prune-caches","Capability": "estate prune-caches","Owner": "cs:estate prune-caches","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:estate reclaim","Capability": "estate reclaim","Owner": "cs:estate reclaim","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:estate risk","Capability": "estate risk","Owner": "cs:estate risk","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:estate sessions","Capability": "estate sessions","Owner": "cs:estate sessions","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:estate shelve","Capability": "estate shelve","Owner": "cs:estate shelve","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:estate shelved","Capability": "estate shelved","Owner": "cs:estate shelved","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:estate sync","Capability": "estate sync","Owner": "cs:estate sync","Platforms": ["linux","macos","windows"],"AliasTo": null},

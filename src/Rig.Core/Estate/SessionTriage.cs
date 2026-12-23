@@ -319,12 +319,32 @@ public static class SessionTriage
             return new SessionDecision(session, Remove, "local folder missing; remove via `rig estate orca-worktrees --all --apply`");
         }
 
-        if (session.DirtyFiles is > 0)
+        if (session.DirtyFiles is null)
+        {
+            return new SessionDecision(
+                session,
+                Keep,
+                "git-status-failed (could not verify working tree cleanliness)",
+                TargetEnvironment: target.Environment,
+                TargetRepoId: remoteRepo.Id);
+        }
+
+        if (session.DirtyFiles > 0)
         {
             return new SessionDecision(
                 session,
                 Keep,
                 $"dirty ({session.DirtyFiles} uncommitted file(s) — commit or shelve before moving)",
+                TargetEnvironment: target.Environment,
+                TargetRepoId: remoteRepo.Id);
+        }
+
+        if (session.HasRemoteBranch && session.UnpushedCommits is null)
+        {
+            return new SessionDecision(
+                session,
+                Keep,
+                "git-rev-list-failed (could not verify commits ahead of origin branch)",
                 TargetEnvironment: target.Environment,
                 TargetRepoId: remoteRepo.Id);
         }
@@ -572,9 +592,24 @@ public sealed class SessionOffload(IOrcaSessionBridge bridge, Git git)
     private async Task<SessionDecision> ApplyOneAsync(SessionDecision item, bool removeLocal, CancellationToken cancellationToken)
     {
         var fresh = await InspectGitAsync(item.Session, cancellationToken).ConfigureAwait(false);
-        if (fresh.DirtyFiles is > 0)
+        if (!fresh.PathExists)
+        {
+            return item with { Outcome = "skipped", Detail = "local worktree path no longer exists" };
+        }
+
+        if (fresh.DirtyFiles is null)
+        {
+            return item with { Outcome = "failed", Detail = "git status failed; refusing to offload with unknown working tree state" };
+        }
+
+        if (fresh.DirtyFiles > 0)
         {
             return item with { Outcome = "skipped", Detail = $"worktree became dirty ({fresh.DirtyFiles} uncommitted file(s))" };
+        }
+
+        if (fresh.HasRemoteBranch && fresh.UnpushedCommits is null)
+        {
+            return item with { Outcome = "failed", Detail = "git rev-list failed; refusing to offload without verifying branch commits" };
         }
 
         if (item.Verdict == SessionTriage.PushThenMove || fresh.UnpushedCommits is > 0 || !fresh.HasRemoteBranch)
@@ -661,11 +696,6 @@ public sealed class SessionOffload(IOrcaSessionBridge bridge, Git git)
         var status = await git.RunAsync(session.Path, ["status", "--porcelain"], cancellationToken: cancellationToken).ConfigureAwait(false);
         int? dirty = status.Ok ? (status.Lines?.Count ?? 0) : null;
 
-        var revList = await git.RunAsync(session.Path, ["rev-list", "--count", "HEAD", "--not", "--remotes"], cancellationToken: cancellationToken).ConfigureAwait(false);
-        int? unpushed = revList.Ok && int.TryParse(revList.OutOrEmpty, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
-            ? count
-            : null;
-
         var hasRemote = false;
         if (!string.IsNullOrWhiteSpace(session.Branch))
         {
@@ -675,6 +705,14 @@ public sealed class SessionOffload(IOrcaSessionBridge bridge, Git git)
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             hasRemote = remoteRef.Ok;
         }
+
+        IReadOnlyList<string> revListArgs = hasRemote
+            ? ["rev-list", "--count", $"refs/remotes/origin/{session.Branch}..HEAD"]
+            : ["rev-list", "--count", "HEAD", "--not", "--remotes"];
+        var revList = await git.RunAsync(session.Path, revListArgs, cancellationToken: cancellationToken).ConfigureAwait(false);
+        int? unpushed = revList.Ok && int.TryParse(revList.OutOrEmpty, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            ? count
+            : null;
 
         return session with
         {

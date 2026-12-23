@@ -69,6 +69,64 @@ public sealed class SessionsCommandTests : IDisposable
         Assert.Contains("--to", error.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Text_table_renders_dry_run_and_apply_modes_and_reports_unreachable_orca()
+    {
+        var wtPath = _temp.Folder("pm-text");
+        var proc = new FakeProc()
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "status")
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "show-ref")
+            .Answer(new Ran(0, "0\n", string.Empty), "git", "rev-list");
+        var bridge = new StubBridge(
+            [new("env-1", "100.66.13.122")],
+            [
+                new LocalSessionSnapshot(
+                    $"repo-pm::{wtPath}", "Proofmark", "ir-astra", wtPath, "rtkelly13/ir",
+                    IsMainWorktree: false, IsArchived: false, Status: "inactive", Unread: true,
+                    LiveTerminalCount: 0, LinkedPrNumber: 155, LinkedPrState: "open", Comment: "",
+                    Agent: new LocalAgentInfo("codex", "done", "IR work", "Ready"),
+                    PathExists: true, DirtyFiles: null, UnpushedCommits: null, HasRemoteBranch: false, IsCurrentWorktree: false),
+            ],
+            new TargetHostState("100.66.13.122", [new("remote-pm", "Proofmark", "/home/ryank/Work/Proofmark")], [], [new("codex", true)]));
+        var host = new EstateHost(_temp.Path, _temp.Path, _temp.Path);
+
+        var dryOut = new StringWriter();
+        var dryErr = new StringWriter();
+        var dryExit = await new SessionsCommand(host, bridge, new Git(proc, _temp.Path), isMacOs: true, dryOut, dryErr, Rig.Core.Storage.MachineRole.Personal)
+            .Build().Parse(["--repo", "Proofmark"]).InvokeAsync(cancellationToken: Token);
+        Assert.Equal(0, dryExit);
+        Assert.Contains("source: personal", dryOut.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1 move", dryOut.ToString(), StringComparison.Ordinal);
+
+        var applyOut = new StringWriter();
+        var applyErr = new StringWriter();
+        var applyExit = await new SessionsCommand(host, bridge, new Git(proc, _temp.Path), isMacOs: true, applyOut, applyErr, Rig.Core.Storage.MachineRole.Personal)
+            .Build().Parse(["--to", "100.66.13.122", "--apply", "--remove-local"]).InvokeAsync(cancellationToken: Token);
+        Assert.Equal(0, applyExit);
+        Assert.Contains("moved-and-removed", applyOut.ToString(), StringComparison.Ordinal);
+
+        var failOut = new StringWriter();
+        var failErr = new StringWriter();
+        var failExit = await new SessionsCommand(host, new FailingBridge(), new Git(proc, _temp.Path), isMacOs: true, failOut, failErr)
+            .Build().Parse(["--to", "100.66.13.122"]).InvokeAsync(cancellationToken: Token);
+        Assert.Equal(2, failExit);
+        Assert.Contains("offline", failErr.ToString(), StringComparison.Ordinal);
+    }
+
+    private sealed class FailingBridge : IOrcaSessionBridge
+    {
+        public Task<IReadOnlyList<PairedEnvironment>> ListEnvironmentsAsync(CancellationToken cancellationToken = default) =>
+            throw new Rig.Core.Orca.OrcaUnavailableException("offline");
+        public Task<IReadOnlyList<LocalSessionSnapshot>> ListLocalSessionsAsync(string workingDirectory, CancellationToken cancellationToken = default) =>
+            throw new Rig.Core.Orca.OrcaUnavailableException("offline");
+        public Task<TargetHostState> ReadTargetHostAsync(string environment, CancellationToken cancellationToken = default) =>
+            throw new Rig.Core.Orca.OrcaUnavailableException("offline");
+        public Task<RemoteWorktreeCreated> CreateRemoteWorktreeAsync(string environment, string repoId, string name, string branch, string baseBranch, int? prNumber, string? agent, string? prompt, CancellationToken cancellationToken = default) =>
+            throw new Rig.Core.Orca.OrcaUnavailableException("offline");
+        public Task<bool> RemoveLocalWorktreeAsync(string worktreeId, CancellationToken cancellationToken = default) =>
+            throw new Rig.Core.Orca.OrcaUnavailableException("offline");
+    }
+
     private sealed class StubBridge(
         IReadOnlyList<PairedEnvironment> envs,
         IReadOnlyList<LocalSessionSnapshot> locals,
