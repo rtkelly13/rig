@@ -61,7 +61,7 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
                     return Unmeasured;
                 }
 
-                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (IsReparsePoint(entry))
                 {
                     continue;
                 }
@@ -72,7 +72,11 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
                     continue;
                 }
 
-                var size = ((FileInfo)entry).Length;
+                if (TryLength((FileInfo)entry) is not { } size)
+                {
+                    continue;
+                }
+
                 apparent += size;
                 if (apfs)
                 {
@@ -207,6 +211,30 @@ public sealed record TreeMeasure(long Apparent, long Freeable, bool HoldsCheckou
     // The defaults skip Hidden and System, and on Unix a dot-name is Hidden: `.git` and `.venv` would vanish. An
     // unlistable folder must throw, not read as empty.
     private static readonly EnumerationOptions ListOne = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
+
+    private static bool IsReparsePoint(FileSystemInfo entry)
+    {
+        try
+        {
+            return entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static long? TryLength(FileInfo file)
+    {
+        try
+        {
+            return file.Length;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>A tree's allocation, split by whether deleting the tree frees it.</summary>
