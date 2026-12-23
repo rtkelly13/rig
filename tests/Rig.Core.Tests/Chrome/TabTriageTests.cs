@@ -1,0 +1,402 @@
+using Microsoft.Data.Sqlite;
+using Rig.Core.Chrome;
+using Rig.Core.GitHub;
+using Rig.Core.Tests.Fakes;
+using Rig.Core.Tests.Otel;
+using Rig.Core.Text;
+using Rig.Core.Vault;
+
+namespace Rig.Core.Tests.Chrome;
+
+/// <summary>
+/// End-to-end unit tests for Chrome tab triage: classification, idle/open-length tracking, Chrome History &amp;
+/// Bookmarks readers, Obsidian vault URL indexing, TSV ledger export, SQLite store, and <see cref="TabTriageService"/>.
+/// </summary>
+public sealed class TabTriageTests : IDisposable
+{
+    private readonly TempDir _temp = new();
+
+    public void Dispose() => _temp.Dispose();
+
+    [Fact]
+    public void Classifier_separates_easy_closes_idle_recoverable_vault_candidates_and_protected()
+    {
+        var now = new DateTimeOffset(2026, 12, 22, 18, 0, 0, TimeSpan.Zero);
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Active Work Tab", Selected: true, Loaded: true, Mb: 250, Url: "https://linear.app/team/issue/ENG-1"),
+            new TabSpec("Meet – Daily Standup", Loaded: true, Mb: 400, Url: "https://meet.google.com/abc-defg-hij"),
+            new TabSpec("Pinned Docs", Pinned: true, Loaded: true, Mb: 120, Url: "https://docs.github.com/en"),
+            new TabSpec("New Tab", Loaded: true, Mb: 30, Url: "chrome://newtab/"),
+            new TabSpec("Sign in - Google Accounts", Loaded: true, Mb: 40, Url: "https://accounts.google.com/signin"),
+            new TabSpec(TabBrowser.PrTitle(10, "Merged PR"), Loaded: true, Mb: 100, Url: $"https://github.com/{TabBrowser.Repo}/pull/10"),
+            new TabSpec("sqlite wal mode - Google Search", Loaded: true, Mb: 90, Url: "https://www.google.com/search?q=sqlite+wal+mode"),
+            new TabSpec("fresh query - Google Search", Loaded: true, Mb: 80, Url: "https://www.google.com/search?q=fresh+query"),
+            new TabSpec("Already Saved Guide", Loaded: false, Mb: 0, Url: "https://example.com/posts/already-saved?utm_source=x"),
+            new TabSpec("Bookmarked Reference", Loaded: false, Mb: 0, Url: "https://example.com/bookmarked"),
+            new TabSpec("Deep Dive into SQLite Internals", Loaded: true, Mb: 180, Url: "https://blog.cloudflare.com/sqlite-internals-deep-dive?utm_medium=social"),
+            new TabSpec("agent-framework", Loaded: true, Mb: 150, Url: "https://github.com/coolorg/agent-framework"),
+            new TabSpec("Local App", Loaded: true, Mb: 110, Url: "http://localhost:3000/dashboard"));
+
+        var resolution = new Resolution(
+            new Dictionary<PrRef, PrState>
+            {
+                [new PrRef("acme-corp", "data-platform", 10)] = new(PrStatus.Merged),
+            },
+            [],
+            new Dictionary<string, string>());
+
+        var visits = new Dictionary<string, ChromeVisit>(StringComparer.Ordinal)
+        {
+            [UrlNormalization.Normalize("https://www.google.com/search?q=sqlite+wal+mode")] = new(now.AddHours(-2), 1),
+            [UrlNormalization.Normalize("https://www.google.com/search?q=fresh+query")] = new(now.AddMinutes(-15), 1),
+            [UrlNormalization.Normalize("https://blog.cloudflare.com/sqlite-internals-deep-dive")] = new(now.AddHours(-3), 2),
+        };
+        var bookmarks = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [UrlNormalization.Normalize("https://example.com/bookmarked")] = "Bookmarks Bar/Reading",
+        };
+        var vault = new TabVaultContext(
+            SavedUrls: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [UrlNormalization.Normalize("https://example.com/posts/already-saved")] = "Resources/Engineering/Saved.md",
+            },
+            StarredUrls: new HashSet<string>(StringComparer.Ordinal)
+            {
+                "https://github.com/coolorg/agent-framework",
+            });
+
+        var context = new TabTriageContext(
+            Now: now,
+            IdleMinutesThreshold: 60,
+            Vault: vault,
+            VisitsByProfile: new Dictionary<string, IReadOnlyDictionary<string, ChromeVisit>> { ["Profile 4"] = visits },
+            BookmarksByProfile: new Dictionary<string, IReadOnlyDictionary<string, string>> { ["Profile 4"] = bookmarks });
+
+        var plan = TabTriageClassifier.Classify(browser.Windows, resolution, context);
+
+        TriagedTab ByTitle(string title) => plan.Tabs.Single(tab => tab.Title == title);
+
+        Assert.Equal(TabBuckets.Protected, ByTitle("Active Work Tab").Bucket);
+        Assert.Equal("active", ByTitle("Active Work Tab").IdleSource);
+        Assert.Equal(0, ByTitle("Active Work Tab").IdleMinutes);
+        Assert.Equal(TabBuckets.Protected, ByTitle("Meet – Daily Standup").Bucket);
+        Assert.Equal(TabBuckets.Protected, ByTitle("Pinned Docs").Bucket);
+
+        Assert.Equal(TabBuckets.AutoClose, ByTitle("New Tab").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, ByTitle("Sign in - Google Accounts").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, ByTitle(TabBrowser.PrTitle(10, "Merged PR")).Bucket);
+        Assert.Equal(TabBuckets.AutoClose, ByTitle("sqlite wal mode - Google Search").Bucket);
+        Assert.Equal(120, ByTitle("sqlite wal mode - Google Search").IdleMinutes);
+        Assert.Equal("chrome_history", ByTitle("sqlite wal mode - Google Search").IdleSource);
+
+        // Fresh search (<60m idle) is NOT auto-closed yet.
+        Assert.Equal(TabBuckets.Review, ByTitle("fresh query - Google Search").Bucket);
+
+        // Discarded tabs already in vault or bookmarked auto-close.
+        Assert.Equal(TabBuckets.AutoClose, ByTitle("Already Saved Guide").Bucket);
+        Assert.Equal("Resources/Engineering/Saved.md", ByTitle("Already Saved Guide").VaultNote);
+        Assert.Equal(TabBuckets.AutoClose, ByTitle("Bookmarked Reference").Bucket);
+        Assert.Equal("Bookmarks Bar/Reading", ByTitle("Bookmarked Reference").BookmarkFolder);
+
+        // Vault candidates: article + starred GitHub repo, starred ranked first with suggested folders.
+        Assert.Equal(TabBuckets.VaultCandidate, ByTitle("Deep Dive into SQLite Internals").Bucket);
+        Assert.Equal("Resources/Engineering/Databases/", ByTitle("Deep Dive into SQLite Internals").SuggestedFolder);
+        Assert.Equal(TabBuckets.VaultCandidate, ByTitle("agent-framework").Bucket);
+        Assert.True(ByTitle("agent-framework").Starred);
+        Assert.Equal("Resources/Engineering/AI/Agents/", ByTitle("agent-framework").SuggestedFolder);
+        Assert.Equal("agent-framework", plan.VaultCandidates[0].Title);
+
+        // Localhost stays in review.
+        Assert.Equal(TabBuckets.Review, ByTitle("Local App").Bucket);
+        Assert.Equal("local-dev", ByTitle("Local App").Category);
+    }
+
+    [Fact]
+    public void Classifier_respects_user_keep_snooze_and_include_stale_review()
+    {
+        var now = new DateTimeOffset(2026, 12, 22, 18, 0, 0, TimeSpan.Zero);
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Old Search Kept", Loaded: false, Url: "https://www.google.com/search?q=kept"),
+            new TabSpec("Idle Unclassified", Loaded: true, Url: "https://app.customtool.io/workspace/123"),
+            new TabSpec("Localhost Idle", Loaded: false, Url: "http://localhost:5173/"));
+
+        var prior = new Dictionary<string, TabPriorState>(StringComparer.Ordinal)
+        {
+            ["Profile 4|https://google.com/search?q=kept"] = new("Profile 4|https://google.com/search?q=kept", now.AddHours(-3), null, null, TabDispositions.Kept),
+            ["Profile 4|https://app.customtool.io/workspace/123"] = new("Profile 4|https://app.customtool.io/workspace/123", now.AddHours(-2), now.AddMinutes(-90), now, null),
+        };
+
+        var withoutStale = TabTriageClassifier.Classify(
+            browser.Windows,
+            Resolution.Empty,
+            new TabTriageContext(now, IdleMinutesThreshold: 60, IncludeStaleReview: false, PriorByKey: prior));
+        Assert.Equal(TabBuckets.Review, withoutStale.Tabs[0].Bucket);
+        Assert.Equal(TabDispositions.Kept, withoutStale.Tabs[0].Disposition);
+        Assert.Equal(TabBuckets.Review, withoutStale.Tabs[1].Bucket);
+        Assert.Equal(90, withoutStale.Tabs[1].IdleMinutes);
+
+        var withStale = TabTriageClassifier.Classify(
+            browser.Windows,
+            Resolution.Empty,
+            new TabTriageContext(now, IdleMinutesThreshold: 60, IncludeStaleReview: true, PriorByKey: prior));
+        Assert.Equal(TabBuckets.Review, withStale.Tabs[0].Bucket);
+        Assert.Equal(TabBuckets.AutoClose, withStale.Tabs[1].Bucket);
+        Assert.Equal("stale-idle", withStale.Tabs[1].Category);
+        Assert.Equal(TabBuckets.Review, withStale.Tabs[2].Bucket);
+    }
+
+    [Fact]
+    public void ChromeHistory_reads_visits_and_resolves_profile_paths_across_platforms()
+    {
+        var historyPath = _temp.File("History");
+        var visitTime = new DateTimeOffset(2026, 12, 22, 15, 30, 0, TimeSpan.Zero);
+        using (var connection = new SqliteConnection($"Data Source={historyPath};Pooling=false"))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "CREATE TABLE urls (url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);"
+                + "INSERT INTO urls VALUES ('https://www.example.com/guide/?utm_source=rss', 'Guide', 4, $ts);";
+            cmd.Parameters.AddWithValue("$ts", ChromeHistory.ToChromeTimestamp(visitTime));
+            cmd.ExecuteNonQuery();
+        }
+
+        var visits = ChromeHistory.VisitsByUrl(historyPath, ["https://example.com/guide"]);
+        var key = UrlNormalization.Normalize("https://example.com/guide");
+        Assert.True(visits.TryGetValue(key, out var found));
+        Assert.Equal(visitTime, found.LastVisitAt);
+        Assert.Equal(4, found.VisitCount);
+
+        Assert.Null(ChromeHistory.FromChromeTimestamp(0));
+        Assert.EndsWith("Google/Chrome/Default/History", ChromeHistory.ProfileFilePath(_ => null, "/home/u", "Default", "History", isMacOs: true, isWindows: false)!.Replace('\\', '/'), StringComparison.Ordinal);
+        Assert.EndsWith("User Data/Profile 2/Bookmarks", ChromeHistory.ProfileFilePath(k => k == "LOCALAPPDATA" ? "C:/Users/u/AppData/Local" : null, "C:/Users/u", "Profile 2", "Bookmarks", isMacOs: false, isWindows: true)!.Replace('\\', '/'), StringComparison.Ordinal);
+        Assert.EndsWith("google-chrome/Default/History", ChromeHistory.ProfileFilePath(_ => null, "/home/u", "Default", "History", isMacOs: false, isWindows: false)!.Replace('\\', '/'), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ChromeBookmarks_and_VaultUrlIndex_extract_normalized_urls()
+    {
+        var bookmarksPath = _temp.File("Bookmarks");
+        File.WriteAllText(bookmarksPath, """
+            {
+              "roots": {
+                "bookmark_bar": {
+                  "name": "Bookmarks Bar",
+                  "type": "folder",
+                  "children": [
+                    {
+                      "name": "Reading",
+                      "type": "folder",
+                      "children": [
+                        { "name": "Article", "type": "url", "url": "https://www.example.com/read/?utm_source=test#top" }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+            """);
+        var bookmarks = ChromeBookmarks.ReadByUrl(bookmarksPath);
+        Assert.Equal("Bookmarks Bar/Reading", bookmarks["https://example.com/read"]);
+        Assert.Empty(ChromeBookmarks.ReadByUrl(Path.Join(_temp.Path, "missing")));
+
+        var vaultRoot = _temp.Folder("obsidian-vault/Vault");
+        var dataDir = _temp.Folder("obsidian-vault/data");
+        Directory.CreateDirectory(Path.Join(vaultRoot, "Resources/Tools"));
+        Directory.CreateDirectory(Path.Join(vaultRoot, "Archive"));
+        File.WriteAllText(Path.Join(vaultRoot, "Resources/Tools/Ripgrep.md"), """
+            ---
+            type: resource
+            source: https://github.com/BurntSushi/ripgrep?utm_source=hn
+            status: active
+            created: 2026-10-01
+            ---
+            See also https://docs.example.com/grep/
+            """);
+        File.WriteAllText(Path.Join(vaultRoot, "Archive/Old.md"), "https://archived.example.com/old");
+        File.WriteAllText(Path.Join(dataDir, "starred.tsv"), "2026-12-01\towner/cool-repo\thttps://github.com/owner/cool-repo\n");
+
+        var index = VaultUrlIndex.Read(vaultRoot);
+        Assert.Equal("Resources/Tools/Ripgrep.md", index.SavedUrls["https://github.com/BurntSushi/ripgrep"]);
+        Assert.Equal("Resources/Tools/Ripgrep.md", index.SavedUrls["https://docs.example.com/grep"]);
+        Assert.DoesNotContain("https://archived.example.com/old", index.SavedUrls.Keys);
+        Assert.Contains("https://github.com/owner/cool-repo", index.StarredUrls);
+    }
+
+    [Fact]
+    public async Task Service_tracks_open_length_across_refreshes_cleans_and_exports_vault_ledger()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 22, 10, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig.db");
+        var ledgerPath = Path.Join(_temp.Path, "temp", "triage", "chrome-vault-candidates.tsv");
+        var actions = new FakeChromeTabActions();
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("New Tab", Loaded: true, Mb: 20, Url: "chrome://newtab/"),
+            new TabSpec("search terms - Google Search", Loaded: true, Mb: 50, Url: "https://www.google.com/search?q=search+terms"),
+            new TabSpec("Design Systems Handbook", Loaded: true, Mb: 120, Url: "https://example.substack.com/p/design-systems-handbook?utm_source=twitter"));
+
+        var session = new ChromeSession(
+            () => browser.Windows,
+            actions,
+            new FakeChromeGroupActions(),
+            new FakeChromeSavedGroupActions(),
+            new NoChromeDesktops(),
+            () => 1000,
+            new FakePresence(),
+            static (_, _) => new Dictionary<string, string>());
+
+        var service = new TabTriageService(
+            new TabTriageStore(dbPath, clock),
+            new TabTriagePorts(
+                () => session,
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock));
+
+        // First refresh at 10:00: search tab is just seen, so not auto-closed yet.
+        var first = await service.RefreshAsync(new TabTriageOptions(GitHub: false, IdleMinutes: 60), TestContext.Current.CancellationToken);
+        Assert.Equal(3, first.Summary.OpenTabs);
+        Assert.Equal(1, first.Summary.AutoCloseCount); // New Tab only
+        Assert.Equal(1, first.Summary.VaultCandidateCount);
+
+        // Advance clock by 75 minutes and refresh again: search tab is now idle 75m and qualifies for auto-close!
+        clock.Advance(TimeSpan.FromMinutes(75));
+        var second = await service.RefreshAsync(new TabTriageOptions(GitHub: false, IdleMinutes: 60), TestContext.Current.CancellationToken);
+        Assert.Equal(2, second.Summary.AutoCloseCount);
+        var searchTab = second.Tabs.Single(t => t.Title.Contains("Google Search", StringComparison.Ordinal));
+        Assert.Equal(75, searchTab.IdleMinutes);
+        Assert.Equal(75, searchTab.OpenMinutes);
+        Assert.Equal("observed", searchTab.IdleSource);
+
+        // Dry-run clean closes nothing.
+        var dry = await service.CleanAsync(new TabTriageOptions(GitHub: false, IdleMinutes: 60), apply: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(dry.Applied);
+        Assert.Equal(2, dry.Plan.AutoCloses.Count);
+        Assert.Empty(actions.Closed);
+
+        // Apply clean closes both easy tabs.
+        var applied = await service.CleanAsync(new TabTriageOptions(GitHub: false, IdleMinutes: 60), apply: true, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(applied.Applied);
+        Assert.Equal(2, applied.ClosedCount);
+        Assert.Equal(2, actions.Closed.Count);
+
+        // Queue the Substack vault candidate and close it, exporting the vault-triage TSV ledger.
+        var vaultTab = second.Tabs.Single(t => t.Bucket == TabBuckets.VaultCandidate);
+        var actionResult = service.ApplyAction([vaultTab.TabKey], "vault_queue_and_close", "great essay");
+        Assert.Equal(1, actionResult.UpdatedCount);
+        Assert.Equal(1, actionResult.ClosedCount);
+        Assert.Equal(ledgerPath, actionResult.LedgerPath);
+        Assert.Equal(1, actionResult.LedgerRowCount);
+        Assert.True(File.Exists(ledgerPath));
+        var tsv = await File.ReadAllTextAsync(ledgerPath, TestContext.Current.CancellationToken);
+        Assert.Contains("https://example.substack.com/p/design-systems-handbook", tsv, StringComparison.Ordinal);
+        Assert.DoesNotContain("utm_source", tsv, StringComparison.Ordinal);
+        Assert.Contains("Resources/Design/", tsv, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Plan_and_apply_execute_structured_agent_decisions_with_safety_gates_and_idempotency()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig.db");
+        var ledgerPath = Path.Join(_temp.Path, "temp", "triage", "agent-ledger.tsv");
+        var actions = new FakeChromeTabActions();
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Active Tab", Selected: true, Loaded: true, Mb: 100, Url: "https://example.com/active"),
+            new TabSpec("New Tab", Loaded: true, Mb: 20, Url: "chrome://newtab/"),
+            new TabSpec("Preview hosting | Vizzly Docs", Loaded: true, Mb: 80, Url: "https://docs.vizzly.dev/features/preview-hosting/"),
+            new TabSpec("Old Localhost", Loaded: true, Mb: 50, Url: "http://localhost:8122/proofmark/"));
+
+        var session = new ChromeSession(
+            () => browser.Windows,
+            actions,
+            new FakeChromeGroupActions(),
+            new FakeChromeSavedGroupActions(),
+            new NoChromeDesktops(),
+            () => 1000,
+            new FakePresence(),
+            static (_, _) => new Dictionary<string, string>());
+
+        var service = new TabTriageService(
+            new TabTriageStore(dbPath, clock),
+            new TabTriagePorts(
+                () => session,
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock));
+
+        // 1. Read-only plan proposes close for auto_close, review (with suggested_action=vault_queue) for vault candidates.
+        var planDoc = await service.PlanAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(TabTriagePlanDocument.CurrentSchemaVersion, planDoc.SchemaVersion);
+        Assert.Equal(4, planDoc.Actions.Count);
+        Assert.Equal(TabPlanActions.Close, planDoc.Actions.Single(a => a.Title == "New Tab").Action);
+        var vizzlyPlan = planDoc.Actions.Single(a => a.Title == "Preview hosting | Vizzly Docs");
+        Assert.Equal(TabPlanActions.Review, vizzlyPlan.Action);
+        Assert.Equal(TabPlanActions.VaultQueue, vizzlyPlan.SuggestedAction);
+        Assert.False(File.Exists(dbPath)); // Plan is strictly read-only.
+
+        // 2. Agent submits a minimal URL-based JSON plan with custom folder, close on protected tab, and already-closed tab.
+        var agentJson = """
+            {
+              "actions": [
+                { "url": "https://example.com/active", "action": "close", "reason": "try closing protected" },
+                { "url": "http://localhost:8122/proofmark/", "action": "close", "reason": "stale dev server" },
+                { "url": "https://docs.vizzly.dev/features/preview-hosting/", "action": "vault_queue_and_close", "suggested_folder": "Resources/Engineering/Frontend/", "note": "Visual preview hosting" },
+                { "url": "https://already-gone.example.com/page", "action": "close" },
+                { "tab_key": "Profile 4|chrome://newtab/", "action": "review" }
+              ]
+            }
+            """;
+        var parsed = TabTriagePlanCodec.Parse(agentJson);
+
+        // Dry-run validates and previews without mutating Chrome or ledger.
+        var dry = await service.ApplyPlanAsync(parsed, dryRun: true, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(dry.DryRun);
+        Assert.Equal(1, dry.Refused);
+        Assert.Equal(2, dry.Closed);
+        Assert.Equal(1, dry.AlreadyClosed);
+        Assert.Equal(1, dry.VaultQueued);
+        Assert.Equal(1, dry.Skipped);
+        Assert.Empty(actions.Closed);
+        Assert.False(File.Exists(ledgerPath));
+
+        // Real apply refuses the protected tab, closes localhost + Vizzly, writes the TSV ledger with custom folder!
+        var applied = await service.ApplyPlanAsync(parsed, dryRun: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(applied.DryRun);
+        Assert.Equal(1, applied.Refused);
+        Assert.Equal(2, applied.Closed);
+        Assert.Equal(1, applied.AlreadyClosed);
+        Assert.Equal(1, applied.VaultQueued);
+        Assert.Equal(2, actions.Closed.Count);
+        Assert.True(File.Exists(ledgerPath));
+        var tsv = await File.ReadAllTextAsync(ledgerPath, TestContext.Current.CancellationToken);
+        Assert.Contains("Resources/Engineering/Frontend/", tsv, StringComparison.Ordinal);
+        Assert.Contains("Visual preview hosting", tsv, StringComparison.Ordinal);
+
+        // Accepts jq-friendly shapes: bare JSON array, single action object, and NDJSON stream.
+        var fromArray = TabTriagePlanCodec.Parse("""[{"url":"https://a.com","action":"close"},{"url":"https://b.com","action":"keep"}]""");
+        Assert.Equal(2, fromArray.Actions.Count);
+        var fromSingle = TabTriagePlanCodec.Parse("""{"url":"https://a.com","action":"close"}""");
+        Assert.Single(fromSingle.Actions);
+        var fromNdjson = TabTriagePlanCodec.Parse("""
+            {"url":"https://a.com","action":"close"}
+            {"url":"https://b.com","action":"vault_queue","suggested_folder":"Resources/Tools/"}
+            """);
+        Assert.Equal(2, fromNdjson.Actions.Count);
+        Assert.Equal("Resources/Tools/", fromNdjson.Actions[1].SuggestedFolder);
+
+        // Schema validation rejects unknown actions, bad versions, and conflicting duplicate entries.
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"schema_version": 99, "actions": []}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"actions": [{"url": "https://a.com", "action": "explode"}]}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"actions": [{"url": "https://a.com", "action": "close"}, {"url": "https://a.com", "action": "keep"}]}"""));
+    }
+}

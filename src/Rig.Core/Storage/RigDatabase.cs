@@ -76,6 +76,57 @@ public static class RigDatabase
                 PRIMARY KEY (machine_id, tool_id)
             );
             """),
+        new(8, "008_tab_triage", """
+            CREATE TABLE IF NOT EXISTS tab_triage_items (
+                tab_key TEXT PRIMARY KEY,
+                profile TEXT NOT NULL,
+                window_handle INTEGER NOT NULL,
+                window_number INTEGER NOT NULL,
+                tab_index INTEGER NOT NULL,
+                runtime_id TEXT NOT NULL,
+                url TEXT NOT NULL,
+                normalized_url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                tab_group TEXT NOT NULL DEFAULT '',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                audible INTEGER NOT NULL DEFAULT 0,
+                loaded INTEGER NOT NULL DEFAULT 1,
+                selected INTEGER NOT NULL DEFAULT 0,
+                minimized INTEGER NOT NULL DEFAULT 0,
+                memory_mb REAL NOT NULL DEFAULT 0,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                last_active_at TEXT,
+                last_loaded_at TEXT,
+                last_visit_at TEXT,
+                visit_count INTEGER NOT NULL DEFAULT 0,
+                open_now INTEGER NOT NULL DEFAULT 1,
+                category TEXT NOT NULL,
+                bucket TEXT NOT NULL,
+                disposition TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                vault_note TEXT,
+                bookmark_folder TEXT,
+                starred INTEGER NOT NULL DEFAULT 0,
+                suggested_folder TEXT,
+                idle_minutes INTEGER NOT NULL DEFAULT 0,
+                open_minutes INTEGER NOT NULL DEFAULT 0,
+                idle_source TEXT NOT NULL DEFAULT 'observed',
+                score INTEGER NOT NULL DEFAULT 0,
+                signals_json TEXT NOT NULL DEFAULT '[]'
+            );
+            CREATE INDEX IF NOT EXISTS idx_tab_triage_open ON tab_triage_items(open_now, bucket);
+            CREATE TABLE IF NOT EXISTS tab_triage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tab_key TEXT NOT NULL,
+                at TEXT NOT NULL,
+                action TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                source_key TEXT UNIQUE,
+                FOREIGN KEY (tab_key) REFERENCES tab_triage_items(tab_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_tab_triage_events ON tab_triage_events(tab_key, id);
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

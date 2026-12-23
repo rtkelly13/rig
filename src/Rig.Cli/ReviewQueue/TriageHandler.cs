@@ -10,11 +10,12 @@ using Rig.Core.ReviewQueue;
 
 namespace Rig.Cli.ReviewQueue;
 
-/// <summary>Explicit local paths for triage's database, transient projection and managed registry.</summary>
+/// <summary>Explicit local paths for triage's database, transient projection, managed registry, and Chrome tab host.</summary>
 /// <param name="Database">Shared rig SQLite file.</param>
 /// <param name="Queue">Transient queue Markdown, outside the vault.</param>
 /// <param name="Registry">Default managed-projects file.</param>
-internal sealed record TriageHost(string Database, string Queue, string Registry);
+/// <param name="Tabs">Optional Chrome tab triage host wiring; null disables live Chrome actions.</param>
+internal sealed record TriageHost(string Database, string Queue, string Registry, TabTriageHost? Tabs = null);
 
 /// <summary>Executes <see cref="TriageCommand"/> and its subcommands.</summary>
 internal sealed class TriageHandler(TriageHost host, IQueueSource source, TextWriter output, TextWriter error)
@@ -26,10 +27,17 @@ internal sealed class TriageHandler(TriageHost host, IQueueSource source, TextWr
     public static Command Build(TriageHost host, IQueueSource source, TextWriter output, TextWriter error)
     {
         var handler = new TriageHandler(host, source, output, error);
+        var tabs = new TabTriageHandler(host, output, error);
         return DeclarativeCommand.Build<TriageCommand>(new CliServices()
             .Handle<TriageCommand>(handler)
             .Handle<TriageCommand.RefreshCommand>(handler)
-            .Handle<TriageCommand.VerifyCommand>(handler));
+            .Handle<TriageCommand.VerifyCommand>(handler)
+            .Handle<TriageCommand.TabsCommand>(tabs)
+            .Handle<TriageCommand.TabsCommand.TabsRefreshCommand>(tabs)
+            .Handle<TriageCommand.TabsCommand.TabsVaultCommand>(tabs)
+            .Handle<TriageCommand.TabsCommand.TabsListCommand>(tabs)
+            .Handle<TriageCommand.TabsCommand.TabsPlanCommand>(tabs)
+            .Handle<TriageCommand.TabsCommand.TabsApplyCommand>(tabs));
     }
 
     /// <inheritdoc />

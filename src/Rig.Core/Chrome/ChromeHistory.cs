@@ -1,17 +1,24 @@
 using Microsoft.Data.Sqlite;
+using Rig.Core.Text;
 
 namespace Rig.Core.Chrome;
 
+/// <summary>Visit recency and frequency read from Chrome's <c>History</c> database for one normalized URL.</summary>
+/// <param name="LastVisitAt">When Chrome last recorded a navigation to this URL (UTC).</param>
+/// <param name="VisitCount">Total visits recorded for this URL in the profile.</param>
+public sealed record ChromeVisit(DateTimeOffset LastVisitAt, int VisitCount);
+
 /// <summary>
-/// Where a tab's title came from, looked up in the profile's Chrome history. UI Automation shows a tab's title but
-/// never its URL, and some sites title their pages with nothing but the page's own name. The profile's <c>History</c>
-/// database records the URL of every title it has seen, so a title history maps to exactly one host names that host.
-/// Chrome keeps the database open; it is read in place, read-only and immutable, so a lookup can miss the newest
-/// visits but never disturbs Chrome.
+/// Where a tab's title came from and when its URL was last visited, looked up in the profile's Chrome history. UI
+/// Automation shows a tab's title but never its URL, and some sites title their pages with nothing but the page's own
+/// name. The profile's <c>History</c> database records the URL and visit timestamps of every page it has seen. Chrome
+/// keeps the database open; it is read in place, read-only and immutable, so a lookup can miss the newest visits but
+/// never disturbs Chrome.
 /// </summary>
 public static class ChromeHistory
 {
     private const int MaxTitlesPerQuery = 500;
+    private static readonly DateTimeOffset ChromeEpoch = new(1601, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     /// <summary>
     /// <paramref name="profileDir"/>'s <c>History</c> under <c>%LOCALAPPDATA%</c>, or null when
@@ -23,6 +30,203 @@ public static class ChromeHistory
         return environment("LOCALAPPDATA") is { Length: > 0 } local
             ? Path.Join(local, "Google", "Chrome", "User Data", profileDir, "History")
             : null;
+    }
+
+    /// <summary>
+    /// Locates a per-profile Chrome file (<c>History</c>, <c>Bookmarks</c>) on macOS, Windows, or Linux.
+    /// Returns null when <paramref name="profileDir"/> is empty or the platform's profile root is unavailable.
+    /// </summary>
+    public static string? ProfileFilePath(
+        Func<string, string?> environment,
+        string home,
+        string? profileDir,
+        string fileName,
+        bool? isMacOs = null,
+        bool? isWindows = null)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentException.ThrowIfNullOrEmpty(fileName);
+        if (string.IsNullOrWhiteSpace(profileDir))
+        {
+            return null;
+        }
+
+        var windows = isWindows ?? OperatingSystem.IsWindows();
+        var macOs = isMacOs ?? OperatingSystem.IsMacOS();
+        if (windows)
+        {
+            return environment("LOCALAPPDATA") is { Length: > 0 } local
+                ? Path.Join(local, "Google", "Chrome", "User Data", profileDir, fileName)
+                : null;
+        }
+
+        if (macOs)
+        {
+            return Path.Join(home, "Library", "Application Support", "Google", "Chrome", profileDir, fileName);
+        }
+
+        var configHome = environment("XDG_CONFIG_HOME") is { Length: > 0 } xdg ? xdg : Path.Join(home, ".config");
+        return Path.Join(configHome, "google-chrome", profileDir, fileName);
+    }
+
+    /// <summary>Converts a Chrome WebKit timestamp (microseconds since 1601-01-01 UTC) to UTC, or null if invalid.</summary>
+    public static DateTimeOffset? FromChromeTimestamp(long microseconds)
+    {
+        if (microseconds <= 0)
+        {
+            return null;
+        }
+
+        // Guard against extreme values overflowing DateTimeOffset.MaxValue.
+        const long maxTicks = 2650467743999999999L; // ~9999-12-31 relative to 1601-01-01
+        var ticks = microseconds * 10L;
+        return ticks is > 0 and <= maxTicks ? ChromeEpoch.AddTicks(ticks) : null;
+    }
+
+    /// <summary>Converts a UTC timestamp to Chrome's WebKit microsecond representation (for tests and fixtures).</summary>
+    public static long ToChromeTimestamp(DateTimeOffset timestamp) =>
+        Math.Max(0L, (timestamp.ToUniversalTime() - ChromeEpoch).Ticks / 10L);
+
+    /// <summary>
+    /// Looks up the latest visit timestamp and visit count for each requested URL in the profile's <c>History</c> DB,
+    /// keyed by normalized URL. Missing or unreadable history returns an empty dictionary.
+    /// </summary>
+    public static IReadOnlyDictionary<string, ChromeVisit> VisitsByUrl(string? path, IEnumerable<string> urls)
+    {
+        ArgumentNullException.ThrowIfNull(urls);
+        var rawWanted = new HashSet<string>(StringComparer.Ordinal);
+        var normalizedWanted = new HashSet<string>(StringComparer.Ordinal);
+        var prefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in urls)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            rawWanted.Add(raw);
+            var norm = UrlNormalization.TryNormalize(raw);
+            if (norm.Length > 0)
+            {
+                normalizedWanted.Add(norm);
+                rawWanted.Add(norm);
+                rawWanted.Add(norm + "/");
+                if (UrlNormalization.TryHttp(norm, out var uri))
+                {
+                    var pathNoQuery = uri.AbsolutePath.TrimEnd('/');
+                    prefixes.Add($"{uri.Scheme}://{uri.Host}{pathNoQuery}%");
+                    prefixes.Add($"{uri.Scheme}://www.{uri.Host}{pathNoQuery}%");
+                }
+            }
+        }
+
+        if (path is null || !File.Exists(path) || rawWanted.Count == 0)
+        {
+            return new Dictionary<string, ChromeVisit>(StringComparer.Ordinal);
+        }
+
+        var result = new Dictionary<string, ChromeVisit>(StringComparer.Ordinal);
+        try
+        {
+            using var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder
+                {
+                    DataSource = new Uri(Path.GetFullPath(path)).AbsoluteUri + "?mode=ro&immutable=1",
+                    Pooling = false,
+                }.ToString());
+            connection.Open();
+            foreach (var chunk in rawWanted.Order(StringComparer.Ordinal).Chunk(MaxTitlesPerQuery))
+            {
+                using var command = connection.CreateCommand();
+                var marks = new List<string>(chunk.Length);
+                for (var index = 0; index < chunk.Length; index++)
+                {
+                    marks.Add($"$u{index}");
+                    command.Parameters.AddWithValue($"$u{index}", chunk[index]);
+                }
+
+#pragma warning disable CA2100 // Only the generated parameter names are interpolated.
+                command.CommandText = $"select url, last_visit_time, visit_count from urls where url in ({string.Join(", ", marks)})";
+#pragma warning restore CA2100
+                ReadVisits(command, normalizedWanted, result);
+            }
+
+            // Fallback prefix match for unmatched URLs whose History row differs by www. or tracking query params.
+            var remaining = normalizedWanted.Where(key => !result.ContainsKey(key)).ToList();
+            if (remaining.Count > 0 && prefixes.Count > 0)
+            {
+                var remainingPrefixes = new List<string>();
+                foreach (var norm in remaining)
+                {
+                    if (UrlNormalization.TryHttp(norm, out var uri))
+                    {
+                        var pathNoQuery = uri.AbsolutePath.TrimEnd('/');
+                        remainingPrefixes.Add($"{uri.Scheme}://{uri.Host}{pathNoQuery}%");
+                        remainingPrefixes.Add($"{uri.Scheme}://www.{uri.Host}{pathNoQuery}%");
+                    }
+                }
+
+                foreach (var chunk in remainingPrefixes.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(100))
+                {
+                    using var command = connection.CreateCommand();
+                    var clauses = new List<string>(chunk.Length);
+                    for (var index = 0; index < chunk.Length; index++)
+                    {
+                        clauses.Add($"url like $p{index}");
+                        command.Parameters.AddWithValue($"$p{index}", chunk[index]);
+                    }
+
+#pragma warning disable CA2100 // Only the generated parameter names are interpolated.
+                    command.CommandText = $"select url, last_visit_time, visit_count from urls where {string.Join(" or ", clauses)}";
+#pragma warning restore CA2100
+                    ReadVisits(command, normalizedWanted, result);
+                }
+            }
+        }
+        catch (SqliteException)
+        {
+            return new Dictionary<string, ChromeVisit>(StringComparer.Ordinal);
+        }
+
+        return result;
+    }
+
+    private static void ReadVisits(
+        SqliteCommand command,
+        HashSet<string> normalizedWanted,
+        Dictionary<string, ChromeVisit> result)
+    {
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (reader.GetValue(0) is not string url || reader.IsDBNull(1))
+            {
+                continue;
+            }
+
+            var lastVisit = FromChromeTimestamp(reader.GetInt64(1));
+            if (lastVisit is null)
+            {
+                continue;
+            }
+
+            var visits = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+            var key = UrlNormalization.TryNormalize(url);
+            if (key.Length == 0 || !normalizedWanted.Contains(key))
+            {
+                continue;
+            }
+
+            if (!result.TryGetValue(key, out var existing) || lastVisit.Value > existing.LastVisitAt)
+            {
+                result[key] = new ChromeVisit(lastVisit.Value, Math.Max(visits, existing?.VisitCount ?? 0));
+            }
+            else if (visits > existing.VisitCount)
+            {
+                result[key] = existing with { VisitCount = visits };
+            }
+        }
     }
 
     /// <summary>
