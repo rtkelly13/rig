@@ -5,9 +5,9 @@ namespace Rig.Cli.Memory;
 
 /// <summary>
 /// <c>rig memory</c>: where the machine's memory goes, grouped into families (an agent session with its MCP servers, a
-/// browser with its helpers), what is worth acting on, and a history of samples to compare across days and OS upgrades.
-/// Report only: nothing is closed or killed. Exit codes: 0 clean, 1 <c>report</c> found something, 2 the rules or the
-/// database could not be read.
+/// browser with its helpers), what is worth acting on, diagnostic captures, and a history of samples to compare across days
+/// and OS upgrades. Report only: nothing is closed or killed. Exit codes: 0 clean, 1 <c>report</c> found something, 2 the
+/// rules or the database could not be read.
 /// </summary>
 [CliCommand(Name = "memory", Description = "Where memory goes, by family and process tree, with findings and a sampled history. Report only.")]
 internal sealed class MemoryCommand(ICliHandler<MemoryCommand> handler)
@@ -42,6 +42,7 @@ internal sealed class MemoryCommand(ICliHandler<MemoryCommand> handler)
     [CliCommand(
         Name = "record",
         Description = "Read memory now and store the sample in rig.db for `rig memory history`, pruning samples past retention. "
+            + "Automatically captures a rate-limited diagnostic bundle when a budgeted family crosses its budget. "
             + "The scheduled memory-sample job runs this; findings never fail it.")]
     internal sealed class RecordCommand(ICliHandler<RecordCommand> handler)
     {
@@ -66,6 +67,28 @@ internal sealed class MemoryCommand(ICliHandler<MemoryCommand> handler)
         public bool AsJson { get; set; }
 
         /// <summary>Prints the days.</summary>
+        public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
+    }
+
+    /// <summary><c>rig memory capture</c>.</summary>
+    [CliCommand(
+        Name = "capture",
+        Description = "Write raw diagnostic memory files: snapshot.json, orca-diagnostics.json when available, and top-N macOS footprint/vmmap outputs.")]
+    internal sealed class CaptureCommand(ICliHandler<CaptureCommand> handler)
+    {
+        /// <summary>Optional family name to capture (e.g. Orca); defaults to all families.</summary>
+        [CliOption(Name = "--family", Required = false, Description = "Family name to capture (e.g. Orca). Defaults to all families.")]
+        public string? Family { get; set; }
+
+        /// <summary>Optional output directory; defaults to a timestamped folder under rig's diagnostics directory.</summary>
+        [CliOption(Name = "--output", Required = false, Description = "Directory to write the capture bundle into. Defaults to appData/diagnostics/memory/<timestamp>-<family>.")]
+        public string? Output { get; set; }
+
+        /// <summary>Machine-readable output.</summary>
+        [CliOption(Name = "--json", Description = "The capture summary as JSON.")]
+        public bool AsJson { get; set; }
+
+        /// <summary>Writes the diagnostic capture bundle.</summary>
         public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
     }
 }

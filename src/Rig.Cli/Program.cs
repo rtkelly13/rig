@@ -241,7 +241,10 @@ internal static class Program
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
                         Rig.Core.Memory.MemoryRules.Default,
-                        new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db"))),
+                        new Rig.Core.Memory.MemorySampleStore(Path.Join(AppData.Current(), "rig.db"), TimeProvider.System),
+                        new Rig.Core.Memory.SystemMemoryDiagnostics(proc, OperatingSystem.IsMacOS()),
+                        Path.Join(AppData.Current(), "diagnostics", "memory"),
+                        TimeProvider.System),
                     Console.Out,
                     Console.Error),
                 new C4Command(
