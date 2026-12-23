@@ -616,14 +616,19 @@ public sealed class DevenvCommandTests : IDisposable
         var (code, output, error) = await InvokeAsync(null, ["codex"]);
 
         Assert.Equal((0, string.Empty), (code, error));
-        Assert.Equal(
+        Assert.EndsWith(
             $"Installing the Codex build-gate file at {script}\n  + hooks.PreToolUse: {BuildGateHook.Command(script, 8090)}\n✓ Codex build gate wired\n" +
             "Codex skips a new hook until it is approved: start codex and approve the build-gate hook when it asks.\n",
-            output);
+            output,
+            StringComparison.Ordinal);
         var groups = SettingsFile.Load(hooks)!["hooks"]!["PreToolUse"]!.AsArray();
         Assert.Equal(["orca", BuildGateHook.Command(script, 8090)], groups.Select(group => (string?)group!["hooks"]![0]!["command"]));
         Assert.Equal("Bash", (string?)groups[1]!["matcher"]);
-        Assert.Equal((0, "✓ Codex build gate up to date\n", string.Empty), await InvokeAsync(null, ["codex"]));
+
+        var (again, second, _) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal(0, again);
+        Assert.EndsWith("✓ Codex build gate up to date\n", second, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -637,18 +642,21 @@ public sealed class DevenvCommandTests : IDisposable
 
         var (code, output, error) = await InvokeAsync(null, ["codex"]);
 
-        Assert.Equal((1, string.Empty), (code, output));
+        Assert.Equal(1, code);
+        Assert.DoesNotContain("build gate wired", output, StringComparison.Ordinal);
         Assert.Equal($"! {hooks}: {problem}; fix it by hand, then re-run.\n", error);
         Assert.Equal(content, await File.ReadAllTextAsync(hooks, TestContext.Current.CancellationToken));
         Assert.False(File.Exists(BuildGateHarnesses.CodexScriptPath(_home.Path)));
     }
 
     [Fact]
-    public async Task Codex_is_skipped_where_it_is_not_set_up()
+    public async Task A_codex_dry_run_plans_the_gate_when_the_same_run_would_create_its_folder()
     {
-        var (code, output, _) = await InvokeAsync(null, ["codex"]);
+        var (code, output, _) = await InvokeAsync(null, ["codex", "--dry-run"]);
 
-        Assert.Equal((0, $"Codex is not set up here ({Path.Join(_home.Path, ".codex")} is missing), so the build gate is skipped\n"), (code, output));
+        Assert.Equal(0, code);
+        Assert.Contains($"Installing the Codex build-gate file at {BuildGateHarnesses.CodexScriptPath(_home.Path)}\n", output, StringComparison.Ordinal);
+        Assert.EndsWith("Dry run: no changes written.\n", output, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Join(_home.Path, ".codex")));
     }
 

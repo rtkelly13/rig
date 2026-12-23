@@ -483,7 +483,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var script = BuildGateHarnesses.CodexScriptPath(home);
         var config = BuildGateHarnesses.CodexHooksPath(home);
         var wired = SettingsFile.Load(config) is { } hooks && BuildGateHarnesses.CodexState(hooks, script) != HookScriptState.NotWired;
-        var result = WireGate("Codex", dryRun, Path.Join(home, ".codex"), [new GateFile(script, BuildGateHook.Hook.Bundled)], config, hooks => BuildGateHarnesses.MergeCodex(hooks, GateCommand(script)));
+        var result = WireGate("Codex", dryRun, Path.Join(home, ".codex"), [new GateFile(script, BuildGateHook.Hook.Bundled)], config, hooks => BuildGateHarnesses.MergeCodex(hooks, GateCommand(script)), creates: true);
         if (result == 0 && !wired && !dryRun && Directory.Exists(Path.Join(home, ".codex")))
         {
             output.WriteLine("Codex skips a new hook until it is approved: start codex and approve the build-gate hook when it asks.");
@@ -573,7 +573,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             [new GateFile(script, BuildGateHook.Hook.Bundled)],
             BuildGateHarnesses.AgyHooksPath(home),
             hooks => BuildGateHarnesses.MergeAgy(hooks, GateCommand(script)),
-            creates: merge.Action != AgyRulesAction.Unchanged);
+            creates: true);
     }
 
     // Codex: the global context in ~/.codex/AGENTS.md, the estate command policy in ~/.codex/rules/, then the build gate.

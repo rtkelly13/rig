@@ -101,7 +101,7 @@ public sealed record BuildGateRules(int BuildSlots, int GraceSeconds, IReadOnlyL
         var current = new StringBuilder();
         // Where the scanner is: N plain text, S in '...', D in "...", C in $(...) and B in `...` inside double quotes, P in $(...)
         // or a nested (...) elsewhere.
-        var context = new Stack<char>([ 'N' ]);
+        var context = new Stack<char>(['N']);
         void Flush()
         {
             segments.Add(current.ToString());
