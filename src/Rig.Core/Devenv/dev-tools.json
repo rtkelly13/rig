@@ -70,6 +70,20 @@
     }
   },
   {
+    "id": "hex",
+    "name": "Hex",
+    "description": "Local voice dictation: hold a key, speak, and the text is pasted at the cursor",
+    "category": "ai",
+    "install": {
+      "brew": "anomalyco/tap/hex",
+      "check_cmd": "hex",
+      "script": {
+        "windows": "iwr https://anoma.ly/hex/files/install-windows.ps1 -OutFile \"$env:TEMP\\hex-install-windows.ps1\"; & \"$env:TEMP\\hex-install-windows.ps1\"",
+        "linux": "curl -fsSL https://anoma.ly/hex/install-linux.sh | sh"
+      }
+    }
+  },
+  {
     "id": "aider",
     "name": "Aider",
     "description": "AI pair programming in your terminal",

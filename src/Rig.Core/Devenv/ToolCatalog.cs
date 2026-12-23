@@ -4,11 +4,18 @@ using System.Text.Json.Nodes;
 
 namespace Rig.Core.Devenv;
 
+/// <summary>A tool's own install commands, one per platform, for a tool no package manager carries there.</summary>
+/// <param name="Windows">The PowerShell command, on Windows.</param>
+/// <param name="MacOS">The <c>sh</c> command, on macOS.</param>
+/// <param name="Linux">The <c>sh</c> command, on Linux.</param>
+public sealed record ToolScripts(string? Windows, string? MacOS, string? Linux);
+
 /// <summary>How a tool is installed and recognised.</summary>
 /// <param name="Winget">The winget package id, on Windows.</param>
 /// <param name="Brew">The Homebrew formula or cask, on macOS and Linux.</param>
 /// <param name="CheckCmd">A program on the PATH that means the tool is installed, whoever installed it.</param>
-public sealed record ToolInstall(string? Winget, string? Brew, string? CheckCmd);
+/// <param name="Script">Install commands by platform; the one for this platform is used instead of the package manager.</param>
+public sealed record ToolInstall(string? Winget, string? Brew, string? CheckCmd, ToolScripts? Script = null);
 
 /// <summary>One developer tool <c>rig devenv tools</c> checks for.</summary>
 /// <param name="Id">The id; the first catalog to name it wins.</param>
@@ -89,9 +96,16 @@ public static class ToolCatalog
             Text(entry, "name"),
             Text(entry, "description"),
             entry["category"]?.GetValue<string>() ?? "utilities",
-            new ToolInstall(install["winget"]?.GetValue<string>(), install["brew"]?.GetValue<string>(), install["check_cmd"]?.GetValue<string>()),
+            new ToolInstall(install["winget"]?.GetValue<string>(), install["brew"]?.GetValue<string>(), install["check_cmd"]?.GetValue<string>(), Scripts(install["script"], source)),
             entry["required"]?.GetValue<bool>() ?? false);
     }
+
+    private static ToolScripts? Scripts(JsonNode? node, string source) => node switch
+    {
+        null => null,
+        JsonObject script => new ToolScripts(script["windows"]?.GetValue<string>(), script["macos"]?.GetValue<string>(), script["linux"]?.GetValue<string>()),
+        _ => throw Misshapen(source, "a script object of windows, macos and linux commands"),
+    };
 
     private static List<string> CustomCatalogs(string home)
     {
