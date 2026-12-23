@@ -1217,5 +1217,83 @@ public sealed class TabTriageTests : IDisposable
             TestContext.Current.CancellationToken);
         var bmarks = ChromeBookmarks.ReadByUrl(bookmarksFile);
         Assert.Equal("Bookmarks Bar/Reading", bmarks["https://docs.example.com/guide"]);
+
+        // Remaining ChromeBookmarks, ChromeHistory, VaultUrlIndex, TabTriagePlanDocument, TabTriageStore, TabTriageService & Classifier edge branches.
+        var rootBookmarkFile = Path.Join(_temp.Path, "BookmarksRoot");
+        await File.WriteAllTextAsync(
+            rootBookmarkFile,
+            """{"roots":{"other":{"type":"url","url":"https://root-bookmark.example.com/a"},"bad_url":{"type":"url","url":"javascript:void(0)"},"empty":{}}}""",
+            TestContext.Current.CancellationToken);
+        Assert.Equal("Bookmarks", ChromeBookmarks.ReadByUrl(rootBookmarkFile)["https://root-bookmark.example.com/a"]);
+        var noRootsFile = Path.Join(_temp.Path, "BookmarksNoRoots");
+        await File.WriteAllTextAsync(noRootsFile, """{"version":1}""", TestContext.Current.CancellationToken);
+        Assert.Empty(ChromeBookmarks.ReadByUrl(noRootsFile));
+
+        Assert.Null(ChromeHistory.FromChromeTimestamp(0));
+        Assert.Null(ChromeHistory.FromChromeTimestamp(-10));
+        Assert.Null(ChromeHistory.ProfileFilePath(_ => null, "/home/u", null, "History"));
+        Assert.Null(ChromeHistory.ProfileFilePath(_ => null, "C:\\u", "Default", "History", isMacOs: false, isWindows: true));
+        Assert.Contains("google-chrome", ChromeHistory.ProfileFilePath(k => k == "XDG_CONFIG_HOME" ? "/xdg" : null, "/home/u", "Default", "History", isMacOs: false, isWindows: false), StringComparison.Ordinal);
+        Assert.Empty(ChromeHistory.VisitsByUrl(null, ["https://example.com"]));
+        Assert.Empty(ChromeHistory.VisitsByUrl(histPath, ["", "   "]));
+
+        // VaultUrlIndex trailing punctuation, angle brackets, and markdown links.
+        var punctVault = _temp.Folder("vault-punct");
+        Directory.CreateDirectory(Path.Join(punctVault, "Resources"));
+        await File.WriteAllTextAsync(
+            Path.Join(punctVault, "Resources", "Links.md"),
+            "See <https://example.org/angle>, https://example.org/punct., and (https://example.org/wrapped).\n",
+            TestContext.Current.CancellationToken);
+        var punctSnap = VaultUrlIndex.Read(punctVault);
+        Assert.True(punctSnap.SavedUrls.ContainsKey("https://example.org/angle"));
+        Assert.True(punctSnap.SavedUrls.ContainsKey("https://example.org/punct"));
+        Assert.True(punctSnap.SavedUrls.ContainsKey("https://example.org/wrapped"));
+
+        // Plan codec edge cases: empty array, missing actions, TabKey conflict, trailing garbage, Serialize/SerializeResult.
+        Assert.Empty(TabTriagePlanCodec.Parse("[]").Actions);
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"schema_version":1}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"actions":[{"tab_key":"k1","action":"close"},{"tab_key":"k1","action":"keep"}]}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"url":"https://a.com","action":"close"} trailing"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"url":"https://a.com","action":"close"} 123"""));
+        Assert.Contains("schema_version", TabTriagePlanCodec.Serialize(new TabTriagePlanDocument(1, null, null, null, [])), StringComparison.Ordinal);
+
+        // Classifier duplicate tabs (Dedupe.Plan), BuildBaseKey title fallback, GitHub installations view, non-default search/dashboard.
+        var dupBrowser = new TabBrowser();
+        dupBrowser.Window(
+            new TabSpec("Same Page", Loaded: true, Url: "https://example.org/same"),
+            new TabSpec("Same Page", Loaded: true, Url: "https://example.org/same"),
+            new TabSpec("No URL Tab", Loaded: true, Url: null),
+            new TabSpec("App Install", Loaded: true, Url: "https://github.com/settings/installations/12345"),
+            new TabSpec("ChatGPT Settings", Loaded: true, Url: "https://chatgpt.com/settings/general"),
+            new TabSpec("Gmail Sent", Loaded: true, Url: "https://mail.google.com/mail/u/0/#sent"),
+            new TabSpec("Deep Dive Guide", Loaded: true, Url: "https://example.org/guide/deep-dive"),
+            new TabSpec("NuGet Browse", Loaded: true, Url: "https://www.nuget.org/packages"),
+            new TabSpec("Bing Search", Loaded: true, Url: "https://bing.com/search?q=rig"));
+        var dupPlan = TabTriageClassifier.Classify(dupBrowser.Windows, Resolution.Empty, new TabTriageContext(clock.GetUtcNow(), IdleMinutesThreshold: 0));
+        Assert.Contains(dupPlan.Tabs, t => t.Category == "duplicate");
+        Assert.Contains(dupPlan.Tabs, t => t.TabKey.Contains("title:No URL Tab", StringComparison.Ordinal));
+        Assert.Equal(TabBuckets.AutoClose, dupPlan.Tabs.Single(t => t.Title == "App Install").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, dupPlan.Tabs.Single(t => t.Title == "ChatGPT Settings").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, dupPlan.Tabs.Single(t => t.Title == "Gmail Sent").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, dupPlan.Tabs.Single(t => t.Title == "Bing Search").Bucket);
+
+        // Store edge cases: missing DB ResolveProfileKeys, empty filter, Linux browser-prefixed profile suffix match, and malformed signals_json.
+        var missingStore = new TabTriageStore(Path.Join(_temp.Path, "nope.db"), clock);
+        Assert.Empty(missingStore.ReadTrackedGitHubUrls());
+        Assert.Empty(missingStore.ResolveProfileKeys("   "));
+        Assert.Contains("Default", missingStore.ResolveProfileKeys("Default"));
+        var linuxWin = workWin with { ProfileScope = "google-chrome/Profile 9", ProfileDir = "Profile 9", ProfileName = "LinuxWork" };
+        var linuxPlan = TabTriageClassifier.Classify([linuxWin], Resolution.Empty, new TabTriageContext(clock.GetUtcNow()));
+        store.SaveSnapshot(linuxPlan.Tabs, clock.GetUtcNow());
+        Assert.Contains("google-chrome/Profile 9", store.ResolveProfileKeys("Profile 9"));
+        Assert.Equal(0, new TabCleanResult(dupPlan, false, []).FailedCount);
+
+        // ApplyPlanAsync already_closed on a stored tab (non-vault close) + CleanResult FailedCount.
+        var closedStored = await service.ApplyPlanAsync(
+            TabTriagePlanCodec.Parse($$"""[{"tab_key":"{{docsTab.TabKey}}","action":"close"}]"""),
+            dryRun: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, closedStored.AlreadyClosed);
+        Assert.Equal(1, closedStored.Updated);
     }
 }

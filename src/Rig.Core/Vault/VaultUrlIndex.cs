@@ -140,6 +140,9 @@ public static partial class VaultUrlIndex
         return starred;
     }
 
+    private const string UrlStopChars = "<>\"'`]|";
+    private const string TrailingUrlChars = ".,;:*_";
+
     private static IEnumerable<string> ExtractInlineUrls(string content)
     {
         foreach (Match match in InlineHttpUrl().Matches(content))
@@ -150,7 +153,7 @@ public static partial class VaultUrlIndex
             while (i < content.Length)
             {
                 var ch = content[i];
-                if (char.IsWhiteSpace(ch) || ch is '<' or '>' or '"' or '\'' or '`' or ']' or '|')
+                if (char.IsWhiteSpace(ch) || UrlStopChars.Contains(ch, StringComparison.Ordinal))
                 {
                     break;
                 }
@@ -173,7 +176,7 @@ public static partial class VaultUrlIndex
             }
 
             var end = i;
-            while (end > start && content[end - 1] is '.' or ',' or ';' or ':' or '*' or '_')
+            while (end > start && TrailingUrlChars.Contains(content[end - 1], StringComparison.Ordinal))
             {
                 end--;
             }

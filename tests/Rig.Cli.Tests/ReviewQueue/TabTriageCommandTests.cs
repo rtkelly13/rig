@@ -190,6 +190,9 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Equal(0, await Run("triage", "tabs", "vault", "--profile", "Work"));
         Assert.Equal(0, await Run("triage", "tabs", "plan"));
         Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "custom"));
+        var offlinePlan = Path.Join(_temp.Path, "offline-plan.json");
+        await File.WriteAllTextAsync(offlinePlan, validPlan, TestContext.Current.CancellationToken);
+        Assert.Equal(1, await RunOffline("triage", "tabs", "apply", offlinePlan));
     }
 
     private async Task<int> RunOffline(params string[] args)
