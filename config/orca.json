@@ -37,6 +37,15 @@
       "color": "#ec4899",
       "icon": "Palette"
     },
+    "design-system-samples": {
+      "path": "~/code/rtkelly-labs/design-system-samples",
+      "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm ds",
+      "external_worktree_visibility": "show",
+      "base_ref": "origin/main",
+      "worktree_base_path": "../.worktrees",
+      "color": "#f472b6",
+      "icon": "emoji:⚖️"
+    },
     "blog": {
       "path": "~/code/personal/blog",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",

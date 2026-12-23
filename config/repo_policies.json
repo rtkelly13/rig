@@ -300,7 +300,8 @@
         "mermaid-toolkit",
         "oxbow",
         "matchmark",
-        "foundations"
+        "foundations",
+        "design-system-samples"
       ]
     },
     "rtkelly_labs_derived": {
