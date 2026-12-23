@@ -1516,5 +1516,65 @@ public sealed class TabTriageTests : IDisposable
         Assert.Empty(emptyStore.ReadTrackedGitHubUrls());
         Assert.Single(emptyStore.ResolveProfileKeys("Work"));
         Assert.Single(corruptStore.ResolveProfileKeys("Work"));
+
+        // Classifier vault-candidate, search, dashboard, recoverable GitHub, starred-md, and empty-URL branches.
+        var sweepBrowser = new TabBrowser();
+        sweepBrowser.Window(
+            new TabSpec("Anchor", Loaded: true, Selected: true, Url: "https://example.org/anchor"),
+            new TabSpec("Guide MD", Loaded: true, Url: "https://github.com/org/repo/blob/main/docs/guide.md"),
+            new TabSpec("Good Systems", Loaded: true, Url: "https://newsletter.substack.com/p/good-systems"),
+            new TabSpec("UI Shot", Loaded: true, Url: "https://dribbble.com/shots/12345"),
+            new TabSpec("sqlite3 docs", Loaded: true, Url: "https://docs.python.org/3/library/sqlite3.html"),
+            new TabSpec("MyProj Docs", Loaded: true, Url: "https://myproj.readthedocs.io/en/latest/"),
+            new TabSpec("Handbook", Loaded: true, Url: "https://user.github.io/handbook/"),
+            new TabSpec("HN Thread", Loaded: true, Url: "https://news.ycombinator.com/item?id=12345"),
+            new TabSpec("Lobsters", Loaded: true, Url: "https://lobste.rs/s/abc123/design"),
+            new TabSpec("Microservices", Loaded: true, Url: "https://martinfowler.com/articles/microservices.html"),
+            new TabSpec("Short Video", Loaded: true, Url: "https://youtu.be/dQw4w9WgXcQ"),
+            new TabSpec("Long Talk", Loaded: true, Url: "https://www.youtube.com/watch?v=abc123"),
+            new TabSpec("Deep Dive", Loaded: true, Url: "https://example.org/blog/deep-dive-testing"),
+            new TabSpec("Reference", Loaded: true, Url: "https://example.org/docs/reference"),
+            new TabSpec("Newtonsoft.Json", Loaded: true, Url: "https://www.nuget.org/packages/Newtonsoft.Json"),
+            new TabSpec("npm search", Loaded: true, Url: "https://www.npmjs.com/search?q=vite"),
+            new TabSpec("nuget search", Loaded: true, Url: "https://www.nuget.org/packages?q=xunit"),
+            new TabSpec("so search", Loaded: true, Url: "https://stackoverflow.com/search?q=csharp"),
+            new TabSpec("gh search", Loaded: true, Url: "https://github.com/search?q=rig"),
+            new TabSpec("bing search", Loaded: true, Url: "https://www.bing.com/search?q=dotnet"),
+            new TabSpec("Claude", Loaded: true, Url: "https://claude.ai/new"),
+            new TabSpec("ChatGPT Settings", Loaded: true, Url: "https://chatgpt.com/settings"),
+            new TabSpec("Inbox", Loaded: true, Url: "https://mail.google.com/mail/u/0/#inbox"),
+            new TabSpec("Drive", Loaded: true, Url: "https://drive.google.com/drive/my-drive"),
+            new TabSpec("Calendar", Loaded: true, Url: "https://calendar.google.com/calendar/u/0/r"),
+            new TabSpec("Grok", Loaded: true, Url: "https://grok.com/"),
+            new TabSpec("AWS Console", Loaded: true, Url: "https://us-east-1.console.aws.amazon.com/console/home"),
+            new TabSpec("Subscriptions", Loaded: true, Url: "https://play.google.com/store/account/subscriptions"),
+            new TabSpec("Pricing", Loaded: true, Url: "https://example.com/pricing"),
+            new TabSpec("Billing", Loaded: true, Url: "https://github.com/settings/billing"),
+            new TabSpec("Codespace", Loaded: true, Url: "https://github.com/codespaces/abc"),
+            new TabSpec("Commit", Loaded: true, Url: "https://github.com/org/repo/commit/deadbeef"),
+            new TabSpec("PR Files", Loaded: true, Url: "https://github.com/org/repo/pull/99/files"),
+            new TabSpec("Starred README", Loaded: true, Url: "https://github.com/org/starred-repo/blob/main/README.md"),
+            new TabSpec("Untitled blank", Loaded: true, Url: null));
+        var sweepPlan = TabTriageClassifier.Classify(
+            sweepBrowser.Windows,
+            Resolution.Empty,
+            new TabTriageContext(
+                clock.GetUtcNow(),
+                IdleMinutesThreshold: 60,
+                Vault: new TabVaultContext(
+                    new Dictionary<string, string>(StringComparer.Ordinal),
+                    new HashSet<string>(StringComparer.Ordinal) { "https://github.com/org/starred-repo" }),
+                TrackedGitHubUrls: new HashSet<string>(StringComparer.Ordinal) { "https://github.com/org/repo/pull/99" }));
+        Assert.Equal(35, sweepPlan.Tabs.Count);
+        Assert.Contains(sweepPlan.Tabs, t => t.Category == "design-reference");
+        Assert.Contains(sweepPlan.Tabs, t => t.Category == "discussion");
+        Assert.Contains(sweepPlan.Tabs, t => t.Category == "video");
+        Assert.Contains(sweepPlan.Tabs, t => t.Starred);
+        Assert.Contains(sweepPlan.Tabs, t => t.TabKey.Contains("|title:", StringComparison.Ordinal));
+
+        // Additional PlanCodec JSON error paths.
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"schema_version":1,"actions":"bad"}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"tab_key":123,"action":"close"}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("{not-json"));
     }
 }

@@ -216,6 +216,17 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Contains("discarded", _output.ToString(), StringComparison.Ordinal);
         Assert.Equal(0, await Run("triage", "tabs", "vault", "--no-refresh"));
         Assert.Contains("starred", _output.ToString(), StringComparison.Ordinal);
+
+        // Cover every list --bucket filter arm and apply error paths (invalid JSON & missing file).
+        foreach (var bucket in new[] { "queued", "closed", "auto_close", "vault", "review", "protected", "custom" })
+        {
+            Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", bucket));
+        }
+
+        Assert.Equal(2, await RunWithStdin("{bad-json", "triage", "tabs", "apply"));
+        Assert.Contains("Invalid tab triage plan", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await Run("triage", "tabs", "apply", Path.Join(_temp.Path, "does-not-exist.json")));
+        Assert.Contains("Plan file not found", _error.ToString(), StringComparison.Ordinal);
     }
 
     private async Task<int> RunOffline(params string[] args)
