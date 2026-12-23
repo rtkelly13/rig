@@ -154,6 +154,14 @@ public sealed class TabTriageRoutesTests : IAsyncLifetime
         // Existing /api/triage unknown catch-all still returns 400.
         using var unknown = await _client.GetAsync(new Uri("/api/triage/nope", UriKind.Relative), TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+
+        // Input validation returns 400 on bad action/idle_minutes payloads.
+        using var badKeys = await PostAsync("/api/triage/tabs/action", """{"tab_keys":[],"action":"keep"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, badKeys.StatusCode);
+        using var badAction = await PostAsync("/api/triage/tabs/action", """{"tab_keys":["k"],"action":""}""");
+        Assert.Equal(HttpStatusCode.BadRequest, badAction.StatusCode);
+        using var badIdle = await PostAsync("/api/triage/tabs/refresh", """{"idle_minutes":-1}""");
+        Assert.Equal(HttpStatusCode.BadRequest, badIdle.StatusCode);
     }
 
     private async Task<HttpResponseMessage> PostAsync(string path, string json)

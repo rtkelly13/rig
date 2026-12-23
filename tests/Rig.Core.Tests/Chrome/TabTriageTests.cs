@@ -1295,5 +1295,124 @@ public sealed class TabTriageTests : IDisposable
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, closedStored.AlreadyClosed);
         Assert.Equal(1, closedStored.Updated);
+
+        // ApplyPlanAsync already_closed vault_queue_and_close on a stored tab (matchedStored != null, matchedLive == null).
+        var closedVaultStored = await service.ApplyPlanAsync(
+            TabTriagePlanCodec.Parse($$"""[{"tab_key":"{{docsTab.TabKey}}","action":"vault_queue_and_close","suggested_folder":"Resources/Docs/","note":"archived note"}]"""),
+            dryRun: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, closedVaultStored.AlreadyClosed);
+        Assert.Equal(1, closedVaultStored.VaultQueued);
+        Assert.Equal(1, closedVaultStored.Updated);
+
+        // TabTriagePlanCodec.Parse additional error & serialization paths.
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("null"));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"actions":"not-an-array"}"""));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("[{bad}]"));
+        Assert.Contains("closed", TabTriagePlanCodec.SerializeResult(closedVaultStored), StringComparison.Ordinal);
+
+        // ChromeHistory VisitsByUrl with null columns + higher visit_count on older visit.
+        var hist2Path = Path.Join(_temp.Path, "History2");
+        using (var hc2 = new SqliteConnection($"Data Source={hist2Path};Pooling=false"))
+        {
+            await hc2.OpenAsync(TestContext.Current.CancellationToken);
+            using var hcmd2 = hc2.CreateCommand();
+            var t1 = ChromeHistory.ToChromeTimestamp(clock.GetUtcNow().AddHours(-1));
+            var t2 = ChromeHistory.ToChromeTimestamp(clock.GetUtcNow().AddHours(-4));
+            hcmd2.CommandText = """
+                CREATE TABLE urls (url TEXT, last_visit_time INTEGER, visit_count INTEGER);
+                INSERT INTO urls VALUES ('https://example.org/multi', $t1, 1);
+                INSERT INTO urls VALUES ('https://www.example.org/multi?utm_source=a', $t2, 9);
+                INSERT INTO urls VALUES ('https://example.org/nulls', NULL, NULL);
+                INSERT INTO urls VALUES ('https://example.org/zero', 0, NULL);
+                """;
+            hcmd2.Parameters.AddWithValue("$t1", t1);
+            hcmd2.Parameters.AddWithValue("$t2", t2);
+            await hcmd2.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var v2 = ChromeHistory.VisitsByUrl(hist2Path, ["https://example.org/multi", "https://example.org/nulls", "https://example.org/zero"]);
+        Assert.Equal(9, v2["https://example.org/multi"].VisitCount);
+        Assert.False(v2.ContainsKey("https://example.org/nulls"));
+
+        // Classifier additional branches: tree/.md, non-md blob, twitter.com, x.com home, non-search google/kagi, deep gmail/drive, account/billing paths, LookupProfileMap by ProfileKey, non-HTTP rawUrl.
+        var branchBrowser = new TabBrowser();
+        branchBrowser.Window(
+            new TabSpec("Tree Markdown", Loaded: true, Url: "https://github.com/acme/lib/tree/main/docs/README.md"),
+            new TabSpec("Source Code", Loaded: true, Url: "https://github.com/acme/lib/blob/main/src/App.cs"),
+            new TabSpec("Old Tweet", Loaded: true, Url: "https://twitter.com/alice/status/987654321"),
+            new TabSpec("X Home", Loaded: true, Url: "https://x.com/home"),
+            new TabSpec("Google Maps", Loaded: true, Url: "https://www.google.com/maps"),
+            new TabSpec("Kagi About", Loaded: true, Url: "https://kagi.com/about"),
+            new TabSpec("Account Settings", Loaded: true, Url: "https://example.com/settings/account"),
+            new TabSpec("Team Billing", Loaded: true, Url: "https://example.com/team/billing"),
+            new TabSpec("Gmail Thread", Loaded: true, Url: "https://mail.google.com/mail/u/0/#inbox/FMfcgzG"),
+            new TabSpec("Drive Doc", Loaded: true, Url: "https://drive.google.com/file/d/12345/view"),
+            new TabSpec("Chrome Settings", Loaded: true, Url: "chrome://settings/"));
+        var branchWin = branchBrowser.Windows[0] with { ProfileDir = null, ProfileScope = "custom-scope" };
+        var branchPlan = TabTriageClassifier.Classify(
+            [branchWin],
+            Resolution.Empty,
+            new TabTriageContext(
+                clock.GetUtcNow(),
+                IdleMinutesThreshold: 0,
+                BookmarksByProfile: new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal)
+                {
+                    ["custom-scope"] = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["https://example.com/team/billing"] = "Bookmarks Bar",
+                    },
+                }));
+        Assert.Equal(TabBuckets.VaultCandidate, branchPlan.Tabs.Single(t => t.Title == "Tree Markdown").Bucket);
+        Assert.Equal(TabBuckets.VaultCandidate, branchPlan.Tabs.Single(t => t.Title == "Old Tweet").Bucket);
+        Assert.Equal(TabBuckets.Review, branchPlan.Tabs.Single(t => t.Title == "Gmail Thread").Bucket);
+        Assert.Equal(TabBuckets.Review, branchPlan.Tabs.Single(t => t.Title == "Drive Doc").Bucket);
+
+        // Store DecodeSignals malformed JSON + all boolean column branches + RecordAction with folder & markClosed.
+        using (var rawConn = new SqliteConnection($"Data Source={dbPath};Pooling=false"))
+        {
+            await rawConn.OpenAsync(TestContext.Current.CancellationToken);
+            using var upd = rawConn.CreateCommand();
+            upd.CommandText = "UPDATE tab_triage_items SET signals_json = '{bad', pinned = 1, audible = 1, loaded = 0, selected = 1, minimized = 1, starred = 1, last_active_at = $now, last_loaded_at = $now, last_visit_at = $now WHERE tab_key = $k";
+            upd.Parameters.AddWithValue("$now", clock.GetUtcNow().ToString("O"));
+            upd.Parameters.AddWithValue("$k", docsTab.TabKey);
+            await upd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var decoded = store.ReadSnapshot();
+        var decodedDocs = decoded.Tabs.Single(t => t.TabKey == docsTab.TabKey);
+        Assert.Empty(decodedDocs.Signals);
+        Assert.True(decodedDocs.Pinned);
+        Assert.True(decodedDocs.Audible);
+        Assert.True(decodedDocs.Starred);
+        Assert.True(store.RecordAction(docsTab.TabKey, "vault_queue", "folder-note", markClosed: false, suggestedFolder: "Resources/Custom2/"));
+        Assert.True(store.RecordAction(docsTab.TabKey, "vault_queue", "closed-note", markClosed: true, suggestedFolder: "Resources/Custom3/"));
+
+        // ApplyAction vault_queue_and_close when Chrome refuses close still records vault_queued without marking closed.
+        var failCloseActions = new FakeChromeTabActions { FailWith = "Window busy" };
+        var failSvc = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => new ChromeSession(
+                    () => [workWin],
+                    failCloseActions,
+                    new FakeChromeGroupActions(),
+                    new FakeChromeSavedGroupActions(),
+                    new NoChromeDesktops(),
+                    () => 1000,
+                    new FakePresence(),
+                    static (_, _) => new Dictionary<string, string>()),
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock,
+                feedPath));
+        _ = await failSvc.RefreshAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+        var failVaultRes = failSvc.ApplyAction([docsTab.TabKey], "vault_queue_and_close", "keep queued");
+        Assert.Equal(0, failVaultRes.ClosedCount);
+        Assert.Equal(1, failVaultRes.UpdatedCount);
+        Assert.NotEmpty(failVaultRes.CloseErrors);
     }
 }

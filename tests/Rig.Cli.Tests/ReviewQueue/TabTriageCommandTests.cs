@@ -193,6 +193,13 @@ public sealed class TabTriageCommandTests : IDisposable
         var offlinePlan = Path.Join(_temp.Path, "offline-plan.json");
         await File.WriteAllTextAsync(offlinePlan, validPlan, TestContext.Current.CancellationToken);
         Assert.Equal(1, await RunOffline("triage", "tabs", "apply", offlinePlan));
+
+        // Plan text output with --output path, and apply text output with refused/failed problems.
+        var textPlanPath = Path.Join(_temp.Path, "text-plan.json");
+        Assert.Equal(0, await Run("triage", "tabs", "plan", "--no-github", "--output", textPlanPath));
+        Assert.Contains(textPlanPath, _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await RunWithStdin("""[{"tab_key":"missing-k","action":"keep"}]""", "triage", "tabs", "apply"));
+        Assert.Contains("failed 1", _output.ToString(), StringComparison.Ordinal);
     }
 
     private async Task<int> RunOffline(params string[] args)
