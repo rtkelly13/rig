@@ -957,97 +957,12 @@ public static partial class TabTriageClassifier
             primary = "Starred on GitHub — not yet in Obsidian vault";
         }
 
-        if (host == "github.com")
+        if (ClassifyVaultUrl(host, path, normalizedUrl) is { } matched)
         {
-            var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            // Repo root (`owner/repo`) or README/blob docs; skip PRs, issues, actions, settings, notifications, search.
-            if (segments.Length == 2 && !IsGitHubNonRepoRoot(segments[0]))
-            {
-                score += 2;
-                category ??= "github-repo";
-                primary ??= $"GitHub repository ({segments[0]}/{segments[1]})";
-                signals.Add("github repo");
-            }
-            else if (segments.Length >= 4 && segments[2] is "blob" or "tree" && path.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
-            {
-                score += 2;
-                category ??= "reference-docs";
-                primary ??= "GitHub markdown guide";
-                signals.Add("markdown doc");
-            }
-        }
-        else if (host is "x.com" or "twitter.com")
-        {
-            if (XStatusPath().IsMatch(path) || normalizedUrl.StartsWith("https://x.com/i/status/", StringComparison.Ordinal))
-            {
-                score += 2;
-                category ??= "social-post";
-                primary ??= "X post / thread candidate for vault-capture";
-                signals.Add("x post");
-            }
-        }
-        else if (host.EndsWith(".substack.com", StringComparison.Ordinal) && path.StartsWith("/p/", StringComparison.Ordinal))
-        {
-            score += 3;
-            category ??= "article";
-            primary ??= "Substack essay";
-            signals.Add("newsletter essay");
-        }
-        else if (DesignHosts.Contains(host))
-        {
-            score += 2;
-            category ??= "design-reference";
-            primary ??= $"Design reference ({host})";
-            signals.Add("design reference");
-        }
-        else if (DocsHosts.Contains(host) || host.StartsWith("docs.", StringComparison.Ordinal) || host.EndsWith(".readthedocs.io", StringComparison.Ordinal) || host.EndsWith(".github.io", StringComparison.Ordinal))
-        {
-            score += 2;
-            category ??= "reference-docs";
-            primary ??= $"Technical documentation ({host})";
-            signals.Add("docs");
-        }
-        else if (DiscussionHosts.Contains(host) && (path.StartsWith("/item", StringComparison.Ordinal) || path.StartsWith("/s/", StringComparison.Ordinal)))
-        {
-            score += 2;
-            category ??= "discussion";
-            primary ??= $"Engineering discussion ({host})";
-            signals.Add("discussion");
-        }
-        else if (ArticleHosts.Contains(host) && path.Length > 1)
-        {
-            score += 3;
-            category ??= "article";
-            primary ??= $"Engineering article ({host})";
-            signals.Add("article");
-        }
-        else if (host is "youtube.com" or "youtu.be" && (path.StartsWith("/watch", StringComparison.Ordinal) || host == "youtu.be"))
-        {
-            score += 2;
-            category ??= "video";
-            primary ??= "Video / talk";
-            signals.Add("video");
-        }
-        else if (ArticlePath().IsMatch(path) && path.Length > 8)
-        {
-            score += 2;
-            category ??= "article";
-            primary ??= $"Article or post ({host})";
-            signals.Add("article path");
-        }
-        else if (DocsPath().IsMatch(path))
-        {
-            score += 2;
-            category ??= "reference-docs";
-            primary ??= $"Guide or reference ({host})";
-            signals.Add("guide path");
-        }
-        else if (host == "nuget.org" && path.StartsWith("/packages/", StringComparison.OrdinalIgnoreCase))
-        {
-            score += 2;
-            category ??= "reference-docs";
-            primary ??= "NuGet package reference";
-            signals.Add("nuget package");
+            score += matched.Bonus;
+            category ??= matched.Category;
+            primary ??= matched.Primary;
+            signals.Add(matched.Signal);
         }
 
         if (category is null || score < 2)
@@ -1072,6 +987,83 @@ public static partial class TabTriageClassifier
         }
 
         return (category, primary!, score);
+    }
+
+    private static (int Bonus, string Category, string Primary, string Signal)? ClassifyVaultUrl(
+        string host,
+        string path,
+        string normalizedUrl)
+    {
+        if (host == "github.com")
+        {
+            var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            // Repo root (`owner/repo`) or README/blob docs; skip PRs, issues, actions, settings, notifications, search.
+            if (segments.Length == 2 && !IsGitHubNonRepoRoot(segments[0]))
+            {
+                return (2, "github-repo", $"GitHub repository ({segments[0]}/{segments[1]})", "github repo");
+            }
+
+            if (segments.Length >= 4 && segments[2] is "blob" or "tree" && path.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+            {
+                return (2, "reference-docs", "GitHub markdown guide", "markdown doc");
+            }
+
+            return null;
+        }
+
+        if (host is "x.com" or "twitter.com")
+        {
+            return XStatusPath().IsMatch(path) || normalizedUrl.StartsWith("https://x.com/i/status/", StringComparison.Ordinal)
+                ? (2, "social-post", "X post / thread candidate for vault-capture", "x post")
+                : null;
+        }
+
+        if (host.EndsWith(".substack.com", StringComparison.Ordinal) && path.StartsWith("/p/", StringComparison.Ordinal))
+        {
+            return (3, "article", "Substack essay", "newsletter essay");
+        }
+
+        if (DesignHosts.Contains(host))
+        {
+            return (2, "design-reference", $"Design reference ({host})", "design reference");
+        }
+
+        if (DocsHosts.Contains(host) || host.StartsWith("docs.", StringComparison.Ordinal) || host.EndsWith(".readthedocs.io", StringComparison.Ordinal) || host.EndsWith(".github.io", StringComparison.Ordinal))
+        {
+            return (2, "reference-docs", $"Technical documentation ({host})", "docs");
+        }
+
+        if (DiscussionHosts.Contains(host) && (path.StartsWith("/item", StringComparison.Ordinal) || path.StartsWith("/s/", StringComparison.Ordinal)))
+        {
+            return (2, "discussion", $"Engineering discussion ({host})", "discussion");
+        }
+
+        if (ArticleHosts.Contains(host) && path.Length > 1)
+        {
+            return (3, "article", $"Engineering article ({host})", "article");
+        }
+
+        if (host is "youtube.com" or "youtu.be" && (path.StartsWith("/watch", StringComparison.Ordinal) || host == "youtu.be"))
+        {
+            return (2, "video", "Video / talk", "video");
+        }
+
+        if (ArticlePath().IsMatch(path) && path.Length > 8)
+        {
+            return (2, "article", $"Article or post ({host})", "article path");
+        }
+
+        if (DocsPath().IsMatch(path))
+        {
+            return (2, "reference-docs", $"Guide or reference ({host})", "guide path");
+        }
+
+        if (host == "nuget.org" && path.StartsWith("/packages/", StringComparison.OrdinalIgnoreCase))
+        {
+            return (2, "reference-docs", "NuGet package reference", "nuget package");
+        }
+
+        return null;
     }
 
     private static (

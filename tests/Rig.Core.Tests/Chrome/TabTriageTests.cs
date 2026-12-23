@@ -1576,5 +1576,42 @@ public sealed class TabTriageTests : IDisposable
         Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"schema_version":1,"actions":"bad"}"""));
         Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"tab_key":123,"action":"close"}"""));
         Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("{not-json"));
+
+        // IPlacedTab defensive properties on offline/empty-URL TriagedTab.
+        IPlacedTab offlinePlaced = docsTab with { LiveTab = null, Url = "" };
+        Assert.Throws<InvalidOperationException>(() => _ = offlinePlaced.Tab);
+        Assert.Equal(docsTab.Title, offlinePlaced.Label);
+
+        // ApplyAction refuses when the runtime tab has navigated to a different URL since the snapshot.
+        var navWin = workWin with
+        {
+            Tabs =
+            [
+                workWin.Tabs[0],
+                workWin.Tabs[1] with { Url = new Uri("https://example.org/navigated-elsewhere") },
+            ],
+        };
+        var navSvc = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => new ChromeSession(
+                    () => [navWin],
+                    new FakeChromeTabActions(),
+                    new FakeChromeGroupActions(),
+                    new FakeChromeSavedGroupActions(),
+                    new NoChromeDesktops(),
+                    () => 1000,
+                    new FakePresence(),
+                    static (_, _) => new Dictionary<string, string>()),
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock,
+                feedPath));
+        var navRes = navSvc.ApplyAction([docsTab.TabKey], "close");
+        Assert.Equal(0, navRes.ClosedCount);
+        Assert.NotEmpty(navRes.CloseErrors);
     }
 }
