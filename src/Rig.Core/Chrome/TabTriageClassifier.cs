@@ -1109,8 +1109,13 @@ public static partial class TabTriageClassifier
         }
         else if (lastActiveAt is not null)
         {
-            idleMinutes = (int)Math.Max(0, (now - lastActiveAt.Value).TotalMinutes);
-            idleSource = discarded ? "discarded" : "observed";
+            var latestActivity = visit is not null && visit.LastVisitAt > lastActiveAt.Value
+                ? visit.LastVisitAt
+                : lastActiveAt.Value;
+            idleMinutes = (int)Math.Max(0, (now - latestActivity).TotalMinutes);
+            idleSource = discarded
+                ? "discarded"
+                : latestActivity > lastActiveAt.Value ? "chrome_history" : "observed";
         }
         else if (discarded)
         {
@@ -1452,15 +1457,17 @@ public static partial class TabTriageClassifier
         return $"{profile}|title:{UnicodeText.Strip(title)}";
     }
 
-    private static string PrCategory(CloseKind kind) => kind switch
+    private static readonly Dictionary<CloseKind, string> PrCategoryByKind = new()
     {
-        CloseKind.Merged => "pr-merged",
-        CloseKind.Closed => "pr-closed",
-        CloseKind.Duplicate => "pr-duplicate",
-        CloseKind.Stack => "pr-superseded",
-        CloseKind.Queue => "pr-queued",
-        _ => "pr-close",
+        [CloseKind.Merged] = "pr-merged",
+        [CloseKind.Closed] = "pr-closed",
+        [CloseKind.Duplicate] = "pr-duplicate",
+        [CloseKind.Stack] = "pr-superseded",
+        [CloseKind.Queue] = "pr-queued",
     };
+
+    private static string PrCategory(CloseKind kind) =>
+        PrCategoryByKind.GetValueOrDefault(kind, "pr-close");
 
     private static bool ContainsAny(string haystack, params string[] needles) =>
         needles.Any(needle => haystack.Contains(needle, StringComparison.Ordinal));

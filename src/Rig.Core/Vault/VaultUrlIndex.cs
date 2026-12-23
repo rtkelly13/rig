@@ -63,9 +63,8 @@ public static partial class VaultUrlIndex
             }
 
             var content = Encoding.UTF8.GetString(bytes);
-            foreach (Match match in InlineHttpUrl().Matches(content))
+            foreach (var candidate in ExtractInlineUrls(content))
             {
-                var candidate = TrimInlineUrl(match.Value);
                 Record(saved, candidate, relative);
             }
         }
@@ -141,49 +140,52 @@ public static partial class VaultUrlIndex
         return starred;
     }
 
-    private static string TrimInlineUrl(string raw)
+    private static IEnumerable<string> ExtractInlineUrls(string content)
     {
-        var end = raw.Length;
-        while (end > 0)
+        foreach (Match match in InlineHttpUrl().Matches(content))
         {
-            var ch = raw[end - 1];
-            if (ch is '.' or ',' or ';' or ':' or '>' or '"' or '\'' or ']')
+            var start = match.Index;
+            var depth = 0;
+            var i = start;
+            while (i < content.Length)
+            {
+                var ch = content[i];
+                if (char.IsWhiteSpace(ch) || ch is '<' or '>' or '"' or '\'' or '`' or ']' or '|')
+                {
+                    break;
+                }
+
+                if (ch == '(')
+                {
+                    depth++;
+                }
+                else if (ch == ')')
+                {
+                    if (depth == 0)
+                    {
+                        break;
+                    }
+
+                    depth--;
+                }
+
+                i++;
+            }
+
+            var end = i;
+            while (end > start && content[end - 1] is '.' or ',' or ';' or ':' or '*' or '_')
             {
                 end--;
-                continue;
             }
 
-            if (ch == ')')
+            if (end > start)
             {
-                // Keep balanced parentheses inside URLs (for example Wikipedia links) while stripping Markdown closers.
-                var opens = 0;
-                var closes = 0;
-                for (var i = 0; i < end; i++)
-                {
-                    if (raw[i] == '(')
-                    {
-                        opens++;
-                    }
-                    else if (raw[i] == ')')
-                    {
-                        closes++;
-                    }
-                }
-
-                if (closes > opens)
-                {
-                    end--;
-                    continue;
-                }
+                yield return content[start..end];
             }
-
-            break;
         }
-
-        return raw[..end];
     }
 
-    [GeneratedRegex(@"https?://[^\s<>""'`]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"https?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InlineHttpUrl();
 
     [GeneratedRegex(@"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", RegexOptions.CultureInvariant)]

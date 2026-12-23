@@ -122,8 +122,16 @@ public static class ChromeHistory
                     var authority = uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
                     var wwwAuthority = uri.IsDefaultPort ? $"www.{uri.Host}" : $"www.{uri.Host}:{uri.Port}";
                     var pathNoQuery = uri.AbsolutePath.TrimEnd('/');
-                    prefixes.Add($"{uri.Scheme}://{authority}{pathNoQuery}%");
-                    prefixes.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}%");
+                    // Exact www. / trailing-slash variants go in the fast IN query; LIKE prefixes match only
+                    // query/fragment variants (? / /? / #) so descendant paths never bloat the scan.
+                    rawWanted.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}");
+                    rawWanted.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}/");
+                    prefixes.Add($"{uri.Scheme}://{authority}{pathNoQuery}?%");
+                    prefixes.Add($"{uri.Scheme}://{authority}{pathNoQuery}/?%");
+                    prefixes.Add($"{uri.Scheme}://{authority}{pathNoQuery}#%");
+                    prefixes.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}?%");
+                    prefixes.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}/?%");
+                    prefixes.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}#%");
                 }
             }
         }

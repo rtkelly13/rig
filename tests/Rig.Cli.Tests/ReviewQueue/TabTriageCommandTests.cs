@@ -186,6 +186,10 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Equal(0, await Run("triage", "tabs", "list", "--db", altDb, "--bucket", "done"));
         Assert.Equal(0, await Run("triage", "tabs", "plan", "--db", altDb, "--vault", altVault, "--profile", "Work", "--idle-minutes", "30", "--include-stale-review", "--actionable-only", "--no-github", "--json"));
         Assert.Equal(0, await RunWithStdin(validPlan, "triage", "tabs", "apply", "--db", altDb, "--vault", altVault, "--force-protected", "--dry-run"));
+        Assert.Equal(0, await Run("triage", "tabs", "refresh"));
+        Assert.Equal(0, await Run("triage", "tabs", "vault", "--profile", "Work"));
+        Assert.Equal(0, await Run("triage", "tabs", "plan"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "custom"));
     }
 
     private async Task<int> RunOffline(params string[] args)

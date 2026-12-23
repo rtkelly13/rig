@@ -431,22 +431,36 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
         return new TabTriageService(store, ports);
     }
 
-    private static bool MatchesBucket(TriagedTab tab, string bucket) => bucket switch
+    private static readonly Type[] HandledExceptionTypes =
+    [
+        typeof(IOException),
+        typeof(InvalidOperationException),
+        typeof(InvalidDataException),
+        typeof(UnauthorizedAccessException),
+        typeof(ArgumentException),
+        typeof(FormatException),
+        typeof(SqliteException),
+        typeof(GhException),
+        typeof(ChromeReadException),
+        typeof(ChromeMacException),
+    ];
+
+    private static bool MatchesBucket(TriagedTab tab, string bucket) => bucket.Replace('-', '_') switch
     {
         "all" or "" => tab.OpenNow,
         "queued" or "vault_queued" => tab.Disposition == TabDispositions.VaultQueued,
         "closed" or "done" => !tab.OpenNow || tab.Disposition is TabDispositions.Closed or TabDispositions.Dropped,
-        "auto-close" or "auto_close" => tab.OpenNow && tab.Bucket == TabBuckets.AutoClose,
+        "auto_close" => tab.OpenNow && tab.Bucket == TabBuckets.AutoClose,
         "vault" or "vault_candidate" => tab.OpenNow && tab.Bucket == TabBuckets.VaultCandidate,
         "review" => tab.OpenNow && tab.Bucket == TabBuckets.Review,
         "protected" => tab.OpenNow && tab.Bucket == TabBuckets.Protected,
-        _ => tab.OpenNow && tab.Bucket.Equals(bucket, StringComparison.OrdinalIgnoreCase),
+        var other => tab.OpenNow && tab.Bucket.Equals(other, StringComparison.OrdinalIgnoreCase),
     };
 
     private static bool IsHandled(Exception ex, CancellationToken ct) =>
-        ex is IOException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException
-            or ArgumentException or FormatException or SqliteException or GhException or ChromeReadException or ChromeMacException
-        || (ex is OperationCanceledException && !ct.IsCancellationRequested);
+        ex is OperationCanceledException
+            ? !ct.IsCancellationRequested
+            : HandledExceptionTypes.Any(type => type.IsInstanceOfType(ex));
 
     private static JsonObject SnapshotJson(TabTriageSnapshot snapshot, TabTriageService service) => new()
     {

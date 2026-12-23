@@ -1109,7 +1109,7 @@ public sealed class TabTriageTests : IDisposable
         Directory.CreateDirectory(Path.Join(vaultDir, "data"));
         await File.WriteAllTextAsync(
             Path.Join(vaultDir, "Resources", "Note.md"),
-            "---\nsource: https://example.org/from-frontmatter\nurl: https://example.org/url-field\nsource_tweet: https://x.com/u/status/555\n---\nBody\n",
+            "---\nsource: https://example.org/from-frontmatter\nurl: https://example.org/url-field\nsource_tweet: https://x.com/u/status/555\n---\n**[Bold Guide](https://example.org/bold-guide)** and |[Table](https://example.org/table-link)|\n",
             TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             Path.Join(vaultDir, "data", "starred.tsv"),
@@ -1117,8 +1117,105 @@ public sealed class TabTriageTests : IDisposable
             TestContext.Current.CancellationToken);
         var vaultSnap = VaultUrlIndex.Read(vaultDir);
         Assert.True(vaultSnap.SavedUrls.ContainsKey("https://example.org/from-frontmatter"));
+        Assert.True(vaultSnap.SavedUrls.ContainsKey("https://example.org/bold-guide"));
+        Assert.True(vaultSnap.SavedUrls.ContainsKey("https://example.org/table-link"));
         Assert.True(vaultSnap.SavedUrls.ContainsKey("https://x.com/i/status/555"));
         Assert.Contains("https://github.com/acme/cool-repo", vaultSnap.StarredUrls);
         Assert.Contains("https://github.com/acme/other-repo", vaultSnap.StarredUrls);
+
+        // Live alias dry-run resolution & resolved-target conflict detection ("Profile 4" close vs "Work" keep).
+        var aliasDb = Path.Join(_temp.Path, "rig-alias.db");
+        var aliasSvc = new TabTriageService(
+            new TabTriageStore(aliasDb, clock),
+            new TabTriagePorts(
+                () => new ChromeSession(
+                    () => [workWin],
+                    new FakeChromeTabActions(),
+                    new FakeChromeGroupActions(),
+                    new FakeChromeSavedGroupActions(),
+                    new NoChromeDesktops(),
+                    () => 1000,
+                    new FakePresence(),
+                    static (_, _) => new Dictionary<string, string>()),
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                Path.Join(_temp.Path, "alias.tsv"),
+                clock,
+                Path.Join(_temp.Path, "alias.json")));
+        var dryAlias = await aliasSvc.ApplyPlanAsync(
+            TabTriagePlanCodec.Parse("""[{"url":"https://docs.example.com/guide","profile":"Work","action":"close"}]"""),
+            dryRun: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, dryAlias.Closed);
+        var aliasConflict = await aliasSvc.ApplyPlanAsync(
+            TabTriagePlanCodec.Parse("""[{"url":"https://docs.example.com/guide","profile":"Profile 4","action":"close"},{"url":"https://docs.example.com/guide","profile":"Work","action":"keep"}]"""),
+            dryRun: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(2, aliasConflict.Refused);
+
+        // Newer History visit overrides older persisted lastActiveAt so active-in-history tabs stay in review.
+        var recentVisit = new ChromeVisit(clock.GetUtcNow().AddMinutes(-5), 2);
+        var recentPlan = TabTriageClassifier.Classify(
+            [workWin],
+            Resolution.Empty,
+            new TabTriageContext(
+                Now: clock.GetUtcNow(),
+                IdleMinutesThreshold: 60,
+                VisitsByProfile: new Dictionary<string, IReadOnlyDictionary<string, ChromeVisit>>(StringComparer.Ordinal)
+                {
+                    ["Profile 4"] = new Dictionary<string, ChromeVisit>(StringComparer.Ordinal)
+                    {
+                        ["https://app.slack.com/home"] = recentVisit,
+                    },
+                },
+                PriorByKey: new Dictionary<string, TabPriorState>(StringComparer.Ordinal)
+                {
+                    ["Profile 4|https://app.slack.com/home"] = new TabPriorState(
+                        "Profile 4|https://app.slack.com/home",
+                        clock.GetUtcNow().AddHours(-3),
+                        clock.GetUtcNow().AddHours(-2),
+                        clock.GetUtcNow().AddHours(-2),
+                        null),
+                }));
+        var slackTab = recentPlan.Tabs.Single(t => t.Title == "Slack Home");
+        Assert.Equal(5, slackTab.IdleMinutes);
+        Assert.Equal("chrome_history", slackTab.IdleSource);
+        Assert.Equal(TabBuckets.Review, slackTab.Bucket);
+        Assert.Equal(1L, ((IPlacedTab)slackTab).WindowAge);
+        Assert.Equal("https://app.slack.com/home", ((IPlacedTab)slackTab).Label);
+        Assert.False(slackTab.IsDiscarded);
+
+        // Additional vault/dashboard/ephemeral heuristics and ChromeBookmarks nested folders.
+        var extraBrowser = new TabBrowser();
+        extraBrowser.Window(
+            new TabSpec("Accounts", Loaded: true, Url: "https://accounts.google.com/signin"),
+            new TabSpec("Device Auth", Loaded: true, Url: "https://example.com/oauth/device"),
+            new TabSpec("Pricing", Loaded: true, Url: "https://example.com/pricing"),
+            new TabSpec("Onboarding", Loaded: true, Url: "https://example.com/onboarding"),
+            new TabSpec("Subscriptions", Loaded: true, Url: "https://play.google.com/store/account/subscriptions"),
+            new TabSpec("Mend", Loaded: true, Url: "https://developer.mend.io/dashboard"),
+            new TabSpec("ReadTheDocs", Loaded: true, Url: "https://mytool.readthedocs.io/en/latest/"),
+            new TabSpec("GitHub Pages", Loaded: true, Url: "https://fsprojects.github.io/FSharp.Formatting/"),
+            new TabSpec("Lobsters", Loaded: true, Url: "https://lobste.rs/s/abc123/story"),
+            new TabSpec("Short Video", Loaded: true, Url: "https://youtu.be/abc123"),
+            new TabSpec("Substack Essay", Loaded: true, Url: "https://author.substack.com/p/great-essay"));
+        var extraPlan = TabTriageClassifier.Classify(extraBrowser.Windows, Resolution.Empty, new TabTriageContext(clock.GetUtcNow()));
+        Assert.Equal(TabBuckets.AutoClose, extraPlan.Tabs.Single(t => t.Title == "Accounts").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, extraPlan.Tabs.Single(t => t.Title == "Device Auth").Bucket);
+        Assert.Equal(TabBuckets.VaultCandidate, extraPlan.Tabs.Single(t => t.Title == "ReadTheDocs").Bucket);
+        Assert.Equal(TabBuckets.VaultCandidate, extraPlan.Tabs.Single(t => t.Title == "GitHub Pages").Bucket);
+        Assert.Equal(TabBuckets.VaultCandidate, extraPlan.Tabs.Single(t => t.Title == "Lobsters").Bucket);
+        Assert.Equal(TabBuckets.VaultCandidate, extraPlan.Tabs.Single(t => t.Title == "Short Video").Bucket);
+        Assert.Equal(TabBuckets.VaultCandidate, extraPlan.Tabs.Single(t => t.Title == "Substack Essay").Bucket);
+
+        var bookmarksFile = Path.Join(_temp.Path, "Bookmarks");
+        await File.WriteAllTextAsync(
+            bookmarksFile,
+            """{"roots":{"bookmark_bar":{"type":"folder","name":"Bookmarks Bar","children":[{"type":"folder","name":"Reading","children":[{"type":"url","name":"Guide","url":"https://docs.example.com/guide"}]}]}}}""",
+            TestContext.Current.CancellationToken);
+        var bmarks = ChromeBookmarks.ReadByUrl(bookmarksFile);
+        Assert.Equal("Bookmarks Bar/Reading", bmarks["https://docs.example.com/guide"]);
     }
 }

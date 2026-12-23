@@ -369,21 +369,29 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
                     visit_count = excluded.visit_count,
                     open_now = 1,
                     category = CASE
+                        WHEN EXISTS (SELECT 1 FROM tab_triage_meta WHERE key = 'decision_at:' || tab_triage_items.tab_key AND value > excluded.last_seen_at)
+                        THEN tab_triage_items.category
                         WHEN tab_triage_items.disposition IN ('kept', 'snoozed') AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
                         THEN 'user-override'
                         ELSE excluded.category
                     END,
                     bucket = CASE
+                        WHEN EXISTS (SELECT 1 FROM tab_triage_meta WHERE key = 'decision_at:' || tab_triage_items.tab_key AND value > excluded.last_seen_at)
+                        THEN tab_triage_items.bucket
                         WHEN tab_triage_items.disposition IN ('kept', 'snoozed') AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
                         THEN 'review'
                         ELSE excluded.bucket
                     END,
                     disposition = CASE
+                        WHEN EXISTS (SELECT 1 FROM tab_triage_meta WHERE key = 'decision_at:' || tab_triage_items.tab_key AND value > excluded.last_seen_at)
+                        THEN tab_triage_items.disposition
                         WHEN tab_triage_items.disposition IN ('kept', 'snoozed', 'vault_queued', 'dropped') AND excluded.disposition = 'open'
                         THEN tab_triage_items.disposition
                         ELSE excluded.disposition
                     END,
                     reason = CASE
+                        WHEN EXISTS (SELECT 1 FROM tab_triage_meta WHERE key = 'decision_at:' || tab_triage_items.tab_key AND value > excluded.last_seen_at)
+                        THEN tab_triage_items.reason
                         WHEN tab_triage_items.disposition = 'kept' AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
                         THEN 'Kept by user'
                         WHEN tab_triage_items.disposition = 'snoozed' AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
@@ -557,9 +565,17 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             nextBucket = TabBuckets.Review;
             nextReason = "Dropped by user";
         }
-        else if (eventAction == TabDispositions.VaultQueued && existingBucket != TabBuckets.Protected)
+        else if (eventAction == TabDispositions.VaultQueued)
         {
-            nextBucket = TabBuckets.VaultCandidate;
+            if (existingBucket != TabBuckets.Protected)
+            {
+                nextBucket = TabBuckets.VaultCandidate;
+            }
+
+            if (!string.IsNullOrWhiteSpace(note))
+            {
+                nextReason = note.Trim();
+            }
         }
         else if (eventAction == TabDispositions.Open && existingCategory == "user-override")
         {
@@ -617,6 +633,7 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             update.ExecuteNonQuery();
         }
 
+        WriteMeta(connection, transaction, $"decision_at:{tabKey}", nowText);
         if (hasFolder)
         {
             WriteMeta(connection, transaction, $"folder:{tabKey}", suggestedFolder!.Trim());

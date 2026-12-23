@@ -193,6 +193,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         ChromeSession? session = null;
         IReadOnlyList<ChromeWindow> windows = [];
         IReadOnlyList<TriagedTab> liveTabs = [];
+        IReadOnlyList<(string ProfileKey, string? ProfileDir, string? ProfileName)> liveAliases = [];
         var now = _clock.GetUtcNow();
         if (ports.OpenChrome is not null)
         {
@@ -203,6 +204,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             liveTabs = built.Plan.Tabs;
             windows = built.Windows;
             session = built.Session;
+            liveAliases = built.AllAliases;
             now = built.Now;
             if (!dryRun)
             {
@@ -223,13 +225,16 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         var refusedCount = 0;
         var failedCount = 0;
 
+        // Pre-resolve every executable entry and detect conflicting actions on the same resolved target
+        // (for example `"Profile 4"` + `"Work"` alias resolving to the same tab with conflicting actions).
+        var resolvedEntries = new List<(TabPlanEntry Entry, string Action, string Target, TriagedTab? Live, TriagedTab? Stored, string? Conflict, string? Folder, string NoteText)>(executable.Count);
+        var resolvedActionByKey = new Dictionary<string, string>(StringComparer.Ordinal);
+        var conflictingKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in executable)
         {
             var action = TabPlanActions.Normalize(entry.Action);
             var target = !string.IsNullOrWhiteSpace(entry.TabKey) ? entry.TabKey! : entry.Url ?? "(unknown)";
-            var profileKeys = !string.IsNullOrWhiteSpace(entry.Profile)
-                ? store.ResolveProfileKeys(entry.Profile)
-                : null;
+            var profileKeys = ResolveEntryProfiles(entry.Profile, liveAliases);
             var (matchedLive, liveConflict) = MatchPlanEntry(entry, liveTabs, profileKeys);
             var (matchedStored, _) = matchedLive is not null
                 ? (matchedLive, (string?)null)
@@ -241,10 +246,34 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                 ? entry.Note.Trim()
                 : entry.Reason ?? string.Empty;
 
+            if (liveConflict is null && (matchedLive?.TabKey ?? matchedStored?.TabKey) is { Length: > 0 } resolvedKey)
+            {
+                if (resolvedActionByKey.TryGetValue(resolvedKey, out var priorAction) && priorAction != action)
+                {
+                    conflictingKeys.Add(resolvedKey);
+                }
+                else
+                {
+                    resolvedActionByKey[resolvedKey] = action;
+                }
+            }
+
+            resolvedEntries.Add((entry, action, target, matchedLive, matchedStored, liveConflict, folder, noteText));
+        }
+
+        foreach (var (entry, action, target, matchedLive, matchedStored, liveConflict, folder, noteText) in resolvedEntries)
+        {
             if (liveConflict is not null)
             {
                 refusedCount++;
                 outcomes.Add(new TabPlanApplyOutcome(target, entry.TabKey, entry.Url, entry.Title, action, "refused", liveConflict, folder));
+                continue;
+            }
+
+            if ((matchedLive?.TabKey ?? matchedStored?.TabKey) is { Length: > 0 } resolvedKey && conflictingKeys.Contains(resolvedKey))
+            {
+                refusedCount++;
+                outcomes.Add(new TabPlanApplyOutcome(target, resolvedKey, entry.Url ?? matchedStored?.Url, entry.Title ?? matchedStored?.Title, action, "refused", $"Conflicting actions resolve to the same tab '{resolvedKey}'.", folder));
                 continue;
             }
 
@@ -676,16 +705,46 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         bool queuedOnly = false,
         string? outputPath = null)
     {
-        var source = tabs ?? store.ReadSnapshot().Tabs;
-        var selected = (queuedOnly
-            ? source.Where(tab => tab.Disposition == TabDispositions.VaultQueued)
-            : source.Where(tab => tab.Disposition == TabDispositions.VaultQueued
-                || (tab.OpenNow && tab.Bucket == TabBuckets.VaultCandidate && tab.Disposition != TabDispositions.Dropped))).ToList();
+        var allStored = store.ReadSnapshot().Tabs;
+        var source = tabs ?? allStored;
+        static IEnumerable<TriagedTab> Filter(IEnumerable<TriagedTab> items, bool onlyQueued) => onlyQueued
+            ? items.Where(tab => tab.Disposition == TabDispositions.VaultQueued)
+            : items.Where(tab => tab.Disposition == TabDispositions.VaultQueued
+                || (tab.OpenNow && tab.Bucket == TabBuckets.VaultCandidate && tab.Disposition != TabDispositions.Dropped));
+
+        var selected = Filter(source, queuedOnly).ToList();
+        var globalFeedItems = tabs is not null && allStored.Count > 0
+            ? Filter(allStored, queuedOnly).Concat(selected).ToList()
+            : selected;
         var now = _clock.GetUtcNow();
-        _ = TabTriageFeed.Write(FeedPath, selected, now);
+        _ = TabTriageFeed.Write(FeedPath, globalFeedItems, now);
         var destination = string.IsNullOrWhiteSpace(outputPath) ? ports.LedgerPath : outputPath;
         var rows = TabTriageLedger.WriteTsv(destination, selected, now);
         return (destination, rows);
+    }
+
+    private HashSet<string>? ResolveEntryProfiles(
+        string? profileFilter,
+        IReadOnlyList<(string ProfileKey, string? ProfileDir, string? ProfileName)> liveAliases)
+    {
+        if (string.IsNullOrWhiteSpace(profileFilter))
+        {
+            return null;
+        }
+
+        var wanted = profileFilter.Trim();
+        var keys = new HashSet<string>(store.ResolveProfileKeys(wanted), StringComparer.OrdinalIgnoreCase);
+        foreach (var (profileKey, profileDir, profileName) in liveAliases)
+        {
+            if (string.Equals(profileKey, wanted, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(profileDir, wanted, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(profileName, wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                keys.Add(profileKey);
+            }
+        }
+
+        return keys;
     }
 
     private async Task<(TabTriagePlan Plan, IReadOnlyList<ChromeWindow> Windows, ChromeSession Session, DateTimeOffset Now, IReadOnlyList<(string ProfileKey, string? ProfileDir, string? ProfileName)> AllAliases)> BuildPlanAsync(
@@ -854,7 +913,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
     private static (TriagedTab? Match, string? Conflict) MatchPlanEntry(
         TabPlanEntry entry,
         IReadOnlyList<TriagedTab> candidates,
-        IReadOnlySet<string>? profileKeys)
+        HashSet<string>? profileKeys)
     {
         if (candidates.Count == 0)
         {

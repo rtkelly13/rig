@@ -197,7 +197,9 @@ export function TabTriage({ route }: { route: Route }) {
   const [ledgerTsv, setLedgerTsv] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [idleOnly, setIdleOnly] = useState(false);
-  const latestRequest = useRef(0);
+  const latestSnapshot = useRef(0);
+  const latestLoad = useRef(0);
+  const latestMutation = useRef(0);
 
   const bucket = (route.query.get('bucket') as BucketFilter) || 'all';
   const rawIdle = route.query.get('idle');
@@ -208,20 +210,21 @@ export function TabTriage({ route }: { route: Route }) {
   const search = (route.query.get('q') || '').trim().toLowerCase();
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    const request = ++latestRequest.current;
+    const loadSeq = ++latestLoad.current;
+    const snapSeq = ++latestSnapshot.current;
     setLoading(true);
     setError('');
     try {
       const response = await callTabsApi(`?idle_minutes=${encodeURIComponent(idleMinutes)}`, undefined, signal);
-      if (request === latestRequest.current) {
+      if (snapSeq === latestSnapshot.current) {
         setData(response);
       }
     } catch (err) {
-      if (request === latestRequest.current && err instanceof Error && err.name !== 'AbortError') {
+      if (loadSeq === latestLoad.current && err instanceof Error && err.name !== 'AbortError') {
         setError(err.message);
       }
     } finally {
-      if (request === latestRequest.current) {
+      if (loadSeq === latestLoad.current) {
         setLoading(false);
       }
     }
@@ -238,25 +241,32 @@ export function TabTriage({ route }: { route: Route }) {
   }, [bucket, profileFilter, idleOnly, search]);
 
   const runMutation = async (label: string, path: string, body: object) => {
-    const request = ++latestRequest.current;
+    const mutSeq = ++latestMutation.current;
+    const snapSeq = ++latestSnapshot.current;
     setBusy(label);
     setError('');
     setNotice('');
     setCloseErrors([]);
     try {
       const response = await callTabsApi(path, body);
-      if (request !== latestRequest.current) return;
-      setData(response);
-      if (response.notice) setNotice(response.notice);
-      if (response.close_errors?.length) setCloseErrors(response.close_errors);
-      if (response.ledger_tsv) setLedgerTsv(response.ledger_tsv);
-      setSelectedKeys(new Set());
+      if (mutSeq === latestMutation.current) {
+        if (response.notice) setNotice(response.notice);
+        if (response.close_errors?.length) setCloseErrors(response.close_errors);
+        if (response.ledger_tsv) setLedgerTsv(response.ledger_tsv);
+        setSelectedKeys(new Set());
+      }
+      if (snapSeq === latestSnapshot.current) {
+        setData(response);
+      } else if (mutSeq === latestMutation.current) {
+        // A newer GET superseded this mutation while it was in flight; reload for the active threshold.
+        void load();
+      }
     } catch (err) {
-      if (request === latestRequest.current) {
+      if (mutSeq === latestMutation.current) {
         setError(err instanceof Error ? err.message : 'Request failed');
       }
     } finally {
-      if (request === latestRequest.current) {
+      if (mutSeq === latestMutation.current) {
         setBusy('');
       }
     }
