@@ -48,7 +48,7 @@ public sealed record NativeProjection(string System, string? Path, bool Windows,
         {
             "claude" => IOPath.Join(home, ".claude", "settings.json"),
             "codex" => IOPath.Join(home, ".codex", "rules", "default.rules"),
-            "opencode" => OpencodeConfig(IOPath.Join(home, ".config", "opencode")),
+            "opencode" => OpencodeConfig(home),
             "antigravity" => IOPath.Join(home, ".gemini", "antigravity-cli", "settings.json"),
             _ => throw new ArgumentException($"Unknown native permission system: {system}", nameof(system)),
         };
@@ -139,8 +139,13 @@ public sealed record NativeProjection(string System, string? Path, bool Windows,
         return text.Length == 0 || text.IndexOfAny(['?', '"', '\'']) >= 0 ? null : $"Bash({text})";
     }
 
-    private static string OpencodeConfig(string folder)
+    /// <summary>
+    /// The config file OpenCode reads under <paramref name="home"/>: an existing <c>opencode.json</c>, then
+    /// <c>opencode.jsonc</c>, then the v1 <c>config.json</c>, falling back to <c>opencode.json</c> when there is none.
+    /// </summary>
+    public static string OpencodeConfig(string home)
     {
+        var folder = IOPath.Join(home, ".config", "opencode");
         return OpencodeNames.Select(name => IOPath.Join(folder, name)).FirstOrDefault(File.Exists)
             ?? IOPath.Join(folder, "opencode.json");
     }

@@ -23,6 +23,7 @@ public sealed class KnowledgeClientsTests : IDisposable
     [InlineData("""{"enabled": true, "transport": {"type": "streamable_http", "url": "http://127.0.0.1:9/mcp"}}""", false)]
     [InlineData("", false)]
     [InlineData("not json", false)]
+    [InlineData("""{"transport": "x"}""", false)]
     public void Codex_is_shared_with_an_enabled_streamable_http_entry(string json, bool shared) =>
         Assert.Equal(shared, KnowledgeClients.CodexShared(json));
 
@@ -37,6 +38,9 @@ public sealed class KnowledgeClientsTests : IDisposable
     [InlineData("""{"mcp": {"servers": {"open-knowledge": {"type": "remote", "url": "http://127.0.0.1:47311/mcp", "enabled": false}}}}""", false)]
     [InlineData("""{"mcp": {"open-knowledge": {"type": "local", "command": ["ok", "mcp"]}}}""", false)]
     [InlineData("""{"mcp": {}}""", false)]
+    [InlineData("""{"mcp": "x"}""", false)]
+    [InlineData("""{"mcp": {"servers": ["x"]}}""", false)]
+    [InlineData("""{"mcp": {"servers": {"open-knowledge": "x"}}}""", false)]
     [InlineData("", false)]
     public void Opencode_is_shared_with_an_enabled_remote_entry_in_either_layout(string text, bool shared) =>
         Assert.Equal(shared, KnowledgeClients.OpencodeShared(text));
@@ -46,6 +50,8 @@ public sealed class KnowledgeClientsTests : IDisposable
     [InlineData("""{"mcpServers": {"open-knowledge": {"url": "http://127.0.0.1:47311/mcp"}}}""", true)]
     [InlineData("""{"mcpServers": {"open-knowledge": {"disabled": true, "serverUrl": "http://127.0.0.1:47311/mcp"}}}""", false)]
     [InlineData("""{"mcpServers": {"open-knowledge": {"command": "ok"}}}""", false)]
+    [InlineData("""{"mcpServers": "x"}""", false)]
+    [InlineData("""{"mcpServers": {"open-knowledge": ["x"]}}""", false)]
     [InlineData("", false)]
     public void Antigravity_is_shared_with_an_entry_that_is_not_disabled(string text, bool shared) =>
         Assert.Equal(shared, KnowledgeClients.AntigravityShared(text));

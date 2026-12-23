@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Rig.Core.Devenv;
+using Rig.Core.Policy;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
 
@@ -47,7 +47,7 @@ public sealed class KnowledgeClients(IProc proc, string home)
         return client.Program switch
         {
             "codex" => CodexShared(await CodexEntryAsync(path, cancellationToken).ConfigureAwait(false)),
-            "opencode" => OpencodeShared(FileGuard.Try(() => File.ReadAllText(OpencodeDefaults.ConfigPath(home)), string.Empty)),
+            "opencode" => OpencodeShared(FileGuard.Try(() => File.ReadAllText(NativeProjection.OpencodeConfig(home)), string.Empty)),
             "agy" => AntigravityShared(FileGuard.Try(() => File.ReadAllText(AntigravityConfig), string.Empty)),
             _ => throw new ArgumentOutOfRangeException(nameof(client), client.Program, "not a known client"),
         };
@@ -59,9 +59,10 @@ public sealed class KnowledgeClients(IProc proc, string home)
     public static bool CodexShared(string json)
     {
         var entry = Parse(json);
-        return entry?["enabled"]?.GetValueKind() != JsonValueKind.False
-            && Text(entry?["transport"]?["type"]) == "streamable_http"
-            && Text(entry?["transport"]?["url"]) == KnowledgeServer.McpUrl();
+        var transport = Child(entry, "transport");
+        return Child(entry, "enabled")?.GetValueKind() != JsonValueKind.False
+            && Text(Child(transport, "type")) == "streamable_http"
+            && Text(Child(transport, "url")) == KnowledgeServer.McpUrl();
     }
 
     /// <summary>
@@ -70,11 +71,11 @@ public sealed class KnowledgeClients(IProc proc, string home)
     /// </summary>
     public static bool OpencodeShared(string text)
     {
-        var mcp = Parse(text)?["mcp"];
-        var entry = mcp?["servers"]?[KnowledgeServer.ServerName] ?? mcp?[KnowledgeServer.ServerName];
-        return entry?["enabled"]?.GetValueKind() != JsonValueKind.False
-            && Text(entry?["type"]) == "remote"
-            && Text(entry?["url"]) == KnowledgeServer.McpUrl();
+        var mcp = Child(Parse(text), "mcp");
+        var entry = Child(Child(mcp, "servers"), KnowledgeServer.ServerName) ?? Child(mcp, KnowledgeServer.ServerName);
+        return Child(entry, "enabled")?.GetValueKind() != JsonValueKind.False
+            && Text(Child(entry, "type")) == "remote"
+            && Text(Child(entry, "url")) == KnowledgeServer.McpUrl();
     }
 
     /// <summary>
@@ -83,9 +84,9 @@ public sealed class KnowledgeClients(IProc proc, string home)
     /// </summary>
     public static bool AntigravityShared(string text)
     {
-        var entry = Parse(text)?["mcpServers"]?[KnowledgeServer.ServerName];
-        return entry?["disabled"]?.GetValueKind() != JsonValueKind.True
-            && (Text(entry?["url"]) ?? Text(entry?["serverUrl"])) == KnowledgeServer.McpUrl();
+        var entry = Child(Child(Parse(text), "mcpServers"), KnowledgeServer.ServerName);
+        return Child(entry, "disabled")?.GetValueKind() != JsonValueKind.True
+            && (Text(Child(entry, "url")) ?? Text(Child(entry, "serverUrl"))) == KnowledgeServer.McpUrl();
     }
 
     // What codex prints for the entry; empty when it has none or cannot be asked.
@@ -108,6 +109,9 @@ public sealed class KnowledgeClients(IProc proc, string home)
             return null;
         }
     }
+
+    // A property of an object, or null when the node is anything else: indexing a string or array by name throws.
+    private static JsonNode? Child(JsonNode? node, string name) => (node as JsonObject)?[name];
 
     // A string value, or null for anything else.
     private static string? Text(JsonNode? node) =>

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Rig.Core.Policy;
 
 namespace Rig.Core.Devenv;
 
@@ -19,24 +20,8 @@ public static class OpencodeDefaults
         },
     };
 
-    /// <summary>
-    /// The config file OpenCode reads under <paramref name="home"/>: an existing <c>opencode.json</c>, then
-    /// <c>opencode.jsonc</c>, then the v1 <c>config.json</c>, falling back to <c>opencode.json</c> when there is none.
-    /// </summary>
-    public static string ConfigPath(string home)
-    {
-        var folder = Path.Join(home, ".config", "opencode");
-        foreach (var name in new[] { "opencode.json", "opencode.jsonc", "config.json" })
-        {
-            var candidate = Path.Join(folder, name);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return Path.Join(folder, "opencode.json");
-    }
+    /// <summary>The config file OpenCode reads under <paramref name="home"/>, as <see cref="NativeProjection.OpencodeConfig"/> finds it.</summary>
+    public static string ConfigPath(string home) => NativeProjection.OpencodeConfig(home);
 
     /// <summary>
     /// <paramref name="existing"/> with <see cref="Config"/> merged in, or null when nothing was missing. The input is
