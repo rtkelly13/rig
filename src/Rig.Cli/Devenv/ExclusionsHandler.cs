@@ -1,4 +1,6 @@
 using System.CommandLine;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using DotMake.CommandLine;
 using Rig.Cli.Commands;
@@ -10,102 +12,80 @@ using Rig.Core.Text;
 
 namespace Rig.Cli.Devenv;
 
-/// <summary>Executes <see cref="ExclusionsCommand"/> using <see cref="ChurnExclusionReconciler"/>.</summary>
+/// <summary>Executes <see cref="ExclusionsCommand"/> through <see cref="ChurnExclusionReconciler"/>.</summary>
 internal sealed class ExclusionsHandler(DevenvHost host, IProc proc, TextWriter output, TextWriter error)
     : ICliHandler<ExclusionsCommand>
 {
-    /// <summary>Builds the declarative <c>exclusions</c> subcommand.</summary>
-    public static Command Build(DevenvHost host, IProc proc, TextWriter output, TextWriter error)
-    {
-        var handler = new ExclusionsHandler(host, proc, output, error);
-        return DeclarativeCommand.Build<ExclusionsCommand>(new CliServices().Handle<ExclusionsCommand>(handler));
-    }
+    public static Command Build(DevenvHost host, IProc proc, TextWriter output, TextWriter error) =>
+        DeclarativeCommand.Build<ExclusionsCommand>(new CliServices().Handle<ExclusionsCommand>(new ExclusionsHandler(host, proc, output, error)));
 
-    /// <inheritdoc />
     public async Task<int> HandleAsync(ExclusionsCommand command, CliContext context)
     {
         ReconciliationOptions options;
-        try
-        {
-            options = ReconciliationOptions.FromFlags(command.DryRun, command.Apply, command.AsJson);
-        }
+        try { options = ReconciliationOptions.FromFlags(command.DryRun, command.Apply, command.AsJson); }
         catch (ArgumentException ex)
         {
             await error.WriteLineAsync($"rig devenv exclusions: {ex.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
         }
 
-        var platform = host.Windows ? ExclusionPlatform.Windows
-            : host.MacOS ? ExclusionPlatform.MacOs
-            : ExclusionPlatform.Linux;
+        var platform = host.Windows ? ExclusionPlatform.Windows : host.MacOS ? ExclusionPlatform.MacOs : ExclusionPlatform.Linux;
         var home = string.IsNullOrWhiteSpace(command.Home) ? host.Home : command.Home;
-        var ownHome = string.Equals(home, host.Home, StringComparison.Ordinal);
-        var codeRoot = ownHome ? host.CodeRoot : host.LayoutFor(home).CodeRoot;
-        var localAppData = ownHome ? host.LocalAppData : null;
-        var xdgDataHome = ownHome ? host.XdgDataHome : null;
-        var xdgCacheHome = ownHome ? host.XdgCacheHome : null;
-        var xdgConfigHome = ownHome ? host.ConfigHome : null;
-
-        var target = new ExclusionTarget(
-            platform,
-            home,
-            codeRoot,
-            localAppData,
-            xdgDataHome,
-            xdgCacheHome,
-            IncludeProcesses: command.Processes);
-
-        var port = host.ExclusionsPort ?? new SystemChurnExclusionPort(
-            proc,
-            host.Find,
-            home: home,
-            xdgConfigHome: xdgConfigHome);
-        var reconciler = new ChurnExclusionReconciler(port);
-        var run = await reconciler.RunAsync(target, options.Apply, CancellationToken.None).ConfigureAwait(false);
-
-        var rendered = options.Json
-            ? JsonSerializer.Serialize(ExclusionsJsonReport.From(run), JsonOutputOptions.SnakeCaseIndented) + "\n"
-            : ExclusionsText.Render(run);
-        await output.WriteAsync(rendered).ConfigureAwait(false);
-        return (int)run.ExitCode;
+        var own = string.Equals(home, host.Home, StringComparison.Ordinal);
+        var target = new ExclusionTarget(platform, home, own ? host.CodeRoot : host.LayoutFor(home).CodeRoot, own ? host.LocalAppData : null, own ? host.XdgDataHome : null, command.Processes);
+        var plan = await new ChurnExclusionReconciler(host.ExclusionsPort ?? new SystemChurnExclusionPort(proc, host.Find)).RunAsync(target, options.Apply, CancellationToken.None).ConfigureAwait(false);
+        await output.WriteAsync(options.Json ? RenderJson(plan) : RenderText(plan)).ConfigureAwait(false);
+        return (int)plan.ExitCode;
     }
-}
 
-/// <summary>JSON payload emitted by <c>rig devenv exclusions --json</c>.</summary>
-internal sealed record ExclusionsJsonReport(
-    string Platform,
-    bool Applied,
-    bool IsAdmin,
-    bool HasDrift,
-    int ExitCode,
-    IReadOnlyList<ExclusionsJsonChange> Changes,
-    IReadOnlyList<string> ElevatedCommands,
-    IReadOnlyList<string> Hints,
-    IReadOnlyList<string> Errors)
-{
-    public static ExclusionsJsonReport From(ExclusionRun run) => new(
-        ExclusionsText.PlatformName(run.Plan.Platform),
-        run.Applied,
-        run.Plan.IsAdmin,
-        run.Plan.HasPendingDrift,
-        (int)run.ExitCode,
-        [.. run.Plan.Changes.Select(c => new ExclusionsJsonChange(
-            ExclusionsText.CategoryName(c.Category),
-            c.Subject,
-            ReconciliationRunner.Name(c.Kind),
-            c.Detail,
-            c.RequiresElevation,
-            c.ManualCommand))],
-        run.Plan.ElevatedCommands,
-        run.Plan.Hints,
-        run.Plan.Errors);
-}
+    private static string RenderJson(ExclusionPlan plan) =>
+        JsonSerializer.Serialize(
+            new
+            {
+                Platform = PlatformName(plan.Platform),
+                plan.Applied,
+                plan.IsAdmin,
+                plan.HasDrift,
+                ExitCode = (int)plan.ExitCode,
+                Changes = plan.Changes.Select(c => new { c.Category, c.Subject, Kind = ReconciliationRunner.Name(c.Kind), c.Detail, c.RequiresElevation, c.ManualCommand }).ToArray(),
+                plan.ElevatedCommands,
+                plan.Hints,
+                plan.Errors,
+            },
+            JsonOutputOptions.SnakeCaseIndented) + "\n";
 
-/// <summary>One exclusion row inside <see cref="ExclusionsJsonReport"/>.</summary>
-internal sealed record ExclusionsJsonChange(
-    string Category,
-    string Subject,
-    string Kind,
-    string Detail,
-    bool RequiresElevation,
-    string? ManualCommand);
+    private static string RenderText(ExclusionPlan plan)
+    {
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture, $"OS churn exclusions ({PlatformName(plan.Platform)}, {(plan.Applied ? "apply" : "read-only")}):\n");
+        foreach (var c in plan.Changes)
+        {
+            var glyph = c.Kind switch { ChangeKind.Aligned or ChangeKind.Changed => "✓", ChangeKind.WouldChange => "!", ChangeKind.Refused => "-", _ => "✗" };
+            text.Append(CultureInfo.InvariantCulture, $"  {$"[{c.Category}]",-18} {glyph} {c.Subject}  {c.Detail}\n");
+        }
+
+        AppendSection(text, plan.Platform == ExclusionPlatform.Windows ? "Run in an elevated PowerShell prompt (Run as Administrator):" : "Run with elevated privileges:", plan.ElevatedCommands, "  ");
+        AppendSection(text, "Hints:", plan.Hints, "  - ");
+        AppendSection(text, "Errors:", plan.Errors, "  ✗ ");
+
+        var pending = plan.Changes.Count(c => c.Kind is ChangeKind.WouldChange or ChangeKind.Refused);
+        var changed = plan.Changes.Count(c => c.Kind == ChangeKind.Changed);
+        var canApply = plan.Changes.Any(c => c.Kind == ChangeKind.WouldChange && c.Category != "gatekeeper" && (!c.RequiresElevation || plan.IsAdmin));
+        var summary = plan.Errors.Count > 0 ? string.Create(CultureInfo.InvariantCulture, $"✗ Finished with {plan.Errors.Count} error(s).")
+            : pending == 0 && changed > 0 ? string.Create(CultureInfo.InvariantCulture, $"✓ Applied {changed} exclusion change(s); all configured.")
+            : pending == 0 ? "✓ All OS churn exclusions are configured."
+            : plan.Applied ? string.Create(CultureInfo.InvariantCulture, $"! {(changed > 0 ? $"Applied {changed} change(s); " : "")}{pending} change(s) require elevation or manual action.")
+            : canApply ? string.Create(CultureInfo.InvariantCulture, $"! {pending} change(s) pending. Run `rig devenv exclusions --apply` to apply supported exclusions.")
+            : string.Create(CultureInfo.InvariantCulture, $"! {pending} change(s) pending (elevation or manual action required).");
+        return text.Append('\n').Append(summary).Append('\n').ToString();
+    }
+
+    private static void AppendSection(StringBuilder text, string header, IReadOnlyList<string> items, string prefix)
+    {
+        if (items.Count == 0) { return; }
+        text.Append('\n').Append(header).Append('\n');
+        foreach (var item in items) { text.Append(prefix).Append(item).Append('\n'); }
+    }
+
+    private static string PlatformName(ExclusionPlatform p) => p switch { ExclusionPlatform.MacOs => "macos", ExclusionPlatform.Windows => "windows", _ => "linux" };
+}
