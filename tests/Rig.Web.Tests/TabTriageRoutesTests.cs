@@ -162,6 +162,8 @@ public sealed class TabTriageRoutesTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, badAction.StatusCode);
         using var badIdle = await PostAsync("/api/triage/tabs/refresh", """{"idle_minutes":-1}""");
         Assert.Equal(HttpStatusCode.BadRequest, badIdle.StatusCode);
+        using var invalidApply = await PostAsync("/api/triage/tabs/apply", """{"actions":[{"action":"close"}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidApply.StatusCode);
     }
 
     private async Task<HttpResponseMessage> PostAsync(string path, string json)

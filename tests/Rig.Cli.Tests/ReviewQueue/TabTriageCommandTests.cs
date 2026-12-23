@@ -200,6 +200,22 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Contains(textPlanPath, _output.ToString(), StringComparison.Ordinal);
         Assert.Equal(1, await RunWithStdin("""[{"tab_key":"missing-k","action":"keep"}]""", "triage", "tabs", "apply"));
         Assert.Contains("failed 1", _output.ToString(), StringComparison.Ordinal);
+
+        // Cover starred vault badge, active/discarded list labels, and ChromeReadException error path in apply.
+        _windows[0] = _windows[0] with
+        {
+            Tabs =
+            [
+                _windows[0].Tabs[0] with { Selected = true, Loaded = true },
+                _windows[0].Tabs[1] with { Loaded = false },
+            ],
+        };
+        Assert.Equal(0, await Run("triage", "tabs", "refresh", "--no-github"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "all"));
+        Assert.Contains("active", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("discarded", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Run("triage", "tabs", "vault", "--no-refresh"));
+        Assert.Contains("starred", _output.ToString(), StringComparison.Ordinal);
     }
 
     private async Task<int> RunOffline(params string[] args)
@@ -237,7 +253,9 @@ public sealed class TabTriageCommandTests : IDisposable
         var tabHost = new TabTriageHost(
             () => session,
             null,
-            _ => TabVaultContext.Empty,
+            _ => new TabVaultContext(
+                new Dictionary<string, string>(StringComparer.Ordinal),
+                new HashSet<string>(StringComparer.Ordinal) { "https://martinfowler.com/articles/patterns-of-distributed-systems" }),
             static (_, _) => new Dictionary<string, ChromeVisit>(),
             static _ => new Dictionary<string, string>(),
             Path.Join(_temp.Path, "temp", "triage", "chrome-vault-candidates.tsv"),

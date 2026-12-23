@@ -1414,5 +1414,107 @@ public sealed class TabTriageTests : IDisposable
         Assert.Equal(0, failVaultRes.ClosedCount);
         Assert.Equal(1, failVaultRes.UpdatedCount);
         Assert.NotEmpty(failVaultRes.CloseErrors);
+
+        // Final branch coverage pass: openMinutes >= 1440, StripTrailingNote without parens, IsBlankOrInternal variants,
+        // VaultQueued protected from includeStaleReview, ApplyPlanAsync vault_queue_and_close failure, forceProtected ApplyAction,
+        // TabTriageFeed/Ledger non-HTTP filtering, PlanCodec non-object top-level JSON, Store missing tables.
+        var blankBrowser = new TabBrowser();
+        blankBrowser.Window(
+            new TabSpec("A", Loaded: true, Url: "about:blank"),
+            new TabSpec("B", Loaded: true, Url: "chrome://new-tab-page/"),
+            new TabSpec("C", Loaded: true, Url: "chrome://whats-new/"),
+            new TabSpec("D", Loaded: true, Url: "edge://newtab/"),
+            new TabSpec("   ", Loaded: true, Url: "https://example.org/blank-title"),
+            new TabSpec("Old Vault Guide", Loaded: true, Url: "https://docs.example.org/two-day-guide"),
+            new TabSpec("Queued Stale", Loaded: true, Url: "https://vendor.example.org/queued-stale"),
+            new TabSpec("No Uri Search", Loaded: true, Url: null));
+        var twoDaysAgo = clock.GetUtcNow().AddHours(-30);
+        var blankPlan = TabTriageClassifier.Classify(
+            blankBrowser.Windows,
+            Resolution.Empty,
+            new TabTriageContext(
+                Now: clock.GetUtcNow(),
+                IdleMinutesThreshold: 60,
+                IncludeStaleReview: true,
+                PriorByKey: new Dictionary<string, TabPriorState>(StringComparer.Ordinal)
+                {
+                    ["Profile 4|https://docs.example.org/two-day-guide"] = new TabPriorState("Profile 4|https://docs.example.org/two-day-guide", twoDaysAgo, null, null, null),
+                    ["Profile 4|https://vendor.example.org/queued-stale"] = new TabPriorState("Profile 4|https://vendor.example.org/queued-stale", twoDaysAgo, null, null, TabDispositions.VaultQueued),
+                }));
+        Assert.Equal(TabBuckets.AutoClose, blankPlan.Tabs.Single(t => t.Url == "about:blank").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, blankPlan.Tabs.Single(t => t.Url == "chrome://new-tab-page/").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, blankPlan.Tabs.Single(t => t.Url == "chrome://whats-new/").Bucket);
+        Assert.Equal(TabBuckets.AutoClose, blankPlan.Tabs.Single(t => t.Url == "edge://newtab/").Bucket);
+        Assert.Equal(TabBuckets.Review, blankPlan.Tabs.Single(t => t.Title == "Queued Stale").Bucket);
+        Assert.True(blankPlan.Tabs.Single(t => t.Title == "Old Vault Guide").Score >= 4);
+
+        var plainSearch = docsTab with { Category = "search", Bucket = TabBuckets.Review, Reason = "Plain search reason", OpenNow = true, Loaded = true, Selected = false, IdleMinutes = 0 };
+        Assert.Equal("Plain search reason (recoverable once idle 1h)", TabTriageClassifier.ReevaluateForThreshold([plainSearch], 60)[0].Reason);
+        var discardedSearch = plainSearch with { Loaded = false };
+        Assert.Equal(TabBuckets.AutoClose, TabTriageClassifier.ReevaluateForThreshold([plainSearch with { Loaded = true }, discardedSearch], 60)[1].Bucket);
+
+        // TabTriageFeed & TabTriageLedger skip empty / non-HTTP URLs and duplicate URLs.
+        var mixedTabs = new[]
+        {
+            docsTab with { Url = "", NormalizedUrl = "" },
+            docsTab with { Url = "chrome://newtab/", NormalizedUrl = "chrome://newtab" },
+            docsTab with { Url = "https://example.org/dedup", NormalizedUrl = "" },
+            docsTab with { Url = "https://example.org/dedup", NormalizedUrl = "" },
+        };
+        Assert.Equal(1, TabTriageFeed.Write(Path.Join(_temp.Path, "feed-edge.json"), mixedTabs, clock.GetUtcNow()));
+        Assert.Equal(1, TabTriageLedger.WriteTsv(Path.Join(_temp.Path, "ledger-edge.tsv"), mixedTabs, clock.GetUtcNow()));
+
+        // PlanCodec top-level non-object JSON and bad array item.
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("123"));
+        Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""[{"url":"https://a.com","action":"close"}, "bad"]"""));
+
+        // ApplyPlanAsync vault_queue_and_close close failure records failure while still queueing.
+        var failPlanApply = await failSvc.ApplyPlanAsync(
+            TabTriagePlanCodec.Parse("""[{"url":"https://docs.example.com/guide","action":"vault_queue_and_close","suggested_folder":"Resources/Docs/"}]"""),
+            dryRun: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, failPlanApply.Failed);
+        Assert.Equal(1, failPlanApply.VaultQueued);
+
+        // ApplyAction forceProtected allows closing a pinned tab; drop on a review tab preserves review bucket.
+        var pinnedWin = workWin with { Tabs = [workWin.Tabs[1] with { Pinned = true }] };
+        var okActions = new FakeChromeTabActions();
+        var forceSvc = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => new ChromeSession(
+                    () => [pinnedWin],
+                    okActions,
+                    new FakeChromeGroupActions(),
+                    new FakeChromeSavedGroupActions(),
+                    new NoChromeDesktops(),
+                    () => 1000,
+                    new FakePresence(),
+                    static (_, _) => new Dictionary<string, string>()),
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock,
+                feedPath));
+        _ = await forceSvc.RefreshAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, forceSvc.ApplyAction([docsTab.TabKey], "close", forceProtected: true).ClosedCount);
+        Assert.True(store.RecordAction(docsTab.TabKey, "drop", "not needed"));
+
+        // Store on empty SQLite DB (no tables yet) covers missing triage_items / tab_triage_meta paths cleanly.
+        var emptyDb = Path.Join(_temp.Path, "empty-sqlite.db");
+        using (var ec = new SqliteConnection($"Data Source={emptyDb};Pooling=false"))
+        {
+            await ec.OpenAsync(TestContext.Current.CancellationToken);
+            using var ecmd = ec.CreateCommand();
+            ecmd.CommandText = "CREATE TABLE dummy (id INTEGER PRIMARY KEY)";
+            await ecmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var emptyStore = new TabTriageStore(emptyDb, clock);
+        Assert.Empty(emptyStore.ReadTrackedGitHubUrls());
+        Assert.Single(emptyStore.ResolveProfileKeys("Work"));
+        Assert.Single(corruptStore.ResolveProfileKeys("Work"));
     }
 }
