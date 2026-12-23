@@ -22,12 +22,16 @@ public sealed record FakeLandingState
 
     public string Base { get; init; } = "main";
 
+    /// <summary>The repository's default branch; null when GitHub does not name one.</summary>
+    public string? DefaultBranch { get; init; } = "main";
+
     public bool AutoMerge { get; init; } = true;
 
     public string AutoMergeMethod { get; init; } = "SQUASH";
 
     public int? QueuePosition { get; init; }
 
+    /// <summary>The head commit's checks; with none, GitHub answers with no rollup at all.</summary>
     public IReadOnlyList<FakeCheck> Checks { get; init; } = [new FakeCheck("build")];
 
     /// <summary>When set, the read fails with this GraphQL error.</summary>
@@ -135,11 +139,11 @@ public sealed class FakeLanding(FakeGraphQL threads, params FakeLandingState[] s
             {
                 ["nodes"] = new JsonArray(new JsonObject
                 {
-                    ["commit"] = new JsonObject { ["statusCheckRollup"] = new JsonObject { ["contexts"] = contexts } },
+                    ["commit"] = new JsonObject { ["statusCheckRollup"] = state.Checks.Count > 0 ? new JsonObject { ["contexts"] = contexts } : null },
                 }),
             },
         };
-        return Ok(new JsonObject { ["repository"] = new JsonObject { ["defaultBranchRef"] = new JsonObject { ["name"] = "main" }, ["pullRequest"] = pr } });
+        return Ok(new JsonObject { ["repository"] = new JsonObject { ["defaultBranchRef"] = state.DefaultBranch is { } name ? new JsonObject { ["name"] = name } : null, ["pullRequest"] = pr } });
     }
 
     private static JsonNode CheckNode(FakeCheck check)
