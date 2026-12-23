@@ -147,12 +147,12 @@ public sealed class WebCommandTests : IDisposable
         _onPath["agy"] = "/bin/agy";
         _proc.Answer(new Ran(2, string.Empty, "boom"), "/bin/agy");
         Assert.Equal(1, await RunMcpAsync(home, "web", "mcp", "connect", "--apply"));
-        Assert.Contains($"agy mcp add rig-ops {RigMcpUrl} failed: boom", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"agy mcp add --type http rig-ops {RigMcpUrl} failed: boom", _error.ToString(), StringComparison.Ordinal);
 
         _error.GetStringBuilder().Clear();
         _proc.Answer(new Ran(2, "stdout failure", "  "), "/bin/agy");
         Assert.Equal(1, await RunMcpAsync(home, "web", "mcp", "connect", "--apply"));
-        Assert.Contains($"agy mcp add rig-ops {RigMcpUrl} failed: stdout failure", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"agy mcp add --type http rig-ops {RigMcpUrl} failed: stdout failure", _error.ToString(), StringComparison.Ordinal);
 
         Assert.Equal(2, await RunMcpAsync(home, "web", "mcp", "connect", "--url", "not-a-url"));
         Assert.Contains("invalid HTTP URL", _error.ToString(), StringComparison.Ordinal);

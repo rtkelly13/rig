@@ -89,7 +89,7 @@ public sealed class KnowledgeClientsTests : IDisposable
 
     [Fact]
     public void A_client_command_runs_its_add_through_the_program_found_on_path() =>
-        Assert.Equal(["/x/agy", "mcp", "add", "open-knowledge", "http://127.0.0.1:47311/mcp"], KnowledgeClient.All[2].Command("/x/agy"));
+        Assert.Equal(["/x/agy", "mcp", "add", "--type", "http", "open-knowledge", "http://127.0.0.1:47311/mcp"], KnowledgeClient.All[2].Command("/x/agy"));
 
     [Fact]
     public async Task Parameterized_clients_target_arbitrary_server_name_and_mcp_url()
@@ -103,7 +103,7 @@ public sealed class KnowledgeClientsTests : IDisposable
 
         Assert.Equal(["/bin/codex", "mcp", "add", server, "--url", url], all[0].Command("/bin/codex"));
         Assert.Equal(["/bin/opencode", "mcp", "add", server, "--url", url, "--global"], all[1].Command("/bin/opencode"));
-        Assert.Equal(["/bin/agy", "mcp", "add", server, url], all[2].Command("/bin/agy"));
+        Assert.Equal(["/bin/agy", "mcp", "add", "--type", "http", server, url], all[2].Command("/bin/agy"));
 
         proc.Answer(new Ran(0, """{"transport": {"type": "streamable_http", "url": "http://127.0.0.1:8092/api/mcp"}}""", string.Empty), "/bin/codex");
         Write(Path.Join(home, ".config", "opencode", "opencode.json"), """{"mcp": {"servers": {"rig-ops": {"type": "remote", "url": "http://127.0.0.1:8092/api/mcp"}}}}""");

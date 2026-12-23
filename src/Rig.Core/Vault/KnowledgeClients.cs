@@ -26,7 +26,7 @@ public sealed record KnowledgeClient(string Program, IReadOnlyList<string> Add)
         [
             new("codex", ["mcp", "add", serverName, "--url", endpoint]),
             new("opencode", ["mcp", "add", serverName, "--url", endpoint, "--global"]),
-            new("agy", ["mcp", "add", serverName, endpoint]),
+            new("agy", ["mcp", "add", "--type", "http", serverName, endpoint]),
         ];
     }
 

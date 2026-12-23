@@ -1,9 +1,6 @@
 using System.Globalization;
-using System.Text;
-using System.Text.RegularExpressions;
 using Rig.Core.Markup;
 using Rig.Core.Roots;
-using Rig.Core.Text;
 
 namespace Rig.Core.Skills;
 
@@ -231,7 +228,7 @@ public static class SkillLibraryRoots
 /// their companion reference files directly from disk on demand — zero background watchers, zero Node processes, and
 /// zero resident cache overhead.
 /// </summary>
-public sealed partial class SkillLibrary
+public sealed class SkillLibrary
 {
     /// <summary>Default maximum results returned by <see cref="Search"/>.</summary>
     public const int DefaultSearchLimit = 20;
@@ -243,8 +240,6 @@ public sealed partial class SkillLibrary
     public const long MaxFileBytes = 1024 * 1024;
 
     private const int SnippetLength = 160;
-
-    private static readonly UTF8Encoding Utf8Lossy = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private readonly IReadOnlyList<SkillSource> _sources;
     private readonly bool _windows;
@@ -286,7 +281,7 @@ public sealed partial class SkillLibrary
             throw new ArgumentException("Search query must not be empty; use list_skills to list all skills.", nameof(query));
         }
 
-        var normalized = CollapseWhitespace(query);
+        var normalized = SkillCatalog.CollapseWhitespace(query);
         var tokens = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var capped = Math.Clamp(limit, 1, MaxSearchLimit);
         var scored = new List<(int Score, SkillSearchMatch Match)>();
@@ -420,14 +415,15 @@ public sealed partial class SkillLibrary
         return results;
     }
 
-    // Walks the configured root, plus the conventional <root>/.agents/skills directory when the caller passed a repo root.
+    // Walks the configured root (following top-level symlinked skill folders such as ~/.agents/skills/*),
+    // plus the conventional <root>/.agents/skills directory when the caller passed a repo root.
     private List<string> FindSkillFiles(string root)
     {
-        var found = new List<string>(SkillCatalog.Find(root, _windows));
+        var found = new List<string>(SkillCatalog.Find(root, _windows, followTopLevelLinks: true));
         var agentSkills = Path.Join(root, ".agents", "skills");
         if (Directory.Exists(agentSkills) && !DirectoryLinks.IsLink(Path.Join(root, ".agents")) && !DirectoryLinks.IsLink(agentSkills))
         {
-            foreach (var extra in SkillCatalog.Find(agentSkills, _windows))
+            foreach (var extra in SkillCatalog.Find(agentSkills, _windows, followTopLevelLinks: true))
             {
                 found.Add(extra);
             }
@@ -524,7 +520,7 @@ public sealed partial class SkillLibrary
             throw new InvalidOperationException($"File '{Path.GetFileName(path)}' appears to be binary and cannot be read as text.");
         }
 
-        return Utf8Lossy.GetString(bytes).ReplaceLineEndings("\n");
+        return SkillCatalog.Utf8Lossy.GetString(bytes).ReplaceLineEndings("\n");
     }
 
     private static ParsedSkill ParseSkillFile(string skillMdPath, string folder)
@@ -539,68 +535,18 @@ public sealed partial class SkillLibrary
                 return new ParsedSkill(fallbackName, string.Empty, [], string.Empty);
             }
 
-            text = Utf8Lossy.GetString(File.ReadAllBytes(skillMdPath)).ReplaceLineEndings("\n");
+            text = SkillCatalog.Utf8Lossy.GetString(File.ReadAllBytes(skillMdPath)).ReplaceLineEndings("\n");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return new ParsedSkill(fallbackName, string.Empty, [], string.Empty);
         }
 
-        var (yaml, body) = SplitFrontmatter(text);
-        if (yaml is null)
-        {
-            return new ParsedSkill(fallbackName, string.Empty, [], body);
-        }
-
-        try
-        {
-            if (VaultYaml.Load(yaml) is not YamlMap fields)
-            {
-                return new ParsedSkill(fallbackName, string.Empty, [], body);
-            }
-
-            var rawName = ScalarField(fields, "name");
-            var name = !string.IsNullOrWhiteSpace(rawName)
-                ? UnicodeText.Strip(UnicodeText.Strip(rawName), "'\"")
-                : fallbackName;
-            var rawDesc = ScalarField(fields, "description");
-            var description = !string.IsNullOrWhiteSpace(rawDesc) ? CollapseWhitespace(rawDesc) : string.Empty;
-            var tags = ReadTags(fields);
-            return new ParsedSkill(name, description, tags, body);
-        }
-        catch (VaultYamlException)
-        {
-            return new ParsedSkill(fallbackName, string.Empty, [], body);
-        }
+        var (fields, body) = SkillCatalog.ParseFrontmatter(text);
+        var (name, description) = SkillCatalog.ExtractMetadata(fields, fallbackName, string.Empty);
+        var tags = fields is null ? [] : ReadTags(fields);
+        return new ParsedSkill(name, description, tags, body);
     }
-
-    private static (string? Yaml, string Body) SplitFrontmatter(string text)
-    {
-        var trimmed = text.TrimStart('\uFEFF');
-        var first = FrontmatterRule().Match(trimmed);
-        if (!first.Success || first.Index != 0)
-        {
-            return (null, trimmed);
-        }
-
-        var second = first.NextMatch();
-        if (!second.Success)
-        {
-            return (null, trimmed);
-        }
-
-        var yaml = trimmed[(first.Index + first.Length)..second.Index];
-        var body = trimmed[(second.Index + second.Length)..].TrimStart('\n');
-        return (yaml, body);
-    }
-
-    private static string? ScalarField(YamlMap fields, string key) =>
-        fields.Entries.FirstOrDefault(e => e.Key is YamlString { Text: var k } && k == key).Value switch
-        {
-            YamlString { Text: var text } => text,
-            YamlScalar { Rendered: var text } => text,
-            _ => null,
-        };
 
     private static List<string> ReadTags(YamlMap fields)
     {
@@ -728,7 +674,7 @@ public sealed partial class SkillLibrary
     {
         foreach (var line in body.Split('\n'))
         {
-            var trimmed = CollapseWhitespace(line);
+            var trimmed = SkillCatalog.CollapseWhitespace(line);
             if (trimmed.Length == 0)
             {
                 continue;
@@ -743,35 +689,7 @@ public sealed partial class SkillLibrary
         return null;
     }
 
-    private static string CollapseWhitespace(string text)
-    {
-        var words = new List<string>();
-        var word = new StringBuilder();
-        foreach (var c in text)
-        {
-            if (!UnicodeText.IsSpace(c))
-            {
-                _ = word.Append(c);
-            }
-            else if (word.Length > 0)
-            {
-                words.Add(word.ToString());
-                _ = word.Clear();
-            }
-        }
-
-        if (word.Length > 0)
-        {
-            words.Add(word.ToString());
-        }
-
-        return string.Join(' ', words);
-    }
-
     private static string ForwardSlashes(string path) => path.Replace('\\', '/');
-
-    [GeneratedRegex(@"^-{3,}[ \t]*$", RegexOptions.Multiline)]
-    private static partial Regex FrontmatterRule();
 
     private sealed record ParsedSkill(string Name, string Description, IReadOnlyList<string> Tags, string Body);
 

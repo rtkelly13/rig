@@ -1,6 +1,7 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
 using System.Net;
+using Rig.Cli.Rendering;
 using Rig.Core;
 using Rig.Core.Layout;
 using Rig.Core.Processes;
@@ -241,7 +242,7 @@ internal sealed class WebCommand(
         var runner = proc ?? new SystemProc();
         var effectiveHome = EffectiveHome();
         var have = ReadClaudeRegistration(effectiveHome);
-        var requests = new List<ProcRequest>();
+        var claudeRequests = new List<ProcRequest>();
 
         if (have.MatchesHttp(mcpUrl))
         {
@@ -249,10 +250,10 @@ internal sealed class WebCommand(
         }
         else if (_which("claude") is { } claude)
         {
-            await output.WriteLineAsync(Describe(have, "claude: now "), cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync(McpClientRendering.Describe(have, "claude: now "), cancellationToken).ConfigureAwait(false);
             foreach (var argv in KnowledgeServer.ConnectCommands(have, claude, RigOps.ServerName, mcpUrl))
             {
-                requests.Add(new ProcRequest(argv));
+                claudeRequests.Add(new ProcRequest(argv));
             }
         }
         else
@@ -260,47 +261,21 @@ internal sealed class WebCommand(
             await output.WriteLineAsync("claude: not on PATH (skipped)", cancellationToken).ConfigureAwait(false);
         }
 
+        var configuredClients = KnowledgeClient.For(RigOps.ServerName, mcpUrl);
         var clients = new KnowledgeClients(runner, effectiveHome, RigOps.ServerName, mcpUrl);
-        foreach (var (client, path) in ClientsOnPath(mcpUrl))
-        {
-            var connected = await clients.SharedAsync(client, path, cancellationToken).ConfigureAwait(false);
-            await output.WriteLineAsync($"{client.Program}: {(connected ? "already connected" : "not connected")}", cancellationToken).ConfigureAwait(false);
-            if (!connected)
-            {
-                requests.Add(new ProcRequest(client.Command(path)));
-            }
-        }
+        var clientRequests = await McpClientRendering.PlanClientsAsync(
+            clients, configuredClients, _which, "connected", output, cancellationToken).ConfigureAwait(false);
 
-        if (requests.Count == 0)
-        {
-            await output.WriteLineAsync($"all connected: {mcpUrl}", cancellationToken).ConfigureAwait(false);
-            return (int)ExitCode.Clean;
-        }
-
-        foreach (var request in requests)
-        {
-            await output.WriteLineAsync($"  {string.Join(' ', request.Argv)}", cancellationToken).ConfigureAwait(false);
-        }
-
-        if (!apply)
-        {
-            await output.WriteLineAsync("dry run: pass --apply to run these", cancellationToken).ConfigureAwait(false);
-            return (int)ExitCode.Clean;
-        }
-
-        foreach (var request in requests)
-        {
-            var ran = await runner.RunAsync(request with { Timeout = ConnectTimeout }, cancellationToken).ConfigureAwait(false);
-            if (ran.Code != 0)
-            {
-                var why = ran.Err.Trim() is { Length: > 0 } err ? err : ran.Out.Trim();
-                await error.WriteLineAsync($"{Path.GetFileName(request.Argv[0])} {string.Join(' ', request.Argv.Skip(1))} failed: {why}", cancellationToken).ConfigureAwait(false);
-                return (int)ExitCode.Drift;
-            }
-        }
-
-        await output.WriteLineAsync($"connected; new sessions use {mcpUrl}", cancellationToken).ConfigureAwait(false);
-        return (int)ExitCode.Clean;
+        return await McpClientRendering.ExecuteConnectPlanAsync(
+            runner,
+            [.. claudeRequests, .. clientRequests],
+            apply,
+            ConnectTimeout,
+            $"all connected: {mcpUrl}",
+            $"connected; new sessions use {mcpUrl}",
+            output,
+            error,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<int> StatusAsync(string mcpUrl, CancellationToken cancellationToken)
@@ -316,25 +291,18 @@ internal sealed class WebCommand(
         var statusUri = new Uri(parsedUrl, "/api/status");
         var healthy = await ProbeAsync(statusUri, cancellationToken).ConfigureAwait(false);
         var claudeHave = ReadClaudeRegistration(effectiveHome);
+        var configuredClients = KnowledgeClient.For(RigOps.ServerName, mcpUrl);
         var clients = new KnowledgeClients(runner, effectiveHome, RigOps.ServerName, mcpUrl);
 
-        var rows = new List<(string Name, bool Ok, string Detail)>
-        {
+        (string Name, bool Ok, string Detail)[] rows =
+        [
             ("health", healthy, statusUri.AbsoluteUri),
-            ("claude entry", claudeHave.MatchesHttp(mcpUrl), Describe(claudeHave, string.Empty)),
-        };
+            ("claude entry", claudeHave.MatchesHttp(mcpUrl), McpClientRendering.Describe(claudeHave)),
+            .. await McpClientRendering.ClientStatusRowsAsync(
+                clients, configuredClients, _which, mcpUrl, "not connected", cancellationToken).ConfigureAwait(false),
+        ];
 
-        foreach (var (client, path) in ClientsOnPath(mcpUrl))
-        {
-            var connected = await clients.SharedAsync(client, path, cancellationToken).ConfigureAwait(false);
-            rows.Add(($"{client.Program} entry", connected, connected ? mcpUrl : "not connected"));
-        }
-
-        foreach (var (name, ok, detail) in rows)
-        {
-            await output.WriteLineAsync($"{(ok ? "ok  " : "fail")} {name,-15} {detail}", cancellationToken).ConfigureAwait(false);
-        }
-
+        await McpClientRendering.WriteStatusRowsAsync(rows, output, cancellationToken).ConfigureAwait(false);
         if (rows.All(r => r.Ok))
         {
             return (int)ExitCode.Clean;
@@ -379,15 +347,6 @@ internal sealed class WebCommand(
 
     private static Registration ReadClaudeRegistration(string homeDir) =>
         FileGuard.Try(() => KnowledgeServer.ReadRegistration(File.ReadAllBytes(Path.Join(homeDir, ".claude.json")), RigOps.ServerName), Registration.Absent);
-
-    private IEnumerable<(KnowledgeClient Client, string Path)> ClientsOnPath(string mcpUrl) =>
-        KnowledgeClient.For(RigOps.ServerName, mcpUrl)
-            .Select(c => (Client: c, Path: _which(c.Program)))
-            .Where(c => c.Path is not null)
-            .Select(c => (c.Client, c.Path!));
-
-    private static string Describe(Registration have, string prefix) =>
-        $"{prefix}{have.Transport ?? "absent"} {have.Target ?? string.Empty}".TrimEnd();
 
     private static bool TryParseHttpUrl(string value, out Uri uri) =>
         Uri.TryCreate(value, UriKind.Absolute, out uri!)

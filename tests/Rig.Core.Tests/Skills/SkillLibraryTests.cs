@@ -240,6 +240,77 @@ public sealed class SkillLibraryTests : IDisposable
     }
 
     [Fact]
+    public void Discovers_top_level_symlinked_skill_dirs_while_still_blocking_nested_and_reference_symlinks()
+    {
+        var linker = new SymlinkLinker();
+        var backing = _dir.Folder("backing-catalog");
+        var linkedRoot = _dir.Folder("agents-skills");
+        var outside = _dir.File("outside-secret.txt");
+        File.WriteAllText(outside, "top secret");
+
+        WriteFile(backing, "linked-skill/SKILL.md", """
+            ---
+            name: linked-skill
+            description: Skill reached through a top-level symlink.
+            tags: [symlink]
+            ---
+            # Linked Skill
+            """);
+        WriteFile(backing, "linked-skill/references/guide.md", "# Guide\nSafe companion doc.");
+        WriteFile(backing, "nested-only/SKILL.md", "---\nname: nested-only\ndescription: Must not be followed through nested symlink.\n---\nBody");
+        WriteFile(backing, "hidden-target/SKILL.md", "---\nname: hidden-target\ndescription: Hidden link.\n---\nBody");
+        WriteFile(backing, "ignored-target/SKILL.md", "---\nname: ignored-target\ndescription: Ignored link.\n---\nBody");
+
+        // Top-level real skill alongside top-level symlinked skill (like ~/.agents/skills/*).
+        WriteFile(linkedRoot, "real-skill/SKILL.md", "---\nname: real-skill\ndescription: Real folder.\n---\nBody");
+        linker.Link(Path.Join(linkedRoot, "linked-skill"), Path.Join(backing, "linked-skill"));
+        linker.Link(Path.Join(linkedRoot, ".hidden-link"), Path.Join(backing, "hidden-target"));
+        linker.Link(Path.Join(linkedRoot, "node_modules"), Path.Join(backing, "ignored-target"));
+        linker.Link(Path.Join(linkedRoot, "self-loop"), linkedRoot);
+
+        // Nested symlink inside a real directory and inside the symlinked skill target must NOT be followed.
+        var hostDir = _dir.Folder("agents-skills/host");
+        linker.Link(Path.Join(hostDir, "nested-link"), Path.Join(backing, "nested-only"));
+        linker.Link(Path.Join(backing, "linked-skill", "linked-dir"), _dir.Path);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            _ = Directory.CreateSymbolicLink(Path.Join(linkedRoot, "dangling"), Path.Join(_dir.Path, "does-not-exist"));
+            _ = File.CreateSymbolicLink(Path.Join(backing, "linked-skill", "references", "escape.md"), outside);
+        }
+
+        // Also verify repo-root /.agents/skills discovery follows top-level symlinked skill dirs.
+        var repoRoot = _dir.Folder("repo-with-links");
+        var repoAgentSkills = _dir.Folder("repo-with-links/.agents/skills");
+        WriteFile(backing, "repo-linked/SKILL.md", "---\nname: repo-linked\ndescription: Linked under .agents/skills.\n---\nBody");
+        linker.Link(Path.Join(repoAgentSkills, "repo-linked"), Path.Join(backing, "repo-linked"));
+
+        var library = SkillLibrary.FromFolders([linkedRoot, repoRoot]);
+        var listed = library.List();
+
+        Assert.Equal(["linked-skill", "real-skill", "repo-linked"], listed.Skills.Select(s => s.Name));
+
+        var doc = library.Read("linked-skill");
+        Assert.Equal("Skill reached through a top-level symlink.", doc.Description);
+        Assert.Equal(["symlink"], doc.Tags);
+        Assert.Equal(["references/guide.md"], doc.References);
+
+        var safeRef = library.ReadReference("linked-skill", "references/guide.md");
+        Assert.Contains("Safe companion doc.", safeRef.Content, StringComparison.Ordinal);
+
+        Assert.Throws<ArgumentException>(() => library.ReadReference("linked-skill", "../outside-secret.txt"));
+        Assert.Throws<ArgumentException>(() => library.ReadReference("linked-skill", "linked-dir/outside-secret.txt"));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Throws<ArgumentException>(() => library.ReadReference("linked-skill", "references/escape.md"));
+        }
+
+        // Deduplicates when both the symlinked folder and the backing folder are configured.
+        var combined = SkillLibrary.FromFolders([linkedRoot, backing]);
+        Assert.Equal("agents-skills", combined.List().Skills.Single(s => s.Name == "linked-skill").Source);
+    }
+
+    [Fact]
     public void Oversized_skill_file_is_listed_without_crashing_and_refused_on_read()
     {
         var root = _dir.Folder("oversized");

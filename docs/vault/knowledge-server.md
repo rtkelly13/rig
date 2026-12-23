@@ -43,7 +43,7 @@ Equivalent manual commands (pass `--url http://127.0.0.1:8090/api/mcp` if using 
 | Claude Code | `claude mcp add --scope user --transport http rig-ops http://127.0.0.1:8092/api/mcp` | `claude mcp add --scope user rig-ops -- rig web mcp` |
 | Codex | `codex mcp add rig-ops --url http://127.0.0.1:8092/api/mcp` | `codex mcp add rig-ops -- rig web mcp` |
 | OpenCode | `opencode mcp add rig-ops --url http://127.0.0.1:8092/api/mcp --global` | — |
-| Antigravity (`agy`) | `agy mcp add rig-ops http://127.0.0.1:8092/api/mcp` | — |
+| Antigravity (`agy`) | `agy mcp add --type http rig-ops http://127.0.0.1:8092/api/mcp` | — |
 
 `ClaudeBaseline` (`~/.claude/settings.json`) intentionally does **not** manage `rig-ops`: user-scope
 MCP entries live in `~/.claude.json` and are managed via `claude mcp` (`rig web mcp connect`),
