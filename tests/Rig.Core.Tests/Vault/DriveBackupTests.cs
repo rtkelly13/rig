@@ -56,6 +56,22 @@ public sealed class DriveBackupTests : IDisposable
     }
 
     [Fact]
+    public async Task Plan_skips_a_drive_note_it_may_not_read()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess, "Needs file modes that bind this user.");
+        var backup = await ArrangeAsync(new() { ["Edited.md"] = "drive edit", ["Projects/With space.md"] = "drive edit" });
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Path.Join(_temp.Path, "Drive placeholder", "Vault", "Edited.md"), UnixFileMode.None);
+        }
+
+        var plan = await backup.PlanAsync(Token);
+
+        Assert.Equal(["Projects/With space.md"], plan.Differ);
+        Assert.Equal(["Edited.md"], plan.Unreadable);
+    }
+
+    [Fact]
     public async Task Push_commits_the_drive_copies_onto_main_and_leaves_the_checkout_alone()
     {
         var backup = await ArrangeAsync(new() { ["Same.md"] = "same", ["Edited.md"] = "drive edit", ["Projects/With space.md"] = "spaced" });

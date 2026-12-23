@@ -15,25 +15,9 @@ public sealed record DriveBackupPlan(string Base, int Shared, IReadOnlyList<stri
 public sealed record DriveBackupResult(string Branch, string Commit);
 
 /// <summary>A git step failed; the message names it and what git said.</summary>
-public sealed class DriveBackupException : Exception
-{
-    /// <summary>Creates the exception.</summary>
-    public DriveBackupException()
-    {
-    }
-
-    /// <summary>Creates the exception with <paramref name="message"/>.</summary>
-    public DriveBackupException(string message)
-        : base(message)
-    {
-    }
-
-    /// <summary>Creates the exception with <paramref name="message"/> and its cause.</summary>
-    public DriveBackupException(string message, Exception innerException)
-        : base(message, innerException)
-    {
-    }
-}
+/// <param name="message">The step, and what git said about it.</param>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1032", Justification = "Always names the step that failed.")]
+public sealed class DriveBackupException(string message) : Exception(message);
 
 /// <summary>
 /// Before a reconcile overwrites Drive, commits the Drive copy of every note that differs from <c>origin/main</c> onto

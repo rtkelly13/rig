@@ -62,6 +62,20 @@ public sealed class DriveBackupCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_note_that_will_not_open_is_reported_and_left_out_of_the_backup()
+    {
+        await ArrangeAsync(new() { ["Same.md"] = "same" });
+        File.CreateSymbolicLink(Path.Join(_environment["DRIVE_VAULT_PATH"], "Edited.md"), Path.Join(_temp.Path, "gone.md"));
+
+        var exit = await RunAsync("vault", "drive-backup", "--apply");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("  unreadable, skipped: Edited.md", _out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Nothing to back up.", _out.ToString(), StringComparison.Ordinal);
+        Assert.Empty(await Repos.GitAsync(Origin, "branch", "--list", "backup/*"));
+    }
+
+    [Fact]
     public async Task A_git_failure_exits_with_an_error()
     {
         await ArrangeAsync(new() { ["Edited.md"] = "drive edit" });
