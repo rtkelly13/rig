@@ -19,6 +19,7 @@ namespace Rig.Cli.Tests.Vault;
 public sealed class KnowledgeServerCommandTests : IDisposable
 {
     private const string SharedEntry = """{"mcpServers": {"open-knowledge": {"type": "http", "url": "http://127.0.0.1:47311/mcp"}}}""";
+    private const string AgyShared = """{"mcpServers": {"open-knowledge": {"disabled": false, "serverUrl": "http://127.0.0.1:47311/mcp"}}}""";
     private const string StdioEntry = """{"mcpServers": {"open-knowledge": {"command": "ok"}}}""";
 
     private readonly TempDir _temp = new();
@@ -160,7 +161,7 @@ public sealed class KnowledgeServerCommandTests : IDisposable
 
         Assert.Equal(0, await Run("connect", "--apply"));
 
-        Assert.Equal("already shared: http://127.0.0.1:47311/mcp\n", Output);
+        Assert.Equal("claude: already shared\nall shared: http://127.0.0.1:47311/mcp\n", Output);
         Assert.Empty(_proc.Requests);
     }
 
@@ -181,10 +182,10 @@ public sealed class KnowledgeServerCommandTests : IDisposable
         Assert.Equal(0, await Run("connect"));
 
         Assert.Equal(
-            "now: stdio ok\n"
+            "claude: now stdio ok\n"
             + "  /bin/claude mcp remove --scope user open-knowledge\n"
             + "  /bin/claude mcp add --scope user --transport http open-knowledge http://127.0.0.1:47311/mcp\n"
-            + "dry run: pass --apply to change ~/.claude.json\n",
+            + "dry run: pass --apply to run these\n",
             Output);
         Assert.Empty(_proc.Requests);
     }
@@ -197,7 +198,7 @@ public sealed class KnowledgeServerCommandTests : IDisposable
 
         Assert.Equal(0, await Run("connect", "--apply"));
 
-        Assert.StartsWith("now: absent\n", Output, StringComparison.Ordinal);
+        Assert.StartsWith("claude: now absent\n", Output, StringComparison.Ordinal);
         Assert.EndsWith("connected; new sessions use the shared server\n", Output, StringComparison.Ordinal);
         var request = Assert.Single(_proc.Requests);
         Assert.Equal(["/bin/claude", "mcp", "add", "--scope", "user", "--transport", "http", "open-knowledge", "http://127.0.0.1:47311/mcp"], request.Argv);
@@ -215,9 +216,89 @@ public sealed class KnowledgeServerCommandTests : IDisposable
 
         Assert.Equal(1, await Run("connect", "--apply"));
 
-        Assert.Equal($"mcp remove --scope user open-knowledge failed: {why}\n", Error);
+        Assert.Equal($"claude mcp remove --scope user open-knowledge failed: {why}\n", Error);
         Assert.Single(_proc.Requests);
         Assert.DoesNotContain("connected", Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Connect_points_each_installed_client_that_is_not_shared_at_the_server()
+    {
+        ClaudeJson(SharedEntry);
+        _onPath["codex"] = "/bin/codex";
+        _onPath["opencode"] = "/bin/opencode";
+        _onPath["agy"] = "/bin/agy";
+        _proc.Answer(new Ran(1, string.Empty, "No MCP server named 'open-knowledge' found."), "/bin/codex", "mcp", "get");
+        ConfigFile(".gemini/config/mcp_config.json", AgyShared);
+
+        Assert.Equal(0, await Run("connect"));
+
+        Assert.Equal(
+            "claude: already shared\n"
+            + "codex: not shared\n"
+            + "opencode: not shared\n"
+            + "agy: already shared\n"
+            + "  /bin/codex mcp add open-knowledge --url http://127.0.0.1:47311/mcp\n"
+            + "  /bin/opencode mcp add open-knowledge --url http://127.0.0.1:47311/mcp --global\n"
+            + "dry run: pass --apply to run these\n",
+            Output);
+        Assert.Equal(["/bin/codex", "mcp", "get", "open-knowledge", "--json"], Assert.Single(_proc.Requests).Argv);
+    }
+
+    [Fact]
+    public async Task Connect_apply_runs_claude_then_the_clients_and_skips_those_not_installed()
+    {
+        _onPath["claude"] = "/bin/claude";
+        _onPath["opencode"] = "/bin/opencode";
+        _proc.Answer(new Ran(0, string.Empty, string.Empty), "/bin/claude");
+        _proc.Answer(new Ran(0, string.Empty, string.Empty), "/bin/opencode");
+
+        Assert.Equal(0, await Run("connect", "--apply"));
+
+        Assert.Equal(
+            [
+                ["/bin/claude", "mcp", "add", "--scope", "user", "--transport", "http", "open-knowledge", "http://127.0.0.1:47311/mcp"],
+                ["/bin/opencode", "mcp", "add", "open-knowledge", "--url", "http://127.0.0.1:47311/mcp", "--global"],
+            ],
+            _proc.Requests.Select(r => r.Argv));
+        Assert.EndsWith("connected; new sessions use the shared server\n", Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_client_mcp_add_stops_connect_with_exit_1()
+    {
+        ClaudeJson(SharedEntry);
+        _onPath["agy"] = "/bin/agy";
+        _proc.Answer(new Ran(2, string.Empty, "boom"), "/bin/agy");
+
+        Assert.Equal(1, await Run("connect", "--apply"));
+
+        Assert.Equal("agy mcp add open-knowledge http://127.0.0.1:47311/mcp failed: boom\n", Error);
+    }
+
+    [Fact]
+    public async Task Status_has_a_row_for_each_installed_client()
+    {
+        Manifest(KnowledgeServer.Version);
+        ClaudeJson(SharedEntry);
+        Directory.CreateDirectory(Path.GetDirectoryName(Plist)!);
+        await File.WriteAllTextAsync(Plist, "<plist/>", TestContext.Current.CancellationToken);
+        _proc.Answer(new Ran(0, string.Empty, string.Empty), "launchctl", "print");
+        _onPath["codex"] = "/bin/codex";
+        _onPath["opencode"] = "/bin/opencode";
+        _proc.Answer(new Ran(0, """{"enabled": true, "transport": {"type": "streamable_http", "url": "http://127.0.0.1:47311/mcp"}}""", string.Empty), "/bin/codex");
+        ConfigFile(".config/opencode/opencode.jsonc", """{"mcp": {"open-knowledge": {"type": "local", "command": ["ok"]}}}""");
+
+        Assert.Equal(KnowledgeServerCommand.UnhealthyExit, await Run("status"));
+
+        Assert.EndsWith(
+            "ok   claude entry    http http://127.0.0.1:47311/mcp\n"
+            + "ok   shadows         none\n"
+            + "ok   codex entry     http://127.0.0.1:47311/mcp\n"
+            + "fail opencode entry  not shared\n"
+            + "fix: `vault knowledge-server install`, then `vault knowledge-server connect --apply`\n",
+            Output,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -232,11 +313,11 @@ public sealed class KnowledgeServerCommandTests : IDisposable
         Assert.Equal(0, await Run("status"));
 
         Assert.Equal(
-            $"ok   package       {KnowledgeServer.Version} (pinned {KnowledgeServer.Version})\n"
-            + $"ok   LaunchAgent   {Plist}\n"
-            + "ok   health        http://127.0.0.1:47311/healthz\n"
-            + "ok   claude entry  http http://127.0.0.1:47311/mcp\n"
-            + "ok   shadows       none\n",
+            $"ok   package         {KnowledgeServer.Version} (pinned {KnowledgeServer.Version})\n"
+            + $"ok   LaunchAgent     {Plist}\n"
+            + "ok   health          http://127.0.0.1:47311/healthz\n"
+            + "ok   claude entry    http http://127.0.0.1:47311/mcp\n"
+            + "ok   shadows         none\n",
             Output);
     }
 
@@ -249,11 +330,11 @@ public sealed class KnowledgeServerCommandTests : IDisposable
         Assert.Equal(KnowledgeServerCommand.UnhealthyExit, await Run("status"));
 
         Assert.Equal(
-            $"fail package       0.1.0 (pinned {KnowledgeServer.Version})\n"
-            + $"fail LaunchAgent   {Plist}\n"
-            + "fail health        http://127.0.0.1:47311/healthz\n"
-            + "fail claude entry  absent\n"
-            + "ok   shadows       none\n"
+            $"fail package         0.1.0 (pinned {KnowledgeServer.Version})\n"
+            + $"fail LaunchAgent     {Plist}\n"
+            + "fail health          http://127.0.0.1:47311/healthz\n"
+            + "fail claude entry    absent\n"
+            + "ok   shadows         none\n"
             + "fix: `vault knowledge-server install`, then `vault knowledge-server connect --apply`\n",
             Output);
         Assert.Empty(_proc.Requests);
@@ -264,7 +345,7 @@ public sealed class KnowledgeServerCommandTests : IDisposable
     {
         await Run("status");
 
-        Assert.StartsWith($"fail package       not installed (pinned {KnowledgeServer.Version})\n", Output, StringComparison.Ordinal);
+        Assert.StartsWith($"fail package         not installed (pinned {KnowledgeServer.Version})\n", Output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -279,11 +360,11 @@ public sealed class KnowledgeServerCommandTests : IDisposable
 
         var add = "/bin/claude mcp add --scope local --transport http open-knowledge http://127.0.0.1:47311/mcp";
         Assert.Equal(
-            "now: http http://127.0.0.1:47311/mcp\n"
+            "claude: now http http://127.0.0.1:47311/mcp\n"
             + $"  shadowed in {Places.ProjectRoot} by .mcp.json: stdio /bin/sh\n"
             + "  the vault commits .mcp.json: `git rm .mcp.json` there stops it shadowing in every checkout; connect only covers this one\n"
             + $"  (in {Places.ProjectRoot}) {add}\n"
-            + "dry run: pass --apply to change ~/.claude.json\n",
+            + "dry run: pass --apply to run these\n",
             Output);
         Assert.Empty(_proc.Requests);
 
@@ -327,7 +408,7 @@ public sealed class KnowledgeServerCommandTests : IDisposable
         Assert.Equal(KnowledgeServerCommand.UnhealthyExit, await Run("status"));
 
         Assert.Contains(
-            "fail shadows       1 win over the user-scope entry\n"
+            "fail shadows         1 win over the user-scope entry\n"
             + $"  shadowed in {Places.ProjectRoot} by .mcp.json: stdio /bin/sh\n",
             Output,
             StringComparison.Ordinal);
@@ -371,6 +452,13 @@ public sealed class KnowledgeServerCommandTests : IDisposable
     {
         Directory.CreateDirectory(Places.ProjectRoot);
         File.WriteAllText(Places.ProjectMcpJson, """{"mcpServers": {"open-knowledge": {"command": "/bin/sh", "args": ["-l", "-c", "exec ok mcp"]}}}""", new UTF8Encoding(false));
+    }
+
+    private void ConfigFile(string relative, string json)
+    {
+        var path = Path.Join(Places.Home, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, json, new UTF8Encoding(false));
     }
 
     private void ClaudeJson(string json) => File.WriteAllText(Places.ClaudeJson, json, new UTF8Encoding(false));

@@ -76,7 +76,7 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
     public const string Package = "@inkeep/open-knowledge";
 
     /// <summary>Pinned so the resident server changes only through a PR; <c>npx …@latest</c> moved on every session.</summary>
-    public const string Version = "0.89.4";
+    public const string Version = "0.89.18";
 
     /// <summary>The port the server listens on, on 127.0.0.1.</summary>
     public const int Port = 47311;
@@ -157,11 +157,17 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
     public static IReadOnlyList<string> ProgramArguments(string node, string script, string root, int port = Port) =>
         [node, script, "--cwd", root, "start", "--port", port.ToString(CultureInfo.InvariantCulture), "--idle-shutdown", "off", "--no-open-browser"];
 
-    /// <summary>The LaunchAgent's plist.</summary>
+    /// <summary>
+    /// The LaunchAgent's plist. <c>OK_RECLAIM_DISABLE=1</c> stops the server's start-up repair sweep, which otherwise
+    /// rewrites the user-scope <c>open-knowledge</c> entry in <c>~/.claude.json</c> from the shared http registration back
+    /// to a per-session stdio launcher on every start (observed on 0.89.4 and 0.89.18). It belongs to this process only:
+    /// set in a shell profile it would also stop <c>ok init</c>'s own repairs.
+    /// </summary>
     public byte[] Render(string node, string script, string root, int port = Port) =>
         Plist.Render(new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["Label"] = Label,
+            ["EnvironmentVariables"] = new Dictionary<string, object>(StringComparer.Ordinal) { ["OK_RECLAIM_DISABLE"] = "1" },
             ["ProgramArguments"] = ProgramArguments(node, script, root, port),
             ["WorkingDirectory"] = root,
             ["RunAtLoad"] = true,
