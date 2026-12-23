@@ -104,7 +104,22 @@ internal static class TabTriageRoutes
                 throw new OpsRequestException(StatusCodes.Status400BadRequest, "action is required");
             }
 
-            var result = service.ApplyAction(request.TabKeys, request.Action, request.Note ?? string.Empty);
+            var idleMinutes = ValidateIdle(request.IdleMinutes ?? 60);
+            TabActionResult result;
+            try
+            {
+                result = service.ApplyAction(
+                    request.TabKeys,
+                    request.Action,
+                    request.Note ?? string.Empty,
+                    forceProtected: request.ForceProtected ?? false,
+                    idleThresholdMinutes: idleMinutes);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ChromeReadException or ChromeMacException)
+            {
+                throw new OpsRequestException(StatusCodes.Status503ServiceUnavailable, ex.Message);
+            }
+
             string? ledgerTsv = null;
             if (result.LedgerPath is not null && File.Exists(result.LedgerPath))
             {
@@ -127,7 +142,8 @@ internal static class TabTriageRoutes
         {
             var body = await OpsJson.BodyAsync(context).ConfigureAwait(false);
             var request = OpsJson.Read<TabExportRequest>(body);
-            var snapshot = service.ReadSnapshot();
+            var idleMinutes = ValidateIdle(request.IdleMinutes ?? 60);
+            var snapshot = service.ReadSnapshot(idleMinutes);
             var (path, rows) = service.ExportVaultLedger(snapshot.Tabs, queuedOnly: request.QueuedOnly ?? false);
             var tsv = File.Exists(path)
                 ? await File.ReadAllTextAsync(path, context.RequestAborted).ConfigureAwait(false)
@@ -197,10 +213,15 @@ public sealed record TabCleanRequest(
     IReadOnlyList<string>? TabKeys = null);
 
 /// <summary>Request payload for <c>POST /api/triage/tabs/action</c>.</summary>
-public sealed record TabActionRequest(IReadOnlyList<string> TabKeys, string Action, string? Note = null);
+public sealed record TabActionRequest(
+    IReadOnlyList<string> TabKeys,
+    string Action,
+    string? Note = null,
+    bool? ForceProtected = null,
+    int? IdleMinutes = null);
 
 /// <summary>Request payload for <c>POST /api/triage/tabs/export</c>.</summary>
-public sealed record TabExportRequest(bool? QueuedOnly = null);
+public sealed record TabExportRequest(bool? QueuedOnly = null, int? IdleMinutes = null);
 
 /// <summary>JSON representation of a triaged Chrome tab for the web SPA.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "JSON wire DTO preserving raw Chrome tab URL text.")]

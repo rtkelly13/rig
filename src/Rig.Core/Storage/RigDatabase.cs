@@ -126,6 +126,10 @@ public static class RigDatabase
                 FOREIGN KEY (tab_key) REFERENCES tab_triage_items(tab_key)
             );
             CREATE INDEX IF NOT EXISTS idx_tab_triage_events ON tab_triage_events(tab_key, id);
+            CREATE TABLE IF NOT EXISTS tab_triage_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """),
     ];
 

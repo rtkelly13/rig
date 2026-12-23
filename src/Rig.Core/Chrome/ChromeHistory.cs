@@ -78,10 +78,15 @@ public static class ChromeHistory
             return null;
         }
 
-        // Guard against extreme values overflowing DateTimeOffset.MaxValue.
+        // Guard against extreme values overflowing Int64 multiplication or DateTimeOffset.MaxValue.
         const long maxTicks = 2650467743999999999L; // ~9999-12-31 relative to 1601-01-01
+        if (microseconds > maxTicks / 10L)
+        {
+            return null;
+        }
+
         var ticks = microseconds * 10L;
-        return ticks is > 0 and <= maxTicks ? ChromeEpoch.AddTicks(ticks) : null;
+        return ChromeEpoch.AddTicks(ticks);
     }
 
     /// <summary>Converts a UTC timestamp to Chrome's WebKit microsecond representation (for tests and fixtures).</summary>
@@ -106,7 +111,7 @@ public static class ChromeHistory
             }
 
             rawWanted.Add(raw);
-            var norm = UrlNormalization.TryNormalize(raw);
+            var norm = UrlNormalization.TryNormalizeWithPort(raw);
             if (norm.Length > 0)
             {
                 normalizedWanted.Add(norm);
@@ -114,9 +119,11 @@ public static class ChromeHistory
                 rawWanted.Add(norm + "/");
                 if (UrlNormalization.TryHttp(norm, out var uri))
                 {
+                    var authority = uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
+                    var wwwAuthority = uri.IsDefaultPort ? $"www.{uri.Host}" : $"www.{uri.Host}:{uri.Port}";
                     var pathNoQuery = uri.AbsolutePath.TrimEnd('/');
-                    prefixes.Add($"{uri.Scheme}://{uri.Host}{pathNoQuery}%");
-                    prefixes.Add($"{uri.Scheme}://www.{uri.Host}{pathNoQuery}%");
+                    prefixes.Add($"{uri.Scheme}://{authority}{pathNoQuery}%");
+                    prefixes.Add($"{uri.Scheme}://{wwwAuthority}{pathNoQuery}%");
                 }
             }
         }
@@ -152,22 +159,11 @@ public static class ChromeHistory
                 ReadVisits(command, normalizedWanted, result);
             }
 
-            // Fallback prefix match for unmatched URLs whose History row differs by www. or tracking query params.
-            var remaining = normalizedWanted.Where(key => !result.ContainsKey(key)).ToList();
-            if (remaining.Count > 0 && prefixes.Count > 0)
+            // Also search URL variants (www., tracking query params, trailing slash) for all wanted URLs so we
+            // always merge the true latest visit timestamp across variants even when an older exact row matched.
+            if (prefixes.Count > 0)
             {
-                var remainingPrefixes = new List<string>();
-                foreach (var norm in remaining)
-                {
-                    if (UrlNormalization.TryHttp(norm, out var uri))
-                    {
-                        var pathNoQuery = uri.AbsolutePath.TrimEnd('/');
-                        remainingPrefixes.Add($"{uri.Scheme}://{uri.Host}{pathNoQuery}%");
-                        remainingPrefixes.Add($"{uri.Scheme}://www.{uri.Host}{pathNoQuery}%");
-                    }
-                }
-
-                foreach (var chunk in remainingPrefixes.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(100))
+                foreach (var chunk in prefixes.Order(StringComparer.OrdinalIgnoreCase).Chunk(100))
                 {
                     using var command = connection.CreateCommand();
                     var clauses = new List<string>(chunk.Length);
@@ -212,7 +208,7 @@ public static class ChromeHistory
             }
 
             var visits = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
-            var key = UrlNormalization.TryNormalize(url);
+            var key = UrlNormalization.TryNormalizeWithPort(url);
             if (key.Length == 0 || !normalizedWanted.Contains(key))
             {
                 continue;

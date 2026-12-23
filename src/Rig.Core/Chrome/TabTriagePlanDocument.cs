@@ -280,7 +280,8 @@ public static class TabTriagePlanCodec
         }
 
         var normalized = new List<TabPlanEntry>(parsed.Actions.Count);
-        var seenTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+        var seenTabKeys = new Dictionary<string, string>(StringComparer.Ordinal);
+        var seenUrlTargets = new Dictionary<(string UrlKey, string Profile), string>();
         for (var index = 0; index < parsed.Actions.Count; index++)
         {
             var entry = parsed.Actions[index];
@@ -295,18 +296,56 @@ public static class TabTriagePlanCodec
             }
 
             var action = TabPlanActions.Normalize(entry.Action);
-            var targetId = !string.IsNullOrWhiteSpace(entry.TabKey)
-                ? entry.TabKey.Trim()
-                : UrlNormalization.TryNormalize(entry.Url) is { Length: > 0 } norm ? norm : entry.Url!.Trim();
-
-            if (seenTargets.TryGetValue(targetId, out var priorAction) && priorAction != action)
+            if (!string.IsNullOrWhiteSpace(entry.TabKey))
             {
-                throw new ArgumentException(
-                    $"Conflicting actions for '{targetId}': '{priorAction}' and '{action}'.",
-                    nameof(json));
+                var key = entry.TabKey.Trim();
+                if (seenTabKeys.TryGetValue(key, out var priorAction) && priorAction != action)
+                {
+                    throw new ArgumentException(
+                        $"Conflicting actions for '{key}': '{priorAction}' and '{action}'.",
+                        nameof(json));
+                }
+
+                seenTabKeys[key] = action;
+            }
+            else
+            {
+                var urlKey = UrlNormalization.TryNormalizeWithPort(entry.Url) is { Length: > 0 } norm
+                    ? norm
+                    : entry.Url!.Trim();
+                var profileKey = string.IsNullOrWhiteSpace(entry.Profile)
+                    ? "*"
+                    : entry.Profile.Trim().ToLowerInvariant();
+                var targetKey = (urlKey, profileKey);
+                if (seenUrlTargets.TryGetValue(targetKey, out var priorAction) && priorAction != action)
+                {
+                    throw new ArgumentException(
+                        $"Conflicting actions for '{urlKey}' (profile '{profileKey}'): '{priorAction}' and '{action}'.",
+                        nameof(json));
+                }
+
+                if (profileKey == "*")
+                {
+                    foreach (var existing in seenUrlTargets)
+                    {
+                        if (existing.Key.UrlKey == urlKey && existing.Value != action)
+                        {
+                            throw new ArgumentException(
+                                $"Conflicting actions for '{urlKey}': '{existing.Value}' and '{action}'.",
+                                nameof(json));
+                        }
+                    }
+                }
+                else if (seenUrlTargets.TryGetValue((urlKey, "*"), out var wildcardAction) && wildcardAction != action)
+                {
+                    throw new ArgumentException(
+                        $"Conflicting actions for '{urlKey}': '{wildcardAction}' and '{action}'.",
+                        nameof(json));
+                }
+
+                seenUrlTargets[targetKey] = action;
             }
 
-            seenTargets[targetId] = action;
             normalized.Add(entry with { Action = action });
         }
 

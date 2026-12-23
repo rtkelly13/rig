@@ -23,7 +23,16 @@ public static partial class UrlNormalization
     /// links become <c>https://x.com/i/status/ID</c>. Text that is not a URL with a host is returned as written.
     /// </summary>
     /// <exception cref="FormatException">The text opens like an http or https URL whose host is not one.</exception>
-    public static string Normalize(string? url)
+    public static string Normalize(string? url) => NormalizeCore(url, preservePort: false);
+
+    /// <summary>
+    /// Lossless-port variant of <see cref="Normalize"/>: keeps explicit non-default ports (for example <c>:8443</c>)
+    /// so distinct services on the same host never collide in Chrome tab triage, bookmarks, or history lookups.
+    /// </summary>
+    /// <exception cref="FormatException">The text opens like an http or https URL whose host is not one.</exception>
+    public static string NormalizeWithPort(string? url) => NormalizeCore(url, preservePort: true);
+
+    private static string NormalizeCore(string? url, bool preservePort)
     {
         if (string.IsNullOrEmpty(url))
         {
@@ -37,7 +46,8 @@ public static partial class UrlNormalization
         }
 
         var host = uri.Host.StartsWith("www.", StringComparison.Ordinal) ? uri.Host[4..] : uri.Host;
-        var normalized = $"{uri.Scheme}://{host}{uri.AbsolutePath.TrimEnd('/')}{uri.Query}";
+        var authority = preservePort && !uri.IsDefaultPort ? $"{host}:{uri.Port}" : host;
+        var normalized = $"{uri.Scheme}://{authority}{uri.AbsolutePath.TrimEnd('/')}{uri.Query}";
         return TwitterStatus().Replace(normalized, "https://x.com/i/status/$1");
     }
 
@@ -49,6 +59,21 @@ public static partial class UrlNormalization
         try
         {
             return Normalize(url);
+        }
+        catch (FormatException)
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Safe port-preserving normalization that returns empty string on malformed URLs instead of throwing.
+    /// </summary>
+    public static string TryNormalizeWithPort(string? url)
+    {
+        try
+        {
+            return NormalizeWithPort(url);
         }
         catch (FormatException)
         {

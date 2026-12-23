@@ -80,6 +80,9 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
     /// <summary>Reads the latest persisted snapshot without touching Chrome.</summary>
     public TabTriageSnapshot ReadSnapshot(int idleThresholdMinutes = 60) => store.ReadSnapshot(idleThresholdMinutes);
 
+    /// <summary>Resolves a profile filter (key, directory, or display name) to all matching stored profile keys.</summary>
+    public IReadOnlySet<string> ResolveProfileKeys(string? profileFilter) => store.ResolveProfileKeys(profileFilter);
+
     /// <summary>
     /// Reads live Chrome windows, classifies every tab, persists the updated snapshot and observation timestamps to
     /// <c>rig.db</c>, and returns the resulting snapshot.
@@ -87,8 +90,9 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
     public async Task<TabTriageSnapshot> RefreshAsync(TabTriageOptions? options = null, CancellationToken cancellationToken = default)
     {
         var opts = options ?? new TabTriageOptions();
-        var (plan, _, _, now) = await BuildPlanAsync(opts, forApply: false, cancellationToken).ConfigureAwait(false);
-        store.SaveSnapshot(plan.Tabs, now, opts.Profile);
+        var (plan, windows, _, now, allAliases) = await BuildPlanAsync(opts, forApply: false, cancellationToken).ConfigureAwait(false);
+        var scopedProfiles = windows.Select(w => w.ProfileKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        store.SaveSnapshot(plan.Tabs, now, opts.Profile, allAliases, scopedProfiles);
         return store.ReadSnapshot(opts.IdleMinutes);
     }
 
@@ -103,7 +107,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         CancellationToken cancellationToken = default)
     {
         var opts = options ?? new TabTriageOptions();
-        var (plan, windows, session, now) = await BuildPlanAsync(opts, forApply: apply, cancellationToken).ConfigureAwait(false);
+        var (plan, windows, session, now, allAliases) = await BuildPlanAsync(opts, forApply: apply, cancellationToken).ConfigureAwait(false);
 
         var closesToRun = onlyTabKeys is { Count: > 0 }
             ? plan.AutoCloses.Where(close => onlyTabKeys.Contains(close.Item.TabKey)).ToList()
@@ -119,7 +123,8 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         }
 
         // Persist the snapshot first so closed tabs have durable rows before events attach.
-        store.SaveSnapshot(plan.Tabs, now, opts.Profile);
+        var scopedProfiles = windows.Select(w => w.ProfileKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        store.SaveSnapshot(plan.Tabs, now, opts.Profile, allAliases, scopedProfiles);
 
         if (closesToRun.Count == 0)
         {
@@ -149,7 +154,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         CancellationToken cancellationToken = default)
     {
         var opts = options ?? new TabTriageOptions();
-        var (plan, _, _, now) = await BuildPlanAsync(opts, forApply: false, cancellationToken).ConfigureAwait(false);
+        var (plan, _, _, now, _) = await BuildPlanAsync(opts, forApply: false, cancellationToken).ConfigureAwait(false);
         return TabTriagePlanCodec.FromClassified(plan, now, opts.IdleMinutes, proposeVault, actionableOnly);
     }
 
@@ -192,7 +197,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             now = built.Now;
             if (!dryRun)
             {
-                store.SaveSnapshot(liveTabs, now);
+                store.SaveSnapshot(liveTabs, now, profileAliases: built.AllAliases);
             }
         }
 
@@ -213,14 +218,26 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         {
             var action = TabPlanActions.Normalize(entry.Action);
             var target = !string.IsNullOrWhiteSpace(entry.TabKey) ? entry.TabKey! : entry.Url ?? "(unknown)";
-            var matchedLive = MatchPlanEntry(entry, liveTabs);
-            var matchedStored = matchedLive ?? MatchPlanEntry(entry, storedSnapshot.Tabs);
+            var profileKeys = !string.IsNullOrWhiteSpace(entry.Profile)
+                ? store.ResolveProfileKeys(entry.Profile)
+                : null;
+            var (matchedLive, liveConflict) = MatchPlanEntry(entry, liveTabs, profileKeys);
+            var (matchedStored, _) = matchedLive is not null
+                ? (matchedLive, (string?)null)
+                : MatchPlanEntry(entry, storedSnapshot.Tabs, profileKeys);
             var folder = !string.IsNullOrWhiteSpace(entry.SuggestedFolder)
                 ? entry.SuggestedFolder.Trim()
                 : matchedStored?.SuggestedFolder;
             var noteText = !string.IsNullOrWhiteSpace(entry.Note)
                 ? entry.Note.Trim()
                 : entry.Reason ?? string.Empty;
+
+            if (liveConflict is not null)
+            {
+                refusedCount++;
+                outcomes.Add(new TabPlanApplyOutcome(target, entry.TabKey, entry.Url, entry.Title, action, "refused", liveConflict, folder));
+                continue;
+            }
 
             if (TabPlanActions.ClosesTab(action))
             {
@@ -233,23 +250,39 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
 
                 if (matchedLive is null)
                 {
-                    // Idempotent: already gone from Chrome. Still honor vault queueing if requested!
-                    alreadyClosedCount++;
+                    // Idempotent: already gone from Chrome. Still honor vault queueing if requested and URL is valid!
                     if (TabPlanActions.QueuesForVault(action))
                     {
-                        vaultQueuedCount++;
                         var synthetic = BuildVaultRecord(entry, matchedStored, folder, noteText, now);
-                        vaultEntries.Add(synthetic);
-                        if (!dryRun && matchedStored is not null)
+                        if (!UrlNormalization.IsHttp(synthetic.Url))
                         {
-                            _ = store.RecordAction(matchedStored.TabKey, TabDispositions.VaultQueued, noteText, markClosed: true, suggestedFolder: folder);
+                            failedCount++;
+                            outcomes.Add(new TabPlanApplyOutcome(target, matchedStored?.TabKey, synthetic.Url, synthetic.Title, action, "failed", "No valid HTTP(S) URL available to queue for Obsidian vault.", folder));
+                            continue;
+                        }
+
+                        alreadyClosedCount++;
+                        vaultQueuedCount++;
+                        vaultEntries.Add(synthetic);
+                        if (!dryRun)
+                        {
+                            if (matchedStored is not null)
+                            {
+                                _ = store.RecordAction(matchedStored.TabKey, TabDispositions.VaultQueued, noteText, markClosed: true, suggestedFolder: folder);
+                            }
+                            else
+                            {
+                                store.UpsertQueuedCandidate(synthetic, noteText);
+                            }
+
                             updatedCount++;
                         }
 
-                        outcomes.Add(new TabPlanApplyOutcome(target, matchedStored?.TabKey, synthetic.Url, synthetic.Title, action, dryRun ? "would_queue_already_closed" : "queued_already_closed", "Tab is already closed in Chrome; queued URL for Obsidian vault.", folder));
+                        outcomes.Add(new TabPlanApplyOutcome(target, matchedStored?.TabKey ?? synthetic.TabKey, synthetic.Url, synthetic.Title, action, dryRun ? "would_queue_already_closed" : "queued_already_closed", "Tab is already closed in Chrome; queued URL for Obsidian vault.", folder));
                     }
                     else
                     {
+                        alreadyClosedCount++;
                         if (!dryRun && matchedStored is not null)
                         {
                             _ = store.RecordAction(matchedStored.TabKey, TabDispositions.Closed, noteText, markClosed: true);
@@ -267,6 +300,17 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                     refusedCount++;
                     outcomes.Add(new TabPlanApplyOutcome(target, matchedLive.TabKey, matchedLive.Url, matchedLive.Title, action, "refused", $"Protected tab ({matchedLive.Reason}); pass --force-protected to override.", folder));
                     continue;
+                }
+
+                if (TabPlanActions.QueuesForVault(action))
+                {
+                    var preview = BuildVaultRecord(entry, matchedLive, folder, noteText, now);
+                    if (!UrlNormalization.IsHttp(preview.Url))
+                    {
+                        failedCount++;
+                        outcomes.Add(new TabPlanApplyOutcome(target, matchedLive.TabKey, preview.Url, preview.Title, action, "failed", "No valid HTTP(S) URL available to queue for Obsidian vault.", folder));
+                        continue;
+                    }
                 }
 
                 if (dryRun)
@@ -298,18 +342,33 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             // Non-closing decision (vault_queue, keep, snooze, drop, resume).
             if (TabPlanActions.QueuesForVault(action))
             {
-                vaultQueuedCount++;
                 var record = BuildVaultRecord(entry, matchedStored, folder, noteText, now);
-                vaultEntries.Add(record);
-                if (!dryRun && matchedStored is not null)
+                if (!UrlNormalization.IsHttp(record.Url))
                 {
-                    if (store.RecordAction(matchedStored.TabKey, TabDispositions.VaultQueued, noteText, markClosed: false, suggestedFolder: folder))
+                    failedCount++;
+                    outcomes.Add(new TabPlanApplyOutcome(target, matchedStored?.TabKey, record.Url, record.Title, action, "failed", "No valid HTTP(S) URL available to queue for Obsidian vault.", folder));
+                    continue;
+                }
+
+                vaultQueuedCount++;
+                vaultEntries.Add(record);
+                if (!dryRun)
+                {
+                    if (matchedStored is not null)
                     {
+                        if (store.RecordAction(matchedStored.TabKey, TabDispositions.VaultQueued, noteText, markClosed: false, suggestedFolder: folder))
+                        {
+                            updatedCount++;
+                        }
+                    }
+                    else
+                    {
+                        store.UpsertQueuedCandidate(record, noteText);
                         updatedCount++;
                     }
                 }
 
-                outcomes.Add(new TabPlanApplyOutcome(target, matchedStored?.TabKey, record.Url, record.Title, action, dryRun ? "would_vault_queue" : "vault_queued", noteText.Length > 0 ? noteText : "Queued for Obsidian vault.", folder));
+                outcomes.Add(new TabPlanApplyOutcome(target, matchedStored?.TabKey ?? record.TabKey, record.Url, record.Title, action, dryRun ? "would_vault_queue" : "vault_queued", noteText.Length > 0 ? noteText : "Queued for Obsidian vault.", folder));
                 continue;
             }
 
@@ -332,16 +391,26 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         {
             if (plannedCloses.Count > 0 && session is not null)
             {
-                var closeItems = plannedCloses
-                    .Select(pair => new TabTriageClose(pair.LiveTab, !string.IsNullOrWhiteSpace(pair.Entry.Note) ? pair.Entry.Note! : pair.Entry.Reason ?? "Closed by plan"))
-                    .ToList();
+                var closeItems = new List<TabTriageClose>(plannedCloses.Count);
+                var byClose = new Dictionary<TabTriageClose, (TabPlanEntry Entry, TriagedTab LiveTab)>(ReferenceEqualityComparer.Instance);
+                foreach (var pair in plannedCloses)
+                {
+                    var closeItem = new TabTriageClose(pair.LiveTab, !string.IsNullOrWhiteSpace(pair.Entry.Note) ? pair.Entry.Note! : pair.Entry.Reason ?? "Closed by plan");
+                    closeItems.Add(closeItem);
+                    byClose[closeItem] = pair;
+                }
+
                 var miniPlan = new TabTriagePlan([], closeItems, TabTriageClassifier.Summarise([]));
                 var applied = ExecuteCloses(session, windows, [miniPlan]);
 
-                for (var index = 0; index < plannedCloses.Count; index++)
+                foreach (var appliedClose in applied)
                 {
-                    var (entry, live) = plannedCloses[index];
-                    var appliedClose = applied[index];
+                    if (appliedClose.Planned is not TabTriageClose plannedClose || !byClose.TryGetValue(plannedClose, out var pair))
+                    {
+                        continue;
+                    }
+
+                    var (entry, live) = pair;
                     var action = TabPlanActions.Normalize(entry.Action);
                     var target = !string.IsNullOrWhiteSpace(entry.TabKey) ? entry.TabKey! : entry.Url ?? live.TabKey;
                     var folder = !string.IsNullOrWhiteSpace(entry.SuggestedFolder) ? entry.SuggestedFolder.Trim() : live.SuggestedFolder;
@@ -444,7 +513,12 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
     /// Applies a triage decision (<c>close</c>, <c>keep</c>, <c>snooze</c>, <c>vault_queue</c>,
     /// <c>vault_queue_and_close</c>, <c>drop</c>, <c>resume</c>) to the selected <paramref name="tabKeys"/>.
     /// </summary>
-    public TabActionResult ApplyAction(IReadOnlyList<string> tabKeys, string action, string note = "")
+    public TabActionResult ApplyAction(
+        IReadOnlyList<string> tabKeys,
+        string action,
+        string note = "",
+        bool forceProtected = false,
+        int idleThresholdMinutes = 60)
     {
         ArgumentNullException.ThrowIfNull(tabKeys);
         ArgumentException.ThrowIfNullOrEmpty(action);
@@ -459,7 +533,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         var wantsClose = normalizedAction is "close" or "vault_queue_and_close";
         var wantsVault = normalizedAction is "vault_queue" or "vault_queue_and_close";
 
-        var snapshot = store.ReadSnapshot();
+        var snapshot = store.ReadSnapshot(idleThresholdMinutes);
         var byKey = snapshot.Tabs.ToDictionary(tab => tab.TabKey, StringComparer.Ordinal);
         var closeErrors = new List<string>();
         var closedKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -483,15 +557,35 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                         continue;
                     }
 
-                    var live = FindLiveTab(windows, stored);
-                    if (live is null)
+                    var liveMatch = FindLiveTab(windows, stored);
+                    if (liveMatch is null)
                     {
-                        // Tab is already gone from Chrome; mark it closed cleanly.
-                        closedKeys.Add(key);
+                        if (HasNavigatedRuntime(windows, stored))
+                        {
+                            closeErrors.Add($"{stored.Title}: tab navigated to a different URL since the last snapshot; refresh first");
+                        }
+                        else
+                        {
+                            // Tab is already gone from Chrome; mark it closed cleanly.
+                            closedKeys.Add(key);
+                        }
+
                         continue;
                     }
 
-                    closes.Add(new TabTriageClose(stored with { LiveTab = live }, wantsVault ? "Queued for vault and closed" : "Closed via triage"));
+                    var (liveWindow, liveTab) = liveMatch.Value;
+                    var rawUrl = liveTab.Url?.OriginalString ?? string.Empty;
+                    var protection = TabTriageClassifier.ProtectionReason(
+                        liveTab,
+                        liveWindow,
+                        Uri.TryCreate(rawUrl, UriKind.Absolute, out var liveUri) ? liveUri : null);
+                    if (protection is not null && !forceProtected)
+                    {
+                        closeErrors.Add($"{stored.Title}: protected tab ({protection})");
+                        continue;
+                    }
+
+                    closes.Add(new TabTriageClose(stored with { LiveTab = liveTab }, wantsVault ? "Queued for vault and closed" : "Closed via triage"));
                 }
 
                 if (closes.Count > 0)
@@ -542,7 +636,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             }
         }
 
-        var after = store.ReadSnapshot();
+        var after = store.ReadSnapshot(idleThresholdMinutes);
         string? ledgerPath = null;
         var ledgerRows = 0;
         if (wantsVault)
@@ -569,7 +663,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         return (destination, rows);
     }
 
-    private async Task<(TabTriagePlan Plan, IReadOnlyList<ChromeWindow> Windows, ChromeSession Session, DateTimeOffset Now)> BuildPlanAsync(
+    private async Task<(TabTriagePlan Plan, IReadOnlyList<ChromeWindow> Windows, ChromeSession Session, DateTimeOffset Now, IReadOnlyList<(string ProfileKey, string? ProfileDir, string? ProfileName)> AllAliases)> BuildPlanAsync(
         TabTriageOptions options,
         bool forApply,
         CancellationToken cancellationToken)
@@ -582,6 +676,10 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         var now = _clock.GetUtcNow();
         var session = ports.OpenChrome();
         var allWindows = (forApply ? session.ReadWindows : session.ReadForPlan)();
+        var allAliases = allWindows
+            .Select(window => (window.ProfileKey, window.ProfileDir, window.ProfileName))
+            .Distinct()
+            .ToList();
         var windows = ChromeReads.FilterProfile(allWindows, options.Profile);
 
         var resolution = options.GitHub && ports.GitHub is not null
@@ -625,7 +723,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             PriorByKey: prior);
 
         var plan = TabTriageClassifier.Classify(windows, resolution, context);
-        return (plan, windows, session, now);
+        return (plan, windows, session, now, allAliases);
     }
 
     private static IReadOnlyList<AppliedClose> ExecuteCloses(
@@ -645,73 +743,179 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         }
     }
 
-    private static ChromeTab? FindLiveTab(IReadOnlyList<ChromeWindow> windows, TriagedTab stored)
+    private static (ChromeWindow Window, ChromeTab Tab)? FindLiveTab(IReadOnlyList<ChromeWindow> windows, TriagedTab stored)
     {
-        var allTabs = windows.SelectMany(window => window.Tabs).ToList();
-        var byRuntime = allTabs.FirstOrDefault(tab =>
-            tab.WindowHandle == stored.WindowHandle
-            && string.Equals(tab.RuntimeId.ToString(), stored.RuntimeIdText, StringComparison.Ordinal));
-        if (byRuntime is not null)
+        foreach (var window in windows)
         {
-            return byRuntime;
+            if (window.Handle != stored.WindowHandle)
+            {
+                continue;
+            }
+
+            var byRuntime = window.Tabs.FirstOrDefault(tab =>
+                string.Equals(tab.RuntimeId.ToString(), stored.RuntimeIdText, StringComparison.Ordinal));
+            if (byRuntime is not null)
+            {
+                return UrlMatchesStored(byRuntime.Url?.OriginalString ?? string.Empty, stored)
+                    ? (window, byRuntime)
+                    : null;
+            }
         }
 
         if (!string.IsNullOrEmpty(stored.Url))
         {
-            var byUrl = allTabs.FirstOrDefault(tab =>
-                string.Equals(tab.Url?.OriginalString, stored.Url, StringComparison.Ordinal)
-                && string.Equals(tab.Title, stored.Title, StringComparison.Ordinal));
-            if (byUrl is not null)
+            foreach (var window in windows)
             {
-                return byUrl;
+                if (!string.IsNullOrEmpty(stored.Profile)
+                    && !string.Equals(window.ProfileKey, stored.Profile, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var byUrl = window.Tabs.FirstOrDefault(tab =>
+                    string.Equals(tab.Url?.OriginalString, stored.Url, StringComparison.Ordinal)
+                    && string.Equals(tab.Title, stored.Title, StringComparison.Ordinal));
+                if (byUrl is not null)
+                {
+                    return (window, byUrl);
+                }
             }
         }
 
         return null;
     }
 
-    private static TriagedTab? MatchPlanEntry(TabPlanEntry entry, IReadOnlyList<TriagedTab> candidates)
+    private static bool HasNavigatedRuntime(IReadOnlyList<ChromeWindow> windows, TriagedTab stored)
+    {
+        if (stored.WindowHandle == 0 || string.IsNullOrEmpty(stored.RuntimeIdText))
+        {
+            return false;
+        }
+
+        foreach (var window in windows)
+        {
+            if (window.Handle != stored.WindowHandle)
+            {
+                continue;
+            }
+
+            var byRuntime = window.Tabs.FirstOrDefault(tab =>
+                string.Equals(tab.RuntimeId.ToString(), stored.RuntimeIdText, StringComparison.Ordinal));
+            if (byRuntime is not null && !UrlMatchesStored(byRuntime.Url?.OriginalString ?? string.Empty, stored))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool UrlMatchesStored(string liveRawUrl, TriagedTab stored)
+    {
+        if (string.IsNullOrEmpty(stored.Url) && string.IsNullOrEmpty(stored.NormalizedUrl))
+        {
+            return true;
+        }
+
+        if (string.Equals(liveRawUrl, stored.Url, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var liveNorm = UrlNormalization.TryNormalizeWithPort(liveRawUrl);
+        return liveNorm.Length > 0 && string.Equals(liveNorm, stored.NormalizedUrl, StringComparison.Ordinal);
+    }
+
+    private static (TriagedTab? Match, string? Conflict) MatchPlanEntry(
+        TabPlanEntry entry,
+        IReadOnlyList<TriagedTab> candidates,
+        IReadOnlySet<string>? profileKeys)
     {
         if (candidates.Count == 0)
         {
-            return null;
+            return (null, null);
         }
 
-        if (!string.IsNullOrWhiteSpace(entry.TabKey))
+        var hasTabKey = !string.IsNullOrWhiteSpace(entry.TabKey);
+        var hasRuntime = entry.WindowHandle is not null && !string.IsNullOrWhiteSpace(entry.RuntimeId);
+        var hasUrl = !string.IsNullOrWhiteSpace(entry.Url);
+        var hasProfile = !string.IsNullOrWhiteSpace(entry.Profile);
+
+        var expectedRawUrl = hasUrl ? entry.Url!.Trim() : string.Empty;
+        var expectedNormUrl = hasUrl ? UrlNormalization.TryNormalizeWithPort(expectedRawUrl) : string.Empty;
+
+        bool ProfileMatches(TriagedTab tab) =>
+            !hasProfile
+            || string.Equals(tab.Profile, entry.Profile!.Trim(), StringComparison.OrdinalIgnoreCase)
+            || (profileKeys is not null && profileKeys.Contains(tab.Profile));
+
+        bool UrlMatches(TriagedTab tab) =>
+            !hasUrl
+            || string.Equals(tab.Url, expectedRawUrl, StringComparison.Ordinal)
+            || (expectedNormUrl.Length > 0 && string.Equals(tab.NormalizedUrl, expectedNormUrl, StringComparison.Ordinal));
+
+        bool RuntimeMatches(TriagedTab tab) =>
+            !hasRuntime
+            || (tab.WindowHandle == entry.WindowHandle!.Value
+                && string.Equals(tab.RuntimeIdText, entry.RuntimeId!.Trim(), StringComparison.Ordinal));
+
+        // 1. Exact TabKey match, verified against all other supplied identity constraints.
+        if (hasTabKey)
         {
-            var byKey = candidates.FirstOrDefault(tab => string.Equals(tab.TabKey, entry.TabKey.Trim(), StringComparison.Ordinal));
+            var key = entry.TabKey!.Trim();
+            var byKey = candidates.FirstOrDefault(tab => string.Equals(tab.TabKey, key, StringComparison.Ordinal));
             if (byKey is not null)
             {
-                return byKey;
+                if (!ProfileMatches(byKey))
+                {
+                    return (null, $"Stale plan entry: tab '{key}' belongs to profile '{byKey.Profile}', expected '{entry.Profile}'.");
+                }
+
+                if (!UrlMatches(byKey))
+                {
+                    return (null, $"Stale plan entry: tab '{key}' navigated to '{byKey.Url}'.");
+                }
+
+                if (!RuntimeMatches(byKey))
+                {
+                    return (null, $"Stale plan entry: tab '{key}' now maps to a different Chrome tab runtime.");
+                }
+
+                return (byKey, null);
             }
         }
 
-        if (entry.WindowHandle is { } handle && !string.IsNullOrWhiteSpace(entry.RuntimeId))
+        // 2. Runtime identity match, verified against URL and profile so a navigated tab is refused, never closed.
+        if (hasRuntime)
         {
-            var byRuntime = candidates.FirstOrDefault(tab =>
-                tab.WindowHandle == handle
-                && string.Equals(tab.RuntimeIdText, entry.RuntimeId.Trim(), StringComparison.Ordinal));
+            var byRuntime = candidates.FirstOrDefault(RuntimeMatches);
             if (byRuntime is not null)
             {
-                return byRuntime;
+                if (!ProfileMatches(byRuntime))
+                {
+                    return (null, $"Stale plan entry: runtime tab belongs to profile '{byRuntime.Profile}', expected '{entry.Profile}'.");
+                }
+
+                if (!UrlMatches(byRuntime))
+                {
+                    return (null, $"Stale plan entry: tab navigated from '{expectedRawUrl}' to '{byRuntime.Url}'.");
+                }
+
+                return (byRuntime, null);
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(entry.Url))
+        // 3. URL match (only when no stronger TabKey/RuntimeId identity was supplied).
+        if (hasUrl && !hasTabKey && !hasRuntime)
         {
-            var raw = entry.Url.Trim();
-            var normalized = UrlNormalization.TryNormalize(raw);
-            var matches = candidates.Where(tab =>
-                (string.IsNullOrWhiteSpace(entry.Profile) || tab.Profile.Equals(entry.Profile, StringComparison.OrdinalIgnoreCase))
-                && (string.Equals(tab.Url, raw, StringComparison.Ordinal)
-                    || (normalized.Length > 0 && string.Equals(tab.NormalizedUrl, normalized, StringComparison.Ordinal)))).ToList();
-            if (matches.Count > 0)
+            var match = candidates.FirstOrDefault(tab => ProfileMatches(tab) && UrlMatches(tab));
+            if (match is not null)
             {
-                return matches[0];
+                return (match, null);
             }
         }
 
-        return null;
+        return (null, null);
     }
 
     private static TriagedTab BuildVaultRecord(
@@ -722,7 +926,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         DateTimeOffset now)
     {
         var url = !string.IsNullOrWhiteSpace(entry.Url) ? entry.Url.Trim() : matched?.Url ?? string.Empty;
-        var normalized = UrlNormalization.TryNormalize(url);
+        var normalized = UrlNormalization.TryNormalizeWithPort(url);
         var title = !string.IsNullOrWhiteSpace(entry.Title) ? entry.Title.Trim() : matched?.Title ?? url;
         var category = !string.IsNullOrWhiteSpace(entry.Category) ? entry.Category.Trim() : matched?.Category ?? "reference";
         var reason = noteText.Length > 0 ? noteText : matched?.Reason ?? "Queued by triage plan";
@@ -744,10 +948,11 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             };
         }
 
+        var profile = string.IsNullOrWhiteSpace(entry.Profile) ? "plan" : entry.Profile.Trim();
         return new TriagedTab(
-            TabKey: entry.TabKey ?? $"plan|{normalized}",
+            TabKey: !string.IsNullOrWhiteSpace(entry.TabKey) ? entry.TabKey.Trim() : $"{profile}|{normalized}",
             LiveTab: null,
-            Profile: entry.Profile ?? "plan",
+            Profile: profile,
             WindowHandle: entry.WindowHandle ?? 0,
             WindowNumber: 0,
             TabIndex: 0,

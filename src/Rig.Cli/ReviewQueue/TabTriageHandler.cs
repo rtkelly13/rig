@@ -111,12 +111,13 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
                 ? service.ReadSnapshot(command.IdleMinutes)
                 : await service.RefreshAsync(new TabTriageOptions(command.Profile, !command.NoGitHub, command.IdleMinutes), ct).ConfigureAwait(false);
 
+            var profileKeys = service.ResolveProfileKeys(command.Profile);
             var candidates = snapshot.Tabs
                 .Where(tab => command.QueuedOnly
                     ? tab.Disposition == TabDispositions.VaultQueued
                     : tab.Disposition == TabDispositions.VaultQueued
                         || (tab.OpenNow && tab.Bucket == TabBuckets.VaultCandidate && tab.Disposition != TabDispositions.Dropped))
-                .Where(tab => string.IsNullOrWhiteSpace(command.Profile) || tab.Profile.Equals(command.Profile, StringComparison.OrdinalIgnoreCase))
+                .Where(tab => string.IsNullOrWhiteSpace(command.Profile) || profileKeys.Contains(tab.Profile))
                 .OrderByDescending(tab => tab.Disposition == TabDispositions.VaultQueued)
                 .ThenByDescending(tab => tab.Starred)
                 .ThenByDescending(tab => tab.Score)
@@ -211,9 +212,10 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
                 : service.ReadSnapshot(command.IdleMinutes);
 
             var bucket = (command.Bucket ?? "all").Trim().ToLowerInvariant();
+            var profileKeys = service.ResolveProfileKeys(command.Profile);
             var filtered = snapshot.Tabs.Where(tab => MatchesBucket(tab, bucket))
                 .Where(tab => !command.IdleOnly || (!(tab.Selected && !tab.Minimized) && (!tab.Loaded || tab.IdleMinutes >= command.IdleMinutes)))
-                .Where(tab => string.IsNullOrWhiteSpace(command.Profile) || tab.Profile.Equals(command.Profile, StringComparison.OrdinalIgnoreCase))
+                .Where(tab => string.IsNullOrWhiteSpace(command.Profile) || profileKeys.Contains(tab.Profile))
                 .ToList();
 
             if (command.Json)

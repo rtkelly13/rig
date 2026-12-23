@@ -398,5 +398,173 @@ public sealed class TabTriageTests : IDisposable
         Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"schema_version": 99, "actions": []}"""));
         Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"actions": [{"url": "https://a.com", "action": "explode"}]}"""));
         Assert.Throws<ArgumentException>(() => TabTriagePlanCodec.Parse("""{"actions": [{"url": "https://a.com", "action": "close"}, {"url": "https://a.com", "action": "keep"}]}"""));
+
+        // Different profiles targeting the same URL do not conflict.
+        var multiProfile = TabTriagePlanCodec.Parse("""
+            [
+              {"url":"https://example.com/page","profile":"Default","action":"close"},
+              {"url":"https://example.com/page","profile":"Profile 4","action":"keep"}
+            ]
+            """);
+        Assert.Equal(2, multiProfile.Actions.Count);
+    }
+
+    [Fact]
+    public async Task Apply_refuses_navigated_tabs_persists_synthetic_vault_queues_and_enforces_protection()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 23, 2, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig-nav.db");
+        var ledgerPath = Path.Join(_temp.Path, "temp", "triage", "nav-ledger.tsv");
+        var actions = new FakeChromeTabActions();
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Pinned Tab", Pinned: true, Loaded: true, Mb: 40, Url: "https://example.com/pinned"),
+            new TabSpec("Original Page", Loaded: true, Mb: 30, Url: "https://example.com/original"));
+
+        var session = new ChromeSession(
+            () => browser.Windows,
+            actions,
+            new FakeChromeGroupActions(),
+            new FakeChromeSavedGroupActions(),
+            new NoChromeDesktops(),
+            () => 1000,
+            new FakePresence(),
+            static (_, _) => new Dictionary<string, string>());
+
+        var store = new TabTriageStore(dbPath, clock);
+        var service = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => session,
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock));
+
+        var plan = await service.PlanAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+        var originalEntry = plan.Actions.Single(a => a.Title == "Original Page");
+
+        // Navigate the tab in-place to a new URL while keeping the same window handle and runtime ID.
+        var win = browser.Windows[0];
+        var navigatedTab = win.Tabs[1] with { Url = new Uri("https://example.com/replacement"), Title = "Replacement Page" };
+        var navigatedWindows = new List<ChromeWindow> { win with { Tabs = [win.Tabs[0], navigatedTab] } };
+        var navigatedSession = new ChromeSession(
+            () => navigatedWindows,
+            actions,
+            new FakeChromeGroupActions(),
+            new FakeChromeSavedGroupActions(),
+            new NoChromeDesktops(),
+            () => 1000,
+            new FakePresence(),
+            static (_, _) => new Dictionary<string, string>());
+        var navigatedService = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => navigatedSession,
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock));
+
+        // 1. Applying the old close entry must refuse the navigated tab instead of closing the replacement page.
+        var stalePlan = new TabTriagePlanDocument(1, null, null, null, [originalEntry with { Action = TabPlanActions.Close }]);
+        var staleApply = await navigatedService.ApplyPlanAsync(stalePlan, dryRun: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, staleApply.Refused);
+        Assert.Equal(0, staleApply.Closed);
+        Assert.Empty(actions.Closed);
+
+        // 2. Direct ApplyAction refuses closing protected (pinned) tabs without forceProtected.
+        var snap = await navigatedService.RefreshAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+        var pinnedKey = snap.Tabs.Single(t => t.Pinned).TabKey;
+        var direct = navigatedService.ApplyAction([pinnedKey], "close");
+        Assert.Equal(0, direct.ClosedCount);
+        Assert.Single(direct.CloseErrors);
+        Assert.Contains("protected", direct.CloseErrors[0], StringComparison.OrdinalIgnoreCase);
+
+        // 3. Synthetic URL-only vault_queue persists across subsequent exports, while invalid URLs fail cleanly.
+        var synthPlan = TabTriagePlanCodec.Parse("""
+            [
+              {"url":"https://docs.example.org/deep-guide","title":"Deep Guide","action":"vault_queue","suggested_folder":"Resources/Docs/"},
+              {"tab_key":"missing-no-url","action":"vault_queue"}
+            ]
+            """);
+        var synthResult = await navigatedService.ApplyPlanAsync(synthPlan, dryRun: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, synthResult.VaultQueued);
+        Assert.Equal(1, synthResult.Failed);
+        var (_, exportedRows) = navigatedService.ExportVaultLedger(queuedOnly: true);
+        Assert.Equal(1, exportedRows);
+        var exportedText = await File.ReadAllTextAsync(ledgerPath, TestContext.Current.CancellationToken);
+        Assert.Contains("https://docs.example.org/deep-guide", exportedText, StringComparison.Ordinal);
+        Assert.Contains("Resources/Docs/", exportedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Edge_cases_preserve_ports_balanced_parens_timestamp_bounds_duplicate_identity_and_empty_refresh()
+    {
+        // Overflow-safe Chrome WebKit timestamps.
+        Assert.Null(ChromeHistory.FromChromeTimestamp(1_844_674_407_370_955_162L));
+        Assert.NotNull(ChromeHistory.FromChromeTimestamp(ChromeHistory.ToChromeTimestamp(new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero))));
+
+        // Lossless non-default ports prevent cross-port bookmark/tab collisions.
+        Assert.NotEqual(
+            UrlNormalization.TryNormalizeWithPort("https://example.com:8443/work"),
+            UrlNormalization.TryNormalizeWithPort("https://example.com:9443/work"));
+        Assert.Equal(
+            UrlNormalization.TryNormalizeWithPort("https://example.com:443/work"),
+            UrlNormalization.TryNormalizeWithPort("https://example.com/work"));
+
+        // Balanced parentheses in inline Markdown URLs (e.g., Wikipedia) are preserved in VaultUrlIndex.
+        var vaultDir = _temp.Folder("vault-parens");
+        Directory.CreateDirectory(Path.Join(vaultDir, "Resources"));
+        File.WriteAllText(
+            Path.Join(vaultDir, "Resources", "Math.md"),
+            "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics)) for details.\n");
+        var vaultIndex = VaultUrlIndex.Read(vaultDir);
+        Assert.True(vaultIndex.SavedUrls.ContainsKey("https://en.wikipedia.org/wiki/Function_(mathematics)"));
+
+        // Duplicate tab survival preserves kept decision on #2 after #1 closes, and empty refresh updates LastRefreshedAt.
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 23, 3, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig-dup.db");
+        var store = new TabTriageStore(dbPath, clock);
+        var dupBrowser = new TabBrowser();
+        dupBrowser.Window(
+            new TabSpec("Docs", Loaded: false, Mb: 10, Url: "https://example.com/dup"),
+            new TabSpec("Docs", Loaded: false, Mb: 10, Url: "https://example.com/dup"));
+        var win = dupBrowser.Windows[0] with { ProfileDir = "Profile 4", ProfileName = "Work" };
+        var first = TabTriageClassifier.Classify([win], Resolution.Empty, new TabTriageContext(clock.GetUtcNow()));
+        store.SaveSnapshot(first.Tabs, clock.GetUtcNow(), profileAliases: [(win.ProfileKey, win.ProfileDir, win.ProfileName)]);
+        var secondKey = first.Tabs[1].TabKey;
+        Assert.True(store.RecordAction(secondKey, "keep", "preserve survivor"));
+        Assert.Contains("Profile 4", store.ResolveProfileKeys("Work"));
+
+        // Close duplicate #1; survivor #2 keeps its TabKey and Kept disposition!
+        var survivingWin = win with { Tabs = [win.Tabs[1] with { Index = 0 }] };
+        var second = TabTriageClassifier.Classify(
+            [survivingWin],
+            Resolution.Empty,
+            new TabTriageContext(clock.GetUtcNow().AddMinutes(10), PriorByKey: store.ReadPriorStates()));
+        Assert.Single(second.Tabs);
+        Assert.Equal(secondKey, second.Tabs[0].TabKey);
+        Assert.Equal(TabDispositions.Kept, second.Tabs[0].Disposition);
+
+        // Vault-queued tab retains vault_queued disposition when later closed via plain close.
+        Assert.True(store.RecordAction(secondKey, "vault_queue", "save it", suggestedFolder: "Resources/Custom/"));
+        Assert.True(store.RecordAction(secondKey, "close", "done reading", markClosed: true));
+        var afterClose = store.ReadSnapshot();
+        var closedTab = afterClose.Tabs.Single(t => t.TabKey == secondKey);
+        Assert.Equal(TabDispositions.VaultQueued, closedTab.Disposition);
+        Assert.False(closedTab.OpenNow);
+        Assert.Equal("Resources/Custom/", closedTab.SuggestedFolder);
+
+        // Empty refresh still updates LastRefreshedAt.
+        var emptyTime = clock.GetUtcNow().AddHours(1);
+        store.SaveSnapshot([], emptyTime);
+        var afterEmpty = store.ReadSnapshot();
+        Assert.NotNull(afterEmpty.LastRefreshedAt);
+        Assert.Contains("04:00:00", afterEmpty.LastRefreshedAt, StringComparison.Ordinal);
     }
 }

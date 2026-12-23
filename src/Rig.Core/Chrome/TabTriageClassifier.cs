@@ -62,12 +62,26 @@ public sealed record TabVaultContext(
 /// <param name="LastActiveAt">When rig last observed this tab active in a non-minimised window.</param>
 /// <param name="LastLoadedAt">When rig last observed this tab loaded in memory.</param>
 /// <param name="UserDecision">Latest explicit user disposition (<c>kept</c>, <c>snoozed</c>, <c>vault_queued</c>, <c>dropped</c>), if any.</param>
+/// <param name="Profile">Stored Chrome profile key for runtime-identity matching.</param>
+/// <param name="WindowHandle">Stored Chrome window handle for runtime-identity matching.</param>
+/// <param name="RuntimeIdText">Stored Chrome tab runtime identifier for duplicate-stable matching.</param>
+/// <param name="NormalizedUrl">Stored port-preserving normalized URL for verifying a runtime tab did not navigate.</param>
+/// <param name="SuggestedFolder">Explicit user-selected vault destination folder, if any.</param>
+/// <param name="OpenNow">Whether this prior state came from a tab that was open on the previous snapshot.</param>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Chrome tab URLs may be empty, internal, or non-URI strings preserved verbatim.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Chrome tab URLs may be empty, internal, or non-URI strings preserved verbatim.")]
 public sealed record TabPriorState(
     string TabKey,
     DateTimeOffset FirstSeenAt,
     DateTimeOffset? LastActiveAt,
     DateTimeOffset? LastLoadedAt,
-    string? UserDecision);
+    string? UserDecision,
+    string? Profile = null,
+    long WindowHandle = 0,
+    string? RuntimeIdText = null,
+    string? NormalizedUrl = null,
+    string? SuggestedFolder = null,
+    bool OpenNow = true);
 
 /// <summary>All read-only inputs needed to classify Chrome tabs purely.</summary>
 /// <param name="Now">Current timestamp (UTC).</param>
@@ -327,6 +341,41 @@ public static partial class TabTriageClassifier
 
         var numbered = PrPrune.NumberedWindows(windows).ToList();
         var chromeReportsLoaded = windows.SelectMany(window => window.Tabs).Any(tab => tab.Loaded);
+
+        // Pass 1: match surviving live tabs by stable runtime identity (profile + window handle + runtime ID + same URL)
+        // so closing duplicate #1 never shifts its prior state/decision onto surviving duplicate #2.
+        var priorByRuntime = new Dictionary<(string Profile, long WindowHandle, string RuntimeId), TabPriorState>();
+        foreach (var state in priorByKey.Values)
+        {
+            if (state.OpenNow
+                && !string.IsNullOrEmpty(state.Profile)
+                && state.WindowHandle != 0
+                && !string.IsNullOrEmpty(state.RuntimeIdText))
+            {
+                priorByRuntime.TryAdd((state.Profile, state.WindowHandle, state.RuntimeIdText), state);
+            }
+        }
+
+        var reservedPriorByTab = new Dictionary<(long WindowHandle, RuntimeId RuntimeId), TabPriorState>();
+        var usedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (window, _) in numbered)
+        {
+            var profile = window.ProfileKey;
+            foreach (var tab in window.Tabs)
+            {
+                var rawUrl = tab.Url?.OriginalString ?? string.Empty;
+                var normalizedUrl = UrlNormalization.TryNormalizeWithPort(rawUrl);
+                var runtimeKey = (profile, window.Handle, tab.RuntimeId.ToString());
+                if (priorByRuntime.TryGetValue(runtimeKey, out var matchedPrior)
+                    && (string.IsNullOrEmpty(matchedPrior.NormalizedUrl)
+                        || string.Equals(matchedPrior.NormalizedUrl, normalizedUrl, StringComparison.Ordinal))
+                    && usedKeys.Add(matchedPrior.TabKey))
+                {
+                    reservedPriorByTab[(window.Handle, tab.RuntimeId)] = matchedPrior;
+                }
+            }
+        }
+
         var keyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         var triaged = new List<TriagedTab>();
         var autoCloses = new List<TabTriageClose>();
@@ -340,22 +389,36 @@ public static partial class TabTriageClassifier
             foreach (var tab in window.Tabs)
             {
                 var rawUrl = tab.Url?.OriginalString ?? string.Empty;
-                var normalizedUrl = UrlNormalization.TryNormalize(rawUrl);
+                var normalizedUrl = UrlNormalization.TryNormalizeWithPort(rawUrl);
+                var vaultNormalizedUrl = UrlNormalization.TryNormalize(rawUrl);
                 var baseKey = BuildBaseKey(profile, normalizedUrl, rawUrl, tab.Title);
-                var occurrence = keyCounts.GetValueOrDefault(baseKey) + 1;
-                keyCounts[baseKey] = occurrence;
-                var tabKey = occurrence == 1 ? baseKey : $"{baseKey}#{occurrence.ToString(CultureInfo.InvariantCulture)}";
 
-                priorByKey.TryGetValue(tabKey, out var prior);
-                var visit = normalizedUrl.Length > 0 && visits is not null && visits.TryGetValue(normalizedUrl, out var foundVisit)
-                    ? foundVisit
-                    : null;
-                var bookmarkFolder = normalizedUrl.Length > 0 && bookmarks is not null && bookmarks.TryGetValue(normalizedUrl, out var foundFolder)
-                    ? foundFolder
-                    : null;
-                var vaultNote = LookupVaultNote(vault.SavedUrls, normalizedUrl);
-                var starred = IsStarred(vault.StarredUrls, normalizedUrl);
-                var trackedInTriage = IsTrackedGitHubUrl(trackedUrls, normalizedUrl);
+                TabPriorState? prior;
+                string tabKey;
+                if (reservedPriorByTab.TryGetValue((window.Handle, tab.RuntimeId), out var runtimePrior))
+                {
+                    prior = runtimePrior;
+                    tabKey = runtimePrior.TabKey;
+                }
+                else
+                {
+                    do
+                    {
+                        var occurrence = keyCounts.GetValueOrDefault(baseKey) + 1;
+                        keyCounts[baseKey] = occurrence;
+                        tabKey = occurrence == 1 ? baseKey : $"{baseKey}#{occurrence.ToString(CultureInfo.InvariantCulture)}";
+                    }
+                    while (!usedKeys.Add(tabKey));
+
+                    priorByKey.TryGetValue(tabKey, out prior);
+                }
+
+                var isDefaultPort = !Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsedRaw) || parsedRaw.IsDefaultPort;
+                var visit = LookupUrlMap(visits, normalizedUrl, vaultNormalizedUrl, isDefaultPort);
+                var bookmarkFolder = LookupUrlMap(bookmarks, normalizedUrl, vaultNormalizedUrl, isDefaultPort);
+                var vaultNote = LookupVaultNote(vault.SavedUrls, vaultNormalizedUrl);
+                var starred = IsStarred(vault.StarredUrls, vaultNormalizedUrl);
+                var trackedInTriage = IsTrackedGitHubUrl(trackedUrls, vaultNormalizedUrl);
 
                 var (firstSeenAt, lastActiveAt, lastLoadedAt, openMinutes, idleMinutes, idleSource, isIdle) =
                     ComputeTiming(tab, window, prior, visit, context.Now, threshold, chromeReportsLoaded);
@@ -415,6 +478,10 @@ public static partial class TabTriageClassifier
                     userDecision,
                     signals);
 
+                var effectiveFolder = !string.IsNullOrWhiteSpace(prior?.SuggestedFolder)
+                    ? prior.SuggestedFolder
+                    : suggestedFolder;
+
                 var item = new TriagedTab(
                     TabKey: tabKey,
                     LiveTab: tab,
@@ -447,7 +514,7 @@ public static partial class TabTriageClassifier
                     VaultNote: vaultNote,
                     BookmarkFolder: bookmarkFolder,
                     Starred: starred,
-                    SuggestedFolder: suggestedFolder,
+                    SuggestedFolder: effectiveFolder,
                     IdleMinutes: idleMinutes,
                     OpenMinutes: openMinutes,
                     IdleSource: idleSource,
@@ -464,6 +531,79 @@ public static partial class TabTriageClassifier
 
         var summary = Summarise(triaged, threshold);
         return new TabTriagePlan(triaged, autoCloses, summary);
+    }
+
+    private static readonly HashSet<string> RecoverableCategories = new(StringComparer.Ordinal)
+    {
+        "in-vault", "bookmarked", "tracked-triage", "search", "dashboard", "github-view",
+    };
+
+    /// <summary>
+    /// Re-evaluates stored recoverable tab buckets (<see cref="TabBuckets.AutoClose"/> vs <see cref="TabBuckets.Review"/>)
+    /// against <paramref name="idleThresholdMinutes"/> without mutating the database.
+    /// </summary>
+    public static IReadOnlyList<TriagedTab> ReevaluateForThreshold(IReadOnlyList<TriagedTab> tabs, int idleThresholdMinutes)
+    {
+        ArgumentNullException.ThrowIfNull(tabs);
+        var threshold = Math.Max(0, idleThresholdMinutes);
+        var open = tabs.Where(tab => tab.OpenNow).ToList();
+        var chromeReportsLoaded = open.Any(tab => tab.Loaded);
+        var updated = new List<TriagedTab>(tabs.Count);
+
+        foreach (var tab in tabs)
+        {
+            if (!tab.OpenNow
+                || tab.Disposition is TabDispositions.Kept or TabDispositions.Snoozed
+                || tab.Bucket is not (TabBuckets.AutoClose or TabBuckets.Review)
+                || !RecoverableCategories.Contains(tab.Category))
+            {
+                updated.Add(tab);
+                continue;
+            }
+
+            var activeNow = tab.Selected && !tab.Minimized;
+            var discarded = chromeReportsLoaded && !tab.Loaded;
+            var isIdle = !activeNow && (discarded || tab.IdleMinutes >= threshold);
+            var baseReason = StripTrailingNote(tab.Reason);
+            if (isIdle)
+            {
+                var timingNote = discarded ? "discarded by Chrome" : $"idle {FormatDuration(tab.IdleMinutes)}";
+                updated.Add(tab with
+                {
+                    Bucket = TabBuckets.AutoClose,
+                    Reason = $"{baseReason} ({timingNote})",
+                    Score = -6,
+                });
+            }
+            else
+            {
+                var waitNote = threshold > 0 ? $"recoverable once idle {FormatDuration(threshold)}" : "recoverable";
+                updated.Add(tab with
+                {
+                    Bucket = TabBuckets.Review,
+                    Reason = $"{baseReason} ({waitNote})",
+                    Score = -2,
+                });
+            }
+        }
+
+        return updated;
+    }
+
+    private static string StripTrailingNote(string reason)
+    {
+        var open = reason.LastIndexOf(" (", StringComparison.Ordinal);
+        if (open <= 0 || reason[^1] != ')')
+        {
+            return reason;
+        }
+
+        var suffix = reason[(open + 2)..^1];
+        return suffix.StartsWith("idle ", StringComparison.Ordinal)
+            || suffix.StartsWith("recoverable", StringComparison.Ordinal)
+            || suffix == "discarded by Chrome"
+            ? reason[..open]
+            : reason;
     }
 
     /// <summary>Computes aggregate counts and memory totals over <paramref name="tabs"/>.</summary>
@@ -608,8 +748,19 @@ public static partial class TabTriageClassifier
         var protection = ProtectionReason(tab, window, uri);
         if (protection is not null)
         {
+            var metadataOnly = tab.EvidenceUnknown && protection == "Tab metadata unavailable (protected for safety)";
+            // Explicit user keep/snooze overrides the metadata-unavailable finished-PR auto-close bypass.
+            if (metadataOnly && userDecision is TabDispositions.Kept or TabDispositions.Snoozed)
+            {
+                var note = userDecision == TabDispositions.Kept ? "Kept by user" : "Snoozed by user";
+                return (TabBuckets.Review, "user-override", userDecision, note, null, 20, null);
+            }
+
             // Merged/closed PRs planned without native evidence are already vetted by PrPrune.
-            if (immediateClose.Category is "pr-merged" or "pr-closed" && tab.EvidenceUnknown && !tab.Selected)
+            if (immediateClose.Category is "pr-merged" or "pr-closed"
+                && tab.EvidenceUnknown
+                && !tab.Selected
+                && userDecision is not (TabDispositions.Kept or TabDispositions.Snoozed))
             {
                 return (TabBuckets.AutoClose, immediateClose.Category, disposition, immediateClose.Reason, null, -10, immediateClose.Keeper);
             }
@@ -954,7 +1105,7 @@ public static partial class TabTriageClassifier
         return (firstSeenAt, lastActiveAt, lastLoadedAt, openMinutes, idleMinutes, idleSource, isIdle);
     }
 
-    private static string? ProtectionReason(ChromeTab tab, ChromeWindow window, Uri? uri)
+    internal static string? ProtectionReason(ChromeTab tab, ChromeWindow window, Uri? uri)
     {
         if (SiteRules.IsCall(tab.Title) || (uri is not null && SiteRules.IsCallRoom(uri)))
         {
@@ -1215,6 +1366,28 @@ public static partial class TabTriageClassifier
         }
 
         return false;
+    }
+
+    private static TValue? LookupUrlMap<TValue>(
+        IReadOnlyDictionary<string, TValue>? map,
+        string portAwareUrl,
+        string portlessUrl,
+        bool isDefaultPort)
+    {
+        if (map is null || portAwareUrl.Length == 0)
+        {
+            return default;
+        }
+
+        if (map.TryGetValue(portAwareUrl, out var exact))
+        {
+            return exact;
+        }
+
+        // Fall back to portless keys only when the tab itself uses a default port so :8443 never matches :9443.
+        return isDefaultPort && portlessUrl.Length > 0 && map.TryGetValue(portlessUrl, out var fallback)
+            ? fallback
+            : default;
     }
 
     private static IReadOnlyDictionary<string, TValue>? LookupProfileMap<TValue>(

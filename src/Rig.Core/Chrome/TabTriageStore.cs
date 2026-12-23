@@ -43,10 +43,17 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             return result;
         }
 
-        using var connection = RigDatabase.Open(dbPath, _clock);
+        using var connection = OpenReadOnly(dbPath);
+        if (connection is null || !TableExists(connection, "tab_triage_items"))
+        {
+            return result;
+        }
+
+        var folderOverrides = ReadMetaPrefixed(connection, "folder:");
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT tab_key, first_seen_at, last_active_at, last_loaded_at, disposition, open_now
+            SELECT tab_key, first_seen_at, last_active_at, last_loaded_at, disposition, open_now,
+                   profile, window_handle, runtime_id, normalized_url, suggested_folder
             FROM tab_triage_items
             """;
         using var reader = command.ExecuteReader();
@@ -58,6 +65,14 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             var lastActive = reader.IsDBNull(2) ? null : ParseTime(reader.GetString(2));
             var lastLoaded = reader.IsDBNull(3) ? null : ParseTime(reader.GetString(3));
             var disposition = reader.GetString(4);
+            var profile = reader.GetString(6);
+            var windowHandle = reader.GetInt64(7);
+            var runtimeId = reader.GetString(8);
+            var normalizedUrl = reader.GetString(9);
+            var storedFolder = reader.IsDBNull(10) ? null : reader.GetString(10);
+            var explicitFolder = folderOverrides.TryGetValue(key, out var overrideFolder)
+                ? overrideFolder
+                : disposition == TabDispositions.VaultQueued ? storedFolder : null;
             string? userDecision = disposition is TabDispositions.Kept or TabDispositions.Snoozed or TabDispositions.VaultQueued or TabDispositions.Dropped
                 ? disposition
                 : null;
@@ -65,11 +80,33 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             // a re-opened tab starts a fresh open timer while remembering explicit user dispositions (e.g. vault_queued/kept).
             if (openNow)
             {
-                result[key] = new TabPriorState(key, firstSeen, lastActive, lastLoaded, userDecision);
+                result[key] = new TabPriorState(
+                    key,
+                    firstSeen,
+                    lastActive,
+                    lastLoaded,
+                    userDecision,
+                    Profile: profile,
+                    WindowHandle: windowHandle,
+                    RuntimeIdText: runtimeId,
+                    NormalizedUrl: normalizedUrl,
+                    SuggestedFolder: explicitFolder,
+                    OpenNow: true);
             }
-            else if (userDecision is not null)
+            else if (userDecision is not null || explicitFolder is not null)
             {
-                result[key] = new TabPriorState(key, _clock.GetUtcNow(), null, null, userDecision);
+                result[key] = new TabPriorState(
+                    key,
+                    _clock.GetUtcNow(),
+                    null,
+                    null,
+                    userDecision,
+                    Profile: profile,
+                    WindowHandle: 0,
+                    RuntimeIdText: null,
+                    NormalizedUrl: normalizedUrl,
+                    SuggestedFolder: explicitFolder,
+                    OpenNow: false);
             }
         }
 
@@ -88,7 +125,12 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             return urls;
         }
 
-        using var connection = RigDatabase.Open(dbPath, _clock);
+        using var connection = OpenReadOnly(dbPath);
+        if (connection is null || !TableExists(connection, "triage_items"))
+        {
+            return urls;
+        }
+
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT repo, number, payload FROM triage_items";
         using var reader = command.ExecuteReader();
@@ -125,15 +167,139 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
         return urls;
     }
 
+    /// <summary>
+    /// Resolves a user-supplied profile filter (profile key, directory name, or display name) to all matching stored
+    /// profile keys in <c>rig.db</c>, without migrating or mutating the database.
+    /// </summary>
+    public IReadOnlySet<string> ResolveProfileKeys(string? profileFilter)
+    {
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(profileFilter))
+        {
+            return matches;
+        }
+
+        var wanted = profileFilter.Trim();
+        matches.Add(wanted);
+        if (!File.Exists(dbPath))
+        {
+            return matches;
+        }
+
+        using var connection = OpenReadOnly(dbPath);
+        if (connection is null)
+        {
+            return matches;
+        }
+
+        var aliases = ReadMetaPrefixed(connection, "profile_alias:");
+        foreach (var (profileKey, rawAliases) in aliases)
+        {
+            if (string.Equals(profileKey, wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                matches.Add(profileKey);
+                continue;
+            }
+
+            foreach (var alias in rawAliases.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (string.Equals(alias, wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(profileKey);
+                    break;
+                }
+            }
+        }
+
+        if (TableExists(connection, "tab_triage_items"))
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT DISTINCT profile FROM tab_triage_items";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var profile = reader.GetString(0);
+                if (string.Equals(profile, wanted, StringComparison.OrdinalIgnoreCase)
+                    || profile.EndsWith("/" + wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(profile);
+                }
+            }
+        }
+
+        return matches;
+    }
+
     /// <summary>Saves a freshly classified snapshot, marking absent tabs as closed if they were open.</summary>
-    public void SaveSnapshot(IReadOnlyList<TriagedTab> tabs, DateTimeOffset now, string? profileFilter = null)
+    public void SaveSnapshot(
+        IReadOnlyList<TriagedTab> tabs,
+        DateTimeOffset now,
+        string? profileFilter = null,
+        IReadOnlyList<(string ProfileKey, string? ProfileDir, string? ProfileName)>? profileAliases = null,
+        IReadOnlyCollection<string>? scopedProfileKeys = null)
     {
         ArgumentNullException.ThrowIfNull(tabs);
         var nowText = FormatTime(now);
         using var connection = RigDatabase.Open(dbPath, _clock);
         using var transaction = connection.BeginTransaction(deferred: false);
 
-        var openKeys = tabs.Select(tab => tab.TabKey).ToHashSet(StringComparer.Ordinal);
+        EnsureMetaTable(connection, transaction);
+        WriteMeta(connection, transaction, "last_refreshed_at", nowText);
+
+        if (profileAliases is not null)
+        {
+            foreach (var group in profileAliases.GroupBy(item => item.ProfileKey, StringComparer.OrdinalIgnoreCase))
+            {
+                var parts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { group.Key };
+                foreach (var (_, dir, name) in group)
+                {
+                    if (!string.IsNullOrWhiteSpace(dir))
+                    {
+                        parts.Add(dir.Trim());
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        parts.Add(name.Trim());
+                    }
+                }
+
+                WriteMeta(connection, transaction, $"profile_alias:{group.Key}", string.Join('\n', parts.Order(StringComparer.OrdinalIgnoreCase)));
+            }
+        }
+
+        // Resolve profile filter against live scopes and stored aliases so disappeared tabs in `--profile Work`
+        // or Linux `google-chrome/Profile 4` are marked closed accurately.
+        var scopeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(profileFilter))
+        {
+            scopeKeys.Add(profileFilter.Trim());
+            if (scopedProfileKeys is not null)
+            {
+                foreach (var key in scopedProfileKeys)
+                {
+                    if (!string.IsNullOrWhiteSpace(key))
+                    {
+                        scopeKeys.Add(key.Trim());
+                    }
+                }
+            }
+
+            foreach (var tab in tabs)
+            {
+                scopeKeys.Add(tab.Profile);
+            }
+
+            foreach (var (profileKey, rawAliases) in ReadMetaPrefixed(connection, "profile_alias:", transaction))
+            {
+                if (string.Equals(profileKey, profileFilter.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || rawAliases.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Any(alias => string.Equals(alias, profileFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    scopeKeys.Add(profileKey);
+                }
+            }
+        }
 
         // Mark previously open tabs (within the refreshed profile scope) that are no longer open.
         using (var markClosed = connection.CreateCommand())
@@ -145,8 +311,17 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             }
             else
             {
-                markClosed.CommandText = "UPDATE tab_triage_items SET open_now = 0 WHERE open_now = 1 AND lower(profile) = lower($profile)";
-                markClosed.Parameters.AddWithValue("$profile", profileFilter);
+                var orderedScopes = scopeKeys.Order(StringComparer.OrdinalIgnoreCase).ToList();
+                var marks = new List<string>(orderedScopes.Count);
+                for (var index = 0; index < orderedScopes.Count; index++)
+                {
+                    marks.Add($"lower($p{index})");
+                    markClosed.Parameters.AddWithValue($"$p{index}", orderedScopes[index]);
+                }
+
+#pragma warning disable CA2100 // Only generated parameter placeholders are interpolated.
+                markClosed.CommandText = $"UPDATE tab_triage_items SET open_now = 0 WHERE open_now = 1 AND lower(profile) IN ({string.Join(", ", marks)})";
+#pragma warning restore CA2100
             }
 
             markClosed.ExecuteNonQuery();
@@ -193,14 +368,36 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
                     last_visit_at = excluded.last_visit_at,
                     visit_count = excluded.visit_count,
                     open_now = 1,
-                    category = excluded.category,
-                    bucket = excluded.bucket,
-                    disposition = excluded.disposition,
-                    reason = excluded.reason,
+                    category = CASE
+                        WHEN tab_triage_items.disposition IN ('kept', 'snoozed') AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
+                        THEN 'user-override'
+                        ELSE excluded.category
+                    END,
+                    bucket = CASE
+                        WHEN tab_triage_items.disposition IN ('kept', 'snoozed') AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
+                        THEN 'review'
+                        ELSE excluded.bucket
+                    END,
+                    disposition = CASE
+                        WHEN tab_triage_items.disposition IN ('kept', 'snoozed', 'vault_queued', 'dropped') AND excluded.disposition = 'open'
+                        THEN tab_triage_items.disposition
+                        ELSE excluded.disposition
+                    END,
+                    reason = CASE
+                        WHEN tab_triage_items.disposition = 'kept' AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
+                        THEN 'Kept by user'
+                        WHEN tab_triage_items.disposition = 'snoozed' AND excluded.disposition = 'open' AND excluded.bucket != 'protected'
+                        THEN 'Snoozed by user'
+                        ELSE excluded.reason
+                    END,
                     vault_note = excluded.vault_note,
                     bookmark_folder = excluded.bookmark_folder,
                     starred = excluded.starred,
-                    suggested_folder = excluded.suggested_folder,
+                    suggested_folder = CASE
+                        WHEN EXISTS (SELECT 1 FROM tab_triage_meta WHERE key = 'folder:' || tab_triage_items.tab_key)
+                        THEN tab_triage_items.suggested_folder
+                        ELSE excluded.suggested_folder
+                    END,
                     idle_minutes = excluded.idle_minutes,
                     open_minutes = excluded.open_minutes,
                     idle_source = excluded.idle_source,
@@ -212,9 +409,8 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
         }
 
         // Update disposition to closed on any tab that disappeared and had no vault_queued/dropped terminal label.
-        if (openKeys.Count >= 0)
+        using (var markDisp = connection.CreateCommand())
         {
-            using var markDisp = connection.CreateCommand();
             markDisp.Transaction = transaction;
             markDisp.CommandText = """
                 UPDATE tab_triage_items
@@ -222,6 +418,73 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
                 WHERE open_now = 0 AND disposition IN ('open', 'kept', 'snoozed')
                 """;
             markDisp.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Persists a synthetic <c>vault_queued</c> candidate (for example a URL-only plan action whose link is not in Chrome
+    /// or <c>rig.db</c> yet) so subsequent ledger exports always include it.
+    /// </summary>
+    public void UpsertQueuedCandidate(TriagedTab record, string note = "")
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var nowText = FormatTime(_clock.GetUtcNow());
+        using var connection = RigDatabase.Open(dbPath, _clock);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        EnsureMetaTable(connection, transaction);
+
+        using (var upsert = connection.CreateCommand())
+        {
+            upsert.Transaction = transaction;
+            upsert.CommandText = """
+                INSERT INTO tab_triage_items(
+                    tab_key, profile, window_handle, window_number, tab_index, runtime_id,
+                    url, normalized_url, title, tab_group, pinned, audible, loaded, selected, minimized, memory_mb,
+                    first_seen_at, last_seen_at, last_active_at, last_loaded_at, last_visit_at, visit_count,
+                    open_now, category, bucket, disposition, reason, vault_note, bookmark_folder, starred,
+                    suggested_folder, idle_minutes, open_minutes, idle_source, score, signals_json
+                ) VALUES (
+                    $tab_key, $profile, $window_handle, $window_number, $tab_index, $runtime_id,
+                    $url, $normalized_url, $title, $tab_group, $pinned, $audible, $loaded, $selected, $minimized, $memory_mb,
+                    $first_seen_at, $last_seen_at, $last_active_at, $last_loaded_at, $last_visit_at, $visit_count,
+                    0, $category, $bucket, 'vault_queued', $reason, $vault_note, $bookmark_folder, $starred,
+                    $suggested_folder, $idle_minutes, $open_minutes, $idle_source, $score, $signals_json
+                )
+                ON CONFLICT(tab_key) DO UPDATE SET
+                    url = excluded.url,
+                    normalized_url = excluded.normalized_url,
+                    title = excluded.title,
+                    last_seen_at = excluded.last_seen_at,
+                    category = excluded.category,
+                    bucket = 'vault_candidate',
+                    disposition = 'vault_queued',
+                    reason = excluded.reason,
+                    suggested_folder = COALESCE(excluded.suggested_folder, tab_triage_items.suggested_folder)
+                """;
+            BindTab(upsert, record, nowText);
+            upsert.ExecuteNonQuery();
+        }
+
+        if (!string.IsNullOrWhiteSpace(record.SuggestedFolder))
+        {
+            WriteMeta(connection, transaction, $"folder:{record.TabKey}", record.SuggestedFolder.Trim());
+        }
+
+        using (var insertEvent = connection.CreateCommand())
+        {
+            insertEvent.Transaction = transaction;
+            insertEvent.CommandText = """
+                INSERT INTO tab_triage_events(tab_key, at, action, note, source_key)
+                VALUES ($key, $at, $action, $note, $source_key)
+                """;
+            insertEvent.Parameters.AddWithValue("$key", record.TabKey);
+            insertEvent.Parameters.AddWithValue("$at", nowText);
+            insertEvent.Parameters.AddWithValue("$action", TabDispositions.VaultQueued);
+            insertEvent.Parameters.AddWithValue("$note", note);
+            insertEvent.Parameters.AddWithValue("$source_key", LocalMachine.NextEventKey(connection, transaction));
+            insertEvent.ExecuteNonQuery();
         }
 
         transaction.Commit();
@@ -240,20 +503,31 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
         var nowText = FormatTime(_clock.GetUtcNow());
         using var connection = RigDatabase.Open(dbPath, _clock);
         using var transaction = connection.BeginTransaction(deferred: false);
+        EnsureMetaTable(connection, transaction);
 
-        using (var exists = connection.CreateCommand())
+        string existingDisposition;
+        string existingBucket;
+        string existingCategory;
+        string existingReason;
+        using (var readExisting = connection.CreateCommand())
         {
-            exists.Transaction = transaction;
-            exists.CommandText = "SELECT 1 FROM tab_triage_items WHERE tab_key = $key";
-            exists.Parameters.AddWithValue("$key", tabKey);
-            if (exists.ExecuteScalar() is null)
+            readExisting.Transaction = transaction;
+            readExisting.CommandText = "SELECT disposition, bucket, category, reason FROM tab_triage_items WHERE tab_key = $key";
+            readExisting.Parameters.AddWithValue("$key", tabKey);
+            using var reader = readExisting.ExecuteReader();
+            if (!reader.Read())
             {
                 transaction.Rollback();
                 return false;
             }
+
+            existingDisposition = reader.GetString(0);
+            existingBucket = reader.GetString(1);
+            existingCategory = reader.GetString(2);
+            existingReason = reader.GetString(3);
         }
 
-        var disposition = action switch
+        var eventAction = action switch
         {
             "keep" or TabDispositions.Kept => TabDispositions.Kept,
             "snooze" or TabDispositions.Snoozed => TabDispositions.Snoozed,
@@ -264,28 +538,76 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             _ => throw new ArgumentException($"Unsupported tab triage action: {action}", nameof(action)),
         };
 
+        // Preserve vault_queued when a subsequent plain close closes the tab so queued exports never drop it.
+        var storedDisposition = eventAction == TabDispositions.Closed && existingDisposition == TabDispositions.VaultQueued
+            ? TabDispositions.VaultQueued
+            : eventAction;
+
+        var nextBucket = existingBucket;
+        var nextCategory = existingCategory;
+        var nextReason = existingReason;
+        if (eventAction is TabDispositions.Kept or TabDispositions.Snoozed && existingBucket != TabBuckets.Protected)
+        {
+            nextBucket = TabBuckets.Review;
+            nextCategory = "user-override";
+            nextReason = eventAction == TabDispositions.Kept ? "Kept by user" : "Snoozed by user";
+        }
+        else if (eventAction == TabDispositions.Dropped && existingBucket == TabBuckets.VaultCandidate)
+        {
+            nextBucket = TabBuckets.Review;
+            nextReason = "Dropped by user";
+        }
+        else if (eventAction == TabDispositions.VaultQueued && existingBucket != TabBuckets.Protected)
+        {
+            nextBucket = TabBuckets.VaultCandidate;
+        }
+        else if (eventAction == TabDispositions.Open && existingCategory == "user-override")
+        {
+            nextCategory = "general";
+            nextReason = "Resumed by user";
+        }
+
         var hasFolder = !string.IsNullOrWhiteSpace(suggestedFolder);
         using (var update = connection.CreateCommand())
         {
             update.Transaction = transaction;
             if (markClosed && hasFolder)
             {
-                update.CommandText = "UPDATE tab_triage_items SET disposition = $disposition, open_now = 0, suggested_folder = $folder WHERE tab_key = $key";
+                update.CommandText = """
+                    UPDATE tab_triage_items
+                    SET disposition = $disposition, bucket = $bucket, category = $category, reason = $reason, open_now = 0, suggested_folder = $folder
+                    WHERE tab_key = $key
+                    """;
             }
             else if (markClosed)
             {
-                update.CommandText = "UPDATE tab_triage_items SET disposition = $disposition, open_now = 0 WHERE tab_key = $key";
+                update.CommandText = """
+                    UPDATE tab_triage_items
+                    SET disposition = $disposition, bucket = $bucket, category = $category, reason = $reason, open_now = 0
+                    WHERE tab_key = $key
+                    """;
             }
             else if (hasFolder)
             {
-                update.CommandText = "UPDATE tab_triage_items SET disposition = $disposition, suggested_folder = $folder WHERE tab_key = $key";
+                update.CommandText = """
+                    UPDATE tab_triage_items
+                    SET disposition = $disposition, bucket = $bucket, category = $category, reason = $reason, suggested_folder = $folder
+                    WHERE tab_key = $key
+                    """;
             }
             else
             {
-                update.CommandText = "UPDATE tab_triage_items SET disposition = $disposition WHERE tab_key = $key";
+                update.CommandText = """
+                    UPDATE tab_triage_items
+                    SET disposition = $disposition, bucket = $bucket, category = $category, reason = $reason
+                    WHERE tab_key = $key
+                    """;
             }
 
-            update.Parameters.AddWithValue("$disposition", disposition);
+            update.Parameters.AddWithValue("$disposition", storedDisposition);
+            update.Parameters.AddWithValue("$bucket", nextBucket);
+            update.Parameters.AddWithValue("$category", nextCategory);
+            update.Parameters.AddWithValue("$reason", nextReason);
             update.Parameters.AddWithValue("$key", tabKey);
             if (hasFolder)
             {
@@ -293,6 +615,11 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             }
 
             update.ExecuteNonQuery();
+        }
+
+        if (hasFolder)
+        {
+            WriteMeta(connection, transaction, $"folder:{tabKey}", suggestedFolder!.Trim());
         }
 
         using (var insertEvent = connection.CreateCommand())
@@ -304,7 +631,7 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
                 """;
             insertEvent.Parameters.AddWithValue("$key", tabKey);
             insertEvent.Parameters.AddWithValue("$at", nowText);
-            insertEvent.Parameters.AddWithValue("$action", disposition);
+            insertEvent.Parameters.AddWithValue("$action", eventAction);
             insertEvent.Parameters.AddWithValue("$note", note);
             insertEvent.Parameters.AddWithValue("$source_key", LocalMachine.NextEventKey(connection, transaction));
             insertEvent.ExecuteNonQuery();
@@ -322,9 +649,14 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             return new TabTriageSnapshot([], TabTriageClassifier.Summarise([], idleThresholdMinutes), null, new Dictionary<string, IReadOnlyList<TabTriageEvent>>(StringComparer.Ordinal));
         }
 
-        using var connection = RigDatabase.Open(dbPath, _clock);
+        using var connection = OpenReadOnly(dbPath);
+        if (connection is null || !TableExists(connection, "tab_triage_items"))
+        {
+            return new TabTriageSnapshot([], TabTriageClassifier.Summarise([], idleThresholdMinutes), null, new Dictionary<string, IReadOnlyList<TabTriageEvent>>(StringComparer.Ordinal));
+        }
+
         var tabs = new List<TriagedTab>();
-        string? latestSeen = null;
+        var latestSeen = ReadMetaValue(connection, "last_refreshed_at");
 
         using (var command = connection.CreateCommand())
         {
@@ -390,8 +722,9 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
         }
 
         var eventsByKey = new Dictionary<string, List<TabTriageEvent>>(StringComparer.Ordinal);
-        using (var evCommand = connection.CreateCommand())
+        if (TableExists(connection, "tab_triage_events"))
         {
+            using var evCommand = connection.CreateCommand();
             evCommand.CommandText = "SELECT id, tab_key, at, action, note FROM tab_triage_events ORDER BY id ASC";
             using var reader = evCommand.ExecuteReader();
             while (reader.Read())
@@ -416,7 +749,99 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             pair => (IReadOnlyList<TabTriageEvent>)pair.Value,
             StringComparer.Ordinal);
 
-        return new TabTriageSnapshot(tabs, TabTriageClassifier.Summarise(tabs, idleThresholdMinutes), latestSeen, readonlyEvents);
+        var evaluated = TabTriageClassifier.ReevaluateForThreshold(tabs, idleThresholdMinutes);
+        return new TabTriageSnapshot(evaluated, TabTriageClassifier.Summarise(evaluated, idleThresholdMinutes), latestSeen, readonlyEvents);
+    }
+
+    private static SqliteConnection? OpenReadOnly(string path)
+    {
+        try
+        {
+            var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder
+                {
+                    DataSource = path,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                    DefaultTimeout = 5,
+                }.ToString());
+            connection.Open();
+            return connection;
+        }
+        catch (SqliteException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TableExists(SqliteConnection connection, string tableName)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name";
+        command.Parameters.AddWithValue("$name", tableName);
+        return command.ExecuteScalar() is not null;
+    }
+
+    private static void EnsureMetaTable(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "CREATE TABLE IF NOT EXISTS tab_triage_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
+        command.ExecuteNonQuery();
+    }
+
+    private static void WriteMeta(SqliteConnection connection, SqliteTransaction transaction, string key, string value)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO tab_triage_meta(key, value) VALUES ($key, $value)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """;
+        command.Parameters.AddWithValue("$key", key);
+        command.Parameters.AddWithValue("$value", value);
+        command.ExecuteNonQuery();
+    }
+
+    private static string? ReadMetaValue(SqliteConnection connection, string key)
+    {
+        if (!TableExists(connection, "tab_triage_meta"))
+        {
+            return null;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT value FROM tab_triage_meta WHERE key = $key";
+        command.Parameters.AddWithValue("$key", key);
+        return command.ExecuteScalar() as string;
+    }
+
+    private static Dictionary<string, string> ReadMetaPrefixed(
+        SqliteConnection connection,
+        string prefix,
+        SqliteTransaction? transaction = null)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!TableExists(connection, "tab_triage_meta"))
+        {
+            return result;
+        }
+
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT key, value FROM tab_triage_meta WHERE key LIKE $prefix";
+        command.Parameters.AddWithValue("$prefix", prefix + "%");
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var fullKey = reader.GetString(0);
+            if (fullKey.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                result[fullKey[prefix.Length..]] = reader.GetString(1);
+            }
+        }
+
+        return result;
     }
 
     private static void BindTab(SqliteCommand command, TriagedTab tab, string nowText)

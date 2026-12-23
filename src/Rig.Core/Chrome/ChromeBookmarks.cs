@@ -69,7 +69,7 @@ public static class ChromeBookmarks
         {
             if (node.TryGetProperty("url", out var urlEl) && urlEl.ValueKind == JsonValueKind.String)
             {
-                var normalized = UrlNormalization.TryNormalize(urlEl.GetString());
+                var normalized = UrlNormalization.TryNormalizeWithPort(urlEl.GetString());
                 if (normalized.Length > 0 && UrlNormalization.IsHttp(normalized))
                 {
                     result.TryAdd(normalized, string.IsNullOrEmpty(parentFolder) ? "Bookmarks" : parentFolder);

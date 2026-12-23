@@ -9,7 +9,7 @@ import {
   Select,
   StatCard,
 } from '@rtkelly-labs/design-system';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { OpsPage } from './OpsCommon';
 import { updateQuery } from './router';
@@ -196,22 +196,33 @@ export function TabTriage({ route }: { route: Route }) {
   const [ledgerTsv, setLedgerTsv] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [idleOnly, setIdleOnly] = useState(false);
+  const latestRequest = useRef(0);
 
   const bucket = (route.query.get('bucket') as BucketFilter) || 'all';
-  const idleMinutes = route.query.get('idle') || '60';
+  const rawIdle = route.query.get('idle');
+  const parsedIdle = rawIdle !== null && rawIdle.trim() !== '' ? Number(rawIdle) : Number.NaN;
+  const thresholdNum = Number.isFinite(parsedIdle) && parsedIdle >= 0 ? Math.trunc(parsedIdle) : 60;
+  const idleMinutes = String(thresholdNum);
   const profileFilter = route.query.get('profile') || 'all';
   const search = (route.query.get('q') || '').trim().toLowerCase();
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    const request = ++latestRequest.current;
     setLoading(true);
     setError('');
     try {
       const response = await callTabsApi(`?idle_minutes=${encodeURIComponent(idleMinutes)}`, undefined, signal);
-      setData(response);
+      if (request === latestRequest.current) {
+        setData(response);
+      }
     } catch (err) {
-      if (err instanceof Error && err.name !== 'AbortError') setError(err.message);
+      if (request === latestRequest.current && err instanceof Error && err.name !== 'AbortError') {
+        setError(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) {
+        setLoading(false);
+      }
     }
   }, [idleMinutes]);
 
@@ -221,22 +232,32 @@ export function TabTriage({ route }: { route: Route }) {
     return () => controller.abort();
   }, [load]);
 
+  useEffect(() => {
+    setSelectedKeys(new Set());
+  }, [bucket, profileFilter, idleOnly, search]);
+
   const runMutation = async (label: string, path: string, body: object) => {
+    const request = ++latestRequest.current;
     setBusy(label);
     setError('');
     setNotice('');
     setCloseErrors([]);
     try {
       const response = await callTabsApi(path, body);
+      if (request !== latestRequest.current) return;
       setData(response);
       if (response.notice) setNotice(response.notice);
       if (response.close_errors?.length) setCloseErrors(response.close_errors);
       if (response.ledger_tsv) setLedgerTsv(response.ledger_tsv);
       setSelectedKeys(new Set());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Request failed');
+      if (request === latestRequest.current) {
+        setError(err instanceof Error ? err.message : 'Request failed');
+      }
     } finally {
-      setBusy('');
+      if (request === latestRequest.current) {
+        setBusy('');
+      }
     }
   };
 
@@ -247,7 +268,6 @@ export function TabTriage({ route }: { route: Route }) {
     [tabs],
   );
 
-  const thresholdNum = Number(idleMinutes) || 60;
   const visibleTabs = useMemo(() => {
     return tabs.filter((tab) => {
       if (bucket === 'all' && !tab.open_now) return false;
@@ -271,6 +291,12 @@ export function TabTriage({ route }: { route: Route }) {
     });
   }, [tabs, bucket, profileFilter, idleOnly, thresholdNum, search]);
 
+  const visibleSelectedKeys = useMemo(
+    () => visibleTabs.map((tab) => tab.tab_key).filter((key) => selectedKeys.has(key)),
+    [visibleTabs, selectedKeys],
+  );
+  const allVisibleSelected = visibleTabs.length > 0 && visibleSelectedKeys.length === visibleTabs.length;
+
   const toggleSelect = (tabKey: string) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev);
@@ -281,8 +307,12 @@ export function TabTriage({ route }: { route: Route }) {
   };
 
   const toggleSelectAll = () => {
-    if (selectedKeys.size === visibleTabs.length && visibleTabs.length > 0) {
-      setSelectedKeys(new Set());
+    if (allVisibleSelected) {
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        for (const tab of visibleTabs) next.delete(tab.tab_key);
+        return next;
+      });
     } else {
       setSelectedKeys(new Set(visibleTabs.map((tab) => tab.tab_key)));
     }
@@ -355,7 +385,12 @@ export function TabTriage({ route }: { route: Route }) {
             size="sm"
             variant="inverse"
             disabled={Boolean(busy)}
-            onClick={() => void runMutation('export', '/export', { queued_only: false })}
+            onClick={() =>
+              void runMutation('export', '/export', {
+                queued_only: false,
+                idle_minutes: thresholdNum,
+              })
+            }
           >
             <Icon name="book" />
             {busy === 'export' ? 'Exporting…' : 'Export vault ledger'}
@@ -464,10 +499,10 @@ export function TabTriage({ route }: { route: Route }) {
           </div>
         </div>
 
-        {selectedKeys.size > 0 ? (
+        {visibleSelectedKeys.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 rounded border border-edge-default bg-surface-raised px-3 py-2">
             <span className="text-caption font-semibold text-content-primary">
-              {selectedKeys.size} selected
+              {visibleSelectedKeys.length} selected
             </span>
             <Button
               size="sm"
@@ -475,8 +510,9 @@ export function TabTriage({ route }: { route: Route }) {
               disabled={Boolean(busy) || data?.chrome_available === false}
               onClick={() =>
                 void runMutation('bulk-close', '/action', {
-                  tab_keys: [...selectedKeys],
+                  tab_keys: visibleSelectedKeys,
                   action: 'close',
+                  idle_minutes: thresholdNum,
                 })
               }
             >
@@ -488,8 +524,9 @@ export function TabTriage({ route }: { route: Route }) {
               disabled={Boolean(busy)}
               onClick={() =>
                 void runMutation('bulk-vault', '/action', {
-                  tab_keys: [...selectedKeys],
+                  tab_keys: visibleSelectedKeys,
                   action: data?.chrome_available ? 'vault_queue_and_close' : 'vault_queue',
+                  idle_minutes: thresholdNum,
                 })
               }
             >
@@ -501,8 +538,9 @@ export function TabTriage({ route }: { route: Route }) {
               disabled={Boolean(busy)}
               onClick={() =>
                 void runMutation('bulk-keep', '/action', {
-                  tab_keys: [...selectedKeys],
+                  tab_keys: visibleSelectedKeys,
                   action: 'keep',
+                  idle_minutes: thresholdNum,
                 })
               }
             >
@@ -514,8 +552,9 @@ export function TabTriage({ route }: { route: Route }) {
               disabled={Boolean(busy)}
               onClick={() =>
                 void runMutation('bulk-snooze', '/action', {
-                  tab_keys: [...selectedKeys],
+                  tab_keys: visibleSelectedKeys,
                   action: 'snooze',
+                  idle_minutes: thresholdNum,
                 })
               }
             >
@@ -544,7 +583,7 @@ export function TabTriage({ route }: { route: Route }) {
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={selectedKeys.size === visibleTabs.length && visibleTabs.length > 0}
+                  checked={allVisibleSelected}
                   onChange={toggleSelectAll}
                 />
                 <span>
@@ -647,6 +686,7 @@ export function TabTriage({ route }: { route: Route }) {
                                   action: data?.chrome_available
                                     ? 'vault_queue_and_close'
                                     : 'vault_queue',
+                                  idle_minutes: thresholdNum,
                                 })
                               }
                             >
@@ -661,6 +701,7 @@ export function TabTriage({ route }: { route: Route }) {
                                   void runMutation(`queue-${tab.tab_key}`, '/action', {
                                     tab_keys: [tab.tab_key],
                                     action: 'vault_queue',
+                                    idle_minutes: thresholdNum,
                                   })
                                 }
                               >
@@ -678,6 +719,7 @@ export function TabTriage({ route }: { route: Route }) {
                               void runMutation(`close-${tab.tab_key}`, '/action', {
                                 tab_keys: [tab.tab_key],
                                 action: 'close',
+                                idle_minutes: thresholdNum,
                               })
                             }
                           >
@@ -692,6 +734,7 @@ export function TabTriage({ route }: { route: Route }) {
                             void runMutation(`keep-${tab.tab_key}`, '/action', {
                               tab_keys: [tab.tab_key],
                               action: tab.disposition === 'kept' ? 'resume' : 'keep',
+                              idle_minutes: thresholdNum,
                             })
                           }
                         >
@@ -705,6 +748,7 @@ export function TabTriage({ route }: { route: Route }) {
                             void runMutation(`snooze-${tab.tab_key}`, '/action', {
                               tab_keys: [tab.tab_key],
                               action: tab.disposition === 'snoozed' ? 'resume' : 'snooze',
+                              idle_minutes: thresholdNum,
                             })
                           }
                         >
