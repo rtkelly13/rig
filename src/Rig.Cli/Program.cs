@@ -273,11 +273,43 @@ internal static class Program
                             return null;
                         }
                     })).Build,
-                () => TriageHandler.Build(
-                    new TriageHost(Path.Join(AppData.Current(), "rig.db"),
-                        Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))!, "temp", "triage", "queue.md"),
-                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)),
-                    new QueueGitHub(github), Console.Out, Console.Error),
+                () =>
+                {
+                    var registry = ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory);
+                    var triageDir = Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(registry))!, "temp", "triage");
+                    Func<Rig.Core.Chrome.ChromeSession>? openChrome = OperatingSystem.IsWindowsVersionAtLeast(8, 1)
+                        ? () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("Windows Chrome driver only runs on Windows.")
+                        : OperatingSystem.IsMacOS()
+                            ? () => OperatingSystem.IsMacOS() ? MacOSChrome.Open(home) : throw new PlatformNotSupportedException("macOS Chrome driver only runs on macOS.")
+                            : OperatingSystem.IsLinux()
+                                ? () => LinuxChrome.Open(Environment.GetEnvironmentVariable, home)
+                                : null;
+                    var tabFeedPath = Rig.Core.Chrome.TabTriageFeed.DefaultPath(home, Environment.GetEnvironmentVariable("RIG_FEEDS_DIR"));
+                    var tabHost = new TabTriageHost(
+                        openChrome,
+                        github,
+                        vaultOverride =>
+                        {
+                            var vaultRoot = string.IsNullOrWhiteSpace(vaultOverride)
+                                ? VaultPath.Resolve(Environment.GetEnvironmentVariable, home, layout.Personal)
+                                : VaultPath.ExpandHome(vaultOverride, home);
+                            var index = VaultUrlIndex.Read(vaultRoot);
+                            return new Rig.Core.Chrome.TabVaultContext(index.SavedUrls, index.StarredUrls);
+                        },
+                        (profileDir, urls) => Rig.Core.Chrome.ChromeHistory.VisitsByUrl(
+                            Rig.Core.Chrome.ChromeHistory.ProfileFilePath(Environment.GetEnvironmentVariable, home, profileDir, "History"),
+                            urls),
+                        profileDir => Rig.Core.Chrome.ChromeBookmarks.ReadByUrl(
+                            Rig.Core.Chrome.ChromeHistory.ProfileFilePath(Environment.GetEnvironmentVariable, home, profileDir, "Bookmarks")),
+                        Path.Join(triageDir, "chrome-vault-candidates.tsv"),
+                        TimeProvider.System,
+                        FeedPath: tabFeedPath);
+                    return TriageHandler.Build(
+                        new TriageHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(triageDir, "queue.md"), registry, tabHost),
+                        new QueueGitHub(github),
+                        Console.Out,
+                        Console.Error);
+                },
                 new JobsCommand(JobsHostFor(layout, home, proc), Console.Out).Build,
                 () => WorkHandler.Build(new WorkHost(codeRoot, home), WorkCollectorFor(git, proc, home).CollectAsync, TimeProvider.System, Console.Out, Console.Error),
                 new RuntimeCommand(

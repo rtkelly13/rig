@@ -29,7 +29,7 @@ public static class ChromeReads
         return windows;
     }
 
-    /// <summary>The windows of <paramref name="profile"/>, by directory or display name ignoring case; all of them for null.</summary>
+    /// <summary>The windows of <paramref name="profile"/>, by profile key, directory, or display name ignoring case; all of them for null.</summary>
     public static IReadOnlyList<ChromeWindow> FilterProfile(IReadOnlyList<ChromeWindow> windows, string? profile)
     {
         ArgumentNullException.ThrowIfNull(windows);
@@ -41,7 +41,8 @@ public static class ChromeReads
         return
         [
             .. windows.Where(window =>
-                string.Equals(window.ProfileDir, profile, StringComparison.OrdinalIgnoreCase)
+                string.Equals(window.ProfileKey, profile, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(window.ProfileDir, profile, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(window.ProfileName, profile, StringComparison.OrdinalIgnoreCase)),
         ];
     }

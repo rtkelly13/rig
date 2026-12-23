@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Queue } from './Queue';
+import { TabTriage } from './TabTriage';
 import { Estate } from './Estate';
 import { References } from './References';
 import { inView } from './model';
@@ -86,7 +87,7 @@ function App() {
     }
   }, [theme]);
   useEffect(() => {
-    document.title = `Rig / ${route.page === 'references' ? 'UI references' : route.page === 'estate' ? 'Estate' : isOpsPage(route.page) ? `Operations / ${OPS_TITLES[route.page]}` : legacy ? route.page : 'Triage'}`;
+    document.title = `Rig / ${route.page === 'references' ? 'UI references' : route.page === 'tabs' ? 'Chrome tabs' : route.page === 'estate' ? 'Estate' : isOpsPage(route.page) ? `Operations / ${OPS_TITLES[route.page]}` : legacy ? route.page : 'Triage'}`;
     const workspace = document.getElementById('legacy-workspace');
     if (workspace) {
       workspace.hidden = !legacy;
@@ -202,6 +203,11 @@ function App() {
               {route.repository}
             </>
           ) : null}
+          {route.page === 'tabs' ? (
+            <>
+              <span>/</span>Chrome tabs
+            </>
+          ) : null}
           {route.page === 'references' ? (
             <>
               <span>/</span>References
@@ -298,6 +304,7 @@ function App() {
                 ['done', 'history'].includes(route.page),
                 count('done'),
               )}
+              {sidebarNav('/triage/tabs', 'Chrome tabs', 'external', route.page === 'tabs')}
             </>
           ) : tool === 'Estate' ? (
             <>
@@ -384,6 +391,8 @@ function App() {
           ) : null
         ) : route.page === 'estate' ? (
           <Estate route={route} state={state} />
+        ) : route.page === 'tabs' ? (
+          <TabTriage route={route} />
         ) : route.page === 'references' ? (
           <References route={route} />
         ) : route.page === 'ops' ? (

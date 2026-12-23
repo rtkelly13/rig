@@ -6,6 +6,7 @@ export type OpsPage =
 export type Page =
   | QueueView
   | OpsPage
+  | 'tabs'
   | 'references'
   | 'estate'
   | 'operations'
@@ -81,11 +82,11 @@ export function parseRoute(value: string): Route {
   const page = parts[1] || 'inbox';
   if (
     parts[0] !== 'triage' ||
-    !['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history', 'references'].includes(
+    !['inbox', 'pulls', 'issues', 'waiting', 'snoozed', 'done', 'history', 'tabs', 'references'].includes(
       page,
     ) ||
     (parts.length !== 2 && parts.length !== 1 && parts.length !== 5) ||
-    (page === 'references' && parts.length > 2)
+    ((page === 'references' || page === 'tabs') && parts.length > 2)
   ) {
     return { repository: '', page: 'missing', selected: '', query: url.searchParams };
   }

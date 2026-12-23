@@ -42,6 +42,7 @@ The selected PR remains visible when it moves out of its current list, so record
 | `/triage/waiting` | Reviewed work awaiting changes or merge |
 | `/triage/snoozed` | Deferred work |
 | `/triage/done` | Archived and completed work |
+| `/triage/tabs` | Chrome tab triage (idle/recoverable cleanup and Obsidian vault candidates) |
 | `/triage/references` | Searchable UI reference catalogue |
 | `/estate`, `/studio`, `/optical` | Existing rig tools in the same shell |
 
@@ -95,3 +96,25 @@ The generated block is delimited by `<!-- rig-triage:begin v1 -->` and `<!-- rig
 `verify` is offline and read-only. It checks markers, headers, column count, identities, matching URLs, priorities, readiness, timestamps, head SHAs, duplicates, ranks and deterministic order. It never opens the database or repairs a file. It does not assert live freshness or business correctness. If exporting fails after a committed interaction, the event remains saved and the UI reports the error; fix the path or markers and refresh to regenerate.
 
 Database schema migration 2 is additive. Existing backup tooling backs up the triage ledger with the rest of rig's SQLite database.
+
+## Chrome tab triage
+
+`rig triage tabs` extends the triage queue to open Chrome tabs, backed by migration 8 (`tab_triage_items` and `tab_triage_events`) in the same SQLite database and served in the SPA at `/triage/tabs`:
+
+```bash
+rig triage tabs refresh                                   # snapshot open tabs and track open/idle time
+rig triage tabs plan --output temp/triage/tab-plan.json   # emit versioned JSON plan (read-only)
+rig triage tabs apply temp/triage/tab-plan.json --dry-run # validate & preview edited/agent plan
+rig triage tabs apply temp/triage/tab-plan.json --json    # execute plan from file
+rig triage tabs plan --json | jq '.actions[] | select(.idle_minutes > 1440) | .action = "close"' | rig triage tabs apply
+rig triage tabs vault --write                             # rank Obsidian vault candidates and export vault-triage TSV
+rig triage tabs list --bucket vault --idle-only
+```
+
+`plan` and `apply` are distinct commands with no `--apply` flag. `plan` emits a read-only `schema_version: 1` JSON document containing every open tab with its identity (`tab_key`, `url`, `window_handle`, `runtime_id`), timing (`idle_minutes`, `open_minutes`, `idle_source`), classification, and editable `action` (`close`, `vault_queue`, `vault_queue_and_close`, `keep`, `snooze`, `drop`, `resume`, or `review` no-op), plus `suggested_folder` and `note`. `apply` reads from a file path or stdin (default `-`) and accepts a full plan document, a bare JSON array (`jq '[.actions[] | ...]'`), a single action object, or an NDJSON/concatenated JSON stream (`jq '.actions[] | select(...) | .action = "close"'`). It refuses protected tabs unless `--force-protected` is passed, treats already-closed tabs idempotently, and emits structured per-item outcomes (`--json`). The same plan contract is exposed at `POST /api/triage/tabs/apply`.
+
+Open length and idleness combine rig's persisted snapshot observations (`first_seen_at`, `last_active_at`), Chrome Memory Saver's discarded state (`Loaded == false`), and Chrome's per-profile `History` `last_visit_time` (read read-only/immutable). Easy closes combine `PrPrune` (merged/closed/stacked/duplicate PRs), `Dedupe` (duplicate pages), blank/auth/404 pages, and idle recoverable tabs (searches, generic app home/dashboards, Chrome bookmarks, URLs already in the Obsidian vault, and PRs/issues already tracked in `rig triage`). Protected tabs (video calls, audible/recording media, pinned tabs, active visible tabs) and user-kept tabs are never auto-closed. Valuable links not yet in the vault are scored, mapped to suggested `vault-triage` taxonomy folders, and published without blindly writing vault notes.
+
+### Published feed (`~/.rig/feeds/tab-triage.json`)
+
+Whenever tabs are queued (`vault_queue` / `vault_queue_and_close`) or exported (`rig triage tabs vault --write`, `rig triage tabs vault --export`, `POST /api/triage/tabs/export`), `rig` atomically writes a single JSON feed (`rig.tab-triage.feed/1`) to `~/.rig/feeds/tab-triage.json` (overridable via `RIG_FEEDS_DIR`) from the full persisted queued/candidate set in SQLite (so profile-scoped TSV exports never truncate other profiles from the global feed). External tools can either read that file directly or query `rig triage tabs vault --queued-only --no-refresh --json` / `rig triage tabs list --bucket queued --json` without `rig` knowing who consumes it. `--export <path>` writes a `vault-triage`-compatible TSV ledger to an explicit path.
