@@ -608,6 +608,58 @@ public sealed class PrCommandTests
     }
 
     [Fact]
+    public async Task Land_refuses_a_stacked_pr_until_it_sits_on_the_default_branch()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Base = "feat/parent", Checks = Green });
+
+        var result = await Land(github);
+
+        Assert.Equal(2, result.Code);
+        Assert.Empty(_merges);
+        Assert.Equal(
+            "octo/repo#7 is based on 'feat/parent', not 'main': land the PRs below it first, then rebase it onto origin/main and push so its CI runs.\n",
+            result.Err);
+    }
+
+    [Theory]
+    [InlineData(true, null, "`gh pr merge 7 --repo octo/repo --disable-auto`")]
+    [InlineData(false, 1, "remove it from the queue on GitHub")]
+    public async Task Land_refuses_a_stacked_pr_whose_merge_is_already_queued_and_says_how_to_cancel(bool autoMerge, int? position, string cancel)
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = autoMerge, QueuePosition = position, Base = "feat/parent", Checks = Green });
+
+        var result = await Land(github);
+
+        Assert.Equal(2, result.Code);
+        Assert.Empty(_merges);
+        Assert.Contains("based on 'feat/parent', not 'main'", result.Err, StringComparison.Ordinal);
+        Assert.Contains(cancel, result.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Land_refuses_a_stacked_pr_that_has_no_check_results_at_all()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, Base = "feat/parent", Checks = [] });
+
+        var result = await Land(github);
+
+        Assert.Equal(2, result.Code);
+        Assert.Empty(_merges);
+        Assert.Contains("based on 'feat/parent', not 'main'", result.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Land_queues_the_merge_when_github_does_not_name_a_default_branch()
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = false, DefaultBranch = null, Checks = Green }, Merged);
+
+        var result = await Land(github);
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal([7], _merges);
+    }
+
+    [Fact]
     public async Task Land_requeues_when_auto_merge_method_is_not_squash()
     {
         var github = GitHub(0, new FakeLandingState { AutoMerge = true, AutoMergeMethod = "MERGE", Checks = Green }, Merged);

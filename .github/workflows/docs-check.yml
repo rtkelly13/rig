@@ -7,6 +7,7 @@ name: docs-check
 
 on:
   pull_request:
+    branches: [main] # stacked PRs wait until they sit on main; docs/git/stacked-pull-requests.md
   push:
     branches: [main]
 

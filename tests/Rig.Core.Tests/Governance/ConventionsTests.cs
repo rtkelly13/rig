@@ -66,7 +66,8 @@ public sealed class ConventionsTests : IDisposable
         RulesetInspection? ruleset = null,
         HygieneResult? npmrc = null,
         CheckNamesResult? names = null,
-        HygieneResult? dependabot = null) =>
+        HygieneResult? dependabot = null,
+        HygieneResult? stackGate = null) =>
         new(
             "widget",
             Slug,
@@ -78,6 +79,7 @@ public sealed class ConventionsTests : IDisposable
             Ignored,
             Ok,
             Ok,
+            stackGate ?? Ok,
             Ok,
             names ?? Named,
             dependabot ?? new HygieneResult("OK", true));
@@ -208,7 +210,7 @@ public sealed class ConventionsTests : IDisposable
 
         Assert.Equal(["✓ widget (acme/widget): FULLY COMPLIANT"], report.AuditLines());
         Assert.Equal(
-            ["widget", Slug, "✓ acme", "✓ main", "SQUASH+DELETE+AUTOMERGE", "ACTIVE (+THREADS RESOLVED)", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "✓ ALIGNED"],
+            ["widget", Slug, "✓ acme", "✓ main", "SQUASH+DELETE+AUTOMERGE", "ACTIVE (+THREADS RESOLVED)", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "✓ ALIGNED"],
             report.StatusRow());
     }
 
@@ -237,8 +239,17 @@ public sealed class ConventionsTests : IDisposable
             ],
             report.AuditLines());
         Assert.Equal(
-            ["widget", Slug, "✗ them", "✗ master (need main)", "DRIFTED", "MISSING", "MISSING / DRIFTED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "⚠ DRIFTED"],
+            ["widget", Slug, "✗ them", "✗ master (need main)", "DRIFTED", "MISSING", "MISSING / DRIFTED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "CONFIGURED", "⚠ DRIFTED"],
             report.StatusRow());
+    }
+
+    [Fact]
+    public void An_ungated_pull_request_workflow_is_drift_with_its_fix()
+    {
+        var report = Report(stackGate: new HygieneResult("UNGATED (ci.yml)", Reason: "set `branches: [main]`"));
+
+        Assert.False(report.StatusAligned);
+        Assert.Equal(["⚠ widget (acme/widget): DRIFT DETECTED", "   - Stacked-PR CI gate: UNGATED (ci.yml) — set `branches: [main]`"], report.AuditLines());
     }
 
     [Fact]
