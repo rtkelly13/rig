@@ -111,6 +111,56 @@ public sealed class SessionsCommandTests : IDisposable
             .Build().Parse(["--to", "100.66.13.122"]).InvokeAsync(cancellationToken: Token);
         Assert.Equal(2, failExit);
         Assert.Contains("offline", failErr.ToString(), StringComparison.Ordinal);
+
+        var localFailOut = new StringWriter();
+        var localFailErr = new StringWriter();
+        var localFailExit = await new SessionsCommand(host, new FailingBridge(), new Git(proc, _temp.Path), isMacOs: true, localFailOut, localFailErr)
+            .Build().Parse([]).InvokeAsync(cancellationToken: Token);
+        Assert.Equal(2, localFailExit);
+        Assert.Contains("Could not read local Orca sessions", localFailErr.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Apply_returns_exit_1_when_an_offload_fails_and_renders_rows_without_agents()
+    {
+        var wtPath = _temp.Folder("pm-fail-apply");
+        var proc = new FakeProc()
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "status")
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "show-ref")
+            .Answer(new Ran(0, "0\n", string.Empty), "git", "rev-list");
+        var bridge = new StubBridge(
+            [new("env-1", "100.66.13.122")],
+            [
+                new LocalSessionSnapshot(
+                    $"repo-pm::{wtPath}", "Proofmark", "no-agent", wtPath, "rtkelly13/fail-create",
+                    IsMainWorktree: false, IsArchived: false, Status: "inactive", Unread: true,
+                    LiveTerminalCount: 0, LinkedPrNumber: null, LinkedPrState: null, Comment: "",
+                    Agent: null,
+                    PathExists: true, DirtyFiles: null, UnpushedCommits: null, HasRemoteBranch: false, IsCurrentWorktree: false),
+                new LocalSessionSnapshot(
+                    "repo-pm::main", "Proofmark", "main", wtPath, "main",
+                    IsMainWorktree: true, IsArchived: false, Status: "inactive", Unread: false,
+                    LiveTerminalCount: 0, LinkedPrNumber: null, LinkedPrState: null, Comment: "",
+                    Agent: null,
+                    PathExists: true, DirtyFiles: 0, UnpushedCommits: 0, HasRemoteBranch: true, IsCurrentWorktree: false),
+            ],
+            new TargetHostState("100.66.13.122", [new("remote-pm", "Proofmark", "/home/ryank/Work/Proofmark")], [], [new("codex", true)]))
+        {
+            FailCreate = true,
+        };
+        var host = new EstateHost(_temp.Path, _temp.Path, _temp.Path);
+
+        var dryOut = new StringWriter();
+        var dryExit = await new SessionsCommand(host, bridge, new Git(proc, _temp.Path), isMacOs: true, dryOut, new StringWriter())
+            .Build().Parse(["--all"]).InvokeAsync(cancellationToken: Token);
+        Assert.Equal(0, dryExit);
+        Assert.Contains("no-agent", dryOut.ToString(), StringComparison.Ordinal);
+
+        var applyOut = new StringWriter();
+        var applyExit = await new SessionsCommand(host, bridge, new Git(proc, _temp.Path), isMacOs: true, applyOut, new StringWriter())
+            .Build().Parse(["--apply"]).InvokeAsync(cancellationToken: Token);
+        Assert.Equal(1, applyExit);
+        Assert.Contains("failed", applyOut.ToString(), StringComparison.Ordinal);
     }
 
     private sealed class FailingBridge : IOrcaSessionBridge
@@ -132,6 +182,8 @@ public sealed class SessionsCommandTests : IDisposable
         IReadOnlyList<LocalSessionSnapshot> locals,
         TargetHostState target) : IOrcaSessionBridge
     {
+        public bool FailCreate { get; init; }
+
         public Task<IReadOnlyList<PairedEnvironment>> ListEnvironmentsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(envs);
 
@@ -143,7 +195,9 @@ public sealed class SessionsCommandTests : IDisposable
 
         public Task<RemoteWorktreeCreated> CreateRemoteWorktreeAsync(
             string environment, string repoId, string name, string branch, string baseBranch, int? prNumber, string? agent, string? prompt, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new RemoteWorktreeCreated($"remote::{name}", "handle-1"));
+            FailCreate
+                ? throw new Rig.Core.Orca.OrcaUnavailableException("create boom")
+                : Task.FromResult(new RemoteWorktreeCreated($"remote::{name}", "handle-1"));
 
         public Task<bool> RemoveLocalWorktreeAsync(string worktreeId, CancellationToken cancellationToken = default) =>
             Task.FromResult(true);

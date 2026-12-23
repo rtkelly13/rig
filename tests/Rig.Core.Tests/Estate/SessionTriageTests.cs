@@ -408,6 +408,116 @@ public sealed class SessionTriageTests : IDisposable
         _ = await Assert.ThrowsAsync<Rig.Core.Orca.OrcaUnavailableException>(() => empty.ListEnvironmentsAsync(Token));
     }
 
+    [Fact]
+    public async Task VerdictRank_ShortBranch_Judge_Enrich_and_Apply_cover_remaining_edge_cases()
+    {
+        Assert.Equal([0, 1, 2, 3, 4, 5],
+            new[] { SessionTriage.Move, SessionTriage.PushThenMove, SessionTriage.AlreadyRemote, SessionTriage.Remove, SessionTriage.Keep, "unknown" }
+                .Select(SessionTriage.VerdictRank).ToArray());
+        Assert.Equal(string.Empty, SessionTriage.ShortBranch(null));
+        Assert.Equal(string.Empty, SessionTriage.ShortBranch("   "));
+        Assert.Equal("feat/a", SessionTriage.ShortBranch("refs/heads/feat/a"));
+        Assert.Equal("feat/b", SessionTriage.ShortBranch("feat/b"));
+
+        Assert.Equal("archived", SessionTriage.Judge(Session(isArchived: true), Target(), new SessionTriagePolicy()).Reason);
+        var missingDecision = SessionTriage.Judge(Session(pathExists: false), Target(), new SessionTriagePolicy());
+        Assert.Equal(SessionTriage.Remove, missingDecision.Verdict);
+        Assert.Contains("missing", missingDecision.Reason, StringComparison.Ordinal);
+        Assert.True((missingDecision with { Outcome = "failed" }).Failed);
+        Assert.False((missingDecision with { Outcome = "moved" }).Failed);
+
+        var wtPath = _temp.Folder("apply-keep-local");
+        var wtNoHandle = _temp.Folder("apply-no-handle");
+        var proc = new FakeProc();
+        foreach (var path in new[] { wtPath, wtNoHandle })
+        {
+            _ = proc
+                .AnswerIn(path, new Ran(0, string.Empty, string.Empty), "git", "status")
+                .AnswerIn(path, new Ran(0, string.Empty, string.Empty), "git", "show-ref")
+                .AnswerIn(path, new Ran(0, "0\n", string.Empty), "git", "rev-list");
+        }
+
+        var offload = new SessionOffload(new FakeSessionBridge { ReturnNullHandleFor = "no-handle", RemoveReturnsFalseFor = $"id::{wtNoHandle}" }, new Git(proc, _temp.Path));
+        LocalSessionSnapshot[] raw =
+        [
+            Session(displayName: "main", isMain: true, path: wtPath, dirtyFiles: null),
+            Session(displayName: "arch", isArchived: true, path: wtPath, dirtyFiles: null),
+            Session(displayName: "gone", pathExists: false, path: Path.Join(_temp.Path, "nope"), dirtyFiles: null),
+            Session(displayName: "idle", unread: false, prNumber: null, prState: null, liveTerminals: 0, path: wtPath, dirtyFiles: null) with { Agent = null },
+            Session(displayName: "closed-pr", unread: false, prNumber: 9, prState: "closed", path: wtPath, dirtyFiles: null) with { Agent = null },
+        ];
+
+        var enriched = await offload.EnrichGitStateAsync(raw, repoFilter: null, new SessionTriagePolicy(), Token);
+        Assert.Equal(5, enriched.Count);
+        Assert.Null(enriched[0].DirtyFiles);
+        Assert.Null(enriched[3].DirtyFiles);
+        Assert.Equal(0, enriched[4].DirtyFiles);
+
+        SessionDecision[] plan =
+        [
+            new(Session(displayName: "keep-local", path: wtPath), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+            new(Session(displayName: "no-handle", path: wtNoHandle), SessionTriage.Move, "ready", "100.66.13.122", "repo-pm", "codex", "p"),
+        ];
+
+        var keptLocal = await offload.ApplyAsync(plan, removeLocal: false, Token);
+        Assert.Equal("moved", keptLocal[0].Outcome);
+        Assert.Contains("agent ", keptLocal[0].Detail, StringComparison.Ordinal);
+        Assert.Equal("worktree created", keptLocal[1].Detail);
+
+        var removing = await offload.ApplyAsync([plan[1]], removeLocal: true, Token);
+        Assert.Equal("moved", removing[0].Outcome);
+        Assert.Contains("in progress", removing[0].Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OrcaSessionCli_parses_edge_cases_and_resolves_default_executable()
+    {
+        var resolved = OrcaSessionCli.ResolveExecutable(_ => null);
+        Assert.False(string.IsNullOrWhiteSpace(resolved));
+
+        var psJson = JsonNode.Parse("""
+        {
+          "ok": true,
+          "result": {
+            "truncated": false,
+            "totalCount": 3,
+            "worktrees": [
+              { "workspaceKind": "folder", "worktreeId": "f1", "repo": "notes", "path": "/tmp/notes" },
+              {
+                "workspaceKind": "git",
+                "worktreeId": "g1",
+                "repo": "Proofmark",
+                "displayName": "multi-agent",
+                "path": "",
+                "branch": "refs/heads/feat/x",
+                "agents": [
+                  { "agentType": "codex", "state": "done", "taskTitle": "Old" },
+                  { "agentType": "claude", "state": "working", "displayName": "Live", "lastAssistantMessage": "Working" }
+                ]
+              },
+              {
+                "workspaceKind": "git",
+                "worktreeId": "g2",
+                "repo": "Proofmark",
+                "displayName": "bad-agents",
+                "path": "",
+                "agents": [ "not-an-object" ]
+              }
+            ]
+          }
+        }
+        """)!.AsObject();
+
+        var (_, _, sessions) = OrcaSessionCli.ParseLocalSessions(psJson, string.Empty);
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal("claude", sessions[0].Agent?.AgentType);
+        Assert.Equal("Live", sessions[0].Agent?.Title);
+        Assert.Null(sessions[1].Agent);
+
+        var missingResult = JsonNode.Parse("""{"ok": true}""")!.AsObject();
+        _ = Assert.Throws<Rig.Core.Orca.OrcaUnavailableException>(() => OrcaSessionCli.ParseEnvironments(missingResult));
+    }
+
     private static string JsonEscape(string path) => JsonValue.Create(path)!.ToJsonString().Trim('"');
 
     private sealed class FakeSessionBridge : IOrcaSessionBridge
@@ -416,6 +526,8 @@ public sealed class SessionTriageTests : IDisposable
         public List<string> RemovedLocalIds { get; } = [];
         public string? FailCreateFor { get; init; }
         public string? FailRemoveFor { get; init; }
+        public string? ReturnNullHandleFor { get; init; }
+        public string? RemoveReturnsFalseFor { get; init; }
 
         public Task<IReadOnlyList<PairedEnvironment>> ListEnvironmentsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<PairedEnvironment>>([]);
@@ -435,7 +547,7 @@ public sealed class SessionTriageTests : IDisposable
             }
 
             CreatedNames.Add(name);
-            return Task.FromResult(new RemoteWorktreeCreated($"remote::{name}", "orca_session_id:abc"));
+            return Task.FromResult(new RemoteWorktreeCreated($"remote::{name}", name == ReturnNullHandleFor ? null : "orca_session_id:abc"));
         }
 
         public Task<bool> RemoveLocalWorktreeAsync(string worktreeId, CancellationToken cancellationToken = default)
@@ -446,7 +558,7 @@ public sealed class SessionTriageTests : IDisposable
             }
 
             RemovedLocalIds.Add(worktreeId);
-            return Task.FromResult(true);
+            return Task.FromResult(worktreeId != RemoveReturnsFalseFor);
         }
     }
 }
