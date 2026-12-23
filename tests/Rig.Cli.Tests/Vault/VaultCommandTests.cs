@@ -365,7 +365,7 @@ public sealed class VaultCommandTests : IDisposable
             _proc,
             new VaultHost(v => _environment.GetValueOrDefault(v), Home),
             new KnowledgeServerCommand(_proc, _ => throw new InvalidOperationException("not used"), false, _ => null, _out, _err),
-            new DriveBackupCommand(new Git(_proc, Home), new VaultHost(v => _environment.GetValueOrDefault(v), Home), TimeProvider.System, _out, _err),
+            new DriveBackupHandler(new Git(_proc, Home), new VaultHost(v => _environment.GetValueOrDefault(v), Home), TimeProvider.System, _out, _err),
             _out,
             _err);
         return command.Build().Parse(args).InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);

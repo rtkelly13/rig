@@ -24,7 +24,7 @@ internal sealed record VaultHost(Func<string, string?> Environment, string Home,
 /// before it repairs: each <c>--apply</c> command changes nothing without the flag. Maintenance targets the git copy of
 /// the vault (<see cref="VaultPath"/>); <see cref="DriveBackupCommand"/> backs up the Drive copy before a reconcile.
 /// </summary>
-internal sealed class VaultCommand(IProc proc, VaultHost host, KnowledgeServerCommand knowledgeServer, DriveBackupCommand driveBackup, TextWriter output, TextWriter error)
+internal sealed class VaultCommand(IProc proc, VaultHost host, KnowledgeServerCommand knowledgeServer, DriveBackupHandler driveBackup, TextWriter output, TextWriter error)
 {
     private const string LintHelp = """
         Scan for duplicate URLs and other vault inconsistencies. Codes: TVS000-TVS004 (error) invalid frontmatter, missing
@@ -51,7 +51,7 @@ internal sealed class VaultCommand(IProc proc, VaultHost host, KnowledgeServerCo
             paths,
             Graph(),
             knowledgeServer.Build(),
-            DeclarativeCommand.Build(driveBackup),
+            driveBackup.Build(),
         };
     }
 

@@ -90,7 +90,7 @@ public sealed class DriveBackupCommandTests : IDisposable
             Repos.Proc,
             host,
             new KnowledgeServerCommand(Repos.Proc, _ => throw new InvalidOperationException("not used"), false, _ => null, _out, _err),
-            new DriveBackupCommand(new Git(Repos.Proc, _temp.Path), host, new FixedTime(new DateTimeOffset(2026, 11, 17, 22, 52, 58, TimeSpan.Zero)), _out, _err),
+            new DriveBackupHandler(new Git(Repos.Proc, _temp.Path), host, new FixedTime(new DateTimeOffset(2026, 11, 17, 22, 52, 58, TimeSpan.Zero)), _out, _err),
             _out,
             _err);
         return command.Build().Parse(args).InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, Token);
