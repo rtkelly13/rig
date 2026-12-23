@@ -203,6 +203,7 @@ internal static class Program
                         ProgramPath.Find,
                         Console.Out,
                         Console.Error),
+                    new DriveBackupHandler(git, new VaultHost(Environment.GetEnvironmentVariable, home, layout.Personal), TimeProvider.System, Console.Out, Console.Error),
                     Console.Out,
                     Console.Error).Build,
                 new ChromeTabsCommand(
