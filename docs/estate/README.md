@@ -74,6 +74,7 @@ fallback, and it is where the factory GitHub App is named. See [Machine config](
 | `estate orca` | Orca's projects and groups against the `orca.group` each managed project declares. `--apply` registers, creates groups and moves | [→](./orca.md) |
 | `estate wrapup` | asks idle Orca Claude sessions whether their change is finished, then reads back each `WRAPUP:` verdict. Needs `--personal`/`--work` and `--repo`/`--all`; `--apply` asks 5 at a time, the next as each answers | [→](./wrapup.md) |
 | `estate orca-worktrees` | Orca's finished worktrees: merged, landed, folder gone, or half-deleted. Needs `--repo <project>` or `--all`; `--apply` removes them through Orca | [→](./worktrees.md#clearing-finished-orca-worktrees) |
+| `estate sessions` | triage local Orca sessions for offloading to a paired Orca machine (`--to <env>`): classifies `move`, `push-then-move`, `already-remote`, `remove`, and `keep`; `--apply` pushes clean branches and creates matching remote worktrees/agents |  |
 | `estate volume` | where a whole drive went: WizTree MFT scan on Windows; APFS container, private vs. shared sizes, lifecycle-grouped hogs and superseded version stacks on macOS | [→](./internals.md#windows-is-a-parallel-implementation-not-a-port) |
 | `estate shelve` | resolve a worktree `tidy` refuses: push its unpushed work to `shelved/<user>/<name>`, verify, remove | [→](./shelving.md) |
 | `estate unshelve` / `shelved` | restore a shelf as a worktree; list shelves and `--prune` the ones that landed | [→](./shelving.md) |

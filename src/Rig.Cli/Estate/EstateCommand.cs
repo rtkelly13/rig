@@ -7,7 +7,9 @@ using Rig.Cli.Workspace;
 using Rig.Core.Estate;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
+using Rig.Core.Storage;
 using Rig.Core.Text;
+using Rig.Core.Workspace;
 using Rig.Core.Worktrees;
 
 namespace Rig.Cli.Estate;
@@ -83,6 +85,12 @@ internal sealed class EstateCommand(
         estate.Subcommands.Add(new DecisionsCommand(host, git, github, time, OperatingSystem.IsWindows(), output, error).Build());
         estate.Subcommands.Add(new OrcaLayoutCommand(host, orca, proc, github, output, error).Build());
         estate.Subcommands.Add(new OrcaWorktreesCommand(host, orca, git, proc, time, output, error).Build());
+        var dbPath = Path.Join(AppData.Resolve(host.LocalAppData, null, host.Home, OperatingSystem.IsMacOS()), "rig.db");
+        var sourceRole = LocalMachine.Effective(
+            dbPath,
+            MachineConfig.Load(host.Home, host.MachineConfigFile).Role,
+            migrate: false);
+        estate.Subcommands.Add(new SessionsCommand(host, new OrcaSessionCli(proc), git, OperatingSystem.IsMacOS(), output, error, sourceRole).Build());
         estate.Subcommands.Add(new WrapupCommand(host, git, proc, time, wrapup ?? WrapupHost.Inert(time), output, error).Build());
         foreach (var command in new ShelveCommand(host, git, proc, github, time, ClonesAsync, CodeRoot, OneCloneAsync, output, error).Build())
         {
@@ -100,7 +108,7 @@ internal sealed class EstateCommand(
             DriveSpace.Of,
             output,
             error,
-            OperatingSystem.IsMacOS() ? new MacVolume(proc, DiskUsage.WalkSize) : null).Build());
+            OperatingSystem.IsMacOS() ? new MacVolume(proc, MacVolume.MeasureLocal) : null).Build());
         return estate;
     }
 

@@ -77,6 +77,36 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
 {
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
 
+    // Low-RAM Apple Silicon laptops already under swap pressure thrash when four full-tree walkers run at once.
+    private const int ScanParallelism = 2;
+
+    // Virtual cloud-backed directories inside ~/Library share st_dev with /System/Volumes/Data under APFS FileProvider.
+    private static readonly string[] ExcludedLibrarySubfolders =
+    [
+        "CloudStorage",
+        "Mobile Documents",
+    ];
+
+    /// <summary>
+    /// Measures local bytes under <paramref name="path"/> without crossing mounted filesystems or walking
+    /// macOS cloud-storage roots (<c>Library/CloudStorage</c>, <c>Library/Mobile Documents</c>).
+    /// </summary>
+    public static TreeSize MeasureLocal(string path) =>
+        DiskUsage.WalkSize(path, IsExcludedCloudPath);
+
+    internal static bool IsExcludedCloudPath(string path)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator(path);
+        var name = Path.GetFileName(trimmed);
+        if (!ExcludedLibrarySubfolders.Contains(name, StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        var parent = Path.GetDirectoryName(trimmed);
+        return parent is not null && string.Equals(Path.GetFileName(parent), "Library", StringComparison.Ordinal);
+    }
+
     private static readonly string[] TopHomeFolders =
     [
         "Library",
@@ -132,6 +162,11 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
             "~/.codex/packages/standalone/releases",
             "~/.codex/packages/standalone/current",
             "delete superseded releases (keep `current` target)"),
+        new(
+            "Old pnpm stores",
+            "~/Library/pnpm/store",
+            "~/Library/pnpm/store/current",
+            "delete superseded pnpm store versions (keep active version from `pnpm store path`)"),
     ];
 
     /// <summary>The known macOS developer and desktop space hogs, classified by lifecycle and safety.</summary>
@@ -163,9 +198,11 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
         new("Downloads", "~/Downloads", "rig estate downloads", "review", "situational"),
         new("Applications", "/Applications", "rig estate apps", "review", "situational"),
         new("VS Code extensions", "~/.vscode", "uninstall unused extensions", "review", "situational"),
+        new("Rig runtime copies", "~/Library/Application Support/rig/runtime", "reinstall current runtime (`rig runtime install`) and prune stale copies", "review", "situational"),
         new("Rig OTel binaries", "~/Library/Application Support/rig/otel/bin", "ClickHouse/collector binaries for `rig otel-stack`", "review", "situational"),
 
         // History / logs (valuable sessions — triage by age/project rather than blind delete)
+        new("Orca app state", "~/Library/Application Support/orca", "triage old Orca session state and caches", "review", "history"),
         new("Gemini / Antigravity state", "~/.gemini/antigravity-cli", "triage old conversations and artifacts by age", "review", "history"),
         new("Claude Code sessions", "~/.claude/projects", "triage old session transcripts by project/age", "review", "history"),
         new("Codex sessions", "~/.codex/sessions", "triage old Codex sessions by age", "review", "history"),
@@ -359,7 +396,7 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
         var results = new ConcurrentBag<MacFolderEntry>();
         await Parallel.ForEachAsync(
             candidates,
-            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
+            new ParallelOptions { MaxDegreeOfParallelism = ScanParallelism, CancellationToken = cancellationToken },
             (path, _) =>
             {
                 var size = measure(path);
@@ -407,7 +444,7 @@ public sealed class MacVolume(IProc proc, Func<string, TreeSize> measure)
         var found = new ConcurrentBag<MacHogHit>();
         await Parallel.ForEachAsync(
             items,
-            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
+            new ParallelOptions { MaxDegreeOfParallelism = ScanParallelism, CancellationToken = cancellationToken },
             (item, _) =>
             {
                 long freeable = 0, shared = 0;
