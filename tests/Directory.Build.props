@@ -5,6 +5,8 @@
     <OutputType>Exe</OutputType>
     <IsTestProject>true</IsTestProject>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Only *.BrowserTests launch Playwright; skip copying the ~135 MB Node driver into unit/CLI/architecture test bins. -->
+    <PlaywrightPlatform Condition="'$(PlaywrightPlatform)' == '' And !$(MSBuildProjectName.EndsWith('.BrowserTests'))">none</PlaywrightPlatform>
   </PropertyGroup>
 
   <ItemGroup>

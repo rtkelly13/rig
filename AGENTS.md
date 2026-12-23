@@ -13,9 +13,10 @@ dotnet run --project src/Rig.Cli -- status --tests  # the same plus the C# test 
 dotnet test --project tests/Rig.Core.Tests -- --filter-class "*SomeTests"  # one test class
 (cd tools/image-drift && uv sync && uv run ruff check . && uv run pytest)  # the Python brand pipeline
 pnpm lint:fs                     # filename and script-language lint (bans .sh and .ps1), pinned in pnpm-lock.yaml
-dotnet build rig.slnx -m:2       # C# side (ADR 0022); keep -m:2 locally
-dotnet test --solution rig.slnx  # C# tests (xUnit v3 on Microsoft.Testing.Platform)
-dotnet format rig.slnx           # C# formatting and whitespace enforcement
+dotnet build rig.slnx -m:2              # fast local Debug inner loop (nullable + warnings-as-errors; analyzers off)
+dotnet build rig.slnx -c Release -m:2   # full strict analyzer + XML doc check (ADR 0022, matches CI analyze)
+dotnet test --solution rig.slnx         # C# tests (xUnit v3 on Microsoft.Testing.Platform)
+dotnet format rig.slnx                  # C# formatting and whitespace enforcement
 ```
 
 Every CLI's `--help` documents its flags, findings and defaults: read it before the docs.

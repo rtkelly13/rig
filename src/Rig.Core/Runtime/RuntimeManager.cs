@@ -488,6 +488,9 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
     }
 
     // rig first: publishing only the launcher leaves out rig.deps.json, so rig cannot find its native libraries (SQLite).
+    // Scope to the host RID (--use-current-runtime --no-self-contained) so foreign-OS runtimes/* (~580 MB) are omitted,
+    // skip build-time analyzers and XML docs (the commit already passed CI analyze), and remove intermediate src/*/bin
+    // and obj folders afterwards so they are not duplicated into previous and macOS's launch copy.
     private void Publish(string copy)
     {
         // Paket's restore targets call the paket local tool, which a fresh account has not restored yet.
@@ -498,12 +501,45 @@ public sealed class RuntimeManager(IProc proc, string root, TimeProvider clock, 
 
         foreach (var project in PublishedProjects)
         {
-            _ = Must(["dotnet", "publish", Path.Join(copy, "src", project), "-c", "Release", "-o", PublishedFolder(copy), "-m:2", "-v", "q"], copy);
+            _ = Must(PublishCommand(Path.Join(copy, "src", project), PublishedFolder(copy)), copy);
         }
 
         if (HasSidecar(copy))
         {
-            _ = Must(["dotnet", "publish", Path.Join(copy, "src", "Rig.Paket"), "-c", "Release", "-o", PublishedSidecarFolder(copy), "-m:2", "-v", "q"], copy);
+            _ = Must(PublishCommand(Path.Join(copy, "src", "Rig.Paket"), PublishedSidecarFolder(copy)), copy);
+        }
+
+        CleanBuildArtifacts(copy);
+    }
+
+    private static string[] PublishCommand(string projectPath, string outputFolder) =>
+    [
+        "dotnet", "publish", projectPath,
+        "-c", "Release",
+        "--use-current-runtime",
+        "--no-self-contained",
+        "-o", outputFolder,
+        "-m:2",
+        "-v", "q",
+        "-p:RunAnalyzers=false",
+        "-p:GenerateDocumentationFile=false",
+    ];
+
+    // Intermediate bin/ and obj/ folders created by dotnet publish are unused once rig/ and rig/paket/ are emitted;
+    // keep the rest of src/ (web templates, C4 static assets, and Rig.Paket.csproj for HasSidecar).
+    private static void CleanBuildArtifacts(string copy)
+    {
+        TryRemoveTree(Path.Join(copy, "obj"));
+        var src = Path.Join(copy, "src");
+        if (!Directory.Exists(src))
+        {
+            return;
+        }
+
+        foreach (var project in Directory.EnumerateDirectories(src))
+        {
+            TryRemoveTree(Path.Join(project, "bin"));
+            TryRemoveTree(Path.Join(project, "obj"));
         }
     }
 

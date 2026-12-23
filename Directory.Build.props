@@ -8,7 +8,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-all</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- ICU, not invariant mode: the vault text rules need string.Normalize for non-ASCII (NFKD, NFKC). -->
     <InvariantGlobalization>false</InvariantGlobalization>
     <Deterministic>true</Deterministic>
@@ -18,6 +17,17 @@
     <!-- Paket lists every package in paket.lock as a direct PackageReference, including ones the net11.0 shared framework
          already provides. NuGet's package pruning then warns (NU1510) that it will not prune them; the warning is noise here. -->
     <NoWarn>$(NoWarn);NU1510</NoWarn>
+  </PropertyGroup>
+
+  <!-- Fast local Debug inner-loop: skip build-time analyzers and XML doc generation (~78% of Rig.Core CPU) while
+       keeping nullable, compiler warnings-as-errors, and live IDE analysis on. Release builds, CI (analyze, format,
+       dotnet-windows), and explicit -p:RigStrictBuild=true run every analyzer and XML doc check strictly (ADR 0022). -->
+  <PropertyGroup Condition="('$(Configuration)' == '' Or '$(Configuration)' == 'Debug') And '$(ContinuousIntegrationBuild)' != 'true' And '$(CI)' != 'true' And '$(GITHUB_ACTIONS)' != 'true' And '$(RigStrictBuild)' != 'true'">
+    <RunAnalyzersDuringBuild Condition="'$(RunAnalyzersDuringBuild)' == ''">false</RunAnalyzersDuringBuild>
+    <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <PropertyGroup>
+    <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <!-- Nothing from a checkout above this one. A worktree lives inside another rig checkout (temp/, .worktrees/), and
