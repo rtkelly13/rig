@@ -14,8 +14,8 @@ framework: net11.0
 // `strategy: min` keeps unconstrained transitives at their floor. paket.lock records one exact version for every package.
 
 // MCP: fast-moving API (patch-only float)
-nuget ModelContextProtocol ~> 2.4.0
-nuget ModelContextProtocol.AspNetCore ~> 2.4.0
+nuget ModelContextProtocol ~> 2.5.0
+nuget ModelContextProtocol.AspNetCore ~> 2.5.0
 
 // Command line: patch-only float (ADR 0023); Spectre.Console is still 0.x
 nuget DotMake.CommandLine ~> 3.7.0
