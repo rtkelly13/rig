@@ -116,6 +116,94 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Contains("Resources/Engineering/Distributed-Systems/", tsv, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Tabs_cli_text_output_validation_buckets_and_error_paths()
+    {
+        // Validation errors across subcommands.
+        Assert.Equal(2, await Run("triage", "tabs", "refresh", "--idle-minutes", "-1"));
+        Assert.Equal(2, await Run("triage", "tabs", "vault", "--idle-minutes", "-1"));
+        Assert.Equal(2, await Run("triage", "tabs", "list", "--idle-minutes", "-1"));
+
+        // Refresh JSON output.
+        Assert.Equal(0, await Run("triage", "tabs", "refresh", "--no-github", "--json"));
+        var refreshJson = JsonNode.Parse(_output.ToString())!;
+        Assert.NotNull(refreshJson["feed_path"]);
+
+        // Vault text output with --write and --queued-only (empty).
+        Assert.Equal(0, await Run("triage", "tabs", "vault", "--no-refresh", "--write"));
+        Assert.Contains("Distributed Consensus Guide", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Published 1 vault candidate(s)", _output.ToString(), StringComparison.Ordinal);
+
+        Assert.Equal(0, await Run("triage", "tabs", "vault", "--no-refresh", "--queued-only"));
+        Assert.Contains("No Obsidian vault candidates found.", _output.ToString(), StringComparison.Ordinal);
+
+        // List text output across buckets + empty filter.
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "all"));
+        Assert.Contains("Distributed Consensus Guide", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "auto-close"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "review"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "protected"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "queued"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "closed"));
+        Assert.Contains("No matching triaged tabs", _output.ToString(), StringComparison.Ordinal);
+
+        // Plan text output (without --output and with --propose-vault).
+        Assert.Equal(0, await Run("triage", "tabs", "plan", "--no-github", "--propose-vault"));
+        Assert.Contains("Planned 2 tabs", _output.ToString(), StringComparison.Ordinal);
+
+        // Apply text output (dry-run & invalid JSON error).
+        var validPlan = """[{"url":"chrome://newtab/","action":"close"},{"url":"https://martinfowler.com/articles/patterns-of-distributed-systems/","action":"vault_queue","suggested_folder":"Resources/Engineering/Distributed-Systems/"}]""";
+        Assert.Equal(0, await RunWithStdin(validPlan, "triage", "tabs", "apply", "--dry-run"));
+        Assert.Contains("Dry run: closed 1", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Would publish", _output.ToString(), StringComparison.Ordinal);
+
+        Assert.Equal(2, await RunWithStdin("{bad-json", "triage", "tabs", "apply"));
+        Assert.Contains("Invalid tab triage plan", _error.ToString(), StringComparison.Ordinal);
+
+        // Vault text output with queued badge + open >= 60m badge, and offline Chrome error paths across subcommands.
+        Assert.Equal(0, await RunWithStdin(validPlan, "triage", "tabs", "apply"));
+        _clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(0, await Run("triage", "tabs", "vault", "--no-refresh", "--queued-only"));
+        Assert.Contains("queued", _output.ToString(), StringComparison.Ordinal);
+
+        Assert.Equal(1, await RunOffline("triage", "tabs", "refresh", "--no-github"));
+        Assert.Contains("Tab triage refresh failed", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await RunOffline("triage", "tabs", "vault", "--no-github"));
+        Assert.Contains("Tab triage vault failed", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await RunOffline("triage", "tabs", "plan", "--no-github"));
+        Assert.Contains("Tab triage plan failed", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await RunOffline("triage", "tabs", "list", "--refresh", "--no-github"));
+        Assert.Contains("Tab triage list failed", _error.ToString(), StringComparison.Ordinal);
+
+        // Exercise remaining CLI option bindings (--db, --vault, --profile, --idle-only, --include-stale-review, --actionable-only, --force-protected) and bucket aliases.
+        var altDb = Path.Join(_temp.Path, "alt.db");
+        var altVault = Path.Join(_temp.Path, "alt-vault");
+        Assert.Equal(0, await Run("triage", "tabs", "refresh", "--db", altDb, "--vault", altVault, "--profile", "Work", "--idle-minutes", "30", "--no-github"));
+        Assert.Equal(0, await Run("triage", "tabs", "vault", "--db", altDb, "--vault", altVault, "--profile", "Work", "--idle-minutes", "30", "--no-github", "--no-refresh"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--db", altDb, "--vault", altVault, "--profile", "Work", "--idle-minutes", "0", "--idle-only", "--bucket", "auto_close", "--no-github"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--db", altDb, "--bucket", "vault_candidate"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--db", altDb, "--bucket", "vault_queued"));
+        Assert.Equal(0, await Run("triage", "tabs", "list", "--db", altDb, "--bucket", "done"));
+        Assert.Equal(0, await Run("triage", "tabs", "plan", "--db", altDb, "--vault", altVault, "--profile", "Work", "--idle-minutes", "30", "--include-stale-review", "--actionable-only", "--no-github", "--json"));
+        Assert.Equal(0, await RunWithStdin(validPlan, "triage", "tabs", "apply", "--db", altDb, "--vault", altVault, "--force-protected", "--dry-run"));
+    }
+
+    private async Task<int> RunOffline(params string[] args)
+    {
+        _output.GetStringBuilder().Clear();
+        _error.GetStringBuilder().Clear();
+        var host = new TriageHost(
+            Path.Join(_temp.Path, "rig-offline.db"),
+            Path.Join(_temp.Path, "temp", "triage", "queue.md"),
+            Path.Join(_temp.Path, "managed.json"));
+        return await new RigApp(
+            new FakeGitHub(),
+            _ => Task.FromResult<RepoSlug?>(null),
+            _output,
+            _error,
+            [() => TriageHandler.Build(host, _source, _output, _error)]).RunAsync(args, TestContext.Current.CancellationToken);
+    }
+
     private Task<int> Run(params string[] args) => RunWithStdin(null, args);
 
     private async Task<int> RunWithStdin(string? stdin, params string[] args)

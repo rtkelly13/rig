@@ -776,10 +776,17 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
 
     private static bool TableExists(SqliteConnection connection, string tableName)
     {
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name";
-        command.Parameters.AddWithValue("$name", tableName);
-        return command.ExecuteScalar() is not null;
+        try
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name";
+            command.Parameters.AddWithValue("$name", tableName);
+            return command.ExecuteScalar() is not null;
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
     }
 
     private static void EnsureMetaTable(SqliteConnection connection, SqliteTransaction transaction)

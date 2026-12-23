@@ -304,6 +304,38 @@ public static partial class TabTriageClassifier
         "typewolf.com",
     };
 
+    private static readonly HashSet<string> GitHubNonVaultSections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pull", "pulls", "issues", "commit", "commits", "actions", "settings", "compare", "releases",
+    };
+
+    private static readonly HashSet<string> GitHubNonRepoRoots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "settings", "notifications", "marketplace", "explore", "topics",
+        "trending", "collections", "events", "sponsors", "orgs", "organizations", "features",
+        "pricing", "enterprise", "login", "signup", "search", "issues", "pulls", "codespaces",
+    };
+
+    private static readonly HashSet<string> GitHubDashboardPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/notifications", "/pulls", "/issues", "/dashboard", "/feed",
+    };
+
+    private static readonly HashSet<string> ClaudeShellPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/new", "/recents", "/chats",
+    };
+
+    private static readonly HashSet<string> GenericShellPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/home", "/dashboard", "/inbox",
+    };
+
+    private static readonly HashSet<string> GmailShellFragments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "#inbox", "#sent", "#starred",
+    };
+
     private static readonly HashSet<string> DiscussionHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "news.ycombinator.com",
@@ -908,7 +940,7 @@ public static partial class TabTriageClassifier
                 return null;
             }
 
-            if (segments.Length >= 3 && segments[2].ToLowerInvariant() is "pull" or "pulls" or "issues" or "commit" or "commits" or "actions" or "settings" or "compare" or "releases")
+            if (segments.Length >= 3 && GitHubNonVaultSections.Contains(segments[2]))
             {
                 return null;
             }
@@ -1230,7 +1262,7 @@ public static partial class TabTriageClassifier
         if (host == "github.com")
         {
             return path.Length == 0
-                || path is "/notifications" or "/pulls" or "/issues" or "/dashboard" or "/feed"
+                || GitHubDashboardPaths.Contains(path)
                 || path.StartsWith("/settings/billing", StringComparison.OrdinalIgnoreCase)
                 || GitHubListPath().IsMatch(path);
         }
@@ -1255,12 +1287,12 @@ public static partial class TabTriageClassifier
             // Keep deep document/thread pages in review; only home/inbox/new-chat shells are generic dashboards.
             return host switch
             {
-                "claude.ai" => path.Length == 0 || path is "/new" or "/recents" or "/chats",
+                "claude.ai" => path.Length == 0 || ClaudeShellPaths.Contains(path),
                 "chatgpt.com" or "chat.openai.com" => path.Length == 0 || path.StartsWith("/settings", StringComparison.OrdinalIgnoreCase),
-                "mail.google.com" => !uri.Fragment.Contains('/', StringComparison.Ordinal) || uri.Fragment is "#inbox" or "#sent" or "#starred",
+                "mail.google.com" => !uri.Fragment.Contains('/', StringComparison.Ordinal) || GmailShellFragments.Contains(uri.Fragment),
                 "drive.google.com" => path.Length == 0 || path.StartsWith("/drive", StringComparison.OrdinalIgnoreCase),
                 "calendar.google.com" => true,
-                _ => path.Length == 0 || path is "/home" or "/dashboard" or "/inbox",
+                _ => path.Length == 0 || GenericShellPaths.Contains(path),
             };
         }
 
@@ -1314,9 +1346,7 @@ public static partial class TabTriageClassifier
         || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsGitHubNonRepoRoot(string firstSegment) =>
-        firstSegment.ToLowerInvariant() is "settings" or "notifications" or "marketplace" or "explore" or "topics"
-            or "trending" or "collections" or "events" or "sponsors" or "orgs" or "organizations" or "features"
-            or "pricing" or "enterprise" or "login" or "signup" or "search" or "issues" or "pulls" or "codespaces";
+        GitHubNonRepoRoots.Contains(firstSegment);
 
     private static string NormalizeHost(string host)
     {
