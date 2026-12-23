@@ -621,6 +621,21 @@ public sealed class PrCommandTests
             result.Err);
     }
 
+    [Theory]
+    [InlineData(true, null, "`gh pr merge 7 --repo octo/repo --disable-auto`")]
+    [InlineData(false, 1, "remove it from the queue on GitHub")]
+    public async Task Land_refuses_a_stacked_pr_whose_merge_is_already_queued_and_says_how_to_cancel(bool autoMerge, int? position, string cancel)
+    {
+        var github = GitHub(0, new FakeLandingState { AutoMerge = autoMerge, QueuePosition = position, Base = "feat/parent", Checks = Green });
+
+        var result = await Land(github);
+
+        Assert.Equal(2, result.Code);
+        Assert.Empty(_merges);
+        Assert.Contains("based on 'feat/parent', not 'main'", result.Err, StringComparison.Ordinal);
+        Assert.Contains(cancel, result.Err, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Land_requeues_when_auto_merge_method_is_not_squash()
     {

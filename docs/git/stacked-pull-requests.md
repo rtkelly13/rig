@@ -150,12 +150,22 @@ merge untested, provided its repo requires such a check.
 
 Landing the next PR:
 
-1. Land the bottom PR: `rig gh pr land <n>`. It refuses any PR whose base is not
-   the default branch.
+1. Land the bottom PR. How depends on whether GitHub manages the stack:
+
+   - **Ordinary branches**, each PR just based on the one below:
+     `rig gh pr land <n> --repo owner/name`. It refuses any PR whose base is not
+     the default branch.
+   - **Managed stack** (created with `gh stack`): `rig gh pr land` cannot queue it,
+     because it runs `gh pr merge`. Once its checks pass, enqueue it with
+     [`merge-async`](#using-it), then run `rig gh pr wait <n> --repo owner/name`.
+     If the wait stops with `auto_merge_off`, the enqueued merge may have failed:
+     [poll the uuid](#poll-the-uuid) for the reason.
+
 2. GitHub retargets the child to `main`. Drop the parent's squashed commits and
    push, which starts the child's CI:
 
    ```bash
+   git fetch origin
    git rebase --onto origin/main <old-parent-branch-tip> <child-branch>
    git push --force-with-lease
    ```

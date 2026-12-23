@@ -310,20 +310,32 @@ internal sealed partial class PrCommand(
             return false;
         }
 
-        if (first.State != "OPEN" || first.Queue is not null || (first.AutoMerge && string.Equals(first.AutoMergeMethod, "SQUASH", StringComparison.OrdinalIgnoreCase)))
+        if (first.State != "OPEN")
         {
             return true;
         }
 
         // A stacked PR lands only once it sits on the default branch: merging it into its parent's branch would skip the
-        // CI that stacked PRs do not get (docs/git/stacked-pull-requests.md).
+        // CI that stacked PRs do not get (docs/git/stacked-pull-requests.md). Checked before the already-queued exemption,
+        // because a merge someone else queued would skip that CI too.
         if (first.DefaultBranch.Length > 0 && first.Base != first.DefaultBranch)
         {
+            var queued = first switch
+            {
+                { Queue: not null } => $" It is already in the merge queue for '{first.Base}': remove it from the queue on GitHub.",
+                { AutoMerge: true } => $" Auto-merge into '{first.Base}' is already on: cancel it with `gh pr merge {pr.ToString(CultureInfo.InvariantCulture)} --repo {repo} --disable-auto`.",
+                _ => string.Empty,
+            };
             await error.WriteLineAsync(
                 $"{label} is based on '{first.Base}', not '{first.DefaultBranch}': land the PRs below it first, then rebase it onto "
-                + $"origin/{first.DefaultBranch} and push so its CI runs.",
+                + $"origin/{first.DefaultBranch} and push so its CI runs.{queued}",
                 cancellationToken).ConfigureAwait(false);
             return false;
+        }
+
+        if (first.Queue is not null || (first.AutoMerge && string.Equals(first.AutoMergeMethod, "SQUASH", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
         }
 
         var ran = await merge(repo, pr, cancellationToken).ConfigureAwait(false);
