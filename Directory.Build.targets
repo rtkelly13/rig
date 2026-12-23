@@ -16,4 +16,41 @@
       <PackageReference Condition="!$(RigPrivatePackages.Contains(';%(Identity);'))" PrivateAssets="" />
     </ItemGroup>
   </Target>
+
+  <!-- Strip native C++ symbol files (libSkiaSharp.pdb + libHarfBuzzSharp.pdb = ~327 MB across win-x64/x86/arm64) from
+       every build and publish, and prune foreign-OS/arch native libraries from Debug and test builds when no explicit
+       RuntimeIdentifier is set. Cross-platform Release builds and `dotnet pack` retain all OS native binaries. -->
+  <Target Name="RigPruneNativeAssets" AfterTargets="ResolvePackageAssets">
+    <ItemGroup Condition="'$(RigKeepNativePdbs)' != 'true'">
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+                                    Condition="'%(RuntimeTargetsCopyLocalItems.AssetType)' == 'native' And '%(RuntimeTargetsCopyLocalItems.Extension)' == '.pdb'" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+                            Condition="'%(NativeCopyLocalItems.AssetType)' == 'native' And '%(NativeCopyLocalItems.Extension)' == '.pdb'" />
+    </ItemGroup>
+
+    <PropertyGroup Condition="('$(Configuration)' == 'Debug' Or '$(IsTestProject)' == 'true') And '$(RuntimeIdentifier)' == '' And '$(RigKeepAllNativeRids)' != 'true' And '$(NETCoreSdkRuntimeIdentifier)' != ''">
+      <_RigHostRid>$(NETCoreSdkRuntimeIdentifier)</_RigHostRid>
+      <_RigKeepRids>;any;$(_RigHostRid);</_RigKeepRids>
+      <_RigKeepRids Condition="$(_RigHostRid.StartsWith('osx-'))">$(_RigKeepRids)osx;unix;</_RigKeepRids>
+      <_RigKeepRids Condition="$(_RigHostRid.StartsWith('linux-musl-'))">$(_RigKeepRids)linux-musl;linux;unix;</_RigKeepRids>
+      <_RigKeepRids Condition="$(_RigHostRid.StartsWith('linux-')) And !$(_RigHostRid.StartsWith('linux-musl-'))">$(_RigKeepRids)linux;unix;</_RigKeepRids>
+      <_RigKeepRids Condition="$(_RigHostRid.StartsWith('win-'))">$(_RigKeepRids)win;</_RigKeepRids>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_RigKeepRids)' != ''">
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+                                    Condition="'%(RuntimeTargetsCopyLocalItems.AssetType)' == 'native' And '%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)' != '' And !$(_RigKeepRids.Contains(';%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier);'))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- When a project opts out of Playwright (PlaywrightPlatform=none), also skip transitive .playwright/ driver files
+       pulled in through ProjectReference to Rig.Cli (Rig.Cli.Tests, Rig.Specs, Rig.Architecture.Tests: ~135 MB each). -->
+  <Target Name="RigPruneTransitivePlaywright"
+          AfterTargets="GetCopyToOutputDirectoryItems"
+          BeforeTargets="_CopyOutOfDateSourceItemsToOutputDirectory;_CopySourceItemsToOutputDirectory"
+          Condition="'$(PlaywrightPlatform)' == 'none'">
+    <ItemGroup>
+      <_SourceItemsToCopyToOutputDirectory Remove="@(_SourceItemsToCopyToOutputDirectory)"
+                                           Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectory.TargetPath)').StartsWith('.playwright'))" />
+    </ItemGroup>
+  </Target>
 </Project>

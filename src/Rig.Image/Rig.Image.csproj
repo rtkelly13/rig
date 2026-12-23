@@ -3,6 +3,8 @@
   <!-- The image pipeline (ADR 0024, #321): two SVG renderers, the raster work, the drift metrics and the cross-check. -->
   <PropertyGroup>
     <RootNamespace>Rig.Image</RootNamespace>
+    <!-- Class library only: Rig.Cli and the BrowserTests copy the host Playwright driver via buildTransitive targets. -->
+    <PlaywrightPlatform>none</PlaywrightPlatform>
   </PropertyGroup>
   <ItemGroup>
     <!-- The authoritative renderer. The package pins the Chromium revision, so CI and a developer install the same browser. -->

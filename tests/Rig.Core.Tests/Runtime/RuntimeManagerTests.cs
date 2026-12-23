@@ -84,9 +84,17 @@ public sealed class RuntimeManagerTests : IDisposable
             [Path.Join(copy, "src", "Rig.Cli"), Path.Join(copy, "src", "Rig.Paket")],
             tools.Calls.Where(call => call.Argv is ["dotnet", "publish", ..]).Select(call => call.Argv[2]));
         Assert.Contains(tools.Calls, call => call.Argv.SequenceEqual(
-            ["dotnet", "publish", Path.Join(copy, "src", "Rig.Cli"), "-c", "Release", "-o", Path.Join(copy, "rig"), "-m:2", "-v", "q"]));
+            [
+                "dotnet", "publish", Path.Join(copy, "src", "Rig.Cli"), "-c", "Release",
+                "--use-current-runtime", "--no-self-contained", "-o", Path.Join(copy, "rig"),
+                "-m:2", "-v", "q", "-p:RunAnalyzers=false", "-p:GenerateDocumentationFile=false",
+            ]));
         Assert.Contains(tools.Calls, call => call.Argv.SequenceEqual(
-            ["dotnet", "publish", Path.Join(copy, "src", "Rig.Paket"), "-c", "Release", "-o", Path.Join(copy, "rig", "paket"), "-m:2", "-v", "q"]));
+            [
+                "dotnet", "publish", Path.Join(copy, "src", "Rig.Paket"), "-c", "Release",
+                "--use-current-runtime", "--no-self-contained", "-o", Path.Join(copy, "rig", "paket"),
+                "-m:2", "-v", "q", "-p:RunAnalyzers=false", "-p:GenerateDocumentationFile=false",
+            ]));
         // Paket's restore targets run the paket local tool, so the copy restores its tools before the first publish.
         Assert.Equal(["tool", "restore"], tools.Calls.First(call => call.Argv[0] == "dotnet").Argv.Skip(1));
         var windows = OperatingSystem.IsWindows();
@@ -1239,11 +1247,75 @@ public sealed class RuntimeManagerTests : IDisposable
         Assert.DoesNotContain(signer.Requests, request => request.Argv[0] == "codesign" && request.Argv[1] == "--force");
     }
 
+    [Fact]
+    public void Install_removes_intermediate_build_artifacts_after_publish_while_keeping_runtime_assets()
+    {
+        var repo = NewRepo();
+        var sha = Commit(repo, new Dictionary<string, string>
+        {
+            ["config/orca.json"] = "{}\n",
+            ["desktop-manager/workspace-plan.bundle.json"] = "{}\n",
+            ["src/Rig.Cli/Rig.Cli.csproj"] = "<Project />\n",
+            ["src/Rig.Core/Rig.Core.csproj"] = "<Project />\n",
+            ["src/Rig.Paket/Rig.Paket.csproj"] = "<Project />\n",
+            ["src/Rig.Web/templates/index.html"] = "<html></html>\n",
+        });
+        var copy = Path.Join(Root, sha[..RuntimeManager.ShortShaLength]);
+        var tools = new Tools(_system)
+        {
+            OnRun = request =>
+            {
+                if (request.Argv is not ["dotnet", "publish", ..])
+                {
+                    return;
+                }
+
+                // Simulate intermediate bin/ and obj/ produced by dotnet publish alongside published outputs.
+                foreach (var dir in new[]
+                {
+                    Path.Join(copy, "obj"),
+                    Path.Join(copy, "src", "Rig.Cli", "bin", "Release", "net11.0"),
+                    Path.Join(copy, "src", "Rig.Cli", "obj", "Release"),
+                    Path.Join(copy, "src", "Rig.Core", "bin", "Release", "net11.0"),
+                    Path.Join(copy, "src", "Rig.Core", "obj", "Release"),
+                    Path.Join(copy, "src", "Rig.Paket", "bin", "Release", "net11.0"),
+                    Path.Join(copy, "src", "Rig.Paket", "obj", "Release"),
+                    Path.Join(copy, "rig", "paket"),
+                })
+                {
+                    _ = Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Join(dir, "artifact.tmp"), "data");
+                }
+            },
+        };
+
+        var result = Launching(tools).Install(repo, "HEAD", fetch: false);
+
+        Assert.True(result.Changed);
+        Assert.False(Directory.Exists(Path.Join(copy, "obj")));
+        Assert.False(Directory.Exists(Path.Join(copy, "src", "Rig.Cli", "bin")));
+        Assert.False(Directory.Exists(Path.Join(copy, "src", "Rig.Cli", "obj")));
+        Assert.False(Directory.Exists(Path.Join(copy, "src", "Rig.Core", "bin")));
+        Assert.False(Directory.Exists(Path.Join(copy, "src", "Rig.Core", "obj")));
+        Assert.False(Directory.Exists(Path.Join(copy, "src", "Rig.Paket", "bin")));
+        Assert.False(Directory.Exists(Path.Join(copy, "src", "Rig.Paket", "obj")));
+        // Runtime assets and published outputs stay intact in both the copy and the macOS launch clone.
+        Assert.True(File.Exists(Path.Join(copy, "rig", "paket", "artifact.tmp")));
+        Assert.True(File.Exists(Path.Join(copy, "src", "Rig.Web", "templates", "index.html")));
+        Assert.True(File.Exists(Path.Join(copy, "src", "Rig.Paket", "Rig.Paket.csproj")));
+        Assert.True(File.Exists(Path.Join(copy, "config", "orca.json")));
+        Assert.True(File.Exists(Path.Join(copy, "desktop-manager", "workspace-plan.bundle.json")));
+        Assert.False(Directory.Exists(Path.Join(RuntimeManager.LaunchFolder(Root), "src", "Rig.Cli", "bin")));
+        Assert.True(File.Exists(Path.Join(RuntimeManager.LaunchFolder(Root), "src", "Rig.Web", "templates", "index.html")));
+    }
+
     private sealed class Tools(IProc system) : IProc
     {
         public List<ProcRequest> Calls { get; } = [];
 
         public Func<ProcRequest, bool>? Fails { get; init; }
+
+        public Action<ProcRequest>? OnRun { get; init; }
 
         public string FailureOutput { get; init; } = "Traceback: boom";
 
@@ -1255,6 +1327,7 @@ public sealed class RuntimeManagerTests : IDisposable
             }
 
             Calls.Add(request);
+            OnRun?.Invoke(request);
             return Fails?.Invoke(request) == true ? new Ran(1, FailureOutput, "") : new Ran(0, "", "");
         }
 

@@ -116,8 +116,7 @@ Windows-safe tests (the Windows jobs catch these, but write them right first tim
   repeating API calls.
 - **Workflow**: every change goes through a pull request, never a direct push to `main`. All required CI checks pass
   before merge. Merges are squash only (enforced in repo settings).
-- **C# gates**: `dotnet build` with analyzers and nullable on, `dotnet format --verify-no-changes`, the layer rules in
-  `tests/Rig.Architecture.Tests`, and the coverage floor ([testing.md](testing.md#the-c-coverage-floor)).
+- **C# gates**: `dotnet build -c Release` (or `-p:RigStrictBuild=true` in Debug) runs every analyzer, XML doc check and nullable rule with warnings as errors (matching CI `analyze`); local Debug builds skip build-time analyzers and XML doc generation (keeping live IDE analysis, nullable and compiler warnings-as-errors on) and prune foreign-OS native assets for a fast inner loop. Also `dotnet format --verify-no-changes`, the layer rules in `tests/Rig.Architecture.Tests`, and the coverage floor ([testing.md](testing.md#the-c-coverage-floor)).
 - **Ownership gate**: `tools/command-ownership` checks `config/command-ownership.json` against the C# command tree
   (see [The C# front door](#the-c-front-door)).
 - **LOC report** (report-only, never a gate):
