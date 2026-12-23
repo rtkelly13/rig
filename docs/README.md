@@ -11,7 +11,7 @@ and findings are in each CLI's `--help`; these guides hold what `--help` can't.
 | [repo-governance/](repo-governance/README.md) | GitHub-side conventions: required checks, rulesets, policy config, ls-lint, Vercel gating, org and apps |
 | [open-source/](open-source/README.md) | Running public repos: the expectations hub, OSS automation, review tooling, upstream bug reports |
 | [packages/](packages/README.md) | Publishing to npm and NuGet: package audit, trusted publishing, new-package runbooks |
-| [estate/](estate/README.md) | The clones on this machine: disk, worktrees, shelving, caches, Orca's sidebar |
+| [estate/](estate/README.md) | The clones on this machine: disk, worktrees, shelving, caches, Orca's sidebar, and the Beads state repo |
 | [git/](git/README.md) | Stacking, splitting, landing, waiting for a merge (`rig gh pr wait`) and conflict techniques |
 | [desktop-manager/](desktop-manager/README.md) | Windows workspace restore, runtime copies, work items, Chrome tabs |
 | [csharp-port/](csharp-port/README.md) | C# migration ownership, deprecation gate, rollout inventory and platform acceptance |

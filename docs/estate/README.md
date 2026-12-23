@@ -55,6 +55,9 @@ What the machine is lives in this machine's `rig.db` role row. `~/.rig/machine.j
 fallback, and it is where the factory GitHub App is named. See [Machine config](machine.md).
 `temp/.rig/` is the other `.rig` folder: disposable notes about one worktree.
 
+Factory working state is the private Beads database `rtkelly-labs/estate-memory`. See
+[Beads](beads.md).
+
 ## The commands
 
 | | | more |
