@@ -32,6 +32,8 @@ public sealed class BuildGateTests
     [InlineData("git commit -m 'fix: dotnet test && cargo build'")]
     [InlineData("echo \"unbalanced; dotnet build")]
     [InlineData("bash -lc 'echo dotnet build'")]
+    [InlineData("echo done\\; dotnet build")]
+    [InlineData("echo \"say \\\"hi\\\"; dotnet build\"")]
     [InlineData("uv run --project tools ruff check .")]
     public void Commands_that_are_not_builds_pass_without_a_slot(string command)
     {
@@ -59,6 +61,8 @@ public sealed class BuildGateTests
     [InlineData("echo \"$(dotnet build)\"")]
     [InlineData("echo \"built: `cargo build`\"")]
     [InlineData("x=$(dotnet test)")]
+    [InlineData("echo \"$( (dotnet build) )\"")]
+    [InlineData("echo \"say \\\"hi\\\"\"; dotnet build")]
     [InlineData("if true; then dotnet build; fi")]
     [InlineData("echo 'a' && dotnet build")]
     [InlineData("uv run --project tools pytest")]

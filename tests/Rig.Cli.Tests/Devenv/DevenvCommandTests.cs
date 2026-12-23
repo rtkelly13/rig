@@ -634,6 +634,9 @@ public sealed class DevenvCommandTests : IDisposable
     [Theory]
     [InlineData("""{"hooks":null}""", "$.hooks is null, expected an object")]
     [InlineData("""{"hooks":[]}""", "$.hooks is a list, expected an object")]
+    [InlineData("""{"hooks":"x"}""", "$.hooks is a string, expected an object")]
+    [InlineData("""{"hooks":1}""", "$.hooks is a number, expected an object")]
+    [InlineData("""{"hooks":true}""", "$.hooks is a boolean, expected an object")]
     [InlineData("""{"hooks":{"PreToolUse":{}}}""", "$.hooks.PreToolUse is an object, expected a list")]
     public async Task A_codex_hooks_file_of_the_wrong_shape_fails_and_is_left_alone(string content, string problem)
     {
@@ -647,6 +650,44 @@ public sealed class DevenvCommandTests : IDisposable
         Assert.Equal($"! {hooks}: {problem}; fix it by hand, then re-run.\n", error);
         Assert.Equal(content, await File.ReadAllTextAsync(hooks, TestContext.Current.CancellationToken));
         Assert.False(File.Exists(BuildGateHarnesses.CodexScriptPath(_home.Path)));
+    }
+
+    [Fact]
+    public async Task An_unreadable_codex_hooks_file_fails_and_is_left_alone()
+    {
+        var hooks = _home.File(".codex/hooks.json");
+        await File.WriteAllTextAsync(hooks, "not json", TestContext.Current.CancellationToken);
+
+        var (code, _, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal((1, $"! {hooks} is not a readable JSON object; fix it by hand, then re-run.\n"), (code, error));
+        Assert.Equal("not json", await File.ReadAllTextAsync(hooks, TestContext.Current.CancellationToken));
+        Assert.False(File.Exists(BuildGateHarnesses.CodexScriptPath(_home.Path)));
+    }
+
+    [Fact]
+    public async Task A_gate_script_that_cannot_be_installed_leaves_the_hooks_unwired()
+    {
+        var script = _home.Folder(Path.GetRelativePath(_home.Path, BuildGateHarnesses.CodexScriptPath(_home.Path)));
+
+        var (code, output, error) = await InvokeAsync(null, ["codex"]);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith($"Failed to install {script}: ", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("approve the build-gate hook", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(BuildGateHarnesses.CodexHooksPath(_home.Path)));
+    }
+
+    [Fact]
+    public async Task A_failed_agy_context_write_stops_before_the_gate()
+    {
+        _ = _home.Folder($".gemini/GEMINI.md.{Environment.ProcessId}.tmp");
+
+        var (code, _, error) = await InvokeAsync(null, ["agy"]);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith("Failed to write AGY global context: ", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(BuildGateHarnesses.AgyHooksPath(_home.Path)));
     }
 
     [Fact]

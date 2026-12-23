@@ -447,7 +447,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
                 // JSONC carries comments a plain JSON merge would drop, and the projection would fail on them.
                 // Leave the file to its author and point at the manual step instead of reporting a failure.
                 output.WriteLine($"! Skipping {path}: it has comments, so its defaults and estate policy are left for you to apply by hand");
-                return WireGate("OpenCode", dryRun, Path.Join(home, ".config", "opencode"), BuildGateHarnesses.OpencodeFiles(home), null, null);
+                return WireGate("OpenCode", dryRun, BuildGateHarnesses.OpencodeFiles(home), null, null);
             }
 
             error.WriteLine($"! {path} is not a readable JSON object; fix it by hand, then re-run.");
@@ -473,7 +473,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
             output.WriteLine($"✓ Configured OpenCode default settings at {path}");
         }
 
-        var gate = WireGate("OpenCode", dryRun, Path.Join(home, ".config", "opencode"), BuildGateHarnesses.OpencodeFiles(home), null, null, creates: merged is not null);
+        var gate = WireGate("OpenCode", dryRun, BuildGateHarnesses.OpencodeFiles(home), null, null);
         return gate == 0 ? Project("opencode", dryRun, home) : 1;
     }
 
@@ -483,8 +483,8 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var script = BuildGateHarnesses.CodexScriptPath(home);
         var config = BuildGateHarnesses.CodexHooksPath(home);
         var wired = SettingsFile.Load(config) is { } hooks && BuildGateHarnesses.CodexState(hooks, script) != HookScriptState.NotWired;
-        var result = WireGate("Codex", dryRun, Path.Join(home, ".codex"), [new GateFile(script, BuildGateHook.Hook.Bundled)], config, hooks => BuildGateHarnesses.MergeCodex(hooks, GateCommand(script)), creates: true);
-        if (result == 0 && !wired && !dryRun && Directory.Exists(Path.Join(home, ".codex")))
+        var result = WireGate("Codex", dryRun, [new GateFile(script, BuildGateHook.Hook.Bundled)], config, hooks => BuildGateHarnesses.MergeCodex(hooks, GateCommand(script)));
+        if (result == 0 && !wired && !dryRun)
         {
             output.WriteLine("Codex skips a new hook until it is approved: start codex and approve the build-gate hook when it asks.");
         }
@@ -493,16 +493,10 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
     }
 
     // Installs the gate's files, scripts before the config that runs them so a hook never points at nothing, then merges
-    // the config; 1 when the config is unreadable or a write fails. A harness whose folder is absent is not set up here,
-    // unless an earlier step of this run creates it (creates), which a dry run only plans.
-    private int WireGate(string harness, bool dryRun, string folder, IReadOnlyList<GateFile> files, string? config, Func<JsonObject, IReadOnlyList<string>>? merge, bool creates = false)
+    // the config; 1 when the config is unreadable or a write fails. The harness's own folder need not exist: the step
+    // before this one writes its config or context there, which a dry run only plans.
+    private int WireGate(string harness, bool dryRun, IReadOnlyList<GateFile> files, string? config, Func<JsonObject, IReadOnlyList<string>>? merge)
     {
-        if (!Directory.Exists(folder) && !creates)
-        {
-            output.WriteLine($"{harness} is not set up here ({folder} is missing), so the build gate is skipped");
-            return 0;
-        }
-
         var stale = files.Where(file => !file.Source.Current(file.Path)).ToList();
         JsonObject? settings = null;
         IReadOnlyList<string> changes = [];
@@ -569,11 +563,9 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         return WireGate(
             "Antigravity",
             dryRun,
-            Path.Join(home, ".gemini"),
             [new GateFile(script, BuildGateHook.Hook.Bundled)],
             BuildGateHarnesses.AgyHooksPath(home),
-            hooks => BuildGateHarnesses.MergeAgy(hooks, GateCommand(script)),
-            creates: true);
+            hooks => BuildGateHarnesses.MergeAgy(hooks, GateCommand(script)));
     }
 
     // Codex: the global context in ~/.codex/AGENTS.md, the estate command policy in ~/.codex/rules/, then the build gate.
