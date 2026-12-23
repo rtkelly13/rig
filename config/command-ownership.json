@@ -123,6 +123,7 @@
     {"Id": "cs:devenv codex","Capability": "devenv codex","Owner": "cs:devenv codex","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:devenv doctor","Capability": "devenv doctor","Owner": "cs:devenv doctor","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:devenv estate-rules","Capability": "devenv estate-rules","Owner": "cs:devenv estate-rules","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:devenv exclusions","Capability": "devenv exclusions","Owner": "cs:devenv exclusions","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:devenv fonts","Capability": "devenv fonts","Owner": "cs:devenv fonts","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:devenv gh","Capability": "devenv gh","Owner": "cs:devenv gh","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:devenv git","Capability": "devenv git","Owner": "cs:devenv git","Platforms": ["linux","macos","windows"],"AliasTo": null},
