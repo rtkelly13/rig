@@ -28,7 +28,7 @@ public static class TabTriageLedger
                 continue;
             }
 
-            var key = string.IsNullOrEmpty(tab.NormalizedUrl) ? UrlNormalization.TryNormalize(tab.Url) : tab.NormalizedUrl;
+            var key = string.IsNullOrEmpty(tab.NormalizedUrl) ? UrlNormalization.TryNormalizeWithPort(tab.Url) : tab.NormalizedUrl;
             if (key.Length == 0 || !UrlNormalization.IsHttp(key) || !seen.Add(key))
             {
                 continue;
@@ -48,20 +48,23 @@ public static class TabTriageLedger
         return builder.ToString();
     }
 
-    /// <summary>Writes the rendered TSV to <paramref name="path"/>, creating parent folders if needed.</summary>
+    /// <summary>Atomically writes the rendered TSV to <paramref name="path"/>, creating parent folders if needed.</summary>
     public static int WriteTsv(string path, IEnumerable<TriagedTab> tabs, DateTimeOffset now)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(tabs);
         var list = tabs.ToList();
         var content = RenderTsv(list, now);
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        var fullPath = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory))
         {
             _ = Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var tempPath = $"{fullPath}.{Guid.NewGuid().ToString("N")[..8]}.tmp";
+        File.WriteAllText(tempPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Move(tempPath, fullPath, overwrite: true);
         return content.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length - 1;
     }
 

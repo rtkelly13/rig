@@ -89,8 +89,8 @@ internal sealed class TriageCommand(ICliHandler<TriageCommand> handler)
             [CliOption(Name = "--export", Required = false, Description = "Write a vault-triage-compatible TSV ledger to this path.")]
             public string? ExportPath { get; set; }
 
-            /// <summary>Write the TSV ledger to the default temp/triage/chrome-vault-candidates.tsv path.</summary>
-            [CliOption(Name = "--write", Required = false, Description = "Write the TSV ledger to the default temp/triage/chrome-vault-candidates.tsv path.")]
+            /// <summary>Publish candidates to the standard ~/.rig/feeds/tab-triage/ feed (outbox.ndjson, queued.json, vault-candidates.tsv).</summary>
+            [CliOption(Name = "--write", Required = false, Description = "Publish candidates to ~/.rig/feeds/tab-triage/ (outbox.ndjson, queued.json, vault-candidates.tsv).")]
             public bool WriteDefault { get; set; }
 
             /// <summary>Only include tabs already explicitly queued for the vault.</summary>

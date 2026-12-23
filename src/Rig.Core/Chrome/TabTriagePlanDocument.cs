@@ -133,7 +133,11 @@ public sealed record TabPlanApplyResult(
     [property: JsonPropertyName("failed")] int Failed,
     [property: JsonPropertyName("ledger_path")] string? LedgerPath,
     [property: JsonPropertyName("ledger_rows")] int LedgerRows,
-    [property: JsonPropertyName("outcomes")] IReadOnlyList<TabPlanApplyOutcome> Outcomes)
+    [property: JsonPropertyName("outcomes")] IReadOnlyList<TabPlanApplyOutcome> Outcomes,
+    [property: JsonPropertyName("feed_dir")] string? FeedDir = null,
+    [property: JsonPropertyName("outbox_path")] string? OutboxPath = null,
+    [property: JsonPropertyName("snapshot_path")] string? SnapshotPath = null,
+    [property: JsonPropertyName("outbox_events_appended")] int OutboxEventsAppended = 0)
 {
     /// <summary>Whether any action failed or was refused.</summary>
     [JsonIgnore]

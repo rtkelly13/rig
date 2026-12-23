@@ -567,4 +567,76 @@ public sealed class TabTriageTests : IDisposable
         Assert.NotNull(afterEmpty.LastRefreshedAt);
         Assert.Contains("04:00:00", afterEmpty.LastRefreshedAt, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Decoupled_feed_publishes_outbox_ndjson_atomic_snapshot_and_tsv_under_standard_rig_home()
+    {
+        // Standard cross-platform ~/.rig/feeds/tab-triage path + RIG_FEEDS_DIR override.
+        var defaultDir = TabTriageFeed.DefaultDirectory("/home/example");
+        Assert.Equal(Path.Join("/home/example", ".rig", "feeds", "tab-triage"), defaultDir);
+        Assert.Equal(Path.Join("/custom/feeds", "tab-triage"), TabTriageFeed.DefaultDirectory("/home/example", "/custom/feeds"));
+
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 23, 5, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig-feed.db");
+        var feedDir = TabTriageFeed.DefaultDirectory(_temp.Path);
+        var ledgerPath = TabTriageFeed.DefaultLedgerPath(feedDir);
+        var actions = new FakeChromeTabActions();
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Preview hosting | Vizzly Docs", Loaded: true, Mb: 80, Url: "https://docs.vizzly.dev/features/preview-hosting/?utm_source=test"));
+
+        var session = new ChromeSession(
+            () => browser.Windows,
+            actions,
+            new FakeChromeGroupActions(),
+            new FakeChromeSavedGroupActions(),
+            new NoChromeDesktops(),
+            () => 1000,
+            new FakePresence(),
+            static (_, _) => new Dictionary<string, string>());
+
+        var service = new TabTriageService(
+            new TabTriageStore(dbPath, clock),
+            new TabTriagePorts(
+                () => session,
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock,
+                feedDir));
+
+        // Queue and close via plan apply -> writes outbox.ndjson, queued.json, and vault-candidates.tsv.
+        var plan = TabTriagePlanCodec.Parse("""
+            [{"url":"https://docs.vizzly.dev/features/preview-hosting/?utm_source=test","action":"vault_queue_and_close","suggested_folder":"Resources/Engineering/Frontend/","note":"Worth reading"}]
+            """);
+        var applied = await service.ApplyPlanAsync(plan, dryRun: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(feedDir, applied.FeedDir);
+        Assert.Equal(TabTriageFeed.OutboxPath(feedDir), applied.OutboxPath);
+        Assert.Equal(TabTriageFeed.SnapshotPath(feedDir), applied.SnapshotPath);
+        Assert.Equal(ledgerPath, applied.LedgerPath);
+        Assert.Equal(1, applied.OutboxEventsAppended);
+
+        var outboxEvents = TabTriageFeed.ReadOutbox(applied.OutboxPath!);
+        Assert.Single(outboxEvents);
+        Assert.Equal(TabTriageFeed.EventSchema, outboxEvents[0].Schema);
+        Assert.Equal("tab.queued", outboxEvents[0].EventType);
+        Assert.Equal("https://docs.vizzly.dev/features/preview-hosting/", outboxEvents[0].Url);
+        Assert.Equal("tab-triage:https://docs.vizzly.dev/features/preview-hosting", outboxEvents[0].IdempotencyKey);
+        Assert.Equal("Resources/Engineering/Frontend/", outboxEvents[0].SuggestedFolder);
+        Assert.Equal("Worth reading", outboxEvents[0].Note);
+        Assert.True(outboxEvents[0].ClosedInBrowser);
+
+        // Atomic JSON snapshot exists and matches schema.
+        var snapshotJson = await File.ReadAllTextAsync(applied.SnapshotPath!, TestContext.Current.CancellationToken);
+        Assert.Contains(TabTriageFeed.SnapshotSchema, snapshotJson, StringComparison.Ordinal);
+        Assert.Contains("https://docs.vizzly.dev/features/preview-hosting/", snapshotJson, StringComparison.Ordinal);
+
+        // Re-publishing unchanged state is idempotent on outbox.ndjson (no duplicate spam).
+        var republished = service.PublishFeed(queuedOnly: true);
+        Assert.Equal(1, republished.SnapshotCount);
+        Assert.Equal(0, republished.EventsAppended);
+        Assert.Single(TabTriageFeed.ReadOutbox(applied.OutboxPath!));
+    }
 }

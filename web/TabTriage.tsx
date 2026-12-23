@@ -79,6 +79,9 @@ interface TabTriageResponse {
   summary: TabSummary;
   last_refreshed_at: string | null;
   ledger_path: string;
+  feed_dir?: string;
+  outbox_path?: string;
+  snapshot_path?: string;
   chrome_available: boolean;
   notice: string | null;
   closed_count: number;
@@ -765,8 +768,8 @@ export function TabTriage({ route }: { route: Route }) {
 
         {ledgerTsv ? (
           <Card
-            title="Obsidian vault capture ledger (vault-triage TSV)"
-            description={`Written to ${data?.ledger_path || 'temp/triage/chrome-vault-candidates.tsv'}. Hand this ledger to the vault-triage skill to promote keepers into Obsidian.`}
+            title="Published tab triage feed"
+            description={`Published to ${data?.feed_dir || '~/.rig/feeds/tab-triage'} (outbox.ndjson, queued.json, ${data?.ledger_path || 'vault-candidates.tsv'}).`}
             accent="info"
           >
             <CodeBlock copyable>{ledgerTsv}</CodeBlock>

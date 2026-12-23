@@ -10,7 +10,7 @@ one file.
 
 | Folder | Holds | Deleting it |
 |---|---|---|
-| `~/.rig/` | What this machine is. One file per concern, kept. | Loses the machine's own settings |
+| `~/.rig/` | Machine-wide rig state on all platforms: `machine.json` and decoupled publish feeds under `~/.rig/feeds/` (for example `~/.rig/feeds/tab-triage/`). | Loses machine settings and local published feeds |
 | `<worktree>/temp/.rig/` | Notes about that worktree, such as wrap-up history | Loses history only. It is meant to be disposable |
 
 `~/.workspace/config.json` stays the place for settings that differ by machine but are not this

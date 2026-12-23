@@ -144,11 +144,13 @@ internal static class TabTriageRoutes
             var request = OpsJson.Read<TabExportRequest>(body);
             var idleMinutes = ValidateIdle(request.IdleMinutes ?? 60);
             var snapshot = service.ReadSnapshot(idleMinutes);
-            var (path, rows) = service.ExportVaultLedger(snapshot.Tabs, queuedOnly: request.QueuedOnly ?? false);
-            var tsv = File.Exists(path)
-                ? await File.ReadAllTextAsync(path, context.RequestAborted).ConfigureAwait(false)
+            var published = service.PublishFeed(snapshot.Tabs, queuedOnly: request.QueuedOnly ?? false);
+            var tsv = File.Exists(published.LedgerPath)
+                ? await File.ReadAllTextAsync(published.LedgerPath, context.RequestAborted).ConfigureAwait(false)
                 : string.Empty;
-            var notice = string.Create(CultureInfo.InvariantCulture, $"Exported {rows} Obsidian vault candidate(s) to {path}.");
+            var notice = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Published {published.SnapshotCount} candidate(s) to {published.Directory} ({published.EventsAppended} new outbox event(s)).");
             return OpsJson.Ok(context, ToAnswer(snapshot, service, notice: notice, ledgerTsv: tsv));
         })));
 
@@ -191,6 +193,9 @@ internal static class TabTriageRoutes
             Summary: snapshot.Summary,
             LastRefreshedAt: snapshot.LastRefreshedAt,
             LedgerPath: service.LedgerPath,
+            FeedDir: service.FeedDirectory,
+            OutboxPath: service.OutboxPath,
+            SnapshotPath: service.SnapshotPath,
             ChromeAvailable: service.ChromeAvailable,
             Notice: notice,
             ClosedCount: closedCount,
@@ -312,6 +317,9 @@ public sealed record TabTriageAnswer(
     TabTriageSummary Summary,
     string? LastRefreshedAt,
     string LedgerPath,
+    string FeedDir,
+    string OutboxPath,
+    string SnapshotPath,
     bool ChromeAvailable,
     string? Notice,
     int ClosedCount,
