@@ -133,7 +133,8 @@ internal static class Program
             Console.In,
             layout.ForHome,
             AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
-            Path.Join(AppData.Current(), "rig.db"));
+            Path.Join(AppData.Current(), "rig.db"),
+            Environment.GetEnvironmentVariable("XDG_DATA_HOME"));
         var github = new GhApi(proc);
         Gh.OriginReader origin = async _ => RepoSlug.FromRemote(await git.OutAsync(null, "remote", "get-url", "origin").ConfigureAwait(false));
         var servicePlatform = exportWindowsTree || (!exportTree && OperatingSystem.IsWindows())

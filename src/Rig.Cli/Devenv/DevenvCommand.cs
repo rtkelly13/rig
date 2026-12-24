@@ -27,7 +27,9 @@ namespace Rig.Cli.Devenv;
 /// <param name="Layouts"></param>
 /// <param name="WorkspaceConfig">This machine's <c>~/.workspace/config.json</c>. <c>role</c> and the factory app are read from <c>~/.rig/machine.json</c> first; this file supplies a value that file does not state.</param>
 /// <param name="RoleDb">This machine's <c>rig.db</c>. A <c>machine_role</c> row for its own id wins over the JSON files.</param>
-internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, string Checkout, string CodeRoot, string? Shell, Func<string, string?> Find, string? ConfigHome = null, bool MacOS = false, string? WorkingDirectory = null, string? LocalAppData = null, TextReader? Input = null, Func<string, EstateLayout>? Layouts = null, string? WorkspaceConfig = null, string? RoleDb = null)
+/// <param name="XdgDataHome">The <c>XDG_DATA_HOME</c> variable, used when locating per-user app data folders.</param>
+/// <param name="ExclusionsPort">Optional test seam for <c>rig devenv exclusions</c>; null uses <see cref="SystemChurnExclusionPort"/>.</param>
+internal sealed record DevenvHost(string Home, string PolicyPath, bool Windows, string Checkout, string CodeRoot, string? Shell, Func<string, string?> Find, string? ConfigHome = null, bool MacOS = false, string? WorkingDirectory = null, string? LocalAppData = null, TextReader? Input = null, Func<string, EstateLayout>? Layouts = null, string? WorkspaceConfig = null, string? RoleDb = null, string? XdgDataHome = null, IChurnExclusionPort? ExclusionsPort = null)
 {
     /// <summary>The estate layout for <paramref name="home"/>, which a command's <c>--home</c> may point elsewhere.</summary>
     public EstateLayout LayoutFor(string home) => (Layouts ?? EstateLayout.Isolated)(home);
@@ -87,7 +89,7 @@ internal sealed class DevenvCommand(DevenvHost host, ObsidianPlugins plugins, Ne
         var fontsCommand = new Command("fonts", "Download and install the developer Nerd Fonts (JetBrainsMono, CascadiaCode, FiraCode).") { dryRun, home, fontsCheck };
         fontsCommand.SetAction((parsed, cancellationToken) =>
             FontsAsync(parsed.GetValue(dryRun), parsed.GetValue(fontsCheck), NerdFonts.Folder(parsed.GetValue(home)!, host.Windows, host.MacOS), cancellationToken));
-        var group = new Command("devenv", Description) { new DoctorCommand(host, proc, TimeProvider.System, output).Build(), launcher, agents, agy, claude, codex, rules, fontsCommand, gh, obsidian, opencode };
+        var group = new Command("devenv", Description) { new DoctorCommand(host, proc, TimeProvider.System, output).Build(), launcher, agents, agy, claude, codex, rules, ExclusionsHandler.Build(host, proc, output, error), fontsCommand, gh, obsidian, opencode };
         foreach (var command in new SetupCommand(host, output, error).Build(dryRun, home).Concat(new ToolsCommands(host, proc, output, error).Build(dryRun, home)).Concat(new GitTerminalCommands(host, proc, output, error).Build(dryRun, home)))
         {
             group.Subcommands.Add(command);
