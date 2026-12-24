@@ -24,11 +24,11 @@ internal sealed record ChromeTabsDriver(Func<ChromeSession> Open, IGitHubApi Git
     /// The owners declared in <paramref name="registry"/>, or none when it cannot be read, as <c>_url_owners</c> does.
     /// A malformed declaration still throws.
     /// </summary>
-    public static UrlOwners LoadOwners(string registry)
+    public static UrlOwners LoadOwners(string registry, string? overlayRegistry = null)
     {
         try
         {
-            return UrlOwners.Load(registry);
+            return UrlOwners.Load(registry, overlayRegistry);
         }
         catch (IOException)
         {

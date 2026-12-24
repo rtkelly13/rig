@@ -80,27 +80,332 @@ public sealed class RepoPolicies
     public IReadOnlyList<PolicyProfile> Profiles { get; private init; } = [];
 
     /// <summary>
-    /// The policy in <paramref name="path"/>. A missing or unparseable file requires nothing; a file of the wrong
-    /// shape throws <see cref="InvalidDataException"/>, since falling back would silently drop protections.
+    /// The policy in <paramref name="path"/>, optionally overlaid with <paramref name="overlayPath"/>.
+    /// A missing or unparseable base file requires nothing; a file of the wrong shape throws
+    /// <see cref="InvalidDataException"/>, since falling back would silently drop protections.
+    /// When <paramref name="overlayPath"/> exists, any JSON or schema error in it throws
+    /// <see cref="InvalidDataException"/> so a broken private policy is never silently ignored.
     /// </summary>
-    public static RepoPolicies Load(string path)
+    public static RepoPolicies Load(string path, string? overlayPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        RepoPoliciesConfig file;
+        RepoPoliciesConfig? baseConfig;
         try
         {
-            file = ConfigLoader.Load(path, EstateConfigJsonContext.Default.RepoPoliciesConfig);
+            baseConfig = ConfigLoader.Load(path, EstateConfigJsonContext.Default.RepoPoliciesConfig);
         }
         catch (ConfigLoadException e) when (e.Kind is ConfigLoadError.MissingFile or ConfigLoadError.InvalidJson)
         {
-            return Empty;
+            baseConfig = null;
         }
         catch (ConfigLoadException e)
         {
             throw new InvalidDataException(e.Message, e);
         }
 
-        return Parse(file, path);
+        if (string.IsNullOrWhiteSpace(overlayPath) || !File.Exists(overlayPath))
+        {
+            return baseConfig is null ? Empty : Parse(baseConfig, path);
+        }
+
+        RepoPoliciesConfig overlayConfig;
+        try
+        {
+            overlayConfig = ConfigLoader.Load(overlayPath, EstateConfigJsonContext.Default.RepoPoliciesConfig);
+        }
+        catch (ConfigLoadException e)
+        {
+            throw new InvalidDataException(e.Message, e);
+        }
+
+        return Parse(baseConfig is null ? overlayConfig : Merge(baseConfig, overlayConfig), baseConfig is null ? overlayPath : $"{path} + {overlayPath}");
+    }
+
+    /// <summary>
+    /// Combines <paramref name="baseConfig"/> with <paramref name="overlay"/>: non-null fields in
+    /// <paramref name="overlay"/> replace those in <paramref name="baseConfig"/>, same-named profiles union their
+    /// <c>repos</c>, a repo that <paramref name="overlay"/> puts in a profile leaves every other one, and same-slug GitHub Apps merge accounts and union <c>disallow_repos</c>.
+    /// </summary>
+    public static RepoPoliciesConfig Merge(RepoPoliciesConfig baseConfig, RepoPoliciesConfig overlay)
+    {
+        ArgumentNullException.ThrowIfNull(baseConfig);
+        ArgumentNullException.ThrowIfNull(overlay);
+        return new RepoPoliciesConfig
+        {
+            Schema = overlay.Schema ?? baseConfig.Schema,
+            Name = overlay.Name ?? baseConfig.Name,
+            Version = overlay.Version ?? baseConfig.Version,
+            Defaults = MergeLayer(baseConfig.Defaults, overlay.Defaults),
+            Profiles = MergeProfiles(WithoutMoved(baseConfig.Profiles, overlay.Profiles), overlay.Profiles),
+            OwnerProfiles = MergeOwnerProfiles(baseConfig.OwnerProfiles, overlay.OwnerProfiles),
+            RepoOverrides = MergeOverrides(baseConfig.RepoOverrides, overlay.RepoOverrides),
+            LanguagePresets = MergeMaps(baseConfig.LanguagePresets, overlay.LanguagePresets),
+            GithubApps = MergeApps(baseConfig.GithubApps, overlay.GithubApps),
+        };
+    }
+
+    private static PolicyLayerConfig? MergeLayer(PolicyLayerConfig? baseLayer, PolicyLayerConfig? overLayer)
+    {
+        if (baseLayer is null)
+        {
+            return overLayer;
+        }
+
+        if (overLayer is null)
+        {
+            return baseLayer;
+        }
+
+        return new PolicyLayerConfig
+        {
+            Languages = overLayer.Languages ?? baseLayer.Languages,
+            GitignoreEntries = overLayer.GitignoreEntries ?? baseLayer.GitignoreEntries,
+            AgentsMdHygiene = overLayer.AgentsMdHygiene ?? baseLayer.AgentsMdHygiene,
+            RepoSelection = overLayer.RepoSelection ?? baseLayer.RepoSelection,
+            AllowedOwners = overLayer.AllowedOwners ?? baseLayer.AllowedOwners,
+            ExpectedOwner = overLayer.ExpectedOwner.ValueKind != JsonValueKind.Undefined ? overLayer.ExpectedOwner : baseLayer.ExpectedOwner,
+            ExpectedBaseBranch = overLayer.ExpectedBaseBranch ?? baseLayer.ExpectedBaseBranch,
+            RepoSettings = overLayer.RepoSettings ?? baseLayer.RepoSettings,
+            Labels = overLayer.Labels ?? baseLayer.Labels,
+            Environments = overLayer.Environments ?? baseLayer.Environments,
+            RequiredChecks = overLayer.RequiredChecks ?? baseLayer.RequiredChecks,
+            Pages = overLayer.Pages ?? baseLayer.Pages,
+            CopyrightHolder = overLayer.CopyrightHolder ?? baseLayer.CopyrightHolder,
+            ContactEmail = overLayer.ContactEmail ?? baseLayer.ContactEmail,
+            License = overLayer.License ?? baseLayer.License,
+            BranchCleanup = overLayer.BranchCleanup ?? baseLayer.BranchCleanup,
+            ScriptBan = overLayer.ScriptBan ?? baseLayer.ScriptBan,
+            Vercel = overLayer.Vercel ?? baseLayer.Vercel,
+        };
+    }
+
+    // A repo follows the first profile that lists it, so one the overlay lists must not still be in another of the base's.
+    private static OrderedDictionary<string, PolicyProfileConfig>? WithoutMoved(
+        IReadOnlyDictionary<string, PolicyProfileConfig>? baseProfiles,
+        IReadOnlyDictionary<string, PolicyProfileConfig>? overProfiles)
+    {
+        if (baseProfiles is null)
+        {
+            return null;
+        }
+
+        var claimed = Map(overProfiles).SelectMany(pair => pair.Value.Repos ?? []).Select(BareName).ToHashSet(StringComparer.Ordinal);
+        return new(
+            baseProfiles.Select(pair => KeyValuePair.Create(
+                pair.Key,
+                pair.Value with { Repos = pair.Value.Repos is { } repos ? [.. repos.Where(repo => !claimed.Contains(BareName(repo)))] : null })),
+            StringComparer.Ordinal);
+    }
+
+    private static OrderedDictionary<string, PolicyProfileConfig>? MergeProfiles(
+        IReadOnlyDictionary<string, PolicyProfileConfig>? baseProfiles,
+        IReadOnlyDictionary<string, PolicyProfileConfig>? overProfiles)
+    {
+        if (baseProfiles is null && overProfiles is null)
+        {
+            return null;
+        }
+
+        var merged = new OrderedDictionary<string, PolicyProfileConfig>(StringComparer.Ordinal);
+        foreach (var (name, profile) in Map(baseProfiles))
+        {
+            merged[name] = profile;
+        }
+
+        foreach (var (name, over) in Map(overProfiles))
+        {
+            if (merged.TryGetValue(name, out var existing))
+            {
+                var layer = MergeLayer(existing, over)!;
+                merged[name] = new PolicyProfileConfig
+                {
+                    Languages = layer.Languages,
+                    GitignoreEntries = layer.GitignoreEntries,
+                    AgentsMdHygiene = layer.AgentsMdHygiene,
+                    RepoSelection = layer.RepoSelection,
+                    AllowedOwners = layer.AllowedOwners,
+                    ExpectedOwner = layer.ExpectedOwner,
+                    ExpectedBaseBranch = layer.ExpectedBaseBranch,
+                    RepoSettings = layer.RepoSettings,
+                    Labels = layer.Labels,
+                    Environments = layer.Environments,
+                    RequiredChecks = layer.RequiredChecks,
+                    Pages = layer.Pages,
+                    CopyrightHolder = layer.CopyrightHolder,
+                    ContactEmail = layer.ContactEmail,
+                    License = layer.License,
+                    BranchCleanup = layer.BranchCleanup,
+                    ScriptBan = layer.ScriptBan,
+                    Vercel = layer.Vercel,
+                    Repos = UnionNames(existing.Repos, over.Repos, BareName),
+                    Policies = over.Policies ?? existing.Policies,
+                };
+            }
+            else
+            {
+                merged[name] = over;
+            }
+        }
+
+        return merged;
+    }
+
+    private static OrderedDictionary<string, string>? MergeOwnerProfiles(
+        IReadOnlyDictionary<string, string>? baseOwners,
+        IReadOnlyDictionary<string, string>? overOwners)
+    {
+        if (baseOwners is null && overOwners is null)
+        {
+            return null;
+        }
+
+        var merged = new OrderedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (owner, profile) in Map(baseOwners))
+        {
+            merged[owner] = profile;
+        }
+
+        foreach (var (owner, profile) in Map(overOwners))
+        {
+            merged[owner] = profile;
+        }
+
+        return merged;
+    }
+
+    private static OrderedDictionary<string, PolicyLayerConfig>? MergeOverrides(
+        IReadOnlyDictionary<string, PolicyLayerConfig>? baseOverrides,
+        IReadOnlyDictionary<string, PolicyLayerConfig>? overOverrides)
+    {
+        if (baseOverrides is null && overOverrides is null)
+        {
+            return null;
+        }
+
+        var merged = new OrderedDictionary<string, PolicyLayerConfig>(StringComparer.Ordinal);
+        foreach (var (name, layer) in Map(baseOverrides))
+        {
+            merged[name] = layer;
+        }
+
+        foreach (var (name, over) in Map(overOverrides))
+        {
+            var bare = BareName(name);
+            var existingKey = merged.Keys.FirstOrDefault(key => BareName(key) == bare);
+            merged[existingKey ?? name] = existingKey is not null ? MergeLayer(merged[existingKey], over)! : over;
+        }
+
+        return merged;
+    }
+
+    private static OrderedDictionary<string, TValue>? MergeMaps<TValue>(
+        IReadOnlyDictionary<string, TValue>? baseMap,
+        IReadOnlyDictionary<string, TValue>? overMap)
+    {
+        if (baseMap is null && overMap is null)
+        {
+            return null;
+        }
+
+        var merged = new OrderedDictionary<string, TValue>(StringComparer.Ordinal);
+        foreach (var (key, value) in Map(baseMap))
+        {
+            merged[key] = value;
+        }
+
+        foreach (var (key, value) in Map(overMap))
+        {
+            merged[key] = value;
+        }
+
+        return merged;
+    }
+
+    private static OrderedDictionary<string, GithubAppConfig>? MergeApps(
+        IReadOnlyDictionary<string, GithubAppConfig>? baseApps,
+        IReadOnlyDictionary<string, GithubAppConfig>? overApps)
+    {
+        if (baseApps is null && overApps is null)
+        {
+            return null;
+        }
+
+        var merged = new OrderedDictionary<string, GithubAppConfig>(StringComparer.Ordinal);
+        foreach (var (slug, app) in Map(baseApps))
+        {
+            merged[slug] = app;
+        }
+
+        foreach (var (slug, over) in Map(overApps))
+        {
+            if (merged.TryGetValue(slug, out var existing))
+            {
+                var accounts = new OrderedDictionary<string, GithubAppAccountConfig>(StringComparer.Ordinal);
+                foreach (var (account, cfg) in Map(existing.Accounts))
+                {
+                    accounts[account] = cfg;
+                }
+
+                foreach (var (account, overCfg) in Map(over.Accounts))
+                {
+                    if (accounts.TryGetValue(account, out var baseCfg))
+                    {
+                        var baseDisallow = baseCfg.DisallowRepos is { Count: > 0 } named ? named : baseCfg.ExcludeRepos;
+                        var overDisallow = overCfg.DisallowRepos is { Count: > 0 } overNamed ? overNamed : overCfg.ExcludeRepos;
+                        accounts[account] = new GithubAppAccountConfig
+                        {
+                            Required = overCfg.Required ?? baseCfg.Required,
+                            Repos = overCfg.Repos ?? baseCfg.Repos,
+                            AllRepos = overCfg.AllRepos ?? baseCfg.AllRepos,
+                            DisallowRepos = UnionNames(baseDisallow, overDisallow, static name => name),
+                        };
+                    }
+                    else
+                    {
+                        accounts[account] = overCfg;
+                    }
+                }
+
+                merged[slug] = new GithubAppConfig
+                {
+                    Name = over.Name ?? existing.Name,
+                    InstallPage = over.InstallPage ?? existing.InstallPage,
+                    ConfigTemplate = over.ConfigTemplate ?? existing.ConfigTemplate,
+                    Accounts = accounts,
+                };
+            }
+            else
+            {
+                merged[slug] = over;
+            }
+        }
+
+        return merged;
+    }
+
+    private static IReadOnlyList<string>? UnionNames(IReadOnlyList<string>? first, IReadOnlyList<string>? second, Func<string, string> keyOf)
+    {
+        if (first is null)
+        {
+            return second;
+        }
+
+        if (second is null)
+        {
+            return first;
+        }
+
+        var combined = new List<string>(first.Count + second.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in first.Concat(second))
+        {
+            if (seen.Add(keyOf(item)))
+            {
+                combined.Add(item);
+            }
+        }
+
+        return combined;
     }
 
     /// <summary>The policy in <paramref name="json"/>; <paramref name="source"/> names it in errors.</summary>

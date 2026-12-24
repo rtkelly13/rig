@@ -17,10 +17,16 @@ public sealed record EstateScopes(IReadOnlyList<string> Owners, IReadOnlyList<st
 
     /// <summary>
     /// The scopes in <paramref name="path"/>; empty when the file is missing. A file that is present but malformed
-    /// throws: it is tracked, so that is a mistake to fix.
+    /// throws: it is tracked, so that is a mistake to fix. When <paramref name="overlayPath"/> exists it is read instead
+    /// of <paramref name="path"/>: who the estate belongs to is one answer, not two lists added together.
     /// </summary>
-    public static EstateScopes Load(string path)
+    public static EstateScopes Load(string path, string? overlayPath = null)
     {
+        if (File.Exists(overlayPath))
+        {
+            return Load(overlayPath);
+        }
+
         if (!File.Exists(path))
         {
             return new([], []);
@@ -29,6 +35,10 @@ public sealed record EstateScopes(IReadOnlyList<string> Owners, IReadOnlyList<st
         var config = ConfigLoader.Load(path, EstateConfigJsonContext.Default.EstateScopesConfig);
         return new(Names(config.Personal?.Owners, path), Names(config.Personal?.Orgs, path));
     }
+
+    /// <summary>The scopes kept beside a project list, or beside <paramref name="overlayRegistryFile"/> when that folder has its own.</summary>
+    public static EstateScopes Beside(string registryFile, string? overlayRegistryFile) =>
+        Load(Sibling(registryFile), overlayRegistryFile is null ? null : Sibling(overlayRegistryFile));
 
     /// <summary>The org folders beside <paramref name="personalDir"/>, whether or not they exist yet.</summary>
     public IReadOnlyList<string> OrgDirs(string personalDir) =>
@@ -58,6 +68,8 @@ public sealed record EstateScopes(IReadOnlyList<string> Owners, IReadOnlyList<st
     /// <summary>The org folder a repo belongs in, or null when it belongs in the estate root.</summary>
     /// <param name="repo">A declared remote; anything not on GitHub belongs in the estate root.</param>
     public string? OrgFolderOf(string repo) => RepoSlug.FromRemote(repo) is { } slug ? OrgFolder(slug.Owner) : null;
+
+    private static string Sibling(string registryFile) => Path.Join(Path.GetDirectoryName(registryFile), FileName);
 
     // The source generator leaves an absent list at null; a null element is a mistake to report, not to drop.
     private static string[] Names(IReadOnlyList<string>? names, string path) =>

@@ -93,7 +93,8 @@ internal static class Program
                 layout.ScopesFile,
                 home,
                 ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
-                AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home)),
+                AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
+                layout.ConfigOverlay),
             proc,
             TimeProvider.System,
             Console.Out,
@@ -214,17 +215,17 @@ internal static class Program
                     (exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1)) ? new ChromeTabsDriver(
                             () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
                         : (exportTree ? exportMacTree : OperatingSystem.IsMacOS()) ? new ChromeTabsDriver(
 #pragma warning disable CA1416 // The macOS composition is exported for inspection on any host; inspection never opens it.
                             () => OperatingSystem.IsMacOS() || exportMacTree ? MacOSChrome.Open(home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
 #pragma warning restore CA1416
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
                         : linux ? new ChromeTabsDriver(
                             () => OperatingSystem.IsLinux() ? LinuxChrome.Open(Environment.GetEnvironmentVariable, home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
                         : null,
                     exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1),
                     extension: linux
@@ -306,7 +307,7 @@ internal static class Program
                         FeedPath: tabFeedPath);
                     return TriageHandler.Build(
                         new TriageHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(triageDir, "queue.md"), registry, tabHost),
-                        new QueueGitHub(github),
+                        new QueueGitHub(github, () => layout.Overlay(ManagedProjects.FileName)),
                         Console.Out,
                         Console.Error);
                 },
@@ -420,7 +421,8 @@ internal static class Program
                         layout.ScopesFile,
                         AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
                         Environment.GetEnvironmentVariable("LOCALAPPDATA"),
-                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)),
+                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
+                        layout.ConfigOverlay),
                     OrcaHost.Current,
                     proc,
                     new GhApi(proc),
@@ -433,14 +435,15 @@ internal static class Program
                         new WrapupFollower(AppData.Current(), detached, SelfArgv()),
                         new SystemWrapupClock(TimeProvider.System),
                         WrapupStamps.NewAskId)).Build,
-                new GovernanceCommand(new GovernanceHost(codeRoot, Environment.CurrentDirectory, checkout), proc, TimeProvider.System, Console.Out, vercel: vercel).Build,
+                new GovernanceCommand(new GovernanceHost(codeRoot, Environment.CurrentDirectory, checkout, layout.ConfigOverlay), proc, TimeProvider.System, Console.Out, vercel: vercel).Build,
                 new WebCommand(
                     new WebPlaces(
                         checkout,
                         ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
                         Environment.CurrentDirectory,
                         Path.Join(AppData.Current(), "rig.db"),
-                        codeRoot),
+                        codeRoot,
+                        layout.ConfigOverlay),
                     OpenBrowser,
                     Console.Out,
                     Console.Error,

@@ -19,7 +19,18 @@ namespace Rig.Cli.Workspace;
 /// <param name="Home">The home folder, which holds the repository name cache.</param>
 /// <param name="ManagedProjectsFile">The rig checkout's <c>config/managed-projects.json</c>, the default <c>--config</c>.</param>
 /// <param name="MachineConfigFile">This machine's <c>~/.workspace/config.json</c>, naming the projects it skips.</param>
-internal sealed record WorkspaceHost(string PersonalDir, string ScopesFile, string Home, string ManagedProjectsFile, string MachineConfigFile);
+/// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
+internal sealed record WorkspaceHost(string PersonalDir, string ScopesFile, string Home, string ManagedProjectsFile, string MachineConfigFile, ConfigOverlay? Overlay = null)
+{
+    /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
+    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(ManagedProjects.FileName);
+
+    /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
+    public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));
+
+    /// <summary>The private repo-policies overlay file, or null when there is no overlay.</summary>
+    public string? PolicyOverlayFile => Overlay?.FileFor(RepoPolicies.FileName);
+}
 
 /// <summary>The options <c>workspace gitignore audit</c> and <c>sync</c> share.</summary>
 /// <param name="Root">The estate root, when not the personal folder.</param>
@@ -103,19 +114,18 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
     // a --root inside other/ would otherwise move the untrusted folders out from under it.
     private Git CodeGit => new(proc, Path.GetDirectoryName(PathResolution.Resolve(host.PersonalDir)) ?? host.PersonalDir);
 
-    private async Task<(string Estate, IReadOnlyList<ManagedRepoSpec> Specs, EstateAuditResult Result, EstateAudit Audit)> RunAuditAsync(
-        string? root, string? config, CancellationToken cancellationToken)
+    private async Task<(string Estate, EstateAuditResult Result, EstateAudit Audit)> RunAuditAsync(
+        string? root, IReadOnlyList<ManagedRepoSpec> specs, CancellationToken cancellationToken)
     {
         var estate = EstateDir(root);
-        var specs = ManagedProjects.Load(string.IsNullOrEmpty(config) ? host.ManagedProjectsFile : PathResolution.Resolve(config));
-        var audit = new EstateAudit(CodeGit, EstateScopes.Load(host.ScopesFile));
+        var audit = new EstateAudit(CodeGit, host.Scopes());
         var result = await audit.RunAsync(estate, specs, MachineConfig.SkipRepos(host.MachineConfigFile), cancellationToken).ConfigureAwait(false);
-        return (estate, specs, result, audit);
+        return (estate, result, audit);
     }
 
     private async Task<int> AuditAsync(string? root, string? config, bool json, bool strict, CancellationToken cancellationToken)
     {
-        var (estate, _, audit, _) = await RunAuditAsync(root, config, cancellationToken).ConfigureAwait(false);
+        var (estate, audit, _) = await RunAuditAsync(root, Specs(config), cancellationToken).ConfigureAwait(false);
         var exit = strict && !audit.IsClean ? 1 : 0;
         if (json)
         {
@@ -133,7 +143,7 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
         Section(text, "✗ Blocked Declared Locations", audit.BlockedManagedRepos, item => $"{item.Name} at {item.Path} ({EstateAudit.Value(item.Kind)}: {item.Detail})");
         Section(text, "! Unmanaged Items In Estate", audit.UnmanagedItems, item => $"{item.Name} ({EstateAudit.Value(item.Kind)}: {item.Detail})");
         _ = text.AppendLine().AppendLine(audit.UnmanagedItems.Count > 0
-            ? "Run 'workspace clean --dry-run' to inspect or register them in config/managed-projects.json"
+            ? "Run 'workspace clean --dry-run' to inspect or register them in managed-projects.json"
             : "SUCCESS: No unmanaged files or directories in estate root.");
         await output.WriteAsync(text.ToString(), cancellationToken).ConfigureAwait(false);
         return exit;
@@ -141,7 +151,8 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
 
     private async Task<int> StatusAsync(string? root, string? config, CancellationToken cancellationToken)
     {
-        var (estate, specs, audit, _) = await RunAuditAsync(root, config, cancellationToken).ConfigureAwait(false);
+        var specs = Specs(config);
+        var (estate, audit, _) = await RunAuditAsync(root, specs, cancellationToken).ConfigureAwait(false);
         var present = audit.ManagedRepos.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
         var retained = audit.RetainedArchives.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
         var blocked = audit.BlockedManagedRepos.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
@@ -163,7 +174,7 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
 
     private async Task<int> CleanAsync(string? root, string? config, bool dryRun, bool force, CancellationToken cancellationToken)
     {
-        var (estate, _, result, audit) = await RunAuditAsync(root, config, cancellationToken).ConfigureAwait(false);
+        var (estate, result, audit) = await RunAuditAsync(root, WholeSpecs(config), cancellationToken).ConfigureAwait(false);
         if (result.UnmanagedItems.Count == 0)
         {
             await output.WriteLineAsync("✓ Estate is clean. Nothing to remove.", cancellationToken).ConfigureAwait(false);
@@ -266,13 +277,21 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
     private static Option<string?> LanguageOption() =>
         new("--language", "-l") { Description = "Language preset(s) to enforce (e.g. 'python', 'dotnet', 'node')" };
 
-    // The registry's projects; --config names another registry.
+    // The registry's projects; --config names another registry (bypassing the overlay).
     private IReadOnlyList<ManagedRepoSpec> Specs(string? config) =>
-        ManagedProjects.Load(string.IsNullOrEmpty(config) ? host.ManagedProjectsFile : PathResolution.Resolve(config));
+        string.IsNullOrEmpty(config)
+            ? ManagedProjects.Load(host.ManagedProjectsFile, host.ManagedProjectsOverlayFile)
+            : ManagedProjects.Load(PathResolution.Resolve(config));
+
+    // The same projects for a command that removes or rewrites what the registry leaves out, so a partial one is refused.
+    private IReadOnlyList<ManagedRepoSpec> WholeSpecs(string? config) =>
+        string.IsNullOrEmpty(config)
+            ? ManagedProjects.LoadWhole(host.ManagedProjectsFile, host.ManagedProjectsOverlayFile)
+            : ManagedProjects.LoadWhole(PathResolution.Resolve(config));
 
     // The repo policy beside the checkout's registry, not beside a --config one.
     private Gitignores GitignoresFor(EstateScopes scopes) =>
-        new(CodeGit, scopes, RepoPolicies.Load(Path.Join(Path.GetDirectoryName(host.ManagedProjectsFile), RepoPolicies.FileName)));
+        new(CodeGit, scopes, RepoPolicies.Load(Path.Join(Path.GetDirectoryName(host.ManagedProjectsFile), RepoPolicies.FileName), host.PolicyOverlayFile));
 
     private (string Estate, Gitignores Gitignores, IReadOnlyList<string> Repos, IReadOnlyList<string>? Languages) GitignoreTargets(GitignoreArgs args)
     {
@@ -282,7 +301,7 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
         IReadOnlyList<string>? languages = string.IsNullOrEmpty(args.Language)
             ? null
             : [.. args.Language.Split(',').Select(part => part.Trim()).Where(part => part.Length > 0)];
-        return (estate, GitignoresFor(EstateScopes.Load(host.ScopesFile)), repos, languages);
+        return (estate, GitignoresFor(host.Scopes()), repos, languages);
     }
 
     private async Task<int> GitignoreAuditAsync(GitignoreArgs args, bool json, bool strict, CancellationToken cancellationToken)
@@ -339,8 +358,8 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
     private async Task<int> SyncAsync(string? root, string? config, bool gitignore, CancellationToken cancellationToken)
     {
         var estate = EstateDir(root);
-        var specs = Specs(config);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var specs = WholeSpecs(config);
+        var scopes = host.Scopes();
         var sync = new EstateSync(scopes);
         await output.WriteLineAsync($"Synchronizing estate orchestration in {estate}...\n", cancellationToken).ConfigureAwait(false);
 
@@ -466,7 +485,7 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
     {
         var estate = EstateDir(root);
         // The scan is skipped when the estate folder is missing; the org folders are only looked at beside it.
-        var parents = Directory.Exists(estate) ? EstateScopes.Load(host.ScopesFile).RepoParentDirs(estate) : [];
+        var parents = Directory.Exists(estate) ? host.Scopes().RepoParentDirs(estate) : [];
         var resolver = new RepoResolver(new GhApi(proc), RepoResolver.DefaultCacheFile(host.Home), time);
         var checks = await RepoFolderCheck.EstateAsync(CodeGit, resolver, parents, refresh, cancellationToken).ConfigureAwait(false);
         var clean = !checks.Any(check => check.IsIssue);

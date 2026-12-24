@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Rig.Core.Config;
 using Rig.Core.Processes;
 using Rig.Core.Text;
 
@@ -56,14 +57,14 @@ public sealed class VercelClaimException : Exception
 public static partial class VercelProjects
 {
     /// <summary>
-    /// Every project's declared Vercel names in <paramref name="registry"/>; throws <see cref="VercelClaimException"/> for
-    /// a malformed registry, a name that is not a Vercel name, or a name declared twice.
+    /// Every project's declared Vercel names in <paramref name="registry"/> (and optional <paramref name="overlayRegistry"/>);
+    /// throws <see cref="VercelClaimException"/> for a malformed registry, a name that is not a Vercel name, or a name declared twice.
     /// </summary>
-    public static IReadOnlyList<VercelClaim> LoadClaims(string registry)
+    public static IReadOnlyList<VercelClaim> LoadClaims(string registry, string? overlayRegistry = null)
     {
         var owners = new Dictionary<string, string>(StringComparer.Ordinal);
         var claims = new List<VercelClaim>();
-        foreach (var project in Entries(registry))
+        foreach (var project in AllEntries(registry, overlayRegistry))
         {
             if (project.Vercel.Count == 0)
             {
@@ -94,9 +95,9 @@ public static partial class VercelProjects
     }
 
     /// <summary>Each enabled managed project's GitHub <c>owner/repo</c>, in registry order.</summary>
-    public static IReadOnlyList<KeyValuePair<string, string>> LoadRepoSlugs(string registry) =>
+    public static IReadOnlyList<KeyValuePair<string, string>> LoadRepoSlugs(string registry, string? overlayRegistry = null) =>
         [
-            .. Entries(registry)
+            .. AllEntries(registry, overlayRegistry)
                 .Where(p => p.Enabled)
                 .Select(p => (p.Name, Slug: RepoSlug.FromRemote(p.Repo)?.FullName))
                 .Where(p => p.Slug is not null)
@@ -255,6 +256,9 @@ public static partial class VercelProjects
     private static string RepoName(string slug) => slug[(slug.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
 
     private sealed record Entry(string Name, string Repo, bool Enabled, IReadOnlyList<string> Vercel);
+
+    private static IReadOnlyList<Entry> AllEntries(string registry, string? overlayRegistry) =>
+        ConfigLayers.ReplaceByName(Entries(registry), File.Exists(overlayRegistry) ? Entries(overlayRegistry) : [], entry => entry.Name);
 
     // The registry's projects; a missing file, malformed JSON or a field of the wrong type throws.
     private static List<Entry> Entries(string registry)

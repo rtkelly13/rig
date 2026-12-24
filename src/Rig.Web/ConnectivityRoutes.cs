@@ -30,7 +30,7 @@ internal static class ConnectivityRoutes
         context.Response.Headers.CacheControl = "no-store";
         try
         {
-            var value = await graph.LoadAsync(settings.RegistryFile, estateDir, refresh, context.RequestAborted).ConfigureAwait(false);
+            var value = await graph.LoadAsync(settings.RegistryFile, estateDir, refresh, settings.RegistryOverlayFile, context.RequestAborted).ConfigureAwait(false);
             return Results.Text(JsonSerializer.Serialize(value, WebJson.Options), WebJson.ContentType);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)

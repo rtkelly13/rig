@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Rig.Core.Config;
 using Rig.Core.GitHub;
 using Rig.Core.Processes;
 using Rig.Core.Text;
@@ -12,27 +13,27 @@ namespace Rig.Core.ReviewQueue;
 
 /// <summary>Strict, paginated triage observations through the existing authenticated GitHub API port.</summary>
 /// <param name="github">The one GitHub transport, with its timeout, encoding and tracing.</param>
-public sealed class QueueGitHub(IGitHubApi github) : IQueueSource
+/// <param name="overlayRegistry">Finds the overlay's project list, laid over <c>registry</c>, when the repositories are asked for; null when there is no overlay.</param>
+public sealed class QueueGitHub(IGitHubApi github, Func<string?>? overlayRegistry = null) : IQueueSource
 {
     /// <inheritdoc/>
     public IReadOnlyList<string> Repositories(string registry)
     {
-        var parsed = JsonSerializer.Deserialize<Registry>(QueueProjection.Read(registry), QueueJson.Options);
-        var repos = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var candidate in parsed.Projects)
-        {
-            var project = candidate ?? throw new JsonException("Null managed project");
-            if (!project.Enabled || project.Archived)
-            {
-                continue;
-            }
-
-            var slug = RepoSlug.FromRemote(project.Repo) ?? RepoSlug.FromPath(project.Repo)
-                ?? throw new FormatException($"Not a GitHub repository: {project.Repo}");
-            repos.Add(PrRef.Parse($"{slug.FullName}#1").Slug);
-        }
-
+        var overlay = overlayRegistry?.Invoke();
+        var projects = ConfigLayers.ReplaceByName(Projects(registry), File.Exists(overlay) ? Projects(overlay) : [], project => project.Name ?? project.Repo);
+        SortedSet<string> repos = new(projects.Where(project => project.Enabled && !project.Archived).Select(Slug), StringComparer.Ordinal);
         return repos.Count > 0 ? [.. repos] : throw new FormatException("No enabled managed repositories");
+    }
+
+    private static IReadOnlyList<Project> Projects(string registry) =>
+        [.. JsonSerializer.Deserialize<Registry>(QueueProjection.Read(registry), QueueJson.Options).Projects
+            .Select(candidate => candidate ?? throw new JsonException("Null managed project"))];
+
+    private static string Slug(Project project)
+    {
+        var slug = RepoSlug.FromRemote(project.Repo) ?? RepoSlug.FromPath(project.Repo)
+            ?? throw new FormatException($"Not a GitHub repository: {project.Repo}");
+        return PrRef.Parse($"{slug.FullName}#1").Slug;
     }
 
     /// <inheritdoc/>
@@ -233,5 +234,5 @@ public sealed class QueueGitHub(IGitHubApi github) : IQueueSource
     [method: JsonConstructor]
     private readonly record struct Registry(IReadOnlyList<Project?> Projects);
     [method: JsonConstructor]
-    private readonly record struct Project(string Repo, bool Enabled = true, bool Archived = false);
+    private readonly record struct Project(string Repo, string? Name = null, bool Enabled = true, bool Archived = false);
 }
