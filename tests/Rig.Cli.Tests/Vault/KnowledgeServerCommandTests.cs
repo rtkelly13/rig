@@ -273,7 +273,7 @@ public sealed class KnowledgeServerCommandTests : IDisposable
 
         Assert.Equal(1, await Run("connect", "--apply"));
 
-        Assert.Equal("agy mcp add open-knowledge http://127.0.0.1:47311/mcp failed: boom\n", Error);
+        Assert.Equal("agy mcp add --type http open-knowledge http://127.0.0.1:47311/mcp failed: boom\n", Error);
     }
 
     [Fact]

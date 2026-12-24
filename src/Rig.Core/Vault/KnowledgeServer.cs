@@ -17,7 +17,10 @@ public sealed record Registration(string? Transport, string? Target)
     public static Registration Absent { get; } = new(null, null);
 
     /// <summary>Whether the entry already points at the shared server.</summary>
-    public bool Shared => Transport == "http" && Target == KnowledgeServer.McpUrl();
+    public bool Shared => MatchesHttp(KnowledgeServer.McpUrl());
+
+    /// <summary>Whether the entry is an HTTP registration pointing at <paramref name="endpoint"/>.</summary>
+    public bool MatchesHttp(string endpoint) => Transport == "http" && Target == endpoint;
 }
 
 /// <summary>
@@ -227,13 +230,13 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
     }
 
     /// <summary>
-    /// The user-scope entry in the text of <c>~/.claude.json</c>. A file that is not a JSON object, or a value of the wrong
-    /// type, reads as absent; where a key repeats, the last one counts.
+    /// The user-scope entry for <paramref name="serverName"/> in the text of <c>~/.claude.json</c>. A file that is not
+    /// a JSON object, or a value of the wrong type, reads as absent; where a key repeats, the last one counts.
     /// </summary>
-    public static Registration ReadRegistration(byte[] text)
+    public static Registration ReadRegistration(byte[] text, string serverName = ServerName)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Entry(Parse(text));
+        return Entry(Parse(text), serverName);
     }
 
     /// <summary>
@@ -292,10 +295,10 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
 
     private static byte[] ReadOrEmpty(string path) => FileGuard.Try(() => File.ReadAllBytes(path), []);
 
-    // The open-knowledge entry under holder's mcpServers, or absent.
-    private static Registration Entry(JsonElement? holder)
+    // The entry for serverName under holder's mcpServers, or absent.
+    private static Registration Entry(JsonElement? holder, string serverName = ServerName)
     {
-        if (Field(Field(holder, "mcpServers"), ServerName) is not { ValueKind: JsonValueKind.Object } entry)
+        if (Field(Field(holder, "mcpServers"), serverName) is not { ValueKind: JsonValueKind.Object } entry)
         {
             return Registration.Absent;
         }
@@ -323,19 +326,25 @@ public sealed class KnowledgeServer(IProc proc, Launchd launchd, KnowledgeServer
     }
 
     /// <summary>
-    /// The <c>claude mcp</c> commands that point the user-scope entry at the shared server; none when it already does.
+    /// The <c>claude mcp</c> commands that point the user-scope entry for <paramref name="serverName"/> at
+    /// <paramref name="endpoint"/> (the shared OpenKnowledge server by default); none when it already does.
     /// <c>~/.claude.json</c> is rewritten by every running session, so rig goes through <c>claude mcp</c>, which owns it.
     /// </summary>
-    public static IReadOnlyList<IReadOnlyList<string>> ConnectCommands(Registration have, string claude = "claude")
+    public static IReadOnlyList<IReadOnlyList<string>> ConnectCommands(
+        Registration have,
+        string claude = "claude",
+        string serverName = ServerName,
+        string? endpoint = null)
     {
         ArgumentNullException.ThrowIfNull(have);
-        if (have.Shared)
+        var target = endpoint ?? McpUrl();
+        if (have.MatchesHttp(target))
         {
             return [];
         }
 
-        string[] add = [claude, "mcp", "add", "--scope", "user", "--transport", "http", ServerName, McpUrl()];
-        return have.Transport is null ? [add] : [[claude, "mcp", "remove", "--scope", "user", ServerName], add];
+        string[] add = [claude, "mcp", "add", "--scope", "user", "--transport", "http", serverName, target];
+        return have.Transport is null ? [add] : [[claude, "mcp", "remove", "--scope", "user", serverName], add];
     }
 
     // The JSON document, or null when it is not UTF-8 JSON. a byte-order mark or invalid UTF-8 anywhere is refused.

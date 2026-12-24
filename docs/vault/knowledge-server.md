@@ -1,69 +1,102 @@
-# The shared OpenKnowledge server
+# Retiring the Node OpenKnowledge server (migrating to Rig.Web native MCP)
 
-OpenKnowledge serves the vault's skill library (`skills({ cwd: <vault> })`) and its editing tools.
-Registered the way `ok init` does it, as a stdio server, every Claude session starts its own
-`npx … ok mcp`: about 120 MB each (npm exec plus node), measured on this Mac. One resident server
-serves the same tools to every session instead.
+> **Status: Superseded by Rig.Web's native .NET MCP skill-discovery tools.**
+> `dev.rtkelly.rig.open-knowledge` (`@inkeep/open-knowledge`) burned ~238 MB RAM and 4+ minutes of
+> CPU per hour on macOS just to serve read-only `SKILL.md` lookups. `Rig.Web` now exposes native
+> .NET read-only MCP tools (`list_skills`, `search_skills`, `read_skill`) over both HTTP
+> (`/api/mcp`) and stdio (`rig web mcp`) with zero Node dependency, no background file watchers,
+> and near-zero idle CPU/memory footprint.
 
-`vault knowledge-server` runs that server as a macOS LaunchAgent (`dev.rtkelly.rig.open-knowledge`):
+## Migration path
+
+### 1. Start Rig.Web's native MCP service (or use stdio)
+
+For a single shared HTTP endpoint across all agent sessions:
+
+```bash
+rig tools install mcp              # starts Rig.Web on http://127.0.0.1:8092/api/mcp
+```
+
+`rig tools install web` (port 8090) exposes the exact same `/api/mcp` endpoint if you prefer to
+share one process with the dashboard (`--url http://127.0.0.1:8090/api/mcp`).
+
+To override which folders are scanned (default: `<personal>/obsidian-vault/.agents/skills`):
+
+- **CLI flag (repeatable):** `rig web --skills-dir /path/a --skills-dir /path/b` or
+  `rig web mcp --skills-dir /path/a`
+- **Environment variable:** `RIG_SKILLS_DIRS=/path/a:/path/b` (`;` separated on Windows)
+
+### 2. Point MCP clients at `rig-ops` (`Rig.Web`'s MCP endpoint)
+
+Preview and apply user-level registrations for Claude Code, Codex, OpenCode and Antigravity (`agy`):
+
+```bash
+rig web mcp connect                # dry run: shows the commands for each installed CLI
+rig web mcp connect --apply        # registers http://127.0.0.1:8092/api/mcp as `rig-ops`
+rig web mcp status                 # verifies /api/status health and each installed CLI's entry
+```
+
+Equivalent manual commands (pass `--url http://127.0.0.1:8090/api/mcp` if using the dashboard port):
+
+| Client | HTTP command (shared service) | Stdio alternative (no background service) |
+|:--|:--|:--|
+| Claude Code | `claude mcp add --scope user --transport http rig-ops http://127.0.0.1:8092/api/mcp` | `claude mcp add --scope user rig-ops -- rig web mcp` |
+| Codex | `codex mcp add rig-ops --url http://127.0.0.1:8092/api/mcp` | `codex mcp add rig-ops -- rig web mcp` |
+| OpenCode | `opencode mcp add rig-ops --url http://127.0.0.1:8092/api/mcp --global` | — |
+| Antigravity (`agy`) | `agy mcp add --type http rig-ops http://127.0.0.1:8092/api/mcp` | — |
+
+`ClaudeBaseline` (`~/.claude/settings.json`) intentionally does **not** manage `rig-ops`: user-scope
+MCP entries live in `~/.claude.json` and are managed via `claude mcp` (`rig web mcp connect`),
+keeping `~/.claude/settings.json` free of per-machine endpoints.
+
+### 3. Retire `dev.rtkelly.rig.open-knowledge` and remove stale client entries
+
+```bash
+# 1. Unload and remove the macOS LaunchAgent
+rig vault knowledge-server uninstall
+
+# 2. Remove the cached npm prefix (optional; frees disk space)
+rm -rf ~/Library/Application\ Support/rig/open-knowledge \
+       ~/Library/Application\ Support/shared-utilities/open-knowledge
+
+# 3. Remove legacy open-knowledge entries from installed MCP clients
+claude mcp remove --scope user open-knowledge
+codex mcp remove open-knowledge
+```
+
+Also remove `"open-knowledge"` from:
+- `~/.config/opencode/opencode.json` (or `.jsonc`) under `mcp.servers` / `mcp`
+- `~/.gemini/config/mcp_config.json` under `mcpServers`
+- any per-project local overrides in `~/.claude.json` (`projects.<dir>.mcpServers`) and the vault's
+  committed `.mcp.json` (`git rm .mcp.json` in `obsidian-vault`) so old stdio launchers cannot shadow
+  sessions.
+
+### 4. Tool mapping for agents
+
+| Legacy OpenKnowledge call | Native `rig-ops` MCP call |
+|:--|:--|
+| `mcp__open-knowledge__skills({ cwd })` | `mcp__rig-ops__list_skills()` |
+| *(full-text search not available)* | `mcp__rig-ops__search_skills({ query: "efcore" })` |
+| `mcp__open-knowledge__skills({ cwd, name: "efcore-patterns" })` | `mcp__rig-ops__read_skill({ name: "efcore-patterns" })` |
+| *(manual file read)* | `mcp__rig-ops__read_skill({ name: "efcore-patterns", reference: "references/..." })` |
+
+Run `rig workspace sync` to refresh the estate root `AGENTS.md` with the new tool examples.
+
+---
+
+## Legacy reference: `rig vault knowledge-server`
+
+`rig vault knowledge-server` remains available during the transition so machines running the old
+LaunchAgent can inspect status and run `uninstall`:
 
 ```
-rig vault knowledge-server install          # pinned package + LaunchAgent; idempotent
-rig vault knowledge-server connect          # dry run: shows the claude mcp commands
-rig vault knowledge-server connect --apply  # point Claude Code's user-scope entry at it
-rig vault knowledge-server status           # package, agent, health, Claude entry; exit 1 if any fail
-rig vault knowledge-server restart
-rig vault knowledge-server uninstall
+rig vault knowledge-server uninstall        # unload and remove dev.rtkelly.rig.open-knowledge
+rig vault knowledge-server status           # inspect legacy package, LaunchAgent, and client entries
 ```
 
 | | |
 |:--|:--|
-| Connector | `http://127.0.0.1:47311/mcp` (streamable HTTP) |
-| Editor | `http://127.0.0.1:47311/` |
-| Package | `@inkeep/open-knowledge` pinned in `KnowledgeServer.Version` (`src/Rig.Core/Vault/KnowledgeServer.cs`), installed under rig's data folder |
-| Log | `<rig data>/logs/open-knowledge.log` |
-
-## What it serves
-
-The server is rooted at the vault repository (`~/code/personal/obsidian-vault`), so every call must
-name the vault: a `cwd` elsewhere is refused with "escapes the configured root". That is how rig
-already uses it ([ADR 0019](../adr/0019-skills-split-between-harness-baseline-and-vault-library.md)):
-the domain skills live in the vault and every lookup passes `cwd: <vault>`. The vault is the only
-OpenKnowledge project on this machine; a second one would need its own server.
-
-## Choices, and why
-
-- **Full mode, not `--only server`.** Server-only answers `/` with 404, so there is no editor; full
-  mode adds the browser editor for reviewing Markdown. Memory did not separate by mode: it varies
-  with indexing, roughly 60–330 MB observed in either.
-- **`--idle-shutdown off`.** The default shuts down after 30 minutes without clients, and with
-  `KeepAlive` launchd would restart it every half hour.
-- **Node runs the CLI module directly.** launchd has no shell `PATH`, so the plist names the
-  absolute `node` and `dist/cli.mjs` rather than the `ok` shebang script.
-- **Pinned, not `@latest`.** The resident server changes only through a PR that bumps `VERSION`.
-- **`claude mcp`, not a file edit.** Every running session rewrites `~/.claude.json`, so `connect`
-  goes through `claude mcp remove` and `claude mcp add --transport http`.
-
-## One server per project
-
-OpenKnowledge holds one server per project through `.ok/local/server.lock` in the vault. A second
-`ok start` for the vault finds the running one and leaves it ("already running on this project"),
-so `ok open`, `ok status` and `ok audit` from the vault use the shared server.
-
-## What it does not cover
-
-- **Folders with their own entry.** Claude Code resolves a server name local scope first, then an
-  approved project `.mcp.json`, then user scope. The vault commits a `.mcp.json` (written by
-  `ok init`) whose stdio entry wins over the user-scope one unless `disabledMcpjsonServers` turns
-  it off, and any folder can hold a local-scope entry in `~/.claude.json`. `status` lists each as a
-  shadow; `connect --apply` gives those folders a local-scope entry for the shared server through
-  `claude mcp add --scope local`. That covers this checkout only: vault worktrees and other
-  machines still read the committed file until the vault stops committing it.
-- **Other agents** (Codex, OpenCode, Antigravity) keep whatever entry they were given.
-- **Running sessions** keep the connector they started with until they restart.
-- **The OK Desktop app** is not installed here. It would find the vault's lock held by this
-  server; whether it attaches to a server it did not start has not been tested. If you install it,
-  check `ok status` from the vault and the app together before relying on both.
-
-If `ok init` or the Desktop app rewrites the user-scope entry back to stdio, `status` reports the
-`claude entry` row as failed; run `connect --apply` again.
+| Legacy LaunchAgent | `dev.rtkelly.rig.open-knowledge` |
+| Legacy connector | `http://127.0.0.1:47311/mcp` (streamable HTTP) |
+| Legacy package | `@inkeep/open-knowledge` pinned in `KnowledgeServer.Version` (`src/Rig.Core/Vault/KnowledgeServer.cs`) |
+| Legacy log | `<rig data>/logs/open-knowledge.log` |
