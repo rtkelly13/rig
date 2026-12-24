@@ -323,8 +323,8 @@ internal sealed partial class GovernanceCommand
 
     private (RepoPolicies Policies, GovernedRepos Repos) Governed()
     {
-        var policies = RepoPolicies.Load(host.PolicyFile);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
+        var scopes = host.Scopes();
         return (policies, new GovernedRepos(proc, new Git(proc, host.CodeRoot), scopes, policies));
     }
 

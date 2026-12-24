@@ -65,7 +65,9 @@ public sealed class WorkspaceEstateCommandTests : IDisposable
         _ = _root.File("personal/junk.txt");
     }
 
-    private async Task<(int Code, string Out)> RunAsync(params string[] args)
+    private Task<(int Code, string Out)> RunAsync(params string[] args) => RunOverAsync(null, args);
+
+    private async Task<(int Code, string Out)> RunOverAsync(string? overlayFolder, params string[] args)
     {
         using var output = new StringWriter();
         using var http = new HttpClient();
@@ -74,7 +76,8 @@ public sealed class WorkspaceEstateCommandTests : IDisposable
             Path.Join(_root.Path, "rig", "config", EstateScopes.FileName),
             Path.Join(_root.Path, "home"),
             RegistryFile,
-            Path.Join(_root.Path, "home", ".workspace", "config.json"));
+            Path.Join(_root.Path, "home", ".workspace", "config.json"),
+            ConfigOverlay.Resolve(overlayFolder ?? string.Empty, Path.Join(_root.Path, "no-home"), Root));
         var root = new RootCommand { new WorkspaceCommand(host, _proc, TimeProvider.System, output, http).Build() };
         var code = await root.Parse(["workspace", .. args]).InvokeAsync(new InvocationConfiguration { Output = output, Error = output }, Token);
         return (code, output.ToString().ReplaceLineEndings("\n"));
@@ -113,7 +116,7 @@ public sealed class WorkspaceEstateCommandTests : IDisposable
             ! Unmanaged Items In Estate (1)
               • junk.txt (unmanaged_file: Orphaned unmanaged file in personal directory root)
 
-            Run 'workspace clean --dry-run' to inspect or register them in config/managed-projects.json
+            Run 'workspace clean --dry-run' to inspect or register them in managed-projects.json
 
             """,
             output);
@@ -283,5 +286,36 @@ public sealed class WorkspaceEstateCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Equal("✓ Estate is clean. Nothing to remove.\n", output);
+    }
+
+    [Theory]
+    [InlineData("clean", "--apply", "--force")]
+    [InlineData("sync", "--no-gitignore")]
+    public async Task A_command_that_rewrites_the_estate_refuses_an_overlay_without_its_project_list(params string[] args)
+    {
+        Estate();
+        var own = _root.Folder("own");
+
+        var (code, output) = await RunOverAsync(own, args);
+
+        Assert.NotEqual(0, code);
+        Assert.Contains(Path.Join(own, "managed-projects.json"), output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Join(Personal, "junk.txt")));
+        Assert.Equal(string.Empty, await File.ReadAllTextAsync(Path.Join(Personal, "AGENTS.md"), Token));
+    }
+
+    [Fact]
+    public async Task Clean_keeps_a_clone_only_the_overlay_declares()
+    {
+        var own = _root.Folder("own");
+        await File.WriteAllTextAsync(Path.Join(own, "managed-projects.json"), """{"projects": [{"name": "hidden", "repo": "git@github.com:o/hidden.git"}]}""", Token);
+        var hidden = Clone("personal", "hidden", "git@github.com:o/hidden.git");
+        _ = _proc.AnswerIn(hidden, new(0, string.Empty, string.Empty), "git", "status");
+
+        var (code, output) = await RunOverAsync(own, "clean", "--apply", "--force");
+
+        Assert.Equal(0, code);
+        Assert.Equal("✓ Estate is clean. Nothing to remove.\n", output);
+        Assert.True(Directory.Exists(hidden));
     }
 }

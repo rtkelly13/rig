@@ -250,4 +250,80 @@ public sealed class RepoPoliciesTests : IDisposable
         Assert.Equal(RepoSelectionRules.Default, RepoPolicies.Empty.SelectionRules("x"));
         Assert.Same(AgentsMdRules.Default, RepoPolicies.Empty.AgentsMd("x"));
     }
+
+    [Fact]
+    public void Overlay_merges_profiles_overrides_presets_and_apps_and_fails_closed_on_bad_overlay()
+    {
+        var baseFile = _dir.File("base/repo_policies.json");
+        var overlayFile = _dir.File("overlay/repo_policies.json");
+        File.WriteAllText(baseFile, """
+            {
+              "defaults": {"expected_owner": "acme", "expected_base_branch": "main"},
+              "profiles": {
+                "labs": {"repos": ["alpha"], "expected_owner": "acme-labs", "required_checks": ["build"]}
+              },
+              "owner_profiles": {"acme-labs": "labs"},
+              "repo_overrides": {
+                "alpha": {"script_ban": {"allowed_exceptions": ["keep.sh"]}}
+              },
+              "language_presets": {
+                "dotnet": {"detect_files": ["*.csproj"]}
+              },
+              "github_apps": {
+                "coderabbitai": {
+                  "name": "CodeRabbit",
+                  "accounts": {
+                    "acme": {"required": false, "all_repos": true, "disallow_repos": ["public-skip"]},
+                    "acme-labs": {"required": true, "all_repos": true, "disallow_repos": [".github"]}
+                  }
+                }
+              }
+            }
+            """);
+        File.WriteAllText(overlayFile, """
+            {
+              "profiles": {
+                "labs": {"repos": ["beta"]},
+                "private_workspace": {"repos": ["home", "vault"], "required_checks": ["ci"]}
+              },
+              "repo_overrides": {
+                "alpha": {"required_checks": ["ci"]},
+                "vault": {"required_checks": ["lint"]}
+              },
+              "language_presets": {
+                "custom": {"detect_files": ["*.custom"]}
+              },
+              "github_apps": {
+                "coderabbitai": {
+                  "accounts": {
+                    "acme": {"disallow_repos": ["vault"]}
+                  }
+                }
+              }
+            }
+            """);
+
+        var loaded = RepoPolicies.Load(baseFile, overlayFile);
+
+        Assert.True(loaded.IsRegistered("alpha"));
+        Assert.True(loaded.IsRegistered("beta"));
+        Assert.True(loaded.IsRegistered("home"));
+        Assert.True(loaded.IsRegistered("vault"));
+        Assert.Equal(["ci"], loaded.RequiredChecks("alpha"));
+        Assert.Equal(["keep.sh"], loaded.ScriptBan("alpha").AllowedExceptions);
+        Assert.Equal(["ci"], loaded.RequiredChecks("home"));
+        Assert.Equal(["lint"], loaded.RequiredChecks("vault"));
+        Assert.Contains(loaded.Presets, p => p.Id == "custom");
+        Assert.True(loaded.IsAppDisallowed("acme/public-skip", "acme", "coderabbitai"));
+        Assert.True(loaded.IsAppDisallowed("acme/vault", "acme", "coderabbitai"));
+        Assert.True(loaded.IsAppDisallowed("acme-labs/.github", "acme-labs", "coderabbitai"));
+
+        // Missing overlay leaves base intact.
+        Assert.False(RepoPolicies.Load(baseFile, Path.Join(_dir.Path, "absent.json")).IsRegistered("home"));
+
+        // Corrupt overlay fails closed rather than silently dropping private protections.
+        var corrupt = _dir.File("overlay/corrupt.json");
+        File.WriteAllText(corrupt, "{ not valid json");
+        _ = Assert.Throws<InvalidDataException>(() => RepoPolicies.Load(baseFile, corrupt));
+    }
 }

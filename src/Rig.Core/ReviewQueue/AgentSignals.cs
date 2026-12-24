@@ -67,6 +67,19 @@ public sealed class AgentSignals : IDisposable
     /// <param name="estateRoot">The personal estate folder, <c>&lt;code root&gt;/personal</c>.</param>
     /// <param name="git">Lists the worktrees, and names the running checkout's origin.</param>
     /// <param name="cancellationToken">Cancels the origin lookup.</param>
+    public static Task<AgentSignals> ForEstateAsync(
+        string registryFile,
+        string estateRoot,
+        Git git,
+        CancellationToken cancellationToken = default) =>
+        ForEstateAsync(registryFile, estateRoot, git, overlayRegistryFile: null, cancellationToken);
+
+    /// <summary>The real scanner for the estate a registry (and optional private overlay) describes.</summary>
+    /// <param name="registryFile">The managed-projects registry.</param>
+    /// <param name="estateRoot">The personal estate folder, <c>&lt;code root&gt;/personal</c>.</param>
+    /// <param name="git">Lists the worktrees, and names the running checkout's origin.</param>
+    /// <param name="overlayRegistryFile">Optional private managed-projects overlay file.</param>
+    /// <param name="cancellationToken">Cancels the origin lookup.</param>
     /// <remarks>
     /// Asynchronous because naming the running checkout is a git call: blocking a startup thread on it holds the
     /// host's build for the process's 30-second git timeout, and starves the thread pool doing so.
@@ -75,12 +88,13 @@ public sealed class AgentSignals : IDisposable
         string registryFile,
         string estateRoot,
         Git git,
+        string? overlayRegistryFile,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(registryFile);
         ArgumentNullException.ThrowIfNull(estateRoot);
         ArgumentNullException.ThrowIfNull(git);
-        var scopes = EstateScopes.Load(Path.Join(Path.GetDirectoryName(registryFile), EstateScopes.FileName));
+        var scopes = EstateScopes.Beside(registryFile, overlayRegistryFile);
         var currentCheckout = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(registryFile)));
         string? currentSlug = null;
         if (currentCheckout is not null && Directory.Exists(currentCheckout))
@@ -102,7 +116,7 @@ public sealed class AgentSignals : IDisposable
         }
 
         return new AgentSignals(
-            () => EstateRoots(registryFile, estateRoot, scopes, currentCheckout, currentSlug),
+            () => EstateRoots(registryFile, estateRoot, scopes, currentCheckout, currentSlug, overlayRegistryFile),
             async root => await Worktree.ListAsync(git, root).ConfigureAwait(false),
             worktree => new FileWrapupStore(git).Read(worktree),
             () => Environment.TickCount64 / 1000.0);
@@ -114,19 +128,21 @@ public sealed class AgentSignals : IDisposable
     /// <param name="scopes">Where repositories an estate org owns are cloned.</param>
     /// <param name="currentCheckout">The running checkout containing the registry, when running outside the estate.</param>
     /// <param name="currentSlug">The lowercased slug of <paramref name="currentCheckout"/>'s origin.</param>
+    /// <param name="overlayRegistryFile">Optional private managed-projects overlay file.</param>
     public static IReadOnlyList<AgentRoot> EstateRoots(
         string registryFile,
         string estateRoot,
         EstateScopes scopes,
         string? currentCheckout = null,
-        string? currentSlug = null)
+        string? currentSlug = null,
+        string? overlayRegistryFile = null)
     {
         ArgumentNullException.ThrowIfNull(registryFile);
         ArgumentNullException.ThrowIfNull(estateRoot);
         ArgumentNullException.ThrowIfNull(scopes);
         currentCheckout ??= Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(registryFile)));
         var roots = new List<AgentRoot>();
-        foreach (var spec in ManagedProjects.Load(registryFile).Where(spec => spec.Enabled))
+        foreach (var spec in ManagedProjects.Load(registryFile, overlayRegistryFile).Where(spec => spec.Enabled))
         {
             if ((RepoSlug.FromRemote(spec.Repo) ?? RepoSlug.FromPath(spec.Repo)) is not { } slug)
             {

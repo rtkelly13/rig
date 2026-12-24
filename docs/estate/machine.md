@@ -22,7 +22,8 @@ that file. It does not move `~/.rig/`.
 The file is `~/.rig/machine.json`. Its `schema` is `rig.machine/1`. A missing file means the
 machine has not said. A file that cannot be parsed is the same. A missing `schema` is still read.
 A `schema` that is present and is not the text `rig.machine/1` is ignored, whether it is another
-word, blank, or not text, so a newer file is not read as this one.
+word, blank, or not text, so a newer file is not read as this one. `config_dir` is the exception: see
+below.
 
 ```json
 { "schema": "rig.machine/1", "role": "personal" }
@@ -73,6 +74,29 @@ key file is. A leading `~` is the home directory. The key itself stays a mode `6
 any checkout and outside `~/.rig/`. The token cache is `tokens/<app-id>-<login>.json` beside that key,
 also mode `600`, and the file names the app id. A cache written without an app id is ignored.
 Neither file is written into `machine.json`.
+
+`config_dir` names a folder holding this machine's own estate configuration, laid over the checkout's
+`config/`. A leading `~` is the home directory, and a relative path is under the code root.
+`RIG_CONFIG_DIR` overrides it for one process. A scheduled job does not see a variable set in your shell,
+so a machine that always uses the folder sets `config_dir`.
+
+The folder holds only the files it has something to say in:
+
+| File | How it is laid over the checkout's |
+|---|---|
+| `managed-projects.json`, `archived-projects.json` | By name, ignoring case. An entry replaces the checkout's whole entry, and can retire a project or bring one back |
+| `estate-scopes.json` | Read instead of the checkout's |
+| `orca.json` | `repos` only, by name. Any other key is an error, because how agents launch is rig's to decide |
+| `repo_policies.json` | Field by field: see [policy config](../repo-governance/policy-config.md#private-config-overlay-config_dir--rig_config_dir) |
+
+A command that needs the folder stops when it does not exist, when a file in it is malformed, or when
+`machine.json` itself cannot be read or has another `schema`. It never carries on without it, because it
+would then treat every project declared there as unknown. Commands that read no estate configuration
+still run.
+
+`rig workspace clean` and `rig workspace sync` delete or rewrite what the project list leaves out, so they
+ask for more: every entry in both lists must be readable, and a configured folder must have a
+`managed-projects.json`.
 
 On a factory machine, `rig devenv claude`, `rig devenv codex`, `rig devenv opencode`, and `rig devenv agy` add one sentence to the managed block they already write for each harness. Grok reads the Claude file. The estate `AGENTS.md` gets the same sentence. It says this machine manages the bot fleet, and that a bare `gh` command uses the human login in `gh auth`, so GitHub calls go through `rig factory gh --account <login> -- …`. The token is for that one process, is never printed, and is never written into `gh auth`. A personal machine gets the other sentence: it does not run or sync the fleet, and GitHub stays on the `gh` login. An unset role gets neither. Cursor has no global rules file in this set.
 

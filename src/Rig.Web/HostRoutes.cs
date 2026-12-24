@@ -28,7 +28,7 @@ internal static class HostRoutes
             return WebJson.Open(context, new MtimeView(changed.Overall, changed.Css, settings.IsPreview));
         });
         routes.MapGet("/api/estate", (HttpContext context) =>
-            WebJson.Open(context, EstateCatalogue.Load(settings.RegistryFile, settings.WorkingDirectory, settings.AssetsRoot)));
+            WebJson.Open(context, EstateCatalogue.Load(settings.RegistryFile, settings.WorkingDirectory, settings.AssetsRoot, settings.RegistryOverlayFile)));
         routes.MapPost("/api/db/backup", (HttpContext context) =>
         {
             try

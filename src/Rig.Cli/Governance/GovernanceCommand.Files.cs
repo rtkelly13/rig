@@ -37,7 +37,7 @@ internal sealed partial class GovernanceCommand
         var audit = options.Audit || !options.Enforce;
         var (policies, repos) = Governed();
         var git = new Git(proc, host.CodeRoot);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var scopes = host.Scopes();
         var targets = await repos.ResolveTargetsAsync(options.Path, options.All, host.PersonalDir, host.Cwd, options.Org, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(Panel($"License Governance ({options.Type ?? "policy config"})"), cancellationToken).ConfigureAwait(false);
         var year = time.GetUtcNow().Year;
@@ -119,7 +119,7 @@ internal sealed partial class GovernanceCommand
         audit = audit || !apply;
         var (policies, repos) = Governed();
         var git = new Git(proc, host.CodeRoot);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var scopes = host.Scopes();
         var targets = await repos.ResolveTargetsAsync(path, all, host.PersonalDir, host.Cwd, org, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(Panel("Community & Issue Templates"), cancellationToken).ConfigureAwait(false);
         var failures = 0;
@@ -185,7 +185,7 @@ internal sealed partial class GovernanceCommand
         IReadOnlyList<string>? languages = options.Language is { Length: > 0 } given
             ? [.. given.Split(',').Select(part => part.Trim()).Where(part => part.Length > 0)]
             : null;
-        var gitignores = new Gitignores(new Git(proc, host.CodeRoot), EstateScopes.Load(host.ScopesFile), policies);
+        var gitignores = new Gitignores(new Git(proc, host.CodeRoot), host.Scopes(), policies);
         var rows = new JsonArray();
         var mode = options.Apply ? options.DryRun ? "ENFORCE (DRY-RUN)" : "ENFORCE (APPLY)" : "AUDIT";
         var table = new TextTable("Repository .gitignore Status", [("Repository", false), ("Languages", false), ("Status", false), ("Details", false)]);

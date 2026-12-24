@@ -74,9 +74,16 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
 
     /// <summary>
     /// The graph: the snapshot when it is younger than <see cref="Reuse"/> and <paramref name="refresh"/> is false, else
-    /// a fresh <see cref="BuildAsync"/>.
+    /// a fresh <see cref="BuildAsync(string, string, string?, CancellationToken)"/>.
     /// </summary>
-    public async Task<ConnectivityGraph> LoadAsync(string registryFile, string estateDir, bool refresh, CancellationToken cancellationToken = default)
+    public Task<ConnectivityGraph> LoadAsync(string registryFile, string estateDir, bool refresh, CancellationToken cancellationToken = default) =>
+        LoadAsync(registryFile, estateDir, refresh, overlayRegistryFile: null, cancellationToken);
+
+    /// <summary>
+    /// The graph: the snapshot when it is younger than <see cref="Reuse"/> and <paramref name="refresh"/> is false, else
+    /// a fresh <see cref="BuildAsync(string, string, string?, CancellationToken)"/>.
+    /// </summary>
+    public async Task<ConnectivityGraph> LoadAsync(string registryFile, string estateDir, bool refresh, string? overlayRegistryFile, CancellationToken cancellationToken = default)
     {
         var snapshot = SnapshotPath(registryFile);
         if (!refresh && File.Exists(snapshot) && time.GetUtcNow() - File.GetLastWriteTimeUtc(snapshot) < Reuse)
@@ -103,19 +110,25 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
             }
         }
 
-        return await BuildAsync(registryFile, estateDir, cancellationToken).ConfigureAwait(false);
+        return await BuildAsync(registryFile, estateDir, overlayRegistryFile, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Inventories every managed checkout under <paramref name="estateDir"/> and writes the snapshot.</summary>
     /// <exception cref="InvalidDataException">The registry is malformed.</exception>
     /// <exception cref="IOException">The registry is missing or the snapshot could not be written.</exception>
-    public async Task<ConnectivityGraph> BuildAsync(string registryFile, string estateDir, CancellationToken cancellationToken = default)
+    public Task<ConnectivityGraph> BuildAsync(string registryFile, string estateDir, CancellationToken cancellationToken = default) =>
+        BuildAsync(registryFile, estateDir, overlayRegistryFile: null, cancellationToken);
+
+    /// <summary>Inventories every managed checkout under <paramref name="estateDir"/> and writes the snapshot.</summary>
+    /// <exception cref="InvalidDataException">The registry is malformed.</exception>
+    /// <exception cref="IOException">The registry is missing or the snapshot could not be written.</exception>
+    public async Task<ConnectivityGraph> BuildAsync(string registryFile, string estateDir, string? overlayRegistryFile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(registryFile);
         await Building.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var graph = await ScanAsync(registryFile, estateDir, cancellationToken).ConfigureAwait(false);
+            var graph = await ScanAsync(registryFile, estateDir, overlayRegistryFile, cancellationToken).ConfigureAwait(false);
             var snapshot = SnapshotPath(registryFile);
             Directory.CreateDirectory(Path.GetDirectoryName(snapshot)!);
             var temporary = $"{snapshot}.{Guid.NewGuid():N}.tmp";
@@ -146,13 +159,13 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
         }
     }
 
-    private async Task<ConnectivityGraph> ScanAsync(string registryFile, string estateDir, CancellationToken cancellationToken)
+    private async Task<ConnectivityGraph> ScanAsync(string registryFile, string estateDir, string? overlayRegistryFile, CancellationToken cancellationToken)
     {
         var config = Path.GetDirectoryName(Path.GetFullPath(registryFile))!;
         var checkout = Path.GetDirectoryName(config)!;
-        var specs = ManagedProjects.Load(registryFile);
-        var bindings = PackageBindings.Load(registryFile);
-        var scopes = EstateScopes.Load(Path.Join(config, EstateScopes.FileName));
+        var specs = ManagedProjects.Load(registryFile, overlayRegistryFile);
+        var bindings = PackageBindings.Load(registryFile, overlayRegistryFile);
+        var scopes = EstateScopes.Beside(registryFile, overlayRegistryFile);
         var origin = await git.OutAsync(checkout, "config", "--get", "remote.origin.url").ConfigureAwait(false);
         var current = origin.Length > 0 ? Slug(origin) : string.Empty;
 
