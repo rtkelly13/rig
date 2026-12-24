@@ -309,6 +309,13 @@ public sealed class RepoPolicies
     /// <summary>The required check names of the repo keyed <paramref name="key"/>; empty when none are registered.</summary>
     public IReadOnlyList<string> RequiredChecks(string key) => Resolve(key, layer => layer.RequiredChecks) ?? [];
 
+    /// <summary>
+    /// The branch patterns of the repo keyed <paramref name="key"/> that never move once pushed
+    /// (<c>frozen_branches</c>); empty when none are declared. A pattern is a branch name in GitHub's ruleset
+    /// syntax: <c>*</c> matches within one path segment, <c>**</c> across segments.
+    /// </summary>
+    public IReadOnlyList<string> FrozenBranches(string key) => Resolve(key, layer => layer.FrozenBranches) ?? [];
+
     /// <summary>The GitHub Pages policy of the repo keyed <paramref name="key"/>.</summary>
     public PagesPolicy Pages(string key) => Resolve(key, layer => layer.Pages) ?? PagesPolicy.Default;
 
@@ -583,6 +590,31 @@ public sealed class RepoPolicies
                 block.AllowedScriptExtensions ?? ScriptBanRules.Default.AllowedScriptExtensions,
                 block.BannedScriptExtensions ?? ScriptBanRules.Default.BannedScriptExtensions);
 
+    // frozen_branches: branch names or patterns, never a full ref. A pattern of only wildcards would freeze every
+    // branch, the default one and every pull request's included.
+    private static IReadOnlyList<string>? FrozenOf(IReadOnlyList<string>? patterns, string source)
+    {
+        foreach (var pattern in patterns ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(pattern) || pattern.Any(char.IsWhiteSpace))
+            {
+                throw Bad(source, $"frozen_branches '{pattern}' is empty or has whitespace");
+            }
+
+            if (pattern.StartsWith("refs/", StringComparison.Ordinal) || pattern[0] is '/' or '~')
+            {
+                throw Bad(source, $"frozen_branches '{pattern}' is not a branch name or pattern such as 'fixture/**'");
+            }
+
+            if (pattern.All(c => c is '*' or '/'))
+            {
+                throw Bad(source, $"frozen_branches '{pattern}' would freeze every branch");
+            }
+        }
+
+        return patterns;
+    }
+
     // license: a bare type, or {"type": …}; an object without a type declares the default.
     private static string? LicenseOf(LicenseConfig? license) => license is null ? null : license.Type ?? string.Empty;
 
@@ -617,6 +649,8 @@ public sealed class RepoPolicies
 
         public IReadOnlyList<string>? RequiredChecks { get; init; }
 
+        public IReadOnlyList<string>? FrozenBranches { get; init; }
+
         public PagesPolicy? Pages { get; init; }
 
         public string? CopyrightHolder { get; init; }
@@ -647,6 +681,7 @@ public sealed class RepoPolicies
                 Labels = LabelsOf(layer.Labels, source),
                 Environments = EnvironmentsOf(layer.Environments, source),
                 RequiredChecks = layer.RequiredChecks,
+                FrozenBranches = FrozenOf(layer.FrozenBranches, source),
                 Pages = PagesOf(layer.Pages, source),
                 CopyrightHolder = layer.CopyrightHolder,
                 ContactEmail = layer.ContactEmail,

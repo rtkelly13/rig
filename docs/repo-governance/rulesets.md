@@ -8,9 +8,32 @@ The ruleset covers the repo's `expected_base_branch` (`main` unless a profile or
 otherwise), not a hardcoded `refs/heads/main`: a fork keeps upstream's `master`, and a ruleset on a
 branch the repo does not have protects nothing.
 
-Rig manages only the ruleset it names (`Main Branch Governance Ruleset`). Any other ruleset on the repo is left
-alone by `plan` and `enforce`, so a hand-made one survives every run: for example a `Frozen Branches` ruleset that
-blocks updates, force-pushes and deletion on a branch kept as a permanent record.
+Rig manages only the rulesets it names: `Main Branch Governance Ruleset`, and `Frozen Branches Ruleset` on a repo
+that declares `frozen_branches`. Any other ruleset on the repo is left alone by `plan` and `enforce`, so a
+hand-made one survives every run.
+
+## Frozen branches
+
+A branch kept as a permanent record, such as a test fixture pinned by its commit, is declared in the policy and
+never moves again:
+
+```json
+"repo_overrides": { "oxbow": { "frozen_branches": ["fixture/**"] } }
+```
+
+Each entry is a branch name or a pattern in GitHub's ruleset syntax: `*` matches within one path segment and `**`
+across segments, so `fixture/**` covers `fixture/stack` and `fixture/broken/merge-commit`. Rig writes them as
+`refs/heads/<pattern>` into the `Frozen Branches Ruleset`, with three rules and no bypass actors: `update`,
+`deletion` and `non_fast_forward`. A matching branch can still be created; after that nobody, an admin included,
+can push to it, force-push it or delete it. To change what a frozen branch holds, push a new branch under a new
+name.
+
+`plan` shows it as the `frozen-branches` resource, and `enforce` creates the ruleset or puts drift back in place
+(patterns, rules, enforcement, bypass actors). A pattern that is empty, has whitespace, starts with `refs/`, or is
+only wildcards is refused when the policy is read: `**` would freeze the default branch and every pull request.
+A repo that declares none is not read, and a ruleset left from an earlier declaration is not removed: delete it
+in the GitHub UI. On a private repo whose plan does not serve rulesets the plan notes that its frozen branches
+are not protected, and writes nothing.
 
 ## Ruleset payloads must declare every parameter
 

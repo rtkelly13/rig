@@ -227,7 +227,13 @@ public sealed record RulesetShape(
     }
 
     /// <summary>Where <paramref name="live"/> differs from this declared shape, one line each.</summary>
-    public IReadOnlyList<string> DriftOf(RulesetShape live)
+    public IReadOnlyList<string> DriftOf(RulesetShape live) => DriftOf(live, "required conversation resolution");
+
+    /// <summary>
+    /// Where <paramref name="live"/> differs from this declared shape, one line each; <paramref name="guarded"/>
+    /// names what a bypass actor could skip.
+    /// </summary>
+    public IReadOnlyList<string> DriftOf(RulesetShape live, string guarded)
     {
         ArgumentNullException.ThrowIfNull(live);
         var drift = new List<string>();
@@ -248,7 +254,7 @@ public sealed record RulesetShape(
 
         if (live.BypassActorCount > 0)
         {
-            drift.Add("bypass actors can skip required conversation resolution");
+            drift.Add($"bypass actors can skip {guarded}");
         }
 
         var have = live.Rules.ToDictionary(r => r.Key, r => r.Value, StringComparer.Ordinal);
@@ -403,7 +409,11 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
     }
 
     /// <summary>Reads the managed ruleset; throws <see cref="GitHubReadException"/> when GitHub cannot be read.</summary>
-    public static async Task<LiveRuleset> ReadRulesetAsync(IGitHubApi api, string repo, CancellationToken cancellationToken = default)
+    public static Task<LiveRuleset> ReadRulesetAsync(IGitHubApi api, string repo, CancellationToken cancellationToken = default) =>
+        ReadRulesetAsync(api, repo, RulesetName, cancellationToken);
+
+    /// <summary>Reads the ruleset called <paramref name="name"/>; throws <see cref="GitHubReadException"/> when GitHub cannot be read.</summary>
+    public static async Task<LiveRuleset> ReadRulesetAsync(IGitHubApi api, string repo, string name, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(api);
         var route = $"repos/{repo}/rulesets";
@@ -420,7 +430,7 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
             throw new GitHubReadException($"GET {route}: unreadable response");
         }
 
-        var named = rulesets.Where(r => GitHubCalls.Str(r, "name") == RulesetName && GitHubCalls.Number(r, "id") is not null).ToList();
+        var named = rulesets.Where(r => GitHubCalls.Str(r, "name") == name && GitHubCalls.Number(r, "id") is not null).ToList();
         if (named.Count == 0)
         {
             return new LiveRuleset();
@@ -486,6 +496,109 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
         foreach (var change in changes.Where(c => c.Kind == Change.Apply))
         {
             // Replace a drifted ruleset in place, so it is never duplicated.
+            var ran = string.IsNullOrEmpty(change.Subject)
+                ? await GitHubCalls.SendAsync(api, "POST", $"repos/{target.Slug}/rulesets", desired.Payload, cancellationToken).ConfigureAwait(false)
+                : await GitHubCalls.SendAsync(api, "PUT", $"repos/{target.Slug}/rulesets/{change.Subject}", desired.Payload, cancellationToken).ConfigureAwait(false);
+            if (!ran.Ok)
+            {
+                failures.Add($"{change.Action} {RulesetName} on {target.Slug}: {ran.Err.Trim()}");
+            }
+        }
+
+        return failures;
+    }
+}
+
+/// <summary>
+/// The Frozen Branches Ruleset: the branches a repo declares in <c>frozen_branches</c> can be created, and after
+/// that never updated, force-pushed or deleted, by anyone. For branches kept as a permanent record, such as test
+/// fixtures pinned by commit.
+/// </summary>
+public sealed class FrozenBranchesResource : Resource<DeclaredRuleset, LiveRuleset>
+{
+    /// <summary>The managed ruleset's name.</summary>
+    public const string RulesetName = "Frozen Branches Ruleset";
+
+    /// <inheritdoc />
+    public override string Name => "frozen-branches";
+
+    /// <summary>The ruleset that freezes <paramref name="patterns"/>, each a branch name or pattern such as <c>fixture/**</c>.</summary>
+    public static JsonObject Payload(IReadOnlyList<string> patterns)
+    {
+        ArgumentNullException.ThrowIfNull(patterns);
+        return new JsonObject
+        {
+            ["name"] = RulesetName,
+            ["target"] = "branch",
+            ["enforcement"] = "active",
+            ["bypass_actors"] = new JsonArray(),
+            ["conditions"] = new JsonObject
+            {
+                ["ref_name"] = new JsonObject
+                {
+                    ["include"] = new JsonArray([.. patterns.Select(JsonNode (pattern) => $"refs/heads/{pattern}")]),
+                    ["exclude"] = new JsonArray(),
+                },
+            },
+            ["rules"] = new JsonArray
+            {
+                new JsonObject { ["type"] = "update" },
+                new JsonObject { ["type"] = "deletion" },
+                new JsonObject { ["type"] = "non_fast_forward" },
+            },
+        };
+    }
+
+    /// <summary>Null when the repo declares no frozen branches: an existing ruleset is then left as it is.</summary>
+    public override DeclaredRuleset? Desired(RepoPolicies policies, Target target)
+    {
+        ArgumentNullException.ThrowIfNull(policies);
+        ArgumentNullException.ThrowIfNull(target);
+        if (policies.FrozenBranches(target.Slug) is not { Count: > 0 } patterns)
+        {
+            return null;
+        }
+
+        var payload = JsonOutput.Line(Payload(patterns));
+        return new(payload, RulesetShape.From(JsonNode.Parse(payload))!, Refusal: null);
+    }
+
+    /// <inheritdoc />
+    public override Task<LiveRuleset> ReadAsync(IGitHubApi api, Target target, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return RulesetResource.ReadRulesetAsync(api, target.Slug, RulesetName, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public override IReadOnlyList<Change> Diff(DeclaredRuleset desired, LiveRuleset observed)
+    {
+        ArgumentNullException.ThrowIfNull(desired);
+        ArgumentNullException.ThrowIfNull(observed);
+        if (!observed.Served)
+        {
+            return [new(Name, "unserved", "rulesets are not served for this private repo's plan: its frozen branches are not protected", Change.Note)];
+        }
+
+        if (observed.Rules is null)
+        {
+            return [new(Name, "create", $"{RulesetName} is missing")];
+        }
+
+        return desired.Rules.DriftOf(observed.Rules, "the freeze") is { Count: > 0 } drift
+            ? [new(Name, "update", string.Join("; ", drift), Subject: QuotedText.Value(observed.Id))]
+            : [];
+    }
+
+    /// <inheritdoc />
+    public override async Task<IReadOnlyList<string>> ApplyAsync(IGitHubApi api, Target target, DeclaredRuleset desired, IReadOnlyList<Change> changes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(desired);
+        ArgumentNullException.ThrowIfNull(changes);
+        var failures = new List<string>();
+        foreach (var change in changes.Where(c => c.Kind == Change.Apply))
+        {
             var ran = string.IsNullOrEmpty(change.Subject)
                 ? await GitHubCalls.SendAsync(api, "POST", $"repos/{target.Slug}/rulesets", desired.Payload, cancellationToken).ConfigureAwait(false)
                 : await GitHubCalls.SendAsync(api, "PUT", $"repos/{target.Slug}/rulesets/{change.Subject}", desired.Payload, cancellationToken).ConfigureAwait(false);

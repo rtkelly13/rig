@@ -143,6 +143,9 @@ public record PolicyLayerConfig
     /// <summary>The status checks a pull request must pass.</summary>
     public IReadOnlyList<string>? RequiredChecks { get; init; }
 
+    /// <summary>Branch patterns that never move once pushed, such as <c>fixture/**</c>.</summary>
+    public IReadOnlyList<string>? FrozenBranches { get; init; }
+
     /// <summary>GitHub Pages settings.</summary>
     public PagesConfig? Pages { get; init; }
 
