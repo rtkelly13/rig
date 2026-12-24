@@ -16,6 +16,7 @@ namespace Rig.Web;
 /// <param name="TracesDir">This checkout's own <c>temp/traces/sdk</c>, one of the roots telemetry reads.</param>
 /// <param name="C4StaticDir">The C4 viewer's page and static files (<c>/c4/</c>).</param>
 /// <param name="C4SampleBundle">The sample C4 bundle the viewer opens first; its siblings are offered too. Empty when the checkout has no <c>experiments/</c>.</param>
+/// <param name="Sha">The commit of the installed copy this host runs, read once at startup; null for a checkout.</param>
 public sealed record WebHostSettings(
     string Host,
     int Port,
@@ -31,7 +32,8 @@ public sealed record WebHostSettings(
     string TracesDir,
     string CodeRoot = "",
     string C4StaticDir = "",
-    string C4SampleBundle = "")
+    string C4SampleBundle = "",
+    string? Sha = null)
 {
     /// <summary>The code root, falling back to the parent of EstateRoot if empty.</summary>
     public string EffectiveCodeRoot => string.IsNullOrEmpty(CodeRoot) ? (Path.GetDirectoryName(EstateRoot) ?? "") : CodeRoot;

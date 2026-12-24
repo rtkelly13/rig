@@ -74,9 +74,11 @@ gate stops that by giving builds a fixed number of slots. Each agent harness run
 | Antigravity | `rig devenv agy` | the `rig-build-gate` entry in `~/.gemini/config/hooks.json`, `PreToolUse` on `run_command` |
 | OpenCode | `rig devenv opencode` | the `plugins/rig-build-gate.js` plugin, whose `execute.before` imports the script |
 
-`rig devenv claude --check`, which `rig doctor` runs, reports the gate in every harness set up on the machine.
-Only Claude's state sets its exit code. Orca rewrites the Codex and Antigravity hooks files, so this is where a
-dropped gate shows up; rerun the named command to put it back. "Installed" means wired in the file, not trusted:
+Each of those commands takes `--check`, which changes nothing and exits 1 when the harness is set up on the machine
+and its gate is not wired and current; a harness whose folder is absent passes. `rig doctor` runs all four and counts
+each failure. Orca rewrites the Codex and Antigravity hooks files, so this is where a dropped gate shows up; rerun the
+named command to put it back. `rig runtime install` and `rollback` rerun all four from the new copy, so the
+script stays current with the installed rig. "Installed" means wired in the file, not trusted:
 Codex skips a hook nobody has approved, and keys approvals by the hook's position, so a gate re-added after an
 Orca rewrite may need approving again in the Codex TUI.
 
