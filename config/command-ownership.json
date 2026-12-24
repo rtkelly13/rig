@@ -199,6 +199,7 @@
     {"Id": "cs:mail sweep","Capability": "mail sweep","Owner": "cs:mail sweep","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:md-lint","Capability": "md-lint","Owner": "cs:md-lint","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:memory","Capability": "memory","Owner": "cs:memory","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:memory capture","Capability": "memory capture","Owner": "cs:memory capture","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:memory history","Capability": "memory history","Owner": "cs:memory history","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:memory record","Capability": "memory record","Owner": "cs:memory record","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:memory report","Capability": "memory report","Owner": "cs:memory report","Platforms": ["linux","macos","windows"],"AliasTo": null},

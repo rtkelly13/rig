@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,7 +13,32 @@ namespace Rig.Core.Memory;
 /// A family that only ever runs under another, such as an MCP server under an agent session: it names the child, never owns
 /// it, and a process of it with no owner above it is an orphan.
 /// </param>
-public sealed record FamilyRule(string Name, IReadOnlyList<string> Match, bool Child = false);
+/// <param name="BudgetGb">Optional absolute footprint budget in GiB.</param>
+/// <param name="BudgetPercent">Optional footprint budget as a percentage (0-100] of installed RAM; the tighter of both limits applies.</param>
+public sealed record FamilyRule(
+    string Name,
+    IReadOnlyList<string> Match,
+    bool Child = false,
+    double? BudgetGb = null,
+    double? BudgetPercent = null)
+{
+    private const double Gigabyte = 1024d * 1024 * 1024;
+
+    /// <summary>The tighter applicable budget in bytes for <paramref name="totalRamBytes"/>, with a short reason, or null.</summary>
+    public (long BudgetBytes, string Reason)? EffectiveBudget(long totalRamBytes)
+    {
+        long? absolute = BudgetGb is { } gb ? (long)(gb * Gigabyte) : null;
+        long? relative = BudgetPercent is { } pct && totalRamBytes > 0 ? (long)(totalRamBytes * (pct / 100d)) : null;
+        if (absolute is null && relative is null)
+        {
+            return null;
+        }
+
+        return absolute is { } abs && (relative is null || abs <= relative.Value)
+            ? (abs, string.Create(CultureInfo.InvariantCulture, $"{BudgetGb!.Value:0.##} GB"))
+            : (relative!.Value, string.Create(CultureInfo.InvariantCulture, $"{BudgetPercent!.Value:0.##}% of {MemoryAttribution.Size(totalRamBytes)}"));
+    }
+}
 
 /// <summary>When a reading becomes a finding.</summary>
 /// <param name="SwapUsedGb">Swap in use, in GB, at or above which swap is a finding.</param>
@@ -20,15 +46,22 @@ public sealed record FamilyRule(string Name, IReadOnlyList<string> Match, bool C
 /// <param name="Builds">How many distinct executables one family may run before that is a finding.</param>
 public sealed record MemoryThresholds(double SwapUsedGb, int RepeatedChildInstances, int Builds);
 
+/// <summary>Settings controlling automatic and retained diagnostic capture bundles.</summary>
+/// <param name="CooldownHours">Minimum hours between automatic captures for the same family.</param>
+/// <param name="MaxRetainedBundles">Maximum capture bundles retained under the default diagnostics folder.</param>
+/// <param name="TopProcesses">Maximum top-footprint processes in a family inspected with macOS tools per capture.</param>
+public sealed record MemoryCaptureSettings(double CooldownHours = 6, int MaxRetainedBundles = 20, int TopProcesses = 5);
+
 /// <summary>
-/// <c>config/memory.json</c>: the families a process can belong to, the finding thresholds, and how much history
-/// <c>rig memory record</c> keeps.
+/// <c>config/memory.json</c>: the families a process can belong to, the finding thresholds, how much history
+/// <c>rig memory record</c> keeps, and optional diagnostic capture settings.
 /// </summary>
-/// <param name="Families">The family rules, most specific first.</param>
-/// <param name="Thresholds">When a reading becomes a finding.</param>
-/// <param name="RetentionDays">Samples older than this are pruned on each record.</param>
-/// <param name="RecordedFamilies">How many of the largest families each sample stores.</param>
-public sealed record MemoryRules(IReadOnlyList<FamilyRule> Families, MemoryThresholds Thresholds, int RetentionDays, int RecordedFamilies)
+public sealed record MemoryRules(
+    IReadOnlyList<FamilyRule> Families,
+    MemoryThresholds Thresholds,
+    int RetentionDays,
+    int RecordedFamilies,
+    MemoryCaptureSettings? Capture = null)
 {
     private const string Resource = "Rig.Core.Memory.memory.json";
 
@@ -39,6 +72,9 @@ public sealed record MemoryRules(IReadOnlyList<FamilyRule> Families, MemoryThres
         RespectNullableAnnotations = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
+
+    /// <summary>The configured capture settings, or defaults when omitted.</summary>
+    public MemoryCaptureSettings EffectiveCapture => Capture ?? new MemoryCaptureSettings();
 
     /// <summary>The rules built into this copy of rig, from <c>config/memory.json</c>.</summary>
     public static MemoryRules Default()
@@ -62,13 +98,35 @@ public sealed record MemoryRules(IReadOnlyList<FamilyRule> Families, MemoryThres
                 {
                     throw JsonProblem.Expected($"$.families[{index}]", "a name and at least one non-empty match", "an empty one");
                 }
+
+                if (rule.BudgetGb is { } gb && (!double.IsFinite(gb) || gb <= 0))
+                {
+                    throw JsonProblem.Expected($"$.families[{index}].budget_gb", "a positive number", gb.ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (rule.BudgetPercent is { } pct && (!double.IsFinite(pct) || pct <= 0 || pct > 100))
+                {
+                    throw JsonProblem.Expected($"$.families[{index}].budget_percent", "a number in (0, 100]", pct.ToString(CultureInfo.InvariantCulture));
+                }
             }
 
-            return rules.Thresholds.RepeatedChildInstances < 2 || rules.Thresholds.Builds < 2
-                ? throw JsonProblem.Expected("$.thresholds", "repeated_child_instances and builds of at least 2", "less")
-                : rules.RetentionDays < 1 || rules.RecordedFamilies < 1
-                    ? throw JsonProblem.Expected("$", "retention_days and recorded_families of at least 1", "less")
-                    : rules;
+            if (rules.Thresholds.RepeatedChildInstances < 2 || rules.Thresholds.Builds < 2)
+            {
+                throw JsonProblem.Expected("$.thresholds", "repeated_child_instances and builds of at least 2", "less");
+            }
+
+            if (rules.RetentionDays < 1 || rules.RecordedFamilies < 1)
+            {
+                throw JsonProblem.Expected("$", "retention_days and recorded_families of at least 1", "less");
+            }
+
+            if (rules.Capture is { } capture
+                && (!double.IsFinite(capture.CooldownHours) || capture.CooldownHours <= 0 || capture.MaxRetainedBundles < 1 || capture.TopProcesses < 1))
+            {
+                throw JsonProblem.Expected("$.capture", "positive cooldown_hours, max_retained_bundles and top_processes", "invalid");
+            }
+
+            return rules;
         });
 
     // JSON can put null where the types say it cannot: inside a list, which nullable annotations do not check.
@@ -80,5 +138,12 @@ public sealed record MemoryRules(IReadOnlyList<FamilyRule> Families, MemoryThres
         ArgumentNullException.ThrowIfNull(process);
         var line = process.CommandLine;
         return Families.FirstOrDefault(rule => rule.Match.Any(match => line.Contains(match, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>The first family rule named <paramref name="familyName"/> (case-insensitive), if any.</summary>
+    public FamilyRule? RuleByName(string familyName)
+    {
+        ArgumentNullException.ThrowIfNull(familyName);
+        return Families.FirstOrDefault(rule => string.Equals(rule.Name, familyName, StringComparison.OrdinalIgnoreCase));
     }
 }
