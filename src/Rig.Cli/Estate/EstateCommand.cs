@@ -100,7 +100,7 @@ internal sealed class EstateCommand(
             DriveSpace.Of,
             output,
             error,
-            OperatingSystem.IsMacOS() ? new MacVolume(proc, DiskUsage.WalkSize) : null).Build());
+            OperatingSystem.IsMacOS() ? new MacVolume(proc, MacVolume.MeasureLocal) : null).Build());
         return estate;
     }
 

@@ -62,12 +62,16 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
     public static TreeSize WalkSize(string path) =>
         WalkSize(path, OperatingSystem.IsMacOS() ? HardLinks.Inspect : null);
 
+    /// <summary>Freeable and shared bytes of <paramref name="path"/>, skipping subdirectories matched by <paramref name="skipDirectory"/>.</summary>
+    public static TreeSize WalkSize(string path, Func<string, bool>? skipDirectory) =>
+        WalkSize(path, OperatingSystem.IsMacOS() ? HardLinks.Inspect : null, skipDirectory);
+
     /// <summary>Freeable and shared bytes of <paramref name="path"/> using <paramref name="inspect"/> when provided.</summary>
-    internal static TreeSize WalkSize(string path, Func<string, long, FileAllocation?>? inspect)
+    internal static TreeSize WalkSize(string path, Func<string, long, FileAllocation?>? inspect, Func<string, bool>? skipDirectory = null)
     {
         if (Directory.Exists(path))
         {
-            return WalkTree(path, inspect);
+            return WalkTree(path, inspect, skipDirectory);
         }
 
         if (!File.Exists(path))
@@ -75,7 +79,11 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
             return new TreeSize(0, 0);
         }
 
-        var length = new FileInfo(path).Length;
+        if (TryLength(new FileInfo(path)) is not { } length)
+        {
+            return new TreeSize(0, 0);
+        }
+
         if (inspect is not null && inspect(path, length) is { } alloc)
         {
             if (alloc.Links > 1)
@@ -93,15 +101,17 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
     /// <summary>
     /// Every file under <paramref name="path"/>, cluster-rounded, with each hardlinked or APFS-cloned file counted once
     /// and as freeable only when every link and clone was met inside the tree (and not pinned by a snapshot). Links and
-    /// junctions are not followed: their target is not this tree's.
+    /// junctions are not followed: their target is not this tree's. On Unix, subdirectories on another mounted filesystem
+    /// are skipped.
     /// </summary>
     public static TreeSize WalkTree(string path) =>
         WalkTree(path, OperatingSystem.IsMacOS() ? HardLinks.Inspect : null);
 
     /// <summary>Walks <paramref name="path"/> using <paramref name="inspect"/> when provided for APFS-style allocation accounting.</summary>
-    internal static TreeSize WalkTree(string path, Func<string, long, FileAllocation?>? inspect)
+    internal static TreeSize WalkTree(string path, Func<string, long, FileAllocation?>? inspect, Func<string, bool>? skipDirectory = null)
     {
         var apfs = inspect is not null;
+        var rootDevice = OperatingSystem.IsWindows() ? null : HardLinks.Identify(path)?.Device;
         var linked = new Dictionary<(ulong Device, ulong Inode), (ulong Links, long Allocated, long Private, ulong Seen)>();
         var cloned = apfs ? new Dictionary<(ulong Device, ulong CloneId), (uint Refs, long Allocated, long PrivateSum, uint Seen)>() : null;
         long plain = 0, plainShared = 0;
@@ -110,18 +120,31 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
         {
             foreach (var entry in TreeMeasure.Entries(current) ?? [])
             {
-                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (IsReparsePoint(entry))
                 {
                     continue;
                 }
 
                 if (entry is DirectoryInfo)
                 {
+                    if (skipDirectory is not null && skipDirectory(entry.FullName))
+                    {
+                        continue;
+                    }
+
+                    if (rootDevice is { } dev && HardLinks.Identify(entry.FullName) is { } dirId && dirId.Device != dev)
+                    {
+                        continue;
+                    }
+
                     stack.Push(entry.FullName);
                     continue;
                 }
 
-                var length = ((FileInfo)entry).Length;
+                if (TryLength((FileInfo)entry) is not { } length)
+                {
+                    continue;
+                }
                 if (apfs)
                 {
                     var alloc = inspect!(entry.FullName, length);
@@ -201,4 +224,28 @@ public sealed class DiskUsage(IProc proc) : IDiskUsage
     }
 
     private static long Rounded(long length) => (length + Cluster - 1) / Cluster * Cluster;
+
+    private static bool IsReparsePoint(FileSystemInfo entry)
+    {
+        try
+        {
+            return entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static long? TryLength(FileInfo file)
+    {
+        try
+        {
+            return file.Length;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }

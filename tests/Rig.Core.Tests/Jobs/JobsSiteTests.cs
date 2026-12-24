@@ -95,6 +95,35 @@ public sealed class JobsSiteTests : IDisposable
     }
 
     [Fact]
+    public void A_runtime_copy_installed_from_a_worktree_resolves_the_marked_code_root_personal_folder()
+    {
+        var runtime = Path.Join(AppData, JobsSite.RuntimeFolder);
+        Directory.CreateDirectory(runtime);
+        var codeRoot = Path.Join(_temp.Path, "estate");
+        Directory.CreateDirectory(Path.Join(codeRoot, "personal", "rig", "temp", "rig", "mac-background-jobs"));
+        File.WriteAllText(Path.Join(codeRoot, "AGENTS.md"), "# estate\n");
+        var source = Path.Join(codeRoot, "personal", "rig", "temp", "rig", "mac-background-jobs");
+        File.WriteAllText(Path.Join(runtime, "state.json"), $"{{\"current\": \"abc\", \"previous\": null, \"repo\": {System.Text.Json.JsonSerializer.Serialize(source)}}}");
+
+        var site = JobsSite.Locate(Path.Join(runtime, "abc123def456"), AppData, UserPlan, Personal);
+
+        Assert.Equal(Path.Join(codeRoot, "personal"), site.PersonalRoot);
+    }
+
+    [Fact]
+    public void A_runtime_copy_installed_from_an_unmarked_worktree_keeps_the_given_personal_root()
+    {
+        var runtime = Path.Join(AppData, JobsSite.RuntimeFolder);
+        Directory.CreateDirectory(runtime);
+        var source = Path.Join(_temp.Path, "elsewhere", "personal", ".worktrees", "rig", "threadfin");
+        File.WriteAllText(Path.Join(runtime, "state.json"), $"{{\"current\": \"abc\", \"previous\": null, \"repo\": {System.Text.Json.JsonSerializer.Serialize(source)}}}");
+
+        var site = JobsSite.Locate(Path.Join(runtime, "abc123def456"), AppData, UserPlan, Personal);
+
+        Assert.Equal(Personal, site.PersonalRoot);
+    }
+
+    [Fact]
     public void A_folder_beside_the_runtime_folder_is_not_a_copy()
     {
         Assert.Equal(UserPlan, JobsSite.Locate(Path.Join(AppData, "runtime-old", "abc"), AppData, UserPlan, Personal).Plan);

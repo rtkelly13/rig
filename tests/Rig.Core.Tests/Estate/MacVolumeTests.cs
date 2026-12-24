@@ -324,6 +324,41 @@ public sealed class MacVolumeTests : IDisposable
         Assert.Equal([old], hit.Paths);
     }
 
+    [Fact]
+    public void MeasureLocal_excludes_Library_CloudStorage_and_Mobile_Documents_but_measures_other_Library_subfolders()
+    {
+        var library = _root.Folder("home/Library");
+        var cacheFile = Path.Join(_root.Folder("home/Library/Caches"), "keep.bin");
+        var driveFile = Path.Join(_root.Folder("home/Library/CloudStorage/GoogleDrive"), "cloud.bin");
+        var icloudFile = Path.Join(_root.Folder("home/Library/Mobile Documents/iCloud"), "doc.bin");
+        File.WriteAllBytes(cacheFile, new byte[4096]);
+        File.WriteAllBytes(driveFile, new byte[65536]);
+        File.WriteAllBytes(icloudFile, new byte[65536]);
+
+        var size = DiskUsage.WalkSize(library, inspect: null, MacVolume.IsExcludedCloudPath);
+
+        Assert.Equal(new TreeSize(DiskUsage.Cluster, 0), size);
+        Assert.False(MacVolume.IsExcludedCloudPath(Path.Join(_root.Path, "other/CloudStorage")));
+    }
+
+    [Fact]
+    public void VersionedStores_flags_superseded_pnpm_store_versions()
+    {
+        var home = _root.Folder("pnpm-home");
+        var v3 = _root.Folder("pnpm-home/Library/pnpm/store/v3");
+        var v10 = _root.Folder("pnpm-home/Library/pnpm/store/v10");
+        var v11 = _root.Folder("pnpm-home/Library/pnpm/store/v11");
+        Directory.SetLastWriteTimeUtc(v3, new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc));
+        Directory.SetLastWriteTimeUtc(v10, new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc));
+        Directory.SetLastWriteTimeUtc(v11, new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc));
+        var pnpmStore = Assert.Single(MacVolume.VersionedStores, s => s.Label == "Old pnpm stores");
+
+        var (active, stale) = MacVolume.FindSupersededVersions(pnpmStore, home);
+
+        Assert.Equal("v11", active);
+        Assert.Equal([v10, v3], stale);
+    }
+
     [Theory]
     [InlineData("superseded", 0)]
     [InlineData("situational", 1)]
