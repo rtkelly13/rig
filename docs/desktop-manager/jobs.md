@@ -72,8 +72,9 @@ entry starts the runtime's `rig` at its fixed path, not the copy that ran instal
 | Linux | `rig-jobs.timer` in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`) (a minute after the user manager starts, then 15 minutes after each run finishes) and the oneshot `rig-jobs.service` | `runtime/current/rig/rig` |
 
 Both run `jobs run --trigger tick --scheduled` with `CODE_ROOT`, `HOME`, `SHARED_UTILITIES_TRACE_HOME`
-and the installing shell's `PATH`, `LOCALAPPDATA` and `XDG_DATA_HOME` (when set), because the scheduler's own environment is nearly empty. Reinstall
-after any of them changes. The scheduler's own stdout and stderr go to `launchd.log` and `launchd-error.log`
+and the installing shell's `PATH`, `LOCALAPPDATA`, `XDG_DATA_HOME` and `DOTNET_ROOT` (when set), because the scheduler's own environment is nearly empty.
+Without `DOTNET_ROOT`, a .NET outside the default folder, such as mise's, is not found and every run exits 150. Reinstall
+after any of them changes: `jobs status` compares only the command, so it does not notice. The scheduler's own stdout and stderr go to `launchd.log` and `launchd-error.log`
 (macOS) or `systemd.log` and `systemd-error.log` (Linux) in the jobs folder; the run's narrative is
 in `coordinator.log` as on Windows.
 

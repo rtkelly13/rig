@@ -28,6 +28,31 @@ public sealed class JobsAgentTests : IDisposable
     }
 
     [Fact]
+    public void The_environment_carries_the_roots_and_the_shell_variables_that_are_set()
+    {
+        var shell = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["PATH"] = "/usr/bin",
+            ["DOTNET_ROOT"] = "/home/u/dotnet",
+            ["XDG_DATA_HOME"] = string.Empty,
+            ["SECRET"] = "x",
+        };
+
+        var environment = JobsAgentSpec.EnvironmentFor("/home/u/Work", "/home/u", "/traces", shell.GetValueOrDefault);
+
+        Assert.Equal(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["CODE_ROOT"] = "/home/u/Work",
+                ["HOME"] = "/home/u",
+                ["SHARED_UTILITIES_TRACE_HOME"] = "/traces",
+                ["PATH"] = "/usr/bin",
+                ["DOTNET_ROOT"] = "/home/u/dotnet",
+            },
+            environment);
+    }
+
+    [Fact]
     public void The_plist_runs_the_tick_in_the_background_at_load_and_every_tick()
     {
         var xml = Encoding.UTF8.GetString(LaunchdJobsAgent.Plist(Spec()));

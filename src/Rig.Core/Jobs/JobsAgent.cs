@@ -14,6 +14,33 @@ public sealed record JobsAgentSpec(string Rig, string WorkingDirectory, string L
 {
     /// <summary>The command the agent runs every <see cref="Job.TickMinutes"/>.</summary>
     public IReadOnlyList<string> Command => [Rig, "jobs", "run", "--trigger", "tick", "--scheduled"];
+
+    // DOTNET_ROOT because the published rig needs an installed .NET, and only finds one outside the default folder
+    // (mise's, a per-user install) through it.
+    private static readonly string[] Inherited = ["PATH", "LOCALAPPDATA", "XDG_DATA_HOME", "DOTNET_ROOT"];
+
+    /// <summary>
+    /// What the agent starts rig with: the code root and home, which the runtime copy cannot work out from where it sits,
+    /// the trace folder, and the installing shell's own <c>PATH</c>, app-data overrides and <c>DOTNET_ROOT</c> when set.
+    /// </summary>
+    /// <param name="codeRoot">The folder every repo is cloned into.</param>
+    /// <param name="home">The home folder.</param>
+    /// <param name="traceHome">Where rig writes its traces.</param>
+    /// <param name="read">Reads a variable of the installing shell.</param>
+    public static IReadOnlyDictionary<string, string> EnvironmentFor(string codeRoot, string home, string traceHome, Func<string, string?> read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        KeyValuePair<string, string>[] fixedVariables =
+        [
+            new("CODE_ROOT", codeRoot),
+            new("HOME", home),
+            new(JobsSite.TraceHomeVariable, traceHome),
+        ];
+        var inherited = Inherited
+            .Select(name => new KeyValuePair<string, string>(name, read(name) ?? string.Empty))
+            .Where(variable => variable.Value.Length > 0);
+        return new Dictionary<string, string>([.. fixedVariables, .. inherited], StringComparer.Ordinal);
+    }
 }
 
 /// <summary>Whether the tick agent is there, and whether it starts the rig it should.</summary>

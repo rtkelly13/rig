@@ -5,7 +5,7 @@ namespace Rig.Core.Roots;
 /// layout under the root (<c>personal/</c>, then a folder per org) is what rig relies on. Resolution order:
 /// <c>CODE_ROOT</c>; the nearest ancestor of the start folder carrying the marker, an <c>AGENTS.md</c> beside a
 /// <c>personal/</c> folder (which still finds the root from a worktree nested in a repo); the root the running rig
-/// checkout implies, since it is cloned at <c>&lt;root&gt;/personal/rig</c>; then <c>~/code</c>, else
+/// checkout implies, since it is cloned at <c>&lt;root&gt;/personal/rig</c> with its worktrees beside it; then <c>~/code</c>, else
 /// <c>&lt;drive&gt;/code</c>. These are pure helpers: <see cref="Rig.Core.Layout.EstateLayout"/> gathers the inputs and resolves once.
 /// </summary>
 public static class CodeRoot
@@ -38,7 +38,8 @@ public static class CodeRoot
 
     /// <summary>
     /// The code root a rig checkout implies: two folders up when the checkout sits in a <c>personal/</c> folder
-    /// (<c>&lt;root&gt;/personal/rig</c>), else null.
+    /// (<c>&lt;root&gt;/personal/rig</c>), or when it is a linked worktree of one
+    /// (<c>&lt;root&gt;/personal/.worktrees/rig/&lt;name&gt;</c>, see <see cref="WorktreeHome"/>); else null.
     /// </summary>
     public static string? FromCheckout(string? checkout)
     {
@@ -48,7 +49,8 @@ public static class CodeRoot
         }
 
         var folder = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout)));
-        return folder.Parent is { Name: PersonalFolder, Parent: { } root } ? root.FullName : null;
+        var scope = folder.Parent is { Parent: { Name: WorktreeHome.Folder } worktrees } ? worktrees.Parent : folder.Parent;
+        return scope is { Name: PersonalFolder, Parent: { } root } ? root.FullName : null;
     }
 
     /// <summary>The fallback: <c>&lt;home&gt;/code</c>, else <c>&lt;drive&gt;/code</c>, else <c>&lt;home&gt;/code</c> anyway.</summary>
