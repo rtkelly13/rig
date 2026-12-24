@@ -456,9 +456,9 @@
       }
     },
     {
-      "name": "oxbow",
-      "repo": "git@github.com:rtkelly-labs/oxbow.git",
-      "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves (the oxbow CLI).",
+      "name": "anabranch",
+      "repo": "git@github.com:rtkelly-labs/anabranch.git",
+      "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves (formerly Oxbow).",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
       "orca": {
