@@ -159,8 +159,8 @@
       "color": "#64748b",
       "icon": "Cpu"
     },
-    "oxbow": {
-      "path": "~/code/rtkelly-labs/oxbow",
+    "anabranch": {
+      "path": "~/code/rtkelly-labs/anabranch",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ndotnet tool restore\ndotnet restore Oxbow.slnx",
       "external_worktree_visibility": "show",
       "base_ref": "origin/main",
