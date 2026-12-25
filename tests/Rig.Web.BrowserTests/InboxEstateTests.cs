@@ -54,7 +54,7 @@ public sealed class InboxEstateTests(BrowserFixture fixture) : InboxTest(fixture
     {
         await Page.GotoAsync(Origin + "/estate");
         await Expect(Page.Heading("Estate Managed Repositories")).ToBeVisibleAsync();
-        // The sidebar carries the current tool's pages; other tools, C4 among them, live in the launcher.
+        // The sidebar carries the current tool's pages; the masthead and the launcher hold the other tools.
         var sidebar = Page.GetByRole(AriaRole.Navigation, new() { Name = "Rig navigation" });
         await Expect(sidebar.Link("Inbox")).ToHaveCountAsync(0);
         await Expect(sidebar.Link("C4 architecture")).ToHaveCountAsync(0);
@@ -64,7 +64,7 @@ public sealed class InboxEstateTests(BrowserFixture fixture) : InboxTest(fixture
         await Page.Keyboard.PressAsync("Escape");
         await Expect(tools).Not.ToBeVisibleAsync();
         await Page.EvaluateAsync("window.rigOperationsDocument = 42");
-        await sidebar.Link("Operations").ClickAsync();
+        await sidebar.Link("Estate operations").ClickAsync();
         await Expect(Page).ToHaveURLAsync(Origin + "/estate/operations");
         await Expect(Page.Link(Patterns.Jobs())).ToHaveAttributeAsync("href", "/ops/jobs");
         await Expect(Page.Button(Patterns.BackupDb())).ToBeVisibleAsync();

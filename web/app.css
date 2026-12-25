@@ -23,7 +23,7 @@
   font-display: swap;
 }
 :root {
-  --app-header: 64px;
+  --app-header: 56px;
   --app-sidebar: 216px;
 }
 body.studio-body {
@@ -71,64 +71,6 @@ button:disabled {
 .skip-link:focus {
   top: 12px;
 }
-.app-masthead {
-  height: var(--app-header);
-  position: fixed;
-  inset: 0 0 auto;
-  z-index: 110;
-  display: flex;
-  align-items: center;
-  border-bottom: 1px solid var(--ds-border-default);
-  background: var(--ds-surface-base);
-}
-.app-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: var(--app-sidebar);
-  flex-shrink: 0;
-  padding-left: 24px;
-  font: 700 24px var(--ds-font-display);
-  text-decoration: none;
-}
-.brand-mark {
-  display: grid;
-  place-content: center;
-  position: relative;
-  width: 32px;
-  height: 32px;
-  background: var(--ds-accent-primary);
-  color: var(--ds-text-inverse);
-  font: 700 23px var(--ds-font-mono);
-}
-.brand-mark span {
-  position: absolute;
-  right: 2px;
-  bottom: 1px;
-  font-size: 15px;
-}
-.app-breadcrumb {
-  display: flex;
-  gap: 14px;
-  font-size: 13px;
-  color: var(--ds-text-secondary);
-  text-transform: capitalize;
-}
-.app-breadcrumb > span {
-  color: var(--ds-text-muted);
-}
-.app-header-end {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  padding-right: 28px;
-}
-.app-header-end [data-slot='badge'] {
-  font-size: 10px;
-  font-weight: 500;
-  padding: 3px 7px;
-}
 .text-button {
   display: inline-flex;
   align-items: center;
@@ -142,103 +84,255 @@ button:disabled {
 .text-button:hover {
   color: var(--ds-accent-primary);
 }
+/* The shell: a raised masthead over the page, and the current tool's pages beside it. The masthead's first cells
+   are the sidebar's width, so one rule runs from the top of the window to the bottom. */
+.app-masthead {
+  height: var(--app-header);
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 110;
+  display: flex;
+  align-items: stretch;
+  border-bottom: 2px solid var(--ds-border-strong);
+  background: var(--ds-surface-raised);
+}
+.masthead-button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-secondary);
+}
+.masthead-button:hover {
+  border-color: var(--ds-border-default);
+  background: var(--ds-surface-base);
+  color: var(--ds-text-primary);
+}
+/* These cells fill the bar or the column, so their focus ring is drawn inside them. */
+.app-masthead :focus-visible,
+.app-sidebar :focus-visible,
+.rig-tools-dialog nav a:focus-visible {
+  outline-offset: calc(var(--ds-focus-width) * -1);
+}
+.sidebar-toggle {
+  width: 64px;
+  height: auto;
+  border-width: 0 1px 0 0;
+  border-color: var(--ds-border-default);
+}
+.app-brand {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: calc(var(--app-sidebar) - 64px);
+  padding: 0 16px;
+  border-right: 1px solid var(--ds-border-default);
+  font: 700 20px var(--ds-font-display);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.app-brand:hover {
+  color: var(--ds-accent-primary);
+}
+.app-tools {
+  display: flex;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.app-tools a {
+  display: flex;
+  align-items: center;
+  padding: 4px 16px 0;
+  border-bottom: 4px solid transparent;
+  color: var(--ds-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.app-tools a:hover {
+  color: var(--ds-text-primary);
+}
+.app-tools a[aria-current] {
+  border-bottom-color: var(--ds-accent-primary);
+  color: var(--ds-accent-primary);
+}
+.app-current-tool {
+  display: none;
+}
+.app-header-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+}
+.app-environment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 12px;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+}
+.app-environment::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--ds-text-muted);
+}
+.app-environment[data-environment='production']::before {
+  background: var(--ds-intent-success);
+}
+/* A preview must not pass for the real thing: it is the one state that takes a colour and a weight. */
+.app-environment[data-environment='preview'] {
+  color: var(--ds-intent-warning);
+  font-weight: 600;
+}
+.app-environment[data-environment='preview']::before {
+  background: var(--ds-intent-warning);
+}
 .app-sidebar {
   position: fixed;
   inset: var(--app-header) auto 0 0;
   width: var(--app-sidebar);
-  padding: 24px 12px;
-  display: flex;
-  flex-direction: column;
   border-right: 1px solid var(--ds-border-default);
   background: var(--ds-surface-base);
   overflow-y: auto;
 }
-.workspace-label {
+.app-sidebar nav > a,
+.rig-tools-dialog nav a {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 0 8px 24px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.workspace-label small {
-  display: block;
-  color: var(--ds-text-muted);
-  font-weight: 400;
-  font-size: 10px;
-  margin-top: 4px;
-}
-.workspace-avatar {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--ds-border-default);
-  background: var(--ds-surface-raised);
-  font: 500 11px var(--ds-font-mono);
-}
-.nav-section-label {
-  margin: 26px 12px 8px;
-  color: var(--ds-text-muted);
-  font-size: 10px;
-  font-weight: 600;
-}
-.nav-section-label:first-child {
-  margin-top: 0;
-}
-.app-sidebar nav > a {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 12px;
-  margin: 2px 0;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 16px 0 12px;
+  border-left: 4px solid transparent;
   color: var(--ds-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
   text-decoration: none;
-  font-size: 12px;
-  border-left: 2px solid transparent;
 }
-.app-sidebar nav > a:hover {
+.app-sidebar nav > a:hover,
+.rig-tools-dialog nav a:hover {
   background: var(--ds-surface-raised);
   color: var(--ds-text-primary);
 }
-.app-sidebar nav > a[aria-current] {
-  color: var(--ds-accent-primary);
-  background: color-mix(in srgb, var(--ds-accent-primary) 8%, transparent);
+.app-sidebar nav > a[aria-current],
+.rig-tools-dialog nav a[aria-current] {
   border-left-color: var(--ds-accent-primary);
+  background: color-mix(in srgb, var(--ds-accent-primary) 8%, transparent);
+  color: var(--ds-accent-primary);
 }
-.app-sidebar nav > a svg {
-  width: 16px;
-  height: 16px;
-  opacity: 0.8;
+.app-sidebar nav svg,
+.rig-tools-dialog nav svg {
+  flex-shrink: 0;
 }
 .app-sidebar nav small {
   margin-left: auto;
-  font: 11px var(--ds-font-mono);
-  opacity: 0.8;
-}
-.nav-group-label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 20px 12px 5px;
-  font-weight: 600;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.nav-group-label svg {
-  width: 16px;
+.rig-tools-dialog {
+  margin: calc(var(--app-header) + 8px) 12px auto auto;
+  width: min(300px, calc(100vw - 24px));
+  border: 2px solid var(--ds-border-strong);
+  background: var(--ds-surface-base);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-elev-md) var(--ds-shadow-color);
 }
-.sidebar-footer {
-  margin: auto 12px 0;
-  padding-top: 32px;
-  font-size: 11px;
-  color: var(--ds-text-secondary);
+.rig-tools-dialog::backdrop {
+  background: var(--ds-surface-overlay);
 }
-.sidebar-footer small {
-  display: block;
-  padding: 8px 0 0 14px;
-  color: var(--ds-text-muted);
-  font-size: 10px;
+.tools-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--ds-border-default);
+}
+.tools-heading h2 {
+  margin: 0;
+  font: 600 18px var(--ds-font-display);
+}
+@media (min-width: 681px) {
+  :root[data-sidebar='collapsed'] .app-brand {
+    width: auto;
+  }
+  [data-compact='true'] nav > a {
+    justify-content: center;
+    padding: 0 4px 0 0;
+  }
+  [data-compact='true'] nav > a > span,
+  [data-compact='true'] nav > a > small {
+    display: none;
+  }
+}
+/* The sidebar is always the rail here, so there is nothing to toggle. */
+@media (max-width: 900px) {
+  .sidebar-toggle {
+    display: none;
+  }
+  .app-brand {
+    width: auto;
+  }
+  .app-tools a {
+    padding-inline: 10px;
+  }
+}
+/* Phones: the sidebar becomes the bar along the bottom. */
+@media (max-width: 680px) {
+  .app-tools {
+    display: none;
+  }
+  .app-current-tool {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding-inline: 16px;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .app-environment[data-environment='production'] {
+    display: none;
+  }
+  .masthead-button {
+    width: 44px;
+    height: 44px;
+  }
+  .app-sidebar {
+    inset: auto 0 0;
+    z-index: 120;
+    width: 100%;
+    height: 53px;
+    border-right: 0;
+    border-top: 1px solid var(--ds-border-default);
+    overflow: hidden;
+  }
+  .app-sidebar nav {
+    display: flex;
+    height: 100%;
+  }
+  .app-sidebar nav > a {
+    flex: 1;
+    justify-content: center;
+    min-width: 44px;
+    padding: 0 6px 4px;
+    border-left: 0;
+    border-top: 4px solid transparent;
+  }
+  .app-sidebar nav > a[aria-current] {
+    border-top-color: var(--ds-accent-primary);
+  }
+  .app-sidebar nav > a > span,
+  .app-sidebar nav > a > small {
+    display: none;
+  }
 }
 .app-content {
   position: fixed;
@@ -997,9 +1091,11 @@ button:disabled {
   left: var(--app-sidebar);
   right: 0;
 }
+/* A long status message scrolls the studio's bar; aligned to the end, it pushed the controls over the sidebar. */
 #legacy-workspace .studio-header {
   height: 54px;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  overflow-x: auto;
 }
 #legacy-workspace .view-container {
   height: calc(100% - 54px);
@@ -1054,35 +1150,6 @@ button:disabled {
   :root {
     --app-sidebar: 64px;
   }
-  .app-brand {
-    padding-left: 16px;
-  }
-  .app-brand > span:last-child,
-  .workspace-label,
-  .nav-section-label,
-  .nav-group-label,
-  .app-sidebar nav a > span,
-  .app-sidebar nav a > small,
-  .sidebar-footer {
-    display: none;
-  }
-  .app-sidebar {
-    padding: 16px 6px;
-  }
-  .app-sidebar nav a {
-    justify-content: center;
-    padding: 14px 10px;
-  }
-  .app-sidebar nav a svg {
-    width: 18px;
-    height: 18px;
-  }
-  .app-sidebar nav a[aria-current] {
-    border-left-width: 2px;
-  }
-  .app-breadcrumb {
-    margin-left: 18px;
-  }
   .reference-intro > span {
     display: none;
   }
@@ -1103,57 +1170,7 @@ button:disabled {
 }
 @media (max-width: 680px) {
   :root {
-    --app-header: 56px;
     --app-sidebar: 0px;
-  }
-  .app-brand {
-    width: auto;
-    gap: 8px;
-    padding-left: 16px;
-  }
-  .app-brand > span:last-child {
-    display: block;
-    font-size: 20px;
-  }
-  .brand-mark {
-    width: 27px;
-    height: 27px;
-    font-size: 19px;
-  }
-  .app-breadcrumb {
-    display: none;
-  }
-  .app-sidebar {
-    position: fixed;
-    inset: auto 0 0;
-    height: 53px;
-    width: 100%;
-    padding: 0 4px;
-    border-right: 0;
-    border-top: 1px solid var(--ds-border-default);
-    z-index: 120;
-  }
-  .app-sidebar nav {
-    display: flex;
-    justify-content: space-around;
-  }
-  .app-sidebar nav a {
-    flex: 1;
-    margin: 0;
-    padding: 15px 8px;
-    border-left: 0;
-    border-top: 2px solid transparent;
-  }
-  .app-sidebar nav a[aria-current] {
-    border-left: 0;
-    border-top-color: var(--ds-accent-primary);
-  }
-  .app-header-end {
-    gap: 12px;
-    padding-right: 16px;
-  }
-  .theme-toggle {
-    font-size: 10px;
   }
   .app-content,
   #legacy-workspace {
@@ -1311,18 +1328,6 @@ button:disabled {
   margin-top: 5px;
   margin-bottom: 6px;
 }
-.app-sidebar nav a {
-  min-height: 42px;
-}
-@media (max-width: 680px) {
-  .app-sidebar nav {
-    min-width: 420px;
-  }
-  .app-sidebar {
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-}
 .operation-message {
   overflow-wrap: anywhere;
 }
@@ -1364,73 +1369,6 @@ button:disabled {
   width: 15px;
   height: 15px;
 }
-.sidebar-toggle,
-.tool-launcher {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 36px;
-  min-height: 36px;
-  padding: 8px;
-  color: var(--ds-text-secondary);
-  background: transparent;
-  border: 1px solid transparent;
-}
-.sidebar-toggle {
-  margin-left: 12px;
-  flex-shrink: 0;
-}
-.sidebar-toggle:hover,
-.tool-launcher:hover {
-  background: var(--ds-surface-raised);
-  border-color: var(--ds-border-default);
-}
-.app-brand {
-  width: calc(var(--app-sidebar) - 48px);
-  min-width: 44px;
-  padding-left: 12px;
-}
-.rig-tools-dialog {
-  margin: 80px 24px auto auto;
-  padding: 24px;
-  width: min(440px, calc(100vw - 32px));
-  border: 1px solid var(--ds-border-default);
-  background: var(--ds-surface-raised);
-  color: var(--ds-text-primary);
-  border-width: 2px;
-  box-shadow: var(--ds-elev-lg) var(--ds-shadow-color);
-}
-.rig-tools-dialog::backdrop {
-  background: var(--ds-surface-overlay);
-}
-.tools-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-.tools-heading h2 {
-  font: 600 22px var(--ds-font-display);
-}
-.rig-tools-dialog nav {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.rig-tools-dialog nav a {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 22px 8px;
-  border: 1px solid var(--ds-border-subtle);
-  text-decoration: none;
-}
-.rig-tools-dialog nav a:hover {
-  border-color: var(--ds-accent-primary);
-  color: var(--ds-accent-primary);
-}
 .column-resizer {
   cursor: col-resize;
   touch-action: none;
@@ -1458,42 +1396,10 @@ button:disabled {
   :root[data-sidebar='collapsed'] {
     --app-sidebar: 64px;
   }
-  [data-sidebar='collapsed'] .workspace-label,
-  [data-sidebar='collapsed'] .nav-section-label,
-  [data-sidebar='collapsed'] .nav-group-label,
-  [data-sidebar='collapsed'] .app-sidebar nav a > span,
-  [data-sidebar='collapsed'] .app-sidebar nav a > small,
-  [data-sidebar='collapsed'] .sidebar-footer {
-    display: none;
-  }
-  [data-sidebar='collapsed'] .app-brand {
-    width: 110px;
-    min-width: 110px;
-    padding-left: 12px;
-  }
-  [data-sidebar='collapsed'] .app-sidebar {
-    padding: 16px 6px;
-  }
-  [data-sidebar='collapsed'] .app-sidebar nav a {
-    justify-content: center;
-    padding: 14px 10px;
-  }
-  [data-sidebar='collapsed'] .app-breadcrumb {
-    margin-left: 16px;
-  }
 }
 @media (max-width: 680px) {
-  .sidebar-toggle,
-  .column-resizer,
-  .tool-launcher span {
+  .column-resizer {
     display: none;
-  }
-  .app-brand {
-    width: auto;
-    padding-left: 16px;
-  }
-  .app-header-end {
-    gap: 8px;
   }
 }
 
@@ -1528,9 +1434,6 @@ button:disabled {
   }
 }
 /* Review workspace: queue controls belong to the bounded queue, not above the item. */
-:root {
-  --app-header: 56px;
-}
 .triage-page {
   overflow: hidden;
 }
@@ -2925,15 +2828,5 @@ button:disabled {
   .workspace-refresh {
     font-size: 0 !important;
     padding: 6px !important;
-  }
-  .app-sidebar nav {
-    min-width: 100%;
-  }
-  .app-sidebar nav a {
-    min-width: 44px;
-    padding-inline: 6px;
-  }
-  .app-sidebar nav a[aria-label='All repositories'] {
-    display: none;
   }
 }

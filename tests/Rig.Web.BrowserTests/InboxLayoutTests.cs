@@ -104,6 +104,51 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
     }
 
     [Fact]
+    public async Task Masthead_switches_tools_and_lines_up_with_the_sidebar()
+    {
+        await Page.GotoAsync(Origin + "/triage/inbox");
+        await Page.EvaluateAsync("window.rigShellDocument = 42");
+        var tools = Page.GetByRole(AriaRole.Navigation, new() { Name = "Tools", Exact = true });
+        var sidebar = Page.GetByRole(AriaRole.Navigation, new() { Name = "Rig navigation" });
+        var launcher = Page.Modal("Rig tools", exact: true);
+        await Expect(tools.Link("Triage")).ToHaveAttributeAsync("aria-current", "true");
+        foreach (var (tool, path, page) in new[] { ("Operations", "/ops", "Attention"), ("Estate", "/estate", "Repositories") })
+        {
+            await tools.Link(tool).ClickAsync();
+            await Expect(Page).ToHaveURLAsync(Origin + path);
+            await Expect(tools.Locator("[aria-current]")).ToHaveTextAsync(tool);
+            await Expect(sidebar.Link(page)).ToHaveAttributeAsync("aria-current", "page");
+            await Page.Button("Rig tools").ClickAsync();
+            await Expect(launcher.Locator("[aria-current]")).ToHaveTextAsync(tool);
+            await Page.Keyboard.PressAsync("Escape");
+        }
+
+        // Every switch stayed in the loaded document.
+        Assert.Equal(42, await Page.EvaluateAsync<int>("window.rigShellDocument"));
+
+        // One rule runs down the window: the masthead cell above the sidebar ends where the sidebar does.
+        await AssertSameRightEdgeAsync(".sidebar-toggle");
+        await Page.Button("Expand sidebar").ClickAsync();
+        await AssertSameRightEdgeAsync(".app-brand");
+
+        // The tabs fit down to the width where the bar names the current tool instead.
+        await Page.ViewportAsync(681, 900);
+        await Expect(tools).ToBeVisibleAsync();
+        Assert.True(await Page.FitsWidthAsync());
+        await Page.ViewportAsync(390, 844);
+        await Expect(tools).Not.ToBeVisibleAsync();
+        await Expect(Page.Locator(".app-current-tool")).ToHaveTextAsync("Estate");
+        Assert.True(await Page.FitsWidthAsync());
+    }
+
+    private async Task AssertSameRightEdgeAsync(string selector)
+    {
+        var cell = await Page.Locator(selector).BoxAsync();
+        var sidebar = await Page.Locator(".app-sidebar").BoxAsync();
+        Assert.Equal(sidebar.X + sidebar.Width, cell.X + cell.Width);
+    }
+
+    [Fact]
     public async Task Description_renders_github_flavoured_markdown()
     {
         await Page.GotoAsync(Origin + "/triage/inbox/owner/repo/1?repo=owner%2Frepo");

@@ -1,6 +1,7 @@
-import { Badge, Button, Tooltip } from '@rtkelly-labs/design-system';
+import { Button, Tooltip } from '@rtkelly-labs/design-system';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Queue } from './Queue';
@@ -14,6 +15,20 @@ import { OpsJobs, OpsRuns } from './OpsJobs';
 import { OpsTelemetry } from './OpsTelemetry';
 import { isOpsPage, navigate, OPS_TITLES, queueUrl, useRoute } from './router';
 import { useQueue } from './useQueue';
+
+// The tools the masthead switches between. Each one's pages are the sidebar's.
+const TOOLS = [
+  { name: 'Triage', href: '/triage/inbox' },
+  { name: 'Operations', href: '/ops' },
+  { name: 'Estate', href: '/estate' },
+  { name: 'Design library', href: '/studio' },
+] as const;
+// A plain click stays in the SPA; a modified one is left to the browser.
+function follow(event: MouseEvent, href: string) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate(href);
+}
 
 let legacyLoaded: Promise<void> | undefined;
 function loadLegacy() {
@@ -124,6 +139,7 @@ function App() {
       : route.page === 'studio' || route.page === 'references'
         ? 'Design library'
         : 'Triage';
+  const otherTheme = theme === 'midnight' ? 'sketch' : 'midnight';
   const count = (view: Parameters<typeof inView>[1]) =>
     state.entries.filter(
       (entry) => (!route.repository || entry.item.repo === route.repository) && inView(entry, view),
@@ -134,11 +150,7 @@ function App() {
       href={href}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        navigate(href);
-      }}
+      onClick={(event) => follow(event, href)}
     >
       <Icon name={icon} />
       <span>{label}</span>
@@ -163,7 +175,7 @@ function App() {
       </a>
       <header className="app-masthead">
         <button
-          className="sidebar-toggle"
+          className="masthead-button sidebar-toggle"
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!collapsed}
           aria-controls="rig-sidebar"
@@ -175,83 +187,55 @@ function App() {
           className="app-brand"
           aria-label="Rig inbox"
           href="/triage/inbox"
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            navigate('/triage/inbox');
-          }}
+          onClick={(event) => follow(event, '/triage/inbox')}
         >
-          <span className="brand-mark">
-            r<span>_</span>
-          </span>
-          <span>rig</span>
+          [ RIG ]
         </a>
-        <div className="app-breadcrumb">
-          Workspace<span>/</span>
-          {route.page === 'estate'
-            ? 'Estate'
-            : isOpsPage(route.page)
-              ? 'Operations'
-              : legacy
-              ? route.page === 'studio'
-                ? 'Asset studio'
-                : route.page
-              : 'Triage'}
-          {route.repository ? (
-            <>
-              <span>/</span>
-              {route.repository}
-            </>
-          ) : null}
-          {route.page === 'tabs' ? (
-            <>
-              <span>/</span>Chrome tabs
-            </>
-          ) : null}
-          {route.page === 'references' ? (
-            <>
-              <span>/</span>References
-            </>
-          ) : null}
-          {isOpsPage(route.page) ? (
-            <>
-              <span>/</span>
-              {OPS_TITLES[route.page]}
-            </>
-          ) : null}
-        </div>
+        <nav className="app-tools" aria-label="Tools">
+          {TOOLS.map(({ name, href }) => (
+            <a
+              key={name}
+              href={href}
+              aria-current={name === tool ? 'true' : undefined}
+              onClick={(event) => follow(event, href)}
+            >
+              {name}
+            </a>
+          ))}
+        </nav>
+        {/* Phones have no room for the tabs: the bar names the tool and the launcher switches it. */}
+        <span className="app-current-tool">{tool}</span>
         <div className="app-header-end">
-          <button
-            className="tool-launcher"
-            aria-label="Rig tools"
-            onClick={() => launcher.current?.showModal()}
-          >
-            <Icon name="grid" />
-            <span>Tools</span>
-          </button>
-          <Badge accent="quiet">{environment}</Badge>
-          <button
-            className="text-button theme-toggle"
-            onClick={() => setTheme(theme === 'midnight' ? 'sketch' : 'midnight')}
-          >
-            {theme === 'midnight' ? 'Sketch theme' : 'Midnight theme'}
-          </button>
+          <span className="app-environment" data-environment={environment.toLowerCase()}>
+            {environment}
+          </span>
+          <Tooltip content={`Switch to ${otherTheme}`} side="bottom">
+            <button
+              className="masthead-button"
+              aria-label={`Switch to ${otherTheme} theme`}
+              onClick={() => setTheme(otherTheme)}
+            >
+              <Icon name="contrast" />
+            </button>
+          </Tooltip>
+          <Tooltip content="All tools" side="bottom">
+            <button
+              className="masthead-button"
+              aria-label="Rig tools"
+              onClick={() => launcher.current?.showModal()}
+            >
+              <Icon name="grid" />
+            </button>
+          </Tooltip>
         </div>
       </header>
       <aside id="rig-sidebar" className="app-sidebar" data-compact={collapsed || compactNavigation}>
-        <div className="workspace-label">
-          <span className="workspace-avatar">RK</span>
-          <div>
-            Personal estate<small>Development workspace</small>
-          </div>
-        </div>
-        {/* The sidebar is the current tool's pages; switching tools is the launcher's job. */}
+        {/* The sidebar is the current tool's pages; the masthead switches tools. */}
         <nav aria-label="Rig navigation">
-          <div className="nav-section-label">{tool}</div>
           {tool === 'Triage' ? (
             <>
               {route.repository && !collapsed && !compactNavigation ? (
-                <div className="mx-3 mb-2.5 border-b border-edge-default pt-2 pb-2.5 text-xs text-content-primary">
+                <div className="border-b border-edge-default px-4 py-3 text-xs text-content-primary">
                   <span className="block truncate font-semibold" title={route.repository}>
                     {route.repository}
                   </span>
@@ -309,7 +293,7 @@ function App() {
           ) : tool === 'Estate' ? (
             <>
               {sidebarNav('/estate', 'Repositories', 'folder', route.page === 'estate')}
-              {sidebarNav('/estate/operations', 'Operations', 'clock', route.page === 'operations')}
+              {sidebarNav('/estate/operations', 'Estate operations', 'clock', route.page === 'operations')}
             </>
           ) : tool === 'Operations' ? (
             <>
@@ -320,16 +304,13 @@ function App() {
               {sidebarNav('/ops/decisions', 'Decisions', 'review', route.page === 'ops-decisions')}
               {sidebarNav('/ops/trim', 'Trim', 'folder', route.page === 'ops-trim')}
             </>
-          ) : route.page === 'studio' ? (
-            sidebarNav('/studio', 'Asset studio', 'grid', true)
           ) : (
-            sidebarNav('/triage/references', 'UI references', 'book', route.page === 'references')
+            <>
+              {sidebarNav('/studio', 'Asset studio', 'grid', route.page === 'studio')}
+              {sidebarNav('/triage/references', 'UI references', 'book', route.page === 'references')}
+            </>
           )}
         </nav>
-        <div className="sidebar-footer">
-          <span className="status-dot status-0" />
-          Local workspace<small>Decisions stay in rig.</small>
-        </div>
       </aside>
       <dialog
         ref={launcher}
@@ -365,7 +346,7 @@ function App() {
               launcher.current?.close();
           }}
         >
-          {nav('/triage/inbox', 'Triage', 'queue', !legacy && !isOpsPage(route.page))}
+          {nav('/triage/inbox', 'Triage', 'queue', tool === 'Triage')}
           {nav('/ops', 'Operations', 'alert', isOpsPage(route.page))}
           {nav('/estate', 'Estate', 'grid', route.page === 'estate')}
           {nav('/estate/operations', 'Estate operations', 'clock', route.page === 'operations')}

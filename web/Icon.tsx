@@ -21,7 +21,8 @@ export type IconName =
   | 'check'
   | 'search'
   | 'external'
-  | 'copy';
+  | 'copy'
+  | 'contrast';
 const paths: Record<IconName, string> = {
   stack: 'm3 7 9-4 9 4-9 4zm0 5 9 4 9-4M3 17l9 4 9-4',
   message: 'M3 4h18v13H9l-6 4zM7 8h10M7 12h7',
@@ -47,6 +48,7 @@ const paths: Record<IconName, string> = {
   search: 'm16 16 5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   external: 'M14 3h7v7m0-7L10 14M10 3H3v18h18v-7',
   copy: 'M8 8h12v13H8zM16 8V3H3v13h5',
+  contrast: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 3v18M12 7l6-1M12 11l8.5-1M12 15l8-1M12 19l4.5-.6',
 };
 export function Icon({ name }: { name: IconName }) {
   return (
