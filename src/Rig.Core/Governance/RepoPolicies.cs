@@ -136,277 +136,111 @@ public sealed class RepoPolicies
             Name = overlay.Name ?? baseConfig.Name,
             Version = overlay.Version ?? baseConfig.Version,
             Defaults = MergeLayer(baseConfig.Defaults, overlay.Defaults),
-            Profiles = MergeProfiles(WithoutMoved(baseConfig.Profiles, overlay.Profiles), overlay.Profiles),
-            OwnerProfiles = MergeOwnerProfiles(baseConfig.OwnerProfiles, overlay.OwnerProfiles),
+            Profiles = MergeMaps(WithoutMoved(baseConfig.Profiles, overlay.Profiles), overlay.Profiles, OverProfile),
+            OwnerProfiles = MergeMaps(baseConfig.OwnerProfiles, overlay.OwnerProfiles, static (_, over) => over, StringComparer.OrdinalIgnoreCase),
             RepoOverrides = MergeOverrides(baseConfig.RepoOverrides, overlay.RepoOverrides),
-            LanguagePresets = MergeMaps(baseConfig.LanguagePresets, overlay.LanguagePresets),
-            GithubApps = MergeApps(baseConfig.GithubApps, overlay.GithubApps),
+            LanguagePresets = MergeMaps(baseConfig.LanguagePresets, overlay.LanguagePresets, static (_, over) => over),
+            GithubApps = MergeMaps(baseConfig.GithubApps, overlay.GithubApps, OverApp),
         };
     }
 
-    private static PolicyLayerConfig? MergeLayer(PolicyLayerConfig? baseLayer, PolicyLayerConfig? overLayer)
+    private static PolicyLayerConfig? MergeLayer(PolicyLayerConfig? baseLayer, PolicyLayerConfig? overLayer) =>
+        baseLayer is null || overLayer is null
+            ? overLayer ?? baseLayer
+            : Over(baseLayer, overLayer);
+
+    // `with` keeps the runtime type, so a profile stays a profile and keeps its own fields.
+    private static PolicyLayerConfig Over(PolicyLayerConfig existing, PolicyLayerConfig over) => existing with
     {
-        if (baseLayer is null)
-        {
-            return overLayer;
-        }
-
-        if (overLayer is null)
-        {
-            return baseLayer;
-        }
-
-        return new PolicyLayerConfig
-        {
-            Languages = overLayer.Languages ?? baseLayer.Languages,
-            GitignoreEntries = overLayer.GitignoreEntries ?? baseLayer.GitignoreEntries,
-            AgentsMdHygiene = overLayer.AgentsMdHygiene ?? baseLayer.AgentsMdHygiene,
-            RepoSelection = overLayer.RepoSelection ?? baseLayer.RepoSelection,
-            AllowedOwners = overLayer.AllowedOwners ?? baseLayer.AllowedOwners,
-            ExpectedOwner = overLayer.ExpectedOwner.ValueKind != JsonValueKind.Undefined ? overLayer.ExpectedOwner : baseLayer.ExpectedOwner,
-            ExpectedBaseBranch = overLayer.ExpectedBaseBranch ?? baseLayer.ExpectedBaseBranch,
-            RepoSettings = overLayer.RepoSettings ?? baseLayer.RepoSettings,
-            Labels = overLayer.Labels ?? baseLayer.Labels,
-            Environments = overLayer.Environments ?? baseLayer.Environments,
-            RequiredChecks = overLayer.RequiredChecks ?? baseLayer.RequiredChecks,
-            Pages = overLayer.Pages ?? baseLayer.Pages,
-            CopyrightHolder = overLayer.CopyrightHolder ?? baseLayer.CopyrightHolder,
-            ContactEmail = overLayer.ContactEmail ?? baseLayer.ContactEmail,
-            License = overLayer.License ?? baseLayer.License,
-            BranchCleanup = overLayer.BranchCleanup ?? baseLayer.BranchCleanup,
-            ScriptBan = overLayer.ScriptBan ?? baseLayer.ScriptBan,
-            Vercel = overLayer.Vercel ?? baseLayer.Vercel,
-        };
-    }
+        Languages = over.Languages ?? existing.Languages,
+        GitignoreEntries = over.GitignoreEntries ?? existing.GitignoreEntries,
+        AgentsMdHygiene = over.AgentsMdHygiene ?? existing.AgentsMdHygiene,
+        RepoSelection = over.RepoSelection ?? existing.RepoSelection,
+        AllowedOwners = over.AllowedOwners ?? existing.AllowedOwners,
+        ExpectedOwner = over.ExpectedOwner.ValueKind == JsonValueKind.Undefined ? existing.ExpectedOwner : over.ExpectedOwner,
+        ExpectedBaseBranch = over.ExpectedBaseBranch ?? existing.ExpectedBaseBranch,
+        RepoSettings = over.RepoSettings ?? existing.RepoSettings,
+        Labels = over.Labels ?? existing.Labels,
+        Environments = over.Environments ?? existing.Environments,
+        RequiredChecks = over.RequiredChecks ?? existing.RequiredChecks,
+        Pages = over.Pages ?? existing.Pages,
+        CopyrightHolder = over.CopyrightHolder ?? existing.CopyrightHolder,
+        ContactEmail = over.ContactEmail ?? existing.ContactEmail,
+        License = over.License ?? existing.License,
+        BranchCleanup = over.BranchCleanup ?? existing.BranchCleanup,
+        ScriptBan = over.ScriptBan ?? existing.ScriptBan,
+        Vercel = over.Vercel ?? existing.Vercel,
+    };
 
     // A repo follows the first profile that lists it, so one the overlay lists must not still be in another of the base's.
-    private static OrderedDictionary<string, PolicyProfileConfig>? WithoutMoved(
+    private static OrderedDictionary<string, PolicyProfileConfig> WithoutMoved(
         IReadOnlyDictionary<string, PolicyProfileConfig>? baseProfiles,
         IReadOnlyDictionary<string, PolicyProfileConfig>? overProfiles)
     {
-        if (baseProfiles is null)
-        {
-            return null;
-        }
-
         var claimed = Map(overProfiles).SelectMany(pair => pair.Value.Repos ?? []).Select(BareName).ToHashSet(StringComparer.Ordinal);
         return new(
-            baseProfiles.Select(pair => KeyValuePair.Create(
+            Map(baseProfiles).Select(pair => KeyValuePair.Create(
                 pair.Key,
                 pair.Value with { Repos = pair.Value.Repos is { } repos ? [.. repos.Where(repo => !claimed.Contains(BareName(repo)))] : null })),
             StringComparer.Ordinal);
     }
 
-    private static OrderedDictionary<string, PolicyProfileConfig>? MergeProfiles(
-        IReadOnlyDictionary<string, PolicyProfileConfig>? baseProfiles,
-        IReadOnlyDictionary<string, PolicyProfileConfig>? overProfiles)
-    {
-        if (baseProfiles is null && overProfiles is null)
+    private static PolicyProfileConfig OverProfile(PolicyProfileConfig existing, PolicyProfileConfig over) =>
+        (PolicyProfileConfig)Over(existing, over) with
         {
-            return null;
-        }
+            Repos = UnionNames(existing.Repos, over.Repos, BareName),
+            Policies = over.Policies ?? existing.Policies,
+        };
 
-        var merged = new OrderedDictionary<string, PolicyProfileConfig>(StringComparer.Ordinal);
-        foreach (var (name, profile) in Map(baseProfiles))
-        {
-            merged[name] = profile;
-        }
-
-        foreach (var (name, over) in Map(overProfiles))
-        {
-            if (merged.TryGetValue(name, out var existing))
-            {
-                var layer = MergeLayer(existing, over)!;
-                merged[name] = new PolicyProfileConfig
-                {
-                    Languages = layer.Languages,
-                    GitignoreEntries = layer.GitignoreEntries,
-                    AgentsMdHygiene = layer.AgentsMdHygiene,
-                    RepoSelection = layer.RepoSelection,
-                    AllowedOwners = layer.AllowedOwners,
-                    ExpectedOwner = layer.ExpectedOwner,
-                    ExpectedBaseBranch = layer.ExpectedBaseBranch,
-                    RepoSettings = layer.RepoSettings,
-                    Labels = layer.Labels,
-                    Environments = layer.Environments,
-                    RequiredChecks = layer.RequiredChecks,
-                    Pages = layer.Pages,
-                    CopyrightHolder = layer.CopyrightHolder,
-                    ContactEmail = layer.ContactEmail,
-                    License = layer.License,
-                    BranchCleanup = layer.BranchCleanup,
-                    ScriptBan = layer.ScriptBan,
-                    Vercel = layer.Vercel,
-                    Repos = UnionNames(existing.Repos, over.Repos, BareName),
-                    Policies = over.Policies ?? existing.Policies,
-                };
-            }
-            else
-            {
-                merged[name] = over;
-            }
-        }
-
-        return merged;
-    }
-
-    private static OrderedDictionary<string, string>? MergeOwnerProfiles(
-        IReadOnlyDictionary<string, string>? baseOwners,
-        IReadOnlyDictionary<string, string>? overOwners)
-    {
-        if (baseOwners is null && overOwners is null)
-        {
-            return null;
-        }
-
-        var merged = new OrderedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (owner, profile) in Map(baseOwners))
-        {
-            merged[owner] = profile;
-        }
-
-        foreach (var (owner, profile) in Map(overOwners))
-        {
-            merged[owner] = profile;
-        }
-
-        return merged;
-    }
-
-    private static OrderedDictionary<string, PolicyLayerConfig>? MergeOverrides(
+    // An override may name its repo in full in one file and bare in the other; the base's spelling is kept.
+    private static OrderedDictionary<string, PolicyLayerConfig> MergeOverrides(
         IReadOnlyDictionary<string, PolicyLayerConfig>? baseOverrides,
         IReadOnlyDictionary<string, PolicyLayerConfig>? overOverrides)
     {
-        if (baseOverrides is null && overOverrides is null)
-        {
-            return null;
-        }
+        var spelled = Map(baseOverrides).Select(pair => pair.Key).ToLookup(BareName, StringComparer.Ordinal);
+        return MergeMaps(
+            baseOverrides,
+            Map(overOverrides).Select(pair => KeyValuePair.Create(spelled[BareName(pair.Key)].FirstOrDefault(pair.Key), pair.Value)),
+            Over);
+    }
 
-        var merged = new OrderedDictionary<string, PolicyLayerConfig>(StringComparer.Ordinal);
-        foreach (var (name, layer) in Map(baseOverrides))
+    /// <summary>The base's entries, then the overlay's; <paramref name="combine"/> settles a key both have.</summary>
+    private static OrderedDictionary<string, TValue> MergeMaps<TValue>(
+        IEnumerable<KeyValuePair<string, TValue>>? baseMap,
+        IEnumerable<KeyValuePair<string, TValue>>? overMap,
+        Func<TValue, TValue, TValue> combine,
+        StringComparer? comparer = null)
+    {
+        OrderedDictionary<string, TValue> merged = new(baseMap ?? [], comparer ?? StringComparer.Ordinal);
+        foreach (var (key, over) in overMap ?? [])
         {
-            merged[name] = layer;
-        }
-
-        foreach (var (name, over) in Map(overOverrides))
-        {
-            var bare = BareName(name);
-            var existingKey = merged.Keys.FirstOrDefault(key => BareName(key) == bare);
-            merged[existingKey ?? name] = existingKey is not null ? MergeLayer(merged[existingKey], over)! : over;
+            merged[key] = merged.TryGetValue(key, out var existing) ? combine(existing, over) : over;
         }
 
         return merged;
     }
 
-    private static OrderedDictionary<string, TValue>? MergeMaps<TValue>(
-        IReadOnlyDictionary<string, TValue>? baseMap,
-        IReadOnlyDictionary<string, TValue>? overMap)
+    private static GithubAppConfig OverApp(GithubAppConfig existing, GithubAppConfig over) => new()
     {
-        if (baseMap is null && overMap is null)
-        {
-            return null;
-        }
+        Name = over.Name ?? existing.Name,
+        InstallPage = over.InstallPage ?? existing.InstallPage,
+        ConfigTemplate = over.ConfigTemplate ?? existing.ConfigTemplate,
+        Accounts = MergeMaps(existing.Accounts, over.Accounts, OverAccount),
+    };
 
-        var merged = new OrderedDictionary<string, TValue>(StringComparer.Ordinal);
-        foreach (var (key, value) in Map(baseMap))
-        {
-            merged[key] = value;
-        }
-
-        foreach (var (key, value) in Map(overMap))
-        {
-            merged[key] = value;
-        }
-
-        return merged;
-    }
-
-    private static OrderedDictionary<string, GithubAppConfig>? MergeApps(
-        IReadOnlyDictionary<string, GithubAppConfig>? baseApps,
-        IReadOnlyDictionary<string, GithubAppConfig>? overApps)
+    private static GithubAppAccountConfig OverAccount(GithubAppAccountConfig existing, GithubAppAccountConfig over) => new()
     {
-        if (baseApps is null && overApps is null)
-        {
-            return null;
-        }
+        Required = over.Required ?? existing.Required,
+        Repos = over.Repos ?? existing.Repos,
+        AllRepos = over.AllRepos ?? existing.AllRepos,
+        DisallowRepos = UnionNames(Disallowed(existing), Disallowed(over), static name => name),
+    };
 
-        var merged = new OrderedDictionary<string, GithubAppConfig>(StringComparer.Ordinal);
-        foreach (var (slug, app) in Map(baseApps))
-        {
-            merged[slug] = app;
-        }
+    private static IReadOnlyList<string>? Disallowed(GithubAppAccountConfig account) =>
+        account.DisallowRepos is { Count: > 0 } named ? named : account.ExcludeRepos;
 
-        foreach (var (slug, over) in Map(overApps))
-        {
-            if (merged.TryGetValue(slug, out var existing))
-            {
-                var accounts = new OrderedDictionary<string, GithubAppAccountConfig>(StringComparer.Ordinal);
-                foreach (var (account, cfg) in Map(existing.Accounts))
-                {
-                    accounts[account] = cfg;
-                }
-
-                foreach (var (account, overCfg) in Map(over.Accounts))
-                {
-                    if (accounts.TryGetValue(account, out var baseCfg))
-                    {
-                        var baseDisallow = baseCfg.DisallowRepos is { Count: > 0 } named ? named : baseCfg.ExcludeRepos;
-                        var overDisallow = overCfg.DisallowRepos is { Count: > 0 } overNamed ? overNamed : overCfg.ExcludeRepos;
-                        accounts[account] = new GithubAppAccountConfig
-                        {
-                            Required = overCfg.Required ?? baseCfg.Required,
-                            Repos = overCfg.Repos ?? baseCfg.Repos,
-                            AllRepos = overCfg.AllRepos ?? baseCfg.AllRepos,
-                            DisallowRepos = UnionNames(baseDisallow, overDisallow, static name => name),
-                        };
-                    }
-                    else
-                    {
-                        accounts[account] = overCfg;
-                    }
-                }
-
-                merged[slug] = new GithubAppConfig
-                {
-                    Name = over.Name ?? existing.Name,
-                    InstallPage = over.InstallPage ?? existing.InstallPage,
-                    ConfigTemplate = over.ConfigTemplate ?? existing.ConfigTemplate,
-                    Accounts = accounts,
-                };
-            }
-            else
-            {
-                merged[slug] = over;
-            }
-        }
-
-        return merged;
-    }
-
-    private static IReadOnlyList<string>? UnionNames(IReadOnlyList<string>? first, IReadOnlyList<string>? second, Func<string, string> keyOf)
-    {
-        if (first is null)
-        {
-            return second;
-        }
-
-        if (second is null)
-        {
-            return first;
-        }
-
-        var combined = new List<string>(first.Count + second.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in first.Concat(second))
-        {
-            if (seen.Add(keyOf(item)))
-            {
-                combined.Add(item);
-            }
-        }
-
-        return combined;
-    }
+    private static IReadOnlyList<string>? UnionNames(IReadOnlyList<string>? first, IReadOnlyList<string>? second, Func<string, string> keyOf) =>
+        first is null && second is null ? null : [.. (first ?? []).Concat(second ?? []).DistinctBy(keyOf, StringComparer.Ordinal)];
 
     /// <summary>The policy in <paramref name="json"/>; <paramref name="source"/> names it in errors.</summary>
     public static RepoPolicies Parse(string json, string source)

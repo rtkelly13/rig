@@ -6,7 +6,6 @@ using System.Text.RegularExpressions;
 using Rig.Cli.Rendering;
 using Rig.Core.Estate;
 using Rig.Core.Processes;
-using Rig.Core.Roots;
 using Rig.Core.Text;
 using Rig.Core.Workspace;
 using Rig.Core.Wrapups;
