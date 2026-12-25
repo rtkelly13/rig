@@ -77,7 +77,7 @@ public sealed class WorkspaceEstateCommandTests : IDisposable
             Path.Join(_root.Path, "home"),
             RegistryFile,
             Path.Join(_root.Path, "home", ".workspace", "config.json"),
-            ConfigOverlay.Resolve(overlayFolder ?? string.Empty, Path.Join(_root.Path, "no-home"), Root));
+            Overlay: ConfigOverlay.Resolve(overlayFolder ?? string.Empty, Path.Join(_root.Path, "no-home"), Root));
         var root = new RootCommand { new WorkspaceCommand(host, _proc, TimeProvider.System, output, http).Build() };
         var code = await root.Parse(["workspace", .. args]).InvokeAsync(new InvocationConfiguration { Output = output, Error = output }, Token);
         return (code, output.ToString().ReplaceLineEndings("\n"));

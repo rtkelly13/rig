@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Rig.Cli.Governance;
 using Rig.Core.Governance;
+using Rig.Core.Roots;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 
@@ -25,6 +26,7 @@ public sealed class GovernanceVercelCommandTests : IDisposable
     private readonly FakeProc _proc = new();
     private readonly FakeVercel _vercel = new();
     private readonly Dictionary<string, string> _environment = [];
+    private ConfigOverlay? _overlay;
 
     public GovernanceVercelCommandTests()
     {
@@ -147,11 +149,28 @@ public sealed class GovernanceVercelCommandTests : IDisposable
         Assert.StartsWith("❌ ", output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_project_only_this_machines_own_folder_declares_is_not_undeclared()
+    {
+        _ = _vercel.On("/v9/projects", Projects).On("/v6/deployments", """{"deployments": []}""");
+        var (without, _) = await RunAsync("vercel-projects");
+        await File.WriteAllTextAsync(
+            _root.File("own/managed-projects.json"),
+            """{"projects": [{"name": "docs", "repo": "git@github.com:acme/docs.git", "vercel": ["docs"]}]}""",
+            Token);
+        _overlay = ConfigOverlay.Resolve(Path.Join(_root.Path, "own"), _root.Path, _root.Path);
+
+        var (with, output) = await RunAsync("vercel-projects");
+
+        Assert.Equal((1, 0), (without, with));
+        Assert.DoesNotContain("undeclared", output, StringComparison.Ordinal);
+    }
+
     private async Task<(int Code, string Out)> RunAsync(params string[] args)
     {
         using var output = new StringWriter();
         var command = new GovernanceCommand(
-            new GovernanceHost(_root.Path, _root.Path, Path.Join(_root.Path, "checkout")),
+            new GovernanceHost(_root.Path, _root.Path, Path.Join(_root.Path, "checkout"), Overlay: _overlay),
             _proc,
             new FixedTime(DateTimeOffset.FromUnixTimeMilliseconds(Now)),
             output,

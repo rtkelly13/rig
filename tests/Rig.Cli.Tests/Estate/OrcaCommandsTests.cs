@@ -32,6 +32,7 @@ public sealed class OrcaCommandsTests : IDisposable
     private readonly string _code;
     private readonly Profiles _profiles = new();
     private readonly FakeProc _proc = new();
+    private ConfigOverlay? _overlay;
 
     // GitHub reports none of the fixture repos archived; one of the real ones is.
     private readonly FakeGitHub _github = new FakeGitHub().On("POST", "graphql", """{"data": {}}""");
@@ -82,6 +83,24 @@ public sealed class OrcaCommandsTests : IDisposable
         Assert.Empty(work.Repos);
         Assert.Empty(work.Groups);
         Assert.Contains("registered Diffra", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Orca_places_the_projects_of_this_machines_own_folder_unless_a_config_is_named()
+    {
+        WriteConfig();
+        _ = Running(Estate, Fixture());
+        await File.WriteAllTextAsync(
+            _temp.File("own/managed-projects.json"),
+            """{"projects": [{"name": "extra", "repo": "git@github.com:rtkelly13/extra.git", "orca": {"group": "personal"}}]}""",
+            Token);
+        _overlay = ConfigOverlay.Resolve(Path.Join(_root, "own"), Home, _root);
+
+        var (_, output, _) = await RunAsync(["estate", "orca", "--code-root", _code, .. Profiled, "--json"]);
+        var (_, named, _) = await RunAsync(["estate", "orca", "--code-root", _code, .. Profiled, "--json", "--config", ConfigFile]);
+
+        Assert.Contains((OrcaLayout.NoClone, "extra"), Kinds(output));
+        Assert.DoesNotContain("extra", named, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -367,7 +386,7 @@ public sealed class OrcaCommandsTests : IDisposable
         using var error = new StringWriter();
         var locations = new OrcaLocations(_ => null, Home, OrcaOs.Linux);
         var command = new EstateCommand(
-            new EstateHost(_root, Home, _root, ScopesFile, machineConfig ?? Path.Join(Home, ".workspace", "config.json"), ManagedProjectsFile: ConfigFile),
+            new EstateHost(_root, Home, _root, ScopesFile, machineConfig ?? Path.Join(Home, ".workspace", "config.json"), ManagedProjectsFile: ConfigFile, Overlay: _overlay),
             new OrcaHost(locations, _profiles, error),
             _proc,
             github ?? _github,

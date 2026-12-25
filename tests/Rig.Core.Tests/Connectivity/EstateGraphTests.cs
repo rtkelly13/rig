@@ -270,6 +270,9 @@ public sealed class EstateGraphTests : IDisposable
 
     [Theory]
     [InlineData("{}", "projects: expected a list")]
+    [InlineData("[]", "managed-projects.json: expected an object")]
+    [InlineData("{\"projects\": {}}", "projects: expected a list")]
+    [InlineData("{\"projects\": [{\"name\": \"a\"}]}", "projects[0].repo: required")]
     [InlineData("""{"projects": [3]}""", "projects[0]: expected an object")]
     [InlineData("""{"projects": [{"name": "a", "repo": "https://github.com/owner/a", "depends_on": "b"}]}""", "projects[0].depends_on: expected a list")]
     [InlineData("""{"projects": [{"name": "a", "repo": "https://github.com/owner/a", "depends_on": [1]}]}""", "projects[0].depends_on: expected strings")]
