@@ -23,16 +23,11 @@ public static class JsonFile
     }
 
     /// <summary>
-    /// The text of <paramref name="path"/>, or null when it names nothing or there is no such file. A file that is there but
+    /// The text of <paramref name="path"/>, or null when there is no such file. A file that is there but
     /// cannot be read is an <see cref="InvalidDataException"/> naming it, so it is never mistaken for one nobody wrote.
     /// </summary>
-    public static string? ReadIfPresent(string? path)
+    public static string? ReadIfPresent(string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
         try
         {
             return File.ReadAllText(path);

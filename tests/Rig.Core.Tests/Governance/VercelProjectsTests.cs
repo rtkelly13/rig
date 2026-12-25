@@ -93,6 +93,12 @@ public sealed class VercelProjectsTests : IDisposable
     [InlineData("""[{"name": "a"}]""", "a project entry is misshapen")]
     [InlineData("""[{"name": "a", "repo": "r", "vercel": [1]}]""", "a project entry is misshapen")]
     [InlineData("""[{"name": "a", "repo": "r", "enabled": "yes"}]""", "a project entry is misshapen")]
+    [InlineData("""[7]""", "a project entry is misshapen")]
+    [InlineData("""[{"name": 7, "repo": "r"}]""", "a project entry is misshapen")]
+    [InlineData("""[{"repo": "r"}]""", "a project entry is misshapen")]
+    [InlineData("""[{"name": "a", "repo": 7}]""", "a project entry is misshapen")]
+    [InlineData("""[{"name": "a", "repo": "r", "vercel": "site"}]""", "a project entry is misshapen")]
+    [InlineData("""[{"name": "a", "repo": "r", "vercel": [null]}]""", "a project entry is misshapen")]
     [InlineData("\"nope\"", "projects is not a list")]
     public void A_malformed_registry_is_rejected(string projects, string message) =>
         Assert.EndsWith(message, Assert.Throws<VercelClaimException>(() => VercelProjects.LoadClaims(Registry(projects))).Message, StringComparison.Ordinal);

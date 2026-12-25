@@ -152,6 +152,19 @@ public sealed class RepoPoliciesMergeTests
             JsonNode.Parse(JsonSerializer.Serialize(merged, EstateConfigJsonContext.Default.RepoPoliciesConfig))!["github_apps"]!.ToJsonString());
     }
 
+    [Fact]
+    public void An_app_the_overlay_only_adds_a_repo_to_keeps_everything_else()
+    {
+        var merged = RepoPolicies.Merge(
+            File("{\"github_apps\": {\"bot\": {\"name\": \"Bot\", \"accounts\": {\"acme\": {\"required\": true}, \"labs\": {\"disallow_repos\": [\"a\"]}, \"quiet\": {\"required\": true}}}}}"),
+            File("{\"github_apps\": {\"bot\": {\"install_url\": \"https://own.test\", \"config_template\": \"own.yml\", \"accounts\": {\"acme\": {\"exclude_repos\": [\"b\"]}, \"labs\": {\"required\": false}, \"quiet\": {\"all_repos\": true}}}}}"));
+
+        AssertJson(
+            "{\"bot\": {\"name\": \"Bot\", \"install_url\": \"https://own.test\", \"config_template\": \"own.yml\", \"accounts\": {"
+            + "\"acme\": {\"required\": true, \"disallow_repos\": [\"b\"]}, \"labs\": {\"required\": false, \"disallow_repos\": [\"a\"]}, \"quiet\": {\"required\": true, \"all_repos\": true}}}}",
+            JsonNode.Parse(JsonSerializer.Serialize(merged, EstateConfigJsonContext.Default.RepoPoliciesConfig))!["github_apps"]!.ToJsonString());
+    }
+
     private static string Layers(string layer) =>
         $$"""{"defaults": {{layer}}, "profiles": {"apps": {{layer}} }, "repo_overrides": {"app": {{layer}} } }""";
 

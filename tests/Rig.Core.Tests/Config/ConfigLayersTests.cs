@@ -143,6 +143,16 @@ public sealed class ConfigLayersTests : IDisposable
     }
 
     [Fact]
+    public void A_whole_list_with_nothing_in_either_file_names_both()
+    {
+        var (empty, own) = (Write("empty", ManagedProjects.FileName, "{\"projects\": []}"), Write("own", ManagedProjects.FileName, "{\"projects\": []}"));
+
+        var error = Assert.Throws<InvalidDataException>(() => ManagedProjects.LoadWhole(empty, own));
+
+        Assert.Equal($"{empty}: no managed projects are declared here or in {own}", error.Message);
+    }
+
+    [Fact]
     public void A_whole_list_is_the_same_list_when_nothing_is_wrong() =>
         Assert.Equal(ManagedProjects.Load(Base, Own), ManagedProjects.LoadWhole(Base, Own));
 
@@ -228,6 +238,26 @@ public sealed class ConfigLayersTests : IDisposable
         Assert.Equal(["lint"], policies.RequiredChecks("app"));
         Assert.Equal(["build"], policies.RequiredChecks("lib"));
         Assert.Equal(["test"], policies.RequiredChecks("vault"));
+    }
+
+    [Fact]
+    public void The_overlays_policies_stand_alone_when_the_checkout_has_none()
+    {
+        var absent = Path.Join(_dir.Path, "base", RepoPolicies.FileName);
+        var own = Write("own", RepoPolicies.FileName, "{\"profiles\": {\"open\": {\"repos\": [\"app\"], \"required_checks\": [\"build\"]}}}");
+
+        Assert.Equal(["build"], RepoPolicies.Load(absent, own).RequiredChecks("app"));
+        Assert.Empty(RepoPolicies.Load(absent, Path.Join(_dir.Path, "own", "absent.json")).RequiredChecks("app"));
+    }
+
+    [Theory]
+    [InlineData("\"site\"")]
+    [InlineData("[7]")]
+    public void Vercel_names_the_overlay_got_wrong_are_an_error(string names)
+    {
+        var path = Write("own", ManagedProjects.FileName, $$"""{"projects": [{"name": "app", "repo": "git@github.com:acme/app.git", "vercel": {{names}}}]}""");
+
+        Assert.True(Refuses(() => _ = VercelProjects.LoadClaims(Base, Own), path));
     }
 
     // Every reader of the overlay's project list.
