@@ -101,6 +101,17 @@ public sealed class CheckNamesTests : IDisposable
     }
 
     [Fact]
+    public void A_job_run_for_the_pull_request_by_the_base_branch_reports_its_name_too()
+    {
+        Workflow("guard.yml", "on:\n  pull_request_target:\njobs:\n  security: {}\n");
+
+        var result = CheckNames.Inspect(Repo, "acme/app", Requiring("security"));
+
+        Assert.Equal(("aligned", true), (result.Status, result.IsAligned));
+        Assert.Equal("guard.yml :: security", result.Declared["security"]);
+    }
+
+    [Fact]
     public void Shape_warnings_alone_warn_and_lexicon_names_align()
     {
         Workflow("ci.yml", "on:\n  pull_request:\njobs:\n  ci: {}\n  my_check: {}\n");
