@@ -326,6 +326,7 @@ public sealed class RepoHygieneTests : IDisposable
                   - run: echo hi
             """);
         Put(".github/workflows/nightly.yml", "on: schedule\njobs:\n  lint:\n    steps:\n      - uses: ls-lint/action@v2\n");
+        Put(".github/workflows/base.yml", "on: pull_request_target\njobs:\n  base:\n    steps:\n      - uses: ls-lint/action@v2\n");
 
         Assert.Equal("NOT_IN_CI", RepoHygiene.InspectLsLint(Repo, null, "app").Status);
         Assert.Equal("not_in_ci", RepoHygiene.AlignLsLint(Repo, null, "app", dryRun: false).Status);

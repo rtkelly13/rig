@@ -221,14 +221,15 @@ public static partial class CheckNames
     private static partial Regex NonWord();
 
     /// <summary>
-    /// <c>{check name: "workflow file :: job id"}</c> for every job in a workflow triggered by <c>pull_request</c>: a
-    /// job's <c>name:</c>, falling back to its id. A workflow's <c>env.STATUS_CONTEXT</c> counts too, as
-    /// <c>"workflow file :: status"</c>: a commit status it posts. A file that does not parse is skipped, not fatal.
+    /// <c>{check name: "workflow file :: job id"}</c> for every job in a workflow triggered by <c>pull_request</c> or
+    /// <c>pull_request_target</c>, which both report on the PR: a job's <c>name:</c>, falling back to its id. A workflow's
+    /// <c>env.STATUS_CONTEXT</c> counts too, as <c>"workflow file :: status"</c>: a commit status it posts. A file that
+    /// does not parse is skipped, not fatal.
     /// </summary>
     public static IReadOnlyDictionary<string, string> DiscoverPrCheckNames(string repoPath)
     {
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (fileName, workflow) in PrWorkflows(repoPath))
+        foreach (var (fileName, workflow) in WorkflowsOn(repoPath, "pull_request", "pull_request_target"))
         {
             foreach (var job in Jobs(workflow))
             {
@@ -254,11 +255,12 @@ public static partial class CheckNames
     /// A dependent without <c>always()</c> or <c>!cancelled()</c> in its <c>if:</c> is skipped when ls-lint fails, and
     /// GitHub counts a skipped required check as passing, so it is not a gate. A gate that does run must also inspect
     /// <c>needs</c> in a failing step (such as <c>toJSON(needs)</c> or <c>needs.&lt;job&gt;.result</c>) to propagate a
-    /// failed dependency.
+    /// failed dependency. A <c>pull_request_target</c> job checks out the base branch, not the PR's files, so it is no
+    /// gate either.
     /// </remarks>
     public static IReadOnlyList<string> LsLintCheckNames(string repoPath) =>
     [
-        .. PrWorkflows(repoPath)
+        .. WorkflowsOn(repoPath, "pull_request")
             .SelectMany(pair => FailWithLsLint([.. Jobs(pair.Workflow)], LsLintScripts(repoPath)))
             .Distinct(StringComparer.Ordinal),
     ];
@@ -365,8 +367,8 @@ public static partial class CheckNames
             }
             : [];
 
-    // The workflows triggered by pull_request, by file name in ordinal order. Unreadable folders and files name none.
-    private static IEnumerable<(string FileName, YamlMap Workflow)> PrWorkflows(string repoPath)
+    // The workflows any of the events triggers, by file name in ordinal order. Unreadable folders and files name none.
+    private static IEnumerable<(string FileName, YamlMap Workflow)> WorkflowsOn(string repoPath, params IReadOnlyList<string> events)
     {
         var workflows = Path.Join(repoPath, ".github", "workflows");
         if (!Directory.Exists(workflows))
@@ -386,7 +388,7 @@ public static partial class CheckNames
 
         return files
             .Select(file => (FileName: Path.GetFileName(file), Workflow: Load(file)))
-            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Contains("pull_request"))
+            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Intersect(events, StringComparer.Ordinal).Any())
             .Select(pair => (pair.FileName, pair.Workflow!));
     }
 
