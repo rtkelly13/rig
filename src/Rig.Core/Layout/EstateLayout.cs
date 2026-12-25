@@ -34,7 +34,7 @@ public sealed record EstateLayout(string Home, string CodeRoot, string Checkout,
     /// <summary>The code root's <c>personal/</c> folder.</summary>
     public string Personal => Roots.CodeRoot.Personal(CodeRoot);
 
-    /// <summary>The checkout's <c>config/estate-scopes.json</c>, naming the org folders beside <see cref="Personal"/>.</summary>
+    /// <summary>The checkout's <c>estate-scopes.json</c>, naming the org folders beside <see cref="Personal"/>.</summary>
     public string ScopesFile => Config(EstateScopes.FileName);
 
     /// <summary>The checkout's <c>config/&lt;name&gt;</c>.</summary>

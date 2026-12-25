@@ -4,7 +4,7 @@ using Rig.Core.Roots;
 
 namespace Rig.Core.Workspace;
 
-/// <summary>A project declared in <c>config/managed-projects.json</c>, or retired in the archive file beside it.</summary>
+/// <summary>A project declared in <c>managed-projects.json</c>, or retired in the archive file beside it.</summary>
 /// <param name="Name">The clone's folder name.</param>
 /// <param name="Repo">Its remote, such as <c>git@github.com:owner/name.git</c>, or <c>local/…</c> for one with no remote.</param>
 /// <param name="Description">What it is.</param>

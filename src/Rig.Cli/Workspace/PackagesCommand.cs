@@ -101,7 +101,7 @@ internal sealed class PackagesCommand(WorkspaceHost host, IProc proc, HttpClient
     private const string AuditHelp = """
         Check each declared package's manifest, workflow, registry provenance and publish runs.
 
-        Packages are the `packages` entries in config/managed-projects.json. Checks:
+        Packages are the `packages` entries in managed-projects.json. Checks:
 
         - repo: the declared repo redirects, so it was moved.
         - manifest: its repository URL names another repo. Fails for npm, which refuses the publish with a 422; warns for NuGet.

@@ -39,7 +39,7 @@ public sealed record PortClaim(string Project, string Slug, PortRange Ports);
 public sealed record VercelClaim(string Project, string Slug, IReadOnlyList<string> Names);
 
 /// <summary>
-/// Which managed project a URL belongs to, from what the projects declare in <c>config/managed-projects.json</c>: a
+/// Which managed project a URL belongs to, from what the projects declare in <c>managed-projects.json</c>: a
 /// local app's port inside the project's <c>ports</c> range, and a <c>*.vercel.app</c> host starting with one of its
 /// <c>vercel</c> project names.
 /// </summary>

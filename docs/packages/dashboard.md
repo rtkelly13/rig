@@ -2,7 +2,7 @@
 
 [← Packages](README.md)
 
-`workspace packages dashboard` provides a single, unified, read-only dashboard across every published package declared in `config/managed-projects.json` `packages[]`.
+`workspace packages dashboard` provides a single, unified, read-only dashboard across every published package declared in `managed-projects.json` `packages[]`.
 
 It answers four essential release questions at a glance:
 

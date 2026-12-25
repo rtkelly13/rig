@@ -45,7 +45,7 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
     };
 
     private const string Unscanned = "Local checkout is unavailable; consumption was not scanned.";
-    private const string DeclaredEvidence = "config/managed-projects.json · depends_on";
+    private const string DeclaredEvidence = "managed-projects.json · depends_on";
 
     // Rebuilds rewrite one snapshot; the web host serves requests concurrently, so one build runs at a time.
     private static readonly SemaphoreSlim Building = new(1, 1);
@@ -192,7 +192,7 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
                 binding.Spec.Registry,
                 Manifests.Canonical(binding.Spec.Registry, binding.Spec.Name),
                 Slug(binding.Repo),
-                $"config/managed-projects.json · {binding.Spec.Manifest}"))
+                $"managed-projects.json · {binding.Spec.Manifest}"))
             .ToList();
         var consumptions = new List<Consumption>();
         var projects = new List<GraphProject>();

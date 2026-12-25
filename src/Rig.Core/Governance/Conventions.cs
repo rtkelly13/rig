@@ -174,7 +174,7 @@ public sealed class Conventions(IProc proc, IGitHubApi api, GovernedRepos repos,
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
     /// <summary>The advisory for a repo whose owner maps to <paramref name="profile"/> but which no profile names.</summary>
-    public static string NotAdopted(string profile) => $"not adopted: add it to profile {profile} in config/repo_policies.json";
+    public static string NotAdopted(string profile) => $"not adopted: add it to profile {profile} in repo_policies.json";
 
     /// <summary>Whether <paramref name="repoPath"/> is a checkout whose GitHub repo exists.</summary>
     public async Task<RepoExistence> ExistsAsync(string repoPath, CancellationToken cancellationToken = default)

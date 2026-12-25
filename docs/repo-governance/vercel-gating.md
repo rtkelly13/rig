@@ -57,7 +57,7 @@ Three traps, all learned the hard way:
 
 `rig repo-governance vercel-projects` establishes which repository each
 Vercel project in the team deploys from, and checks it against the `vercel`
-names declared in `config/managed-projects.json`
+names declared in `managed-projects.json`
 ([local ports and Vercel names](../estate/url-ownership.md)). It reports; it
 never edits the config.
 

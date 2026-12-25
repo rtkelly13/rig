@@ -50,4 +50,4 @@ As the estate expands, several coordination challenges emerge:
 - [`docs/agents/agent-consistency.md`](../agents/agent-consistency.md)
 - [`docs/estate/README.md`](../estate/README.md)
 - [`docs/repo-governance/`](../repo-governance/README.md)
-- [`config/managed-projects.json`](../../config/managed-projects.json)
+- `managed-projects.json`, in the estate config folder ([docs/estate/machine.md](../estate/machine.md)); it was `config/managed-projects.json` in this repo when this was written

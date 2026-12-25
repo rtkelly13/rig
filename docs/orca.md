@@ -1,7 +1,7 @@
 # Orca
 
 Orca (`/Applications/Orca.app`, CLI `orca`) runs the agent terminals and worktrees for the
-personal estate. `config/orca.json` declares how it should be set up; `workspace orca
+personal estate. `orca.json` declares how it should be set up; `workspace orca
 doctor` checks the install against it, and `workspace orca sync` remediates and applies
 per-repo configuration.
 
@@ -19,7 +19,10 @@ rig workspace orca sync --orca-data "$APPDATA/orca" --root C:/code --apply
 
 [Orca setup](orca-setup.md) covers repo icons, `orca.yaml` scripts and updates. [Driving Orca](orca-driving.md) covers choosing the instance (`--orca-data`, `--root`), the daily scheduled sync, closed agent tabs and driving Orca from outside.
 
-## What `config/orca.json` declares
+## What `orca.json` declares
+
+How agents launch is rig's and is in `config/orca.json`. The `repos` are in the `orca.json` of the
+[estate config folder](estate/machine.md).
 
 | Key | Meaning |
 |---|---|
@@ -83,7 +86,7 @@ up the tree for config, so the worktree inherits the parent checkout's. See
 
 ## Base refs and stale local `main`
 
-`config/orca.json` gives every repo a `base_ref`, normally `origin/main`. Orca accepts a remote-tracking ref there: when it creates a worktree it
+`orca.json` gives every repo a `base_ref`, normally `origin/main`. Orca accepts a remote-tracking ref there: when it creates a worktree it
 resolves the ref (`refs/remotes/origin/main`), checks it exists, and starts the checkout from it. A
 local `main` that is dirty, behind, or mid-rebase therefore cannot leak into the new worktree, and
 a PR merged seconds before the worktree is created is picked up as soon as the tracking ref has

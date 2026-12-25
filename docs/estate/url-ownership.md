@@ -1,6 +1,6 @@
 # Local ports and Vercel names
 
-Two declarations in `config/managed-projects.json` tie a URL to the project it
+Two declarations in `managed-projects.json`, in the [estate config folder](machine.md), tie a URL to the project it
 belongs to, without asking the page: a local app's **port range**, and the
 project's **Vercel project names**. `Rig.Core.Workspace.UrlOwners` reads both, and
 `chrome-tabs group` uses them to put a tab beside its repo's PRs and issues.
@@ -8,7 +8,7 @@ project's **Vercel project names**. `Rig.Core.Workspace.UrlOwners` reads both, a
 ## Local port ranges
 
 Each managed project that runs local apps (a dev server, a review UI, Storybook)
-claims a range of ports in `config/managed-projects.json`, and starts its apps
+claims a range of ports in `managed-projects.json`, and starts its apps
 inside it:
 
 ```json

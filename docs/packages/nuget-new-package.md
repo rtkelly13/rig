@@ -45,9 +45,9 @@ curl -s "https://azuresearch-usnc.nuget.org/query?q=<prefix>&prerelease=true&tak
 A 404 from the flat container is the reliable "does not exist". Search is for spotting someone else's packages under
 the same prefix.
 
-## 3. Declare the policy in rig
+## 3. Declare the policy
 
-Add the NuGet fields to each package in `config/managed-projects.json`, as the Parquet.SourceGenerator and
+Add the NuGet fields to each package in `managed-projects.json`, in the [estate config folder](../estate/machine.md), as the Parquet.SourceGenerator and
 Iceberg.NET entries do: `nuget_owner` (the policy owner; an organisation such as `rtkelly-labs` is normal),
 `nuget_user` (`rtk_13`), `environment`, `owners`, `scopes`. Then `rig workspace packages audit --project <name>
 --trust` prints the policy to create.

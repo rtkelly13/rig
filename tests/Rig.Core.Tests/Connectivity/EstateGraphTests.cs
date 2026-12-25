@@ -136,7 +136,7 @@ public sealed class EstateGraphTests : IDisposable
         var graph = await _estate.BuildAsync();
 
         var declared = Assert.Single(graph.Dependencies);
-        Assert.Equal(new Dependency("owner/provider", "owner/consumer", "declared", "provider", "declared dependency", "runtime", "config/managed-projects.json · depends_on"), declared);
+        Assert.Equal(new Dependency("owner/provider", "owner/consumer", "declared", "provider", "declared dependency", "runtime", "managed-projects.json · depends_on"), declared);
         Assert.Equal(["Unknown or self dependency unknown for owner/consumer"], graph.Warnings);
     }
 

@@ -4,7 +4,7 @@ using Rig.Core.Text;
 namespace Rig.Core.Roots;
 
 /// <summary>
-/// The personal estate's scope, tracked in <c>config/estate-scopes.json</c>: the GitHub accounts whose repositories
+/// The personal estate's scope, tracked in <c>estate-scopes.json</c>: the GitHub accounts whose repositories
 /// are cloned straight into <c>personal/</c>, and the GitHub orgs whose repositories sit in a sibling folder of
 /// <c>personal/</c> named for the org.
 /// </summary>

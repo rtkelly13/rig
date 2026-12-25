@@ -32,8 +32,9 @@ and coding standards live in each child repository's localized `AGENTS.md`.
    repo's local `AGENTS.md` and README for its specific tech stack, test runner, and guidelines.
 2. **Maintain Estate Cleanliness**: Do not create arbitrary scratch folders or files in the estate root.
    Use `shared-utilities/temp/` or in-repo scratch areas.
-3. **Synchronize Changes**: If adding a new repository to the estate, register it in
-   `shared-utilities/config/managed-projects.json` and run `rig workspace sync`.
+3. **Synchronize Changes**: If adding a new repository to the estate, add it to
+   `managed-projects.json` in the estate config folder (`config_dir` in `~/.rig/machine.json`), not to rig, and run
+   `rig workspace sync`.
 4. **Brand Asset & Production Cuts Invariant**: For any managed brand asset project, production cuts
    **MUST ALWAYS** be derived strictly from `production-cuts.csv` situated within that project's
    `production-cuts/` folder. All exported production cuts must reside in `production-cuts/` to prevent

@@ -9,7 +9,7 @@ verifying provenance, OIDC trust configuration, and workflow health.
 `rig workspace packages dashboard` adds the release view: each package's registry version next to its
 matching git tag and any `[Unreleased]` changelog entries. See [dashboard.md](dashboard.md).
 
-The bindings are declared in `config/managed-projects.json`, under each project's
+The bindings are declared in `managed-projects.json`, in the [estate config folder](../estate/machine.md), under each project's
 `packages` list (ADR 0020: edit the JSON, let the CLI validate).
 
 ```json

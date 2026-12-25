@@ -4,8 +4,10 @@
 
 ## Policy lives in config, not in Python
 
-`config/repo_policies.json` is the source of truth for what governance
-expects. It has two layers:
+`repo_policies.json` is the source of truth for what governance expects. There are two files: rig's own
+`config/repo_policies.json` holds the rules that suit any estate, and the one in the
+[estate config folder](#private-config-overlay-config_dir--rig_config_dir) says whose repositories they are and which
+profile each follows. Together they have two layers:
 
 - `defaults` — applies to every repo.
 - `profiles.<name>` — may override any `defaults` key, and lists the repos it
@@ -37,9 +39,12 @@ Read it through `RepoPolicies.Load(path, overlayPath)`; never re-parse the file.
 
 ### Private config overlay (`config_dir` / `RIG_CONFIG_DIR`)
 
-Rig is public, so the policies for private repositories belong in the folder that `config_dir` in
-`~/.rig/machine.json` or `RIG_CONFIG_DIR` names. [Machine config](../estate/machine.md) covers the folder and
-its other files. When `repo_policies.json` exists there, rig merges it over `config/repo_policies.json`:
+Which repositories there are is not rig's to say, so `profiles`, `owner_profiles`, `repo_overrides`, `allowed_owners` and
+each GitHub App's `accounts` belong in the folder that `config_dir` in `~/.rig/machine.json` or `RIG_CONFIG_DIR` names.
+With neither `allowed_owners` nor an `expected_owner`, `plan`, `enforce` and `agents-audit --remote` refuse to act.
+
+[Machine config](../estate/machine.md) covers the folder and its other files. When `repo_policies.json` exists there,
+rig merges it over `config/repo_policies.json`:
 
 - `defaults` and `repo_overrides`: declared fields in the overlay replace the base field; omitted fields inherit.
 - `profiles`: new profiles append; a profile with an existing name unions its `repos` and overrides declared fields.
@@ -48,6 +53,8 @@ its other files. When `repo_policies.json` exists there, rig merges it over `con
 - `github_apps`: same-slug apps merge accounts and union `disallow_repos`.
 
 A malformed overlay file stops the command rather than dropping rules.
+
+`RIG_CONFIG_DIR` pointed at an edited copy of the folder tries a change out before it is merged.
 
 ### `gitignore_entries`
 

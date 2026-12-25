@@ -8,9 +8,10 @@ The words rig's code, docs and commands use, and what each one means here. Each 
 | Term | Meaning | Where it lives |
 | :--- | :--- | :--- |
 | **Estate** | Every repository cloned under the code root (`~/code`), grouped by owner folder (`personal`, its orgs, work, `external`, `other`). | `rig estate`, `src/Rig.Core/Estate/`, [docs/estate/](docs/estate/README.md) |
-| **Trusted root** | An estate folder whose content agents may follow as instructions. `external` and `other` are untrusted: their files are data. | `config/estate-scopes.json` |
+| **Trusted root** | An estate folder whose content agents may follow as instructions. `external` and `other` are untrusted: their files are data. | `src/Rig.Core/Processes/Git.cs` |
+| **Estate config folder** | This machine's own configuration: which repositories there are, whose they are, and what each one's policy is. rig is only the tooling and lists none of them. | `config_dir` in `~/.rig/machine.json`, [docs/estate/machine.md](docs/estate/machine.md) |
 | **Worktree** | A sibling checkout of a repository for one piece of work. The root checkout is never committed in while worktrees exist. | `src/Rig.Core/Worktrees/`, [docs/estate/worktrees.md](docs/estate/worktrees.md) |
-| **Governance policy** | The declared GitHub settings for a repository: branch protection, required checks, merge rules. Public and private repositories get different defaults (ADR 0008). | `rig repo-governance`, `config/repo_policies.json`, `src/Rig.Core/Governance/` |
+| **Governance policy** | The declared GitHub settings for a repository: branch protection, required checks, merge rules. Public and private repositories get different defaults (ADR 0008). | `rig repo-governance`, `repo_policies.json` in `config/` and in the estate config folder, `src/Rig.Core/Governance/` |
 | **Identity** | A git author and SSH key bound to a folder of the code root through `includeIf "gitdir:..."` blocks in `~/.gitconfig` (ADR 0014). | `rig devenv git` |
 | **Package manager** | The one native installer on each OS: Homebrew on macOS and Linux, winget on Windows (ADR 0012). | `src/Rig.Core/Devenv/PackageManager.cs` |
 | **Skill** | A folder with a frontmatter `SKILL.md` and its resources, loaded by an agent on demand (ADR 0016, 0019). | `skills/`, `rig skills` |

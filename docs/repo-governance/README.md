@@ -26,10 +26,10 @@ through `Licenses`, `OssTemplates`, `Gitignores` and `ReviewToolConfigs`, apps t
 
 | Guide | When to use |
 |:------|:------------|
-| [required-checks.md](required-checks.md) | Naming a required check; adding a check to `required_checks` in `config/repo_policies.json`; the smoke-then-full `ready-to-merge` gate; what still runs on a docs-only PR |
+| [required-checks.md](required-checks.md) | Naming a required check; adding a check to `required_checks` in `repo_policies.json`; the smoke-then-full `ready-to-merge` gate; what still runs on a docs-only PR |
 | [action-pinning.md](action-pinning.md) | SHA-pinning workflow actions with pinact, Dependabot and zizmor, and what replaced rig's own pinner |
 | [rulesets.md](rulesets.md) | What the ruleset payload declares, and how `enforce` finds and repairs a live ruleset that has drifted |
-| [policy-config.md](policy-config.md) | `config/repo_policies.json`, which repos governance touches, and shared `.gitignore` entries |
+| [policy-config.md](policy-config.md) | `repo_policies.json`, which repos governance touches, and shared `.gitignore` entries |
 | [worktree-state.md](worktree-state.md) | A feature needs to remember something per worktree: the `temp/.rig/` standard and how the gitignore audit enforces it. Machine-wide values belong in [machine config](../estate/machine.md), not here |
 | [vercel-gating.md](vercel-gating.md) | Keeping Vercel from creating deployments for branch pushes |
 | [filesystem-and-filename-governance.md](filesystem-and-filename-governance.md) | ls-lint: closed allowlists, the script language policy, and directory casing |
@@ -42,7 +42,7 @@ Publishing packages to npm and NuGet, including setting up a new package, is in
 ## Before changing a repo's rules
 
 - **Workflows first, config second.** A required check that no workflow reports blocks every PR in the repo.
-  Merge the workflow, add the name to the repo's `required_checks` in `config/repo_policies.json`, then run `enforce`.
+  Merge the workflow, add the name to the repo's `required_checks` in `repo_policies.json`, then run `enforce`.
 - **Dry-run first.** `enforce --dry-run` lists any drift in the live ruleset before it is overwritten.
 - **A skipped job is not a gate.** GitHub reports a job skipped by `if:` as Success, and a required check
   that reports Success merges. See [required-checks.md](required-checks.md).

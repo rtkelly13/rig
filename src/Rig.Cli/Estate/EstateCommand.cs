@@ -16,10 +16,10 @@ namespace Rig.Cli.Estate;
 /// <param name="CodeRoot">The code root: its <c>external/</c> and <c>other/</c> are untrusted, so git there runs hardened.</param>
 /// <param name="Home">The home folder: <c>~</c> in a path, and the folder holding the clone cache.</param>
 /// <param name="WorkingDirectory">Where <c>doctor</c> looks for a clone when given none.</param>
-/// <param name="ScopesFile">The checkout's <c>config/estate-scopes.json</c>, naming the org folders <c>decisions</c> scans.</param>
+/// <param name="ScopesFile">The checkout's <c>estate-scopes.json</c>, naming the org folders <c>decisions</c> scans.</param>
 /// <param name="MachineConfigFile">This machine's <c>~/.workspace/config.json</c>, naming its work folders.</param>
 /// <param name="LocalAppData">The <c>LOCALAPPDATA</c> variable, under which the decisions feed lives.</param>
-/// <param name="ManagedProjectsFile">The checkout's <c>config/managed-projects.json</c>, the default <c>orca --config</c>.</param>
+/// <param name="ManagedProjectsFile">The checkout's <c>managed-projects.json</c>, the default <c>orca --config</c>.</param>
 /// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
 internal sealed record EstateHost(
     string CodeRoot, string Home, string WorkingDirectory, string ScopesFile = "", string MachineConfigFile = "", string? LocalAppData = null, string ManagedProjectsFile = "", ConfigOverlay? Overlay = null)

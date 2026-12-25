@@ -46,4 +46,4 @@ In an AI-augmented virtual monorepo estate, however:
 
 - [ADR 0017: Virtual Monorepo Estate Management via `workspace` CLI](0017-virtual-monorepo-estate-workspace-cli.md)
 - [`docs/agents/agent-consistency.md`](../agents/agent-consistency.md)
-- [`config/managed-projects.json`](../../config/managed-projects.json)
+- `managed-projects.json`, in the estate config folder ([docs/estate/machine.md](../estate/machine.md)); it was `config/managed-projects.json` in this repo when this was written
