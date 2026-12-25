@@ -122,7 +122,7 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         var userData = orca.Locations.UserData(orcaData);
         var (snapshot, _) = await SnapshotAsync(userData, cancellationToken).ConfigureAwait(false);
         var managed = Projects().Where(spec => spec.Enabled).Select(spec => spec.Name).ToList();
-        var policy = OrcaPolicy.Load(policyPath);
+        var policy = OrcaPolicy.Load(policyPath, PolicyOverlay(config));
         var paths = Paths(root);
         var localBase = await LocalBaseAsync(policy, snapshot, paths, cancellationToken).ConfigureAwait(false);
         var findings = OrcaDoctor.Diagnose(policy, snapshot, paths, managed, time.GetUtcNow(), localBase);
@@ -162,7 +162,7 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
     private async Task<int> SyncAsync(SyncArgs args, CancellationToken cancellationToken)
     {
         var policyPath = PolicyPath(args.Config);
-        var policy = OrcaPolicy.Load(policyPath);
+        var policy = OrcaPolicy.Load(policyPath, PolicyOverlay(args.Config));
         var userData = orca.Locations.UserData(args.OrcaData);
         var (snapshot, live) = await SnapshotAsync(userData, cancellationToken).ConfigureAwait(false);
         if (snapshot.LaunchArgs is null)
@@ -171,6 +171,8 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
             return Unavailable;
         }
 
+        // Read before anything is applied: a project list that cannot be read must leave Orca as it was.
+        var retired = Projects().Where(spec => !spec.Enabled).Select(spec => spec.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<SyncAction> actions = [];
         if (args.Repo is null)
         {
@@ -178,7 +180,6 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
             actions.AddRange(await OrcaSync.SyncAgentLaunchAsync(policy, snapshot, args.Apply, live, cancellationToken).ConfigureAwait(false));
         }
 
-        var retired = Projects().Where(spec => !spec.Enabled).Select(spec => spec.Name).ToHashSet(StringComparer.Ordinal);
         actions.AddRange(await OrcaSync.SyncReposAsync(
             policy, snapshot, Paths(args.Root), args.Apply, args.Repo, new OrcaCliRunner(proc, userData), live, retired, cancellationToken).ConfigureAwait(false));
 
@@ -230,10 +231,13 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
     // The policy beside the registry: <checkout>/config/orca.json.
     private string PolicyPath(string? config) =>
         string.IsNullOrEmpty(config)
-            ? Path.Join(Path.GetDirectoryName(host.ManagedProjectsFile) ?? string.Empty, Path.GetFileName(OrcaPolicy.RelativePath))
+            ? Path.Join(Path.GetDirectoryName(host.ManagedProjectsFile) ?? string.Empty, OrcaPolicy.FileName)
             : Path.GetFullPath(config);
 
-    private IReadOnlyList<ManagedRepoSpec> Projects() => ManagedProjects.Load(host.ManagedProjectsFile);
+    // A --config is the whole policy: nothing is laid over it.
+    private string? PolicyOverlay(string? config) => string.IsNullOrEmpty(config) ? host.Overlay?.FileFor(OrcaPolicy.FileName) : null;
+
+    private IReadOnlyList<ManagedRepoSpec> Projects() => ManagedProjects.Load(host.ManagedProjectsFile, host.ManagedProjectsOverlayFile);
 
     /// <summary>
     /// Each policy repo with a <c>base_ref</c>, read against its registered checkout, so the doctor can warn when the

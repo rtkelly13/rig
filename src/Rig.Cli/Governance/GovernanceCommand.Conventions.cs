@@ -3,7 +3,6 @@ using System.CommandLine;
 using Rig.Cli.Rendering;
 using Rig.Core.Governance;
 using Rig.Core.Processes;
-using Rig.Core.Roots;
 using Rig.Core.Text;
 
 namespace Rig.Cli.Governance;
@@ -231,7 +230,7 @@ internal sealed partial class GovernanceCommand
     {
         var (policies, repos) = Governed();
         var targets = await repos.ResolveTargetsAsync(path, all, host.PersonalDir, host.Cwd, org, cancellationToken).ConfigureAwait(false);
-        var gitignores = new Gitignores(new Git(proc, host.CodeRoot), EstateScopes.Load(host.ScopesFile), policies);
+        var gitignores = new Gitignores(new Git(proc, host.CodeRoot), host.Scopes(), policies);
         return (targets, new Conventions(proc, Api, repos, gitignores, policies), gitignores, policies);
     }
 }

@@ -20,11 +20,18 @@ namespace Rig.Cli.Estate;
 /// <param name="MachineConfigFile">This machine's <c>~/.workspace/config.json</c>, naming its work folders.</param>
 /// <param name="LocalAppData">The <c>LOCALAPPDATA</c> variable, under which the decisions feed lives.</param>
 /// <param name="ManagedProjectsFile">The checkout's <c>config/managed-projects.json</c>, the default <c>orca --config</c>.</param>
+/// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
 internal sealed record EstateHost(
-    string CodeRoot, string Home, string WorkingDirectory, string ScopesFile = "", string MachineConfigFile = "", string? LocalAppData = null, string ManagedProjectsFile = "")
+    string CodeRoot, string Home, string WorkingDirectory, string ScopesFile = "", string MachineConfigFile = "", string? LocalAppData = null, string ManagedProjectsFile = "", ConfigOverlay? Overlay = null)
 {
     /// <summary>The personal estate folder, the default <c>--root</c>.</summary>
     public string PersonalDir => Rig.Core.Roots.CodeRoot.Personal(CodeRoot);
+
+    /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
+    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(Rig.Core.Workspace.ManagedProjects.FileName);
+
+    /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
+    public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));
 
     /// <summary>The clone list cache.</summary>
     public string CacheFile => CloneDiscovery.CacheFileUnder(Home);

@@ -7,15 +7,38 @@ namespace Rig.Core.Text;
 public static class JsonFile
 {
     /// <summary>The JSON in <paramref name="path"/>; malformed JSON is an <see cref="InvalidDataException"/> naming the file. A missing or unreadable file still throws its own exception.</summary>
-    public static JsonNode? Parse(string path)
+    public static JsonNode? Parse(string path) => Decode(File.ReadAllText(path), path);
+
+    /// <summary>The JSON in <paramref name="text"/>, read from <paramref name="path"/>; malformed JSON is an <see cref="InvalidDataException"/> naming the file.</summary>
+    public static JsonNode? Decode(string text, string path, JsonDocumentOptions options = default)
     {
         try
         {
-            return JsonNode.Parse(File.ReadAllText(path));
+            return JsonNode.Parse(text, documentOptions: options);
         }
         catch (JsonException e)
         {
             throw new InvalidDataException($"{path}: {e.Message}", e);
+        }
+    }
+
+    /// <summary>
+    /// The text of <paramref name="path"/>, or null when there is no such file. A file that is there but
+    /// cannot be read is an <see cref="InvalidDataException"/> naming it, so it is never mistaken for one nobody wrote.
+    /// </summary>
+    public static string? ReadIfPresent(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException($"{path}: the file cannot be read: {e.Message}", e);
         }
     }
 

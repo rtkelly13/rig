@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Rig.Core.Orca;
 using Rig.Core.Text;
 using Rig.Core.Workspace;
 
@@ -36,17 +37,19 @@ public sealed record EstateCatalogue(IReadOnlyList<EstateProject> Projects)
     /// <summary>
     /// Builds the catalogue from the registry at <paramref name="registryFile"/>. The Orca badges come from the
     /// <c>orca.json</c> beside it, else <c>config/orca.json</c> under <paramref name="workingDirectory"/>; a missing or
-    /// malformed badge file means no badges.
+    /// malformed badge file means no badges. Those in the <c>orca.json</c> beside <paramref name="overlayRegistryFile"/> win.
     /// </summary>
-    public static EstateCatalogue Load(string registryFile, string workingDirectory, string assetsRoot)
+    /// <exception cref="InvalidDataException">A file beside <paramref name="overlayRegistryFile"/> is unreadable or malformed.</exception>
+    public static EstateCatalogue Load(string registryFile, string workingDirectory, string assetsRoot, string? overlayRegistryFile = null)
     {
         var badges = Badges(OrcaConfig(registryFile, workingDirectory));
+        var overlayBadges = OrcaPolicy.OverlayRepos(overlayRegistryFile is null ? null : Path.Join(Path.GetDirectoryName(overlayRegistryFile), OrcaPolicy.FileName));
         return new(
             [
-                .. ManagedProjects.Load(registryFile).Select(spec =>
+                .. ManagedProjects.Load(registryFile, overlayRegistryFile).Select(spec =>
                 {
                     var assets = BrandAssets.Find(assetsRoot, spec.Name);
-                    var badge = badges.GetValueOrDefault(spec.Name);
+                    var badge = overlayBadges.TryGetValue(spec.Name, out var own) ? (own.Color, own.Icon) : badges.GetValueOrDefault(spec.Name);
                     return new EstateProject(
                         spec.Name,
                         spec.Repo,
@@ -65,8 +68,8 @@ public sealed record EstateCatalogue(IReadOnlyList<EstateProject> Projects)
 
     private static string OrcaConfig(string registryFile, string workingDirectory)
     {
-        var beside = Path.Join(Path.GetDirectoryName(registryFile), "orca.json");
-        return File.Exists(beside) ? beside : Path.Join(workingDirectory, "config", "orca.json");
+        var beside = Path.Join(Path.GetDirectoryName(registryFile), OrcaPolicy.FileName);
+        return File.Exists(beside) ? beside : Path.Join(workingDirectory, "config", OrcaPolicy.FileName);
     }
 
     // Each repo's badge. Any entry or field of the wrong shape, or a file that will not read, gives no badges at all.

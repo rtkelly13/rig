@@ -28,9 +28,9 @@ public sealed record EstateInputs(Func<string, string?> Environment, string Base
 /// <param name="CodeRoot">The folder every repo is cloned into; see <see cref="Roots.CodeRoot"/> for the order.</param>
 /// <param name="Checkout">The rig checkout whose <c>config/</c>, assets and <c>temp/</c> this process uses.</param>
 /// <param name="Source">The git checkout this rig was built from, when it can tell.</param>
-public sealed record EstateLayout(string Home, string CodeRoot, string Checkout, string? Source)
+/// <param name="ConfigOverlay">This machine's own config folder, laid over the checkout's; none when null.</param>
+public sealed record EstateLayout(string Home, string CodeRoot, string Checkout, string? Source, ConfigOverlay? ConfigOverlay = null)
 {
-
     /// <summary>The code root's <c>personal/</c> folder.</summary>
     public string Personal => Roots.CodeRoot.Personal(CodeRoot);
 
@@ -39,6 +39,10 @@ public sealed record EstateLayout(string Home, string CodeRoot, string Checkout,
 
     /// <summary>The checkout's <c>config/&lt;name&gt;</c>.</summary>
     public string Config(string name) => RigCheckout.Config(Checkout, name);
+
+    /// <summary>The overlay's <c>&lt;name&gt;</c>, or null when there is no overlay; see <see cref="Roots.ConfigOverlay.FileFor"/>.</summary>
+    /// <exception cref="InvalidDataException">The overlay was asked for but cannot be used.</exception>
+    public string? Overlay(string name) => ConfigOverlay?.FileFor(name);
 
     /// <summary><paramref name="path"/> as people type it: <c>~/…</c> with forward slashes when it is inside <see cref="Home"/>.</summary>
     public string Display(string path) => Roots.CodeRoot.Display(path, Home);
@@ -70,7 +74,8 @@ public sealed record EstateLayout(string Home, string CodeRoot, string Checkout,
             ?? RuntimeManager.RecordedRepo(RuntimeManager.RuntimeRoot(inputs.AppData));
         var root = Roots.CodeRoot.Resolve(inputs.Environment(Roots.CodeRoot.EnvironmentVariable), inputs.BaseDirectory, inputs.Home, source);
         var checkout = configured ?? JobsSite.CopyOf(inputs.BaseDirectory, inputs.AppData) ?? jobs ?? RigCheckout.Under(root);
-        return new EstateLayout(inputs.Home, root, checkout, source);
+        var overlay = Roots.ConfigOverlay.Resolve(inputs.Environment(Roots.ConfigOverlay.EnvironmentVariable), inputs.Home, root);
+        return new EstateLayout(inputs.Home, root, checkout, source, overlay);
     }
 
     /// <summary>

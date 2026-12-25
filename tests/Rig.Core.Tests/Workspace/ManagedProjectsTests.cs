@@ -104,4 +104,33 @@ public sealed class ManagedProjectsTests : IDisposable
     [Fact]
     public void A_missing_machine_config_skips_nothing() =>
         Assert.Empty(MachineConfig.SkipRepos(Path.Join(_dir.Path, "none.json")));
+
+    [Fact]
+    public void Overlay_appends_private_projects_and_replaces_same_named_entries()
+    {
+        var basePath = Write(Path.Join("base", ManagedProjects.FileName), """
+            {"projects": [
+              {"name": "rig", "repo": "git@github.com:acme/rig.git", "description": "base"},
+              {"name": "blog", "repo": "git@github.com:acme/blog.git", "description": "blog"}
+            ]}
+            """);
+        var overlayPath = Write(Path.Join("overlay", ManagedProjects.FileName), """
+            {"projects": [
+              {"name": "rig", "repo": "git@github.com:acme/rig.git", "description": "overridden"},
+              {"name": "home", "repo": "git@github.com:acme/home.git", "description": "home", "orca": {"group": "personal/apps"}}
+            ]}
+            """);
+        _ = Write(Path.Join("overlay", ManagedProjects.ArchivedFileName), """{"projects": [{"name": "old-priv", "repo": "git@github.com:acme/old-priv.git"}]}""");
+
+        var specs = ManagedProjects.Load(basePath, overlayPath);
+
+        Assert.Equal(
+            [
+                new ManagedRepoSpec("rig", "git@github.com:acme/rig.git", "overridden"),
+                new ManagedRepoSpec("blog", "git@github.com:acme/blog.git", "blog"),
+                new ManagedRepoSpec("home", "git@github.com:acme/home.git", "home", OrcaGroup: "personal/apps"),
+                new ManagedRepoSpec("old-priv", "git@github.com:acme/old-priv.git", Enabled: false),
+            ],
+            specs);
+    }
 }

@@ -143,7 +143,7 @@ internal sealed partial class GovernanceCommand
     private async Task<int> PrTriageAsync(TriageScope scope, bool updateBehind, bool mergeReady, CancellationToken cancellationToken)
     {
         var repos = await ReposToTriageAsync(scope, cancellationToken).ConfigureAwait(false);
-        var policies = RepoPolicies.Load(host.PolicyFile);
+        var policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
         var triage = new Triage(proc);
         var prs = new List<PrItem>();
         foreach (var repo in repos)

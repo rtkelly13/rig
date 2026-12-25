@@ -43,7 +43,7 @@ internal sealed partial class GovernanceCommand
             return 1;
         }
 
-        var policies = RepoPolicies.Load(host.PolicyFile);
+        var policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
         var meta = await new PolicyFiles(proc, new Git(proc, host.CodeRoot)).DetectAsync(repoDir, policies, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(Panel($"Applying Governance Policies to {meta.RepoName}"), cancellationToken).ConfigureAwait(false);
         await output.WriteLineAsync($"Visibility: {Visibility(meta)} | Runtimes: {meta.SupportedRuntimes}", cancellationToken).ConfigureAwait(false);
@@ -83,7 +83,7 @@ internal sealed partial class GovernanceCommand
         RepoPolicies policies;
         try
         {
-            policies = RepoPolicies.Load(host.PolicyFile);
+            policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
         }
         catch (InvalidDataException e)
         {

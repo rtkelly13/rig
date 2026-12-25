@@ -2,6 +2,7 @@
 using System.CommandLine;
 using Rig.Core;
 using Rig.Core.Layout;
+using Rig.Core.Roots;
 using Rig.Web;
 using Rig.Web.Mcp;
 
@@ -13,7 +14,8 @@ namespace Rig.Cli.Web;
 /// <param name="WorkingDirectory">The folder rig was run from.</param>
 /// <param name="DbPath">The shared SQLite database.</param>
 /// <param name="CodeRoot">The code root whose <c>personal/</c> checkouts the estate graph reads.</param>
-internal sealed record WebPlaces(string Checkout, string RegistryFile, string WorkingDirectory, string DbPath, string CodeRoot)
+/// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
+internal sealed record WebPlaces(string Checkout, string RegistryFile, string WorkingDirectory, string DbPath, string CodeRoot, ConfigOverlay? Overlay = null)
 {
     /// <summary>The built frontend.</summary>
     public string TemplatesDir => Path.Join(Checkout, "src", "Rig.Web", "templates");
@@ -103,7 +105,8 @@ internal sealed class WebCommand(
             places.TracesDir,
             places.CodeRoot,
             places.C4StaticDir,
-            places.C4SampleBundle);
+            places.C4SampleBundle,
+            places.Overlay);
         var server = await RigWebHost.CreateAsync(settings, _ops.Value, cancellationToken: cancellationToken).ConfigureAwait(false);
         await using (server.ConfigureAwait(false))
         {

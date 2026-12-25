@@ -9,36 +9,35 @@ namespace Rig.Core.Config;
 /// </summary>
 public static class PackageBindings
 {
-    /// <summary>Every enabled project's packages in <paramref name="path"/>.</summary>
+    /// <summary>Every enabled project's packages in <paramref name="path"/> (and optional <paramref name="overlayPath"/>).</summary>
     /// <exception cref="InvalidDataException">The file, a project or a package entry is malformed.</exception>
-    public static IReadOnlyList<PackageBinding> Load(string path)
+    public static IReadOnlyList<PackageBinding> Load(string path, string? overlayPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        var root = JsonFile.Parse(path);
+        return
+        [
+            .. OverlayRegistry.Read(overlayPath)
+                .OverActive(ReadProjects(path), project => project.Name, entry => ReadProject(entry.Json, entry.Where))
+                .SelectMany(project => project.Packages),
+        ];
+    }
 
-        if (root is not JsonObject document)
-        {
-            throw new InvalidDataException($"{path}: expected an object");
-        }
+    // Every project with the packages it publishes, none when it is disabled.
+    private static IReadOnlyList<(string Name, IReadOnlyList<PackageBinding> Packages)> ReadProjects(string path) =>
+        JsonFile.Parse(path) is JsonObject document
+            ? [.. Items(document["projects"], $"{path}: projects").Select((project, index) => ReadProject(project, $"{path}: projects[{index}]"))]
+            : throw new InvalidDataException($"{path}: expected an object");
 
-        var bindings = new List<PackageBinding>();
-        foreach (var (project, index) in Items(document["projects"], $"{path}: projects").Select((p, i) => (p, i)))
-        {
-            var where = $"{path}: projects[{index}]";
-            var entry = project as JsonObject ?? throw new InvalidDataException($"{where}: expected an object");
-            var name = Required(entry, "name", where);
-            var repo = Required(entry, "repo", where);
-            var enabled = JsonShape.Field(entry, "enabled") is { } flag
-                ? JsonShape.AsBool(flag) ?? throw new InvalidDataException($"{where}.enabled: expected true or false")
-                : true;
-            var specs = Items(entry["packages"], $"{where}.packages").Select((spec, i) => Spec(spec, $"{where}.packages[{i}]")).ToList();
-            if (enabled)
-            {
-                bindings.AddRange(specs.Select(spec => new PackageBinding(name, repo, spec)));
-            }
-        }
-
-        return bindings;
+    private static (string Name, IReadOnlyList<PackageBinding> Packages) ReadProject(JsonNode? project, string where)
+    {
+        var entry = project as JsonObject ?? throw new InvalidDataException($"{where}: expected an object");
+        var name = Required(entry, "name", where);
+        var repo = Required(entry, "repo", where);
+        var enabled = JsonShape.Field(entry, "enabled") is { } flag
+            ? JsonShape.AsBool(flag) ?? throw new InvalidDataException($"{where}.enabled: expected true or false")
+            : true;
+        var specs = Items(entry["packages"], $"{where}.packages").Select((spec, i) => Spec(spec, $"{where}.packages[{i}]")).ToList();
+        return (name, enabled ? [.. specs.Select(spec => new PackageBinding(name, repo, spec))] : []);
     }
 
     private static PackageSpec Spec(JsonNode? node, string where)

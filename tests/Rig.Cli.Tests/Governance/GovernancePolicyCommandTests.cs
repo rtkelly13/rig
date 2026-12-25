@@ -2,6 +2,7 @@ using System.CommandLine;
 using Rig.Cli.Governance;
 using Rig.Core.Governance;
 using Rig.Core.Processes;
+using Rig.Core.Roots;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 
@@ -19,6 +20,7 @@ public sealed class GovernancePolicyCommandTests : IDisposable
 
     private readonly TempDir _root = new();
     private readonly FakeProc _proc = new();
+    private ConfigOverlay? _overlay;
 
     public GovernancePolicyCommandTests()
     {
@@ -200,10 +202,40 @@ public sealed class GovernancePolicyCommandTests : IDisposable
 
     private void Gh(string view) => _proc.Answer(new Ran(0, view, string.Empty), "gh", "repo", "view");
 
+    [Fact]
+    public async Task Sync_policies_follows_this_machines_own_policies()
+    {
+        _ = Clone("tool");
+        Gh(Private);
+        await File.WriteAllTextAsync(_root.File($"own/{RepoPolicies.FileName}"), """{"profiles": {"extra": {"repos": ["tool"], "policies": ["ai_policy"]}}}""", Token);
+        _overlay = ConfigOverlay.Resolve(Path.Join(_root.Path, "own"), _root.Path, _root.Path);
+
+        var (code, output) = await RunAsync("sync-policies", "--all", "--dry-run");
+
+        Assert.Equal(0, code);
+        Assert.Contains("── Syncing Profile: extra ──\n  • tool", output, StringComparison.Ordinal);
+        Assert.Equal(output.IndexOf("• tool", StringComparison.Ordinal), output.LastIndexOf("• tool", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Sync_policies_writes_nothing_when_this_machines_own_folder_is_missing()
+    {
+        var lib = Clone("lib");
+        Gh(Public);
+        var missing = Path.Join(_root.Path, "missing");
+        _overlay = ConfigOverlay.Resolve(missing, _root.Path, _root.Path);
+
+        var (code, output) = await RunAsync("sync-policies", "--all");
+
+        Assert.NotEqual(0, code);
+        Assert.Contains(missing, output, StringComparison.Ordinal);
+        Assert.Equal([".git"], Directory.GetFileSystemEntries(lib).Select(Path.GetFileName));
+    }
+
     private async Task<(int Code, string Out)> RunAsync(params string[] args)
     {
         using var output = new StringWriter();
-        var command = new GovernanceCommand(new GovernanceHost(_root.Path, Cwd, Path.Join(_root.Path, "checkout")), _proc, TimeProvider.System, output);
+        var command = new GovernanceCommand(new GovernanceHost(_root.Path, Cwd, Path.Join(_root.Path, "checkout"), Overlay: _overlay), _proc, TimeProvider.System, output);
         var code = await new RootCommand { command.Build() }.Parse(["repo-governance", .. args])
             .InvokeAsync(new InvocationConfiguration { Output = output, Error = TextWriter.Null }, Token);
         return (code, output.ToString().ReplaceLineEndings("\n"));

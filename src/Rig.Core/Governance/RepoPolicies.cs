@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Rig.Core.Config;
 using Rig.Core.Policy;
+using Rig.Core.Text;
 
 namespace Rig.Core.Governance;
 
@@ -80,28 +81,201 @@ public sealed class RepoPolicies
     public IReadOnlyList<PolicyProfile> Profiles { get; private init; } = [];
 
     /// <summary>
-    /// The policy in <paramref name="path"/>. A missing or unparseable file requires nothing; a file of the wrong
-    /// shape throws <see cref="InvalidDataException"/>, since falling back would silently drop protections.
+    /// The policy in <paramref name="path"/>, optionally overlaid with <paramref name="overlayPath"/>.
+    /// A missing or unparseable base file requires nothing; a file of the wrong shape throws
+    /// <see cref="InvalidDataException"/>, since falling back would silently drop protections.
+    /// When <paramref name="overlayPath"/> exists, any JSON or schema error in it throws
+    /// <see cref="InvalidDataException"/> so a broken private policy is never silently ignored.
     /// </summary>
-    public static RepoPolicies Load(string path)
+    public static RepoPolicies Load(string path, string? overlayPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        RepoPoliciesConfig file;
+        RepoPoliciesConfig? baseConfig;
         try
         {
-            file = ConfigLoader.Load(path, EstateConfigJsonContext.Default.RepoPoliciesConfig);
+            baseConfig = ConfigLoader.Load(path, EstateConfigJsonContext.Default.RepoPoliciesConfig);
         }
         catch (ConfigLoadException e) when (e.Kind is ConfigLoadError.MissingFile or ConfigLoadError.InvalidJson)
         {
-            return Empty;
+            baseConfig = null;
         }
         catch (ConfigLoadException e)
         {
             throw new InvalidDataException(e.Message, e);
         }
 
-        return Parse(file, path);
+        if (overlayPath is null || JsonFile.ReadIfPresent(overlayPath) is not { } text)
+        {
+            return baseConfig is null ? Empty : Parse(baseConfig, path);
+        }
+
+        RepoPoliciesConfig overlayConfig;
+        try
+        {
+            overlayConfig = ConfigLoader.Parse(text, overlayPath, EstateConfigJsonContext.Default.RepoPoliciesConfig);
+        }
+        catch (ConfigLoadException e)
+        {
+            throw new InvalidDataException(e.Message, e);
+        }
+
+        if (NullEntries(overlayConfig).FirstOrDefault() is { } empty)
+        {
+            throw new InvalidDataException($"{overlayPath}: {empty}: expected a value, found null");
+        }
+
+        return Parse(baseConfig is null ? overlayConfig : Merge(baseConfig, overlayConfig), baseConfig is null ? overlayPath : $"{path} + {overlayPath}");
     }
+
+    /// <summary>
+    /// Combines <paramref name="baseConfig"/> with <paramref name="overlay"/>: non-null fields in
+    /// <paramref name="overlay"/> replace those in <paramref name="baseConfig"/>, same-named profiles union their
+    /// <c>repos</c>, a repo that <paramref name="overlay"/> puts in a profile leaves every other one, and same-slug GitHub Apps merge accounts and union <c>disallow_repos</c>.
+    /// </summary>
+    public static RepoPoliciesConfig Merge(RepoPoliciesConfig baseConfig, RepoPoliciesConfig overlay)
+    {
+        ArgumentNullException.ThrowIfNull(baseConfig);
+        ArgumentNullException.ThrowIfNull(overlay);
+        return new RepoPoliciesConfig
+        {
+            Schema = overlay.Schema ?? baseConfig.Schema,
+            Name = overlay.Name ?? baseConfig.Name,
+            Version = overlay.Version ?? baseConfig.Version,
+            Defaults = MergeLayer(baseConfig.Defaults, overlay.Defaults),
+            Profiles = MergeMaps(WithoutMoved(baseConfig.Profiles, overlay.Profiles), overlay.Profiles, OverProfile),
+            OwnerProfiles = MergeMaps(baseConfig.OwnerProfiles, overlay.OwnerProfiles, static (_, over) => over, StringComparer.OrdinalIgnoreCase),
+            RepoOverrides = MergeOverrides(baseConfig.RepoOverrides, overlay.RepoOverrides),
+            LanguagePresets = MergeMaps(baseConfig.LanguagePresets, overlay.LanguagePresets, static (_, over) => over),
+            GithubApps = MergeMaps(baseConfig.GithubApps, overlay.GithubApps, OverApp),
+        };
+    }
+
+    // Where a map or a list of names in the document holds null, which the types say cannot happen but the serializer allows.
+    private static IEnumerable<string> NullEntries(RepoPoliciesConfig file) =>
+    [
+        .. NullValues("$.profiles", file.Profiles),
+        .. Map(file.Profiles).Where(pair => pair.Value is not null).SelectMany(pair => NullNames($"{JsonProblem.Child("$.profiles", pair.Key)}.repos", pair.Value.Repos)),
+        .. NullValues("$.owner_profiles", file.OwnerProfiles),
+        .. NullValues("$.repo_overrides", file.RepoOverrides),
+        .. NullValues("$.language_presets", file.LanguagePresets),
+        .. NullValues("$.github_apps", file.GithubApps),
+        .. Map(file.GithubApps).Where(pair => pair.Value is not null).SelectMany(pair => NullAccounts($"{JsonProblem.Child("$.github_apps", pair.Key)}.accounts", pair.Value.Accounts)),
+    ];
+
+    private static IEnumerable<string> NullAccounts(string path, IReadOnlyDictionary<string, GithubAppAccountConfig>? accounts) =>
+    [
+        .. NullValues(path, accounts),
+        .. Map(accounts).Where(pair => pair.Value is not null).SelectMany(pair => (IEnumerable<string>)
+        [
+            .. NullNames($"{JsonProblem.Child(path, pair.Key)}.repos", pair.Value.Repos),
+            .. NullNames($"{JsonProblem.Child(path, pair.Key)}.disallow_repos", pair.Value.DisallowRepos),
+            .. NullNames($"{JsonProblem.Child(path, pair.Key)}.exclude_repos", pair.Value.ExcludeRepos),
+        ]),
+    ];
+
+    private static IEnumerable<string> NullValues<TValue>(string path, IReadOnlyDictionary<string, TValue>? section) =>
+        Map(section).Where(pair => pair.Value is null).Select(pair => JsonProblem.Child(path, pair.Key));
+
+    private static IEnumerable<string> NullNames(string path, IReadOnlyList<string>? names) =>
+        (names ?? []).Index().Where(name => name.Item is null).Select(name => $"{path}[{name.Index}]");
+
+    private static PolicyLayerConfig? MergeLayer(PolicyLayerConfig? baseLayer, PolicyLayerConfig? overLayer) =>
+        baseLayer is null || overLayer is null
+            ? overLayer ?? baseLayer
+            : Over(baseLayer, overLayer);
+
+    // `with` keeps the runtime type, so a profile stays a profile and keeps its own fields.
+    private static PolicyLayerConfig Over(PolicyLayerConfig existing, PolicyLayerConfig over) => existing with
+    {
+        Languages = over.Languages ?? existing.Languages,
+        GitignoreEntries = over.GitignoreEntries ?? existing.GitignoreEntries,
+        AgentsMdHygiene = over.AgentsMdHygiene ?? existing.AgentsMdHygiene,
+        RepoSelection = over.RepoSelection ?? existing.RepoSelection,
+        AllowedOwners = over.AllowedOwners ?? existing.AllowedOwners,
+        ExpectedOwner = over.ExpectedOwner.ValueKind == JsonValueKind.Undefined ? existing.ExpectedOwner : over.ExpectedOwner,
+        ExpectedBaseBranch = over.ExpectedBaseBranch ?? existing.ExpectedBaseBranch,
+        RepoSettings = over.RepoSettings ?? existing.RepoSettings,
+        Labels = over.Labels ?? existing.Labels,
+        Environments = over.Environments ?? existing.Environments,
+        RequiredChecks = over.RequiredChecks ?? existing.RequiredChecks,
+        Pages = over.Pages ?? existing.Pages,
+        CopyrightHolder = over.CopyrightHolder ?? existing.CopyrightHolder,
+        ContactEmail = over.ContactEmail ?? existing.ContactEmail,
+        License = over.License ?? existing.License,
+        BranchCleanup = over.BranchCleanup ?? existing.BranchCleanup,
+        ScriptBan = over.ScriptBan ?? existing.ScriptBan,
+        Vercel = over.Vercel ?? existing.Vercel,
+    };
+
+    // A repo follows the first profile that lists it, so one the overlay lists must not still be in another of the base's.
+    private static OrderedDictionary<string, PolicyProfileConfig> WithoutMoved(
+        IReadOnlyDictionary<string, PolicyProfileConfig>? baseProfiles,
+        IReadOnlyDictionary<string, PolicyProfileConfig>? overProfiles)
+    {
+        var claimed = Map(overProfiles).SelectMany(pair => pair.Value.Repos ?? []).Select(BareName).ToHashSet(StringComparer.Ordinal);
+        return new(
+            Map(baseProfiles).Select(pair => KeyValuePair.Create(
+                pair.Key,
+                pair.Value with { Repos = pair.Value.Repos is { } repos ? [.. repos.Where(repo => !claimed.Contains(BareName(repo)))] : null })),
+            StringComparer.Ordinal);
+    }
+
+    private static PolicyProfileConfig OverProfile(PolicyProfileConfig existing, PolicyProfileConfig over) =>
+        (PolicyProfileConfig)Over(existing, over) with
+        {
+            Repos = UnionNames(existing.Repos, over.Repos, BareName),
+            Policies = over.Policies ?? existing.Policies,
+        };
+
+    // An override may name its repo in full in one file and bare in the other; the base's spelling is kept.
+    private static OrderedDictionary<string, PolicyLayerConfig> MergeOverrides(
+        IReadOnlyDictionary<string, PolicyLayerConfig>? baseOverrides,
+        IReadOnlyDictionary<string, PolicyLayerConfig>? overOverrides)
+    {
+        var spelled = Map(baseOverrides).Select(pair => pair.Key).ToLookup(BareName, StringComparer.Ordinal);
+        return MergeMaps(
+            baseOverrides,
+            Map(overOverrides).Select(pair => KeyValuePair.Create(spelled[BareName(pair.Key)].FirstOrDefault(pair.Key), pair.Value)),
+            Over);
+    }
+
+    /// <summary>The base's entries, then the overlay's; <paramref name="combine"/> settles a key both have.</summary>
+    private static OrderedDictionary<string, TValue> MergeMaps<TValue>(
+        IEnumerable<KeyValuePair<string, TValue>>? baseMap,
+        IEnumerable<KeyValuePair<string, TValue>>? overMap,
+        Func<TValue, TValue, TValue> combine,
+        StringComparer? comparer = null)
+    {
+        OrderedDictionary<string, TValue> merged = new(baseMap ?? [], comparer ?? StringComparer.Ordinal);
+        foreach (var (key, over) in overMap ?? [])
+        {
+            merged[key] = merged.TryGetValue(key, out var existing) ? combine(existing, over) : over;
+        }
+
+        return merged;
+    }
+
+    private static GithubAppConfig OverApp(GithubAppConfig existing, GithubAppConfig over) => new()
+    {
+        Name = over.Name ?? existing.Name,
+        InstallPage = over.InstallPage ?? existing.InstallPage,
+        ConfigTemplate = over.ConfigTemplate ?? existing.ConfigTemplate,
+        Accounts = MergeMaps(existing.Accounts, over.Accounts, OverAccount),
+    };
+
+    private static GithubAppAccountConfig OverAccount(GithubAppAccountConfig existing, GithubAppAccountConfig over) => new()
+    {
+        Required = over.Required ?? existing.Required,
+        Repos = over.Repos ?? existing.Repos,
+        AllRepos = over.AllRepos ?? existing.AllRepos,
+        DisallowRepos = UnionNames(Disallowed(existing), Disallowed(over), static name => name),
+    };
+
+    private static IReadOnlyList<string>? Disallowed(GithubAppAccountConfig account) =>
+        account.DisallowRepos is { Count: > 0 } named ? named : account.ExcludeRepos;
+
+    private static IReadOnlyList<string>? UnionNames(IReadOnlyList<string>? first, IReadOnlyList<string>? second, Func<string, string> keyOf) =>
+        first is null && second is null ? null : [.. (first ?? []).Concat(second ?? []).DistinctBy(keyOf, StringComparer.Ordinal)];
 
     /// <summary>The policy in <paramref name="json"/>; <paramref name="source"/> names it in errors.</summary>
     public static RepoPolicies Parse(string json, string source)

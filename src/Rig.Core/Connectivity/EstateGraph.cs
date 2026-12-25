@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rig.Core.Config;
@@ -48,9 +50,17 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
     // Rebuilds rewrite one snapshot; the web host serves requests concurrently, so one build runs at a time.
     private static readonly SemaphoreSlim Building = new(1, 1);
 
-    /// <summary>The snapshot for <paramref name="registryFile"/>: <c>temp/estate/connectivity.json</c> in the checkout holding it.</summary>
-    public static string SnapshotPath(string registryFile) =>
-        Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(registryFile))), "temp", "estate", "connectivity.json");
+    /// <summary>
+    /// The snapshot for <paramref name="registryFile"/>: <c>temp/estate/connectivity.json</c> in the checkout holding it.
+    /// Each <paramref name="overlayRegistryFile"/> has its own, so a graph built with one is never answered to a caller with another or none.
+    /// </summary>
+    public static string SnapshotPath(string registryFile, string? overlayRegistryFile = null)
+    {
+        var overlay = overlayRegistryFile is null
+            ? string.Empty
+            : "-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(overlayRegistryFile))))[..12];
+        return Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(registryFile))), "temp", "estate", $"connectivity{overlay}.json");
+    }
 
     /// <summary>A repo's identity: <c>owner/name</c> in lower case for a GitHub remote, else the value lower-cased without <c>.git</c>.</summary>
     public static string Slug(string value)
@@ -74,11 +84,18 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
 
     /// <summary>
     /// The graph: the snapshot when it is younger than <see cref="Reuse"/> and <paramref name="refresh"/> is false, else
-    /// a fresh <see cref="BuildAsync"/>.
+    /// a fresh <see cref="BuildAsync(string, string, string?, CancellationToken)"/>.
     /// </summary>
-    public async Task<ConnectivityGraph> LoadAsync(string registryFile, string estateDir, bool refresh, CancellationToken cancellationToken = default)
+    public Task<ConnectivityGraph> LoadAsync(string registryFile, string estateDir, bool refresh, CancellationToken cancellationToken = default) =>
+        LoadAsync(registryFile, estateDir, refresh, overlayRegistryFile: null, cancellationToken);
+
+    /// <summary>
+    /// The graph: the snapshot when it is younger than <see cref="Reuse"/> and <paramref name="refresh"/> is false, else
+    /// a fresh <see cref="BuildAsync(string, string, string?, CancellationToken)"/>.
+    /// </summary>
+    public async Task<ConnectivityGraph> LoadAsync(string registryFile, string estateDir, bool refresh, string? overlayRegistryFile, CancellationToken cancellationToken = default)
     {
-        var snapshot = SnapshotPath(registryFile);
+        var snapshot = SnapshotPath(registryFile, overlayRegistryFile);
         if (!refresh && File.Exists(snapshot) && time.GetUtcNow() - File.GetLastWriteTimeUtc(snapshot) < Reuse)
         {
             try
@@ -103,20 +120,26 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
             }
         }
 
-        return await BuildAsync(registryFile, estateDir, cancellationToken).ConfigureAwait(false);
+        return await BuildAsync(registryFile, estateDir, overlayRegistryFile, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Inventories every managed checkout under <paramref name="estateDir"/> and writes the snapshot.</summary>
     /// <exception cref="InvalidDataException">The registry is malformed.</exception>
     /// <exception cref="IOException">The registry is missing or the snapshot could not be written.</exception>
-    public async Task<ConnectivityGraph> BuildAsync(string registryFile, string estateDir, CancellationToken cancellationToken = default)
+    public Task<ConnectivityGraph> BuildAsync(string registryFile, string estateDir, CancellationToken cancellationToken = default) =>
+        BuildAsync(registryFile, estateDir, overlayRegistryFile: null, cancellationToken);
+
+    /// <summary>Inventories every managed checkout under <paramref name="estateDir"/> and writes the snapshot.</summary>
+    /// <exception cref="InvalidDataException">The registry is malformed.</exception>
+    /// <exception cref="IOException">The registry is missing or the snapshot could not be written.</exception>
+    public async Task<ConnectivityGraph> BuildAsync(string registryFile, string estateDir, string? overlayRegistryFile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(registryFile);
         await Building.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var graph = await ScanAsync(registryFile, estateDir, cancellationToken).ConfigureAwait(false);
-            var snapshot = SnapshotPath(registryFile);
+            var graph = await ScanAsync(registryFile, estateDir, overlayRegistryFile, cancellationToken).ConfigureAwait(false);
+            var snapshot = SnapshotPath(registryFile, overlayRegistryFile);
             Directory.CreateDirectory(Path.GetDirectoryName(snapshot)!);
             var temporary = $"{snapshot}.{Guid.NewGuid():N}.tmp";
             try
@@ -146,13 +169,13 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
         }
     }
 
-    private async Task<ConnectivityGraph> ScanAsync(string registryFile, string estateDir, CancellationToken cancellationToken)
+    private async Task<ConnectivityGraph> ScanAsync(string registryFile, string estateDir, string? overlayRegistryFile, CancellationToken cancellationToken)
     {
         var config = Path.GetDirectoryName(Path.GetFullPath(registryFile))!;
         var checkout = Path.GetDirectoryName(config)!;
-        var specs = ManagedProjects.Load(registryFile);
-        var bindings = PackageBindings.Load(registryFile);
-        var scopes = EstateScopes.Load(Path.Join(config, EstateScopes.FileName));
+        var specs = ManagedProjects.Load(registryFile, overlayRegistryFile);
+        var bindings = PackageBindings.Load(registryFile, overlayRegistryFile);
+        var scopes = EstateScopes.Beside(registryFile, overlayRegistryFile);
         var origin = await git.OutAsync(checkout, "config", "--get", "remote.origin.url").ConfigureAwait(false);
         var current = origin.Length > 0 ? Slug(origin) : string.Empty;
 
@@ -229,13 +252,13 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
             .ToList();
 
         var known = projects.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var project in projects)
         {
             names[project.Name] = project.Id;
         }
 
-        foreach (var (repo, dependsOn) in Declared(registryFile))
+        foreach (var (_, repo, dependsOn) in Declared(registryFile, overlayRegistryFile))
         {
             var target = Slug(repo);
             foreach (var upstream in dependsOn)
@@ -265,32 +288,32 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
     }
 
     // Each registry project's repo and depends_on; the registry is tracked, so a malformed one is an error to fix.
-    private static List<(string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile)
+    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile, string? overlayRegistryFile)
     {
-        var root = JsonFile.Parse(registryFile);
-
-        var projects = (JsonShape.Field(root as JsonObject, "projects") is { } declaredProjects ? JsonShape.AsArray(declaredProjects) : null)
+        var projects = (JsonShape.Field(JsonFile.Parse(registryFile) as JsonObject, "projects") is { } declared ? JsonShape.AsArray(declared) : null)
             ?? throw new InvalidDataException($"{registryFile}: projects: expected a list");
-        var declared = new List<(string, IReadOnlyList<string>)>();
-        foreach (var (node, index) in projects.Select((node, index) => (node, index)))
+        return OverlayRegistry.Read(overlayRegistryFile).OverActive(
+            [.. projects.Select((node, index) => Declared(node, $"{registryFile}: projects[{index}]"))],
+            project => project.Name,
+            entry => Declared(entry.Json, entry.Where));
+    }
+
+    private static (string Name, string Repo, IReadOnlyList<string> DependsOn) Declared(JsonNode? node, string where)
+    {
+        var project = node as JsonObject ?? throw new InvalidDataException($"{where}: expected an object");
+        var repo = JsonShape.FieldText(project, "repo") ?? throw new InvalidDataException($"{where}.repo: expected a string");
+        if (JsonShape.Field(project, "description") is { } description && JsonShape.AsText(description) is null)
         {
-            var where = $"{registryFile}: projects[{index}]";
-            var project = node as JsonObject ?? throw new InvalidDataException($"{where}: expected an object");
-            var repo = JsonShape.FieldText(project, "repo") ?? throw new InvalidDataException($"{where}.repo: expected a string");
-            if (JsonShape.Field(project, "description") is { } descNode && JsonShape.AsText(descNode) is null)
-            {
-                throw new InvalidDataException($"{where}.description: expected a string");
-            }
-            IReadOnlyList<string> dependsOn = JsonShape.Field(project, "depends_on") switch
-            {
-                null => [],
-                var declaredNode when JsonShape.AsArray(declaredNode) is { } list =>
-                    [.. list.Select(item => JsonShape.AsText(item) ?? throw new InvalidDataException($"{where}.depends_on: expected strings"))],
-                _ => throw new InvalidDataException($"{where}.depends_on: expected a list"),
-            };
-            declared.Add((repo, dependsOn));
+            throw new InvalidDataException($"{where}.description: expected a string");
         }
 
-        return declared;
+        IReadOnlyList<string> dependsOn = JsonShape.Field(project, "depends_on") switch
+        {
+            null => [],
+            var declared when JsonShape.AsArray(declared) is { } list =>
+                [.. list.Select(item => JsonShape.AsText(item) ?? throw new InvalidDataException($"{where}.depends_on: expected strings"))],
+            _ => throw new InvalidDataException($"{where}.depends_on: expected a list"),
+        };
+        return (JsonShape.FieldText(project, "name") ?? repo, repo, dependsOn);
     }
 }
