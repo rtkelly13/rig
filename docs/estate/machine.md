@@ -75,17 +75,18 @@ any checkout and outside `~/.rig/`. The token cache is `tokens/<app-id>-<login>.
 also mode `600`, and the file names the app id. A cache written without an app id is ignored.
 Neither file is written into `machine.json`.
 
-`config_dir` names a folder holding this machine's own estate configuration, laid over the checkout's
-`config/`. A leading `~` is the home directory, and a relative path is under the code root.
+`config_dir` names the estate config folder: which repositories there are, whose they are and what policy each follows.
+rig ships none of that, so without the folder a command that needs a project list stops and names this setting. The
+folder is laid over the checkout's `config/`, which holds only what is the same for any estate. A leading `~` is the home directory, and a relative path is under the code root.
 `RIG_CONFIG_DIR` overrides it for one process. A scheduled job does not see a variable set in your shell,
 so a machine that always uses the folder sets `config_dir`.
 
-The folder holds only the files it has something to say in:
+The folder holds these files. A checkout may still have its own copy of any of them, and then the last column applies:
 
 | File | How it is laid over the checkout's |
 |---|---|
 | `managed-projects.json`, `archived-projects.json` | By name, ignoring case. An entry replaces the checkout's whole entry, and can retire a project or bring one back |
-| `estate-scopes.json` | Read instead of the checkout's |
+| `estate-scopes.json` | Read instead of the checkout's. Needed whenever there is a folder and the checkout has none, because every org's repos would otherwise be looked for in the wrong place |
 | `orca.json` | `repos` only, by name. Any other key is an error, because how agents launch is rig's to decide |
 | `repo_policies.json` | Field by field: see [policy config](../repo-governance/policy-config.md#private-config-overlay-config_dir--rig_config_dir) |
 

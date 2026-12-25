@@ -12,14 +12,15 @@ one of two ways, depending on whether the command works on GitHub or on disk:
 2. **Local filtering.** Commands that act on checkouts (`status`, `audit`, `enforce`, `license`,
    `gitignore`) keep the local repos whose remote, or declared `expected_owner`, is that organisation.
 
-The organisation's profile in `config/repo_policies.json` supplies its `copyright_holder`,
+The organisation's profile in `repo_policies.json` supplies its `copyright_holder`,
 `contact_email` and open-source policies (`license`, `community_templates`, `security_policy`), so
 nothing falls back to personal defaults.
 
 ## GitHub Apps across accounts
 
 Review bots, connectors and dependency bots (CodeRabbit, the ChatGPT Codex connector, Renovate) are
-GitHub Apps, declared under `github_apps` in `config/repo_policies.json`.
+GitHub Apps, declared under `github_apps` in `config/repo_policies.json`. The accounts each one covers are in the
+[estate config folder](../estate/machine.md).
 `rig repo-governance apps --help` covers the policy keys, the audit and the repo scoping.
 
 **An app never follows a repo into a new organisation.** GitHub won't carry an app's permissions

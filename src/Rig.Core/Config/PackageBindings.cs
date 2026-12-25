@@ -4,7 +4,7 @@ using Rig.Core.Text;
 namespace Rig.Core.Config;
 
 /// <summary>
-/// The packages declared in <c>config/managed-projects.json</c>: every enabled project's <c>packages</c> entries
+/// The packages declared in <c>managed-projects.json</c>: every enabled project's <c>packages</c> entries
 /// (ADR 0020: the CLI validates the file, it does not edit it).
 /// </summary>
 public static class PackageBindings
@@ -17,7 +17,7 @@ public static class PackageBindings
         return
         [
             .. OverlayRegistry.Read(overlayPath)
-                .OverActive(ReadProjects(path), project => project.Name, entry => ReadProject(entry.Json, entry.Where))
+                .OverActive(OverlayRegistry.Declared(path, overlayPath, () => ReadProjects(path)), project => project.Name, entry => ReadProject(entry.Json, entry.Where))
                 .SelectMany(project => project.Packages),
         ];
     }

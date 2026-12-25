@@ -9,8 +9,7 @@ Orca draws only the lucide icons its picker offers, matched by exact name: `Fold
 `Rocket`, `Wrench`, `Briefcase`, `Building2`, `Palette`, `Gauge`, `Sparkles`, `Shapes`, `Box`.
 Any other name shows as a folder, and `repo.update` ignores names that are not alphanumeric (such
 as `git-compare`) but still reports success. For anything else, use `emoji:` (up to 16 characters)
-or an image URL. The doctor fails an icon outside that set, and a test holds `config/orca.json`
-to it. `OrcaRepoIcon.Lucide` in `src/Rig.Core/Orca/OrcaState.cs` mirrors the list; update it when Orca's
+or an image URL. The doctor fails an icon outside that set. `OrcaRepoIcon.Lucide` in `src/Rig.Core/Orca/OrcaState.cs` mirrors the list; update it when Orca's
 picker changes.
 
 ## Setup and archive scripts belong in `orca.yaml`
@@ -43,7 +42,7 @@ Orca also keeps its own local script per repo, in its per-repo settings.
 Because `orca.yaml` is read from the worktree, it takes effect once it is committed on the
 base branch. The doctor reads `orca.yaml` from the repo's checkout at its registered path, so a
 file there that is not yet committed reads OK while new worktrees will not get it. `sync` never writes repo files and never copies scripts from
-`config/orca.json` into Orca; add `orca.yaml` to a repo through a PR.
+`orca.json` into Orca; add `orca.yaml` to a repo through a PR.
 
 ## Updates
 

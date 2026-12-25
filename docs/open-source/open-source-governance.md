@@ -181,7 +181,7 @@ rig repo-governance issue-triage --label "good first issue"
 
 ## 7. Multi-Repo Pull Request Triage & Automation
 
-The `pr-triage` engine provides an active operational control center for open pull requests. It reads each repo's `required_checks` from `config/repo_policies.json` to evaluate whether each PR is genuinely ready to merge or blocked.
+The `pr-triage` engine provides an active operational control center for open pull requests. It reads each repo's `required_checks` from `repo_policies.json` to evaluate whether each PR is genuinely ready to merge or blocked.
 
 ### Triage Buckets
 1. 🟢 **Ready to Merge**: All required status checks passed (`pass`), merge state is `CLEAN`, linear history valid.
@@ -210,7 +210,7 @@ rig repo-governance pr-triage --all --merge-ready
 
 ## 8. Profile Integration in `repo_policies.json`
 
-Repository capabilities are declared via profiles in [`config/repo_policies.json`](../../config/repo_policies.json):
+Repository capabilities are declared via profiles in `repo_policies.json`, in the [estate config folder](../estate/machine.md):
 
 Each profile lists its `policies`, `required_checks` and `repos`; read the `profiles` block there for the current set.
 

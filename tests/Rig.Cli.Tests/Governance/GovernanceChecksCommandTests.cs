@@ -78,7 +78,7 @@ public sealed class GovernanceChecksCommandTests : IDisposable
             output,
             StringComparison.Ordinal);
         Assert.EndsWith(
-            $"{Rule}FAILED: 1 repo(s) require a check no job declares.\nRename the job and update required_checks in config/repo_policies.json in the same change.\n",
+            $"{Rule}FAILED: 1 repo(s) require a check no job declares.\nRename the job and update required_checks in repo_policies.json in the same change.\n",
             output,
             StringComparison.Ordinal);
     }

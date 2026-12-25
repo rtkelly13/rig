@@ -22,7 +22,7 @@ rig estate wrapup --work --all --json                 # work repos, machine-read
 
 | flag | meaning |
 |---|---|
-| `--personal` / `--work` | **required**, exactly one. Personal covers `personal/` and the org folders in `config/estate-scopes.json`; work covers this machine's `tools.estate.work_dirs` in `~/.workspace/config.json`, and selects nothing when none are set |
+| `--personal` / `--work` | **required**, exactly one. Personal covers `personal/` and the org folders in `estate-scopes.json`; work covers this machine's `tools.estate.work_dirs` in `~/.workspace/config.json`, and selects nothing when none are set |
 | `--repo/-r NAME` / `--all` | **required**, one or the other. `--repo` takes the Orca repo name, is case-insensitive and repeatable |
 | `--worktree/-w NAME` | narrows to worktrees matched by display name, folder, branch or path. On its own, it searches the whole scope |
 | `--children` | also takes in each chosen worktree's Orca subtasks (child worktrees), recursively and across repos, but never across scope |

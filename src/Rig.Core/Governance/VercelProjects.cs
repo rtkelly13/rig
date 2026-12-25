@@ -50,7 +50,7 @@ public sealed class VercelClaimException : Exception
 
 /// <summary>
 /// Which repository each Vercel project belongs to, checked against what Vercel says. Managed projects declare their
-/// Vercel project names under <c>vercel</c> in <c>config/managed-projects.json</c>; a project's repository comes from
+/// Vercel project names under <c>vercel</c> in <c>managed-projects.json</c>; a project's repository comes from
 /// its git link, or for one deployed from the CLI, from the managed repo on GitHub holding its newest deployment's
 /// commit. It reports; it never edits the config (ADR 0020).
 /// </summary>
@@ -269,7 +269,7 @@ public static partial class VercelProjects
             throw new VercelClaimException(e.Message, e);
         }
 
-        return overlay.OverActive(Entries(registry), entry => entry.Name, entry => ReadEntry(entry.Json, entry.Where));
+        return overlay.OverActive(OverlayRegistry.Declared(registry, overlayRegistry, () => Entries(registry)), entry => entry.Name, entry => ReadEntry(entry.Json, entry.Where));
     }
 
     // The registry's projects; a missing file, malformed JSON or a field of the wrong type throws.

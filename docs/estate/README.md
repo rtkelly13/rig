@@ -36,7 +36,7 @@ so a temporary home stays hermetic; a host that is given no layout uses `EstateL
 Which folders count as personal and which as work is configuration, never a folder-name
 convention (`Rig.Core.Roots.EstateScopes`):
 
-- **Personal** is tracked in `config/estate-scopes.json`. `owners` are the GitHub accounts
+- **Personal** is declared in `estate-scopes.json` in the [estate config folder](machine.md). `owners` are the GitHub accounts
   whose repos clone straight into `personal/`; `orgs` are the GitHub orgs whose repos sit in a
   sibling folder of `personal/` named for the org. Orca registration, the clone layout and
   policy keys all read it.

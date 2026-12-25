@@ -195,7 +195,7 @@ public static class OrcaDoctor
             }
 
             var path = want.Path is not null ? paths.RepoPath(want.Path) : OrcaPaths.Posix(Path.Join(paths.EstateRoot, name));
-            findings.Add(new($"repo {name}", "registered", CheckStatus.Fail, "named in config/orca.json but not registered in Orca", $"orca repo add --path {path}"));
+            findings.Add(new($"repo {name}", "registered", CheckStatus.Fail, "named in orca.json but not registered in Orca", $"orca repo add --path {path}"));
         }
 
         var registered = repos.Select(repo => OrcaPaths.Posix(repo.Path)).ToHashSet(StringComparer.Ordinal);

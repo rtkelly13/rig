@@ -1,3 +1,4 @@
+using Rig.Core.Roots;
 using Rig.Core.Workspace;
 
 namespace Rig.Core.Tests.Workspace;
@@ -20,16 +21,38 @@ public sealed class ManagedProjectsTests : IDisposable
     }
 
     [Fact]
-    public void The_registry_is_the_checkout_s_else_the_working_directory_s()
+    public void The_overlays_list_is_used_when_the_checkout_has_none()
     {
-        var checkout = _dir.Folder("checkout");
-        var cwd = _dir.Folder("cwd");
+        var registry = ManagedProjects.RegistryFile(_dir.Folder("checkout"));
+        var overlay = ConfigOverlay.Resolve(_dir.Folder("own"), _dir.Path, _dir.Path);
+        var own = Path.Join(_dir.Path, "own", ManagedProjects.FileName);
 
-        Assert.Equal(Path.Join(cwd, "config", ManagedProjects.FileName), ManagedProjects.RegistryFile(checkout, cwd));
+        var error = Assert.Throws<InvalidDataException>(() => ManagedProjects.OverlayFile(overlay, registry));
+        Assert.Equal($"{own}: missing, so the projects it should list are unknown", error.Message);
 
-        var own = Write(Path.Join("checkout", "config", ManagedProjects.FileName), "{}");
+        _ = Write(Path.Join("own", ManagedProjects.FileName), """{"projects": []}""");
 
-        Assert.Equal(own, ManagedProjects.RegistryFile(checkout, cwd));
+        Assert.Equal(own, ManagedProjects.OverlayFile(overlay, registry));
+    }
+
+    [Fact]
+    public void With_no_list_anywhere_the_error_says_which_setting_to_make()
+    {
+        var registry = ManagedProjects.RegistryFile(_dir.Folder("checkout"));
+
+        var error = Assert.Throws<InvalidDataException>(() => ManagedProjects.OverlayFile(null, registry));
+
+        Assert.Contains("config_dir", error.Message, StringComparison.Ordinal);
+        Assert.Contains("RIG_CONFIG_DIR", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_checkout_with_its_own_list_needs_no_overlay()
+    {
+        var registry = Write(Path.Join("checkout", "config", ManagedProjects.FileName), """{"projects": []}""");
+
+        Assert.Equal(registry, ManagedProjects.RegistryFile(Path.Join(_dir.Path, "checkout")));
+        Assert.Null(ManagedProjects.OverlayFile(null, registry));
     }
 
     [Fact]

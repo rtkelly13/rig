@@ -15,15 +15,15 @@ namespace Rig.Cli.Workspace;
 
 /// <summary>Where <c>rig workspace</c> looks.</summary>
 /// <param name="PersonalDir">The personal estate folder, the default <c>--root</c>.</param>
-/// <param name="ScopesFile">The rig checkout's <c>config/estate-scopes.json</c>, naming the org folders beside it.</param>
+/// <param name="ScopesFile">The rig checkout's <c>estate-scopes.json</c>, naming the org folders beside it.</param>
 /// <param name="Home">The home folder, which holds the repository name cache.</param>
-/// <param name="ManagedProjectsFile">The rig checkout's <c>config/managed-projects.json</c>, the default <c>--config</c>.</param>
+/// <param name="ManagedProjectsFile">The rig checkout's <c>managed-projects.json</c>, the default <c>--config</c>.</param>
 /// <param name="MachineConfigFile">This machine's <c>~/.workspace/config.json</c>, naming the projects it skips.</param>
 /// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
 internal sealed record WorkspaceHost(string PersonalDir, string ScopesFile, string Home, string ManagedProjectsFile, string MachineConfigFile, ConfigOverlay? Overlay = null)
 {
     /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
-    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(ManagedProjects.FileName);
+    public string? ManagedProjectsOverlayFile => ManagedProjects.OverlayFile(Overlay, ManagedProjectsFile);
 
     /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
     public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));

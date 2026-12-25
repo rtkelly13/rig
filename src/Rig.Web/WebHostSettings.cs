@@ -10,7 +10,7 @@ namespace Rig.Web;
 /// <param name="TemplatesDir">The SPA document, its assets and the legacy studio files (<c>/static/</c>).</param>
 /// <param name="AssetsRoot">The brand assets served read-only under <c>/media/assets/</c>.</param>
 /// <param name="DbPath">The shared SQLite database.</param>
-/// <param name="RegistryFile">The managed-project registry (<c>config/managed-projects.json</c>).</param>
+/// <param name="RegistryFile">The managed-project registry (<c>managed-projects.json</c>).</param>
 /// <param name="WorkingDirectory">The directory relative config fallbacks are read from.</param>
 /// <param name="CodeRoot">The code root: the estate graph inventories the checkouts under its <c>personal/</c>.</param>
 /// <param name="EstateRoot">The personal estate folder: disk usage and trim scans measure it, agent verdicts are read under it.</param>
@@ -43,7 +43,7 @@ public sealed record WebHostSettings(
 
     /// <summary>The overlay's project list, or null when there is no overlay. Asked for at each read, so a folder that goes missing while the host runs is an error rather than an overlay that says nothing.</summary>
     /// <exception cref="InvalidDataException">The overlay was asked for but cannot be used.</exception>
-    public string? RegistryOverlayFile() => Overlay?.FileFor(ManagedProjects.FileName);
+    public string? RegistryOverlayFile() => ManagedProjects.OverlayFile(Overlay, RegistryFile);
 
     /// <summary>The production dashboard's port.</summary>
     public const int ProductionPort = 8090;

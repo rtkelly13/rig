@@ -2,9 +2,9 @@
 
 **Up:** [`estate`](README.md) · [Worktrees](./worktrees.md) · [Shelving](./shelving.md) · [Caches](./caches.md) · [Decision feed](./decisions.md) · [Internals](./internals.md) · [Lessons](./lessons.md)
 
-`estate orca`: Orca's projects and groups, managed from `config/managed-projects.json`.
+`estate orca`: Orca's projects and groups, managed from `managed-projects.json`.
 
-`config/managed-projects.json` is the one place that says how the personal
+`managed-projects.json`, in the [estate config folder](machine.md), is the one place that says how the personal
 estate is organised. Orca shows it. Each project that belongs in Orca carries
 its group:
 
@@ -40,7 +40,7 @@ disabled entries).
 **Archived repos never belong in Orca.** Each run asks GitHub, in one GraphQL
 query, which of the listed and registered estate repos are archived. Retired
 projects (archived or deleted) move out of `managed-projects.json` into
-`config/archived-projects.json`, which the run also reads, so a clone or
+`archived-projects.json` beside it, which the run also reads, so a clone or
 registration left behind is still reported. An archived repo is never reported
 as `unregistered` or `no-clone`. When GitHub can't be asked, the run says so and
 only `archived-projects.json` counts.

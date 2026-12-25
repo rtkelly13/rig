@@ -1,5 +1,4 @@
 using Rig.Core.Orca;
-using Rig.Core.Workspace;
 using static Rig.Core.Tests.Orca.OrcaFixtures;
 
 namespace Rig.Core.Tests.Orca;
@@ -19,22 +18,7 @@ public sealed class OrcaPolicyTests
         Assert.Equal("auto", policy.AgentPermissions.Wanted("claude"));
         Assert.Equal("full-access", policy.AgentPermissions.Wanted("antigravity"));
         Assert.Equal("auto", policy.AgentPermissions.Wanted("codex"));
-        Assert.Equal(("show", "#ec4899", "Palette"), (policy.Repos["design-system"].ExternalWorktreeVisibility, policy.Repos["design-system"].Color, policy.Repos["design-system"].Icon));
-        Assert.Equal(("#6366f1", "SquareTerminal"), (policy.Repos["rig"].Color, policy.Repos["rig"].Icon));
-        Assert.Equal("origin/main", policy.Repos["rig"].BaseRef);
-    }
-
-    [Fact]
-    public void Every_policy_repo_starts_from_a_remote_ref()
-    {
-        var policy = OrcaPolicy.Load(CheckedInPolicy);
-
-        Assert.NotEmpty(policy.Repos);
-        Assert.All(policy.Repos, pair =>
-        {
-            Assert.False(string.IsNullOrEmpty(pair.Value.BaseRef), $"{pair.Key} has no base_ref");
-            Assert.Contains("/", pair.Value.BaseRef!, StringComparison.Ordinal);
-        });
+        Assert.Empty(policy.Repos);
     }
 
     [Fact]
@@ -47,24 +31,6 @@ public sealed class OrcaPolicyTests
         Assert.Equal(("release/1.0", "origin"), OrcaBaseRef.Local("origin/release/1.0"));
         Assert.Null(OrcaBaseRef.Local("refs/tags/v1.0"));
         Assert.Null(OrcaBaseRef.Local(""));
-    }
-
-    [Fact]
-    public void The_checked_in_policy_badges_every_active_project_shown_in_Orca()
-    {
-        var policy = OrcaPolicy.Load(CheckedInPolicy);
-        var registry = Path.Join(Path.GetDirectoryName(CheckedInPolicy), ManagedProjects.FileName);
-
-        // hearth is managed outside Orca on purpose.
-        var shown = ManagedProjects.Load(registry).Where(spec => spec.Enabled && spec.OrcaGroup is not null && spec.Name != "hearth").ToList();
-
-        Assert.NotEmpty(shown);
-        Assert.All(shown, spec =>
-        {
-            Assert.True(policy.Repos.TryGetValue(spec.Name, out var repo), $"{spec.Name} is missing from config/orca.json");
-            Assert.False(string.IsNullOrEmpty(repo.Color), $"{spec.Name} has no badge color");
-            Assert.False(string.IsNullOrEmpty(repo.Icon), $"{spec.Name} has no icon");
-        });
     }
 
     [Fact]
@@ -88,14 +54,6 @@ public sealed class OrcaPolicyTests
 
         Assert.NotEmpty(auto);
         Assert.All(auto, agent => Assert.False(string.IsNullOrEmpty(AgentPermissions.FlagsFor("auto", agent))));
-    }
-
-    [Fact]
-    public void Every_policy_icon_is_one_orca_draws()
-    {
-        var policy = OrcaPolicy.Load(CheckedInPolicy);
-
-        Assert.All(policy.Repos.Values.Select(repo => repo.Icon).OfType<string>(), icon => Assert.True(OrcaRepoIcon.Renders(icon), icon));
     }
 
     [Theory]

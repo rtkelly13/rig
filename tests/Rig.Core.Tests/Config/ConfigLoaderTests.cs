@@ -75,10 +75,8 @@ public sealed class ConfigLoaderTests : IDisposable
     {
         var config = Path.Join(Path.GetDirectoryName(RepoTemp.Root)!, "config");
 
-        Assert.NotEmpty(ConfigLoader.Load(Path.Join(config, "managed-projects.json"), EstateConfigJsonContext.Default.ManagedProjectsConfig).Projects!);
         Assert.NotNull(ConfigLoader.Load(Path.Join(config, "repo_policies.json"), EstateConfigJsonContext.Default.RepoPoliciesConfig).Defaults);
         Assert.NotNull(ConfigLoader.Load(Path.Join(config, "cli-allowlists.json"), EstateConfigJsonContext.Default.CliAllowlistsConfig).Commands);
-        Assert.NotEmpty(ConfigLoader.Load(Path.Join(config, "estate-scopes.json"), EstateConfigJsonContext.Default.EstateScopesConfig).Personal!.Orgs!);
     }
 
     [Fact]

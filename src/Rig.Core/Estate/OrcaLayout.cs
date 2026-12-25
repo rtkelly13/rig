@@ -211,7 +211,7 @@ public static class OrcaLayout
     {
         ArgumentNullException.ThrowIfNull(config);
         var overlay = OverlayRegistry.Read(overlayConfig);
-        var active = overlay.OverActive(ReadActive(config), Name, entry => ReadActive(entry.Json, entry.File));
+        var active = overlay.OverActive(OverlayRegistry.Declared(config, overlayConfig, () => ReadActive(config)), Name, entry => ReadActive(entry.Json, entry.File));
         var archived = overlay.OverRetired(ReadArchived(config), Name, entry => ReadArchived(entry.Json, entry.File));
         return [.. active.Concat(archived).Select(entry => entry.Project).OfType<DeclaredProject>()];
     }

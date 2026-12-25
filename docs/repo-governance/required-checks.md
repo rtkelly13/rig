@@ -7,7 +7,7 @@
 A required status check is a contract between a repository's workflow files and its branch-protection
 ruleset, and the two halves live in different places. The name is a job's `name:` in a workflow
 (falling back to its job id); the requirement is a string in a `required_checks` list in
-`config/repo_policies.json` (a repo override, or the repo's profile). Nothing in GitHub connects them.
+`repo_policies.json` in the [estate config folder](../estate/machine.md) (a repo override, or the repo's profile). Nothing in GitHub connects them.
 
 A required check that no job reports does not degrade gracefully. The ruleset applies with
 `enforcement: active`, so every pull request in that repo blocks forever on *"N of N required status
@@ -49,7 +49,7 @@ matched no key at all and silently inherited the fallback names:
 
 `Resultful` was keyed under `Resultfinder/Resultful`, an owner that does not exist. Both were one
 `enforce --all` from being permanently unmergeable. Enforcement now uses only the check names
-`config/repo_policies.json` declares, and only through the ruleset.
+`repo_policies.json` declares, and only through the ruleset.
 
 That map was a hard-coded `REPO_REQUIRED_CHECKS_MAP` in `github_rulesets.py` that overrode the config.
 It kept stale keys (`rtkelly13/shared-utilities` after the rename to `rig`) while the config claimed
@@ -91,7 +91,7 @@ The parts of `design-system`'s `regression.yml` that a copy needs:
   them, write the status from a separate trusted `workflow_run` workflow.
 
 Order matters: merge the workflows, then add the context to the repo's `required_checks` in
-`config/repo_policies.json`, then run
+`repo_policies.json`, then run
 `enforce`. Requiring a check before any workflow posts it blocks every PR.
 
 ## Docs-only pull requests

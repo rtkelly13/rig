@@ -45,7 +45,7 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
     };
 
     private const string Unscanned = "Local checkout is unavailable; consumption was not scanned.";
-    private const string DeclaredEvidence = "config/managed-projects.json · depends_on";
+    private const string DeclaredEvidence = "managed-projects.json · depends_on";
 
     // Rebuilds rewrite one snapshot; the web host serves requests concurrently, so one build runs at a time.
     private static readonly SemaphoreSlim Building = new(1, 1);
@@ -192,7 +192,7 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
                 binding.Spec.Registry,
                 Manifests.Canonical(binding.Spec.Registry, binding.Spec.Name),
                 Slug(binding.Repo),
-                $"config/managed-projects.json · {binding.Spec.Manifest}"))
+                $"managed-projects.json · {binding.Spec.Manifest}"))
             .ToList();
         var consumptions = new List<Consumption>();
         var projects = new List<GraphProject>();
@@ -288,14 +288,17 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
     }
 
     // Each registry project's repo and depends_on; the registry is tracked, so a malformed one is an error to fix.
-    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile, string? overlayRegistryFile)
+    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile, string? overlayRegistryFile) =>
+        OverlayRegistry.Read(overlayRegistryFile).OverActive(
+            OverlayRegistry.Declared(registryFile, overlayRegistryFile, () => Declared(registryFile)),
+            project => project.Name,
+            entry => Declared(entry.Json, entry.Where));
+
+    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile)
     {
         var projects = (JsonShape.Field(JsonFile.Parse(registryFile) as JsonObject, "projects") is { } declared ? JsonShape.AsArray(declared) : null)
             ?? throw new InvalidDataException($"{registryFile}: projects: expected a list");
-        return OverlayRegistry.Read(overlayRegistryFile).OverActive(
-            [.. projects.Select((node, index) => Declared(node, $"{registryFile}: projects[{index}]"))],
-            project => project.Name,
-            entry => Declared(entry.Json, entry.Where));
+        return [.. projects.Select((node, index) => Declared(node, $"{registryFile}: projects[{index}]"))];
     }
 
     private static (string Name, string Repo, IReadOnlyList<string> DependsOn) Declared(JsonNode? node, string where)

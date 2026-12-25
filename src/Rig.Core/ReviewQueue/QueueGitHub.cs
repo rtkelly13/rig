@@ -19,8 +19,9 @@ public sealed class QueueGitHub(IGitHubApi github, Func<string?>? overlayRegistr
     /// <inheritdoc/>
     public IReadOnlyList<string> Repositories(string registry)
     {
-        var projects = OverlayRegistry.Read(overlayRegistry?.Invoke()).OverActive(
-            Projects(registry),
+        var overlay = overlayRegistry?.Invoke();
+        var projects = OverlayRegistry.Read(overlay).OverActive(
+            OverlayRegistry.Declared(registry, overlay, () => Projects(registry)),
             project => project.Name ?? project.Repo,
             entry => Naming(entry.Where, () => entry.Json.Deserialize<Project>(QueueJson.Options)));
         SortedSet<string> repos = new(projects.Where(project => project.Enabled && !project.Archived).Select(Slug), StringComparer.Ordinal);

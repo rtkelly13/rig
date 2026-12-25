@@ -150,53 +150,15 @@ public sealed class RepoPoliciesTests : IDisposable
         Assert.Contains(policies.GitignoreEntries("rtkelly13/rig"), e => e.Name == "temp");
     }
 
-    private static string Checkout => Path.GetDirectoryName(RepoTemp.Root)!;
-
-    private static RepoPolicies Shipped => RepoPolicies.Load(Path.Join(Checkout, "config", RepoPolicies.FileName));
-
     [Fact]
-    public void The_checked_in_required_checks_are_ones_the_workflows_declare()
+    public void The_checked_in_policy_names_no_repository_owner_or_account()
     {
-        // A required check no pull_request job reports makes every PR unmergeable.
-        Assert.Equal(["ci"], Shipped.RequiredChecks("rtkelly13/rig"));
-        Assert.Contains("ci", CheckNames.DiscoverPrCheckNames(Checkout).Keys);
-        Assert.Equal(["ci", "regression"], Shipped.RequiredChecks("rtkelly-labs/design-system"));
-        Assert.Equal(["build"], Shipped.RequiredChecks("docs"));
-        Assert.Equal(["ci"], Shipped.RequiredChecks("rtkelly-labs/foundations"));
-    }
+        // Which repositories there are, and whose, is configuration that belongs in the overlay.
+        var file = JsonNode.Parse(File.ReadAllText(Path.Join(Path.GetDirectoryName(RepoTemp.Root), "config", RepoPolicies.FileName)))!.AsObject();
 
-    [Fact]
-    public void No_checked_in_required_checks_list_is_empty_or_repeats_a_check()
-    {
-        var file = JsonNode.Parse(File.ReadAllText(Path.Join(Checkout, "config", RepoPolicies.FileName)))!.AsObject();
-        var layers = new List<(string Where, JsonNode? Layer)> { ("defaults", file["defaults"]) };
-        layers.AddRange(file["profiles"]!.AsObject().Select(p => ($"profile {p.Key}", p.Value)));
-        layers.AddRange(file["repo_overrides"]!.AsObject().Select(p => ($"override {p.Key}", p.Value)));
-
-        foreach (var (where, layer) in layers)
-        {
-            if (layer?["required_checks"] is JsonArray checks)
-            {
-                var names = checks.Select(c => c!.GetValue<string>()).ToList();
-                Assert.True(names.Count > 0, $"{where}: a ruleset with no required checks gates nothing");
-                Assert.True(names.Distinct(StringComparer.Ordinal).Count() == names.Count, $"{where}: {string.Join(", ", names)}");
-            }
-        }
-    }
-
-    [Fact]
-    public void The_checked_in_labs_profile_governs_the_org_and_exempts_the_demos()
-    {
-        Assert.Superset(new HashSet<string>([".github", "design-system", "foundations", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("rtkelly-labs").ToHashSet());
-        Assert.Equal("rtkelly-labs", Shipped.CopyrightHolder("design-system"));
-        foreach (var demo in new[] { "MySQLEFConcurrencyBug", "AWSBatch-MapReduce" })
-        {
-            var decision = RepoSelection.ShouldManage(Shipped.SelectionRules(demo), Shipped.IsRegistered(demo), isFork: false, "ADMIN");
-            Assert.False(decision.Managed, demo);
-            Assert.Contains("exempt", decision.Reason, StringComparison.Ordinal);
-        }
-
-        Assert.True(RepoSelection.ShouldManage(Shipped.SelectionRules("docs"), Shipped.IsRegistered("docs"), isFork: false, "ADMIN").Managed);
+        Assert.DoesNotContain(file, pair => pair.Key is "profiles" or "owner_profiles" or "repo_overrides");
+        Assert.DoesNotContain(file["defaults"]!.AsObject(), pair => pair.Key is "expected_owner" or "allowed_owners");
+        Assert.All(file["github_apps"]!.AsObject(), app => Assert.Null(app.Value!["accounts"]));
     }
 
     private const string Identity = """
@@ -215,9 +177,9 @@ public sealed class RepoPoliciesTests : IDisposable
     private static RepoPolicies Owners => RepoPolicies.Parse(Identity, "policy.json");
 
     [Fact]
-    public void Owners_default_to_the_personal_accounts_and_none_is_expected()
+    public void With_no_owners_configured_none_is_allowed_or_expected()
     {
-        Assert.Equal(["rtkelly13", "rtkelly-labs"], RepoPolicies.Empty.AllowedOwners("x"));
+        Assert.Empty(RepoPolicies.Empty.AllowedOwners("x"));
         Assert.Null(RepoPolicies.Empty.ExpectedOwner("x"));
     }
 

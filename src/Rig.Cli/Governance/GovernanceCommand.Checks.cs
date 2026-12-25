@@ -26,7 +26,7 @@ internal sealed partial class GovernanceCommand
             "Verifies required check names exist in the workflows, and warns on names that will drift. Drift (a required check no "
             + "pull_request job declares) always fails; shape (a name outside the lexicon: lowercase snake_case, at most two words) "
             + "warns, and fails only under --strict. Renaming a required job means updating its required_checks in "
-            + "config/repo_policies.json and re-running enforce in the same change.")
+            + "repo_policies.json and re-running enforce in the same change.")
         {
             path, all, org, strict, lexicon,
         };
@@ -125,7 +125,7 @@ internal sealed partial class GovernanceCommand
         if (drifted.Count > 0)
         {
             await output.WriteLineAsync($"FAILED: {drifted.Count} repo(s) require a check no job declares.", cancellationToken).ConfigureAwait(false);
-            await output.WriteLineAsync("Rename the job and update required_checks in config/repo_policies.json in the same change.", cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync("Rename the job and update required_checks in repo_policies.json in the same change.", cancellationToken).ConfigureAwait(false);
             return 1;
         }
 

@@ -10,8 +10,6 @@ public sealed class UrlOwnersTests : IDisposable
 
     private readonly TempDir _temp = new();
 
-    private static string Committed => Path.Join(Path.GetDirectoryName(RepoTemp.Root)!, "config", ManagedProjects.FileName);
-
     public void Dispose() => _temp.Dispose();
 
     private string Config(params object[] projects)
@@ -28,15 +26,6 @@ public sealed class UrlOwnersTests : IDisposable
         ["enabled"] = enabled,
         ["ports"] = new { start, end },
     };
-
-    [Fact]
-    public void Committed_claims_are_valid_and_rig_owns_its_triage_port()
-    {
-        var owners = UrlOwners.Load(Committed);
-        Assert.Equal("rtkelly13/rig", owners.ClaimFor(8094)?.Slug);
-        Assert.Equal("design-system", owners.ClaimForHost("design-system-storybook-diffra.vercel.app")?.Project);
-        Assert.Equal("rtkelly13/rig", owners.SlugFor(new Uri("http://localhost:8094/triage")));
-    }
 
     [Fact]
     public void Claims_map_ports_to_repos()

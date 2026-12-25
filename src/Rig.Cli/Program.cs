@@ -92,7 +92,7 @@ internal static class Program
                 layout.Personal,
                 layout.ScopesFile,
                 home,
-                ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
+                ManagedProjects.RegistryFile(checkout),
                 AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
                 layout.ConfigOverlay),
             proc,
@@ -215,17 +215,17 @@ internal static class Program
                     (exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1)) ? new ChromeTabsDriver(
                             () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout), layout.Overlay(ManagedProjects.FileName)))
                         : (exportTree ? exportMacTree : OperatingSystem.IsMacOS()) ? new ChromeTabsDriver(
 #pragma warning disable CA1416 // The macOS composition is exported for inspection on any host; inspection never opens it.
                             () => OperatingSystem.IsMacOS() || exportMacTree ? MacOSChrome.Open(home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
 #pragma warning restore CA1416
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout), layout.Overlay(ManagedProjects.FileName)))
                         : linux ? new ChromeTabsDriver(
                             () => OperatingSystem.IsLinux() ? LinuxChrome.Open(Environment.GetEnvironmentVariable, home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout), layout.Overlay(ManagedProjects.FileName)))
                         : null,
                     exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1),
                     extension: linux
@@ -276,7 +276,7 @@ internal static class Program
                     })).Build,
                 () =>
                 {
-                    var registry = ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory);
+                    var registry = ManagedProjects.RegistryFile(checkout);
                     var triageDir = Path.Join(Path.GetDirectoryName(Path.GetDirectoryName(registry))!, "temp", "triage");
                     Func<Rig.Core.Chrome.ChromeSession>? openChrome = OperatingSystem.IsWindowsVersionAtLeast(8, 1)
                         ? () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("Windows Chrome driver only runs on Windows.")
@@ -307,7 +307,7 @@ internal static class Program
                         FeedPath: tabFeedPath);
                     return TriageHandler.Build(
                         new TriageHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(triageDir, "queue.md"), registry, tabHost),
-                        new QueueGitHub(github, () => layout.Overlay(ManagedProjects.FileName)),
+                        new QueueGitHub(github, () => ManagedProjects.OverlayFile(layout.ConfigOverlay, registry)),
                         Console.Out,
                         Console.Error);
                 },
@@ -421,7 +421,7 @@ internal static class Program
                         layout.ScopesFile,
                         AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
                         Environment.GetEnvironmentVariable("LOCALAPPDATA"),
-                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
+                        ManagedProjects.RegistryFile(checkout),
                         layout.ConfigOverlay),
                     OrcaHost.Current,
                     proc,
@@ -439,7 +439,7 @@ internal static class Program
                 new WebCommand(
                     new WebPlaces(
                         checkout,
-                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
+                        ManagedProjects.RegistryFile(checkout),
                         Environment.CurrentDirectory,
                         Path.Join(AppData.Current(), "rig.db"),
                         codeRoot,

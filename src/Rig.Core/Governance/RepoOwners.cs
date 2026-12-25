@@ -39,6 +39,11 @@ public static class RepoOwners
             return new("WRONG_OWNER", false, $"Expected owner '{expected}', but repo is owned by '{actual}'", actual, inferred);
         }
 
+        if (expected is null && allowed.Count == 0)
+        {
+            return new("UNKNOWN_OWNER", false, $"No allowed_owners are configured, so whether '{actual}' may be governed is unknown", actual, inferred);
+        }
+
         if (allowed.Count > 0 && !allowed.Contains(actual, StringComparer.OrdinalIgnoreCase))
         {
             return new("UNAUTHORIZED_OWNER", false, $"Owner '{actual}' is not in allowed owners ({string.Join(", ", allowed)})", actual, inferred);

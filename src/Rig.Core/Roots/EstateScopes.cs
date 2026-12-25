@@ -4,7 +4,7 @@ using Rig.Core.Text;
 namespace Rig.Core.Roots;
 
 /// <summary>
-/// The personal estate's scope, tracked in <c>config/estate-scopes.json</c>: the GitHub accounts whose repositories
+/// The personal estate's scope, tracked in <c>estate-scopes.json</c>: the GitHub accounts whose repositories
 /// are cloned straight into <c>personal/</c>, and the GitHub orgs whose repositories sit in a sibling folder of
 /// <c>personal/</c> named for the org.
 /// </summary>
@@ -16,10 +16,11 @@ public sealed record EstateScopes(IReadOnlyList<string> Owners, IReadOnlyList<st
     public const string FileName = "estate-scopes.json";
 
     /// <summary>
-    /// The scopes in <paramref name="path"/>; empty when the file is missing. A file that is present but malformed
-    /// throws: it is tracked, so that is a mistake to fix. When <paramref name="overlayPath"/> exists it is read instead
-    /// of <paramref name="path"/>: who the estate belongs to is one answer, not two lists added together.
+    /// The scopes in <paramref name="overlayPath"/> when it exists, else those in <paramref name="path"/>: who the estate
+    /// belongs to is one answer, not two lists added together. With no overlay a missing file is no scopes. With one,
+    /// scopes in neither file are an error, because an estate read without them puts every org's repos in the wrong folder.
     /// </summary>
+    /// <exception cref="InvalidDataException">There is an overlay, but neither file exists.</exception>
     public static EstateScopes Load(string path, string? overlayPath = null)
     {
         if (overlayPath is not null && JsonFile.ReadIfPresent(overlayPath) is { } own)
@@ -27,7 +28,11 @@ public sealed record EstateScopes(IReadOnlyList<string> Owners, IReadOnlyList<st
             return Parse(own, overlayPath);
         }
 
-        return JsonFile.ReadIfPresent(path) is { } text ? Parse(text, path) : new([], []);
+        return JsonFile.ReadIfPresent(path) is { } text
+            ? Parse(text, path)
+            : overlayPath is null
+                ? new([], [])
+                : throw new InvalidDataException($"{overlayPath}: missing, so whose repos the estate holds is unknown");
     }
 
     private static EstateScopes Parse(string text, string path)

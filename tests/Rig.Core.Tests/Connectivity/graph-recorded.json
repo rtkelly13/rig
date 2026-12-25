@@ -315,7 +315,7 @@
       "package": "owner/provider",
       "requirement": "declared dependency",
       "scope": "runtime",
-      "evidence": "config/managed-projects.json \u00b7 depends_on"
+      "evidence": "managed-projects.json \u00b7 depends_on"
     },
     {
       "source": "owner/python",
@@ -324,7 +324,7 @@
       "package": "python",
       "requirement": "declared dependency",
       "scope": "runtime",
-      "evidence": "config/managed-projects.json \u00b7 depends_on"
+      "evidence": "managed-projects.json \u00b7 depends_on"
     },
     {
       "source": "owner/python",

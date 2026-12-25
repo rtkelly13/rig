@@ -11,7 +11,7 @@ namespace Rig.Core.Estate;
 /// </summary>
 /// <remarks>
 /// An archived repo is finished: it does not belong in Orca, and a local clone of it is something to clean up.
-/// <c>config/archived-projects.json</c> lists retired projects, but GitHub is the authority, so <c>estate orca</c> asks it
+/// <c>archived-projects.json</c> lists retired projects, but GitHub is the authority, so <c>estate orca</c> asks it
 /// too. A repo GitHub does not return (deleted, or no access) is simply absent from the answer: deleted is not archived,
 /// and only a human should decide about it.
 /// </remarks>

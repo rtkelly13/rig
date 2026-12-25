@@ -108,7 +108,7 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.StartsWith(GovernanceCommand.Panel("Repository Conventions: STATUS / PLAN") + "Convention Status Overview\nRepository ", output, StringComparison.Ordinal);
         Assert.Contains(" ✓ acme ", output, StringComparison.Ordinal);
-        Assert.EndsWith($"· widget ({Slug}): not adopted: add it to profile acme_profile in config/repo_policies.json\n", output, StringComparison.Ordinal);
+        Assert.EndsWith($"· widget ({Slug}): not adopted: add it to profile acme_profile in repo_policies.json\n", output, StringComparison.Ordinal);
         Assert.Matches(@"gone\s+N/A\s+(-\s+){8}NOT_LINKED_TO_GITHUB", unlinked);
     }
 

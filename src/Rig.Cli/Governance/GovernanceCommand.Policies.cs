@@ -70,7 +70,7 @@ internal sealed partial class GovernanceCommand
         var publicOnly = new Option<bool>("--public-only") { Description = "Only sync public open source profile repos (the default)" };
         var all = new Option<bool>("--all") { Description = "Sync every profile, not only public_open_source" };
         var dryRun = new Option<bool>("--dry-run") { Description = "Preview changes without writing files" };
-        var command = new Command("sync-policies", "Synchronizes governance policies across the profiles `config/repo_policies.json` declares.")
+        var command = new Command("sync-policies", "Synchronizes governance policies across the profiles `repo_policies.json` declares.")
         {
             publicOnly, all, dryRun,
         };

@@ -260,7 +260,7 @@ public sealed class ConventionsTests : IDisposable
         Assert.Equal(
             [
                 "✓ widget (acme/widget): FULLY COMPLIANT",
-                "   · not adopted: add it to profile acme_profile in config/repo_policies.json",
+                "   · not adopted: add it to profile acme_profile in repo_policies.json",
                 "   · check name 'ci': too short; vague",
             ],
             report.AuditLines());

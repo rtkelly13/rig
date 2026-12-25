@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Rig.Core.Config;
 
 /// <summary>
-/// <c>config/managed-projects.json</c>: the estate's project registry. The loader reads entries one at a time so a
+/// <c>managed-projects.json</c>: the estate's project registry. The loader reads entries one at a time so a
 /// single misshapen entry is skipped rather than losing the registry.
 /// </summary>
 public sealed record ManagedProjectsConfig
@@ -14,7 +14,7 @@ public sealed record ManagedProjectsConfig
 }
 
 /// <summary>
-/// One <c>projects</c> entry from <c>config/managed-projects.json</c>. Optional text the file omits arrives as null from
+/// One <c>projects</c> entry from <c>managed-projects.json</c>. Optional text the file omits arrives as null from
 /// the source-generated reader, so <see cref="Workspace.ManagedProjects"/> applies the registry's empty-string defaults.
 /// </summary>
 public sealed record ManagedProjectEntry
@@ -446,7 +446,7 @@ public sealed record CliRuleConfig
 }
 
 /// <summary>
-/// <c>config/estate-scopes.json</c>: the GitHub accounts whose repositories are cloned into <c>personal/</c>, and the
+/// <c>estate-scopes.json</c>: the GitHub accounts whose repositories are cloned into <c>personal/</c>, and the
 /// orgs whose repositories sit in a sibling folder named for the org.
 /// </summary>
 public sealed record EstateScopesConfig
