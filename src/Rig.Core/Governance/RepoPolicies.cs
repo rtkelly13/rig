@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Rig.Core.Config;
 using Rig.Core.Policy;
+using Rig.Core.Text;
 
 namespace Rig.Core.Governance;
 
@@ -103,7 +104,7 @@ public sealed class RepoPolicies
             throw new InvalidDataException(e.Message, e);
         }
 
-        if (string.IsNullOrWhiteSpace(overlayPath) || !File.Exists(overlayPath))
+        if (overlayPath is null || JsonFile.ReadIfPresent(overlayPath) is not { } text)
         {
             return baseConfig is null ? Empty : Parse(baseConfig, path);
         }
@@ -111,11 +112,16 @@ public sealed class RepoPolicies
         RepoPoliciesConfig overlayConfig;
         try
         {
-            overlayConfig = ConfigLoader.Load(overlayPath, EstateConfigJsonContext.Default.RepoPoliciesConfig);
+            overlayConfig = ConfigLoader.Parse(text, overlayPath, EstateConfigJsonContext.Default.RepoPoliciesConfig);
         }
         catch (ConfigLoadException e)
         {
             throw new InvalidDataException(e.Message, e);
+        }
+
+        if (NullEntries(overlayConfig).FirstOrDefault() is { } empty)
+        {
+            throw new InvalidDataException($"{overlayPath}: {empty}: expected a value, found null");
         }
 
         return Parse(baseConfig is null ? overlayConfig : Merge(baseConfig, overlayConfig), baseConfig is null ? overlayPath : $"{path} + {overlayPath}");
@@ -143,6 +149,35 @@ public sealed class RepoPolicies
             GithubApps = MergeMaps(baseConfig.GithubApps, overlay.GithubApps, OverApp),
         };
     }
+
+    // Where a map or a list of names in the document holds null, which the types say cannot happen but the serializer allows.
+    private static IEnumerable<string> NullEntries(RepoPoliciesConfig file) =>
+    [
+        .. NullValues("$.profiles", file.Profiles),
+        .. Map(file.Profiles).Where(pair => pair.Value is not null).SelectMany(pair => NullNames($"{JsonProblem.Child("$.profiles", pair.Key)}.repos", pair.Value.Repos)),
+        .. NullValues("$.owner_profiles", file.OwnerProfiles),
+        .. NullValues("$.repo_overrides", file.RepoOverrides),
+        .. NullValues("$.language_presets", file.LanguagePresets),
+        .. NullValues("$.github_apps", file.GithubApps),
+        .. Map(file.GithubApps).Where(pair => pair.Value is not null).SelectMany(pair => NullAccounts($"{JsonProblem.Child("$.github_apps", pair.Key)}.accounts", pair.Value.Accounts)),
+    ];
+
+    private static IEnumerable<string> NullAccounts(string path, IReadOnlyDictionary<string, GithubAppAccountConfig>? accounts) =>
+    [
+        .. NullValues(path, accounts),
+        .. Map(accounts).Where(pair => pair.Value is not null).SelectMany(pair => (IEnumerable<string>)
+        [
+            .. NullNames($"{JsonProblem.Child(path, pair.Key)}.repos", pair.Value.Repos),
+            .. NullNames($"{JsonProblem.Child(path, pair.Key)}.disallow_repos", pair.Value.DisallowRepos),
+            .. NullNames($"{JsonProblem.Child(path, pair.Key)}.exclude_repos", pair.Value.ExcludeRepos),
+        ]),
+    ];
+
+    private static IEnumerable<string> NullValues<TValue>(string path, IReadOnlyDictionary<string, TValue>? section) =>
+        Map(section).Where(pair => pair.Value is null).Select(pair => JsonProblem.Child(path, pair.Key));
+
+    private static IEnumerable<string> NullNames(string path, IReadOnlyList<string>? names) =>
+        (names ?? []).Index().Where(name => name.Item is null).Select(name => $"{path}[{name.Index}]");
 
     private static PolicyLayerConfig? MergeLayer(PolicyLayerConfig? baseLayer, PolicyLayerConfig? overLayer) =>
         baseLayer is null || overLayer is null

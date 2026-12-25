@@ -72,16 +72,22 @@ public sealed record OrcaPolicy(
     public static OrcaPolicy Load(string path, string? overlayPath = null)
     {
         var policy = Parse(File.ReadAllText(path), path);
-        return File.Exists(overlayPath) ? policy with { Repos = Layer(policy.Repos, OverlayRepos(overlayPath)) } : policy;
+        return policy with { Repos = Layer(policy.Repos, OverlayRepos(overlayPath)) };
     }
 
     /// <summary>Decodes a policy document.</summary>
     /// <exception cref="InvalidDataException">It is malformed: not JSON, a field of the wrong type, or an unknown mode.</exception>
     public static OrcaPolicy Parse(string text, string source = "agent policy") => OrcaJson.Run(source, () => Decode(text, source));
 
-    private static IReadOnlyDictionary<string, RepoPolicy> OverlayRepos(string path)
+    /// <summary>The repos the overlay's policy file at <paramref name="path"/> declares, none when there is no such file.</summary>
+    /// <exception cref="InvalidDataException">The file is unreadable or malformed, or declares more than <c>repos</c>.</exception>
+    public static IReadOnlyDictionary<string, RepoPolicy> OverlayRepos(string? path)
     {
-        var text = File.ReadAllText(path);
+        if (path is null || JsonFile.ReadIfPresent(path) is not { } text)
+        {
+            return Empty.Repos;
+        }
+
         var stray = OrcaJson.Run(path, () => OrcaJson.Object(text, path)).Select(field => field.Key).FirstOrDefault(key => key is not ("repos" or "$schema"));
         return stray is null
             ? Parse(text, path).Repos

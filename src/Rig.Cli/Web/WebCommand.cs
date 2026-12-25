@@ -3,7 +3,6 @@ using System.CommandLine;
 using Rig.Core;
 using Rig.Core.Layout;
 using Rig.Core.Roots;
-using Rig.Core.Workspace;
 using Rig.Web;
 using Rig.Web.Mcp;
 
@@ -107,7 +106,7 @@ internal sealed class WebCommand(
             places.CodeRoot,
             places.C4StaticDir,
             places.C4SampleBundle,
-            places.Overlay?.FileFor(ManagedProjects.FileName));
+            places.Overlay);
         var server = await RigWebHost.CreateAsync(settings, _ops.Value, cancellationToken: cancellationToken).ConfigureAwait(false);
         await using (server.ConfigureAwait(false))
         {

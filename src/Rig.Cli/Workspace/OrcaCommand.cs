@@ -206,6 +206,8 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
             return Unavailable;
         }
 
+        // Read before anything is applied: a project list that cannot be read must leave Orca as it was.
+        var retired = Projects().Where(spec => !spec.Enabled).Select(spec => spec.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<SyncAction> actions = [];
         if (args.Repo is null)
         {
@@ -214,7 +216,6 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         }
 
         var cli = new OrcaCliRunner(proc, userData);
-        var retired = Projects().Where(spec => !spec.Enabled).Select(spec => spec.Name).ToHashSet(StringComparer.Ordinal);
         actions.AddRange(await OrcaSync.SyncReposAsync(
             policy, snapshot, Paths(args.Root), args.Apply, args.Repo, cli, live, retired, cancellationToken).ConfigureAwait(false));
 

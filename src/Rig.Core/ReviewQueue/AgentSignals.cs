@@ -78,7 +78,7 @@ public sealed class AgentSignals : IDisposable
     /// <param name="registryFile">The managed-projects registry.</param>
     /// <param name="estateRoot">The personal estate folder, <c>&lt;code root&gt;/personal</c>.</param>
     /// <param name="git">Lists the worktrees, and names the running checkout's origin.</param>
-    /// <param name="overlayRegistryFile">Optional private managed-projects overlay file.</param>
+    /// <param name="overlayRegistryFile">Finds the overlay's project list each time the roots are read; null when there is no overlay.</param>
     /// <param name="cancellationToken">Cancels the origin lookup.</param>
     /// <remarks>
     /// Asynchronous because naming the running checkout is a git call: blocking a startup thread on it holds the
@@ -88,13 +88,12 @@ public sealed class AgentSignals : IDisposable
         string registryFile,
         string estateRoot,
         Git git,
-        string? overlayRegistryFile,
+        Func<string?>? overlayRegistryFile,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(registryFile);
         ArgumentNullException.ThrowIfNull(estateRoot);
         ArgumentNullException.ThrowIfNull(git);
-        var scopes = EstateScopes.Beside(registryFile, overlayRegistryFile);
         var currentCheckout = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(registryFile)));
         string? currentSlug = null;
         if (currentCheckout is not null && Directory.Exists(currentCheckout))
@@ -116,7 +115,12 @@ public sealed class AgentSignals : IDisposable
         }
 
         return new AgentSignals(
-            () => EstateRoots(registryFile, estateRoot, scopes, currentCheckout, currentSlug, overlayRegistryFile),
+            () =>
+            {
+                // The scopes place the projects, so both are read from the same files at the same moment.
+                var overlay = overlayRegistryFile?.Invoke();
+                return EstateRoots(registryFile, estateRoot, EstateScopes.Beside(registryFile, overlay), currentCheckout, currentSlug, overlay);
+            },
             async root => await Worktree.ListAsync(git, root).ConfigureAwait(false),
             worktree => new FileWrapupStore(git).Read(worktree),
             () => Environment.TickCount64 / 1000.0);

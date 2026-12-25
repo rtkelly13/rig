@@ -88,4 +88,21 @@ public sealed class AgentSignalsTests : IDisposable
             return failure is null ? Task.FromResult(answer) : Task.FromException<Ran>(failure);
         }
     }
+
+    [Fact]
+    public async Task The_overlay_is_looked_for_each_time_the_roots_are_read()
+    {
+        var asked = 0;
+        using var signals = await AgentSignals.ForEstateAsync(
+            Registry(),
+            _temp.Folder("personal"),
+            new Git(OriginProc.Answering(new Ran(128, string.Empty, string.Empty)), _temp.Path),
+            () => ++asked > 0 ? throw new InvalidDataException("no such folder") : null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, asked);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => signals.AllAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("no such folder", error.Message);
+        Assert.Equal(1, asked);
+    }
 }

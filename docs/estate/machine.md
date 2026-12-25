@@ -89,9 +89,9 @@ The folder holds only the files it has something to say in:
 | `orca.json` | `repos` only, by name. Any other key is an error, because how agents launch is rig's to decide |
 | `repo_policies.json` | Field by field: see [policy config](../repo-governance/policy-config.md#private-config-overlay-config_dir--rig_config_dir) |
 
-A command that needs the folder stops when it does not exist, when a file in it is malformed, or when
-`machine.json` itself cannot be read or has another `schema`. It never carries on without it, because it
-would then treat every project declared there as unknown. Commands that read no estate configuration
+A command that needs the folder stops when it does not exist, when a file in it is malformed or
+cannot be read, or when `machine.json` itself cannot be read or has another `schema`. It never carries on
+without it, because it would then treat every project declared there as unknown. Commands that read no estate configuration
 still run.
 
 `rig workspace clean` and `rig workspace sync` delete or rewrite what the project list leaves out, so they

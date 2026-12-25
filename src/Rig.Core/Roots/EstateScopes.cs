@@ -22,17 +22,17 @@ public sealed record EstateScopes(IReadOnlyList<string> Owners, IReadOnlyList<st
     /// </summary>
     public static EstateScopes Load(string path, string? overlayPath = null)
     {
-        if (File.Exists(overlayPath))
+        if (overlayPath is not null && JsonFile.ReadIfPresent(overlayPath) is { } own)
         {
-            return Load(overlayPath);
+            return Parse(own, overlayPath);
         }
 
-        if (!File.Exists(path))
-        {
-            return new([], []);
-        }
+        return JsonFile.ReadIfPresent(path) is { } text ? Parse(text, path) : new([], []);
+    }
 
-        var config = ConfigLoader.Load(path, EstateConfigJsonContext.Default.EstateScopesConfig);
+    private static EstateScopes Parse(string text, string path)
+    {
+        var config = ConfigLoader.Parse(text, path, EstateConfigJsonContext.Default.EstateScopesConfig);
         return new(Names(config.Personal?.Owners, path), Names(config.Personal?.Orgs, path));
     }
 
