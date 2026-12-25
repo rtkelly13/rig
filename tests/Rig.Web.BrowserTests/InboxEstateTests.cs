@@ -30,7 +30,7 @@ public sealed class InboxEstateTests(BrowserFixture fixture) : InboxTest(fixture
         await Expect(Page).ToHaveURLAsync(Origin + "/repos/owner/other/triage/issues/3");
         await Page.ReloadAsync();
         await Expect(Page.Heading("Triage the bug")).ToBeVisibleAsync();
-        await Page.Link("Inbox").ClickAsync();
+        await Page.GoToAsync("Inbox");
         await Expect(Page).ToHaveURLAsync(Origin + "/repos/owner/other/triage/inbox");
         await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(0);
         await Page.Combobox("Queue scope").ClickAsync();
@@ -54,24 +54,18 @@ public sealed class InboxEstateTests(BrowserFixture fixture) : InboxTest(fixture
     {
         await Page.GotoAsync(Origin + "/estate");
         await Expect(Page.Heading("Estate Managed Repositories")).ToBeVisibleAsync();
-        // The sidebar carries the current tool's pages; the masthead and the launcher hold the other tools.
-        var sidebar = Page.GetByRole(AriaRole.Navigation, new() { Name = "Rig navigation" });
-        await Expect(sidebar.Link("Inbox")).ToHaveCountAsync(0);
-        await Expect(sidebar.Link("C4 architecture")).ToHaveCountAsync(0);
-        await Page.Button("Rig tools").ClickAsync();
-        var tools = Page.Modal("Rig tools");
-        await Expect(tools.Link("C4 architecture")).ToHaveAttributeAsync("href", "/c4/");
-        await Page.Keyboard.PressAsync("Escape");
-        await Expect(tools).Not.ToBeVisibleAsync();
+        var menu = await Page.OpenMenuAsync();
+        await Expect(menu.Link("C4 architecture")).ToHaveAttributeAsync("href", "/c4/");
         await Page.EvaluateAsync("window.rigOperationsDocument = 42");
-        await sidebar.Link("Estate operations").ClickAsync();
+        await menu.Link("Estate operations").ClickAsync();
+        await Expect(menu).Not.ToBeVisibleAsync();
         await Expect(Page).ToHaveURLAsync(Origin + "/estate/operations");
         await Expect(Page.Link(Patterns.Jobs())).ToHaveAttributeAsync("href", "/ops/jobs");
         await Expect(Page.Button(Patterns.BackupDb())).ToBeVisibleAsync();
         Assert.Equal(42, await Page.EvaluateAsync<int>("window.rigOperationsDocument"));
         await Page.ViewportAsync(390, 844);
         var bounds = await Page.Locator("#view-estate").BoxAsync();
-        Assert.True(bounds.Y + bounds.Height <= 844 - 53);
+        Assert.True(bounds.Y + bounds.Height <= 844);
         await Page.GoBackAsync();
         await Expect(Page.Heading("Estate Managed Repositories")).ToBeVisibleAsync();
         Assert.Equal(42, await Page.EvaluateAsync<int>("window.rigOperationsDocument"));

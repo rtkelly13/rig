@@ -46,4 +46,14 @@ internal static class Dsl
     public static async Task<LocatorBoundingBoxResult> BoxAsync(this ILocator locator) => await locator.BoundingBoxAsync() ?? throw new InvalidOperationException($"{locator} has no box.");
 
     public static Task UseThemeAsync(this IPage page, string theme) => page.EvaluateAsync("theme => document.documentElement.dataset.theme = theme", theme);
+
+    /// <summary>Opens rig's one menu, from the bar that names the current page, and returns it.</summary>
+    public static async Task<ILocator> OpenMenuAsync(this IPage page)
+    {
+        await page.Button("Rig menu", exact: false).ClickAsync();
+        return page.Modal("Rig menu", exact: true);
+    }
+
+    /// <summary>Goes to a page through the menu.</summary>
+    public static async Task GoToAsync(this IPage page, string name) => await (await page.OpenMenuAsync()).Link(name).ClickAsync();
 }

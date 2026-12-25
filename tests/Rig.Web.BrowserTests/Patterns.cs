@@ -8,9 +8,6 @@ internal static partial class Patterns
     [GeneratedRegex("Stack #20")]
     public static partial Regex Stack20();
 
-    [GeneratedRegex("^Inbox$")]
-    public static partial Regex InboxOnly();
-
     [GeneratedRegex("JOBS")]
     public static partial Regex Jobs();
 

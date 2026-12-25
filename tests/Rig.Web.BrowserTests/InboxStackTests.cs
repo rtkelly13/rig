@@ -74,7 +74,7 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
         await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
         await Expect(Page.Locator(".queue-group-toggle")).ToContainTextAsync("Failed checks");
         await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox/owner/repo/2?action=checks-failed&group=action");
-        await Page.Link("Issues").ClickAsync();
+        await Page.GoToAsync("Issues");
         await Page.Locator(".queue-row").ClickAsync();
         await Expect(Page.GetByLabel("Action signals").Text("Assign owner")).ToBeVisibleAsync();
         await Expect(Page.GetByLabel("Action signals").Text("Set priority")).ToBeVisibleAsync();
