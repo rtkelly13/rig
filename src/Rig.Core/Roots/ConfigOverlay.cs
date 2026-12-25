@@ -42,7 +42,7 @@ public sealed record ConfigOverlay
     {
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(codeRoot);
-        return string.IsNullOrWhiteSpace(configured) ? FromMachineFile(home, codeRoot) : At(configured, home, codeRoot);
+        return string.IsNullOrWhiteSpace(configured) ? FromMachineFile(home, codeRoot) : At(configured, EnvironmentVariable, home, codeRoot);
     }
 
     /// <summary>
@@ -68,27 +68,37 @@ public sealed record ConfigOverlay
             : throw new InvalidDataException($"{Dir}: the config folder named by {EnvironmentVariable} or ~/.rig/machine.json does not exist");
     }
 
-    private static ConfigOverlay At(string entry, string home, string codeRoot) =>
-        new() { Dir = Path.GetFullPath(ExpandHome(entry.Trim(), home), Path.GetFullPath(codeRoot)) };
+    // The setting is only read here, at startup, so one that is not a path waits like any other mistake in it.
+    private static ConfigOverlay At(string entry, string setting, string home, string codeRoot)
+    {
+        try
+        {
+            return new() { Dir = Path.GetFullPath(ExpandHome(entry.Trim(), home), Path.GetFullPath(codeRoot)) };
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException)
+        {
+            return Broken($"{setting}: expected a folder path: {e.Message}");
+        }
+    }
 
     private static ConfigOverlay Broken(string problem) => new() { Problem = problem };
 
     private static ConfigOverlay FromMachineFile(string home, string codeRoot)
     {
         var path = Path.Join(home, ".rig", "machine.json");
-        if (!File.Exists(path))
-        {
-            return None;
-        }
-
         JsonNode? root;
         try
         {
-            root = JsonFile.Parse(path);
+            if (JsonFile.ReadIfPresent(path) is not { } text)
+            {
+                return None;
+            }
+
+            root = JsonFile.Decode(text, path);
         }
-        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (InvalidDataException e)
         {
-            return Broken(e is InvalidDataException ? e.Message : $"{path}: {e.Message}");
+            return Broken(e.Message);
         }
 
         if (root is not JsonObject machine)
@@ -107,7 +117,7 @@ public sealed record ConfigOverlay
         }
 
         return JsonShape.AsText(machine["config_dir"]) is { } dir && !string.IsNullOrWhiteSpace(dir)
-            ? At(dir, home, codeRoot)
+            ? At(dir, $"{path}: $.config_dir", home, codeRoot)
             : Broken($"{path}: $.config_dir: expected a folder path, found {JsonProblem.Describe(machine["config_dir"])}");
     }
 

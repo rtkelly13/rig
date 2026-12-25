@@ -257,11 +257,23 @@ public static partial class VercelProjects
 
     private sealed record Entry(string Name, string Repo, bool Enabled, IReadOnlyList<string> Vercel);
 
-    private static IReadOnlyList<Entry> AllEntries(string registry, string? overlayRegistry) =>
-        ConfigLayers.ReplaceByName(Entries(registry), File.Exists(overlayRegistry) ? Entries(overlayRegistry) : [], entry => entry.Name);
+    private static IReadOnlyList<Entry> AllEntries(string registry, string? overlayRegistry)
+    {
+        OverlayRegistry overlay;
+        try
+        {
+            overlay = OverlayRegistry.Read(overlayRegistry);
+        }
+        catch (InvalidDataException e)
+        {
+            throw new VercelClaimException(e.Message, e);
+        }
+
+        return overlay.OverActive(Entries(registry), entry => entry.Name, entry => ReadEntry(entry.Json, entry.Where));
+    }
 
     // The registry's projects; a missing file, malformed JSON or a field of the wrong type throws.
-    private static List<Entry> Entries(string registry)
+    private static IReadOnlyList<Entry> Entries(string registry)
     {
         JsonNode? root;
         try
@@ -278,26 +290,25 @@ public static partial class VercelProjects
             throw new VercelClaimException($"{registry}: projects is not a list");
         }
 
-        var entries = new List<Entry>();
-        foreach (var node in file["projects"] as JsonArray ?? [])
-        {
-            if (node is not JsonObject entry
-                || entry["name"] is not JsonValue name || name.GetValueKind() != JsonValueKind.String
-                || entry["repo"] is not JsonValue repo || repo.GetValueKind() != JsonValueKind.String
-                || entry["enabled"] is { } enabled && enabled.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)
-                || entry["vercel"] is { } vercel && (vercel is not JsonArray names || names.Any(n => n?.GetValueKind() != JsonValueKind.String)))
-            {
-                throw new VercelClaimException($"{registry}: a project entry is misshapen");
-            }
+        return [.. (file["projects"] as JsonArray ?? []).Select(node => ReadEntry(node, registry))];
+    }
 
-            entries.Add(new(
-                name.GetValue<string>(),
-                repo.GetValue<string>(),
-                entry["enabled"]?.GetValue<bool>() ?? true,
-                entry["vercel"] is JsonArray declared ? [.. declared.Select(n => n!.GetValue<string>())] : []));
+    private static Entry ReadEntry(JsonNode? node, string where)
+    {
+        if (node is not JsonObject entry
+            || entry["name"] is not JsonValue name || name.GetValueKind() != JsonValueKind.String
+            || entry["repo"] is not JsonValue repo || repo.GetValueKind() != JsonValueKind.String
+            || entry["enabled"] is { } enabled && enabled.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)
+            || entry["vercel"] is { } vercel && (vercel is not JsonArray names || names.Any(n => n?.GetValueKind() != JsonValueKind.String)))
+        {
+            throw new VercelClaimException($"{where}: a project entry is misshapen");
         }
 
-        return entries;
+        return new(
+            name.GetValue<string>(),
+            repo.GetValue<string>(),
+            entry["enabled"]?.GetValue<bool>() ?? true,
+            entry["vercel"] is JsonArray declared ? [.. declared.Select(n => n!.GetValue<string>())] : []);
     }
 
     [GeneratedRegex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")]

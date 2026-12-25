@@ -210,14 +210,9 @@ public static class OrcaLayout
     public static IReadOnlyList<DeclaredProject> LoadDeclared(string config, string? overlayConfig = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var (active, archived) = (ReadActive(config), ReadArchived(config));
-        if (overlayConfig is not null)
-        {
-            var (overActive, overArchived) = (File.Exists(overlayConfig) ? ReadActive(overlayConfig) : [], ReadArchived(overlayConfig));
-            active = ConfigLayers.ReplaceByName(ConfigLayers.WithoutNamed(active, overArchived, Name), overActive, Name);
-            archived = ConfigLayers.ReplaceByName(ConfigLayers.WithoutNamed(archived, overActive, Name), overArchived, Name);
-        }
-
+        var overlay = OverlayRegistry.Read(overlayConfig);
+        var active = overlay.OverActive(ReadActive(config), Name, entry => ReadActive(entry.Json, entry.File));
+        var archived = overlay.OverRetired(ReadArchived(config), Name, entry => ReadArchived(entry.Json, entry.File));
         return [.. active.Concat(archived).Select(entry => entry.Project).OfType<DeclaredProject>()];
     }
 

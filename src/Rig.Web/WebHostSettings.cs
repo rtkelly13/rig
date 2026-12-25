@@ -1,3 +1,6 @@
+using Rig.Core.Roots;
+using Rig.Core.Workspace;
+
 namespace Rig.Web;
 
 /// <summary>Where the web host listens and the files and state it serves.</summary>
@@ -16,7 +19,7 @@ namespace Rig.Web;
 /// <param name="TracesDir">This checkout's own <c>temp/traces/sdk</c>, one of the roots telemetry reads.</param>
 /// <param name="C4StaticDir">The C4 viewer's page and static files (<c>/c4/</c>).</param>
 /// <param name="C4SampleBundle">The sample C4 bundle the viewer opens first; its siblings are offered too. Empty when the checkout has no <c>experiments/</c>.</param>
-/// <param name="RegistryOverlayFile">Optional private managed-projects overlay file.</param>
+/// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
 public sealed record WebHostSettings(
     string Host,
     int Port,
@@ -33,10 +36,15 @@ public sealed record WebHostSettings(
     string CodeRoot = "",
     string C4StaticDir = "",
     string C4SampleBundle = "",
-    string? RegistryOverlayFile = null)
+    ConfigOverlay? Overlay = null)
 {
     /// <summary>The code root, falling back to the parent of EstateRoot if empty.</summary>
     public string EffectiveCodeRoot => string.IsNullOrEmpty(CodeRoot) ? (Path.GetDirectoryName(EstateRoot) ?? "") : CodeRoot;
+
+    /// <summary>The overlay's project list, or null when there is no overlay. Asked for at each read, so a folder that goes missing while the host runs is an error rather than an overlay that says nothing.</summary>
+    /// <exception cref="InvalidDataException">The overlay was asked for but cannot be used.</exception>
+    public string? RegistryOverlayFile() => Overlay?.FileFor(ManagedProjects.FileName);
+
     /// <summary>The production dashboard's port.</summary>
     public const int ProductionPort = 8090;
 

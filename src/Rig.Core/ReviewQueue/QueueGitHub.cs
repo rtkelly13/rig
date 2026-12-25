@@ -19,15 +19,31 @@ public sealed class QueueGitHub(IGitHubApi github, Func<string?>? overlayRegistr
     /// <inheritdoc/>
     public IReadOnlyList<string> Repositories(string registry)
     {
-        var overlay = overlayRegistry?.Invoke();
-        var projects = ConfigLayers.ReplaceByName(Projects(registry), File.Exists(overlay) ? Projects(overlay) : [], project => project.Name ?? project.Repo);
+        var projects = OverlayRegistry.Read(overlayRegistry?.Invoke()).OverActive(
+            Projects(registry),
+            project => project.Name ?? project.Repo,
+            entry => Naming(entry.Where, () => entry.Json.Deserialize<Project>(QueueJson.Options)));
         SortedSet<string> repos = new(projects.Where(project => project.Enabled && !project.Archived).Select(Slug), StringComparer.Ordinal);
         return repos.Count > 0 ? [.. repos] : throw new FormatException("No enabled managed repositories");
     }
 
     private static IReadOnlyList<Project> Projects(string registry) =>
-        [.. JsonSerializer.Deserialize<Registry>(QueueProjection.Read(registry), QueueJson.Options).Projects
-            .Select(candidate => candidate ?? throw new JsonException("Null managed project"))];
+        Naming<IReadOnlyList<Project>>(registry, () =>
+            [.. JsonSerializer.Deserialize<Registry>(QueueProjection.Read(registry), QueueJson.Options).Projects
+                .Select(candidate => candidate ?? throw new JsonException("Null managed project"))]);
+
+    // The serializer names the place in the document but not the document.
+    private static T Naming<T>(string source, Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (JsonException e)
+        {
+            throw new JsonException($"{source}: {e.Message}", e);
+        }
+    }
 
     private static string Slug(Project project)
     {

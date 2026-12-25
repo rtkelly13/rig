@@ -58,7 +58,7 @@ public sealed class OpsRoutes : IDisposable
         var signals = await AgentSignals
             .ForEstateAsync(settings.RegistryFile, settings.EstateRoot, git, settings.RegistryOverlayFile, cancellationToken)
             .ConfigureAwait(false);
-        var triage = new TriageInbox(settings.DbPath, new QueueGitHub(github, () => settings.RegistryOverlayFile), settings.QueuePath, signals);
+        var triage = new TriageInbox(settings.DbPath, new QueueGitHub(github, settings.RegistryOverlayFile), settings.QueuePath, signals);
         var tabs = BuildTabTriage(settings, proc, github);
         return new(triage, EstateOps.ForSettings(settings), Telemetry.ForTraces(settings.TracesDir), tabs);
     }

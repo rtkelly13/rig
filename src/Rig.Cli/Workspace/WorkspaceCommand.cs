@@ -153,9 +153,9 @@ internal sealed class WorkspaceCommand(WorkspaceHost host, IProc proc, TimeProvi
     {
         var specs = Specs(config);
         var (estate, audit, _) = await RunAuditAsync(root, specs, cancellationToken).ConfigureAwait(false);
-        var present = audit.ManagedRepos.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
-        var retained = audit.RetainedArchives.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
-        var blocked = audit.BlockedManagedRepos.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
+        var present = audit.ManagedRepos.Select(item => item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var retained = audit.RetainedArchives.Select(item => item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var blocked = audit.BlockedManagedRepos.Select(item => item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var table = new TextTable($"Estate Inventory — {estate}", [("Repository", false), ("Status", false), ("Description", false)]);
         foreach (var spec in specs)
         {

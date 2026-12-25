@@ -90,4 +90,25 @@ public sealed class ConfigOverlayTests : IDisposable
 
         Assert.Equal(Path.Join(Path.GetFullPath(own), AnyFile), layout.Overlay(AnyFile));
     }
+
+    [Fact]
+    public void A_setting_that_is_not_a_path_waits_until_a_command_needs_the_overlay()
+    {
+        var fromVariable = Resolve("own\0config");
+        MachineFile("""{"schema": "rig.machine/1", "config_dir": "own\u0000config"}""");
+        var fromFile = Resolve(null);
+
+        Assert.StartsWith($"{ConfigOverlay.EnvironmentVariable}: expected a folder path", Assert.Throws<InvalidDataException>(() => fromVariable.FileFor(AnyFile)).Message, StringComparison.Ordinal);
+        Assert.Contains("$.config_dir: expected a folder path", Assert.Throws<InvalidDataException>(() => fromFile.FileFor(AnyFile)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_machine_file_that_cannot_be_read_is_an_error_not_an_absent_overlay()
+    {
+        _ = _dir.Folder(".rig/machine.json");
+
+        var error = Assert.Throws<InvalidDataException>(() => Resolve(null).FileFor(AnyFile));
+
+        Assert.Contains("machine.json: the file cannot be read", error.Message, StringComparison.Ordinal);
+    }
 }

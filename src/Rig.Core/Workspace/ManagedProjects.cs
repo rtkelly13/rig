@@ -1,7 +1,5 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Rig.Core.Config;
-using Rig.Core.Text;
 
 namespace Rig.Core.Workspace;
 
@@ -33,7 +31,7 @@ public static class ManagedProjects
     public const string FileName = "managed-projects.json";
 
     /// <summary>The retired projects' file, beside the registry.</summary>
-    public const string ArchivedFileName = "archived-projects.json";
+    public const string ArchivedFileName = OverlayRegistry.ArchivedFileName;
 
     /// <summary>
     /// The registry rig reads: <paramref name="checkout"/>'s, else the one under <paramref name="workingDirectory"/>,
@@ -55,7 +53,7 @@ public static class ManagedProjects
     public static IReadOnlyList<ManagedRepoSpec> Load(string path, string? overlayPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        return Layer(Decode(path, retired: false), File.Exists(path) ? Decode(ArchiveBeside(path), retired: true) : [], overlayPath);
+        return Layer(Decode(path, retired: false), File.Exists(path) ? Decode(OverlayRegistry.ArchiveBeside(path), retired: true) : [], overlayPath);
     }
 
     /// <summary>
@@ -71,31 +69,21 @@ public static class ManagedProjects
             throw new InvalidDataException($"{absent}: missing, so the projects it should list are unknown");
         }
 
-        var specs = Layer(DecodeStrictly(path, retired: false), DecodeStrictly(ArchiveBeside(path), retired: true), overlayPath);
+        var specs = Layer(DecodeStrictly(path, retired: false), DecodeStrictly(OverlayRegistry.ArchiveBeside(path), retired: true), overlayPath);
         return specs.Count > 0
             ? specs
             : throw new InvalidDataException($"{path}: no managed projects are declared here{(overlayPath is null ? string.Empty : $" or in {overlayPath}")}");
     }
 
-    private static string ArchiveBeside(string path) => Path.Join(Path.GetDirectoryName(path), ArchivedFileName);
-
     private static IReadOnlyList<ManagedRepoSpec> Layer(IReadOnlyList<ManagedRepoSpec> active, IReadOnlyList<ManagedRepoSpec> retired, string? overlayPath)
     {
-        if (overlayPath is null)
-        {
-            return [.. active, .. retired];
-        }
-
-        var overActive = DecodeStrictly(overlayPath, retired: false);
-        var overRetired = DecodeStrictly(ArchiveBeside(overlayPath), retired: true);
+        var overlay = OverlayRegistry.Read(overlayPath);
         return
         [
-            .. ConfigLayers.ReplaceByName(ConfigLayers.WithoutNamed(active, overRetired, Name), overActive, Name),
-            .. ConfigLayers.ReplaceByName(ConfigLayers.WithoutNamed(retired, overActive, Name), overRetired, Name),
+            .. overlay.OverActive(active, spec => spec.Name, entry => Whole(entry, retired: false)),
+            .. overlay.OverRetired(retired, spec => spec.Name, entry => Whole(entry, retired: true)),
         ];
     }
-
-    private static string Name(ManagedRepoSpec spec) => spec.Name;
 
     // Entries are decoded one at a time: a misshapen entry is skipped rather than losing the whole registry, which is
     // what the earlier reader did. The typed entry still comes from the source-generated context, so unknown keys such
@@ -118,42 +106,11 @@ public static class ManagedProjects
     }
 
     // The same file with nothing passed over. Only a missing file is no projects.
-    private static IReadOnlyList<ManagedRepoSpec> DecodeStrictly(string path, bool retired)
-    {
-        if (!File.Exists(path))
-        {
-            return [];
-        }
+    private static IReadOnlyList<ManagedRepoSpec> DecodeStrictly(string path, bool retired) =>
+        [.. OverlayRegistry.Entries(path).Select(entry => Whole(entry, retired))];
 
-        if (JsonFile.Parse(path) is not JsonObject root)
-        {
-            throw new InvalidDataException($"{path}: $: expected an object");
-        }
-
-        return root["projects"] is JsonArray projects
-            ? [.. projects.Select(node => Whole(node, retired, path))]
-            : throw new InvalidDataException($"{path}: $.projects: expected a list, found {JsonProblem.Describe(root["projects"])}");
-    }
-
-    // The fields no project can be managed without.
-    private static readonly string[] Identity = ["name", "repo"];
-
-    private static ManagedRepoSpec Whole(JsonNode? node, bool retired, string path)
-    {
-        if (node is not JsonObject entry)
-        {
-            throw new InvalidDataException($"{path}: {node?.GetPath() ?? "$.projects"}: expected an object, found {JsonProblem.Describe(node)}");
-        }
-
-        var unusable = Identity.FirstOrDefault(key => string.IsNullOrWhiteSpace(JsonShape.AsText(entry[key])));
-        if (unusable is not null)
-        {
-            throw new InvalidDataException($"{path}: {entry.GetPath()}.{unusable}: expected text, found {JsonProblem.Describe(entry[unusable])}");
-        }
-
-        return Entry(JsonElement.Parse(entry.ToJsonString()), retired)
-            ?? throw new InvalidDataException($"{path}: {entry.GetPath()} ({JsonShape.AsText(entry["name"])}): a field has the wrong type");
-    }
+    private static ManagedRepoSpec Whole(RegistryEntry entry, bool retired) =>
+        Entry(JsonElement.Parse(entry.Json.ToJsonString()), retired) ?? throw new InvalidDataException($"{entry.Where}: a field has the wrong type");
 
     private static ManagedRepoSpec? Entry(JsonElement element, bool retired)
     {

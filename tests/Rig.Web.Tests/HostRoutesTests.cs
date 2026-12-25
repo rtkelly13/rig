@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Rig.Core.Roots;
 using Rig.Web.Tests.Fakes;
 
 namespace Rig.Web.Tests;
@@ -38,7 +39,27 @@ public sealed class HostRoutesTests : IAsyncLifetime
         var actual = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(JsonNode.DeepEquals(recorded, actual), actual?.ToJsonString());
-        AssertOpenJson(response);
+        Assert.Equal("application/json; charset=utf-8", response.Content.Headers.ContentType?.ToString());
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"), "the cards name private repositories, so no other site may read them");
+    }
+
+    [Fact]
+    public async Task The_estate_says_what_is_wrong_when_the_overlay_folder_goes_missing_while_it_runs()
+    {
+        var own = Path.Join(_tree.Root, "own");
+        Directory.CreateDirectory(own);
+        await using var host = await RigWebHost.CreateAsync(_tree.Settings() with { Overlay = ConfigOverlay.Resolve(own, _tree.Root, _tree.Root) }, cancellationToken: TestContext.Current.CancellationToken);
+        await host.StartAsync(TestContext.Current.CancellationToken);
+        using var client = new HttpClient { BaseAddress = host.Address };
+
+        using var before = await client.GetAsync(new Uri("/api/estate", UriKind.Relative), TestContext.Current.CancellationToken);
+        Directory.Delete(own);
+        using var after = await client.GetAsync(new Uri("/api/estate", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, after.StatusCode);
+        var body = JsonNode.Parse(await after.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Contains(own, (string?)body["error"], StringComparison.Ordinal);
     }
 
     [Fact]

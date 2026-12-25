@@ -39,16 +39,17 @@ public sealed record EstateCatalogue(IReadOnlyList<EstateProject> Projects)
     /// <c>orca.json</c> beside it, else <c>config/orca.json</c> under <paramref name="workingDirectory"/>; a missing or
     /// malformed badge file means no badges. Those in the <c>orca.json</c> beside <paramref name="overlayRegistryFile"/> win.
     /// </summary>
+    /// <exception cref="InvalidDataException">A file beside <paramref name="overlayRegistryFile"/> is unreadable or malformed.</exception>
     public static EstateCatalogue Load(string registryFile, string workingDirectory, string assetsRoot, string? overlayRegistryFile = null)
     {
         var badges = Badges(OrcaConfig(registryFile, workingDirectory));
-        var overlayBadges = overlayRegistryFile is null ? [] : Badges(Path.Join(Path.GetDirectoryName(overlayRegistryFile), OrcaPolicy.FileName));
+        var overlayBadges = OrcaPolicy.OverlayRepos(overlayRegistryFile is null ? null : Path.Join(Path.GetDirectoryName(overlayRegistryFile), OrcaPolicy.FileName));
         return new(
             [
                 .. ManagedProjects.Load(registryFile, overlayRegistryFile).Select(spec =>
                 {
                     var assets = BrandAssets.Find(assetsRoot, spec.Name);
-                    var badge = overlayBadges.TryGetValue(spec.Name, out var own) ? own : badges.GetValueOrDefault(spec.Name);
+                    var badge = overlayBadges.TryGetValue(spec.Name, out var own) ? (own.Color, own.Icon) : badges.GetValueOrDefault(spec.Name);
                     return new EstateProject(
                         spec.Name,
                         spec.Repo,

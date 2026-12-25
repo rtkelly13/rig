@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Rig.Cli.Workspace;
 using Rig.Core.Orca;
 using Rig.Core.Processes;
+using Rig.Core.Roots;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 using Rig.Core.Tests.Orca;
@@ -51,7 +52,9 @@ public sealed class WorkspaceOrcaCommandTests : IDisposable
 
     private FakeProc Repos(string json) => _proc.Answer(new Ran(0, json, string.Empty), "orca", "repo", "list");
 
-    private async Task<(int Code, string Out, string Err)> RunAsync(params string[] args)
+    private Task<(int Code, string Out, string Err)> RunAsync(params string[] args) => RunOverAsync(null, args);
+
+    private async Task<(int Code, string Out, string Err)> RunOverAsync(string? overlayFolder, params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -63,7 +66,8 @@ public sealed class WorkspaceOrcaCommandTests : IDisposable
                 Path.Join(_root.Path, "rig", "config", "estate-scopes.json"),
                 Path.Join(_root.Path, "home"),
                 Path.Join(_root.Path, "rig", "config", ManagedProjects.FileName),
-                Path.Join(_root.Path, "home", ".workspace", "config.json")),
+                Path.Join(_root.Path, "home", ".workspace", "config.json"),
+                ConfigOverlay.Resolve(overlayFolder ?? string.Empty, Path.Join(_root.Path, "no-home"), _root.Path)),
             _proc,
             TimeProvider.System,
             output,
@@ -222,5 +226,21 @@ public sealed class WorkspaceOrcaCommandTests : IDisposable
             JsonNode result = method == "repo.update" ? new JsonObject() : new JsonObject { ["settings"] = new JsonObject { ["agentDefaultArgs"] = _launch.DeepClone() } };
             yield return new JsonObject { ["id"] = frame["id"]!.DeepClone(), ["ok"] = true, ["result"] = result }.ToJsonString();
         }
+    }
+
+    [Fact]
+    public async Task Sync_changes_nothing_when_the_project_list_cannot_be_read()
+    {
+        OrcaRunning();
+        _ = Repos(RepoList);
+        var own = _root.Folder("own");
+        await File.WriteAllTextAsync(Path.Join(own, ManagedProjects.FileName), """{"projects": 7}""", Token);
+
+        var (code, _, error) = await RunOverAsync(own, "workspace", "orca", "sync", "--apply");
+
+        Assert.NotEqual(0, code);
+        Assert.Contains("$.projects: expected a list", error, StringComparison.Ordinal);
+        Assert.Equal(["settings.get"], _orca.Methods);
+        Assert.DoesNotContain(_proc.Requests, request => !request.Argv.SequenceEqual(["orca", "repo", "list", "--json"]));
     }
 }

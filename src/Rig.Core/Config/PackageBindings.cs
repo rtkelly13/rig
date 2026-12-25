@@ -16,8 +16,8 @@ public static class PackageBindings
         ArgumentNullException.ThrowIfNull(path);
         return
         [
-            .. ConfigLayers
-                .ReplaceByName(ReadProjects(path), File.Exists(overlayPath) ? ReadProjects(overlayPath) : [], project => project.Name)
+            .. OverlayRegistry.Read(overlayPath)
+                .OverActive(ReadProjects(path), project => project.Name, entry => ReadProject(entry.Json, entry.Where))
                 .SelectMany(project => project.Packages),
         ];
     }

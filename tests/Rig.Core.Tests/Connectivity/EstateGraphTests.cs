@@ -314,4 +314,24 @@ public sealed class EstateGraphTests : IDisposable
     {
         public override DateTimeOffset GetUtcNow() => now;
     }
+
+    [Fact]
+    public async Task An_overlay_has_its_own_snapshot_and_its_entries_dependencies()
+    {
+        var token = TestContext.Current.CancellationToken;
+        _estate.Owned("app", "lib");
+        var own = Path.Join(_estate.Personal, "own", "managed-projects.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(own)!);
+        await File.WriteAllTextAsync(own, """{"projects": [{"name": "App", "repo": "https://github.com/owner/app", "depends_on": ["LIB"]}]}""", token);
+
+        var plain = await _estate.Graph().LoadAsync(_estate.Registry, _estate.Personal, refresh: false, null, token);
+        var overlaid = await _estate.Graph().LoadAsync(_estate.Registry, _estate.Personal, refresh: false, own, token);
+
+        Assert.Equal(["app", "lib"], plain.Projects.Select(project => project.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["App", "lib"], overlaid.Projects.Select(project => project.Name).Order(StringComparer.Ordinal));
+        Assert.Empty(plain.Dependencies);
+        Assert.Equal(("owner/lib", "owner/app"), Assert.Single(overlaid.Dependencies.Select(dependency => (dependency.Source, dependency.Target))));
+        Assert.True(File.Exists(EstateGraph.SnapshotPath(_estate.Registry)));
+        Assert.True(File.Exists(EstateGraph.SnapshotPath(_estate.Registry, own)));
+    }
 }

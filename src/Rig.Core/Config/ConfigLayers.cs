@@ -23,13 +23,4 @@ public static class ConfigLayers
             .. overlay.Where(entry => !standing.Contains(name(entry))),
         ];
     }
-
-    /// <summary><paramref name="entries"/> without those <paramref name="other"/> also names, whatever their case.</summary>
-    public static IReadOnlyList<T> WithoutNamed<T>(IReadOnlyList<T> entries, IReadOnlyList<T> other, Func<T, string> name)
-    {
-        ArgumentNullException.ThrowIfNull(entries);
-        ArgumentNullException.ThrowIfNull(other);
-        ArgumentNullException.ThrowIfNull(name);
-        return [.. entries.ExceptBy(other.Select(name), name, StringComparer.OrdinalIgnoreCase)];
-    }
 }

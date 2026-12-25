@@ -229,4 +229,130 @@ public sealed class ConfigLayersTests : IDisposable
         Assert.Equal(["build"], policies.RequiredChecks("lib"));
         Assert.Equal(["test"], policies.RequiredChecks("vault"));
     }
+
+    // Every reader of the overlay's project list.
+    private IReadOnlyList<(string Name, Action Read)> Readers =>
+    [
+        ("projects", () => _ = ManagedProjects.Load(Base, Own)),
+        ("whole projects", () => _ = ManagedProjects.LoadWhole(Base, Own)),
+        ("packages", () => _ = PackageBindings.Load(Base, Own)),
+        ("url owners", () => _ = UrlOwners.Load(Base, Own)),
+        ("vercel claims", () => _ = VercelProjects.LoadClaims(Base, Own)),
+        ("vercel repos", () => _ = VercelProjects.LoadRepoSlugs(Base, Own)),
+        ("orca layout", () => _ = OrcaLayout.LoadDeclared(Base, Own)),
+        ("review queue", () => _ = new QueueGitHub(new FakeGitHub(), () => Own).Repositories(Base)),
+        ("estate cards", () => _ = EstateCatalogue.Load(Base, _dir.Path, _dir.Path, Own)),
+    ];
+
+    private static bool Refuses(Action read, string path)
+    {
+        var error = Record.Exception(read);
+        return error is InvalidDataException or VercelClaimException && error.Message.StartsWith($"{path}: ", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Retiring_a_project_in_the_overlay_takes_it_out_of_every_reader()
+    {
+        _ = Write("own", ManagedProjects.FileName, """{"projects": []}""");
+        _ = Write("own", ManagedProjects.ArchivedFileName, """{"projects": [{"name": "APP", "repo": "git@github.com:acme/app.git"}]}""");
+
+        Assert.Equal(["@acme/lib"], PackageBindings.Load(Base, Own).Select(binding => binding.Spec.Name));
+        Assert.Equal(["acme/lib"], new QueueGitHub(new FakeGitHub(), () => Own).Repositories(Base));
+        Assert.Equal(["lib"], VercelProjects.LoadClaims(Base, Own).Select(claim => claim.Project));
+        Assert.Equal(["lib"], VercelProjects.LoadRepoSlugs(Base, Own).Select(pair => pair.Key));
+        Assert.Null(UrlOwners.Load(Base, Own).ClaimFor(8005));
+        Assert.Equal([("lib", false), ("APP", true)], OrcaLayout.LoadDeclared(Base, Own).Select(project => (project.Name, project.Archived)));
+    }
+
+    [Theory]
+    [InlineData("""{"project": []}""")]
+    [InlineData("""{"projects": [], "projects": []}""")]
+    [InlineData("""{"projects": [{"name": "app"}]}""")]
+    [InlineData("""{"projects": [null]}""")]
+    [InlineData("{ not json")]
+    public void Every_reader_refuses_a_malformed_overlay_list(string json)
+    {
+        var path = Write("own", ManagedProjects.FileName, json);
+
+        Assert.Empty(Readers.Where(reader => !Refuses(reader.Read, path)).Select(reader => reader.Name));
+    }
+
+    [Fact]
+    public void Every_reader_refuses_a_malformed_overlay_archive()
+    {
+        var path = Write("own", ManagedProjects.ArchivedFileName, """{"projects": [{"repo": "git@github.com:acme/app.git"}]}""");
+
+        Assert.Empty(Readers.Where(reader => !Refuses(reader.Read, path)).Select(reader => reader.Name));
+    }
+
+    [Fact]
+    public void Every_reader_refuses_an_overlay_list_it_cannot_read()
+    {
+        // A folder where the file belongs: there, but not readable as a file on any platform.
+        File.Delete(Own);
+        _ = _dir.Folder(Path.Join("own", ManagedProjects.FileName));
+
+        Assert.Empty(Readers.Where(reader => !Refuses(reader.Read, Own)).Select(reader => reader.Name));
+    }
+
+    [Fact]
+    public void An_overlay_file_that_cannot_be_read_is_an_error_not_an_absent_one()
+    {
+        var policies = Write("base", RepoPolicies.FileName, """{"profiles": {}}""");
+        var orca = Write("base", OrcaPolicy.FileName, """{"repos": {}}""");
+        _ = Write("base", EstateScopes.FileName, """{"personal": {"owners": ["acme"], "orgs": []}}""");
+        var (ownPolicies, ownOrca, ownScopes) =
+            (_dir.Folder(Path.Join("own", RepoPolicies.FileName)), _dir.Folder(Path.Join("own", OrcaPolicy.FileName)), _dir.Folder(Path.Join("own", EstateScopes.FileName)));
+
+        Assert.True(Refuses(() => _ = RepoPolicies.Load(policies, ownPolicies), ownPolicies));
+        Assert.True(Refuses(() => _ = OrcaPolicy.Load(orca, ownOrca), ownOrca));
+        Assert.True(Refuses(() => _ = EstateScopes.Beside(Base, Own), ownScopes));
+    }
+
+    [Fact]
+    public void An_overlay_entry_with_a_field_of_the_wrong_type_names_the_field()
+    {
+        var path = Write("own", ManagedProjects.FileName, """{"projects": [{"name": "app", "repo": "git@github.com:acme/app.git", "description": 7}]}""");
+
+        var error = Assert.Throws<InvalidDataException>(() => ManagedProjects.Load(Base, path));
+
+        Assert.Equal($"{path}: $.projects[0].description: the value has the wrong type", error.Message);
+    }
+
+    [Fact]
+    public void A_badge_file_the_overlay_got_wrong_is_an_error()
+    {
+        var own = Write("own", OrcaPolicy.FileName, """{"repos": {"app": 7}}""");
+
+        Assert.True(Refuses(() => _ = EstateCatalogue.Load(Base, _dir.Path, _dir.Path, Own), own));
+    }
+
+    [Theory]
+    [InlineData("""{"profiles": {"open": null}}""", "$.profiles.open")]
+    [InlineData("""{"profiles": {"open": {"repos": ["app", null]}}}""", "$.profiles.open.repos[1]")]
+    [InlineData("""{"owner_profiles": {"acme": null}}""", "$.owner_profiles.acme")]
+    [InlineData("""{"repo_overrides": {"acme/app": null}}""", "$.repo_overrides['acme/app']")]
+    [InlineData("""{"language_presets": {"go": null}}""", "$.language_presets.go")]
+    [InlineData("""{"github_apps": {"bot": null}}""", "$.github_apps.bot")]
+    [InlineData("""{"github_apps": {"bot": {"accounts": {"acme": null}}}}""", "$.github_apps.bot.accounts.acme")]
+    [InlineData("""{"github_apps": {"bot": {"accounts": {"acme": {"disallow_repos": [null]}}}}}""", "$.github_apps.bot.accounts.acme.disallow_repos[0]")]
+    public void A_null_in_the_overlays_policies_is_named(string json, string place)
+    {
+        var policies = Write("base", RepoPolicies.FileName, """{"profiles": {"open": {"repos": ["app"]}}}""");
+        var own = Write("own", RepoPolicies.FileName, json);
+
+        var error = Assert.Throws<InvalidDataException>(() => RepoPolicies.Load(policies, own));
+
+        Assert.Equal($"{own}: {place}: expected a value, found null", error.Message);
+    }
+
+    [Fact]
+    public void A_checkout_list_the_review_queue_cannot_parse_is_named()
+    {
+        _ = Write("base", ManagedProjects.FileName, """{"projects": [{"repo": 7}]}""");
+
+        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => new QueueGitHub(new FakeGitHub()).Repositories(Base));
+
+        Assert.StartsWith($"{Base}: ", error.Message, StringComparison.Ordinal);
+    }
 }
