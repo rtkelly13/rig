@@ -88,7 +88,7 @@ public sealed record OrcaPolicy(
             : throw new InvalidDataException($"{path}: {JsonProblem.Child("$", stray)}: an overlay may only declare repos");
     }
 
-    private static IReadOnlyDictionary<string, RepoPolicy> Layer(IReadOnlyDictionary<string, RepoPolicy> declared, IReadOnlyDictionary<string, RepoPolicy> overlay) =>
+    private static SortedDictionary<string, RepoPolicy> Layer(IReadOnlyDictionary<string, RepoPolicy> declared, IReadOnlyDictionary<string, RepoPolicy> overlay) =>
         new SortedDictionary<string, RepoPolicy>(
             declared.ExceptBy(overlay.Keys, repo => repo.Key, StringComparer.Ordinal).Concat(overlay).ToDictionary(StringComparer.Ordinal),
             StringComparer.Ordinal);

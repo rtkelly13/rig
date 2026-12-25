@@ -135,6 +135,9 @@ public static class ManagedProjects
             : throw new InvalidDataException($"{path}: $.projects: expected a list, found {JsonProblem.Describe(root["projects"])}");
     }
 
+    // The fields no project can be managed without.
+    private static readonly string[] Identity = ["name", "repo"];
+
     private static ManagedRepoSpec Whole(JsonNode? node, bool retired, string path)
     {
         if (node is not JsonObject entry)
@@ -142,7 +145,7 @@ public static class ManagedProjects
             throw new InvalidDataException($"{path}: {node?.GetPath() ?? "$.projects"}: expected an object, found {JsonProblem.Describe(node)}");
         }
 
-        var unusable = new[] { "name", "repo" }.FirstOrDefault(key => string.IsNullOrWhiteSpace(JsonShape.AsText(entry[key])));
+        var unusable = Identity.FirstOrDefault(key => string.IsNullOrWhiteSpace(JsonShape.AsText(entry[key])));
         if (unusable is not null)
         {
             throw new InvalidDataException($"{path}: {entry.GetPath()}.{unusable}: expected text, found {JsonProblem.Describe(entry[unusable])}");
