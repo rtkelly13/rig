@@ -288,14 +288,17 @@ public sealed class EstateGraph(Git git, TimeProvider time, IPaketManifests pake
     }
 
     // Each registry project's repo and depends_on; the registry is tracked, so a malformed one is an error to fix.
-    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile, string? overlayRegistryFile)
+    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile, string? overlayRegistryFile) =>
+        OverlayRegistry.Read(overlayRegistryFile).OverActive(
+            OverlayRegistry.Declared(registryFile, overlayRegistryFile, () => Declared(registryFile)),
+            project => project.Name,
+            entry => Declared(entry.Json, entry.Where));
+
+    private static IReadOnlyList<(string Name, string Repo, IReadOnlyList<string> DependsOn)> Declared(string registryFile)
     {
         var projects = (JsonShape.Field(JsonFile.Parse(registryFile) as JsonObject, "projects") is { } declared ? JsonShape.AsArray(declared) : null)
             ?? throw new InvalidDataException($"{registryFile}: projects: expected a list");
-        return OverlayRegistry.Read(overlayRegistryFile).OverActive(
-            [.. projects.Select((node, index) => Declared(node, $"{registryFile}: projects[{index}]"))],
-            project => project.Name,
-            entry => Declared(entry.Json, entry.Where));
+        return [.. projects.Select((node, index) => Declared(node, $"{registryFile}: projects[{index}]"))];
     }
 
     private static (string Name, string Repo, IReadOnlyList<string> DependsOn) Declared(JsonNode? node, string where)

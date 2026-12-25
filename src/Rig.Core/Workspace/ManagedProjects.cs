@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Rig.Core.Config;
+using Rig.Core.Roots;
 
 namespace Rig.Core.Workspace;
 
@@ -34,20 +35,33 @@ public static class ManagedProjects
     public const string ArchivedFileName = OverlayRegistry.ArchivedFileName;
 
     /// <summary>
-    /// The registry rig reads: <paramref name="checkout"/>'s, else the one under <paramref name="workingDirectory"/>,
-    /// as the checkout config chose.
+    /// Where <paramref name="checkout"/> would keep a project list of its own. rig ships none: the projects are this
+    /// machine's configuration, in the overlay.
     /// </summary>
-    public static string RegistryFile(string checkout, string workingDirectory)
+    public static string RegistryFile(string checkout) => Path.Join(checkout, "config", FileName);
+
+    /// <summary>
+    /// The project list in <paramref name="overlay"/>, to lay over <paramref name="registryFile"/>; null when there is
+    /// no overlay. One of the two has to exist, so a machine that was never told where its projects are listed is told
+    /// that, and not that it has none.
+    /// </summary>
+    /// <exception cref="InvalidDataException">There is no project list, or the overlay was asked for but cannot be used.</exception>
+    public static string? OverlayFile(ConfigOverlay? overlay, string registryFile)
     {
-        var candidate = Path.Join(checkout, "config", FileName);
-        return File.Exists(candidate) ? candidate : Path.Join(workingDirectory, "config", FileName);
+        ArgumentNullException.ThrowIfNull(registryFile);
+        var own = overlay?.FileFor(FileName);
+        return File.Exists(registryFile) || File.Exists(own)
+            ? own
+            : throw new InvalidDataException(own is null
+                ? $"No project list: set config_dir in ~/.rig/machine.json, or {ConfigOverlay.EnvironmentVariable}, to the folder holding {FileName}"
+                : $"{own}: missing, so the projects it should list are unknown");
     }
 
     /// <summary>
     /// Every project in <paramref name="path"/>, then every retired one in the archive file beside it, disabled so their
     /// clones stay retained archives and are never offered for cleanup. Those in <paramref name="overlayPath"/> and the
     /// archive beside it are laid over them by name, so an overlay can also retire a project or bring one back. A missing
-    /// or malformed checkout file has no projects, and an entry with a field of the wrong type is skipped.
+    /// or malformed checkout file has no projects, and an entry in it with a field of the wrong type is skipped.
     /// </summary>
     /// <exception cref="InvalidDataException">The overlay's list or an entry in it is malformed.</exception>
     public static IReadOnlyList<ManagedRepoSpec> Load(string path, string? overlayPath = null)
@@ -58,15 +72,16 @@ public static class ManagedProjects
 
     /// <summary>
     /// <see cref="Load"/> for a command that deletes or rewrites what the list does not name: nothing in the list may be
-    /// missing or skipped, so a missing list, any malformed entry and an empty result all throw.
+    /// missing or skipped, so a missing list, any malformed entry and an empty result all throw. The checkout's own list
+    /// may be missing when there is an overlay's.
     /// </summary>
     /// <exception cref="InvalidDataException">The list cannot be trusted to be whole.</exception>
     public static IReadOnlyList<ManagedRepoSpec> LoadWhole(string path, string? overlayPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        if (new[] { path, overlayPath }.FirstOrDefault(file => file is not null && !File.Exists(file)) is { } absent)
+        if ((overlayPath ?? path) is var needed && !File.Exists(needed))
         {
-            throw new InvalidDataException($"{absent}: missing, so the projects it should list are unknown");
+            throw new InvalidDataException($"{needed}: missing, so the projects it should list are unknown");
         }
 
         var specs = Layer(DecodeStrictly(path, retired: false), DecodeStrictly(OverlayRegistry.ArchiveBeside(path), retired: true), overlayPath);

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Rig.Core.Connectivity;
+using Rig.Core.Roots;
 
 namespace Rig.Core.Tests.Connectivity;
 
@@ -326,6 +327,7 @@ public sealed class EstateGraphTests : IDisposable
         var own = Path.Join(_estate.Personal, "own", "managed-projects.json");
         Directory.CreateDirectory(Path.GetDirectoryName(own)!);
         await File.WriteAllTextAsync(own, """{"projects": [{"name": "App", "repo": "https://github.com/owner/app", "depends_on": ["LIB"]}]}""", token);
+        await File.WriteAllTextAsync(Path.Join(Path.GetDirectoryName(own), EstateScopes.FileName), "{}", token);
 
         var plain = await _estate.Graph().LoadAsync(_estate.Registry, _estate.Personal, refresh: false, null, token);
         var overlaid = await _estate.Graph().LoadAsync(_estate.Registry, _estate.Personal, refresh: false, own, token);

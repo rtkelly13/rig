@@ -43,7 +43,7 @@ public sealed record WebHostSettings(
 
     /// <summary>The overlay's project list, or null when there is no overlay. Asked for at each read, so a folder that goes missing while the host runs is an error rather than an overlay that says nothing.</summary>
     /// <exception cref="InvalidDataException">The overlay was asked for but cannot be used.</exception>
-    public string? RegistryOverlayFile() => Overlay?.FileFor(ManagedProjects.FileName);
+    public string? RegistryOverlayFile() => ManagedProjects.OverlayFile(Overlay, RegistryFile);
 
     /// <summary>The production dashboard's port.</summary>
     public const int ProductionPort = 8090;

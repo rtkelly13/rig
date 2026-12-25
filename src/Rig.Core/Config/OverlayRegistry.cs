@@ -63,6 +63,20 @@ public sealed record OverlayRegistry(IReadOnlyList<RegistryEntry> Active, IReadO
             : throw new InvalidDataException($"{path}: $.projects: expected a list, found {JsonProblem.Describe(top["projects"])}");
     }
 
+    /// <summary>
+    /// The checkout's projects as <paramref name="read"/> reads them, or none when it has no list at
+    /// <paramref name="path"/> and the overlay has one at <paramref name="overlayPath"/>. With neither,
+    /// <paramref name="read"/> still runs, so a missing list is whatever its reader makes of it.
+    /// </summary>
+    /// <param name="path">The checkout's project list.</param>
+    /// <param name="overlayPath">The overlay's project list; null when there is no overlay.</param>
+    /// <param name="read">Reads the checkout's projects.</param>
+    public static IReadOnlyList<T> Declared<T>(string path, string? overlayPath, Func<IReadOnlyList<T>> read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        return !File.Exists(path) && File.Exists(overlayPath) ? [] : read();
+    }
+
     /// <summary><paramref name="declared"/>, the checkout's active projects, with the overlay laid over them.</summary>
     /// <param name="declared">The checkout's active projects.</param>
     /// <param name="name">A project's name.</param>

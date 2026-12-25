@@ -17,7 +17,7 @@ public static class PackageBindings
         return
         [
             .. OverlayRegistry.Read(overlayPath)
-                .OverActive(ReadProjects(path), project => project.Name, entry => ReadProject(entry.Json, entry.Where))
+                .OverActive(OverlayRegistry.Declared(path, overlayPath, () => ReadProjects(path)), project => project.Name, entry => ReadProject(entry.Json, entry.Where))
                 .SelectMany(project => project.Packages),
         ];
     }

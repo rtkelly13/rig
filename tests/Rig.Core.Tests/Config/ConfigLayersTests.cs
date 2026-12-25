@@ -116,6 +116,20 @@ public sealed class ConfigLayersTests : IDisposable
     }
 
     [Fact]
+    public void Every_reader_works_from_the_overlay_alone()
+    {
+        File.Delete(Base);
+
+        Assert.Equal(["App", "extra"], ManagedProjects.LoadWhole(Base, Own).Select(spec => spec.Name));
+        Assert.Equal("acme/extra", UrlOwners.Load(Base, Own).ClaimFor(8115)?.Slug);
+        Assert.Equal(["@acme/new", "Acme.Extra"], PackageBindings.Load(Base, Own).Select(binding => binding.Spec.Name));
+        Assert.Equal(["App", "extra"], VercelProjects.LoadClaims(Base, Own).Select(claim => claim.Project));
+        Assert.Equal(["App", "extra"], VercelProjects.LoadRepoSlugs(Base, Own).Select(pair => pair.Key));
+        Assert.Equal(["acme/app-two", "acme/extra"], new QueueGitHub(new FakeGitHub(), () => Own).Repositories(Base).Order(StringComparer.Ordinal));
+        Assert.Equal(["App", "extra"], OrcaLayout.LoadDeclared(Base, Own).Select(project => project.Name));
+    }
+
+    [Fact]
     public void An_overlay_folder_without_a_project_list_changes_nothing()
     {
         File.Delete(Own);
@@ -161,7 +175,7 @@ public sealed class ConfigLayersTests : IDisposable
     {
         var absent = Path.Join(_dir.Path, "own", "absent.json");
         Assert.Contains(absent, Assert.Throws<InvalidDataException>(() => ManagedProjects.LoadWhole(Base, absent)).Message, StringComparison.Ordinal);
-        Assert.Contains(absent, Assert.Throws<InvalidDataException>(() => ManagedProjects.LoadWhole(absent, Own)).Message, StringComparison.Ordinal);
+        Assert.Contains(absent, Assert.Throws<InvalidDataException>(() => ManagedProjects.LoadWhole(absent)).Message, StringComparison.Ordinal);
 
         var partial = Write("partial", ManagedProjects.FileName, """{"projects": [{"name": "app", "repo": "git@github.com:acme/app.git"}, {"name": "lib"}]}""");
         Assert.Equal(["app", "lib"], ManagedProjects.Load(partial).Select(spec => spec.Name));
@@ -182,6 +196,17 @@ public sealed class ConfigLayersTests : IDisposable
 
         Assert.Equal(["someone"], scopes.Owners);
         Assert.Equal(["new-org"], scopes.Orgs);
+
+        File.Delete(Path.Join(_dir.Path, "base", EstateScopes.FileName));
+        Assert.Equal(["new-org"], EstateScopes.Beside(Base, Own).Orgs);
+    }
+
+    [Fact]
+    public void An_overlay_folder_that_should_hold_the_scopes_but_does_not_is_refused()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => EstateScopes.Beside(Base, Own));
+
+        Assert.StartsWith(Path.Join(_dir.Path, "own", EstateScopes.FileName) + ": missing", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

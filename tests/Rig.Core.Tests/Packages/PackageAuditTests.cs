@@ -196,22 +196,6 @@ public sealed class PackageAuditTests
     }
 
     [Fact]
-    public void The_repo_config_declares_valid_bindings_and_the_parquet_policy()
-    {
-        var config = Path.Combine(Path.GetDirectoryName(RepoTemp.Root)!, "config", "managed-projects.json");
-        var bindings = PackageBindings.Load(config);
-        Assert.NotEmpty(bindings);
-
-        var parquet = bindings.Where(b => b.Project == "Parquet.SourceGenerator").Select(b => b.Spec).ToList();
-        Assert.Equal(3, parquet.Count);
-        Assert.All(parquet, spec =>
-        {
-            Assert.Equal(("rtkelly-labs", "rtk_13", (string?)null), (spec.NuGetOwner, spec.NuGetUser, spec.Environment));
-            Assert.Equal(["push-new", "push-version"], spec.Scopes);
-        });
-    }
-
-    [Fact]
     public async Task A_healthy_npm_package_is_all_ok()
     {
         var found = await Audit(Npm, NpmFetcher());

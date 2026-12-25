@@ -63,7 +63,7 @@ internal sealed partial class GovernanceCommand
         IReadOnlyList<OwnershipFinding> findings;
         try
         {
-            var registry = ManagedProjects.RegistryFile(host.Checkout, host.Cwd);
+            var registry = ManagedProjects.RegistryFile(host.Checkout);
             var (claims, repos) = (VercelProjects.LoadClaims(registry, host.ManagedProjectsOverlayFile), VercelProjects.LoadRepoSlugs(registry, host.ManagedProjectsOverlayFile));
             var gating = new VercelGating(VercelApi, new Git(proc, host.CodeRoot));
             var owned = await VercelProjects.GatherAsync(gating, gitHub ?? new GhApi(proc), teamId, claims, repos, cancellationToken).ConfigureAwait(false);

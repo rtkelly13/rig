@@ -269,7 +269,7 @@ public static partial class VercelProjects
             throw new VercelClaimException(e.Message, e);
         }
 
-        return overlay.OverActive(Entries(registry), entry => entry.Name, entry => ReadEntry(entry.Json, entry.Where));
+        return overlay.OverActive(OverlayRegistry.Declared(registry, overlayRegistry, () => Entries(registry)), entry => entry.Name, entry => ReadEntry(entry.Json, entry.Where));
     }
 
     // The registry's projects; a missing file, malformed JSON or a field of the wrong type throws.

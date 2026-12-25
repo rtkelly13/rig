@@ -4,12 +4,6 @@
   "version": "1.0.0",
   "defaults": {
     "description": "Applied to every repo unless a profile overrides the same key.",
-    "expected_owner": "rtkelly13",
-    "allowed_owners": [
-      "rtkelly13",
-      "rtkelly-labs",
-      "Resultful"
-    ],
     "expected_base_branch": "main",
     "repo_selection": {
       "description": "Which repos governance touches at all during an --all sweep. A repo named in any profile's `repos` list is always managed, whatever these say.",
@@ -161,297 +155,7 @@
     },
     "vercel": {
       "description": "Account facts for `repo-governance vercel-gating` \u2014 see docs/repo-governance/vercel-gating.md. Hobby's 100 deployments/day is spent at creation, so branch pushes that create-then-skip deployments are budget burn even when the build is correctly ignored.",
-      "team_id": "team_359p3EN2vzqqcyrxavcNdc1x",
       "window_days": 3
-    }
-  },
-  "profiles": {
-    "public_open_source": {
-      "description": "Standard policies for public, community-facing open source repositories.",
-      "policies": [
-        "ai_policy",
-        "readme_ai_disclosure",
-        "security_policy",
-        "squash_merge_only",
-        "pinned_action_shas",
-        "agents_md_hygiene"
-      ],
-      "required_checks": [
-        "build",
-        "pr-title"
-      ],
-      "environments": {
-        "release": {
-          "wait_timer": 0
-        }
-      },
-      "repos": [
-        "Resultful",
-        "Union.Assertions",
-        "blog",
-        "ProceduralGeneration3DMazes"
-      ],
-      "agents_md_hygiene": {
-        "max_lines": 90
-      }
-    },
-    "private_workspace": {
-      "description": "Internal developer tooling and private personal workspaces.",
-      "policies": [
-        "squash_merge_only",
-        "gitignored_temp",
-        "pinned_action_shas",
-        "agents_md_hygiene"
-      ],
-      "required_checks": [
-        "build",
-        "pr-title"
-      ],
-      "repos": [
-        "obsidian-vault",
-        "rig",
-        "hearth"
-      ]
-    },
-    "documentation_portal": {
-      "description": "Public documentation portals deployed to GitHub Pages with custom domains.",
-      "expected_owner": "rtkelly-labs",
-      "allowed_owners": [
-        "rtkelly-labs"
-      ],
-      "copyright_holder": "rtkelly-labs",
-      "contact_email": "ryan@ryankelly.dev",
-      "policies": [
-        "squash_merge_only",
-        "pinned_action_shas",
-        "agents_md_hygiene",
-        "github_pages"
-      ],
-      "pages": {
-        "enabled": true,
-        "build_type": "workflow",
-        "cname": "docs.ryankelly.dev",
-        "https_enforced": true
-      },
-      "required_checks": [
-        "build"
-      ],
-      "repos": [
-        "docs"
-      ]
-    },
-    "private_experiments": {
-      "description": "Private experiment repos with no CI. Merge settings and the main ruleset (linear history, PR required, no force-push or deletion) apply; no required checks are declared because no workflow would report them.",
-      "policies": [
-        "squash_merge_only"
-      ],
-      "repos": [
-        "experiments"
-      ]
-    },
-    "demos_experiments": {
-      "description": "Demos, bug reproductions and experiments. Tracked here so their exclusion is deliberate, but no conventions, branch protection or rulesets apply.",
-      "repo_selection": {
-        "exempt": true
-      },
-      "repos": [
-        "MySQLEFConcurrencyBug",
-        "AWSBatch-MapReduce"
-      ]
-    },
-    "rtkelly_labs": {
-      "description": "Free and open source software repositories under the rtkelly-labs organization.",
-      "expected_owner": "rtkelly-labs",
-      "allowed_owners": [
-        "rtkelly-labs"
-      ],
-      "copyright_holder": "rtkelly-labs",
-      "contact_email": "ryan@ryankelly.dev",
-      "policies": [
-        "ai_policy",
-        "readme_ai_disclosure",
-        "security_policy",
-        "squash_merge_only",
-        "pinned_action_shas",
-        "agents_md_hygiene",
-        "license",
-        "community_templates"
-      ],
-      "license": {
-        "type": "MIT"
-      },
-      "environments": {
-        "release": {
-          "wait_timer": 0
-        }
-      },
-      "required_checks": [
-        "build",
-        "pr-title"
-      ],
-      "repos": [
-        ".github",
-        "design-system",
-        "Parquet.SourceGenerator",
-        "Parquet.TypeProvider",
-        "Diffra",
-        "Diffra.Guardrails",
-        "Lake.NET",
-        "mermaid-toolkit",
-        "anabranch",
-        "matchmark",
-        "foundations"
-      ]
-    },
-    "rtkelly_labs_derived": {
-      "description": "Repos under rtkelly-labs whose code comes from a third-party project and keeps its licence and credit: Lake.Parquet continues Parquet.Net (MIT, Ivan Gavryliuk and contributors; aloneguid/parquet-dotnet has since been deleted). Policies here only ever add files: license, pinned_action_shas and community_templates would rewrite the upstream LICENSE and files it owns, so they are left out. `lake-ci` is Lake.Parquet's own aggregate check.",
-      "expected_owner": "rtkelly-labs",
-      "allowed_owners": [
-        "rtkelly-labs"
-      ],
-      "copyright_holder": "rtkelly-labs",
-      "contact_email": "ryan@ryankelly.dev",
-      "policies": [
-        "ai_policy",
-        "readme_ai_disclosure",
-        "agents_md_hygiene"
-      ],
-      "environments": {
-        "release": {
-          "wait_timer": 0
-        }
-      },
-      "required_checks": [
-        "lake-ci"
-      ],
-      "repos": [
-        "Lake.Parquet"
-      ]
-    }
-  },
-  "owner_profiles": {
-    "rtkelly-labs": "rtkelly_labs"
-  },
-  "repo_overrides": {
-    "foundations": {
-      "required_checks": [
-        "ci"
-      ]
-    },
-    "rig": {
-      "script_ban": {
-        "allowed_exceptions": [
-          "config/obs/install.sh",
-          "mcp_server_wrapper.sh"
-        ]
-      },
-      "required_checks": [
-        "ci"
-      ]
-    },
-    "blog": {
-      "script_ban": {
-        "allowed_exceptions": [
-          "scripts/download-snapshots.sh"
-        ]
-      },
-      "required_checks": [
-        "pr-checks"
-      ]
-    },
-    "ProceduralGeneration3DMazes": {
-      "script_ban": {
-        "allowed_exceptions": [
-          ".github/actions/export-web/scripts/**",
-          ".github/scripts/**"
-        ]
-      },
-      "required_checks": [
-        "test"
-      ]
-    },
-    "Resultful": {
-      "expected_owner": "Resultful",
-      "allowed_owners": [
-        "Resultful"
-      ],
-      "required_checks": [
-        "build"
-      ]
-    },
-    "Union.Assertions": {
-      "expected_owner": "Resultful",
-      "allowed_owners": [
-        "Resultful"
-      ],
-      "required_checks": [
-        "build"
-      ]
-    },
-    "design-system": {
-      "required_checks": [
-        "ci",
-        "regression"
-      ]
-    },
-    "Parquet.TypeProvider": {
-      "script_ban": {
-        "allowed_exceptions": [
-          "scripts/generate_test_data.py"
-        ]
-      }
-    },
-    "Diffra.Guardrails": {
-      "required_checks": [
-        "lint"
-      ]
-    },
-    "matchmark": {
-      "required_checks": [
-        "test",
-        "container image",
-        "package consumption",
-        "derived evidence"
-      ]
-    },
-    "Parquet.SourceGenerator": {
-      "script_ban": {
-        "allowed_exceptions": [
-          "scripts/generate_test_data.py"
-        ]
-      },
-      "required_checks": [
-        "build",
-        "pr-title",
-        "protected-paths"
-      ]
-    },
-    "Lake.NET": {
-      "script_ban": {
-        "banned_extensions": [
-          ".ps1",
-          ".psm1"
-        ],
-        "allowed_script_extensions": [
-          ".cs",
-          ".py",
-          ".sh"
-        ],
-        "allowed_exceptions": []
-      },
-      "required_checks": [
-        "ci"
-      ]
-    },
-    "mermaid-toolkit": {
-      "required_checks": [
-        "pr-checks"
-      ]
-    },
-    "obsidian-vault": {
-      "required_checks": [
-        "lint"
-      ]
     }
   },
   "language_presets": {
@@ -773,150 +477,40 @@
     "chatgpt-codex-connector": {
       "name": "ChatGPT / Codex in GitHub",
       "slug": "chatgpt-codex-connector",
-      "install_url": "https://github.com/apps/chatgpt-codex-connector/installations/new",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            ".github"
-          ]
-        },
-        "rtkelly13": {
-          "required": false,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault"
-          ]
-        }
-      }
+      "install_url": "https://github.com/apps/chatgpt-codex-connector/installations/new"
     },
     "coderabbitai": {
       "name": "CodeRabbit AI Reviewer",
       "slug": "coderabbitai",
       "install_url": "https://github.com/apps/coderabbitai/installations/new",
-      "config_template": ".coderabbit.yaml",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            ".github"
-          ]
-        },
-        "rtkelly13": {
-          "required": false,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault"
-          ]
-        }
-      }
+      "config_template": ".coderabbit.yaml"
     },
     "renovate": {
       "name": "Renovate",
       "slug": "renovate",
-      "install_url": "https://github.com/apps/renovate/installations/new",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            ".github"
-          ]
-        },
-        "rtkelly13": {
-          "required": false,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault"
-          ]
-        }
-      }
+      "install_url": "https://github.com/apps/renovate/installations/new"
     },
     "codecov": {
       "name": "Codecov PR Coverage",
       "slug": "codecov",
       "install_url": "https://github.com/apps/codecov/installations/new",
-      "config_template": "codecov.yml",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            ".github"
-          ]
-        },
-        "rtkelly13": {
-          "required": false,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault",
-            "docs"
-          ]
-        }
-      }
+      "config_template": "codecov.yml"
     },
     "socket-security": {
       "name": "Socket Supply Chain Security",
       "slug": "socket-security",
-      "install_url": "https://github.com/apps/socket-security/installations/new",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            ".github"
-          ]
-        },
-        "rtkelly13": {
-          "required": false,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault"
-          ]
-        }
-      }
+      "install_url": "https://github.com/apps/socket-security/installations/new"
     },
     "deepsource-io": {
       "name": "DeepSource Static Analysis & Autofix",
       "slug": "deepsource-io",
       "install_url": "https://github.com/apps/deepsource-io/installations/new",
-      "config_template": ".deepsource.toml",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            ".github"
-          ]
-        },
-        "rtkelly13": {
-          "required": false,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault"
-          ]
-        }
-      }
+      "config_template": ".deepsource.toml"
     },
     "vercel": {
       "name": "Vercel",
       "slug": "vercel",
-      "install_url": "https://github.com/apps/vercel/installations/new",
-      "accounts": {
-        "rtkelly-labs": {
-          "required": true,
-          "all_repos": true
-        },
-        "rtkelly13": {
-          "required": true,
-          "all_repos": true,
-          "disallow_repos": [
-            "obsidian-vault"
-          ]
-        }
-      }
+      "install_url": "https://github.com/apps/vercel/installations/new"
     }
   }
 }

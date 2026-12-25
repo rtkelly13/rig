@@ -453,8 +453,8 @@ public sealed class RepoPolicies
         return _profiles.Any(p => p.Repos.Any(repo => BareName(repo) == bare));
     }
 
-    /// <summary>The GitHub owners the repo keyed <paramref name="key"/> may live under.</summary>
-    public IReadOnlyList<string> AllowedOwners(string key) => Resolve(key, layer => layer.AllowedOwners, identity: true) ?? ["rtkelly13", "rtkelly-labs"];
+    /// <summary>The GitHub owners the repo keyed <paramref name="key"/> may live under; empty when none are configured.</summary>
+    public IReadOnlyList<string> AllowedOwners(string key) => Resolve(key, layer => layer.AllowedOwners, identity: true) ?? [];
 
     /// <summary>The owner the repo keyed <paramref name="key"/> is expected under, or null when none is configured.</summary>
     public string? ExpectedOwner(string key) => Resolve(key, layer => layer.ExpectedOwner, identity: true) is { Length: > 0 } owner ? owner : null;

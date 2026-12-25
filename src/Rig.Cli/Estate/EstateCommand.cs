@@ -28,7 +28,7 @@ internal sealed record EstateHost(
     public string PersonalDir => Rig.Core.Roots.CodeRoot.Personal(CodeRoot);
 
     /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
-    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(Rig.Core.Workspace.ManagedProjects.FileName);
+    public string? ManagedProjectsOverlayFile => Rig.Core.Workspace.ManagedProjects.OverlayFile(Overlay, ManagedProjectsFile);
 
     /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
     public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));

@@ -198,7 +198,7 @@ public sealed partial class UrlOwners(IReadOnlyList<PortClaim> ports, IReadOnlyL
     }
 
     private static IReadOnlyList<JsonObject> AllProjects(string path, string? overlayPath) =>
-        OverlayRegistry.Read(overlayPath).OverActive([.. Projects(path)], project => Text(project, "name"), entry => entry.Json);
+        OverlayRegistry.Read(overlayPath).OverActive(OverlayRegistry.Declared<JsonObject>(path, overlayPath, () => [.. Projects(path)]), project => Text(project, "name"), entry => entry.Json);
 
     private static IEnumerable<JsonObject> Projects(string path)
     {

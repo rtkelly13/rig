@@ -366,6 +366,15 @@ public sealed class GovernanceResourcesTests : IDisposable
         Assert.Equal((status, status == "ALIGNED", message), (inspection.Status, inspection.IsAligned, inspection.Message));
     }
 
+    [Fact]
+    public void With_no_owners_configured_no_repo_may_be_governed()
+    {
+        var inspection = RepoOwners.Inspect(RepoPolicies.Empty, "acme/widget");
+
+        Assert.Equal(("UNKNOWN_OWNER", false), (inspection.Status, inspection.IsAligned));
+        Assert.Contains("No allowed_owners are configured", inspection.Message, StringComparison.Ordinal);
+    }
+
     private static RepoPolicies Owners => RepoPolicies.Parse(
         JsonNode.Parse("""
             {

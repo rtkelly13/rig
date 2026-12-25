@@ -121,8 +121,18 @@ public sealed class GovernanceCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sweep_with_no_owners_configured_fails_instead_of_finding_nothing()
+    {
+        var (code, output) = await RunAsync(_root.Path, "--remote");
+
+        Assert.Equal((1, string.Empty), (code, output));
+        Assert.Empty(_proc.Requests);
+    }
+
+    [Fact]
     public async Task Remote_alone_sweeps_github_without_touching_a_checkout()
     {
+        await OwnersAsync();
         _ = _proc.Answer(Listing(("rtkelly13/docs", false), ("rtkelly13/old", true)), "gh", "repo", "list", "rtkelly13");
         _ = _proc.Answer(Listing(), "gh", "repo", "list", "rtkelly-labs");
         _ = _proc.Answer(TreeOf("CLAUDE.md"), "gh", "api");
@@ -140,6 +150,7 @@ public sealed class GovernanceCommandTests : IDisposable
     [Fact]
     public async Task Archived_findings_alone_pass_and_an_unread_owner_fails()
     {
+        await OwnersAsync();
         _ = _proc.Answer(Listing(("rtkelly13/old", true)), "gh", "repo", "list", "rtkelly13");
         _ = _proc.Answer(Listing(), "gh", "repo", "list", "rtkelly-labs");
         _ = _proc.Answer(TreeOf("CLAUDE.md"), "gh", "api");
@@ -156,6 +167,7 @@ public sealed class GovernanceCommandTests : IDisposable
     [Fact]
     public async Task A_clean_sweep_says_so()
     {
+        await OwnersAsync();
         _ = _proc.Answer(Listing(), "gh", "repo", "list");
         var repo = await RepoAsync("good");
 
@@ -226,6 +238,9 @@ public sealed class GovernanceCommandTests : IDisposable
 
         return repo;
     }
+
+    private Task OwnersAsync() =>
+        WriteAsync(Path.Join(Checkout, "config", RepoPolicies.FileName), """{"defaults": {"allowed_owners": ["rtkelly13", "rtkelly-labs"]}}""");
 
     private GovernanceHost Host(string cwd) => new(_root.Path, cwd, Checkout);
 

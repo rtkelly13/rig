@@ -23,7 +23,7 @@ namespace Rig.Cli.Workspace;
 internal sealed record WorkspaceHost(string PersonalDir, string ScopesFile, string Home, string ManagedProjectsFile, string MachineConfigFile, ConfigOverlay? Overlay = null)
 {
     /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
-    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(ManagedProjects.FileName);
+    public string? ManagedProjectsOverlayFile => ManagedProjects.OverlayFile(Overlay, ManagedProjectsFile);
 
     /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
     public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));

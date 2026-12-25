@@ -31,7 +31,7 @@ internal sealed record GovernanceHost(string CodeRoot, string Cwd, string Checko
     public string? PolicyOverlayFile => Overlay?.FileFor(RepoPolicies.FileName);
 
     /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
-    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(Rig.Core.Workspace.ManagedProjects.FileName);
+    public string? ManagedProjectsOverlayFile => Rig.Core.Workspace.ManagedProjects.OverlayFile(Overlay, Rig.Core.Workspace.ManagedProjects.RegistryFile(Checkout));
 
     /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
     public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));
@@ -117,6 +117,12 @@ internal sealed partial class GovernanceCommand(
     private async Task<int> AgentsAuditAsync(AuditOptions options, CancellationToken cancellationToken)
     {
         var policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
+        var owners = options.Remote ? policies.AllowedOwners(string.Empty) : [];
+        if (options.Remote && owners.Count == 0)
+        {
+            throw new InvalidDataException($"{host.PolicyOverlayFile ?? host.PolicyFile}: $.defaults.allowed_owners: missing, so there is no account to sweep on GitHub");
+        }
+
         var scopes = host.Scopes();
         var git = new Git(proc, host.CodeRoot);
         var audit = new AgentsMdAudit(git, time);
@@ -133,7 +139,7 @@ internal sealed partial class GovernanceCommand(
         }
 
         var sweep = options.Remote
-            ? await new RemoteAgentFiles(proc).SweepAsync(policies.AllowedOwners(string.Empty), policies.IsRegistered, cancellationToken).ConfigureAwait(false)
+            ? await new RemoteAgentFiles(proc).SweepAsync(owners, policies.IsRegistered, cancellationToken).ConfigureAwait(false)
             : RemoteSweep.None;
 
         if (options.Json)
