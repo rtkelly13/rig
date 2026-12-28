@@ -141,6 +141,19 @@ public sealed class GovernanceConventionsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Enforce_refuses_a_merge_queue_its_checks_never_report_to()
+    {
+        Checkout();
+        Policy("""{"defaults": {"expected_owner": "acme", "allowed_owners": ["acme"], "required_checks": ["ci"], "merge_queue": true}}""");
+
+        var (_, output) = await RunAsync("enforce", Repo, "--dry-run");
+
+        Assert.Contains("✗ acme/widget: refusing to set the merge queue — required checks ['ci']: no merge_group workflow declares them", output, StringComparison.Ordinal);
+        Assert.Contains(" blocked_merge_queue ", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(_api.Calls, c => c.Route.Contains("rulesets", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_dry_run_lists_ruleset_drift_and_writes_nothing()
     {
         Checkout();

@@ -223,6 +223,12 @@ internal sealed partial class GovernanceCommand
             return new("blocked_stale_check_names", []);
         }
 
+        if (RulesetResource.MergeQueueRefusal(target, slug, policies) is { } refusal)
+        {
+            await output.WriteLineAsync($"✗ {slug}: refusing to set the merge queue — {refusal}", cancellationToken).ConfigureAwait(false);
+            return new("blocked_merge_queue", []);
+        }
+
         return await conventions.AlignRulesetAsync(slug, dryRun, cancellationToken).ConfigureAwait(false);
     }
 

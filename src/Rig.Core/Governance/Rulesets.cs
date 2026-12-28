@@ -163,6 +163,18 @@ public sealed record RulesetShape(
         "require_extra_approval_for_unattributed_changes",
     ];
 
+    // Compared on the merge_queue rule alone, so the other rules' declarations read as they always have.
+    private static readonly string[] QueueParameters =
+    [
+        "merge_method",
+        "grouping_strategy",
+        "max_entries_to_build",
+        "min_entries_to_merge",
+        "max_entries_to_merge",
+        "min_entries_to_merge_wait_minutes",
+        "check_response_timeout_minutes",
+    ];
+
     /// <summary>
     /// A ruleset's shape from its JSON; null when it is not one. Each rule's declaration is the quoted form of its
     /// sorted check contexts and declared parameters, or empty when it has no parameters, so it reads the same as before.
@@ -205,13 +217,18 @@ public sealed record RulesetShape(
 
         foreach (var rule in ruleset["rules"] as JsonArray ?? [])
         {
-            if (rule is not JsonObject body || Declaration(body["parameters"]) is not { } declared)
+            if (rule is not JsonObject body)
+            {
+                return null;
+            }
+
+            var type = GitHubCalls.Str(body, "type") ?? string.Empty;
+            if ((type == "merge_queue" ? QueueDeclaration(body["parameters"]) : Declaration(body["parameters"])) is not { } declared)
             {
                 return null;
             }
 
             // A repeated type keeps its first place and its last declaration.
-            var type = GitHubCalls.Str(body, "type") ?? string.Empty;
             var at = rules.FindIndex(r => r.Key == type);
             if (at < 0)
             {
@@ -279,6 +296,14 @@ public sealed record RulesetShape(
         _ => null,
     };
 
+    // `name=value` for each queue parameter, null when they are not readable.
+    private static string? QueueDeclaration(JsonNode? parameters) => parameters switch
+    {
+        null => string.Empty,
+        JsonObject declared => "(" + string.Join(", ", QueueParameters.Select(name => $"{name}={declared[name]?.ToJsonString() ?? "None"}")) + ")",
+        _ => null,
+    };
+
     // `repr((checks, *params))`, "" when the rule has no parameters, null when they are not readable.
     private static string? Declaration(JsonNode? parameters)
     {
@@ -323,7 +348,11 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
     /// <inheritdoc />
     public override string Name => "ruleset";
 
-    /// <summary>The ruleset <paramref name="repo"/> should carry, covering its own default branch.</summary>
+    /// <summary>
+    /// The ruleset <paramref name="repo"/> should carry, covering its own default branch. With <c>merge_queue</c> on, the
+    /// queue tests each PR on top of the latest base, so the up-to-date rule goes off in the same write: apart, the two
+    /// either let green PRs break the base together or make every PR re-run CI for nothing.
+    /// </summary>
     public static JsonObject Payload(RepoPolicies policies, string repo)
     {
         ArgumentNullException.ThrowIfNull(policies);
@@ -350,6 +379,7 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
             },
         };
 
+        var queue = policies.MergeQueue(repo);
         if (policies.RequiredChecks(repo) is { Count: > 0 } checks)
         {
             rules.Add(new JsonObject
@@ -357,8 +387,26 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
                 ["type"] = "required_status_checks",
                 ["parameters"] = new JsonObject
                 {
-                    ["strict_required_status_checks_policy"] = true,
+                    ["strict_required_status_checks_policy"] = !queue,
                     ["required_status_checks"] = new JsonArray([.. checks.Select(JsonNode (c) => new JsonObject { ["context"] = c })]),
+                },
+            });
+        }
+
+        if (queue)
+        {
+            rules.Add(new JsonObject
+            {
+                ["type"] = "merge_queue",
+                ["parameters"] = new JsonObject
+                {
+                    ["merge_method"] = "SQUASH",
+                    ["grouping_strategy"] = "ALLGREEN",
+                    ["max_entries_to_build"] = 5,
+                    ["min_entries_to_merge"] = 1,
+                    ["max_entries_to_merge"] = 5,
+                    ["min_entries_to_merge_wait_minutes"] = 1,
+                    ["check_response_timeout_minutes"] = 60,
                 },
             });
         }
@@ -387,7 +435,7 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
         var required = policies.RequiredChecks(repo);
         if (required.Count == 0)
         {
-            return null;
+            return MergeQueueRefusal(repoPath, repo, policies);
         }
 
         var declared = CheckNames.DiscoverPrCheckNames(repoPath);
@@ -399,6 +447,31 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
         var missing = required.Where(name => !declared.ContainsKey(name)).ToList();
         return missing.Count > 0
             ? $"required checks {QuotedText.List(missing)}: no pull_request job declares them (declared: {QuotedText.List(declared.Keys.Order(StringComparer.Ordinal))})"
+            : MergeQueueRefusal(repoPath, repo, policies);
+    }
+
+    /// <summary>
+    /// Why the declared merge queue must not be written, or null (also when none is declared): with no required check it
+    /// tests nothing, and one that no <c>merge_group</c> workflow reports leaves every queued PR waiting until it is dropped.
+    /// </summary>
+    public static string? MergeQueueRefusal(string repoPath, string repo, RepoPolicies policies)
+    {
+        ArgumentNullException.ThrowIfNull(policies);
+        if (!policies.MergeQueue(repo))
+        {
+            return null;
+        }
+
+        var required = policies.RequiredChecks(repo);
+        if (required.Count == 0)
+        {
+            return "merge_queue is on but no required_checks are registered, so the queue would test nothing";
+        }
+
+        var declared = CheckNames.DiscoverMergeGroupCheckNames(repoPath);
+        var missing = required.Where(name => !declared.ContainsKey(name)).ToList();
+        return missing.Count > 0
+            ? $"required checks {QuotedText.List(missing)}: no merge_group workflow declares them, so the merge queue would wait for them until it times out"
             : null;
     }
 

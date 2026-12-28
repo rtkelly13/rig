@@ -71,6 +71,26 @@ corrected on its next run, and the first sight of that should be a list, not a s
 `enforce` applies the ruleset together with the rest (repo settings, local files); there is no
 ruleset-only command. Point it at one repo (`enforce <path> --dry-run`) to limit what it touches.
 
+## Merge queue
+
+`"merge_queue": true` in a repo's policy adds the `merge_queue` rule and turns
+`strict_required_status_checks_policy` ("require branches to be up to date") off, in one write. Without it
+the ruleset has no queue and the up-to-date rule is on. There is no way to declare one without the other:
+
+- **Up-to-date off, no queue:** two green PRs can break `main` together.
+- **Up-to-date on, with a queue:** every merge sends the other PRs back through CI, which the queue exists to avoid.
+
+The queue squashes, builds up to five entries at once and drops a PR whose checks have not reported in
+60 minutes. Every parameter is declared, and `plan` and `enforce` compare them like the other rules.
+
+**A queue turned on in GitHub's settings alone does not last.** It is an undeclared rule, so the next
+`plan --apply` or `enforce` removes it and turns the up-to-date rule back on. Declare it here instead. A
+machine with an older rig, which does not know the key, removes it too: update rig there first.
+
+A queue is refused, never written, when a required check has no workflow triggered by `merge_group`, or
+when the repo registers no required checks. The trigger is read from the checkout, so merge the workflow
+change first.
+
 ## Review threads must be resolved before merge
 
 The managed ruleset sets `required_review_thread_resolution: true` on its `pull_request` rule, so a

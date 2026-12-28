@@ -143,6 +143,9 @@ public record PolicyLayerConfig
     /// <summary>The status checks a pull request must pass.</summary>
     public IReadOnlyList<string>? RequiredChecks { get; init; }
 
+    /// <summary>Whether pull requests land through GitHub's merge queue.</summary>
+    public bool? MergeQueue { get; init; }
+
     /// <summary>GitHub Pages settings.</summary>
     public PagesConfig? Pages { get; init; }
 
