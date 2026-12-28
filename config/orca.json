@@ -176,6 +176,13 @@
       "worktree_base_path": "temp",
       "color": "#7c3aed",
       "icon": "emoji:🎯"
+    },
+    "estate-memory": {
+      "path": "~/code/rtkelly-labs/estate-memory",
+      "external_worktree_visibility": "hide",
+      "base_ref": "origin/main",
+      "color": "#0f766e",
+      "icon": "Database"
     }
   }
 }
