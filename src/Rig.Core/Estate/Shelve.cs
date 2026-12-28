@@ -1050,8 +1050,8 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
             Environment.CurrentDirectory = plan.Clone; // Windows will not delete a process's cwd.
         }
 
-        var orcaId = await FindOrcaWorktreeIdAsync(plan.Path).ConfigureAwait(false);
-        var orcaRemoved = orcaId is not null && await TryRemoveThroughOrcaAsync(orcaId, force).ConfigureAwait(false);
+        var orcaId = orca is null ? null : await FindOrcaWorktreeIdAsync(orca, plan.Path).ConfigureAwait(false);
+        var orcaRemoved = orca is not null && orcaId is not null && await RemoveThroughOrcaAsync(orca, orcaId, force).ConfigureAwait(false);
         var detail = new StringBuilder();
         if (orcaRemoved && !Exists(plan.Path))
         {
@@ -1086,9 +1086,9 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
                 detail.Append(SweepLinkSkeleton(plan.Path));
             }
 
-            if (orcaId is not null && !orcaRemoved)
+            if (orca is not null && orcaId is not null && !orcaRemoved)
             {
-                orcaRemoved = await TryRemoveThroughOrcaAsync(orcaId, force: false).ConfigureAwait(false);
+                orcaRemoved = await RemoveThroughOrcaAsync(orca, orcaId, force: false).ConfigureAwait(false);
             }
 
             if (orcaRemoved)
@@ -1108,49 +1108,25 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
         return new ShelfStep(true, detail.ToString());
     }
 
-    private async Task<string?> FindOrcaWorktreeIdAsync(string path)
+    private static async Task<string?> FindOrcaWorktreeIdAsync(OrcaRuntime runtime, string path)
     {
-        if (orca is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            var target = PathResolution.Resolve(path);
-            var trees = await orca.WorktreesAsync().ConfigureAwait(false);
-            var match = trees.FirstOrDefault(tree =>
-                !tree.IsMain
-                && (PathResolution.Same(tree.Path, path) || PathResolution.Same(PathResolution.Resolve(tree.Path), target)));
-            return match?.Id;
-        }
-        catch (OrcaUnavailableException)
-        {
-            return null;
-        }
+        var target = PathResolution.Resolve(path);
+        var trees = await runtime.WorktreesAsync().ConfigureAwait(false);
+        var match = trees.FirstOrDefault(tree =>
+            !tree.IsMain
+            && (PathResolution.Same(tree.Path, path) || PathResolution.Same(PathResolution.Resolve(tree.Path), target)));
+        return match?.Id;
     }
 
-    private async Task<bool> TryRemoveThroughOrcaAsync(string worktreeId, bool force)
+    private static async Task<bool> RemoveThroughOrcaAsync(OrcaRuntime runtime, string worktreeId, bool force)
     {
-        if (orca is null)
+        if (await runtime.RemoveWorktreeAsync(worktreeId, force).ConfigureAwait(false))
         {
-            return false;
+            return true;
         }
 
-        try
-        {
-            if (await orca.RemoveWorktreeAsync(worktreeId, force).ConfigureAwait(false))
-            {
-                return true;
-            }
-
-            var remaining = await orca.WorktreesAsync().ConfigureAwait(false);
-            return !remaining.Any(tree => string.Equals(tree.Id, worktreeId, StringComparison.Ordinal));
-        }
-        catch (OrcaUnavailableException)
-        {
-            return false;
-        }
+        var remaining = await runtime.WorktreesAsync().ConfigureAwait(false);
+        return !remaining.Any(tree => string.Equals(tree.Id, worktreeId, StringComparison.Ordinal));
     }
 
     // Appends the result to the ledger. The ref and its trailers are the record; the ledger is a convenience.

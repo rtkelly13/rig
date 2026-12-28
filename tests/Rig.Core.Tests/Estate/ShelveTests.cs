@@ -1167,7 +1167,7 @@ public sealed class ShelveTests : IDisposable
     }
 
     [Fact]
-    public async Task A_shelved_worktree_falls_back_to_git_when_orca_is_unreachable()
+    public async Task A_shelved_worktree_escalates_when_orca_is_unreachable()
     {
         _ = await InitAsync();
         var path = await _fx.AddWorktreeAsync("orca-down");
@@ -1175,11 +1175,8 @@ public sealed class ShelveTests : IDisposable
         var plan = await _fx.PlanAsync(path);
         var down = new OrcaRuntime(FakeOrca.Transport, FakeOrca.Token, new FailingOrcaExchange());
 
-        var result = await _fx.Shelver(orca: down).ApplyAsync(plan);
-
-        Assert.Equal("shelved", result.Outcome);
-        Assert.False(Directory.Exists(path));
-        Assert.Contains("worktree removed,", result.Detail, StringComparison.Ordinal);
+        _ = await Assert.ThrowsAsync<OrcaUnavailableException>(() => _fx.Shelver(orca: down).ApplyAsync(plan));
+        await AssertStillThereAsync(path);
     }
 
     private sealed class FailingOrcaExchange : IOrcaExchange

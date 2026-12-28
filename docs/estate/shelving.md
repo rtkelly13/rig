@@ -22,9 +22,11 @@ worktrees were in that state. `estate shelve` resolves them:
    commits; the marker still goes only to the shelf.
 4. **Prove it, then remove.** `ls-remote` must report the pushed SHA and the
    commit must be on a remote-tracking ref. Only then is the worktree removed
-   (through Orca's `worktree.rm` when Orca is running and tracks it, falling
-   back to `git worktree remove` otherwise), and the branch is deleted only if
-   nothing on it is local-only.
+   (through Orca's `worktree.rm` when Orca's runtime metadata is present and
+   Orca tracks the worktree, or `git worktree remove` when Orca is not running
+   or does not track it; a broken or unreachable Orca runtime fails loudly
+   instead of being swallowed), and the branch is deleted only if nothing on it
+   is local-only.
 
 A plan carries `decision_needed`, and `shelve` exits 2, when a snapshot would
 silently lose or leak something: ignored files that do not regenerate (an

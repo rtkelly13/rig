@@ -94,21 +94,15 @@ internal sealed class ShelveCommand(
 
     private static string Name(string path) => Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
 
-    private OrcaRuntime? TryConnectOrca()
+    private OrcaRuntime? ConnectOrca()
     {
         if (orca is null)
         {
             return null;
         }
 
-        try
-        {
-            return OrcaRuntime.FromMetadata(orca.Locations.RuntimeMetadata(orca.Locations.EstateUserData()), orca.Exchange);
-        }
-        catch (OrcaUnavailableException)
-        {
-            return null;
-        }
+        var metadata = orca.Locations.RuntimeMetadata(orca.Locations.EstateUserData());
+        return File.Exists(metadata) ? OrcaRuntime.FromMetadata(metadata, orca.Exchange) : null;
     }
 
     private Command Shelve()
@@ -166,7 +160,7 @@ internal sealed class ShelveCommand(
             return await RefuseAsync(refusal, cancellationToken).ConfigureAwait(false);
         }
 
-        var shelver = new Shelver(git, new TreeRemoval(proc), time, Path.Join(host.Home, LedgerName), apply ? TryConnectOrca() : null);
+        var shelver = new Shelver(git, new TreeRemoval(proc), time, Path.Join(host.Home, LedgerName), apply ? ConnectOrca() : null);
         var busy = await Busy.SnapshotAsync(proc, cancellationToken).ConfigureAwait(false);
         var plans = new List<ShelvePlan>();
         foreach (var target in targets.Found)
@@ -500,14 +494,14 @@ internal sealed class ShelveCommand(
 
     private string Absolute(string path) => PathResolution.Resolve(Path.Combine(host.WorkingDirectory, host.ExpandHome(path)));
 
-    // origin could not say which shelves it holds: fail rather than act as if it holds none.
+    // origin could not say which shelves it holds, or Orca could not be reached: fail loudly rather than guessing.
     private async Task<int> GuardedAsync(Func<Task<int>> run, CancellationToken cancellationToken)
     {
         try
         {
             return await run().ConfigureAwait(false);
         }
-        catch (ShelfStoreException failure)
+        catch (Exception failure) when (failure is ShelfStoreException or OrcaUnavailableException)
         {
             await error.WriteLineAsync($"✗ {failure.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
