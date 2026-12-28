@@ -21,8 +21,10 @@ worktrees were in that state. `estate shelve` resolves them:
    `--to-upstream` also fast-forwards the branch's own upstream with the real
    commits; the marker still goes only to the shelf.
 4. **Prove it, then remove.** `ls-remote` must report the pushed SHA and the
-   commit must be on a remote-tracking ref. Only then does `git worktree remove`
-   run, and the branch is deleted only if nothing on it is local-only.
+   commit must be on a remote-tracking ref. Only then is the worktree removed
+   (through Orca's `worktree.rm` when Orca is running and tracks it, falling
+   back to `git worktree remove` otherwise), and the branch is deleted only if
+   nothing on it is local-only.
 
 A plan carries `decision_needed`, and `shelve` exits 2, when a snapshot would
 silently lose or leak something: ignored files that do not regenerate (an

@@ -335,6 +335,49 @@ public sealed class OrcaRuntimeTests : IDisposable
         await Assert.ThrowsAsync<ArgumentNullException>(() => runtime.UpdateRepoAsync("path", null!, Token));
     }
 
+    [Fact]
+    public async Task ActivityAsync_requests_high_limit_and_retries_with_total_count_when_truncated()
+    {
+        var ids = new Queue<string>(["r1", "r2"]);
+        var exchange = new ScriptedExchange(
+            """{"id": "r1", "ok": true, "result": {"truncated": true, "totalCount": 1250, "worktrees": []}}""",
+            """{"id": "r2", "ok": true, "result": {"truncated": false, "totalCount": 1250, "worktrees": [{"worktreeId": "w1", "agents": []}]}}""");
+        var runtime = new OrcaRuntime(new("unix", "/s"), "t", exchange, ids.Dequeue);
+
+        var activity = await runtime.ActivityAsync(Token);
+
+        Assert.Single(activity);
+        Assert.Equal("w1", activity[0].WorktreeId);
+        Assert.Equal(2, exchange.Requests.Count);
+        Assert.Contains($"\"limit\":{OrcaProjects.DefaultActivityLimit}", exchange.Requests[0].Request, StringComparison.Ordinal);
+        Assert.Contains("\"limit\":1250", exchange.Requests[1].Request, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"truncated": true, "worktrees": []}""")]
+    [InlineData("""{"truncated": true, "totalCount": 500, "worktrees": []}""")]
+    public async Task ActivityAsync_throws_when_truncated_without_a_larger_total_count(string result)
+    {
+        var runtime = Runtime(new ScriptedExchange(Answer(result)));
+
+        await Assert.ThrowsAsync<OrcaUnavailableException>(() => runtime.ActivityAsync(Token));
+    }
+
+    [Fact]
+    public async Task RemoveWorktreeAsync_passes_force_only_when_requested()
+    {
+        var ids = new Queue<string>(["r1", "r2"]);
+        var exchange = new ScriptedExchange(
+            """{"id": "r1", "ok": true, "result": {"removed": true}}""",
+            """{"id": "r2", "ok": true, "result": {"removed": true}}""");
+        var runtime = new OrcaRuntime(new("unix", "/s"), "t", exchange, ids.Dequeue);
+
+        Assert.True(await runtime.RemoveWorktreeAsync("w1", Token));
+        Assert.True(await runtime.RemoveWorktreeAsync("w2", force: true, Token));
+        Assert.DoesNotContain("\"force\"", exchange.Requests[0].Request, StringComparison.Ordinal);
+        Assert.Contains("\"force\":true", exchange.Requests[1].Request, StringComparison.Ordinal);
+    }
+
     private sealed class ScriptedExchange(params string[] lines) : IOrcaExchange
     {
         private int _calls;

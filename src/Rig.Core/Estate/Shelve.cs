@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Rig.Core.Orca;
 using Rig.Core.Processes;
 using Rig.Core.Reconciliation;
 using Rig.Core.Roots;
@@ -206,7 +207,8 @@ public sealed record ShelveTarget(
 /// <param name="removal">Finishes a removal git stopped part-way through.</param>
 /// <param name="clock">Stamps the marker and the ledger.</param>
 /// <param name="ledger">The JSONL file each removal is appended to; null keeps none.</param>
-public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider clock, string? ledger)
+/// <param name="orca">Optional running Orca runtime; when present, Orca-registered worktrees are removed through Orca so terminals close and the sidebar stays clean.</param>
+public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider clock, string? ledger, OrcaRuntime? orca = null)
     : IReconciler<ShelveTarget, ShelvePlan, ShelveResult>
 {
     /// <summary>Remove only: nothing here is missing from a remote.</summary>
@@ -1039,7 +1041,7 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
         return fresh.Count > 0 ? $"new ignored path(s) since planning: {string.Join(", ", fresh.Take(5))}" : string.Empty;
     }
 
-    // Removes the worktree, then its branch if nothing on it is local-only.
+    // Removes the worktree (through Orca when Orca tracks it), then its branch if nothing on it is local-only.
     private async Task<ShelfStep> RemoveAsync(ShelvePlan plan, bool force)
     {
         var target = PathResolution.Resolve(plan.Path);
@@ -1048,31 +1050,51 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
             Environment.CurrentDirectory = plan.Clone; // Windows will not delete a process's cwd.
         }
 
-        IReadOnlyList<string> args = force ? ["worktree", "remove", "--force", plan.Path] : ["worktree", "remove", plan.Path];
-        var removed = await _store.RunAsync(plan.Clone, args).ConfigureAwait(false);
-        var detail = new StringBuilder("worktree removed");
-        if (!removed.Ok)
+        var orcaId = await FindOrcaWorktreeIdAsync(plan.Path).ConfigureAwait(false);
+        var orcaRemoved = orcaId is not null && await TryRemoveThroughOrcaAsync(orcaId, force).ConfigureAwait(false);
+        var detail = new StringBuilder();
+        if (orcaRemoved && !Exists(plan.Path))
         {
-            if (!await AbandonedPartWayAsync(plan).ConfigureAwait(false))
-            {
-                return new ShelfStep(false, $"worktree remove: {removed.Detail}");
-            }
-
-            try
-            {
-                await removal.RemoveAsync(plan.Path).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                return new ShelfStep(false, $"worktree remove: {removed.Detail}; finishing the delete: {error.Message}");
-            }
-
-            detail.Clear().Append("worktree removed (finished after git stopped part-way)");
+            detail.Append("worktree removed through Orca");
         }
-
-        if (Exists(plan.Path))
+        else
         {
-            detail.Append(SweepLinkSkeleton(plan.Path));
+            IReadOnlyList<string> args = force ? ["worktree", "remove", "--force", plan.Path] : ["worktree", "remove", plan.Path];
+            var removed = await _store.RunAsync(plan.Clone, args).ConfigureAwait(false);
+            detail.Append("worktree removed");
+            if (!removed.Ok)
+            {
+                if (!await AbandonedPartWayAsync(plan).ConfigureAwait(false))
+                {
+                    return new ShelfStep(false, $"worktree remove: {removed.Detail}");
+                }
+
+                try
+                {
+                    await removal.RemoveAsync(plan.Path).ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    return new ShelfStep(false, $"worktree remove: {removed.Detail}; finishing the delete: {error.Message}");
+                }
+
+                detail.Clear().Append("worktree removed (finished after git stopped part-way)");
+            }
+
+            if (Exists(plan.Path))
+            {
+                detail.Append(SweepLinkSkeleton(plan.Path));
+            }
+
+            if (orcaId is not null && !orcaRemoved)
+            {
+                orcaRemoved = await TryRemoveThroughOrcaAsync(orcaId, force: false).ConfigureAwait(false);
+            }
+
+            if (orcaRemoved)
+            {
+                detail.Append(" (removed from Orca)");
+            }
         }
 
         if (plan.Branch.Length > 0)
@@ -1084,6 +1106,51 @@ public sealed partial class Shelver(Git git, TreeRemoval removal, TimeProvider c
         }
 
         return new ShelfStep(true, detail.ToString());
+    }
+
+    private async Task<string?> FindOrcaWorktreeIdAsync(string path)
+    {
+        if (orca is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var target = PathResolution.Resolve(path);
+            var trees = await orca.WorktreesAsync().ConfigureAwait(false);
+            var match = trees.FirstOrDefault(tree =>
+                !tree.IsMain
+                && (PathResolution.Same(tree.Path, path) || PathResolution.Same(PathResolution.Resolve(tree.Path), target)));
+            return match?.Id;
+        }
+        catch (OrcaUnavailableException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<bool> TryRemoveThroughOrcaAsync(string worktreeId, bool force)
+    {
+        if (orca is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (await orca.RemoveWorktreeAsync(worktreeId, force).ConfigureAwait(false))
+            {
+                return true;
+            }
+
+            var remaining = await orca.WorktreesAsync().ConfigureAwait(false);
+            return !remaining.Any(tree => string.Equals(tree.Id, worktreeId, StringComparison.Ordinal));
+        }
+        catch (OrcaUnavailableException)
+        {
+            return false;
+        }
     }
 
     // Appends the result to the ledger. The ref and its trailers are the record; the ledger is a convenience.

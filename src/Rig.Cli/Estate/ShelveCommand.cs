@@ -3,7 +3,9 @@ using System.CommandLine;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Rig.Cli.Rendering;
+using Rig.Cli.Workspace;
 using Rig.Core.Estate;
+using Rig.Core.Orca;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Text;
@@ -25,6 +27,7 @@ namespace Rig.Cli.Estate;
 /// <param name="oneClone">The clone <c>--repo</c> names, or the one holding the working directory.</param>
 /// <param name="output">Where reports go.</param>
 /// <param name="error">Where progress and refusals go, so <c>--json</c> stays clean.</param>
+/// <param name="orca">Optional Orca host; when running, <c>shelve --apply</c> removes Orca-registered worktrees through Orca.</param>
 internal sealed class ShelveCommand(
     EstateHost host,
     Git git,
@@ -35,7 +38,8 @@ internal sealed class ShelveCommand(
     Func<string?, string> codeRoot,
     Func<string?, Task<string>> oneClone,
     TextWriter output,
-    TextWriter error)
+    TextWriter error,
+    OrcaHost? orca = null)
 {
     /// <summary>The ledger file under the home folder: one JSON line per removal.</summary>
     public const string LedgerName = ".estate-shelved.jsonl";
@@ -89,6 +93,23 @@ internal sealed class ShelveCommand(
         reference.StartsWith("refs/heads/", StringComparison.Ordinal) ? reference["refs/heads/".Length..] : reference;
 
     private static string Name(string path) => Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
+
+    private OrcaRuntime? TryConnectOrca()
+    {
+        if (orca is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return OrcaRuntime.FromMetadata(orca.Locations.RuntimeMetadata(orca.Locations.EstateUserData()), orca.Exchange);
+        }
+        catch (OrcaUnavailableException)
+        {
+            return null;
+        }
+    }
 
     private Command Shelve()
     {
@@ -145,7 +166,7 @@ internal sealed class ShelveCommand(
             return await RefuseAsync(refusal, cancellationToken).ConfigureAwait(false);
         }
 
-        var shelver = new Shelver(git, new TreeRemoval(proc), time, Path.Join(host.Home, LedgerName));
+        var shelver = new Shelver(git, new TreeRemoval(proc), time, Path.Join(host.Home, LedgerName), apply ? TryConnectOrca() : null);
         var busy = await Busy.SnapshotAsync(proc, cancellationToken).ConfigureAwait(false);
         var plans = new List<ShelvePlan>();
         foreach (var target in targets.Found)

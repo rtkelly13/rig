@@ -100,4 +100,35 @@ public sealed class JobsSiteTests : IDisposable
         Assert.Equal(UserPlan, JobsSite.Locate(Path.Join(AppData, "runtime-old", "abc"), AppData, UserPlan, Personal).Plan);
         Assert.Equal(UserPlan, JobsSite.Locate(Path.Join(AppData, JobsSite.RuntimeFolder), AppData, UserPlan, Personal).Plan);
     }
+
+    [Theory]
+    [InlineData("personal/rig/temp/rig/mac-background-jobs")]
+    [InlineData("personal/.worktrees/rig/tropicbird")]
+    public void A_runtime_copy_installed_from_a_worktree_resolves_the_marked_code_root_above_it(string relativeWorktree)
+    {
+        var runtime = Path.Join(AppData, JobsSite.RuntimeFolder);
+        Directory.CreateDirectory(runtime);
+        var markedRoot = Path.Join(_temp.Path, "elsewhere");
+        Directory.CreateDirectory(Path.Join(markedRoot, "personal"));
+        File.WriteAllText(Path.Join(markedRoot, "AGENTS.md"), "# Estate\n");
+        var worktree = Path.Join(markedRoot, relativeWorktree);
+        File.WriteAllText(Path.Join(runtime, "state.json"), $"{{\"current\": \"abc\", \"previous\": null, \"repo\": {System.Text.Json.JsonSerializer.Serialize(worktree)}}}");
+
+        var site = JobsSite.Locate(Path.Join(runtime, "abc123def456"), AppData, UserPlan, Personal);
+
+        Assert.Equal(Path.Join(markedRoot, "personal"), site.PersonalRoot);
+    }
+
+    [Fact]
+    public void A_runtime_copy_installed_from_an_unmarked_worktree_falls_back_to_personal_root()
+    {
+        var runtime = Path.Join(AppData, JobsSite.RuntimeFolder);
+        Directory.CreateDirectory(runtime);
+        var orcaWorktree = Path.Join(_temp.Path, "orca", "workspaces", "rig", "tropicbird");
+        File.WriteAllText(Path.Join(runtime, "state.json"), $"{{\"current\": \"abc\", \"previous\": null, \"repo\": {System.Text.Json.JsonSerializer.Serialize(orcaWorktree)}}}");
+
+        var site = JobsSite.Locate(Path.Join(runtime, "abc123def456"), AppData, UserPlan, Personal);
+
+        Assert.Equal(Personal, site.PersonalRoot);
+    }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rig.Core.Roots;
 
 namespace Rig.Core.Jobs;
 
@@ -75,8 +76,31 @@ public sealed record JobsSite(string Plan, string PersonalRoot, IReadOnlyDiction
             [TraceHomeVariable] = Path.Join(appData, "traces"),
         };
         var source = SourceRepo(Path.Join(runtime, "state.json"));
-        var root = source is null ? personalRoot : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(source)) ?? personalRoot;
+        var root = ResolvePersonalRoot(source, personalRoot);
         return new JobsSite(plan, root, environment);
+    }
+
+    // A runtime copy installed from a main checkout (<codeRoot>/personal/rig) sits directly under personal/;
+    // one installed from a worktree (<codeRoot>/personal/.worktrees/rig/<name> or <codeRoot>/personal/rig/temp/rig/<name>)
+    // sits deeper under the code root (or outside it in ~/orca/workspaces). Resolve through CodeRoot before falling back.
+    private static string ResolvePersonalRoot(string? source, string fallback)
+    {
+        if (source is null)
+        {
+            return fallback;
+        }
+
+        if (CodeRoot.FromCheckout(source) is { } fromCheckout)
+        {
+            return CodeRoot.Personal(fromCheckout);
+        }
+
+        if (CodeRoot.Find(source) is { } found)
+        {
+            return CodeRoot.Personal(found);
+        }
+
+        return fallback;
     }
 
     // Path.GetRelativePath compares as the file system does: without case on Windows and macOS.

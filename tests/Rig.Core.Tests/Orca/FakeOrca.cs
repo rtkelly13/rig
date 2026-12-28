@@ -59,6 +59,9 @@ public sealed class FakeOrca : IOrcaExchange
     /// <summary>Worktree ids whose removal Orca accepts but does not finish: it answers <c>removed: false</c> and keeps listing them.</summary>
     public HashSet<string> Stuck { get; } = [];
 
+    /// <summary>Optional hook invoked when <c>worktree.rm</c> removes a non-stuck worktree: <c>(worktreeId, force)</c>.</summary>
+    public Action<string, bool>? OnWorktreeRemove { get; set; }
+
     /// <summary>A client for this fake.</summary>
     public OrcaRuntime Runtime() => new(Listening, Token, this);
 
@@ -139,6 +142,8 @@ public sealed class FakeOrca : IOrcaExchange
                     var done = !Stuck.Contains(id);
                     if (done)
                     {
+                        var force = (bool?)parameters["force"] == true;
+                        OnWorktreeRemove?.Invoke(id, force);
                         _ = Worktrees.RemoveAll(w => (string?)w["id"] == id);
                     }
 
