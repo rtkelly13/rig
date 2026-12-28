@@ -274,6 +274,19 @@ public sealed class GovernancePlanTests : IDisposable
         Assert.Empty(Writes(live));
     }
 
+    [Theory]
+    [InlineData("ci.yml", "    uses: ./.github/workflows/called.yml")]
+    [InlineData("ci.yxml", "    runs-on: ubuntu-latest")]
+    public async Task A_check_the_merge_group_never_reports_does_not_count_for_the_queue(string file, string job)
+    {
+        var path = _dir.File($"unreported/.github/workflows/{file}");
+        await File.WriteAllTextAsync(path, $"on: [pull_request, merge_group]\njobs:\n  lint:\n{job}\n", Token);
+
+        var refusal = RulesetResource.MergeQueueRefusal(Path.Join(_dir.Path, "unreported"), Slug, Policy(["lint"], QueueOn));
+
+        Assert.StartsWith("required checks ['lint']: no merge_group workflow declares them", refusal, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Unserved_rulesets_on_a_private_repo_are_a_note_not_drift()
     {
