@@ -70,6 +70,11 @@ together with the default branch from `expected_base_branch`:
 A key left out takes the value shown. `allow_auto_merge` is not drift on a private repo:
 GitHub ignores it there on Free plans.
 
+### `merge_queue`
+
+`true` lands the repo's pull requests through GitHub's merge queue; absent or `false` means no queue. It is
+one switch for two rules: see [rulesets.md](rulesets.md#merge-queue).
+
 ### `labels`
 
 The label taxonomy, a list of `{"name", "color", "description"}` (`color` is six hex digits,

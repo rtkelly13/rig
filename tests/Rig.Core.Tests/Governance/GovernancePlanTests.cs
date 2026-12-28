@@ -205,6 +205,75 @@ public sealed class GovernancePlanTests : IDisposable
         Assert.Equal([("PUT", $"repos/{Slug}/rulesets/7")], Writes(replaced));
     }
 
+    private const string QueueWorkflow = """
+        on: [pull_request, merge_group]
+        jobs:
+          lint:
+            runs-on: ubuntu-latest
+            steps:
+              - run: "true"
+        """;
+
+    private static JsonObject QueueOn => new() { ["merge_queue"] = true };
+
+    private async Task<RepoPlan> PlanQueueAsync(RepoPolicies policies, FakeGitHub api, string workflow, bool apply = false)
+    {
+        await File.WriteAllTextAsync(_dir.File("queued/.github/workflows/ci.yml"), workflow, Token);
+        return await GovernancePlan.PlanRepoAsync(policies, api, new(Path.Join(_dir.Path, "queued"), Slug), apply, cancellationToken: Token);
+    }
+
+    [Fact]
+    public async Task Turning_the_merge_queue_on_adds_it_and_drops_the_up_to_date_rule_in_one_write()
+    {
+        var api = Aligned(Policy(["lint"])).On("PUT", $"repos/{Slug}/rulesets/7", "{}");
+
+        var plan = await PlanQueueAsync(Policy(["lint"], QueueOn), api, QueueWorkflow, apply: true);
+
+        Assert.Equal(
+            "required_status_checks: live (['lint'], True, None, None, None, None, None, None) != declared (['lint'], False, None, None, None, None, None, None); missing rule merge_queue",
+            Assert.Single(plan.Changes).Detail);
+        var write = Assert.Single(api.Calls, c => c.Method != "GET");
+        Assert.Equal(("PUT", $"repos/{Slug}/rulesets/7"), (write.Method, write.Route));
+        var rules = JsonNode.Parse(write.Body!)!["rules"]!.AsArray();
+        Assert.False(Rule(rules, "required_status_checks")["strict_required_status_checks_policy"]!.GetValue<bool>());
+        Assert.Equal(
+            """{"merge_method":"SQUASH","grouping_strategy":"ALLGREEN","max_entries_to_build":5,"min_entries_to_merge":1,"max_entries_to_merge":5,"min_entries_to_merge_wait_minutes":1,"check_response_timeout_minutes":60}""",
+            Rule(rules, "merge_queue").ToJsonString());
+
+        static JsonNode Rule(JsonArray rules, string type) => rules.Single(r => r!["type"]!.GetValue<string>() == type)!["parameters"]!;
+    }
+
+    [Fact]
+    public async Task A_declared_merge_queue_is_aligned_and_a_changed_or_undeclared_one_is_drift()
+    {
+        var policies = Policy(["lint"], QueueOn);
+        Assert.Empty((await PlanQueueAsync(policies, Aligned(policies), QueueWorkflow)).Changes);
+
+        var live = RulesetResource.Payload(policies, Slug);
+        live["rules"]!.AsArray().Single(r => r!["type"]!.GetValue<string>() == "merge_queue")!["parameters"]!["max_entries_to_build"] = 2;
+        var changed = Aligned(policies).On("GET", $"repos/{Slug}/rulesets/7", live.ToJsonString());
+        Assert.Contains("max_entries_to_build=2", Assert.Single((await PlanQueueAsync(policies, changed, QueueWorkflow)).Changes).Detail, StringComparison.Ordinal);
+
+        var undeclared = Assert.Single((await PlanQueueAsync(Policy(["lint"]), Aligned(policies), QueueWorkflow)).Changes);
+        Assert.EndsWith("undeclared rule merge_queue", undeclared.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_merge_queue_whose_checks_cannot_report_is_refused_and_never_written()
+    {
+        var live = Aligned(Policy(["lint"]));
+        var untriggered = Assert.Single((await PlanQueueAsync(Policy(["lint"], QueueOn), live, Workflow, apply: true)).Changes);
+        Assert.Equal(
+            (Change.Refused, "required checks ['lint']: no merge_group workflow declares them, so the merge queue would wait for them until it times out"),
+            (untriggered.Kind, untriggered.Detail));
+
+        var untested = Assert.Single((await PlanQueueAsync(Policy([], QueueOn), live, QueueWorkflow, apply: true)).Changes);
+        Assert.Equal(
+            (Change.Refused, "merge_queue is on but no required_checks are registered, so the queue would test nothing"),
+            (untested.Kind, untested.Detail));
+        Assert.Empty(Writes(live));
+    }
+
     [Fact]
     public async Task Unserved_rulesets_on_a_private_repo_are_a_note_not_drift()
     {

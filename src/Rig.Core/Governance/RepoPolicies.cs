@@ -309,6 +309,9 @@ public sealed class RepoPolicies
     /// <summary>The required check names of the repo keyed <paramref name="key"/>; empty when none are registered.</summary>
     public IReadOnlyList<string> RequiredChecks(string key) => Resolve(key, layer => layer.RequiredChecks) ?? [];
 
+    /// <summary>Whether the repo keyed <paramref name="key"/> lands pull requests through a merge queue (<c>merge_queue</c>); off unless declared.</summary>
+    public bool MergeQueue(string key) => Resolve(key, layer => (object?)layer.MergeQueue) is true;
+
     /// <summary>The GitHub Pages policy of the repo keyed <paramref name="key"/>.</summary>
     public PagesPolicy Pages(string key) => Resolve(key, layer => layer.Pages) ?? PagesPolicy.Default;
 
@@ -617,6 +620,8 @@ public sealed class RepoPolicies
 
         public IReadOnlyList<string>? RequiredChecks { get; init; }
 
+        public bool? MergeQueue { get; init; }
+
         public PagesPolicy? Pages { get; init; }
 
         public string? CopyrightHolder { get; init; }
@@ -647,6 +652,7 @@ public sealed class RepoPolicies
                 Labels = LabelsOf(layer.Labels, source),
                 Environments = EnvironmentsOf(layer.Environments, source),
                 RequiredChecks = layer.RequiredChecks,
+                MergeQueue = layer.MergeQueue,
                 Pages = PagesOf(layer.Pages, source),
                 CopyrightHolder = layer.CopyrightHolder,
                 ContactEmail = layer.ContactEmail,

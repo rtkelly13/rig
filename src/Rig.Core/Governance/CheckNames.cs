@@ -225,10 +225,18 @@ public static partial class CheckNames
     /// job's <c>name:</c>, falling back to its id. A workflow's <c>env.STATUS_CONTEXT</c> counts too, as
     /// <c>"workflow file :: status"</c>: a commit status it posts. A file that does not parse is skipped, not fatal.
     /// </summary>
-    public static IReadOnlyDictionary<string, string> DiscoverPrCheckNames(string repoPath)
+    public static IReadOnlyDictionary<string, string> DiscoverPrCheckNames(string repoPath) => CheckNamesOn(repoPath, "pull_request");
+
+    /// <summary>
+    /// The same names for the workflows triggered by <c>merge_group</c>: what can report on a merge queue's commit. A
+    /// required check missing here never reports there, so the queue drops every PR when it times out.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> DiscoverMergeGroupCheckNames(string repoPath) => CheckNamesOn(repoPath, "merge_group");
+
+    private static Dictionary<string, string> CheckNamesOn(string repoPath, string trigger)
     {
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (fileName, workflow) in PrWorkflows(repoPath))
+        foreach (var (fileName, workflow) in WorkflowsOn(repoPath, trigger))
         {
             foreach (var job in Jobs(workflow))
             {
@@ -258,7 +266,7 @@ public static partial class CheckNames
     /// </remarks>
     public static IReadOnlyList<string> LsLintCheckNames(string repoPath) =>
     [
-        .. PrWorkflows(repoPath)
+        .. WorkflowsOn(repoPath, "pull_request")
             .SelectMany(pair => FailWithLsLint([.. Jobs(pair.Workflow)], LsLintScripts(repoPath)))
             .Distinct(StringComparer.Ordinal),
     ];
@@ -365,8 +373,8 @@ public static partial class CheckNames
             }
             : [];
 
-    // The workflows triggered by pull_request, by file name in ordinal order. Unreadable folders and files name none.
-    private static IEnumerable<(string FileName, YamlMap Workflow)> PrWorkflows(string repoPath)
+    // The workflows triggered by an event, by file name in ordinal order. Unreadable folders and files name none.
+    private static IEnumerable<(string FileName, YamlMap Workflow)> WorkflowsOn(string repoPath, string trigger)
     {
         var workflows = Path.Join(repoPath, ".github", "workflows");
         if (!Directory.Exists(workflows))
@@ -386,7 +394,7 @@ public static partial class CheckNames
 
         return files
             .Select(file => (FileName: Path.GetFileName(file), Workflow: Load(file)))
-            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Contains("pull_request"))
+            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Contains(trigger))
             .Select(pair => (pair.FileName, pair.Workflow!));
     }
 
