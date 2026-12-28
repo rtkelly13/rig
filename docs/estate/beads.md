@@ -22,8 +22,9 @@ also installs Dolt, which embedded mode uses.
 
 ```bash
 brew install beads
-git clone git@github.com:rtkelly-labs/estate-memory.git
-cd estate-memory
+mkdir -p ~/code/rtkelly-labs
+git clone git@github.com:rtkelly-labs/estate-memory.git ~/code/rtkelly-labs/estate-memory
+cd ~/code/rtkelly-labs/estate-memory
 bd bootstrap
 bd ready
 ```
@@ -38,9 +39,10 @@ running it.
 
 ## What the factory uses it for
 
-Workers take work with `bd ready`, `bd update <id> --claim`, and
-`bd close <id> --reason "..."`. Two clones can claim the same issue until the next sync, so
-push before leaving a machine.
+Workers run `bd dolt pull` before selecting work, then take it with `bd ready`,
+`bd update <id> --claim`, and `bd close <id> --reason "..."`. Push claims and closes promptly
+with `bd dolt push`; two clones can still claim the same issue simultaneously until the next
+sync.
 
 Scheduled chores use GitHub Agentic Workflows (`gh-aw`). The agent job stays read-only, and
 writes go out through its safe outputs as draft pull requests. Merge, approval, and
