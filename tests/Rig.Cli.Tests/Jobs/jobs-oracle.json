@@ -281,6 +281,25 @@
    "feature": null
   },
   {
+   "name": "explore-sync",
+   "description": "Bidirectionally sync exploration sources and visited URLs with the configured peer, if any.",
+   "argv": [
+    "/rig/.venv/bin/rig",
+    "explore",
+    "sync",
+    "--if-configured"
+   ],
+   "triggers": [
+    "tick"
+   ],
+   "cadence": "every-run",
+   "timeout_minutes": 2,
+   "requires": [],
+   "idle_minutes": 0,
+   "retry_exit_codes": [],
+   "feature": null
+  },
+  {
    "name": "worktree-reclaim",
    "description": "Remove merged worktrees across every work repo (`workspace worktree reclaim`).",
    "argv": [
@@ -369,6 +388,7 @@
   "otel-collector",
   "estate-prune-caches",
   "memory-sample",
+  "explore-sync",
   "estate-decisions"
  ],
  "state_writes": [

@@ -5,11 +5,13 @@ using Rig.Core.Text;
 namespace Rig.Core.Exploration;
 
 /// <summary>
-/// SQLite persistence for <c>exploration_sources</c> and <c>explored_urls</c> in <c>rig.db</c>.
-/// Every write is transactional and safe for concurrent CLI and web callers.
+/// SQLite persistence for <c>exploration_sources</c>, <c>explored_urls</c>, and <c>exploration_sync_state</c> in
+/// <c>rig.db</c>. Every write is transactional and safe for concurrent CLI and web callers.
 /// </summary>
 public sealed class ExplorationStore
 {
+    private const string SyncStateKey = "default";
+
     private readonly string _dbPath;
     private readonly TimeProvider _clock;
 
@@ -21,11 +23,11 @@ public sealed class ExplorationStore
         _clock = clock ?? TimeProvider.System;
     }
 
-    /// <summary>Lists configured exploration sources, optionally filtered by enabled state and/or due status.</summary>
+    /// <summary>Lists active exploration sources, optionally filtered by enabled state and/or due status.</summary>
     public IReadOnlyList<ExplorationSource> ListSources(bool? enabled = null, bool dueOnly = false)
     {
         using var connection = RigDatabase.Open(_dbPath, _clock);
-        var all = ReadSources(connection);
+        var all = ReadSources(connection, includeDeleted: false);
         var now = _clock.GetUtcNow();
         return
         [
@@ -35,7 +37,7 @@ public sealed class ExplorationStore
         ];
     }
 
-    /// <summary>Reads a single source by its <paramref name="id"/>, or null if absent.</summary>
+    /// <summary>Reads a single active source by its <paramref name="id"/>, or null if absent or tombstoned.</summary>
     public ExplorationSource? GetSource(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -43,8 +45,11 @@ public sealed class ExplorationStore
         return ReadSourceById(connection, id.Trim().ToLowerInvariant());
     }
 
-    /// <summary>Creates or updates an exploration source, normalizing its URL and validating its schedule.</summary>
-    /// <exception cref="ArgumentException">Any field is invalid or the URL belongs to another source id.</exception>
+    /// <summary>
+    /// Creates or updates an exploration source, normalizing its URL and validating its schedule.
+    /// If a tombstoned row with the same <c>id</c> exists, it is resurrected cleanly.
+    /// </summary>
+    /// <exception cref="ArgumentException">Any field is invalid or the URL belongs to another active source id.</exception>
     public ExplorationSource UpsertSource(ExplorationSourceInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -76,6 +81,7 @@ public sealed class ExplorationStore
             throw new ArgumentException($"A source with URL '{normalizedUrl}' already exists (id: {urlOwner}).", nameof(input));
         }
 
+        // Only active rows carry forward last_checked_at; resurrecting a tombstone starts fresh.
         var existing = ReadSourceById(connection, id, tx);
         var lastCheckedAt = existing?.LastCheckedAt;
         string? nextCheckAt;
@@ -99,11 +105,11 @@ public sealed class ExplorationStore
             command.CommandText = """
                 INSERT INTO exploration_sources (
                     id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                    enabled, topics, notes, last_checked_at, next_check_at, updated_at
+                    enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
                 )
                 VALUES (
                     $id, $name, $url, $kind, $cadence, $cron, $tz, $priority, $max_items,
-                    $enabled, $topics, $notes, $last_checked, $next_check, $updated_at
+                    $enabled, $topics, $notes, $last_checked, $next_check, $updated_at, NULL
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
@@ -117,8 +123,10 @@ public sealed class ExplorationStore
                     enabled = excluded.enabled,
                     topics = excluded.topics,
                     notes = excluded.notes,
+                    last_checked_at = excluded.last_checked_at,
                     next_check_at = excluded.next_check_at,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    deleted_at = NULL
                 """;
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$name", name);
@@ -143,7 +151,7 @@ public sealed class ExplorationStore
         return saved;
     }
 
-    /// <summary>Enables or disables a configured source, returning null when the id does not exist.</summary>
+    /// <summary>Enables or disables an active source, returning null when the id does not exist or is tombstoned.</summary>
     public ExplorationSource? SetSourceEnabled(string id, bool enabled)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -154,7 +162,7 @@ public sealed class ExplorationStore
         using (var command = connection.CreateCommand())
         {
             command.Transaction = tx;
-            command.CommandText = "UPDATE exploration_sources SET enabled = $enabled, updated_at = $updated_at WHERE id = $id";
+            command.CommandText = "UPDATE exploration_sources SET enabled = $enabled, updated_at = $updated_at WHERE id = $id AND deleted_at IS NULL";
             command.Parameters.AddWithValue("$enabled", enabled ? 1 : 0);
             command.Parameters.AddWithValue("$updated_at", nowIso);
             command.Parameters.AddWithValue("$id", normalizedId);
@@ -169,7 +177,7 @@ public sealed class ExplorationStore
         return updated;
     }
 
-    /// <summary>Clears <c>next_check_at</c> on a source so the next run picks it up immediately.</summary>
+    /// <summary>Clears <c>next_check_at</c> on an active source so the next run picks it up immediately.</summary>
     public ExplorationSource? ResetSourceDue(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -180,7 +188,7 @@ public sealed class ExplorationStore
         using (var command = connection.CreateCommand())
         {
             command.Transaction = tx;
-            command.CommandText = "UPDATE exploration_sources SET next_check_at = NULL, updated_at = $updated_at WHERE id = $id";
+            command.CommandText = "UPDATE exploration_sources SET next_check_at = NULL, updated_at = $updated_at WHERE id = $id AND deleted_at IS NULL";
             command.Parameters.AddWithValue("$updated_at", nowIso);
             command.Parameters.AddWithValue("$id", normalizedId);
             if (command.ExecuteNonQuery() == 0)
@@ -194,19 +202,21 @@ public sealed class ExplorationStore
         return updated;
     }
 
-    /// <summary>Deletes a source by id; returns true if a row was removed.</summary>
+    /// <summary>Tombstones an active source by id so deletes propagate across peer syncs; returns false if absent or already tombstoned.</summary>
     public bool DeleteSource(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
         using var connection = RigDatabase.Open(_dbPath, _clock);
         using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM exploration_sources WHERE id = $id";
+        command.CommandText = "UPDATE exploration_sources SET deleted_at = $now, updated_at = $now WHERE id = $id AND deleted_at IS NULL";
+        command.Parameters.AddWithValue("$now", nowIso);
         command.Parameters.AddWithValue("$id", id.Trim().ToLowerInvariant());
         return command.ExecuteNonQuery() > 0;
     }
 
     /// <summary>
-    /// Idempotently seeds exploration sources. Any row whose <c>id</c> or normalized <c>url</c> already exists
+    /// Idempotently seeds exploration sources. Any active row whose <c>id</c> or normalized <c>url</c> already exists
     /// is left untouched so user edits, custom URLs, and deactivations are never clobbered.
     /// </summary>
     public SeedResult SeedSources(IReadOnlyList<ExplorationSourceInput> entries)
@@ -235,17 +245,40 @@ public sealed class ExplorationStore
             var priority = ExplorationVocabulary.NormalizePriority(entry.Priority);
             var maxItems = ExplorationVocabulary.ValidateMaxItems(entry.MaxItems);
 
+            if (ReadSourceById(connection, id, tx) is not null
+                || FindSourceIdByUrl(connection, tx, normalizedUrl) is not null)
+            {
+                skipped++;
+                continue;
+            }
+
             using var command = connection.CreateCommand();
             command.Transaction = tx;
             command.CommandText = """
-                INSERT OR IGNORE INTO exploration_sources (
+                INSERT INTO exploration_sources (
                     id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                    enabled, topics, notes, last_checked_at, next_check_at, updated_at
+                    enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
                 )
                 VALUES (
                     $id, $name, $url, $kind, $cadence, $cron, $tz, $priority, $max_items,
-                    $enabled, $topics, $notes, NULL, NULL, $updated_at
+                    $enabled, $topics, $notes, NULL, NULL, $updated_at, NULL
                 )
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    url = excluded.url,
+                    kind = excluded.kind,
+                    cadence = excluded.cadence,
+                    schedule_cron = excluded.schedule_cron,
+                    timezone = excluded.timezone,
+                    priority = excluded.priority,
+                    max_items = excluded.max_items,
+                    enabled = excluded.enabled,
+                    topics = excluded.topics,
+                    notes = excluded.notes,
+                    last_checked_at = NULL,
+                    next_check_at = NULL,
+                    updated_at = excluded.updated_at,
+                    deleted_at = NULL
                 """;
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$name", name);
@@ -260,14 +293,8 @@ public sealed class ExplorationStore
             command.Parameters.AddWithValue("$topics", entry.Topics?.Trim() ?? string.Empty);
             command.Parameters.AddWithValue("$notes", entry.Notes?.Trim() ?? string.Empty);
             command.Parameters.AddWithValue("$updated_at", nowIso);
-            if (command.ExecuteNonQuery() > 0)
-            {
-                addedIds.Add(id);
-            }
-            else
-            {
-                skipped++;
-            }
+            command.ExecuteNonQuery();
+            addedIds.Add(id);
         }
 
         tx.Commit();
@@ -286,8 +313,8 @@ public sealed class ExplorationStore
 
     /// <summary>
     /// Records a visit to a URL in <c>explored_urls</c> (incrementing <c>visit_count</c> and preserving
-    /// <c>first_seen_at</c>). If <c>source_id</c> is provided or the URL matches a configured source, that source's
-    /// <c>last_checked_at</c> and <c>next_check_at</c> are updated in the same transaction.
+    /// <c>first_seen_at</c>). If <c>source_id</c> is provided or the URL matches an active configured source, that
+    /// source's <c>last_checked_at</c> and <c>next_check_at</c> are updated in the same transaction.
     /// </summary>
     public ExploredUrl RecordVisit(RecordVisitRequest request)
     {
@@ -329,11 +356,11 @@ public sealed class ExplorationStore
             command.CommandText = """
                 INSERT INTO explored_urls (
                     normalized_url, raw_url, host, source_id, recheck_policy, next_check_at,
-                    first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason
+                    first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason, updated_at
                 )
                 VALUES (
                     $norm, $raw, $host, $source_id, $policy, $next_check,
-                    $first_seen, $last_seen, $count, $etag, $hash, $verdict, $note_path, $reason
+                    $first_seen, $last_seen, $count, $etag, $hash, $verdict, $note_path, $reason, $updated_at
                 )
                 ON CONFLICT(normalized_url) DO UPDATE SET
                     raw_url = excluded.raw_url,
@@ -347,7 +374,8 @@ public sealed class ExplorationStore
                     content_hash = excluded.content_hash,
                     verdict = excluded.verdict,
                     note_path = excluded.note_path,
-                    reason = excluded.reason
+                    reason = excluded.reason,
+                    updated_at = excluded.updated_at
                 """;
             command.Parameters.AddWithValue("$norm", normalized);
             command.Parameters.AddWithValue("$raw", request.RawUrl.Trim());
@@ -363,6 +391,7 @@ public sealed class ExplorationStore
             command.Parameters.AddWithValue("$verdict", (object?)effectiveVerdict ?? DBNull.Value);
             command.Parameters.AddWithValue("$note_path", (object?)notePath ?? DBNull.Value);
             command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
+            command.Parameters.AddWithValue("$updated_at", nowIso);
             command.ExecuteNonQuery();
         }
 
@@ -375,7 +404,7 @@ public sealed class ExplorationStore
             updateSource.CommandText = """
                 UPDATE exploration_sources
                 SET last_checked_at = $checked, next_check_at = $next, updated_at = $updated
-                WHERE id = $id
+                WHERE id = $id AND deleted_at IS NULL
                 """;
             updateSource.Parameters.AddWithValue("$checked", nowIso);
             updateSource.Parameters.AddWithValue("$next", (object?)sourceNextIso ?? DBNull.Value);
@@ -402,6 +431,7 @@ public sealed class ExplorationStore
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         var normalized = UrlNormalization.TryNormalize(url.Trim());
         var key = normalized.Length > 0 ? normalized : url.Trim();
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
 
         using var connection = RigDatabase.Open(_dbPath, _clock);
         using var tx = connection.BeginTransaction(deferred: false);
@@ -427,13 +457,14 @@ public sealed class ExplorationStore
             command.Transaction = tx;
             command.CommandText = """
                 UPDATE explored_urls
-                SET recheck_policy = $policy, next_check_at = $next, verdict = $verdict, reason = $reason
+                SET recheck_policy = $policy, next_check_at = $next, verdict = $verdict, reason = $reason, updated_at = $updated_at
                 WHERE normalized_url = $norm
                 """;
             command.Parameters.AddWithValue("$policy", nextPolicy);
             command.Parameters.AddWithValue("$next", (object?)nextCheckIso ?? DBNull.Value);
             command.Parameters.AddWithValue("$verdict", (object?)nextVerdict ?? DBNull.Value);
             command.Parameters.AddWithValue("$reason", (object?)nextReason ?? DBNull.Value);
+            command.Parameters.AddWithValue("$updated_at", nowIso);
             command.Parameters.AddWithValue("$norm", existing.NormalizedUrl);
             command.ExecuteNonQuery();
         }
@@ -452,7 +483,7 @@ public sealed class ExplorationStore
         return ReadUrls(connection, query, host, normalizedPolicy, clampedLimit);
     }
 
-    /// <summary>Returns filtered sources, filtered URLs, and overall summary stats in one consistent read.</summary>
+    /// <summary>Returns filtered active sources, filtered URLs, and overall summary stats in one consistent read.</summary>
     public ExplorationSnapshot GetSnapshot(string? query = null, string? policy = null, bool? enabled = null, int urlLimit = 200)
     {
         var clampedLimit = Math.Clamp(urlLimit, 1, 1000);
@@ -460,7 +491,7 @@ public sealed class ExplorationStore
         var now = _clock.GetUtcNow();
 
         using var connection = RigDatabase.Open(_dbPath, _clock);
-        var allSources = ReadSources(connection);
+        var allSources = ReadSources(connection, includeDeleted: false);
         var filteredSources = enabled is null
             ? allSources
             : [.. allSources.Where(s => s.Enabled == enabled.Value)];
@@ -514,17 +545,699 @@ public sealed class ExplorationStore
                 NextScheduledCheck: nextScheduled is { } ts ? ExplorationSchedule.FormatUtc(ts) : null));
     }
 
-    private static List<ExplorationSource> ReadSources(SqliteConnection connection)
+    /// <summary>Reads the configured sync peer and last sync telemetry from <c>exploration_sync_state</c>.</summary>
+    public ExplorationSyncState GetSyncState()
+    {
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        return ReadSyncState(connection);
+    }
+
+    /// <summary>Validates and saves the sync peer base URL in <c>exploration_sync_state</c>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="peerUrl"/> is not a valid HTTP(S) peer base URL.</exception>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Peer base URL text validated by ExplorationVocabulary.")]
+    public ExplorationSyncState SetSyncPeer(string peerUrl)
+    {
+        var normalized = ExplorationVocabulary.NormalizePeerUrl(peerUrl);
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
+
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var tx = connection.BeginTransaction(deferred: false);
+        var existing = ReadSyncState(connection, tx);
+        var samePeer = string.Equals(existing.PeerUrl, normalized, StringComparison.Ordinal);
+
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = tx;
+            command.CommandText = """
+                INSERT INTO exploration_sync_state (key, peer_url, last_synced_at, last_status, last_error, updated_at)
+                VALUES ($key, $peer_url, $last_synced_at, $last_status, $last_error, $updated_at)
+                ON CONFLICT(key) DO UPDATE SET
+                    peer_url = excluded.peer_url,
+                    last_synced_at = excluded.last_synced_at,
+                    last_status = excluded.last_status,
+                    last_error = excluded.last_error,
+                    updated_at = excluded.updated_at
+                """;
+            command.Parameters.AddWithValue("$key", SyncStateKey);
+            command.Parameters.AddWithValue("$peer_url", normalized);
+            command.Parameters.AddWithValue("$last_synced_at", samePeer ? (object?)existing.LastSyncedAt ?? DBNull.Value : DBNull.Value);
+            command.Parameters.AddWithValue("$last_status", samePeer ? (object?)existing.LastStatus ?? DBNull.Value : DBNull.Value);
+            command.Parameters.AddWithValue("$last_error", samePeer ? (object?)existing.LastError ?? DBNull.Value : DBNull.Value);
+            command.Parameters.AddWithValue("$updated_at", nowIso);
+            command.ExecuteNonQuery();
+        }
+
+        var updated = ReadSyncState(connection, tx);
+        tx.Commit();
+        return updated;
+    }
+
+    /// <summary>Clears the saved sync peer and telemetry from <c>exploration_sync_state</c>.</summary>
+    public ExplorationSyncState ClearSyncPeer()
+    {
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM exploration_sync_state WHERE key = $key";
+        command.Parameters.AddWithValue("$key", SyncStateKey);
+        command.ExecuteNonQuery();
+        return ExplorationSyncState.Empty;
+    }
+
+    /// <summary>
+    /// Records the outcome of a sync attempt against <paramref name="peerUrl"/> in <c>exploration_sync_state</c>.
+    /// When <paramref name="onlyIfPeerMatches"/> is true, the write is skipped if the saved peer was cleared or
+    /// changed while the sync was in flight.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Peer base URL text validated by ExplorationVocabulary.")]
+    public ExplorationSyncState RecordSyncResult(string peerUrl, string status, string? error, bool onlyIfPeerMatches = false)
+    {
+        var normalized = ExplorationVocabulary.NormalizePeerUrl(peerUrl);
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            throw new ArgumentException("status is required.", nameof(status));
+        }
+
+        var normalizedStatus = status.Trim().ToLowerInvariant();
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
+
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var tx = connection.BeginTransaction(deferred: false);
+        var existing = ReadSyncState(connection, tx);
+        var samePeer = string.Equals(existing.PeerUrl, normalized, StringComparison.Ordinal);
+        if (onlyIfPeerMatches && !samePeer)
+        {
+            return existing;
+        }
+
+        var lastSyncedAt = normalizedStatus == "ok"
+            ? nowIso
+            : samePeer ? existing.LastSyncedAt : null;
+        var lastError = normalizedStatus == "ok"
+            ? null
+            : string.IsNullOrWhiteSpace(error) ? "Sync failed." : error.Trim();
+
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = tx;
+            command.CommandText = """
+                INSERT INTO exploration_sync_state (key, peer_url, last_synced_at, last_status, last_error, updated_at)
+                VALUES ($key, $peer_url, $last_synced_at, $last_status, $last_error, $updated_at)
+                ON CONFLICT(key) DO UPDATE SET
+                    peer_url = excluded.peer_url,
+                    last_synced_at = excluded.last_synced_at,
+                    last_status = excluded.last_status,
+                    last_error = excluded.last_error,
+                    updated_at = excluded.updated_at
+                """;
+            command.Parameters.AddWithValue("$key", SyncStateKey);
+            command.Parameters.AddWithValue("$peer_url", normalized);
+            command.Parameters.AddWithValue("$last_synced_at", (object?)lastSyncedAt ?? DBNull.Value);
+            command.Parameters.AddWithValue("$last_status", normalizedStatus);
+            command.Parameters.AddWithValue("$last_error", (object?)lastError ?? DBNull.Value);
+            command.Parameters.AddWithValue("$updated_at", nowIso);
+            command.ExecuteNonQuery();
+        }
+
+        var updated = ReadSyncState(connection, tx);
+        tx.Commit();
+        return updated;
+    }
+
+    /// <summary>Exports all <c>exploration_sources</c> (including tombstones) and all <c>explored_urls</c> for peer sync.</summary>
+    public ExplorationSyncPayload ExportSyncPayload()
+    {
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        var sources = ReadSources(connection, includeDeleted: true, orderById: true);
+        var urls = ReadAllUrls(connection);
+        return new ExplorationSyncPayload(sources, urls);
+    }
+
+    /// <summary>
+    /// Commutatively and idempotently merges a remote <see cref="ExplorationSyncPayload"/> into this store inside a
+    /// single immediate write transaction.
+    /// </summary>
+    public ExplorationSyncMergeStats MergeSyncPayload(ExplorationSyncPayload remote)
+    {
+        ArgumentNullException.ThrowIfNull(remote);
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
+
+        var normalizedRemoteSources = (remote.Sources ?? [])
+            .Select(source => NormalizeSyncSource(source, nowIso))
+            .ToList();
+        var normalizedRemoteUrls = (remote.Urls ?? [])
+            .Select(url => NormalizeSyncUrl(url, nowIso))
+            .ToList();
+
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var tx = connection.BeginTransaction(deferred: false);
+
+        var (sourcesAdded, sourcesUpdated, sourcesTombstoned) = MergeSourcesInTransaction(connection, tx, normalizedRemoteSources);
+        var (urlsAdded, urlsUpdated) = MergeUrlsInTransaction(connection, tx, normalizedRemoteUrls);
+
+        tx.Commit();
+        return new ExplorationSyncMergeStats(sourcesAdded, sourcesUpdated, sourcesTombstoned, urlsAdded, urlsUpdated);
+    }
+
+    private static (int Added, int Updated, int Tombstoned) MergeSourcesInTransaction(
+        SqliteConnection connection,
+        SqliteTransaction tx,
+        List<ExplorationSource> remoteSources)
+    {
+        var localById = ReadSources(connection, includeDeleted: true, orderById: true, tx: tx)
+            .ToDictionary(s => s.Id, StringComparer.Ordinal);
+        var mergedById = new Dictionary<string, ExplorationSource>(localById, StringComparer.Ordinal);
+
+        foreach (var remote in remoteSources)
+        {
+            mergedById[remote.Id] = mergedById.TryGetValue(remote.Id, out var existing)
+                ? MergeSource(existing, remote)
+                : remote;
+        }
+
+        // Resolve any active URL collisions across distinct IDs deterministically so the partial unique index
+        // on (url) WHERE deleted_at IS NULL is always satisfied and both peers converge to the exact same winner.
+        var activeGroups = mergedById.Values
+            .Where(s => s.DeletedAt is null)
+            .GroupBy(s => s.Url, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1)
+            .ToList();
+        foreach (var group in activeGroups)
+        {
+            var ordered = group
+                .OrderByDescending(s => s, SourcePrecedenceComparer.Instance)
+                .ToList();
+            var winner = ordered[0];
+            foreach (var loser in ordered.Skip(1))
+            {
+                var tombstoneAt = MaxTimestamp(loser.UpdatedAt, winner.UpdatedAt) ?? winner.UpdatedAt;
+                mergedById[loser.Id] = loser with { DeletedAt = tombstoneAt, UpdatedAt = tombstoneAt };
+            }
+        }
+
+        var toInsert = new List<ExplorationSource>();
+        var toUpdate = new List<ExplorationSource>();
+        var added = 0;
+        var updated = 0;
+        var tombstoned = 0;
+
+        foreach (var (id, merged) in mergedById)
+        {
+            if (!localById.TryGetValue(id, out var local))
+            {
+                toInsert.Add(merged);
+                if (merged.DeletedAt is not null)
+                {
+                    tombstoned++;
+                }
+                else
+                {
+                    added++;
+                }
+            }
+            else if (merged != local)
+            {
+                toUpdate.Add(merged);
+                if (local.DeletedAt is null && merged.DeletedAt is not null)
+                {
+                    tombstoned++;
+                }
+                else
+                {
+                    updated++;
+                }
+            }
+        }
+
+        if (toInsert.Count == 0 && toUpdate.Count == 0)
+        {
+            return (0, 0, 0);
+        }
+
+        // Phase 1: Write tombstoned updates first so their active URLs are freed immediately.
+        foreach (var row in toUpdate.Where(r => r.DeletedAt is not null))
+        {
+            UpdateSourceRow(connection, tx, row);
+        }
+
+        // Phase 2a: Park any active row whose URL is changing onto a unique sentinel so active URL swaps
+        // (e.g. A and B exchanging URLs) never collide with the partial unique index mid-update.
+        var activeUpdates = toUpdate.Where(r => r.DeletedAt is null).ToList();
+        foreach (var row in activeUpdates)
+        {
+            if (!string.Equals(localById[row.Id].Url, row.Url, StringComparison.Ordinal))
+            {
+                using var park = connection.CreateCommand();
+                park.Transaction = tx;
+                park.CommandText = "UPDATE exploration_sources SET url = $tmp WHERE id = $id";
+                park.Parameters.AddWithValue("$tmp", $"__sync_swap__:{row.Id}");
+                park.Parameters.AddWithValue("$id", row.Id);
+                park.ExecuteNonQuery();
+            }
+        }
+
+        // Phase 2b: Apply active updates and all inserts cleanly.
+        foreach (var row in activeUpdates)
+        {
+            UpdateSourceRow(connection, tx, row);
+        }
+
+        foreach (var row in toInsert)
+        {
+            InsertSourceRow(connection, tx, row);
+        }
+
+        return (added, updated, tombstoned);
+    }
+
+    private static (int Added, int Updated) MergeUrlsInTransaction(
+        SqliteConnection connection,
+        SqliteTransaction tx,
+        List<ExploredUrl> remoteUrls)
+    {
+        var localByUrl = ReadAllUrls(connection, tx)
+            .ToDictionary(u => u.NormalizedUrl, StringComparer.Ordinal);
+        var mergedByUrl = new Dictionary<string, ExploredUrl>(localByUrl, StringComparer.Ordinal);
+
+        foreach (var remote in remoteUrls)
+        {
+            mergedByUrl[remote.NormalizedUrl] = mergedByUrl.TryGetValue(remote.NormalizedUrl, out var existing)
+                ? MergeUrl(existing, remote)
+                : remote;
+        }
+
+        var added = 0;
+        var updated = 0;
+        foreach (var (key, merged) in mergedByUrl)
+        {
+            if (!localByUrl.TryGetValue(key, out var local))
+            {
+                UpsertUrlRow(connection, tx, merged);
+                added++;
+            }
+            else if (merged != local)
+            {
+                UpsertUrlRow(connection, tx, merged);
+                updated++;
+            }
+        }
+
+        return (added, updated);
+    }
+
+    private static ExplorationSource MergeSource(ExplorationSource a, ExplorationSource b)
+    {
+        if (a == b)
+        {
+            return a;
+        }
+
+        var (winner, loser) = SourcePrecedenceComparer.Instance.Compare(a, b) >= 0 ? (a, b) : (b, a);
+        if (winner.DeletedAt is null && loser.DeletedAt is not null)
+        {
+            // Resurrecting a previously tombstoned source starts with fresh scheduling; never carry pre-deletion
+            // last_checked_at / next_check_at from an older tombstone into the recreated active row.
+            return winner;
+        }
+
+        var mergedLastChecked = MaxTimestamp(winner.LastCheckedAt, loser.LastCheckedAt);
+        var scheduleChanged = !string.Equals(winner.Cadence, loser.Cadence, StringComparison.Ordinal)
+            || !string.Equals(winner.ScheduleCron, loser.ScheduleCron, StringComparison.Ordinal)
+            || !string.Equals(winner.Timezone, loser.Timezone, StringComparison.Ordinal);
+
+        string? mergedNextCheck;
+        var lastCheckedAdvancedBeyondWinner = CompareTimestamps(mergedLastChecked, winner.LastCheckedAt) > 0;
+        if (scheduleChanged)
+        {
+            if (winner.NextCheckAt is null)
+            {
+                mergedNextCheck = null;
+            }
+            else if (lastCheckedAdvancedBeyondWinner
+                && ExplorationSchedule.TryParseTimestamp(mergedLastChecked, out var lastCheckedUtc))
+            {
+                var recomputed = ExplorationSchedule.ComputeSourceNextCheck(lastCheckedUtc, winner.Cadence, winner.ScheduleCron, winner.Timezone);
+                mergedNextCheck = recomputed is { } dt ? ExplorationSchedule.FormatUtc(dt) : null;
+            }
+            else
+            {
+                mergedNextCheck = winner.NextCheckAt;
+            }
+        }
+        else if (winner.NextCheckAt is null && winner.LastCheckedAt is not null)
+        {
+            // Winning side explicitly cleared next_check_at (reset-due) after a check.
+            mergedNextCheck = null;
+        }
+        else if (lastCheckedAdvancedBeyondWinner)
+        {
+            mergedNextCheck = loser.NextCheckAt;
+        }
+        else
+        {
+            mergedNextCheck = winner.NextCheckAt;
+        }
+
+        return winner with
+        {
+            LastCheckedAt = mergedLastChecked,
+            NextCheckAt = mergedNextCheck,
+        };
+    }
+
+    private static ExploredUrl MergeUrl(ExploredUrl a, ExploredUrl b)
+    {
+        if (a == b)
+        {
+            return a;
+        }
+
+        var (winner, loser) = UrlPrecedenceComparer.Instance.Compare(a, b) >= 0 ? (a, b) : (b, a);
+        var firstSeen = MinTimestamp(a.FirstSeenAt, b.FirstSeenAt) ?? winner.FirstSeenAt;
+        var lastSeen = MaxTimestamp(a.LastSeenAt, b.LastSeenAt) ?? winner.LastSeenAt;
+        var visitCount = Math.Max(a.VisitCount, b.VisitCount);
+        var winnerUpdatedAt = EffectiveUpdatedAt(winner);
+
+        string? nextCheck;
+        if (winner.RecheckPolicy == "once")
+        {
+            nextCheck = null;
+        }
+        else if (CompareTimestamps(lastSeen, winner.LastSeenAt) > 0
+            && ExplorationSchedule.TryParseTimestamp(lastSeen, out var lastSeenUtc))
+        {
+            var recomputed = ExplorationSchedule.ComputeUrlNextCheck(lastSeenUtc, winner.RecheckPolicy);
+            nextCheck = recomputed is { } dt ? ExplorationSchedule.FormatUtc(dt) : null;
+        }
+        else
+        {
+            nextCheck = winner.NextCheckAt;
+        }
+
+        // Preserve non-null metadata from the other side when the winning record's optional field is null,
+        // except when the winning record was an explicit policy/verdict update (updated_at > last_seen_at).
+        var explicitPolicyUpdate = CompareTimestamps(winnerUpdatedAt, winner.LastSeenAt) > 0;
+        var verdict = explicitPolicyUpdate ? winner.Verdict : winner.Verdict ?? loser.Verdict;
+        var reason = explicitPolicyUpdate ? winner.Reason : winner.Reason ?? loser.Reason;
+
+        return new ExploredUrl(
+            NormalizedUrl: winner.NormalizedUrl,
+            RawUrl: winner.RawUrl,
+            Host: winner.Host,
+            SourceId: winner.SourceId ?? loser.SourceId,
+            RecheckPolicy: winner.RecheckPolicy,
+            NextCheckAt: nextCheck,
+            FirstSeenAt: firstSeen,
+            LastSeenAt: lastSeen,
+            VisitCount: visitCount,
+            Etag: winner.Etag ?? loser.Etag,
+            ContentHash: winner.ContentHash ?? loser.ContentHash,
+            Verdict: verdict,
+            NotePath: winner.NotePath ?? loser.NotePath,
+            Reason: reason,
+            UpdatedAt: winnerUpdatedAt);
+    }
+
+    private static ExplorationSource NormalizeSyncSource(ExplorationSource source, string fallbackNowIso)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var name = source.Name?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+        {
+            throw new ArgumentException("Sync source is missing a name.", nameof(source));
+        }
+
+        var normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(source.Url);
+        var id = ExplorationVocabulary.NormalizeId(source.Id, name);
+        var kind = ExplorationVocabulary.NormalizeKind(source.Kind);
+        var cadence = ExplorationVocabulary.NormalizeCadence(source.Cadence);
+        var cron = string.IsNullOrWhiteSpace(source.ScheduleCron) ? null : CronSchedule.Parse(source.ScheduleCron).Expression;
+        var timezone = ExplorationSchedule.NormalizeTimezone(source.Timezone);
+        var priority = ExplorationVocabulary.NormalizePriority(source.Priority);
+        var maxItems = ExplorationVocabulary.ValidateMaxItems(source.MaxItems);
+        var updatedAt = string.IsNullOrWhiteSpace(source.UpdatedAt) ? fallbackNowIso : source.UpdatedAt.Trim();
+        var deletedAt = string.IsNullOrWhiteSpace(source.DeletedAt) ? null : source.DeletedAt.Trim();
+        var lastChecked = string.IsNullOrWhiteSpace(source.LastCheckedAt) ? null : source.LastCheckedAt.Trim();
+        var nextCheck = string.IsNullOrWhiteSpace(source.NextCheckAt) ? null : source.NextCheckAt.Trim();
+
+        return new ExplorationSource(
+            Id: id,
+            Name: name,
+            Url: normalizedUrl,
+            Kind: kind,
+            Cadence: cadence,
+            ScheduleCron: cron,
+            Timezone: timezone,
+            Priority: priority,
+            MaxItems: maxItems,
+            Enabled: source.Enabled,
+            Topics: source.Topics?.Trim() ?? string.Empty,
+            Notes: source.Notes?.Trim() ?? string.Empty,
+            LastCheckedAt: lastChecked,
+            NextCheckAt: nextCheck,
+            UpdatedAt: updatedAt,
+            DeletedAt: deletedAt);
+    }
+
+    private static ExploredUrl NormalizeSyncUrl(ExploredUrl url, string fallbackNowIso)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        var normalized = ExplorationVocabulary.NormalizeHttpUrl(url.NormalizedUrl);
+        var raw = string.IsNullOrWhiteSpace(url.RawUrl) ? normalized : url.RawUrl.Trim();
+        var host = ExplorationVocabulary.ExtractHost(normalized);
+        var policy = ExplorationVocabulary.NormalizeRecheckPolicy(url.RecheckPolicy);
+        var verdict = ExplorationVocabulary.NormalizeOptionalVerdict(url.Verdict);
+        var firstSeen = string.IsNullOrWhiteSpace(url.FirstSeenAt) ? fallbackNowIso : url.FirstSeenAt.Trim();
+        var lastSeen = string.IsNullOrWhiteSpace(url.LastSeenAt) ? firstSeen : url.LastSeenAt.Trim();
+        var updatedAt = string.IsNullOrWhiteSpace(url.UpdatedAt) ? lastSeen : url.UpdatedAt.Trim();
+
+        return new ExploredUrl(
+            NormalizedUrl: normalized,
+            RawUrl: raw,
+            Host: host,
+            SourceId: string.IsNullOrWhiteSpace(url.SourceId) ? null : url.SourceId.Trim().ToLowerInvariant(),
+            RecheckPolicy: policy,
+            NextCheckAt: string.IsNullOrWhiteSpace(url.NextCheckAt) ? null : url.NextCheckAt.Trim(),
+            FirstSeenAt: firstSeen,
+            LastSeenAt: lastSeen,
+            VisitCount: Math.Max(1, url.VisitCount),
+            Etag: string.IsNullOrWhiteSpace(url.Etag) ? null : url.Etag,
+            ContentHash: string.IsNullOrWhiteSpace(url.ContentHash) ? null : url.ContentHash,
+            Verdict: verdict,
+            NotePath: string.IsNullOrWhiteSpace(url.NotePath) ? null : url.NotePath.Trim(),
+            Reason: string.IsNullOrWhiteSpace(url.Reason) ? null : url.Reason.Trim(),
+            UpdatedAt: updatedAt);
+    }
+
+    private static string EffectiveUpdatedAt(ExploredUrl url) =>
+        string.IsNullOrWhiteSpace(url.UpdatedAt) ? url.LastSeenAt : url.UpdatedAt;
+
+    private static int CompareTimestamps(string? left, string? right)
+    {
+        var leftEmpty = string.IsNullOrWhiteSpace(left);
+        var rightEmpty = string.IsNullOrWhiteSpace(right);
+        if (leftEmpty && rightEmpty)
+        {
+            return 0;
+        }
+
+        if (leftEmpty)
+        {
+            return -1;
+        }
+
+        if (rightEmpty)
+        {
+            return 1;
+        }
+
+        if (ExplorationSchedule.TryParseTimestamp(left, out var leftUtc)
+            && ExplorationSchedule.TryParseTimestamp(right, out var rightUtc))
+        {
+            return leftUtc.CompareTo(rightUtc);
+        }
+
+        return StringComparer.Ordinal.Compare(left, right);
+    }
+
+    private static string? MaxTimestamp(string? left, string? right) =>
+        CompareTimestamps(left, right) >= 0 ? left : right;
+
+    private static string? MinTimestamp(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left))
+        {
+            return right;
+        }
+
+        if (string.IsNullOrWhiteSpace(right))
+        {
+            return left;
+        }
+
+        return CompareTimestamps(left, right) <= 0 ? left : right;
+    }
+
+    private static void InsertSourceRow(SqliteConnection connection, SqliteTransaction tx, ExplorationSource source)
     {
         using var command = connection.CreateCommand();
+        command.Transaction = tx;
         command.CommandText = """
-            SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                   enabled, topics, notes, last_checked_at, next_check_at, updated_at
-            FROM exploration_sources
-            ORDER BY enabled DESC,
-                     CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
-                     name COLLATE NOCASE ASC
+            INSERT INTO exploration_sources (
+                id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
+            )
+            VALUES (
+                $id, $name, $url, $kind, $cadence, $cron, $tz, $priority, $max_items,
+                $enabled, $topics, $notes, $last_checked, $next_check, $updated_at, $deleted_at
+            )
             """;
+        BindSourceParameters(command, source);
+        command.ExecuteNonQuery();
+    }
+
+    private static void UpdateSourceRow(SqliteConnection connection, SqliteTransaction tx, ExplorationSource source)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            UPDATE exploration_sources SET
+                name = $name,
+                url = $url,
+                kind = $kind,
+                cadence = $cadence,
+                schedule_cron = $cron,
+                timezone = $tz,
+                priority = $priority,
+                max_items = $max_items,
+                enabled = $enabled,
+                topics = $topics,
+                notes = $notes,
+                last_checked_at = $last_checked,
+                next_check_at = $next_check,
+                updated_at = $updated_at,
+                deleted_at = $deleted_at
+            WHERE id = $id
+            """;
+        BindSourceParameters(command, source);
+        command.ExecuteNonQuery();
+    }
+
+    private static void BindSourceParameters(SqliteCommand command, ExplorationSource source)
+    {
+        command.Parameters.AddWithValue("$id", source.Id);
+        command.Parameters.AddWithValue("$name", source.Name);
+        command.Parameters.AddWithValue("$url", source.Url);
+        command.Parameters.AddWithValue("$kind", source.Kind);
+        command.Parameters.AddWithValue("$cadence", source.Cadence);
+        command.Parameters.AddWithValue("$cron", (object?)source.ScheduleCron ?? DBNull.Value);
+        command.Parameters.AddWithValue("$tz", source.Timezone);
+        command.Parameters.AddWithValue("$priority", source.Priority);
+        command.Parameters.AddWithValue("$max_items", source.MaxItems);
+        command.Parameters.AddWithValue("$enabled", source.Enabled ? 1 : 0);
+        command.Parameters.AddWithValue("$topics", source.Topics);
+        command.Parameters.AddWithValue("$notes", source.Notes);
+        command.Parameters.AddWithValue("$last_checked", (object?)source.LastCheckedAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("$next_check", (object?)source.NextCheckAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("$updated_at", source.UpdatedAt);
+        command.Parameters.AddWithValue("$deleted_at", (object?)source.DeletedAt ?? DBNull.Value);
+    }
+
+    private static void UpsertUrlRow(SqliteConnection connection, SqliteTransaction tx, ExploredUrl url)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            INSERT INTO explored_urls (
+                normalized_url, raw_url, host, source_id, recheck_policy, next_check_at,
+                first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason, updated_at
+            )
+            VALUES (
+                $norm, $raw, $host, $source_id, $policy, $next_check,
+                $first_seen, $last_seen, $count, $etag, $hash, $verdict, $note_path, $reason, $updated_at
+            )
+            ON CONFLICT(normalized_url) DO UPDATE SET
+                raw_url = excluded.raw_url,
+                host = excluded.host,
+                source_id = excluded.source_id,
+                recheck_policy = excluded.recheck_policy,
+                next_check_at = excluded.next_check_at,
+                first_seen_at = excluded.first_seen_at,
+                last_seen_at = excluded.last_seen_at,
+                visit_count = excluded.visit_count,
+                etag = excluded.etag,
+                content_hash = excluded.content_hash,
+                verdict = excluded.verdict,
+                note_path = excluded.note_path,
+                reason = excluded.reason,
+                updated_at = excluded.updated_at
+            """;
+        command.Parameters.AddWithValue("$norm", url.NormalizedUrl);
+        command.Parameters.AddWithValue("$raw", url.RawUrl);
+        command.Parameters.AddWithValue("$host", url.Host);
+        command.Parameters.AddWithValue("$source_id", (object?)url.SourceId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$policy", url.RecheckPolicy);
+        command.Parameters.AddWithValue("$next_check", (object?)url.NextCheckAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("$first_seen", url.FirstSeenAt);
+        command.Parameters.AddWithValue("$last_seen", url.LastSeenAt);
+        command.Parameters.AddWithValue("$count", url.VisitCount);
+        command.Parameters.AddWithValue("$etag", (object?)url.Etag ?? DBNull.Value);
+        command.Parameters.AddWithValue("$hash", (object?)url.ContentHash ?? DBNull.Value);
+        command.Parameters.AddWithValue("$verdict", (object?)url.Verdict ?? DBNull.Value);
+        command.Parameters.AddWithValue("$note_path", (object?)url.NotePath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$reason", (object?)url.Reason ?? DBNull.Value);
+        command.Parameters.AddWithValue("$updated_at", EffectiveUpdatedAt(url));
+        command.ExecuteNonQuery();
+    }
+
+    private static ExplorationSyncState ReadSyncState(SqliteConnection connection, SqliteTransaction? tx = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            SELECT peer_url, last_synced_at, last_status, last_error
+            FROM exploration_sync_state
+            WHERE key = $key
+            """;
+        command.Parameters.AddWithValue("$key", SyncStateKey);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+        {
+            return ExplorationSyncState.Empty;
+        }
+
+        return new ExplorationSyncState(
+            PeerUrl: reader.GetString(0),
+            LastSyncedAt: reader.IsDBNull(1) ? null : reader.GetString(1),
+            LastStatus: reader.IsDBNull(2) ? null : reader.GetString(2),
+            LastError: reader.IsDBNull(3) ? null : reader.GetString(3));
+    }
+
+    private static List<ExplorationSource> ReadSources(
+        SqliteConnection connection,
+        bool includeDeleted,
+        bool orderById = false,
+        SqliteTransaction? tx = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        var where = includeDeleted ? string.Empty : "WHERE deleted_at IS NULL";
+        var order = orderById
+            ? "ORDER BY id ASC"
+            : """
+              ORDER BY enabled DESC,
+                       CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+                       name COLLATE NOCASE ASC
+              """;
+        // Fixed SQL clauses only; no external input enters the query text.
+#pragma warning disable CA2100
+        command.CommandText = $"""
+            SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
+            FROM exploration_sources
+            {where}
+            {order}
+            """;
+#pragma warning restore CA2100
         var results = new List<ExplorationSource>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
@@ -541,9 +1254,9 @@ public sealed class ExplorationStore
         command.Transaction = tx;
         command.CommandText = """
             SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                   enabled, topics, notes, last_checked_at, next_check_at, updated_at
+                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
             FROM exploration_sources
-            WHERE id = $id
+            WHERE id = $id AND deleted_at IS NULL
             """;
         command.Parameters.AddWithValue("$id", id);
         using var reader = command.ExecuteReader();
@@ -556,9 +1269,9 @@ public sealed class ExplorationStore
         command.Transaction = tx;
         command.CommandText = """
             SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                   enabled, topics, notes, last_checked_at, next_check_at, updated_at
+                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
             FROM exploration_sources
-            WHERE url = $url
+            WHERE url = $url AND deleted_at IS NULL
             """;
         command.Parameters.AddWithValue("$url", normalizedUrl);
         using var reader = command.ExecuteReader();
@@ -569,7 +1282,7 @@ public sealed class ExplorationStore
     {
         using var command = connection.CreateCommand();
         command.Transaction = tx;
-        command.CommandText = "SELECT id FROM exploration_sources WHERE url = $url";
+        command.CommandText = "SELECT id FROM exploration_sources WHERE url = $url AND deleted_at IS NULL";
         command.Parameters.AddWithValue("$url", normalizedUrl);
         return command.ExecuteScalar() as string;
     }
@@ -580,13 +1293,35 @@ public sealed class ExplorationStore
         command.Transaction = tx;
         command.CommandText = """
             SELECT normalized_url, raw_url, host, source_id, recheck_policy, next_check_at,
-                   first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason
+                   first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason,
+                   COALESCE(updated_at, last_seen_at, first_seen_at)
             FROM explored_urls
             WHERE normalized_url = $norm
             """;
         command.Parameters.AddWithValue("$norm", normalizedUrl);
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadUrl(reader) : null;
+    }
+
+    private static List<ExploredUrl> ReadAllUrls(SqliteConnection connection, SqliteTransaction? tx = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            SELECT normalized_url, raw_url, host, source_id, recheck_policy, next_check_at,
+                   first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason,
+                   COALESCE(updated_at, last_seen_at, first_seen_at)
+            FROM explored_urls
+            ORDER BY normalized_url ASC
+            """;
+        var results = new List<ExploredUrl>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(ReadUrl(reader));
+        }
+
+        return results;
     }
 
     private static List<ExploredUrl> ReadUrls(SqliteConnection connection, string? query, string? host, string? policy, int limit)
@@ -617,7 +1352,8 @@ public sealed class ExplorationStore
 #pragma warning disable CA2100
         command.CommandText = $"""
             SELECT normalized_url, raw_url, host, source_id, recheck_policy, next_check_at,
-                   first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason
+                   first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason,
+                   COALESCE(updated_at, last_seen_at, first_seen_at)
             FROM explored_urls
             {where}
             ORDER BY last_seen_at DESC, normalized_url ASC
@@ -673,7 +1409,8 @@ public sealed class ExplorationStore
             Notes: reader.GetString(11),
             LastCheckedAt: reader.IsDBNull(12) ? null : reader.GetString(12),
             NextCheckAt: reader.IsDBNull(13) ? null : reader.GetString(13),
-            UpdatedAt: reader.GetString(14));
+            UpdatedAt: reader.GetString(14),
+            DeletedAt: reader.IsDBNull(15) ? null : reader.GetString(15));
 
     private static ExploredUrl ReadUrl(SqliteDataReader reader) =>
         new(
@@ -690,5 +1427,74 @@ public sealed class ExplorationStore
             ContentHash: reader.IsDBNull(10) ? null : reader.GetString(10),
             Verdict: reader.IsDBNull(11) ? null : reader.GetString(11),
             NotePath: reader.IsDBNull(12) ? null : reader.GetString(12),
-            Reason: reader.IsDBNull(13) ? null : reader.GetString(13));
+            Reason: reader.IsDBNull(13) ? null : reader.GetString(13),
+            UpdatedAt: reader.IsDBNull(14) ? reader.GetString(7) : reader.GetString(14));
+
+    private static int FirstNonZero(params ReadOnlySpan<int> comparisons)
+    {
+        foreach (var comparison in comparisons)
+        {
+            if (comparison != 0)
+            {
+                return comparison;
+            }
+        }
+
+        return 0;
+    }
+
+    // Deterministic total ordering for source merge and URL collision tie-breaking (strictly symmetric).
+    private sealed class SourcePrecedenceComparer : IComparer<ExplorationSource>
+    {
+        public static SourcePrecedenceComparer Instance { get; } = new();
+
+        public int Compare(ExplorationSource? x, ExplorationSource? y) =>
+            ReferenceEquals(x, y) ? 0
+            : x is null ? -1
+            : y is null ? 1
+            : FirstNonZero(
+                CompareTimestamps(x.UpdatedAt, y.UpdatedAt),
+                CompareTimestamps(x.DeletedAt, y.DeletedAt),
+                StringComparer.Ordinal.Compare(x.Name, y.Name),
+                StringComparer.Ordinal.Compare(x.Url, y.Url),
+                StringComparer.Ordinal.Compare(x.Kind, y.Kind),
+                StringComparer.Ordinal.Compare(x.Cadence, y.Cadence),
+                StringComparer.Ordinal.Compare(x.ScheduleCron, y.ScheduleCron),
+                StringComparer.Ordinal.Compare(x.Timezone, y.Timezone),
+                StringComparer.Ordinal.Compare(x.Priority, y.Priority),
+                x.MaxItems.CompareTo(y.MaxItems),
+                x.Enabled.CompareTo(y.Enabled),
+                StringComparer.Ordinal.Compare(x.Topics, y.Topics),
+                StringComparer.Ordinal.Compare(x.Notes, y.Notes),
+                CompareTimestamps(x.LastCheckedAt, y.LastCheckedAt),
+                CompareTimestamps(x.NextCheckAt, y.NextCheckAt),
+                StringComparer.Ordinal.Compare(x.Id, y.Id));
+    }
+
+    // Deterministic total ordering for URL merge tie-breaking (strictly symmetric).
+    private sealed class UrlPrecedenceComparer : IComparer<ExploredUrl>
+    {
+        public static UrlPrecedenceComparer Instance { get; } = new();
+
+        public int Compare(ExploredUrl? x, ExploredUrl? y) =>
+            ReferenceEquals(x, y) ? 0
+            : x is null ? -1
+            : y is null ? 1
+            : FirstNonZero(
+                CompareTimestamps(EffectiveUpdatedAt(x), EffectiveUpdatedAt(y)),
+                CompareTimestamps(x.LastSeenAt, y.LastSeenAt),
+                StringComparer.Ordinal.Compare(x.RecheckPolicy, y.RecheckPolicy),
+                StringComparer.Ordinal.Compare(x.Verdict, y.Verdict),
+                StringComparer.Ordinal.Compare(x.Reason, y.Reason),
+                StringComparer.Ordinal.Compare(x.RawUrl, y.RawUrl),
+                StringComparer.Ordinal.Compare(x.Host, y.Host),
+                StringComparer.Ordinal.Compare(x.SourceId, y.SourceId),
+                CompareTimestamps(x.NextCheckAt, y.NextCheckAt),
+                StringComparer.Ordinal.Compare(x.Etag, y.Etag),
+                StringComparer.Ordinal.Compare(x.ContentHash, y.ContentHash),
+                StringComparer.Ordinal.Compare(x.NotePath, y.NotePath),
+                CompareTimestamps(x.FirstSeenAt, y.FirstSeenAt),
+                x.VisitCount.CompareTo(y.VisitCount),
+                StringComparer.Ordinal.Compare(x.NormalizedUrl, y.NormalizedUrl));
+    }
 }

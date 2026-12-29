@@ -12,7 +12,7 @@ import {
   usePolledResource,
   useToast,
 } from '@rtkelly-labs/design-system';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   opsApi,
   type ExploredUrlView,
@@ -123,6 +123,8 @@ function ExplorePage() {
   const [form, setForm] = useState<SourceFormState>(EMPTY_FORM);
   const [busy, setBusy] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ExploreSourceView | null>(null);
+  const [peerInput, setPeerInput] = useState('');
+  const [peerDirty, setPeerDirty] = useState(false);
 
   const state = usePolledResource(
     () =>
@@ -132,6 +134,13 @@ function ExplorePage() {
       }),
     { intervalMs: 30_000, key: `${urlQuery}|${policyFilter}` },
   );
+
+  const savedPeerUrl = state.data?.sync?.peer_url ?? '';
+  useEffect(() => {
+    if (!peerDirty) {
+      setPeerInput(savedPeerUrl);
+    }
+  }, [savedPeerUrl, peerDirty]);
 
   const sources = state.data?.sources ?? [];
   const visibleSources = useMemo(
@@ -328,6 +337,96 @@ function ExplorePage() {
       .finally(() => setBusy(null));
   };
 
+  const handleSavePeer = () => {
+    const trimmed = peerInput.trim();
+    if (!trimmed) return;
+    setBusy('sync:peer');
+    opsApi
+      .saveExploreSyncPeer(trimmed)
+      .then((saved) => {
+        setPeerDirty(false);
+        setPeerInput(saved.peer_url ?? '');
+        toast.show({
+          title: 'Saved sync peer',
+          description: saved.peer_url ?? undefined,
+          intent: 'success',
+        });
+        state.reload();
+      })
+      .catch((reason: unknown) =>
+        toast.show({
+          title: 'Could not save sync peer',
+          description: reason instanceof Error ? reason.message : String(reason),
+          intent: 'danger',
+        }),
+      )
+      .finally(() => setBusy(null));
+  };
+
+  const handleClearPeer = () => {
+    setBusy('sync:clear');
+    opsApi
+      .saveExploreSyncPeer(null)
+      .then(() => {
+        setPeerDirty(false);
+        setPeerInput('');
+        toast.show({
+          title: 'Cleared sync peer',
+          intent: 'success',
+        });
+        state.reload();
+      })
+      .catch((reason: unknown) =>
+        toast.show({
+          title: 'Could not clear sync peer',
+          description: reason instanceof Error ? reason.message : String(reason),
+          intent: 'danger',
+        }),
+      )
+      .finally(() => setBusy(null));
+  };
+
+  const handleSyncNow = () => {
+    const override = peerDirty && peerInput.trim() ? peerInput.trim() : undefined;
+    setBusy('sync:run');
+    opsApi
+      .runExploreSync(override)
+      .then((result) => {
+        if (result.status === 'ok') {
+          const local = result.local_stats;
+          const localChanges =
+            local.sources_added +
+            local.sources_updated +
+            local.sources_tombstoned +
+            local.urls_added +
+            local.urls_updated;
+          toast.show({
+            title: `Synced with ${result.peer_url}`,
+            description:
+              localChanges > 0
+                ? `Merged +${local.sources_added}/~${local.sources_updated}/-${local.sources_tombstoned} sources, +${local.urls_added}/~${local.urls_updated} URLs.`
+                : 'Already up to date.',
+            intent: 'success',
+          });
+        } else {
+          toast.show({
+            title: 'Sync failed',
+            description: result.error ?? `Could not sync with ${result.peer_url}`,
+            intent: 'danger',
+          });
+        }
+        state.reload();
+      })
+      .catch((reason: unknown) =>
+        toast.show({
+          title: 'Sync failed',
+          description: reason instanceof Error ? reason.message : String(reason),
+          intent: 'danger',
+        }),
+      )
+      .finally(() => setBusy(null));
+  };
+
   return (
     <OpsPage
       title="Explore"
@@ -372,6 +471,77 @@ function ExplorePage() {
                 accent="quiet"
               />
             </div>
+
+            <Card className="p-4">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-64 grow">
+                  <Input
+                    label="Sync peer"
+                    placeholder="http://dev-linux:8090"
+                    value={peerInput}
+                    onChange={(event) => {
+                      setPeerInput(event.target.value);
+                      setPeerDirty(true);
+                    }}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleSavePeer}
+                  disabled={busy !== null || !peerInput.trim()}
+                >
+                  Save peer
+                </Button>
+                {snapshot.sync?.peer_url ? (
+                  <Button
+                    size="sm"
+                    variant="tertiary"
+                    onClick={handleClearPeer}
+                    disabled={busy !== null}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={handleSyncNow}
+                  disabled={busy !== null || (!peerInput.trim() && !snapshot.sync?.peer_url)}
+                >
+                  Sync now
+                </Button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-content-muted">
+                <Badge
+                  accent={
+                    snapshot.sync?.last_status === 'ok'
+                      ? 'success'
+                      : snapshot.sync?.last_status === 'error'
+                        ? 'danger'
+                        : 'quiet'
+                  }
+                >
+                  {snapshot.sync?.last_status === 'ok'
+                    ? 'Synced'
+                    : snapshot.sync?.last_status === 'error'
+                      ? 'Sync failed'
+                      : snapshot.sync?.peer_url
+                        ? 'Configured'
+                        : 'No peer'}
+                </Badge>
+                {snapshot.sync?.last_synced_at ? (
+                  <span>Last synced {ago(snapshot.sync.last_synced_at)}</span>
+                ) : snapshot.sync?.peer_url ? (
+                  <span>Not synced yet</span>
+                ) : (
+                  <span>Configure a Tailscale rig-web peer URL for bidirectional sync.</span>
+                )}
+                {snapshot.sync?.last_error ? (
+                  <span className="font-mono">{snapshot.sync.last_error}</span>
+                ) : null}
+              </div>
+            </Card>
 
             <div className="flex flex-col gap-4">
               <Toolbar onRefresh={state.reload} loading={state.loading}>

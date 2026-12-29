@@ -1,4 +1,7 @@
 using System.CommandLine;
+using System.Net;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rig.Cli.Exploration;
 using Rig.Core.Exploration;
@@ -192,6 +195,71 @@ public sealed class ExploreCommandTests : IDisposable
         Assert.Contains("--limit", _err.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Sync_supports_if_configured_save_clear_peer_json_and_error_reporting()
+    {
+        // Without a saved peer: --if-configured exits 0 cleanly (text + JSON), bare sync exits 2.
+        Assert.Equal(0, await Run("explore", "sync", "--if-configured"));
+        Assert.Contains("skipped", _out.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(0, await Run("explore", "sync", "--if-configured", "--json"));
+        Assert.True((bool?)JsonNode.Parse(_out.ToString())!["skipped"]);
+
+        Assert.Equal(2, await Run("explore", "sync"));
+        Assert.Contains("no sync peer configured", _err.ToString(), StringComparison.Ordinal);
+
+        // Mutually exclusive / invalid option combinations exit 2.
+        Assert.Equal(2, await Run("explore", "sync", "--save"));
+        Assert.Equal(2, await Run("explore", "sync", "--clear-peer", "--peer", "http://dev-linux:8090"));
+
+        // Configure a fake peer store and sync with --peer --save.
+        var remoteStore = new ExplorationStore(Path.Join(_temp.Path, "peer.db"), _clock);
+        _ = remoteStore.UpsertSource(new ExplorationSourceInput("peer-only", "Peer Only", "https://peer.example.com", "blog", "weekly"));
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        using var okHandler = new StubHttpHandler(async (req, ct) =>
+        {
+            var payload = JsonSerializer.Deserialize<ExplorationSyncPayload>(await req.Content!.ReadAsStringAsync(ct), jsonOptions)!;
+            var stats = remoteStore.MergeSyncPayload(payload);
+            var exchange = new ExplorationSyncExchange(remoteStore.ExportSyncPayload(), stats);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(exchange, jsonOptions), Encoding.UTF8, "application/json"),
+            };
+        });
+        using var okHttp = new HttpClient(okHandler);
+
+        Assert.Equal(0, await RunWithHttp(okHttp, "explore", "sync", "--peer", "http://dev-linux:8090/", "--save"));
+        Assert.Contains("Synced with http://dev-linux:8090", _out.ToString(), StringComparison.Ordinal);
+        Assert.NotNull(new ExplorationStore(DbPath, _clock).GetSource("peer-only"));
+
+        // Subsequent bare sync uses saved peer and emits JSON.
+        Assert.Equal(0, await RunWithHttp(okHttp, "explore", "sync", "--json"));
+        var syncJson = JsonNode.Parse(_out.ToString())!;
+        Assert.Equal("ok", (string?)syncJson["status"]);
+        Assert.Equal(0, (int?)syncJson["local_stats"]!["sources_added"]);
+
+        // Ad-hoc --peer without --save does not overwrite saved peer.
+        Assert.Equal(0, await RunWithHttp(okHttp, "explore", "sync", "--peer", "http://other-peer:8090"));
+        Assert.Equal("http://dev-linux:8090", new ExplorationStore(DbPath, _clock).GetSyncState().PeerUrl);
+
+        // Unreachable peer exits 1 and prints clear error (text and JSON); invalid URL exits 2.
+        using var failHandler = new StubHttpHandler((_, _) => throw new HttpRequestException("connection refused"));
+        using var failHttp = new HttpClient(failHandler);
+        Assert.Equal(1, await RunWithHttp(failHttp, "explore", "sync"));
+        Assert.Contains("connection refused", _err.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await RunWithHttp(failHttp, "explore", "sync", "--json"));
+        Assert.Equal("error", (string?)JsonNode.Parse(_out.ToString())!["status"]);
+        Assert.Equal(2, await RunWithHttp(failHttp, "explore", "sync", "--peer", "not-a-url"));
+        Assert.Contains("rig explore:", _err.ToString(), StringComparison.Ordinal);
+
+        // --clear-peer clears saved peer and exits 0 (JSON & text).
+        Assert.Equal(0, await Run("explore", "sync", "--clear-peer", "--json"));
+        Assert.True((bool?)JsonNode.Parse(_out.ToString())!["cleared"]);
+        Assert.Null(new ExplorationStore(DbPath, _clock).GetSyncState().PeerUrl);
+        Assert.Equal(0, await Run("explore", "sync", "--clear-peer"));
+        Assert.Contains("Cleared exploration sync peer", _out.ToString(), StringComparison.Ordinal);
+    }
+
     private void WriteCatalog()
     {
         File.WriteAllText(CatalogPath, """
@@ -223,12 +291,14 @@ public sealed class ExploreCommandTests : IDisposable
             """);
     }
 
-    private async Task<int> Run(params string[] args)
+    private Task<int> Run(params string[] args) => RunWithHttp(null, args);
+
+    private async Task<int> RunWithHttp(HttpClient? syncHttp, params string[] args)
     {
         _out.GetStringBuilder().Clear();
         _err.GetStringBuilder().Clear();
         var root = new RootCommand();
-        root.Subcommands.Add(ExploreHandler.Build(new ExploreHost(DbPath, CatalogPath, () => _vault, _clock), _out, _err));
+        root.Subcommands.Add(ExploreHandler.Build(new ExploreHost(DbPath, CatalogPath, () => _vault, _clock, syncHttp), _out, _err));
         var parsed = root.Parse(args);
         if (parsed.Errors.Count > 0)
         {
@@ -241,5 +311,11 @@ public sealed class ExploreCommandTests : IDisposable
         }
 
         return await parsed.InvokeAsync(new InvocationConfiguration { Output = _out, Error = _err }, TestContext.Current.CancellationToken);
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request, cancellationToken);
     }
 }

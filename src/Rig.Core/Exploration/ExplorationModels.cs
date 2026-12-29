@@ -101,6 +101,33 @@ public static partial class ExplorationVocabulary
             : throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
     }
 
+    /// <summary>Validates and normalizes a sync peer base URL (HTTP/HTTPS, trimming trailing slashes).</summary>
+    /// <exception cref="ArgumentException">The peer URL is empty, malformed, not HTTP(S), or contains a query/fragment/userinfo.</exception>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "URLs are kept as text; System.Uri validates them.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1055", Justification = "URLs are kept as text; System.Uri validates them.")]
+    public static string NormalizePeerUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            throw new ArgumentException("peer_url is required.", nameof(rawUrl));
+        }
+
+        var trimmed = rawUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            throw new ArgumentException($"Expected an http or https peer URL: {rawUrl}", nameof(rawUrl));
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+        {
+            throw new ArgumentException($"Peer URL must not include credentials, query parameters, or fragments: {rawUrl}", nameof(rawUrl));
+        }
+
+        return trimmed.TrimEnd('/');
+    }
+
     /// <summary>Extracts the lowercase host from a normalized HTTP(S) URL.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "URLs are kept as text; System.Uri parses them.")]
     public static string ExtractHost(string normalizedUrl)
@@ -175,7 +202,8 @@ public sealed record ExplorationSource(
     string Notes,
     string? LastCheckedAt,
     string? NextCheckAt,
-    string UpdatedAt);
+    string UpdatedAt,
+    string? DeletedAt = null);
 
 /// <summary>Input fields for creating or updating an exploration source.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Raw URL text normalized on save.")]
@@ -212,7 +240,8 @@ public sealed record ExploredUrl(
     string? ContentHash,
     string? Verdict,
     string? NotePath,
-    string? Reason);
+    string? Reason,
+    string? UpdatedAt = null);
 
 /// <summary>Payload for recording a visit to a URL in <c>explored_urls</c>.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Raw URL text normalized on save.")]
@@ -277,3 +306,49 @@ public sealed record ExplorationSnapshot(
     IReadOnlyList<ExplorationSource> Sources,
     IReadOnlyList<ExploredUrl> Urls,
     ExplorationStats Stats);
+
+/// <summary>Configured sync peer and last sync telemetry stored in <c>exploration_sync_state</c>.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Stored peer base URL text.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Stored peer base URL text.")]
+public sealed record ExplorationSyncState(
+    string? PeerUrl,
+    string? LastSyncedAt,
+    string? LastStatus,
+    string? LastError)
+{
+    /// <summary>Empty state when no sync peer is configured.</summary>
+    public static ExplorationSyncState Empty { get; } = new(null, null, null, null);
+}
+
+/// <summary>Full bidirectional sync payload containing all sources (including tombstones) and tracked URLs.</summary>
+public sealed record ExplorationSyncPayload(
+    IReadOnlyList<ExplorationSource> Sources,
+    IReadOnlyList<ExploredUrl> Urls);
+
+/// <summary>Counts of rows added, updated, or tombstoned while merging a remote sync payload.</summary>
+public sealed record ExplorationSyncMergeStats(
+    int SourcesAdded,
+    int SourcesUpdated,
+    int SourcesTombstoned,
+    int UrlsAdded,
+    int UrlsUpdated)
+{
+    /// <summary>All-zero merge counts for a converged or failed sync.</summary>
+    public static ExplorationSyncMergeStats Zero { get; } = new(0, 0, 0, 0, 0);
+}
+
+/// <summary>Wire envelope returned by <c>POST /api/ops/explore/sync</c>: the server's post-merge state and merge stats.</summary>
+public sealed record ExplorationSyncExchange(
+    ExplorationSyncPayload Payload,
+    ExplorationSyncMergeStats Stats);
+
+/// <summary>Outcome of an outbound bidirectional peer sync run by <see cref="ExplorationSyncClient"/>.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Peer base URL text.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Peer base URL text.")]
+public sealed record ExplorationSyncResult(
+    string PeerUrl,
+    string Status,
+    string SyncedAt,
+    ExplorationSyncMergeStats LocalStats,
+    ExplorationSyncMergeStats? RemoteStats,
+    string? Error);

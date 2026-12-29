@@ -26,11 +26,38 @@ public sealed class RigWebHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private readonly OpsRoutes? _ownedOps;
+    private readonly HttpClient _exploreSyncHttp;
 
-    private RigWebHost(WebApplication app, OpsRoutes? ownedOps = null)
+    private RigWebHost(WebApplication app, OpsRoutes? ownedOps, HttpClient exploreSyncHttp)
     {
         _app = app;
         _ownedOps = ownedOps;
+        _exploreSyncHttp = exploreSyncHttp;
+    }
+
+    /// <summary>
+    /// Splits a comma-separated host bind list (e.g. <c>127.0.0.1,100.66.13.122</c>), trimming whitespace and
+    /// deduplicating entries case-insensitively. Falls back to <c>localhost</c> when empty.
+    /// </summary>
+    internal static IReadOnlyList<string> ParseBindHosts(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return ["localhost"];
+        }
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in host.Split(','))
+        {
+            var trimmed = raw.Trim();
+            if (trimmed.Length > 0 && seen.Add(trimmed))
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        return result.Count > 0 ? result : ["localhost"];
     }
 
     /// <summary>The address the host is bound to; valid once <see cref="StartAsync"/> has returned.</summary>
@@ -64,13 +91,16 @@ public sealed class RigWebHost : IAsyncDisposable
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.WebHost.UseKestrelCore().ConfigureKestrel(kestrel =>
         {
-            if (IPAddress.TryParse(settings.Host, out var address))
+            foreach (var entry in ParseBindHosts(settings.Host))
             {
-                kestrel.Listen(address, settings.Port);
-            }
-            else
-            {
-                kestrel.ListenLocalhost(settings.Port);
+                if (IPAddress.TryParse(entry, out var address))
+                {
+                    kestrel.Listen(address, settings.Port);
+                }
+                else
+                {
+                    kestrel.ListenLocalhost(settings.Port);
+                }
             }
         });
         builder.Services.AddRoutingCore();
@@ -81,7 +111,8 @@ public sealed class RigWebHost : IAsyncDisposable
         var owned = routes is null
             ? await OpsRoutes.ForSettingsAsync(settings, cancellationToken).ConfigureAwait(false)
             : null;
-        var host = new RigWebHost(app, owned);
+        var exploreSyncHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var host = new RigWebHost(app, owned, exploreSyncHttp);
         app.UseRouting();
         HostRoutes.Map(app, settings, () => host.Address.Port);
         FrontendRoutes.Map(app, settings);
@@ -95,7 +126,12 @@ public sealed class RigWebHost : IAsyncDisposable
         var exploreCatalog = Path.Join(
             Path.GetDirectoryName(Path.GetFullPath(settings.RegistryFile)) ?? Path.Join(settings.WorkingDirectory, "config"),
             "exploration-sources.json");
-        ExploreRoutes.Map(app, new ExplorationStore(settings.DbPath, TimeProvider.System), exploreCatalog, TimeProvider.System);
+        ExploreRoutes.Map(
+            app,
+            new ExplorationStore(settings.DbPath, TimeProvider.System),
+            exploreCatalog,
+            new ExplorationSyncClient(exploreSyncHttp, TimeProvider.System),
+            TimeProvider.System);
         C4Routes.Map(app, settings);
         return host;
     }
@@ -112,6 +148,7 @@ public sealed class RigWebHost : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
+        _exploreSyncHttp.Dispose();
         _ownedOps?.Dispose();
         await _app.DisposeAsync().ConfigureAwait(false);
     }
