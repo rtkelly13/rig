@@ -1,5 +1,6 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
+using Rig.Core.Devenv;
 using Rig.Core.GitHub;
 using Rig.Core.Processes;
 using Rig.Core.Storage;
@@ -9,8 +10,8 @@ namespace Rig.Cli.Devenv;
 
 /// <summary>
 /// <c>rig doctor</c> and <c>rig devenv doctor</c>: each devenv area's <c>--check</c>, run in this process through the
-/// root command, plus the toolchain, the repository folder and the Claude settings file. Exits 1 when a required part
-/// is missing or stale. The toolchain section reports the .NET SDK and uv.
+/// root command, plus the toolchain, the repository folder, the Claude settings file, and global agent context and
+/// estate rules sync. Exits 1 when a required part is missing or stale. The toolchain section reports the .NET SDK and uv.
 /// </summary>
 /// <param name="host">Where it looks: the home folder, the working directory and the PATH.</param>
 /// <param name="proc">Runs git, gh, dotnet and uv.</param>
@@ -37,7 +38,8 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
         var platform = host.Windows ? "windows" : host.MacOS ? "macos" : "linux";
         var issues = 0;
         await output.WriteLineAsync($"\n=== Development Environment Doctor ({platform}) ===\n", cancellationToken).ConfigureAwait(false);
-        issues += await RoleAsync(cancellationToken).ConfigureAwait(false);
+        var (role, roleIssues) = await RoleAsync(cancellationToken).ConfigureAwait(false);
+        issues += roleIssues;
 
         await output.WriteLineAsync("1. Tools & Utilities", cancellationToken).ConfigureAwait(false);
         // tools --check exits 1 when a required tool is missing; terminal --check when snapToGrid risks jitter.
@@ -82,6 +84,32 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
             issues++;
         }
 
+        foreach (var contextCheck in RigGlobalContext.CheckTargets(host.Home, host.Find, host.LayoutFor(host.Home).Personal, role, host.ReadFile))
+        {
+            if (contextCheck.State == ContextSyncState.NotInstalled)
+            {
+                continue;
+            }
+
+            var statusText = contextCheck.State switch
+            {
+                ContextSyncState.UpToDate => $"✓ Up to date ({contextCheck.Path})",
+                ContextSyncState.OutOfSync => $"! Out of sync ({contextCheck.Path})",
+                ContextSyncState.ReadError => $"✗ Unreadable ({contextCheck.Path}): {contextCheck.Error}",
+                _ => $"! Missing ({contextCheck.Path})",
+            };
+            await output.WriteLineAsync($"  {contextCheck.Label,-20} {statusText}", cancellationToken).ConfigureAwait(false);
+            if (contextCheck.State is ContextSyncState.OutOfSync or ContextSyncState.Missing)
+            {
+                await output.WriteLineAsync($"  Run '{contextCheck.FixCommand}' to sync.", cancellationToken).ConfigureAwait(false);
+                issues++;
+            }
+            else if (contextCheck.State == ContextSyncState.ReadError)
+            {
+                issues++;
+            }
+        }
+
         _ = await FailsAsync(root, ["devenv", "agents"], cancellationToken).ConfigureAwait(false);
 
         if (issues == 0)
@@ -95,7 +123,7 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
     }
 
     // The machine's role is required. A factory machine also needs its key present and private; the key is not opened.
-    private async Task<int> RoleAsync(CancellationToken cancellationToken)
+    private async Task<(MachineRole Role, int Issues)> RoleAsync(CancellationToken cancellationToken)
     {
         var config = host.WorkspaceConfig ?? MachineConfig.WorkspaceFile(null, host.Home);
         var view = MachineConfig.Load(host.Home, config);
@@ -105,12 +133,12 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
         await output.WriteLineAsync($"Machine role         {mark} {MachineConfig.RoleName(role)}{where}", cancellationToken).ConfigureAwait(false);
         if (role != MachineRole.Factory)
         {
-            return role == MachineRole.Unset ? 1 : 0;
+            return (role, role == MachineRole.Unset ? 1 : 0);
         }
 
         var key = FactoryKey.Inspect(view.App, File.Exists, Mode);
         await output.WriteLineAsync($"Factory key          {FactoryKey.Line(key)}", cancellationToken).ConfigureAwait(false);
-        return FactoryKey.ExitCode(key.State);
+        return (role, FactoryKey.ExitCode(key.State));
     }
 
     // Unix permission bits, or null on a platform that has no mode. A mode with group or other bits is loose.
