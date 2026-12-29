@@ -120,6 +120,35 @@ public sealed class RigGlobalContextTests : IDisposable
     }
 
     [Fact]
+    public void CheckTargets_reports_read_error_per_target_and_continues_checking_remaining_targets()
+    {
+        var personalRoot = _home.Folder("code/personal");
+        var agyPath = _home.File(".gemini/GEMINI.md");
+        var claudePath = _home.File(".claude/rules/rig.md");
+        var estatePath = Path.Join(personalRoot, "AGENTS.md");
+        File.WriteAllText(agyPath, AgyRules.Merge(null, MachineRole.Personal).Content);
+        File.WriteAllText(claudePath, ClaudeRules.Merge(null, MachineRole.Personal).Content);
+        File.WriteAllText(estatePath, EstateRules.Merge(null, MachineRole.Personal).Content);
+
+        string Reader(string path) =>
+            path == agyPath ? throw new IOException("device locked") :
+            path == estatePath ? throw new UnauthorizedAccessException("permission denied") :
+            File.ReadAllText(path);
+
+        var checks = RigGlobalContext.CheckTargets(_home.Path, _ => null, personalRoot, MachineRole.Personal, Reader);
+
+        var claude = checks.Single(check => check.Label == "Claude/Grok Context");
+        var agy = checks.Single(check => check.Label == "AGY Context");
+        var estate = checks.Single(check => check.Label == "Estate Rules");
+        Assert.Equal(ContextSyncState.UpToDate, claude.State);
+        Assert.Null(claude.Error);
+        Assert.Equal(ContextSyncState.ReadError, agy.State);
+        Assert.Equal("device locked", agy.Error);
+        Assert.Equal(ContextSyncState.ReadError, estate.State);
+        Assert.Equal("permission denied", estate.Error);
+    }
+
+    [Fact]
     public void CheckTargets_validates_required_arguments()
     {
         Assert.Throws<ArgumentNullException>(() => RigGlobalContext.CheckTargets(null!, _ => null));

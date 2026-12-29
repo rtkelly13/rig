@@ -84,7 +84,7 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
             issues++;
         }
 
-        foreach (var contextCheck in RigGlobalContext.CheckTargets(host.Home, host.Find, host.LayoutFor(host.Home).Personal, role))
+        foreach (var contextCheck in RigGlobalContext.CheckTargets(host.Home, host.Find, host.LayoutFor(host.Home).Personal, role, host.ReadFile))
         {
             if (contextCheck.State == ContextSyncState.NotInstalled)
             {
@@ -95,12 +95,17 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
             {
                 ContextSyncState.UpToDate => $"✓ Up to date ({contextCheck.Path})",
                 ContextSyncState.OutOfSync => $"! Out of sync ({contextCheck.Path})",
+                ContextSyncState.ReadError => $"✗ Unreadable ({contextCheck.Path}): {contextCheck.Error}",
                 _ => $"! Missing ({contextCheck.Path})",
             };
             await output.WriteLineAsync($"  {contextCheck.Label,-20} {statusText}", cancellationToken).ConfigureAwait(false);
             if (contextCheck.State is ContextSyncState.OutOfSync or ContextSyncState.Missing)
             {
                 await output.WriteLineAsync($"  Run '{contextCheck.FixCommand}' to sync.", cancellationToken).ConfigureAwait(false);
+                issues++;
+            }
+            else if (contextCheck.State == ContextSyncState.ReadError)
+            {
                 issues++;
             }
         }

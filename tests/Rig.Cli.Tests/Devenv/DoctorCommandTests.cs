@@ -35,7 +35,7 @@ public sealed class DoctorCommandTests : IDisposable
         return command;
     }
 
-    private async Task<(int Code, string Out)> RunAsync(bool windows = false, Func<string, string?>? find = null, string? workingDirectory = null, bool role = true, string? roleDb = null)
+    private async Task<(int Code, string Out)> RunAsync(bool windows = false, Func<string, string?>? find = null, string? workingDirectory = null, bool role = true, string? roleDb = null, Func<string, string>? readFile = null)
     {
         if (role)
         {
@@ -44,7 +44,7 @@ public sealed class DoctorCommandTests : IDisposable
         }
 
         using var output = new StringWriter();
-        var host = new DevenvHost(_home.Path, "/none.json", windows, "/rig", Path.Join(_home.Path, "code"), "/bin/zsh", find ?? (_ => null), WorkingDirectory: workingDirectory ?? _home.Path, RoleDb: roleDb);
+        var host = new DevenvHost(_home.Path, "/none.json", windows, "/rig", Path.Join(_home.Path, "code"), "/bin/zsh", find ?? (_ => null), WorkingDirectory: workingDirectory ?? _home.Path, RoleDb: roleDb, ReadFile: readFile);
         var devenv = new Command("devenv");
         foreach (var name in Stubbed)
         {
@@ -237,5 +237,32 @@ public sealed class DoctorCommandTests : IDisposable
         Assert.Contains("Codex Context        ✓ Up to date", afterOut, StringComparison.Ordinal);
         Assert.Contains("OpenCode Context     ✓ Up to date", afterOut, StringComparison.Ordinal);
         Assert.Contains("Estate Rules         ✓ Up to date", afterOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unreadable_context_files_are_counted_without_aborting_remaining_doctor_checks()
+    {
+        var agyPath = _home.File(".gemini/GEMINI.md");
+        var claudePath = _home.File(".claude/rules/rig.md");
+        var estatePath = _home.File("code/personal/AGENTS.md");
+        await File.WriteAllTextAsync(agyPath, AgyRules.Merge(null, MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(claudePath, ClaudeRules.Merge(null, MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(estatePath, EstateRules.Merge(null, MachineRole.Personal).Content, Token);
+
+        string Reader(string path) =>
+            path == agyPath ? throw new IOException("disk read error") :
+            path == estatePath ? throw new UnauthorizedAccessException("access denied") :
+            File.ReadAllText(path);
+
+        var (code, output) = await RunAsync(readFile: Reader);
+
+        Assert.Equal(1, code);
+        Assert.Contains("Claude/Grok Context  ✓ Up to date", output, StringComparison.Ordinal);
+        Assert.Contains($"AGY Context          ✗ Unreadable ({agyPath}): disk read error", output, StringComparison.Ordinal);
+        Assert.Contains($"Estate Rules         ✗ Unreadable ({estatePath}): access denied", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Run 'rig devenv agy' to sync.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Run 'rig devenv estate-rules' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("agents", _ran);
+        Assert.EndsWith("! Found 2 missing required component(s). Run 'rig devenv setup' to resolve.\n", output, StringComparison.Ordinal);
     }
 }
