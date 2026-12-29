@@ -21,6 +21,7 @@ internal static class Roles
         ["Storage"] = Role.Leaf,
         ["Text"] = Role.Leaf,
 
+        ["Bots.Machines"] = Role.Domain,
         ["Policy"] = Role.Domain,
         ["Reconciliation"] = Role.Domain,
         ["Screens"] = Role.Domain,
@@ -71,6 +72,7 @@ internal static class Roles
         ["Rendering"] = Role.Leaf,
 
         ["Agent"] = Role.Feature,
+        ["Bots"] = Role.Feature,
         ["Browser"] = Role.Feature,
         ["C4"] = Role.Feature,
         ["Chrome"] = Role.Feature,

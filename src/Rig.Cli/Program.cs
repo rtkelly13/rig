@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Rig.Cli.Agent;
+using Rig.Cli.Bots;
 using Rig.Cli.Browser;
 using Rig.Cli.C4;
 using Rig.Cli.Chrome;
@@ -240,6 +241,12 @@ internal static class Program
                             Console.Out).Build
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
+                () => BotsHandler.Build(
+                    File.Exists(Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md"))
+                        ? Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md")
+                        : Path.Join(checkout, "docs", "factory", "machines.md"),
+                    Console.Out,
+                    Console.Error),
                 () => FlagsHandler.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
                 () => ExploreHandler.Build(
                     new ExploreHost(
