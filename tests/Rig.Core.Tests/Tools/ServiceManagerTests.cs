@@ -126,7 +126,7 @@ public sealed class ServiceManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task Windows_install_registers_a_logon_task_from_xml_and_runs_it()
+    public async Task Windows_install_registers_a_logon_task_from_xml_ends_a_running_instance_and_runs_it()
     {
         var pythonw = Pythonw();
         var (host, proc, xml) = WindowsHost(pythonw: pythonw);
@@ -136,7 +136,8 @@ public sealed class ServiceManagerTests : IDisposable
         Assert.Equal("Registered and started Windows scheduled task [Rig\\Web Dashboard Preview] on port 8091.", result.Message);
         Assert.Equal(["schtasks", "/Create", "/TN", "Rig\\Web Dashboard Preview", "/XML", proc.Requests[0].Argv[5], "/F"], proc.Requests[0].Argv);
         Assert.Equal(["schtasks", "/Delete", "/TN", "Shared Utilities\\Web Dashboard Preview", "/F"], proc.Requests[1].Argv);
-        Assert.Equal(["schtasks", "/Run", "/TN", "Rig\\Web Dashboard Preview"], proc.Requests[2].Argv);
+        Assert.Equal(["schtasks", "/End", "/TN", "Rig\\Web Dashboard Preview"], proc.Requests[2].Argv);
+        Assert.Equal(["schtasks", "/Run", "/TN", "Rig\\Web Dashboard Preview"], proc.Requests[3].Argv);
         var action = Action(Assert.Single(xml));
         Assert.Equal(pythonw, action.Command);
         Assert.Equal($"-I -c \"{Rig.Core.Jobs.JobsInstallTarget.Wrapper}\" /rig web --port 8091 --no-open --preview", action.Arguments);
@@ -278,7 +279,7 @@ public sealed class ServiceManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task Windows_uninstall_deletes_the_task_and_its_pre_rename_twin()
+    public async Task Windows_uninstall_ends_and_deletes_the_task_and_its_pre_rename_twin()
     {
         var proc = new FakeProc().Answer(new Ran(0, string.Empty, string.Empty), "schtasks");
 
@@ -286,7 +287,7 @@ public sealed class ServiceManagerTests : IDisposable
 
         Assert.Equal("Removed Windows Task Scheduler entry [Rig\\Desktop Preview].", result.Message);
         Assert.Equal(
-            [["schtasks", "/Delete", "/TN", "Rig\\Desktop Preview", "/F"], ["schtasks", "/Delete", "/TN", "Shared Utilities\\Desktop Preview", "/F"]],
+            [["schtasks", "/End", "/TN", "Rig\\Desktop Preview"], ["schtasks", "/Delete", "/TN", "Rig\\Desktop Preview", "/F"], ["schtasks", "/Delete", "/TN", "Shared Utilities\\Desktop Preview", "/F"]],
             proc.Requests.Select(r => r.Argv));
     }
 

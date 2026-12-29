@@ -1,4 +1,6 @@
 using System.Security;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml;
 using System.Xml.Linq;
 using Rig.Core.Roots;
@@ -78,6 +80,28 @@ public sealed record LaunchCopy(string Rig, bool Exists, string? Sha, bool Stabl
 /// <param name="Unreadable">Why its plist could not be read, or null when it was.</param>
 public sealed record InstalledAgent(string Label, string Plist, IReadOnlyList<string> Arguments, string? WorkingDirectory = null, string? Unreadable = null);
 
+/// <summary>What the rig web host answered to <c>GET /api/status</c>.</summary>
+/// <param name="Address">Where it answered, such as <c>http://127.0.0.1:8090</c>.</param>
+/// <param name="ReportsSha">Whether the answer has a <c>sha</c> field; a host built before it leaves the field out.</param>
+/// <param name="Sha">The commit of the installed copy the host started from; null when it runs from a checkout.</param>
+public sealed record RunningWeb(string Address, bool ReportsSha, string? Sha)
+{
+    /// <summary>The host's answer in <paramref name="body"/>; null when it is not a JSON object.</summary>
+    public static RunningWeb? Parse(string address, string body)
+    {
+        try
+        {
+            return JsonNode.Parse(body) is JsonObject status
+                ? new RunningWeb(address, status.ContainsKey("sha"), status["sha"] is JsonValue sha && sha.TryGetValue<string>(out var text) ? text : null)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
+
 /// <summary>Everything <see cref="RuntimeDoctor.Plan"/> reads, gathered by the caller through its ports.</summary>
 /// <param name="Root">The runtime folder.</param>
 /// <param name="Current">The current copy's commit, or null when nothing is installed.</param>
@@ -88,6 +112,7 @@ public sealed record InstalledAgent(string Label, string Plist, IReadOnlyList<st
 /// <param name="Accessibility">The launch copy's Accessibility trust.</param>
 /// <param name="AccessibilityDetail">What the check wrote when it gave no verdict.</param>
 /// <param name="LingeringJob">The Accessibility job's label when its bootout did not finish in time.</param>
+/// <param name="Web">What the production web host answered; null when nothing answered or it was not asked.</param>
 public sealed record RuntimeFacts(
     string Root,
     string? Current,
@@ -97,7 +122,8 @@ public sealed record RuntimeFacts(
     IReadOnlyList<InstalledAgent>? Agents = null,
     AccessibilityState Accessibility = AccessibilityState.NotChecked,
     string AccessibilityDetail = "",
-    string? LingeringJob = null);
+    string? LingeringJob = null,
+    RunningWeb? Web = null);
 
 /// <summary>
 /// Turns <see cref="RuntimeFacts"/> into findings: <c>rig runtime doctor</c> lists them, and <c>rig runtime install</c>
@@ -121,9 +147,12 @@ public static class RuntimeDoctor
         }
 
         return facts.MacOS
-            ? [.. Signing(facts.Signing), .. Launch(facts, current), .. Agents(facts), .. Accessibility(facts, current), .. Lingering(facts)]
-            : [];
+            ? [.. Signing(facts.Signing), .. Launch(facts, current), .. Agents(facts), .. Accessibility(facts, current), .. Lingering(facts), .. Web(facts.Web, current)]
+            : [.. Web(facts.Web, current)];
     }
+
+    /// <summary>The finding for a web host still running an older copy, which only a restart moves onto the current one.</summary>
+    public const string WebStale = "web-stale";
 
     /// <summary>Whether the launch copy exists and was cloned from the current copy, so it is new enough to answer the Accessibility check.</summary>
     public static bool LaunchCurrent(RuntimeFacts facts)
@@ -321,6 +350,18 @@ public static class RuntimeDoctor
         string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     // The launch copy records the full commit; the state names the current copy by its short form.
+    // The web host loads its copy once, at startup: installing a new copy, or refreshing the launch folder in place, leaves
+    // it serving the old build, gate rules and all, until something restarts it.
+    private static IEnumerable<RuntimeFinding> Web(RunningWeb? web, string current) => web switch
+    {
+        null => [],
+        { ReportsSha: false } => [new(WebStale, RuntimeSeverity.Warn, web.Address, "The web host is older than its own version report, so it serves an older build than the current copy.", Install, true)],
+        { Sha: null } => [new("web-checkout", RuntimeSeverity.Info, web.Address, "The web host runs from a checkout, not the installed copy.", "rig tools install web", false)],
+        { Sha: var sha } when !Matches(sha, current) =>
+            [new(WebStale, RuntimeSeverity.Warn, web.Address, $"The web host runs {sha[..Math.Min(sha.Length, RuntimeManager.ShortShaLength)]}, not the current copy {current}, so it serves an older build until it restarts.", Install, true)],
+        _ => [],
+    };
+
     private static bool Matches(string? sha, string current) =>
         sha is { Length: > 0 } && (sha.StartsWith(current, StringComparison.Ordinal) || current.StartsWith(sha, StringComparison.Ordinal));
 }

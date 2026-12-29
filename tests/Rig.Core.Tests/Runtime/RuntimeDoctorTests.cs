@@ -35,6 +35,36 @@ public sealed class RuntimeDoctorTests : IDisposable
         Assert.True(finding.Issue);
     }
 
+    [Theory]
+    [InlineData(false, null, "web-stale")] // a host built before it reported its copy
+    [InlineData(true, "0123456789ab", "web-stale")] // a host still on an older copy
+    [InlineData(true, null, "web-checkout")] // a host run from a checkout: a note, not an issue
+    public void A_web_host_not_running_the_current_copy_is_reported_on_every_platform(bool reportsSha, string? sha, string id)
+    {
+        var finding = Assert.Single(RuntimeDoctor.Plan(new RuntimeFacts(Root, Short, MacOS: false, Web: new RunningWeb("http://127.0.0.1:8090", reportsSha, sha))));
+
+        Assert.Equal((id, id == RuntimeDoctor.WebStale), (finding.Id, finding.Issue && finding.InstallFixes));
+    }
+
+    [Fact]
+    public void A_web_host_on_the_current_copy_or_not_answering_is_no_finding()
+    {
+        Assert.Empty(RuntimeDoctor.Plan(new RuntimeFacts(Root, Short, MacOS: false, Web: new RunningWeb("http://127.0.0.1:8090", true, Sha))));
+        Assert.Empty(RuntimeDoctor.Plan(new RuntimeFacts(Root, Short, MacOS: false, Web: null)));
+    }
+
+    [Theory]
+    [InlineData("""{"port": 8090}""", false, null)]
+    [InlineData("""{"port": 8090, "sha": null}""", true, null)]
+    [InlineData("""{"port": 8090, "sha": "abc"}""", true, "abc")]
+    public void A_status_answer_tells_an_older_host_from_a_checkout(string body, bool reportsSha, string? sha) =>
+        Assert.Equal(new RunningWeb("http://x", reportsSha, sha), RunningWeb.Parse("http://x", body));
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[1]")]
+    public void An_answer_that_is_not_a_status_is_no_host(string body) => Assert.Null(RunningWeb.Parse("http://x", body));
+
     [Fact]
     public void Off_macOS_an_installed_runtime_has_no_findings() =>
         Assert.Empty(RuntimeDoctor.Plan(new RuntimeFacts(Root, Short, MacOS: false)));

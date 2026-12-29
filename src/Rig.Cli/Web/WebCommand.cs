@@ -2,6 +2,7 @@
 using System.CommandLine;
 using Rig.Core;
 using Rig.Core.Layout;
+using Rig.Core.Runtime;
 using Rig.Web;
 using Rig.Web.Mcp;
 
@@ -103,7 +104,8 @@ internal sealed class WebCommand(
             places.TracesDir,
             places.CodeRoot,
             places.C4StaticDir,
-            places.C4SampleBundle);
+            places.C4SampleBundle,
+            RuntimeManager.CopySha(AppContext.BaseDirectory));
         var server = await RigWebHost.CreateAsync(settings, _ops.Value, cancellationToken: cancellationToken).ConfigureAwait(false);
         await using (server.ConfigureAwait(false))
         {

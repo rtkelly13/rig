@@ -308,6 +308,8 @@ public sealed class ServiceManager(ServiceHost host)
         var xml = ServiceTaskXml.Render(target, preview, program, line, host.WorkingDirectory, userId);
         await new Schtasks(host.Proc, host.ScratchDirectory ?? Path.GetTempPath()).RegisterAsync(name, xml, cancellationToken).ConfigureAwait(false);
         await DeleteLegacyTaskAsync(target, preview, cancellationToken).ConfigureAwait(false);
+        // The task ignores a second start while one runs, so a reinstall would leave the old host serving: end it first.
+        await EndTaskAsync(name, cancellationToken).ConfigureAwait(false);
         _ = await host.Proc.RunAsync(new ProcRequest(["schtasks", "/Run", "/TN", name]), cancellationToken).ConfigureAwait(false);
         return port is { } listening
             ? $"Registered and started Windows scheduled task [{name}] on port {listening.ToString(CultureInfo.InvariantCulture)}."
@@ -346,10 +348,15 @@ public sealed class ServiceManager(ServiceHost host)
     private async Task<string> UninstallWindowsAsync(ServiceTarget target, bool preview, CancellationToken cancellationToken)
     {
         var name = TaskName(target, preview);
+        await EndTaskAsync(name, cancellationToken).ConfigureAwait(false);
         _ = await host.Proc.RunAsync(new ProcRequest(["schtasks", "/Delete", "/TN", name, "/F"]), cancellationToken).ConfigureAwait(false);
         await DeleteLegacyTaskAsync(target, preview, cancellationToken).ConfigureAwait(false);
         return $"Removed Windows Task Scheduler entry [{name}].";
     }
+
+    // Ends the task's running instance, if any; the pythonw wrapper makes rig exit with it. Nothing to end is not a failure.
+    private async Task EndTaskAsync(string name, CancellationToken cancellationToken) =>
+        _ = await host.Proc.RunAsync(new ProcRequest(["schtasks", "/End", "/TN", name]), cancellationToken).ConfigureAwait(false);
 
     private async Task DeleteLegacyTaskAsync(ServiceTarget target, bool preview, CancellationToken cancellationToken) =>
         _ = await host.Proc.RunAsync(new ProcRequest(["schtasks", "/Delete", "/TN", LegacyTaskName(target, preview), "/F"]), cancellationToken).ConfigureAwait(false);
