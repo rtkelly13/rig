@@ -67,7 +67,7 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
     private readonly List<string?> _started = [];
     private readonly List<(string Id, bool Enabled)> _exploreToggled = [];
     private readonly List<string?> _explorePeers = [];
-    private readonly List<(string Name, string Url, bool Enabled)> _exploreAdded = [];
+    private readonly List<(string? Id, string Name, string Url, bool Enabled, bool CreateOnly)> _exploreAdded = [];
     private readonly List<(string Mode, bool ProbeFeeds)> _exploreDiscovers = [];
     private int _exploreSyncRuns;
 
@@ -200,13 +200,15 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Page.RouteAsync("**/api/ops/explore/sources", async route =>
         {
             var body = JsonNode.Parse(route.Request.PostData ?? "{}")!;
+            var id = (string?)body["id"];
             var name = (string)body["name"]!;
             var url = (string)body["url"]!;
             var enabled = (bool?)body["enabled"] ?? true;
-            _exploreAdded.Add((name, url, enabled));
+            var createOnly = (bool?)body["create_only"] ?? false;
+            _exploreAdded.Add((id, name, url, enabled, createOnly));
             await route.FulfillAsync(new()
             {
-                Body = $$"""{"id":"added-src","name":"{{name}}","url":"{{url}}","kind":"feed","cadence":"weekly","schedule_cron":null,"timezone":"Europe/London","priority":"normal","max_items":10,"enabled":{{(enabled ? "true" : "false")}},"is_due":{{(enabled ? "true" : "false")}},"topics":"networking,linux","notes":"added","last_checked_at":null,"next_check_at":null,"updated_at":"2026-11-05T08:00:00+00:00"}""",
+                Body = $$"""{"id":"{{id ?? "added-src"}}","name":"{{name}}","url":"{{url}}","kind":"feed","cadence":"weekly","schedule_cron":null,"timezone":"Europe/London","priority":"normal","max_items":10,"enabled":{{(enabled ? "true" : "false")}},"is_due":{{(enabled ? "true" : "false")}},"topics":"networking,linux","notes":"added","last_checked_at":null,"next_check_at":null,"updated_at":"2026-11-05T08:00:00+00:00"}""",
                 ContentType = "application/json",
             });
         });
@@ -342,8 +344,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Expect(Page.Text("Added Rachel by the Bay (paused)")).ToBeVisibleAsync();
         Assert.Equal(
             [
-                ("Julia Evans", "https://jvns.ca/atom.xml", true),
-                ("Rachel by the Bay", "https://rachelbythebay.com", false),
+                ("jvns-ca", "Julia Evans", "https://jvns.ca/atom.xml", true, true),
+                ("rachelbythebay-com", "Rachel by the Bay", "https://rachelbythebay.com", false, true),
             ],
             _exploreAdded);
     }

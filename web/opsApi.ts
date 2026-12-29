@@ -214,6 +214,7 @@ export interface ExploreSourcePayload {
   topics?: string | null;
   notes?: string | null;
   reset_due?: boolean;
+  create_only?: boolean;
 }
 
 export interface ExploreSeedResult {

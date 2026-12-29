@@ -824,27 +824,16 @@ public sealed partial class ExplorationDiscovery
             return false;
         }
 
-        var prefix = trimmed.Length > 1024 ? trimmed[..1024] : trimmed;
+        var prefix = trimmed.Length > 2048 ? trimmed[..2048] : trimmed;
         if (prefix.StartsWith("<!DOCTYPE html", StringComparison.OrdinalIgnoreCase)
             || prefix.StartsWith("<html", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        if (prefix.Contains("<rss", StringComparison.OrdinalIgnoreCase)
+        return prefix.Contains("<rss", StringComparison.OrdinalIgnoreCase)
             || prefix.Contains("<feed", StringComparison.OrdinalIgnoreCase)
-            || prefix.Contains("<rdf:RDF", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (prefix.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)
-            && !prefix.Contains("<html", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
+            || prefix.Contains("<rdf:RDF", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ExtractAlternateFeedUrl(string html, Uri baseUri)

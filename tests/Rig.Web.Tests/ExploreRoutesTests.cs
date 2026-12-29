@@ -408,6 +408,15 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal(["jvns-ca"], vaultJson["proposed_ids"]!.AsArray().Select(n => (string)n!).ToArray());
         Assert.False(store.GetSource("jvns-ca")!.Enabled);
 
+        // create_only refuses to overwrite an existing active or tombstoned source ID.
+        using var collisionActive = await PostAsync("/api/ops/explore/sources", """{"id":"jvns-ca","name":"Other","url":"https://other.example.com","kind":"blog","cadence":"weekly","create_only":true}""");
+        Assert.Equal(HttpStatusCode.BadRequest, collisionActive.StatusCode);
+        Assert.Equal("https://jvns.ca", store.GetSource("jvns-ca")!.Url);
+
+        using var collisionTombstone = await PostAsync("/api/ops/explore/sources", """{"id":"tomb-src","name":"Resurrect Attempt","url":"https://other2.example.com","kind":"blog","cadence":"weekly","create_only":true}""");
+        Assert.Equal(HttpStatusCode.BadRequest, collisionTombstone.StatusCode);
+        Assert.Null(store.GetSource("tomb-src"));
+
         // Mode: url + probe_feeds using an injected fake HttpClient (no live network).
         using var stubDir = new TempDir();
         var stubRoot = Path.Join(stubDir.Path, "personal");

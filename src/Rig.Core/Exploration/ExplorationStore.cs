@@ -260,6 +260,11 @@ public sealed class ExplorationStore
 
         // Only active rows carry forward last_checked_at; resurrecting a tombstone starts fresh.
         var existing = ReadSourceById(connection, id, tx);
+        if (input.CreateOnly && (existing is not null || HasAnySourceId(connection, tx, id)))
+        {
+            throw new ArgumentException($"A source with id '{id}' already exists.", nameof(input));
+        }
+
         var lastCheckedAt = existing?.LastCheckedAt;
         string? nextCheckAt;
         if (input.ResetDue)
@@ -1462,6 +1467,15 @@ public sealed class ExplorationStore
         command.CommandText = "SELECT id FROM exploration_sources WHERE url = $url AND deleted_at IS NULL";
         command.Parameters.AddWithValue("$url", normalizedUrl);
         return command.ExecuteScalar() as string;
+    }
+
+    private static bool HasAnySourceId(SqliteConnection connection, SqliteTransaction tx, string id)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "SELECT 1 FROM exploration_sources WHERE id = $id LIMIT 1";
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteScalar() is not null;
     }
 
     private static ExploredUrl? ReadUrlByNormalized(SqliteConnection connection, string normalizedUrl, SqliteTransaction? tx = null)

@@ -221,7 +221,8 @@ public sealed record ExplorationSourceInput(
     bool Enabled = true,
     string? Topics = null,
     string? Notes = null,
-    bool ResetDue = false);
+    bool ResetDue = false,
+    bool CreateOnly = false);
 
 /// <summary>A tracked visited URL stored in <c>explored_urls</c>.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Stored URL text.")]

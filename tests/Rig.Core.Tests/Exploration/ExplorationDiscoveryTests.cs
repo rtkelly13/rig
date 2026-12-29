@@ -243,6 +243,19 @@ public sealed class ExplorationDiscoveryTests : IDisposable
                     "application/rss+xml",
                     new Uri("https://fallback.example.com/rss.xml")),
 
+                // Non-feed XML (e.g. sitemap) on /feed must NOT be treated as a feed; probing continues to /atom.xml.
+                "https://sitemap.example.com/" => HtmlResponse(
+                    "<html><head><title>Sitemap Site</title></head><body>Hi</body></html>",
+                    new Uri("https://sitemap.example.com/")),
+                "https://sitemap.example.com/feed" => XmlResponse(
+                    """<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>""",
+                    "application/xml",
+                    new Uri("https://sitemap.example.com/feed")),
+                "https://sitemap.example.com/atom.xml" => XmlResponse(
+                    """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Feed</title></feed>""",
+                    "text/xml",
+                    new Uri("https://sitemap.example.com/atom.xml")),
+
                 // Plain blog with no feeds anywhere.
                 "https://nofeed.example.com/" => HtmlResponse(
                     "<html><head><title>Plain Blog</title></head><body>No RSS</body></html>",
@@ -266,6 +279,12 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Equal("feed", fallbackProbe.Kind);
         Assert.Equal("https://fallback.example.com/rss.xml", fallbackProbe.FeedUrl);
         Assert.Equal("Fallback Site", fallbackProbe.DisplayName);
+
+        var sitemapProbe = await discovery.ProbeFeedAsync("https://sitemap.example.com", TestContext.Current.CancellationToken);
+        Assert.True(sitemapProbe.FeedDetected);
+        Assert.Equal("feed", sitemapProbe.Kind);
+        Assert.Equal("https://sitemap.example.com/atom.xml", sitemapProbe.FeedUrl);
+        Assert.Equal("Sitemap Site", sitemapProbe.DisplayName);
 
         var plainProbe = await discovery.ProbeFeedAsync("https://nofeed.example.com", TestContext.Current.CancellationToken);
         Assert.False(plainProbe.FeedDetected);
