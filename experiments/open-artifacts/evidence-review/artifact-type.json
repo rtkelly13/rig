@@ -1,0 +1,67 @@
+{
+  "slug": "evidence-review",
+  "uid": "0f4d8e2c-7a5b-4e1a-9c3d-6b8e2f1a4d90",
+  "name": "Evidence review",
+  "title": "Evidence review",
+  "version": "0.1.0",
+  "description": "Interactive before/after evidence and decision page styled with @rtkelly-labs/design-system, returning structured decisions directly to the agent session.",
+  "skill": "SKILL.md",
+  "base": "page",
+  "when": "The person asks for a before/after evidence review page, Diffra comparison, or interactive decision sheet using @rtkelly-labs/design-system.",
+  "intents": [
+    "evidence review",
+    "before after review",
+    "decision sheet",
+    "diffra review"
+  ],
+  "inputs": [
+    {
+      "id": "source",
+      "label": "Evidence, diff, or topic",
+      "type": "source",
+      "required": true,
+      "placeholder": "Diffra output, PR diff, benchmark numbers, or before/after paths"
+    },
+    {
+      "id": "theme",
+      "label": "Initial theme",
+      "type": "select",
+      "options": [
+        "midnight",
+        "sketch"
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "review",
+      "name": "Evidence review",
+      "prompt": "Build an interactive before/after evidence review page for {{source}}{{#theme}} starting in the {{theme}} theme{{/theme}}."
+    }
+  ],
+  "openArtifacts": {
+    "capabilities": {
+      "db": {},
+      "room": {},
+      "comments": {}
+    }
+  },
+  "gallery": {
+    "summary": "Before/after evidence diffs and structured decision capture in @rtkelly-labs/design-system.",
+    "category": "engineering",
+    "tags": [
+      "evidence",
+      "review",
+      "design-system",
+      "decisions"
+    ]
+  },
+  "author": {
+    "name": "Ryan Kelly",
+    "url": "https://github.com/rtkelly13"
+  },
+  "license": "MIT",
+  "engines": {
+    "openArtifacts": ">=1"
+  }
+}
