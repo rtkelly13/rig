@@ -109,6 +109,7 @@ internal static class Program
         using var downloads = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
         using var clickhouseHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         using var otlp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var exploreSyncHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The Vercel API, read by `repo-governance vercel-gating` and `vercel-projects`; the token is resolved on first use.
         using var vercelHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The factory GitHub App. Redirects are off so the app JWT is not sent on to another host.
@@ -249,7 +250,8 @@ internal static class Program
                             var index = VaultUrlIndex.Read(vaultRoot);
                             return new ExplorationVaultContext(index.SavedUrls, index.StarredUrls);
                         },
-                        TimeProvider.System),
+                        TimeProvider.System,
+                        exploreSyncHttp),
                     Console.Out,
                     Console.Error),
                 () => Rig.Cli.Memory.MemoryHandler.Build(

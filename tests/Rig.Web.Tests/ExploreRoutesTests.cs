@@ -219,6 +219,138 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.ServiceUnavailable, missingCatalog.StatusCode);
     }
 
+    [Fact]
+    public async Task Explore_sync_routes_configure_peer_sync_bidirectionally_and_accept_non_loopback_peer_host()
+    {
+        // Spin up a second RigWebHost acting as the Tailscale peer.
+        using var peerDir = new TempDir();
+        var peerRoot = Path.Join(peerDir.Path, "personal");
+        Directory.CreateDirectory(peerRoot);
+        Directory.CreateDirectory(Path.Join(peerDir.Path, "config"));
+        var peerRegistry = Path.Join(peerDir.Path, "config", "managed-projects.json");
+        await File.WriteAllTextAsync(peerRegistry, """{"projects":[]}""", Encoding.UTF8, TestContext.Current.CancellationToken);
+        var peerDb = Path.Join(peerDir.Path, "rig.db");
+
+#pragma warning disable CA2000
+        var peerTrims = new TrimCache(
+            _ => Task.FromResult<IReadOnlyList<Trimmable>>([]),
+            (_, _) => Task.FromResult(string.Empty),
+            (_, _) => Task.FromResult("removed"),
+            () => "2026-06-15T00:00:00+00:00");
+        var peerTelemetry = new Telemetry(
+            () => Task.FromResult(false),
+            _ => Task.FromResult<IReadOnlyList<TraceView>>([]),
+            _ => [],
+            _ => Task.FromResult(new ExplorerStatusView("", false, "", "", false, "")),
+            () => 0);
+        var peerSignals = new AgentSignals(
+            () => [],
+            _ => Task.FromResult<IReadOnlyList<Worktree>>([]),
+            _ => null,
+            () => 0);
+        var peerTriage = new TriageInbox(peerDb, new EmptyQueueSource(), Path.Join(peerDir.Path, "queue.md"), peerSignals);
+        using var peerOps = new OpsRoutes(peerTriage, new EstateOps(peerRoot, Path.Join(peerDir.Path, "decisions.json"), peerTrims), peerTelemetry);
+#pragma warning restore CA2000
+
+        var peerSettings = new WebHostSettings(
+            "127.0.0.1, 127.0.0.1",
+            0,
+            false,
+            Path.Join(peerDir.Path, "templates"),
+            Path.Join(peerDir.Path, "assets"),
+            peerDb,
+            peerRegistry,
+            peerDir.Path,
+            peerRoot,
+            Path.Join(peerDir.Path, "decisions.json"),
+            Path.Join(peerDir.Path, "queue.md"),
+            Path.Join(peerDir.Path, "traces"));
+        await using var peerHost = await RigWebHost.CreateAsync(peerSettings, routes: peerOps, cancellationToken: TestContext.Current.CancellationToken);
+        await peerHost.StartAsync(TestContext.Current.CancellationToken);
+
+        // Seed distinct data on local and peer.
+        var localStore = new ExplorationStore(DbPath);
+        var peerStore = new ExplorationStore(peerDb);
+        _ = localStore.UpsertSource(new ExplorationSourceInput("mac-src", "Mac Source", "https://mac.example.com", "blog", "daily"));
+        _ = localStore.RecordVisit(new RecordVisitRequest("https://mac.example.com/a", RecheckPolicy: "once", Verdict: "kept"));
+        _ = peerStore.UpsertSource(new ExplorationSourceInput("linux-src", "Linux Source", "https://linux.example.com", "feed", "hourly"));
+        _ = peerStore.RecordVisit(new RecordVisitRequest("https://linux.example.com/b", RecheckPolicy: "weekly", Verdict: "watchlist"));
+
+        // Running sync before configuring a peer returns 400.
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/sync/run", "{}")).StatusCode);
+
+        // Invalid peer URL returns 400.
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/sync/peer", """{"peer_url":"ftp://bad"}""")).StatusCode);
+
+        // Save peer URL and verify snapshot exposes sync telemetry.
+        var peerBaseUrl = peerHost.Address.AbsoluteUri.TrimEnd('/');
+        using var savePeer = await PostAsync("/api/ops/explore/sync/peer", $$"""{"peer_url":"{{peerBaseUrl}}/"}""");
+        Assert.Equal(HttpStatusCode.OK, savePeer.StatusCode);
+        Assert.Equal(peerBaseUrl, (string?)JsonNode.Parse(await savePeer.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["peer_url"]);
+
+        // Trigger outbound sync via /api/ops/explore/sync/run.
+        using var run1 = await PostAsync("/api/ops/explore/sync/run", "{}");
+        Assert.Equal(HttpStatusCode.OK, run1.StatusCode);
+        var run1Json = JsonNode.Parse(await run1.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Equal("ok", (string?)run1Json["status"]);
+        Assert.Equal(1, (int?)run1Json["local_stats"]!["sources_added"]);
+        Assert.Equal(1, (int?)run1Json["local_stats"]!["urls_added"]);
+        Assert.Equal(1, (int?)run1Json["remote_stats"]!["sources_added"]);
+        Assert.Equal(1, (int?)run1Json["remote_stats"]!["urls_added"]);
+
+        // Snapshot includes sync status and merged rows.
+        using var snap = await _client.GetAsync(new Uri("/api/ops/explore", UriKind.Relative), TestContext.Current.CancellationToken);
+        var snapJson = JsonNode.Parse(await snap.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Equal(2, snapJson["sources"]!.AsArray().Count);
+        Assert.Equal("ok", (string?)snapJson["sync"]!["last_status"]);
+        Assert.NotNull((string?)snapJson["sync"]!["last_synced_at"]);
+
+        // Re-running sync is idempotent (0 changes on both sides).
+        using var run2 = await PostAsync("/api/ops/explore/sync/run", "{}");
+        var run2Json = JsonNode.Parse(await run2.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Equal(0, (int?)run2Json["local_stats"]!["sources_added"]);
+        Assert.Equal(0, (int?)run2Json["remote_stats"]!["sources_added"]);
+
+        // Peer wire endpoint accepts non-loopback Host (Tailscale) + charset on Content-Type, but rejects cross-origin & non-JSON.
+        using var wireContent = new StringContent("""{"sources":[],"urls":[]}""", Encoding.UTF8, "application/json");
+        using var wireReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ops/explore/sync", UriKind.Relative)) { Content = wireContent };
+        wireReq.Headers.Host = "100.66.13.122:8090";
+        using var wireResp = await _client.SendAsync(wireReq, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, wireResp.StatusCode);
+
+        using var badOriginContent = Json("""{"sources":[],"urls":[]}""");
+        using var badOriginReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ops/explore/sync", UriKind.Relative)) { Content = badOriginContent };
+        badOriginReq.Headers.Add("Origin", "http://evil.test");
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.SendAsync(badOriginReq, TestContext.Current.CancellationToken)).StatusCode);
+
+        using var badType = new StringContent("""{"sources":[],"urls":[]}""", Encoding.UTF8, "text/plain");
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsync(new Uri("/api/ops/explore/sync", UriKind.Relative), badType, TestContext.Current.CancellationToken)).StatusCode);
+
+        using var emptyBody = Json("");
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsync(new Uri("/api/ops/explore/sync", UriKind.Relative), emptyBody, TestContext.Current.CancellationToken)).StatusCode);
+
+        // Explicit peer_url override on /sync/run works without altering saved peer.
+        using var explicitRun = await PostAsync("/api/ops/explore/sync/run", $$"""{"peer_url":"{{peerBaseUrl}}"}""");
+        Assert.Equal(HttpStatusCode.OK, explicitRun.StatusCode);
+        Assert.Equal("ok", (string?)JsonNode.Parse(await explicitRun.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["status"]);
+
+        // Clear peer URL.
+        using var cleared = await PostAsync("/api/ops/explore/sync/peer", """{"peer_url":null}""");
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Null(JsonNode.Parse(await cleared.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["peer_url"]);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", new[] { "127.0.0.1" })]
+    [InlineData("127.0.0.1,100.66.13.122", new[] { "127.0.0.1", "100.66.13.122" })]
+    [InlineData(" 127.0.0.1 , localhost , 127.0.0.1 , , LOCALHOST ", new[] { "127.0.0.1", "localhost" })]
+    [InlineData("  ,  ", new[] { "localhost" })]
+    [InlineData("", new[] { "localhost" })]
+    public void ParseBindHosts_splits_trims_deduplicates_and_falls_back(string input, string[] expected)
+    {
+        Assert.Equal(expected, RigWebHost.ParseBindHosts(input));
+    }
+
     private static ByteArrayContent Json(string body)
     {
         var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));

@@ -56,12 +56,15 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             "first_seen_at": "2026-11-01T08:00:00+00:00", "last_seen_at": "2026-11-05T08:00:00+00:00", "visit_count": 3,
             "etag": null, "content_hash": null, "verdict": "feed", "note_path": null, "reason": "daily scan"}
          ],
-         "stats": {"active_sources": 1, "due_sources": 1, "disabled_sources": 0, "tracked_urls": 1, "due_urls": 0, "next_scheduled_check": null}}
+         "stats": {"active_sources": 1, "due_sources": 1, "disabled_sources": 0, "tracked_urls": 1, "due_urls": 0, "next_scheduled_check": null},
+         "sync": {"peer_url": "http://dev-linux:8090", "last_synced_at": "2026-11-05T08:00:00+00:00", "last_status": "ok", "last_error": null}}
         """;
 
     private readonly List<string[]> _applied = [];
     private readonly List<string?> _started = [];
     private readonly List<(string Id, bool Enabled)> _exploreToggled = [];
+    private readonly List<string?> _explorePeers = [];
+    private int _exploreSyncRuns;
 
     /// <inheritdoc />
     public override async ValueTask InitializeAsync()
@@ -112,6 +115,31 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             await route.FulfillAsync(new()
             {
                 Body = $$"""{"id":"{{id}}","name":"Hacker News","url":"https://news.ycombinator.com","kind":"feed","cadence":"daily","schedule_cron":"0 8 * * *","timezone":"Europe/London","priority":"high","max_items":15,"enabled":{{(enabled ? "true" : "false")}},"is_due":false,"topics":"engineering,ai","notes":"Front page","last_checked_at":null,"next_check_at":null,"updated_at":"2026-11-05T08:00:00+00:00"}""",
+                ContentType = "application/json",
+            });
+        });
+        await Page.RouteAsync("**/api/ops/explore/sync/peer", async route =>
+        {
+            var peerUrl = (string?)JsonNode.Parse(route.Request.PostData ?? "{}")!["peer_url"];
+            _explorePeers.Add(peerUrl);
+            await route.FulfillAsync(new()
+            {
+                Body = new JsonObject
+                {
+                    ["peer_url"] = peerUrl,
+                    ["last_synced_at"] = null,
+                    ["last_status"] = null,
+                    ["last_error"] = null,
+                }.ToJsonString(),
+                ContentType = "application/json",
+            });
+        });
+        await Page.RouteAsync("**/api/ops/explore/sync/run", async route =>
+        {
+            _exploreSyncRuns++;
+            await route.FulfillAsync(new()
+            {
+                Body = """{"peer_url":"http://dev-linux:8090","status":"ok","synced_at":"2026-11-05T09:00:00+00:00","local_stats":{"sources_added":1,"sources_updated":0,"sources_tombstoned":0,"urls_added":2,"urls_updated":0},"remote_stats":{"sources_added":0,"sources_updated":0,"sources_tombstoned":0,"urls_added":0,"urls_updated":0},"error":null}""",
                 ContentType = "application/json",
             });
         });
@@ -205,5 +233,13 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Page.GetByRole(AriaRole.Button, new() { Name = "Deactivate Hacker News" }).ClickAsync();
         await Expect(Page.Text("Deactivated Hacker News")).ToBeVisibleAsync();
         Assert.Equal([("hacker-news", false)], _exploreToggled);
+
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Sync now" }).ClickAsync();
+        await Expect(Page.Text("Synced with http://dev-linux:8090")).ToBeVisibleAsync();
+        Assert.Equal(1, _exploreSyncRuns);
+
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Save peer" }).ClickAsync();
+        await Expect(Page.Text("Saved sync peer")).ToBeVisibleAsync();
+        Assert.Equal(["http://dev-linux:8090"], _explorePeers);
     }
 }

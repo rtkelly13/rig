@@ -233,6 +233,7 @@ public sealed class ToolsCommandTests : IDisposable
         Assert.Contains("5        005_memory_samples", text, StringComparison.Ordinal);
         Assert.Contains("8        008_tab_triage", text, StringComparison.Ordinal);
         Assert.Contains("9        009_exploration", text, StringComparison.Ordinal);
+        Assert.Contains("10       010_exploration_sync", text, StringComparison.Ordinal);
     }
 
     [Fact]

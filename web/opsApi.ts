@@ -157,6 +157,31 @@ export interface ExploredUrlView {
   verdict: string | null;
   note_path: string | null;
   reason: string | null;
+  updated_at?: string | null;
+}
+
+export interface ExploreSyncStateView {
+  peer_url: string | null;
+  last_synced_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+export interface ExploreSyncMergeStatsView {
+  sources_added: number;
+  sources_updated: number;
+  sources_tombstoned: number;
+  urls_added: number;
+  urls_updated: number;
+}
+
+export interface ExploreSyncResultView {
+  peer_url: string;
+  status: string;
+  synced_at: string;
+  local_stats: ExploreSyncMergeStatsView;
+  remote_stats: ExploreSyncMergeStatsView | null;
+  error: string | null;
 }
 
 export interface ExploreStatsView {
@@ -172,6 +197,7 @@ export interface ExploreSnapshotView {
   sources: ExploreSourceView[];
   urls: ExploredUrlView[];
   stats: ExploreStatsView;
+  sync: ExploreSyncStateView;
 }
 
 export interface ExploreSourcePayload {
@@ -269,6 +295,10 @@ export const opsApi = {
     verdict?: string;
     reason?: string;
   }) => post<ExploredUrlView>('/api/ops/explore/urls/policy', payload),
+  saveExploreSyncPeer: (peerUrl: string | null) =>
+    post<ExploreSyncStateView>('/api/ops/explore/sync/peer', { peer_url: peerUrl }),
+  runExploreSync: (peerUrl?: string | null) =>
+    post<ExploreSyncResultView>('/api/ops/explore/sync/run', peerUrl ? { peer_url: peerUrl } : {}),
 };
 
 export interface TraceLinks {

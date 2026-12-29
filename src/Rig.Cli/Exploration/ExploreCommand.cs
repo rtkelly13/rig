@@ -312,4 +312,32 @@ internal sealed class ExploreCommand(ICliHandler<ExploreCommand> handler)
         /// <summary>Lists matching tracked URLs.</summary>
         public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
     }
+
+    /// <summary><c>rig explore sync</c>.</summary>
+    [CliCommand(Name = "sync", Description = "Bidirectionally sync exploration sources and visited URLs with a peer rig-web instance.")]
+    internal sealed class SyncCommand(ICliHandler<SyncCommand> handler)
+    {
+        /// <summary>Peer rig-web base URL to sync with.</summary>
+        [CliOption(Name = "--peer", Required = false, Description = "Peer rig-web base URL (e.g. http://dev-linux:8090 or https://dev-linux.ts.net).")]
+        public string? Peer { get; set; }
+
+        /// <summary>Save --peer as the default sync peer in rig.db.</summary>
+        [CliOption(Name = "--save", Required = false, Description = "Persist --peer in rig.db as the default sync peer before syncing.")]
+        public bool Save { get; set; }
+
+        /// <summary>Clear the saved sync peer in rig.db and exit.</summary>
+        [CliOption(Name = "--clear-peer", Required = false, Description = "Clear the saved sync peer in rig.db and exit.")]
+        public bool ClearPeer { get; set; }
+
+        /// <summary>Exit 0 cleanly when no sync peer is configured.</summary>
+        [CliOption(Name = "--if-configured", Required = false, Description = "Exit 0 with skipped=true when no sync peer is configured.")]
+        public bool IfConfigured { get; set; }
+
+        /// <summary>Emit JSON output.</summary>
+        [CliOption(Name = "--json", Required = false, Description = "Emit sync result as JSON.")]
+        public bool AsJson { get; set; }
+
+        /// <summary>Runs peer sync.</summary>
+        public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
+    }
 }

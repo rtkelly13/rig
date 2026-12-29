@@ -22,7 +22,7 @@ public sealed class RigDatabaseTests : IDisposable
 
         var state = RigDatabase.Inspect(Db);
         Assert.Equal(RigDatabase.CurrentVersion, state.Version);
-        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_machine_role", "007_machine_tools", "008_tab_triage", "009_exploration"], state.Applied.Select(m => m.Name));
+        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_machine_role", "007_machine_tools", "008_tab_triage", "009_exploration", "010_exploration_sync"], state.Applied.Select(m => m.Name));
         Assert.All(state.Applied, m => Assert.EndsWith("2026-11-16T10:00:00.000000+00:00", m.AppliedAt, StringComparison.Ordinal));
 
         Assert.Equal(0, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 11, 17, 10, 0, 0, TimeSpan.Zero))));
@@ -144,7 +144,92 @@ public sealed class RigDatabaseTests : IDisposable
         Assert.Contains("tab_triage_items", tables);
         Assert.Contains("exploration_sources", tables);
         Assert.Contains("explored_urls", tables);
+        Assert.Contains("exploration_sync_state", tables);
         Assert.DoesNotContain("optical_presets", tables);
+    }
+
+    [Fact]
+    public void Migration_010_preserves_exploration_rows_backfills_updated_at_and_allows_reusing_tombstoned_url()
+    {
+        using (var connection = RigDatabase.Connect(Db))
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+                INSERT INTO schema_migrations VALUES
+                    (1, '001_initial_schema', '2026-01-01'),
+                    (2, '002_triage', '2026-01-01'),
+                    (3, '003_feature_flags', '2026-01-01'),
+                    (4, '004_drop_optical_presets', '2026-01-01'),
+                    (5, '005_memory_samples', '2026-01-01'),
+                    (6, '006_machine_role', '2026-01-01'),
+                    (7, '007_machine_tools', '2026-01-01'),
+                    (8, '008_tab_triage', '2026-01-01'),
+                    (9, '009_exploration', '2026-01-01');
+                CREATE TABLE exploration_sources (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    cadence TEXT NOT NULL,
+                    schedule_cron TEXT,
+                    timezone TEXT NOT NULL DEFAULT 'Europe/London',
+                    priority TEXT NOT NULL DEFAULT 'normal',
+                    max_items INTEGER NOT NULL DEFAULT 10,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    topics TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    last_checked_at TEXT,
+                    next_check_at TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX idx_exploration_sources_due ON exploration_sources(enabled, next_check_at);
+                INSERT INTO exploration_sources (id, name, url, kind, cadence, updated_at)
+                VALUES ('hn', 'Hacker News', 'https://news.ycombinator.com', 'feed', 'daily', '2026-06-01T00:00:00Z');
+                CREATE TABLE explored_urls (
+                    normalized_url TEXT PRIMARY KEY,
+                    raw_url TEXT NOT NULL,
+                    host TEXT NOT NULL,
+                    source_id TEXT,
+                    recheck_policy TEXT NOT NULL DEFAULT 'once',
+                    next_check_at TEXT,
+                    first_seen_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    visit_count INTEGER NOT NULL DEFAULT 1,
+                    etag TEXT,
+                    content_hash TEXT,
+                    verdict TEXT,
+                    note_path TEXT,
+                    reason TEXT
+                );
+                INSERT INTO explored_urls (normalized_url, raw_url, host, first_seen_at, last_seen_at)
+                VALUES ('https://example.com/a', 'https://example.com/a', 'example.com', '2026-06-01T00:00:00Z', '2026-06-02T00:00:00Z');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Equal(1, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
+
+        using var migrated = RigDatabase.Open(Db);
+        using var verify = migrated.CreateCommand();
+        verify.CommandText = "SELECT name, deleted_at FROM exploration_sources WHERE id = 'hn'";
+        using (var reader = verify.ExecuteReader())
+        {
+            Assert.True(reader.Read());
+            Assert.Equal("Hacker News", reader.GetString(0));
+            Assert.True(reader.IsDBNull(1));
+        }
+
+        verify.CommandText = "SELECT updated_at FROM explored_urls WHERE normalized_url = 'https://example.com/a'";
+        Assert.Equal("2026-06-02T00:00:00Z", (string?)verify.ExecuteScalar());
+
+        // Tombstoning 'hn' frees the URL for a new active source while active duplicates remain blocked.
+        verify.CommandText = "UPDATE exploration_sources SET deleted_at = '2026-06-15T00:00:00Z' WHERE id = 'hn'";
+        verify.ExecuteNonQuery();
+        verify.CommandText = "INSERT INTO exploration_sources (id, name, url, kind, cadence, updated_at, deleted_at) VALUES ('hn-2', 'HN New', 'https://news.ycombinator.com', 'feed', 'daily', '2026-06-15T01:00:00Z', NULL)";
+        verify.ExecuteNonQuery();
+        verify.CommandText = "INSERT INTO exploration_sources (id, name, url, kind, cadence, updated_at, deleted_at) VALUES ('hn-3', 'HN Dup', 'https://news.ycombinator.com', 'feed', 'daily', '2026-06-15T02:00:00Z', NULL)";
+        Assert.Throws<SqliteException>(() => verify.ExecuteNonQuery());
     }
 
     [Fact]

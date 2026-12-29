@@ -16,11 +16,13 @@ namespace Rig.Cli.Exploration;
 /// <param name="DefaultCatalogPath">Path to <c>config/exploration-sources.json</c>.</param>
 /// <param name="ReadVault">Reads the Obsidian vault URL snapshot for deduplication checks.</param>
 /// <param name="Clock">Clock used for due calculations and timestamps.</param>
+/// <param name="SyncHttp">HTTP client used for <c>rig explore sync</c> peer calls.</param>
 internal sealed record ExploreHost(
     string DbPath,
     string DefaultCatalogPath,
     Func<ExplorationVaultContext> ReadVault,
-    TimeProvider Clock);
+    TimeProvider Clock,
+    HttpClient? SyncHttp = null);
 
 /// <summary>Executes <see cref="ExploreCommand"/> and its subcommands.</summary>
 internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWriter error)
@@ -34,7 +36,8 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
       ICliHandler<ExploreCommand.EnableCommand>,
       ICliHandler<ExploreCommand.DisableCommand>,
       ICliHandler<ExploreCommand.RemoveCommand>,
-      ICliHandler<ExploreCommand.UrlsCommand>
+      ICliHandler<ExploreCommand.UrlsCommand>,
+      ICliHandler<ExploreCommand.SyncCommand>
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -62,7 +65,8 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
             .Handle<ExploreCommand.EnableCommand>(handler)
             .Handle<ExploreCommand.DisableCommand>(handler)
             .Handle<ExploreCommand.RemoveCommand>(handler)
-            .Handle<ExploreCommand.UrlsCommand>(handler));
+            .Handle<ExploreCommand.UrlsCommand>(handler)
+            .Handle<ExploreCommand.SyncCommand>(handler));
     }
 
     /// <inheritdoc />
@@ -343,6 +347,97 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
             return (int)ExitCode.Clean;
         }));
 
+    /// <inheritdoc />
+    public Task<int> HandleAsync(ExploreCommand.SyncCommand command, CliContext context) =>
+        GuardedAsync(async () =>
+        {
+            if (command.ClearPeer && (!string.IsNullOrWhiteSpace(command.Peer) || command.Save))
+            {
+                await error.WriteLineAsync("rig explore sync: --clear-peer cannot be combined with --peer or --save.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            if (command.Save && string.IsNullOrWhiteSpace(command.Peer))
+            {
+                await error.WriteLineAsync("rig explore sync: --save requires --peer <url>.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            if (command.ClearPeer)
+            {
+                _ = _store.ClearSyncPeer();
+                if (command.AsJson)
+                {
+                    await WriteJsonAsync(new SyncClearJsonRow(Cleared: true)).ConfigureAwait(false);
+                }
+                else
+                {
+                    await output.WriteAsync("Cleared exploration sync peer.\n").ConfigureAwait(false);
+                }
+
+                return (int)ExitCode.Clean;
+            }
+
+            var savedPeer = _store.GetSyncState().PeerUrl;
+            string targetPeer;
+            bool recordState;
+            if (!string.IsNullOrWhiteSpace(command.Peer))
+            {
+                targetPeer = ExplorationVocabulary.NormalizePeerUrl(command.Peer);
+                if (command.Save)
+                {
+                    _ = _store.SetSyncPeer(targetPeer);
+                }
+
+                recordState = command.Save || string.Equals(savedPeer, targetPeer, StringComparison.Ordinal);
+            }
+            else if (!string.IsNullOrWhiteSpace(savedPeer))
+            {
+                targetPeer = savedPeer;
+                recordState = true;
+            }
+            else if (command.IfConfigured)
+            {
+                if (command.AsJson)
+                {
+                    await WriteJsonAsync(new SyncSkippedJsonRow(Skipped: true, Reason: "no_peer_configured")).ConfigureAwait(false);
+                }
+                else
+                {
+                    await output.WriteAsync("Exploration sync skipped: no peer configured.\n").ConfigureAwait(false);
+                }
+
+                return (int)ExitCode.Clean;
+            }
+            else
+            {
+                await error.WriteLineAsync("rig explore sync: no sync peer configured. Pass --peer <url> [--save] or configure a peer in /ops/explore.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            using var fallbackHttp = host.SyncHttp is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) } : null;
+            var client = new ExplorationSyncClient(host.SyncHttp ?? fallbackHttp!, host.Clock);
+            var result = await client.SyncAsync(_store, targetPeer, recordState, context.CancellationToken).ConfigureAwait(false);
+            if (command.AsJson)
+            {
+                await WriteJsonAsync(result).ConfigureAwait(false);
+            }
+            else if (result.Status == "ok")
+            {
+                var local = result.LocalStats;
+                var remote = result.RemoteStats ?? ExplorationSyncMergeStats.Zero;
+                await output.WriteAsync(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Synced with {result.PeerUrl}: local (+{local.SourcesAdded} ~{local.SourcesUpdated} -{local.SourcesTombstoned} sources, +{local.UrlsAdded} ~{local.UrlsUpdated} urls), peer (+{remote.SourcesAdded} ~{remote.SourcesUpdated} -{remote.SourcesTombstoned} sources, +{remote.UrlsAdded} ~{remote.UrlsUpdated} urls)\n")).ConfigureAwait(false);
+            }
+            else
+            {
+                await error.WriteLineAsync($"rig explore sync: failed to sync with {result.PeerUrl}: {result.Error}").ConfigureAwait(false);
+            }
+
+            return result.Status == "ok" ? (int)ExitCode.Clean : (int)ExitCode.Drift;
+        });
+
     private int Toggle(string id, bool enabled, bool asJson) =>
         Guarded(() =>
         {
@@ -368,6 +463,9 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
     private void WriteJson<T>(T value) =>
         output.Write(JsonSerializer.Serialize(value, Json) + "\n");
 
+    private Task WriteJsonAsync<T>(T value) =>
+        output.WriteAsync(JsonSerializer.Serialize(value, Json) + "\n");
+
     private int Guarded(Func<int> run)
     {
         try
@@ -381,7 +479,24 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
         }
     }
 
+    private async Task<int> GuardedAsync(Func<Task<int>> run)
+    {
+        try
+        {
+            return await run().ConfigureAwait(false);
+        }
+        catch (Exception failure) when (failure is ArgumentException or FileNotFoundException or JsonInputException or SqliteException or IOException or UnauthorizedAccessException)
+        {
+            await error.WriteLineAsync($"rig explore: {failure.Message}").ConfigureAwait(false);
+            return (int)ExitCode.Error;
+        }
+    }
+
     private sealed record RemoveJsonRow(string Id, bool Deleted);
+
+    private sealed record SyncClearJsonRow(bool Cleared);
+
+    private sealed record SyncSkippedJsonRow(bool Skipped, string Reason);
 
     private sealed record SourceJsonRow(
         string Id,
