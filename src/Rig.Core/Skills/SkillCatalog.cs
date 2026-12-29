@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Rig.Core.Markup;
 using Rig.Core.Policy;
 using Rig.Core.Roots;
@@ -157,13 +158,15 @@ public sealed record SkillPlaces(string Checkout, string Home, string WorkingDir
 /// <param name="sources">The sources, in priority order.</param>
 /// <param name="estateAllowlist">The estate allowlist, or null when there is none and every skill is curated.</param>
 /// <param name="windows">Whether globs ignore case and slash direction, and paths sort ignoring case.</param>
-public sealed class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyList<string>? estateAllowlist, bool windows)
+public sealed partial class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyList<string>? estateAllowlist, bool windows)
 {
     /// <summary>Folders never searched: build output, dependencies, scratch space.</summary>
     public static readonly IReadOnlySet<string> Ignored = new HashSet<string>(StringComparer.Ordinal)
     {
         "node_modules", "dist", "build", "temp", ".git", "__pycache__",
     };
+
+    internal static readonly UTF8Encoding Utf8Lossy = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private const string DefaultDescription = "Custom AI agent skill";
 
@@ -246,12 +249,13 @@ public sealed class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyLi
 
     /// <summary>
     /// Every entry named <c>SKILL.md</c> under <paramref name="root"/>, sorted part by part,
-    /// never entering a linked folder, a dot folder or an <see cref="Ignored"/> one.
+    /// never entering a dot folder or an <see cref="Ignored"/> one, and entering linked folders only at the top level
+    /// of <paramref name="root"/> when <paramref name="followTopLevelLinks"/> is true.
     /// </summary>
-    public static IReadOnlyList<string> Find(string root, bool windows)
+    public static IReadOnlyList<string> Find(string root, bool windows, bool followTopLevelLinks = false)
     {
         var found = new List<string>();
-        Walk(root, windows, found);
+        Walk(root, windows, followTopLevelLinks, found);
         var order = Comparer<string>.Create((a, b) => CompareParts(Parts(a, windows), Parts(b, windows)));
         return [.. found.Order(order)];
     }
@@ -260,41 +264,76 @@ public sealed class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyLi
     public static (string Name, string Description) ReadFrontmatter(string skillMd)
     {
         ArgumentNullException.ThrowIfNull(skillMd);
-        var fallback = (Path.GetFileName(Path.GetDirectoryName(skillMd)) ?? string.Empty, DefaultDescription);
+        var fallbackName = Path.GetFileName(Path.GetDirectoryName(skillMd)) ?? string.Empty;
         if (!File.Exists(skillMd))
         {
-            return fallback;
+            return (fallbackName, DefaultDescription);
         }
 
         try
         {
-            // Text mode: undecodable bytes replaced, a BOM kept, newlines translated.
-            var text = new UTF8Encoding(false).GetString(File.ReadAllBytes(skillMd)).ReplaceLineEndings("\n");
-            if (!text.StartsWith("---", StringComparison.Ordinal))
-            {
-                return fallback;
-            }
-
-            var close = text.IndexOf("---", 3, StringComparison.Ordinal);
-            if (close < 0 || VaultYaml.Load(text[3..close]) is not YamlMap fields)
-            {
-                return fallback;
-            }
-
-            var name = Field(fields, "name") is { } n && UnicodeText.Strip(n).Length > 0 ? n : fallback.Item1;
-            var description = Field(fields, "description") is { } d && UnicodeText.Strip(d).Length > 0 ? d : DefaultDescription;
-            return (UnicodeText.Strip(UnicodeText.Strip(name), "'\""), CollapseWhitespace(description));
+            var text = Utf8Lossy.GetString(File.ReadAllBytes(skillMd)).ReplaceLineEndings("\n");
+            var (fields, _) = ParseFrontmatter(text);
+            return ExtractMetadata(fields, fallbackName, DefaultDescription);
         }
-        catch (Exception e) when (e is VaultYamlException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return fallback;
+            return (fallbackName, DefaultDescription);
         }
     }
 
-    private static string? Field(YamlMap fields, string key) =>
-        fields.Entries.FirstOrDefault(e => e.Key is YamlString { Text: var k } && k == key).Value is YamlString { Text: var text } ? text : null;
+    internal static (YamlMap? Fields, string Body) ParseFrontmatter(string text)
+    {
+        var trimmed = text.TrimStart('\uFEFF');
+        var first = FrontmatterRule().Match(trimmed);
+        if (!first.Success || first.Index != 0)
+        {
+            return (null, trimmed);
+        }
 
-    private static string CollapseWhitespace(string text)
+        var second = first.NextMatch();
+        if (!second.Success)
+        {
+            return (null, trimmed);
+        }
+
+        var yaml = trimmed[(first.Index + first.Length)..second.Index];
+        var body = trimmed[(second.Index + second.Length)..].TrimStart('\n');
+        try
+        {
+            return (VaultYaml.Load(yaml) as YamlMap, body);
+        }
+        catch (VaultYamlException)
+        {
+            return (null, body);
+        }
+    }
+
+    internal static (string Name, string Description) ExtractMetadata(YamlMap? fields, string fallbackName, string defaultDescription)
+    {
+        if (fields is null)
+        {
+            return (fallbackName, defaultDescription);
+        }
+
+        var name = ScalarField(fields, "name") is { } n && UnicodeText.Strip(n).Length > 0
+            ? UnicodeText.Strip(UnicodeText.Strip(n), "'\"")
+            : fallbackName;
+        var description = ScalarField(fields, "description") is { } d && UnicodeText.Strip(d).Length > 0
+            ? CollapseWhitespace(d)
+            : defaultDescription;
+        return (name, description);
+    }
+
+    internal static string? ScalarField(YamlMap fields, string key) =>
+        fields.Entries.FirstOrDefault(e => e.Key is YamlString { Text: var k } && k == key).Value switch
+        {
+            YamlString { Text: var text } => text,
+            YamlScalar { Rendered: var text } => text,
+            _ => null,
+        };
+
+    internal static string CollapseWhitespace(string text)
     {
         var words = new List<string>();
         var word = new StringBuilder();
@@ -327,7 +366,7 @@ public sealed class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyLi
         return at >= 0 && at + 1 < parts.Length ? parts[at + 1] : null;
     }
 
-    private static void Walk(string folder, bool windows, List<string> found)
+    private static void Walk(string folder, bool windows, bool followLinks, List<string> found)
     {
         var comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
@@ -343,9 +382,9 @@ public sealed class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyLi
                 found.Add(entry);
             }
 
-            if (Directory.Exists(entry) && !DirectoryLinks.IsLink(entry))
+            if (Directory.Exists(entry) && (followLinks || !DirectoryLinks.IsLink(entry)))
             {
-                Walk(entry, windows, found);
+                Walk(entry, windows, followLinks: false, found);
             }
         }
     }
@@ -366,4 +405,7 @@ public sealed class SkillCatalog(IReadOnlyList<SkillSource> sources, IReadOnlyLi
 
         return a.Length.CompareTo(b.Length);
     }
+
+    [GeneratedRegex(@"^-{3,}[ \t]*$", RegexOptions.Multiline)]
+    private static partial Regex FrontmatterRule();
 }

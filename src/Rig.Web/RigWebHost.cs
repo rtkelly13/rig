@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Rig.Core.Connectivity;
 using Rig.Core.Paket;
 using Rig.Core.Processes;
+using Rig.Core.Skills;
 using Rig.Web.C4;
 using Rig.Web.Mcp;
 
@@ -44,19 +45,21 @@ public sealed class RigWebHost : IAsyncDisposable
     }
 
     /// <summary>
-    /// Builds the host. <paramref name="mcp"/> backs the MCP
-    /// tools, and <paramref name="routes"/> supplies the triage, estate and telemetry routes; null builds the real
-    /// ones for this machine.
+    /// Builds the host. <paramref name="mcp"/> backs the ops MCP tools, <paramref name="skills"/> backs the skill
+    /// discovery MCP tools, and <paramref name="routes"/> supplies the triage, estate and telemetry routes; null builds
+    /// the real ones for this machine.
     /// </summary>
     /// <param name="settings">The host's address, preview flag and paths.</param>
-    /// <param name="mcp">The MCP tools; null builds the real ones for this checkout.</param>
+    /// <param name="mcp">The ops MCP tools; null builds the real ones for this checkout.</param>
     /// <param name="routes">The ops routes; null builds the real ones for this machine.</param>
+    /// <param name="skills">The skill library; null scans <see cref="WebHostSettings.SkillsDirs"/> or the vault skills root.</param>
     /// <param name="cancellationToken">Cancels building the real ops routes, including their git origin lookup.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The default RigOps is registered in the service collection, which owns and disposes it.")]
     public static async Task<RigWebHost> CreateAsync(
         WebHostSettings settings,
         RigOps? mcp = null,
         OpsRoutes? routes = null,
+        SkillLibrary? skills = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -75,7 +78,10 @@ public sealed class RigWebHost : IAsyncDisposable
         builder.Services.AddRoutingCore();
         builder.Services.AddLogging();
         var ops = mcp ?? RigOps.Default();
-        _ = builder.Services.AddRigMcp(ops).WithHttpTransport();
+        var skillLibrary = skills ?? SkillLibrary.FromFolders(
+            settings.SkillsDirs ?? [SkillLibraryRoots.DefaultVaultSkillsDir(settings.EstateRoot)],
+            OperatingSystem.IsWindows());
+        _ = builder.Services.AddRigMcp(ops, skillLibrary).WithHttpTransport();
         var app = builder.Build();
         var owned = routes is null
             ? await OpsRoutes.ForSettingsAsync(settings, cancellationToken).ConfigureAwait(false)

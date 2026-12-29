@@ -1,6 +1,7 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
 using System.Globalization;
+using Rig.Cli.Rendering;
 using Rig.Core.Processes;
 using Rig.Core.Vault;
 
@@ -128,7 +129,7 @@ internal sealed class KnowledgeServerCommand(
         }
         else if (which("claude") is { } claude)
         {
-            await output.WriteLineAsync(Describe(have, "claude: now "), cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync(McpClientRendering.Describe(have, "claude: now "), cancellationToken).ConfigureAwait(false);
             await WriteShadowsAsync(shadows, cancellationToken).ConfigureAwait(false);
             claudeRequests =
             [
@@ -143,49 +144,19 @@ internal sealed class KnowledgeServerCommand(
         }
 
         var clients = new KnowledgeClients(proc, ks.Places.Home);
-        var unshared = new List<ProcRequest>();
-        foreach (var (client, path) in OnPath())
-        {
-            var shared = await clients.SharedAsync(client, path, cancellationToken).ConfigureAwait(false);
-            await output.WriteLineAsync($"{client.Program}: {(shared ? "already shared" : "not shared")}", cancellationToken).ConfigureAwait(false);
-            if (!shared)
-            {
-                unshared.Add(new ProcRequest(client.Command(path)));
-            }
-        }
+        var unshared = await McpClientRendering.PlanClientsAsync(
+            clients, KnowledgeClient.All, which, "shared", output, cancellationToken).ConfigureAwait(false);
 
-        ProcRequest[] requests = [.. claudeRequests, .. unshared];
-        if (requests.Length == 0)
-        {
-            await output.WriteLineAsync($"all shared: {KnowledgeServer.McpUrl()}", cancellationToken).ConfigureAwait(false);
-            return 0;
-        }
-
-        foreach (var request in requests)
-        {
-            var cd = request.WorkingDirectory is { } cwd ? $"(in {cwd}) " : string.Empty;
-            await output.WriteLineAsync($"  {cd}{string.Join(' ', request.Argv)}", cancellationToken).ConfigureAwait(false);
-        }
-
-        if (!apply)
-        {
-            await output.WriteLineAsync("dry run: pass --apply to run these", cancellationToken).ConfigureAwait(false);
-            return 0;
-        }
-
-        foreach (var request in requests)
-        {
-            var ran = await proc.RunAsync(request with { Timeout = ConnectTimeout }, cancellationToken).ConfigureAwait(false);
-            if (ran.Code != 0)
-            {
-                var why = ran.Err.Trim() is { Length: > 0 } err ? err : ran.Out.Trim();
-                await error.WriteLineAsync($"{Path.GetFileName(request.Argv[0])} {string.Join(' ', request.Argv.Skip(1))} failed: {why}", cancellationToken).ConfigureAwait(false);
-                return 1;
-            }
-        }
-
-        await output.WriteLineAsync("connected; new sessions use the shared server", cancellationToken).ConfigureAwait(false);
-        return 0;
+        return await McpClientRendering.ExecuteConnectPlanAsync(
+            proc,
+            [.. claudeRequests, .. unshared],
+            apply,
+            ConnectTimeout,
+            $"all shared: {KnowledgeServer.McpUrl()}",
+            "connected; new sessions use the shared server",
+            output,
+            error,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<int> StatusAsync(CancellationToken cancellationToken)
@@ -200,19 +171,12 @@ internal sealed class KnowledgeServerCommand(
             ("package", installed == KnowledgeServer.Version, $"{installed ?? "not installed"} (pinned {KnowledgeServer.Version})"),
             ("LaunchAgent", ks.ServiceInstalled && await ks.ServiceLoadedAsync(cancellationToken).ConfigureAwait(false), ks.PlistPath),
             ("health", await ks.HealthyAsync(cancellationToken: cancellationToken).ConfigureAwait(false), $"{KnowledgeServer.EditorUrl()}healthz"),
-            ("claude entry", have.Shared, Describe(have, string.Empty)),
+            ("claude entry", have.Shared, McpClientRendering.Describe(have)),
             ("shadows", shadows.Count == 0, shadows.Count == 0 ? "none" : $"{shadows.Count} win over the user-scope entry"),
-            .. await Task.WhenAll(OnPath().Select(async c =>
-            {
-                var shared = await clients.SharedAsync(c.Client, c.Path, cancellationToken).ConfigureAwait(false);
-                return ($"{c.Client.Program} entry", shared, shared ? KnowledgeServer.McpUrl() : "not shared");
-            })).ConfigureAwait(false),
+            .. await McpClientRendering.ClientStatusRowsAsync(
+                clients, KnowledgeClient.All, which, KnowledgeServer.McpUrl(), "not shared", cancellationToken).ConfigureAwait(false),
         ];
-        foreach (var (name, ok, detail) in rows)
-        {
-            await output.WriteLineAsync($"{(ok ? "ok  " : "fail")} {name,-15} {detail}", cancellationToken).ConfigureAwait(false);
-        }
-
+        await McpClientRendering.WriteStatusRowsAsync(rows, output, cancellationToken).ConfigureAwait(false);
         await WriteShadowsAsync(shadows, cancellationToken).ConfigureAwait(false);
 
         if (rows.All(r => r.Ok))
@@ -230,7 +194,7 @@ internal sealed class KnowledgeServerCommand(
         foreach (var shadow in shadows)
         {
             var where = shadow.Local ? "local scope" : ".mcp.json";
-            await output.WriteLineAsync($"  shadowed in {shadow.Project} by {where}: {Describe(shadow.Entry, string.Empty)}", cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync($"  shadowed in {shadow.Project} by {where}: {McpClientRendering.Describe(shadow.Entry)}", cancellationToken).ConfigureAwait(false);
         }
 
         if (shadows.Any(s => !s.Local))
@@ -240,11 +204,4 @@ internal sealed class KnowledgeServerCommand(
                 cancellationToken).ConfigureAwait(false);
         }
     }
-
-    // The clients besides Claude that are installed here; the rest are left alone.
-    private IEnumerable<(KnowledgeClient Client, string Path)> OnPath() =>
-        KnowledgeClient.All.Select(c => (Client: c, Path: which(c.Program))).Where(c => c.Path is not null).Select(c => (c.Client, c.Path!));
-
-    private static string Describe(Registration have, string prefix) =>
-        $"{prefix}{have.Transport ?? "absent"} {have.Target ?? string.Empty}".TrimEnd();
 }

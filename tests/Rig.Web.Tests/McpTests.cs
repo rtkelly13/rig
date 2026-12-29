@@ -26,7 +26,7 @@ public sealed class McpTests
             .ToDictionary(tool => tool.Name, StringComparer.Ordinal);
 
         Assert.Equal(
-            "apply_trim, attention, decisions, disk_usage, list_jobs, list_runs, list_traces, run_output, start_run, telemetry_status, trim_candidates",
+            "apply_trim, attention, decisions, disk_usage, list_jobs, list_runs, list_skills, list_traces, read_skill, run_output, search_skills, start_run, telemetry_status, trim_candidates",
             string.Join(", ", tools.Keys.Order(StringComparer.Ordinal)));
 
         foreach (var name in tools.Keys.Where(name => name is not ("start_run" or "apply_trim")))
@@ -43,7 +43,60 @@ public sealed class McpTests
         Assert.True(trim?.IdempotentHint);
         Assert.Equal("job, run_id", string.Join(", ", Required(tools["run_output"].ProtocolTool)));
         Assert.Equal("paths", string.Join(", ", Required(tools["apply_trim"].ProtocolTool)));
+        Assert.Equal("query", string.Join(", ", Required(tools["search_skills"].ProtocolTool)));
+        Assert.Equal("name", string.Join(", ", Required(tools["read_skill"].ProtocolTool)));
         Assert.Empty(Required(tools["list_jobs"].ProtocolTool));
+        Assert.Empty(Required(tools["list_skills"].ProtocolTool));
+    }
+
+    [Fact]
+    public async Task Skill_tools_list_search_and_read_skills_and_references_over_http_mcp()
+    {
+        await using var harness = await Harness.StartAsync();
+        await using var client = await harness.ConnectAsync();
+
+        var listed = JsonNode.Parse(await CallAsync(client, "list_skills"))!;
+        Assert.Equal(["efcore-patterns", "redis-core"], listed["skills"]!.AsArray().Select(s => s!["name"]!.ToString()));
+        Assert.Equal(1, (int?)listed["skills"]![0]!["reference_count"]);
+
+        var filtered = JsonNode.Parse(await CallAsync(client, "list_skills", ("source", "custom-skills")))!;
+        Assert.Equal(2, filtered["skills"]!.AsArray().Count);
+
+        var searched = JsonNode.Parse(await CallAsync(client, "search_skills", ("query", "AsNoTracking"), ("limit", 5)))!;
+        Assert.Equal(1, (int?)searched["total_matches"]);
+        Assert.Equal("efcore-patterns", (string?)searched["matches"]![0]!["name"]);
+        Assert.Contains("AsNoTracking", (string?)searched["matches"]![0]!["snippet"], StringComparison.Ordinal);
+
+        var doc = JsonNode.Parse(await CallAsync(client, "read_skill", ("name", "efcore-patterns")))!;
+        Assert.Equal("efcore-patterns", (string?)doc["name"]);
+        Assert.Equal(["references/queries.md"], doc["references"]!.AsArray().Select(r => r!.ToString()));
+        Assert.Contains("AsNoTracking", (string?)doc["content"], StringComparison.Ordinal);
+
+        var reference = JsonNode.Parse(await CallAsync(client, "read_skill", ("name", "efcore-patterns"), ("reference", "references/queries.md")))!;
+        Assert.Equal("references/queries.md", (string?)reference["reference"]);
+        Assert.Contains("Prefer projections", (string?)reference["content"], StringComparison.Ordinal);
+
+        var missing = await client.CallToolAsync("read_skill", new Dictionary<string, object?> { ["name"] = "nope" }, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(missing.IsError);
+        Assert.Contains("No skill named 'nope'", Text(missing), StringComparison.Ordinal);
+
+        var escape = await client.CallToolAsync("read_skill", new Dictionary<string, object?> { ["name"] = "efcore-patterns", ["reference"] = "../secret.md" }, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(escape.IsError);
+
+        var emptyQuery = await client.CallToolAsync("search_skills", new Dictionary<string, object?> { ["query"] = "  " }, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emptyQuery.IsError);
+    }
+
+    [Fact]
+    public async Task Stdio_cancels_cleanly_with_default_skill_library()
+    {
+        await using var harness = await Harness.StartAsync();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        using var err = new StringWriter();
+
+        Assert.Equal(0, await RigMcp.RunStdioAsync(harness.Ops, err, cancellationToken: cancelled.Token));
+        Assert.Empty(err.ToString());
     }
 
     [Fact]
@@ -560,6 +613,13 @@ public sealed class McpTests
                     _ => [new TraceView("file-1", "rig", "root", 1, 1, 1, 0)],
                     _ => Task.FromResult(new ExplorerStatusView("http://hyperdx.test", true, "http://hyperdx.test/{trace_id}", "", false, "")),
                     () => 0));
+            var skillsRoot = _dir.Folder("custom-skills");
+            var efDir = Directory.CreateDirectory(Path.Join(skillsRoot, "efcore-patterns", "references")).FullName;
+            await File.WriteAllTextAsync(Path.Join(skillsRoot, "efcore-patterns", "SKILL.md"), "---\nname: efcore-patterns\ndescription: EF Core guidance.\ntags: [dotnet, efcore]\n---\nUse AsNoTracking for reads.", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Join(efDir, "queries.md"), "Prefer projections over full entities.", TestContext.Current.CancellationToken);
+            Directory.CreateDirectory(Path.Join(skillsRoot, "redis-core"));
+            await File.WriteAllTextAsync(Path.Join(skillsRoot, "redis-core", "SKILL.md"), "---\nname: redis-core\ndescription: Redis data structures.\n---\nUse pipelining.", TestContext.Current.CancellationToken);
+
             _host = await RigWebHost.CreateAsync(
                 new WebHostSettings(
                     "127.0.0.1",
@@ -573,7 +633,8 @@ public sealed class McpTests
                     Root,
                     Path.Join(Root, "decisions.json"),
                     Path.Join(Root, "temp", "triage", "queue.md"),
-                    Path.Join(Root, "temp", "traces", "sdk")),
+                    Path.Join(Root, "temp", "traces", "sdk"),
+                    SkillsDirs: [skillsRoot]),
                 Ops);
         }
 

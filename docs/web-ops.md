@@ -50,14 +50,25 @@ Playwright routes.
 
 ## For agents: `rig web mcp`
 
-`rig web mcp` serves the same data as an MCP server on stdio (`Rig.Web.Mcp.RigOpsTools` over
-`Rig.Core`). `rig web` also maps the same tools at `POST /api/mcp` for an HTTP client. Each tool calls
-the view builder its `/api/ops` route calls, so an agent and the pages never disagree. The stdio server
-does not need `rig web` to be running.
+`rig web mcp` serves both the ops data (`Rig.Web.Mcp.RigOpsTools`) and the native .NET skill-discovery
+library (`Rig.Web.Mcp.SkillLibraryTools` over `Rig.Core.Skills.SkillLibrary`) as an MCP server on
+stdio. `rig web` maps the exact same tools at `POST /api/mcp` for HTTP clients. Each ops tool calls
+the view builder its `/api/ops` route calls, so an agent and the pages never disagree. The stdio
+server does not need `rig web` to be running.
 
 ```bash
-claude mcp add rig-ops -- rig web mcp
+# Shared HTTP MCP server (port 8092) + wire Claude, Codex, OpenCode and Antigravity
+rig tools install mcp
+rig web mcp connect --apply
+rig web mcp status
+
+# Or stdio directly
+claude mcp add --scope user rig-ops -- rig web mcp
 ```
+
+To point the skill-discovery tools at arbitrary folders instead of the default
+`<personal>/obsidian-vault/.agents/skills`, pass `--skills-dir <folder>` (repeatable) to `rig web`
+or `rig web mcp`, or set `RIG_SKILLS_DIRS` (separated by `:` on Unix / `;` on Windows).
 
 | Tool | Same as | Changes anything |
 |---|---|---|
@@ -68,9 +79,14 @@ claude mcp add rig-ops -- rig web mcp
 | `trim_candidates` | `GET /api/ops/estate/trim` | no (may start a background scan) |
 | `apply_trim` | `POST /api/ops/estate/trim/apply` | deletes caches (destructive hint) |
 | `telemetry_status`, `list_traces` | the telemetry routes | no |
+| `list_skills` | configured `SKILL.md` roots (default: vault library) | no |
+| `search_skills` | keyword search over skill metadata and bodies | no |
+| `read_skill` | reads a skill's `SKILL.md` or a companion reference file | no |
 
 Each tool carries MCP annotations (`readOnlyHint`, `destructiveHint`), so a client can auto-allow the
-reads and ask before `apply_trim`. An expected refusal (unknown job, malformed run id) is a `ToolError`,
-so the agent sees why; the routes answer the same with a 404 or 400. Like the trim page, `apply_trim`
-only removes what the server's own last finished scan offered: call `trim_candidates` until
-`scanning` is false first.
+reads and ask before `apply_trim`. An expected refusal (unknown job, malformed run id, missing skill,
+or a reference path escaping the skill folder) is a `ToolError`, so the agent sees why; the routes
+answer the same with a 404 or 400. Like the trim page, `apply_trim` only removes what the server's
+own last finished scan offered: call `trim_candidates` until `scanning` is false first. See
+[vault/knowledge-server.md](vault/knowledge-server.md) for retiring the legacy Node
+`@inkeep/open-knowledge` LaunchAgent.

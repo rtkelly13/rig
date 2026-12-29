@@ -28,7 +28,9 @@ internal static class CommandTree
         agentTargets = AgentLauncher.Agents.Select(agent => $"{agent.Id}={agent.Executable}"),
         jobs = JobRegistry.Default(new JobsEnvironment("/scripts", "/plan", "/workspace", "/code/personal", [], "/feed", "/orca", windows))
             .Select(j => $"{j.Name}={string.Join(' ', j.Argv)}"),
-        mcpTools = typeof(RigOpsTools).GetMethods(BindingFlags.Public | BindingFlags.Instance)
+        mcpTools = typeof(RigOpsTools).Assembly.GetTypes()
+            .Where(type => type.GetCustomAttribute<McpServerToolTypeAttribute>() is not null)
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance))
             .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()?.Name)
             .OfType<string>()
             .Order(StringComparer.Ordinal),

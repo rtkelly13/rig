@@ -1,7 +1,13 @@
 #pragma warning disable RS0030 // Legacy System.CommandLine awaiting DotMake migration (Issue #234)
 using System.CommandLine;
+using System.Net;
+using Rig.Cli.Rendering;
 using Rig.Core;
 using Rig.Core.Layout;
+using Rig.Core.Processes;
+using Rig.Core.Skills;
+using Rig.Core.Storage;
+using Rig.Core.Vault;
 using Rig.Web;
 using Rig.Web.Mcp;
 
@@ -36,9 +42,10 @@ internal sealed record WebPlaces(string Checkout, string RegistryFile, string Wo
 }
 
 /// <summary>
-/// <c>rig web</c>: runs the dashboard. The ASP.NET host owns the port and answers every route.
+/// <c>rig web</c>: runs the dashboard and native MCP server. The ASP.NET host owns the port and answers every route.
 /// The service and database subcommands (<c>install</c>, <c>ensure</c>, <c>uninstall</c>, <c>backup</c>, <c>migrate</c>,
-/// <c>db-status</c>) are aliases for <c>rig tools</c>; <c>mcp</c> serves the ops tools over stdio.
+/// <c>db-status</c>) are aliases for <c>rig tools</c>; <c>mcp</c> serves the ops and skill-discovery tools over stdio
+/// and manages HTTP MCP client registrations via <c>connect</c> and <c>status</c>.
 /// Exit codes: 0 stopped, 2 could not listen.
 /// </summary>
 /// <param name="places">What it serves.</param>
@@ -47,15 +54,35 @@ internal sealed record WebPlaces(string Checkout, string RegistryFile, string Wo
 /// <param name="error">Where problems go.</param>
 /// <param name="ops">The data behind the MCP tools; null builds this machine's real sources.</param>
 /// <param name="aliases">The <c>install</c>, <c>ensure</c>, <c>uninstall</c>, <c>backup</c>, <c>migrate</c> and <c>db-status</c> subcommands that forward to <c>rig tools</c>.</param>
+/// <param name="environment">Reads an environment variable (such as <c>RIG_SKILLS_DIRS</c>); null reads the process environment.</param>
+/// <param name="proc">Runs agent CLI <c>mcp</c> commands for <c>web mcp connect</c> and <c>status</c>.</param>
+/// <param name="which">Finds an agent CLI on PATH.</param>
+/// <param name="http">Probes the HTTP MCP host's <c>/api/status</c> endpoint.</param>
+/// <param name="home">The user's home folder; null uses the current user profile.</param>
+/// <param name="estateRoot">The personal estate folder; null uses <see cref="EstateLayout.Current"/>.</param>
 internal sealed class WebCommand(
     WebPlaces places,
     Action<Uri> openBrowser,
     TextWriter output,
     TextWriter error,
     RigOps? ops = null,
-    IReadOnlyList<Command>? aliases = null)
+    IReadOnlyList<Command>? aliases = null,
+    Func<string, string?>? environment = null,
+    IProc? proc = null,
+    Func<string, string?>? which = null,
+    HttpMessageInvoker? http = null,
+    string? home = null,
+    string? estateRoot = null)
 {
+    /// <summary>How long each <c>mcp</c> CLI call in <c>web mcp connect</c> may take.</summary>
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long the <c>/api/status</c> health probe waits.</summary>
+    public static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(2);
+
     private readonly Lazy<RigOps> _ops = new(() => ops ?? RigOps.Default());
+    private readonly Func<string, string?> _environment = environment ?? Environment.GetEnvironmentVariable;
+    private readonly Func<string, string?> _which = which ?? ProgramPath.Find;
 
     /// <summary>The <c>rig web</c> command.</summary>
     public Command Build()
@@ -65,11 +92,26 @@ internal sealed class WebCommand(
         var open = new Option<bool>("--open") { Description = "Open in browser on launch (the default).", DefaultValueFactory = _ => true };
         var noOpen = new Option<bool>("--no-open") { Description = "Do not open the browser." };
         var preview = new Option<bool>("--preview") { Description = "Run as preview environment (defaults to port 8091)." };
-        var mcp = new Command("mcp", "Serve the ops tools over stdio for an MCP client (Claude Desktop, Cursor, Orca).");
-        mcp.SetAction((_, ct) => RigMcp.RunStdioAsync(_ops.Value, error, ct));
+        var skillsDir = new Option<string[]>("--skills-dir")
+        {
+            Description = $"Skill library folder to serve over MCP (repeatable; overrides {SkillLibraryRoots.EnvironmentVariable} and the vault default).",
+        };
+
+        var mcpSkillsDir = new Option<string[]>("--skills-dir")
+        {
+            Description = $"Skill library folder to serve over MCP (repeatable; overrides {SkillLibraryRoots.EnvironmentVariable} and the vault default).",
+        };
+        var mcp = new Command("mcp", "Serve the rig ops and skill-discovery tools over stdio, or manage HTTP MCP clients.")
+        {
+            mcpSkillsDir,
+            BuildMcpConnect(),
+            BuildMcpStatus(),
+        };
+        mcp.SetAction((parsed, ct) => RigMcp.RunStdioAsync(_ops.Value, error, ResolveSkillLibrary(parsed.GetValue(mcpSkillsDir)), ct));
+
         var web = new Command("web", "Rig web dashboard & visual studio. Service and database subcommands are aliases for `rig tools`.")
         {
-            port, host, open, noOpen, preview, mcp,
+            port, host, open, noOpen, preview, skillsDir, mcp,
         };
         foreach (var alias in aliases ?? [])
         {
@@ -81,13 +123,50 @@ internal sealed class WebCommand(
             parsed.GetValue(port),
             parsed.GetValue(preview),
             parsed.GetValue(open) && !parsed.GetValue(noOpen),
+            parsed.GetValue(skillsDir),
             ct));
         return web;
     }
 
-    private async Task<int> RunAsync(string host, int port, bool preview, bool open, CancellationToken cancellationToken)
+    private Command BuildMcpConnect()
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var apply = new Option<bool>("--apply") { Description = "Run the commands; without it, print a dry run." };
+        var url = new Option<string>("--url")
+        {
+            Description = "Target HTTP MCP URL (defaults to the `rig tools install mcp` endpoint on port 8092).",
+            DefaultValueFactory = _ => WebHostSettings.McpUrl(),
+        };
+        var connect = new Command(
+            "connect",
+            "Point Claude Code, Codex, OpenCode and Antigravity (agy) where installed at Rig.Web's HTTP MCP endpoint.")
+        {
+            apply,
+            url,
+        };
+        connect.SetAction((parsed, ct) => ConnectAsync(parsed.GetValue(apply), parsed.GetValue(url)!, ct));
+        return connect;
+    }
+
+    private Command BuildMcpStatus()
+    {
+        var url = new Option<string>("--url")
+        {
+            Description = "Target HTTP MCP URL to check (defaults to port 8092).",
+            DefaultValueFactory = _ => WebHostSettings.McpUrl(),
+        };
+        var status = new Command("status", "Check whether Rig.Web's HTTP MCP endpoint is healthy and whether installed agent CLIs point at it.")
+        {
+            url,
+        };
+        status.SetAction((parsed, ct) => StatusAsync(parsed.GetValue(url)!, ct));
+        return status;
+    }
+
+    private async Task<int> RunAsync(string host, int port, bool preview, bool open, string[]? skillsDirs, CancellationToken cancellationToken)
+    {
+        var effectiveHome = EffectiveHome();
+        var effectiveEstate = EffectiveEstateRoot();
+        var resolvedSkills = SkillLibraryRoots.Resolve(skillsDirs, _environment, effectiveHome, effectiveEstate);
         var settings = new WebHostSettings(
             host,
             WebHostSettings.EffectivePort(port, preview),
@@ -97,13 +176,14 @@ internal sealed class WebCommand(
             places.DbPath,
             places.RegistryFile,
             places.WorkingDirectory,
-            EstateLayout.Current().Personal,
-            Rig.Core.Estate.Decisions.DefaultFeedPath(Environment.GetEnvironmentVariable("LOCALAPPDATA"), home),
+            effectiveEstate,
+            Rig.Core.Estate.Decisions.DefaultFeedPath(_environment("LOCALAPPDATA"), effectiveHome),
             places.QueuePath,
             places.TracesDir,
             places.CodeRoot,
             places.C4StaticDir,
-            places.C4SampleBundle);
+            places.C4SampleBundle,
+            resolvedSkills);
         var server = await RigWebHost.CreateAsync(settings, _ops.Value, cancellationToken: cancellationToken).ConfigureAwait(false);
         await using (server.ConfigureAwait(false))
         {
@@ -150,4 +230,125 @@ internal sealed class WebCommand(
         await output.WriteLineAsync("Stopping server...", CancellationToken.None).ConfigureAwait(false);
         return (int)ExitCode.Clean;
     }
+
+    private async Task<int> ConnectAsync(bool apply, string mcpUrl, CancellationToken cancellationToken)
+    {
+        if (!TryParseHttpUrl(mcpUrl, out _))
+        {
+            await error.WriteLineAsync($"rig web mcp connect: invalid HTTP URL '{mcpUrl}'", cancellationToken).ConfigureAwait(false);
+            return (int)ExitCode.Error;
+        }
+
+        var runner = proc ?? new SystemProc();
+        var effectiveHome = EffectiveHome();
+        var have = ReadClaudeRegistration(effectiveHome);
+        var claudeRequests = new List<ProcRequest>();
+
+        if (have.MatchesHttp(mcpUrl))
+        {
+            await output.WriteLineAsync("claude: already connected", cancellationToken).ConfigureAwait(false);
+        }
+        else if (_which("claude") is { } claude)
+        {
+            await output.WriteLineAsync(McpClientRendering.Describe(have, "claude: now "), cancellationToken).ConfigureAwait(false);
+            foreach (var argv in KnowledgeServer.ConnectCommands(have, claude, RigOps.ServerName, mcpUrl))
+            {
+                claudeRequests.Add(new ProcRequest(argv));
+            }
+        }
+        else
+        {
+            await output.WriteLineAsync("claude: not on PATH (skipped)", cancellationToken).ConfigureAwait(false);
+        }
+
+        var configuredClients = KnowledgeClient.For(RigOps.ServerName, mcpUrl);
+        var clients = new KnowledgeClients(runner, effectiveHome, RigOps.ServerName, mcpUrl);
+        var clientRequests = await McpClientRendering.PlanClientsAsync(
+            clients, configuredClients, _which, "connected", output, cancellationToken).ConfigureAwait(false);
+
+        return await McpClientRendering.ExecuteConnectPlanAsync(
+            runner,
+            [.. claudeRequests, .. clientRequests],
+            apply,
+            ConnectTimeout,
+            $"all connected: {mcpUrl}",
+            $"connected; new sessions use {mcpUrl}",
+            output,
+            error,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<int> StatusAsync(string mcpUrl, CancellationToken cancellationToken)
+    {
+        if (!TryParseHttpUrl(mcpUrl, out var parsedUrl))
+        {
+            await error.WriteLineAsync($"rig web mcp status: invalid HTTP URL '{mcpUrl}'", cancellationToken).ConfigureAwait(false);
+            return (int)ExitCode.Error;
+        }
+
+        var runner = proc ?? new SystemProc();
+        var effectiveHome = EffectiveHome();
+        var statusUri = new Uri(parsedUrl, "/api/status");
+        var healthy = await ProbeAsync(statusUri, cancellationToken).ConfigureAwait(false);
+        var claudeHave = ReadClaudeRegistration(effectiveHome);
+        var configuredClients = KnowledgeClient.For(RigOps.ServerName, mcpUrl);
+        var clients = new KnowledgeClients(runner, effectiveHome, RigOps.ServerName, mcpUrl);
+
+        (string Name, bool Ok, string Detail)[] rows =
+        [
+            ("health", healthy, statusUri.AbsoluteUri),
+            ("claude entry", claudeHave.MatchesHttp(mcpUrl), McpClientRendering.Describe(claudeHave)),
+            .. await McpClientRendering.ClientStatusRowsAsync(
+                clients, configuredClients, _which, mcpUrl, "not connected", cancellationToken).ConfigureAwait(false),
+        ];
+
+        await McpClientRendering.WriteStatusRowsAsync(rows, output, cancellationToken).ConfigureAwait(false);
+        if (rows.All(r => r.Ok))
+        {
+            return (int)ExitCode.Clean;
+        }
+
+        await output.WriteLineAsync("fix: `rig tools install mcp`, then `rig web mcp connect --apply`", cancellationToken).ConfigureAwait(false);
+        return (int)ExitCode.Drift;
+    }
+
+    private async Task<bool> ProbeAsync(Uri statusUri, CancellationToken cancellationToken)
+    {
+        using var ownedHandler = http is null ? new HttpClientHandler { AllowAutoRedirect = false } : null;
+        using var ownedInvoker = ownedHandler is not null ? new HttpMessageInvoker(ownedHandler) : null;
+        var invoker = http ?? ownedInvoker!;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(HealthTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Get, statusUri);
+        try
+        {
+            using var response = await invoker.SendAsync(request, deadline.Token).ConfigureAwait(false);
+            return response.StatusCode == HttpStatusCode.OK;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private SkillLibrary ResolveSkillLibrary(string[]? cliDirs)
+    {
+        var folders = SkillLibraryRoots.Resolve(cliDirs, _environment, EffectiveHome(), EffectiveEstateRoot());
+        return SkillLibrary.FromFolders(folders, OperatingSystem.IsWindows());
+    }
+
+    private string EffectiveHome() => home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private string EffectiveEstateRoot() => estateRoot ?? EstateLayout.Current().Personal;
+
+    private static Registration ReadClaudeRegistration(string homeDir) =>
+        FileGuard.Try(() => KnowledgeServer.ReadRegistration(File.ReadAllBytes(Path.Join(homeDir, ".claude.json")), RigOps.ServerName), Registration.Absent);
+
+    private static bool TryParseHttpUrl(string value, out Uri uri) =>
+        Uri.TryCreate(value, UriKind.Absolute, out uri!)
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 }
