@@ -1,5 +1,7 @@
 using System.CommandLine;
 using Rig.Cli.Devenv;
+using Rig.Core.Devenv;
+using Rig.Core.Storage;
 using Rig.Core.Tests;
 using Rig.Core.Tests.Fakes;
 
@@ -33,7 +35,7 @@ public sealed class DoctorCommandTests : IDisposable
         return command;
     }
 
-    private async Task<(int Code, string Out)> RunAsync(bool windows = false, Func<string, string?>? find = null, string? workingDirectory = null, bool role = true)
+    private async Task<(int Code, string Out)> RunAsync(bool windows = false, Func<string, string?>? find = null, string? workingDirectory = null, bool role = true, string? roleDb = null)
     {
         if (role)
         {
@@ -42,7 +44,7 @@ public sealed class DoctorCommandTests : IDisposable
         }
 
         using var output = new StringWriter();
-        var host = new DevenvHost(_home.Path, "/none.json", windows, "/rig", Path.Join(_home.Path, "code"), "/bin/zsh", find ?? (_ => null), WorkingDirectory: workingDirectory ?? _home.Path);
+        var host = new DevenvHost(_home.Path, "/none.json", windows, "/rig", Path.Join(_home.Path, "code"), "/bin/zsh", find ?? (_ => null), WorkingDirectory: workingDirectory ?? _home.Path, RoleDb: roleDb);
         var devenv = new Command("devenv");
         foreach (var name in Stubbed)
         {
@@ -156,5 +158,84 @@ public sealed class DoctorCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Contains("Machine role         ✓ personal", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Out_of_sync_and_missing_agent_context_files_fail_doctor_with_fix_commands()
+    {
+        await File.WriteAllTextAsync(_home.File(".gemini/GEMINI.md"), $"{RigGlobalContext.Begin}\nold block\n{RigGlobalContext.End}\n", Token);
+        await File.WriteAllTextAsync(_home.File(".config/opencode/AGENTS.md"), "# User OpenCode notes\n", Token);
+        await File.WriteAllTextAsync(_home.File("code/personal/AGENTS.md"), $"{EstateRules.Begin}\nstale estate\n{EstateRules.End}\n", Token);
+
+        static string? Find(string program) => program is "grok" or "codex" ? $"/usr/local/bin/{program}" : null;
+
+        var (code, output) = await RunAsync(find: Find);
+
+        Assert.Equal(1, code);
+        Assert.Contains("Claude/Grok Context  ! Missing", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv claude' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("AGY Context          ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv agy' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("Codex Context        ! Missing", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv codex' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("OpenCode Context     ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv opencode' to sync.", output, StringComparison.Ordinal);
+        Assert.Contains("Estate Rules         ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Run 'rig devenv estate-rules' to sync.", output, StringComparison.Ordinal);
+        Assert.EndsWith("! Found 5 missing required component(s). Run 'rig devenv setup' to resolve.\n", output, StringComparison.Ordinal);
+
+        await File.WriteAllTextAsync(_home.File(".claude/rules/rig.md"), ClaudeRules.Merge(null, MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(AgyRules.FilePath(_home.Path), AgyRules.Merge(null, MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".codex/AGENTS.md"), RigGlobalContext.Merge(null, RigGlobalContext.HeaderFor("rig devenv codex"), MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".config/opencode/AGENTS.md"), RigGlobalContext.Merge("# User OpenCode notes\n", RigGlobalContext.HeaderFor("rig devenv opencode"), MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(Path.Join(_home.Path, "code", "personal", "AGENTS.md"), EstateRules.Merge(null, MachineRole.Personal).Content, Token);
+
+        var (afterCode, afterOut) = await RunAsync(find: Find);
+
+        Assert.Equal(0, afterCode);
+        Assert.Contains("Claude/Grok Context  ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("AGY Context          ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("Codex Context        ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("OpenCode Context     ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("Estate Rules         ✓ Up to date", afterOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Role_drift_against_rig_db_is_reported_out_of_sync_until_resynced()
+    {
+        var dbPath = _home.File("app-data/rig.db");
+        LocalMachine.SetRole(dbPath, MachineRole.Personal, TimeProvider.System);
+
+        // Files rendered before the machine role was set (MachineRole.Unset) lack the personal GitHub identity line.
+        await File.WriteAllTextAsync(_home.File(".claude/rules/rig.md"), ClaudeRules.Merge(null, MachineRole.Unset).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".gemini/GEMINI.md"), AgyRules.Merge(null, MachineRole.Unset).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".codex/AGENTS.md"), RigGlobalContext.Merge(null, RigGlobalContext.HeaderFor("rig devenv codex"), MachineRole.Unset).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".config/opencode/AGENTS.md"), RigGlobalContext.Merge(null, RigGlobalContext.HeaderFor("rig devenv opencode"), MachineRole.Unset).Content, Token);
+        await File.WriteAllTextAsync(_home.File("code/personal/AGENTS.md"), EstateRules.Merge(null, MachineRole.Unset).Content, Token);
+
+        var (code, output) = await RunAsync(role: false, roleDb: dbPath);
+
+        Assert.Equal(1, code);
+        Assert.Contains("Machine role         ✓ personal", output, StringComparison.Ordinal);
+        Assert.Contains("Claude/Grok Context  ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("AGY Context          ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Codex Context        ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("OpenCode Context     ! Out of sync", output, StringComparison.Ordinal);
+        Assert.Contains("Estate Rules         ! Out of sync", output, StringComparison.Ordinal);
+
+        await File.WriteAllTextAsync(_home.File(".claude/rules/rig.md"), ClaudeRules.Merge(null, MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".gemini/GEMINI.md"), AgyRules.Merge(null, MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".codex/AGENTS.md"), RigGlobalContext.Merge(null, RigGlobalContext.HeaderFor("rig devenv codex"), MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(_home.File(".config/opencode/AGENTS.md"), RigGlobalContext.Merge(null, RigGlobalContext.HeaderFor("rig devenv opencode"), MachineRole.Personal).Content, Token);
+        await File.WriteAllTextAsync(_home.File("code/personal/AGENTS.md"), EstateRules.Merge(null, MachineRole.Personal).Content, Token);
+
+        var (afterCode, afterOut) = await RunAsync(role: false, roleDb: dbPath);
+
+        Assert.Equal(0, afterCode);
+        Assert.Contains("Claude/Grok Context  ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("AGY Context          ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("Codex Context        ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("OpenCode Context     ✓ Up to date", afterOut, StringComparison.Ordinal);
+        Assert.Contains("Estate Rules         ✓ Up to date", afterOut, StringComparison.Ordinal);
     }
 }
