@@ -1,0 +1,992 @@
+<!doctype html>
+<html lang="en" data-theme="midnight">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evidence review</title>
+  <meta name="description" content="Interactive before/after evidence review and decision sheet styled with @rtkelly-labs/design-system. Compare diffs, record per-item decisions and notes, and send structured feedback directly to the active agent session.">
+  <style>
+    :root {
+      --ds-space-1: 0.25rem;
+      --ds-space-2: 0.5rem;
+      --ds-space-3: 0.75rem;
+      --ds-space-4: 1rem;
+      --ds-space-5: 1.5rem;
+      --ds-space-6: 2rem;
+      --ds-stroke-hairline: 1px;
+      --ds-stroke-edge: 2px;
+      --ds-elev-sm: 2px 2px 0px 0px;
+      --ds-elev-md: 4px 4px 0px 0px;
+      --ds-font-display: "Space Grotesk Variable", "Space Grotesk", "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --ds-font-body: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --ds-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    :root, [data-theme="midnight"] {
+      color-scheme: dark;
+      --ds-surface-base: #0a0a1a;
+      --ds-surface-raised: #14142a;
+      --ds-surface-sunken: #050510;
+      --ds-text-primary: #ffffff;
+      --ds-text-secondary: #c3c3d4;
+      --ds-text-muted: #9d9db4;
+      --ds-text-inverse: #0a0a1a;
+      --ds-border-strong: #ffffff;
+      --ds-border-default: #9d9db4;
+      --ds-border-subtle: #33334d;
+      --ds-accent-primary: #22d3ee;
+      --ds-accent-secondary: #facc15;
+      --ds-accent-tertiary: #f955a4;
+      --ds-intent-info: #22d3ee;
+      --ds-intent-success: #39ff14;
+      --ds-intent-warning: #facc15;
+      --ds-intent-danger: #f955a4;
+      --ds-delta-added: #39ff14;
+      --ds-delta-removed: #ff586e;
+      --ds-delta-moved: #c3afff;
+      --ds-delta-ground-added: #0f2a17;
+      --ds-delta-ground-removed: #2e1020;
+      --ds-delta-ground-hunk: #1c1c38;
+      --ds-shadow-color: #ffffff;
+    }
+
+    [data-theme="sketch"] {
+      color-scheme: light;
+      --ds-surface-base: #f5f3ec;
+      --ds-surface-raised: #ffffff;
+      --ds-surface-sunken: #efeadf;
+      --ds-text-primary: #23262e;
+      --ds-text-secondary: #33373f;
+      --ds-text-muted: #5c5546;
+      --ds-text-inverse: #f5f3ec;
+      --ds-border-strong: #23262e;
+      --ds-border-default: #8f8672;
+      --ds-border-subtle: #c8c3b4;
+      --ds-accent-primary: #1450d7;
+      --ds-accent-secondary: #006b2e;
+      --ds-accent-tertiary: #bd0010;
+      --ds-intent-info: #1450d7;
+      --ds-intent-success: #006b2e;
+      --ds-intent-warning: #974503;
+      --ds-intent-danger: #bd0010;
+      --ds-delta-added: #006b2e;
+      --ds-delta-removed: #bd0010;
+      --ds-delta-moved: #7d00f4;
+      --ds-delta-ground-added: #dcefdc;
+      --ds-delta-ground-removed: #f6dcd8;
+      --ds-delta-ground-hunk: #e7e2d4;
+      --ds-shadow-color: #23262e;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--ds-surface-base);
+      color: var(--ds-text-primary);
+      font-family: var(--ds-font-body);
+      font-size: 15px;
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
+      overflow-x: hidden;
+    }
+
+    .shell {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: var(--ds-space-4);
+      display: grid;
+      gap: var(--ds-space-4);
+    }
+
+    .topbar {
+      background: var(--ds-surface-raised);
+      border: var(--ds-stroke-edge) solid var(--ds-border-strong);
+      box-shadow: var(--ds-elev-md) var(--ds-shadow-color);
+      padding: var(--ds-space-4);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: var(--ds-space-4);
+    }
+
+    .title-block h1 {
+      margin: 0;
+      font-family: var(--ds-font-display);
+      font-size: 1.5rem;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      line-height: 1.15;
+    }
+
+    .subtitle {
+      margin: var(--ds-space-1) 0 0;
+      color: var(--ds-text-secondary);
+      font-size: 0.9375rem;
+    }
+
+    .meta-strip {
+      margin-top: var(--ds-space-2);
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--ds-space-3);
+      font-size: 0.875rem;
+      color: var(--ds-text-muted);
+    }
+
+    .meta-strip code {
+      font-family: var(--ds-font-mono);
+      color: var(--ds-text-primary);
+      background: var(--ds-surface-sunken);
+      border: var(--ds-stroke-hairline) solid var(--ds-border-subtle);
+      padding: 0.05rem 0.35rem;
+      font-size: 0.8125rem;
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--ds-space-2);
+    }
+
+    .btn {
+      appearance: none;
+      font-family: var(--ds-font-body);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 0.5rem 0.85rem;
+      border: var(--ds-stroke-edge) solid var(--ds-border-strong);
+      background: var(--ds-surface-raised);
+      color: var(--ds-text-primary);
+      cursor: pointer;
+    }
+
+    .btn:hover:not(:disabled) {
+      box-shadow: var(--ds-elev-sm) var(--ds-shadow-color);
+    }
+
+    .btn:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--ds-accent-primary);
+      outline-offset: 2px;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--ds-accent-primary);
+      color: var(--ds-text-inverse);
+      border-color: var(--ds-border-strong);
+    }
+
+    .btn-active {
+      background: var(--ds-text-primary);
+      color: var(--ds-text-inverse);
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: var(--ds-space-3);
+    }
+
+    .stat-card {
+      background: var(--ds-surface-raised);
+      border: var(--ds-stroke-edge) solid var(--ds-border-default);
+      padding: var(--ds-space-3);
+      display: grid;
+      gap: var(--ds-space-1);
+    }
+
+    .stat-card.emphasis {
+      border-color: var(--ds-accent-secondary);
+      box-shadow: var(--ds-elev-sm) var(--ds-accent-secondary);
+    }
+
+    .stat-label {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--ds-text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .stat-value {
+      font-family: var(--ds-font-mono);
+      font-size: 1.75rem;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .stat-detail {
+      font-size: 0.8125rem;
+      color: var(--ds-text-secondary);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--ds-space-2);
+      border-bottom: var(--ds-stroke-edge) solid var(--ds-border-subtle);
+      padding-bottom: var(--ds-space-3);
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--ds-space-2);
+    }
+
+    .status-line {
+      font-size: 0.875rem;
+      color: var(--ds-text-secondary);
+    }
+
+    .items-list {
+      display: grid;
+      gap: var(--ds-space-4);
+    }
+
+    .item-card {
+      background: var(--ds-surface-raised);
+      border: var(--ds-stroke-edge) solid var(--ds-border-strong);
+      box-shadow: var(--ds-elev-md) var(--ds-shadow-color);
+      display: grid;
+    }
+
+    .item-card[data-decision="accept"] {
+      border-color: var(--ds-intent-success);
+      box-shadow: var(--ds-elev-sm) var(--ds-intent-success);
+    }
+
+    .item-card[data-decision="revise"] {
+      border-color: var(--ds-intent-warning);
+      box-shadow: var(--ds-elev-sm) var(--ds-intent-warning);
+    }
+
+    .item-card[data-decision="reject"] {
+      border-color: var(--ds-intent-danger);
+      box-shadow: var(--ds-elev-sm) var(--ds-intent-danger);
+    }
+
+    .item-header {
+      padding: var(--ds-space-3) var(--ds-space-4);
+      border-bottom: var(--ds-stroke-edge) solid var(--ds-border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: var(--ds-space-2);
+    }
+
+    .item-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: var(--ds-space-2);
+    }
+
+    .item-heading h2 {
+      margin: 0;
+      font-family: var(--ds-font-display);
+      font-size: 1.125rem;
+      font-weight: 700;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 0.1rem 0.45rem;
+      border: var(--ds-stroke-hairline) solid var(--ds-border-default);
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .tag-pass { color: var(--ds-intent-success); border-color: var(--ds-intent-success); }
+    .tag-warn { color: var(--ds-intent-warning); border-color: var(--ds-intent-warning); }
+    .tag-fail { color: var(--ds-intent-danger); border-color: var(--ds-intent-danger); }
+    .tag-info { color: var(--ds-intent-info); border-color: var(--ds-intent-info); }
+
+    .item-summary {
+      padding: var(--ds-space-3) var(--ds-space-4) 0;
+      margin: 0;
+      color: var(--ds-text-secondary);
+    }
+
+    .panes {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--ds-space-3);
+      padding: var(--ds-space-3) var(--ds-space-4);
+    }
+
+    @media (max-width: 780px) {
+      .panes {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .pane {
+      border: var(--ds-stroke-hairline) solid var(--ds-border-default);
+      background: var(--ds-surface-sunken);
+      display: grid;
+      grid-template-rows: auto 1fr;
+    }
+
+    .pane-before {
+      border-color: var(--ds-delta-removed);
+    }
+
+    .pane-after {
+      border-color: var(--ds-delta-added);
+    }
+
+    .pane-head {
+      padding: var(--ds-space-2) var(--ds-space-3);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: var(--ds-stroke-hairline) solid var(--ds-border-subtle);
+    }
+
+    .pane-before .pane-head {
+      background: var(--ds-delta-ground-removed);
+      color: var(--ds-delta-removed);
+    }
+
+    .pane-after .pane-head {
+      background: var(--ds-delta-ground-added);
+      color: var(--ds-delta-added);
+    }
+
+    .pane-body {
+      padding: var(--ds-space-3);
+      overflow-x: auto;
+    }
+
+    .pane-body pre {
+      margin: 0;
+      font-family: var(--ds-font-mono);
+      font-size: 0.8125rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .pane-body p {
+      margin: 0 0 var(--ds-space-2);
+    }
+
+    .pane-body p:last-child {
+      margin-bottom: 0;
+    }
+
+    details.evidence-well {
+      margin: 0 var(--ds-space-4) var(--ds-space-3);
+      border: var(--ds-stroke-hairline) solid var(--ds-border-subtle);
+      background: var(--ds-surface-sunken);
+    }
+
+    details.evidence-well summary {
+      padding: var(--ds-space-2) var(--ds-space-3);
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 0.875rem;
+      color: var(--ds-text-secondary);
+    }
+
+    details.evidence-well pre {
+      margin: 0;
+      padding: var(--ds-space-3);
+      border-top: var(--ds-stroke-hairline) solid var(--ds-border-subtle);
+      font-family: var(--ds-font-mono);
+      font-size: 0.8125rem;
+      white-space: pre-wrap;
+      overflow-x: auto;
+    }
+
+    .decision-bar {
+      padding: var(--ds-space-3) var(--ds-space-4);
+      border-top: var(--ds-stroke-edge) solid var(--ds-border-subtle);
+      background: var(--ds-surface-sunken);
+      display: grid;
+      gap: var(--ds-space-2);
+    }
+
+    .decision-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--ds-space-2);
+    }
+
+    .dec-btn {
+      appearance: none;
+      font-family: var(--ds-font-body);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 0.4rem 0.75rem;
+      border: var(--ds-stroke-edge) solid var(--ds-border-default);
+      background: var(--ds-surface-raised);
+      color: var(--ds-text-primary);
+      cursor: pointer;
+    }
+
+    .dec-btn[aria-pressed="true"][data-choice="accept"] {
+      background: var(--ds-intent-success);
+      color: var(--ds-text-inverse);
+      border-color: var(--ds-intent-success);
+    }
+
+    .dec-btn[aria-pressed="true"][data-choice="revise"] {
+      background: var(--ds-intent-warning);
+      color: var(--ds-text-inverse);
+      border-color: var(--ds-intent-warning);
+    }
+
+    .dec-btn[aria-pressed="true"][data-choice="reject"] {
+      background: var(--ds-intent-danger);
+      color: var(--ds-text-inverse);
+      border-color: var(--ds-intent-danger);
+    }
+
+    .dec-btn[aria-pressed="true"][data-choice="defer"] {
+      background: var(--ds-intent-info);
+      color: var(--ds-text-inverse);
+      border-color: var(--ds-intent-info);
+    }
+
+    .note-input {
+      width: 100%;
+      min-height: 2.5rem;
+      resize: vertical;
+      padding: var(--ds-space-2) var(--ds-space-3);
+      background: var(--ds-surface-base);
+      color: var(--ds-text-primary);
+      border: var(--ds-stroke-hairline) solid var(--ds-border-default);
+      font-family: var(--ds-font-body);
+      font-size: 0.875rem;
+    }
+
+    .footer-panel {
+      background: var(--ds-surface-raised);
+      border: var(--ds-stroke-edge) solid var(--ds-border-strong);
+      box-shadow: var(--ds-elev-md) var(--ds-shadow-color);
+      padding: var(--ds-space-4);
+      display: grid;
+      gap: var(--ds-space-3);
+    }
+
+    .footer-panel h2 {
+      margin: 0;
+      font-family: var(--ds-font-display);
+      font-size: 1.125rem;
+      font-weight: 700;
+      border-bottom: var(--ds-stroke-edge) solid var(--ds-border-subtle);
+      padding-bottom: var(--ds-space-2);
+    }
+
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--ds-space-3);
+    }
+
+    .action-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--ds-space-2);
+    }
+
+    .toast {
+      font-size: 0.875rem;
+      font-weight: 700;
+      color: var(--ds-accent-primary);
+      min-height: 1.25rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="title-block">
+        <h1 id="page-title">[ EVIDENCE REVIEW ]</h1>
+        <p class="subtitle" id="page-subtitle"></p>
+        <div class="meta-strip" id="meta-strip"></div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn" id="theme-toggle">THEME: MIDNIGHT</button>
+        <button type="button" class="btn" id="copy-top">COPY NOTES</button>
+        <button type="button" class="btn btn-primary" id="send-top">SEND TO AGENT</button>
+      </div>
+    </header>
+
+    <section class="stats-grid" id="stats-grid" aria-label="Review counts"></section>
+
+    <section class="toolbar" aria-label="Filter items">
+      <div class="filter-group" id="filter-group">
+        <button type="button" class="btn btn-active" data-filter="all">ALL</button>
+        <button type="button" class="btn" data-filter="undecided">UNDECIDED</button>
+        <button type="button" class="btn" data-filter="revise">REVISE / REJECT</button>
+        <button type="button" class="btn" data-filter="accept">ACCEPTED</button>
+      </div>
+      <div class="status-line" id="session-status">Checking agent session link...</div>
+    </section>
+
+    <section class="items-list" id="items-list" aria-label="Evidence items"></section>
+
+    <section class="footer-panel" aria-label="Submit decisions">
+      <h2>Global notes and structured handoff</h2>
+      <textarea id="global-notes" class="note-input" rows="2" placeholder="Optional constraints, follow-up instructions, or release conditions for the agent..."></textarea>
+
+      <details class="evidence-well" style="margin: 0;">
+        <summary>Preview structured payload (rtkelly-labs.evidence-review/1)</summary>
+        <pre id="payload-preview"></pre>
+      </details>
+
+      <div class="action-row">
+        <div class="toast" id="status-toast" role="status" aria-live="polite"></div>
+        <div class="action-buttons">
+          <button type="button" class="btn" id="reset-decisions">RESET</button>
+          <button type="button" class="btn" id="copy-bottom">COPY NOTES</button>
+          <button type="button" class="btn btn-primary" id="send-bottom">SEND TO AGENT</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Replace REVIEW_DATA with verified evidence from the task.
+    const REVIEW_DATA = {
+      reviewId: "evidence-review-placeholder",
+      title: "[ EVIDENCE REVIEW ]",
+      subtitle: "Replace this starter object with verified before/after evidence.",
+      initialTheme: "midnight",
+      meta: [
+        { label: "Repo", value: "rtkelly13/rig" },
+        { label: "Ref", value: "main" },
+        { label: "Source", value: "placeholder" }
+      ],
+      items: [
+        {
+          id: "item-1",
+          title: "Example metric or behavioural diff",
+          category: "evidence",
+          status: "info",
+          summary: "State the concrete question or claim the reviewer is deciding.",
+          beforeLabel: "Before",
+          beforeCode: "baseline metric or snippet",
+          afterLabel: "After",
+          afterCode: "candidate metric or snippet",
+          rawEvidence: "Optional command output, Diffra JSON, or trace lines."
+        }
+      ]
+    };
+
+    const STORAGE_KEY = `evidence-review:${REVIEW_DATA.reviewId}`;
+    let state = {
+      theme: REVIEW_DATA.initialTheme || "midnight",
+      filter: "all",
+      globalNotes: "",
+      decisions: Object.fromEntries(REVIEW_DATA.items.map((item) => [item.id, { decision: "undecided", note: "" }]))
+    };
+
+    let dbCollection = null;
+    let roomApi = null;
+    let canSendToAgent = false;
+
+    function applyTheme(theme) {
+      state.theme = theme === "sketch" ? "sketch" : "midnight";
+      document.documentElement.setAttribute("data-theme", state.theme);
+      document.getElementById("theme-toggle").textContent = `THEME: ${state.theme.toUpperCase()}`;
+    }
+
+    function computeSummary() {
+      const counts = { total: REVIEW_DATA.items.length, accepted: 0, revise: 0, rejected: 0, deferred: 0, undecided: 0 };
+      for (const item of REVIEW_DATA.items) {
+        const d = state.decisions[item.id]?.decision || "undecided";
+        if (d === "accept") counts.accepted++;
+        else if (d === "revise") counts.revise++;
+        else if (d === "reject") counts.rejected++;
+        else if (d === "defer") counts.deferred++;
+        else counts.undecided++;
+      }
+      return counts;
+    }
+
+    function computeVerdict(counts) {
+      if (counts.rejected > 0) return "rejected";
+      if (counts.revise > 0) return "changes_requested";
+      if (counts.undecided > 0) return "incomplete";
+      return counts.accepted > 0 ? "approved" : "deferred";
+    }
+
+    function buildPayload() {
+      const summary = computeSummary();
+      return {
+        schema: "rtkelly-labs.evidence-review/1",
+        review_id: REVIEW_DATA.reviewId,
+        title: REVIEW_DATA.title.replace(/^\[|\]$/g, "").trim(),
+        submitted_at: new Date().toISOString(),
+        overall_verdict: computeVerdict(summary),
+        summary,
+        global_notes: state.globalNotes.trim(),
+        decisions: REVIEW_DATA.items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          category: item.category,
+          decision: state.decisions[item.id]?.decision || "undecided",
+          note: (state.decisions[item.id]?.note || "").trim()
+        }))
+      };
+    }
+
+    function buildMarkdown(payload) {
+      const lines = [
+        `## Evidence Review Decisions: ${payload.title}`,
+        `- Verdict: \`${payload.overall_verdict}\` (${payload.summary.accepted} accept, ${payload.summary.revise} revise, ${payload.summary.rejected} reject, ${payload.summary.deferred} defer, ${payload.summary.undecided} undecided)`
+      ];
+      if (payload.global_notes) lines.push(`- Global notes: ${payload.global_notes}`);
+      lines.push("", "### Per-item decisions");
+      for (const d of payload.decisions) {
+        const note = d.note ? ` — ${d.note}` : "";
+        lines.push(`- \`${d.id}\` [${d.decision.toUpperCase()}] ${d.title}${note}`);
+      }
+      lines.push("", "```json", JSON.stringify(payload, null, 2), "```");
+      return lines.join("\n");
+    }
+
+    function saveLocal() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      if (dbCollection) {
+        dbCollection.doc("state").set(state).catch(() => {});
+      }
+    }
+
+    function setToast(msg) {
+      document.getElementById("status-toast").textContent = msg;
+    }
+
+    function renderHeader() {
+      document.getElementById("page-title").textContent = REVIEW_DATA.title;
+      document.getElementById("page-subtitle").textContent = REVIEW_DATA.subtitle;
+      const metaEl = document.getElementById("meta-strip");
+      metaEl.replaceChildren();
+      for (const m of REVIEW_DATA.meta || []) {
+        const span = document.createElement("span");
+        span.textContent = `${m.label}: `;
+        const code = document.createElement("code");
+        code.textContent = m.value;
+        span.appendChild(code);
+        metaEl.appendChild(span);
+      }
+    }
+
+    function renderStats() {
+      const counts = computeSummary();
+      const verdict = computeVerdict(counts);
+      const grid = document.getElementById("stats-grid");
+      const cards = [
+        { label: "Needs decision", value: counts.undecided, detail: `of ${counts.total} items`, emphasis: counts.undecided > 0 },
+        { label: "Accepted", value: counts.accepted, detail: "ready to proceed", emphasis: false },
+        { label: "Revise / Reject", value: counts.revise + counts.rejected, detail: `${counts.revise} revise · ${counts.rejected} reject`, emphasis: (counts.revise + counts.rejected) > 0 },
+        { label: "Verdict", value: verdict.replace("_", " ").toUpperCase(), detail: `${counts.deferred} deferred`, emphasis: false }
+      ];
+      grid.replaceChildren();
+      for (const c of cards) {
+        const card = document.createElement("div");
+        card.className = c.emphasis ? "stat-card emphasis" : "stat-card";
+        const l = document.createElement("div"); l.className = "stat-label"; l.textContent = c.label;
+        const v = document.createElement("div"); v.className = "stat-value"; v.textContent = String(c.value);
+        const d = document.createElement("div"); d.className = "stat-detail"; d.textContent = c.detail;
+        card.append(l, v, d);
+        grid.appendChild(card);
+      }
+    }
+
+    function matchesFilter(item) {
+      const d = state.decisions[item.id]?.decision || "undecided";
+      if (state.filter === "all") return true;
+      if (state.filter === "undecided") return d === "undecided";
+      if (state.filter === "revise") return d === "revise" || d === "reject";
+      if (state.filter === "accept") return d === "accept";
+      return true;
+    }
+
+    function renderItems() {
+      const list = document.getElementById("items-list");
+      list.replaceChildren();
+      const visible = REVIEW_DATA.items.filter(matchesFilter);
+      if (visible.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "stat-card";
+        empty.textContent = "No items match the current filter.";
+        list.appendChild(empty);
+        return;
+      }
+      for (const item of visible) {
+        const entry = state.decisions[item.id] || { decision: "undecided", note: "" };
+        const card = document.createElement("article");
+        card.className = "item-card";
+        card.dataset.decision = entry.decision;
+
+        const header = document.createElement("div");
+        header.className = "item-header";
+        const heading = document.createElement("div");
+        heading.className = "item-heading";
+        const h2 = document.createElement("h2");
+        h2.textContent = item.title;
+        const cat = document.createElement("span");
+        cat.className = "tag";
+        cat.textContent = item.category;
+        const st = document.createElement("span");
+        st.className = `tag tag-${item.status || "info"}`;
+        st.textContent = item.status || "info";
+        heading.append(h2, cat, st);
+
+        const idTag = document.createElement("span");
+        idTag.className = "tag";
+        idTag.textContent = item.id;
+        header.append(heading, idTag);
+        card.appendChild(header);
+
+        if (item.summary) {
+          const p = document.createElement("p");
+          p.className = "item-summary";
+          p.textContent = item.summary;
+          card.appendChild(p);
+        }
+
+        const panes = document.createElement("div");
+        panes.className = "panes";
+        for (const side of [
+          { cls: "pane-before", head: item.beforeLabel || "Before", code: item.beforeCode, text: item.beforeText },
+          { cls: "pane-after", head: item.afterLabel || "After", code: item.afterCode, text: item.afterText }
+        ]) {
+          const pane = document.createElement("div");
+          pane.className = `pane ${side.cls}`;
+          const ph = document.createElement("div");
+          ph.className = "pane-head";
+          ph.textContent = side.head;
+          const pb = document.createElement("div");
+          pb.className = "pane-body";
+          if (side.text) {
+            const p = document.createElement("p");
+            p.textContent = side.text;
+            pb.appendChild(p);
+          }
+          if (side.code) {
+            const pre = document.createElement("pre");
+            pre.textContent = side.code;
+            pb.appendChild(pre);
+          }
+          pane.append(ph, pb);
+          panes.appendChild(pane);
+        }
+        card.appendChild(panes);
+
+        if (item.rawEvidence) {
+          const det = document.createElement("details");
+          det.className = "evidence-well";
+          const sum = document.createElement("summary");
+          sum.textContent = "Raw evidence payload";
+          const pre = document.createElement("pre");
+          pre.textContent = item.rawEvidence;
+          det.append(sum, pre);
+          card.appendChild(det);
+        }
+
+        const bar = document.createElement("div");
+        bar.className = "decision-bar";
+        const btnRow = document.createElement("div");
+        btnRow.className = "decision-buttons";
+        for (const choice of [
+          { id: "accept", label: "✓ Accept" },
+          { id: "revise", label: "! Revise" },
+          { id: "reject", label: "✕ Reject" },
+          { id: "defer", label: "> Defer" }
+        ]) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "dec-btn";
+          b.dataset.choice = choice.id;
+          b.setAttribute("aria-pressed", String(entry.decision === choice.id));
+          b.textContent = choice.label;
+          b.addEventListener("click", () => {
+            const current = state.decisions[item.id] || { decision: "undecided", note: "" };
+            state.decisions[item.id] = {
+              ...current,
+              decision: current.decision === choice.id ? "undecided" : choice.id
+            };
+            saveLocal();
+            renderAll();
+          });
+          btnRow.appendChild(b);
+        }
+
+        const note = document.createElement("textarea");
+        note.className = "note-input";
+        note.id = `note-${item.id}`;
+        note.rows = 1;
+        note.placeholder = "Decision rationale, requested adjustment, or condition...";
+        note.value = entry.note || "";
+        note.addEventListener("input", () => {
+          state.decisions[item.id] = { ...state.decisions[item.id], note: note.value };
+          saveLocal();
+          renderPreview();
+        });
+
+        bar.append(btnRow, note);
+        card.appendChild(bar);
+        list.appendChild(card);
+      }
+    }
+
+    function renderPreview() {
+      const payload = buildPayload();
+      document.getElementById("payload-preview").textContent = JSON.stringify(payload, null, 2);
+    }
+
+    function renderAll() {
+      renderStats();
+      renderItems();
+      renderPreview();
+    }
+
+    async function copyNotes() {
+      const md = buildMarkdown(buildPayload());
+      try {
+        await navigator.clipboard.writeText(md);
+        setToast("✓ Copied structured Markdown + JSON decisions to clipboard.");
+      } catch {
+        setToast("! Clipboard unavailable — copy from the payload preview above.");
+      }
+    }
+
+    async function sendToAgent() {
+      const payload = buildPayload();
+      if (!roomApi || !canSendToAgent) {
+        await copyNotes();
+        return;
+      }
+      setToast("> Sending structured decisions to agent session...");
+      try {
+        await roomApi.sendToAgentSession(payload, {
+          deliver: "send",
+          onStatus: (s) => setToast(s === "sent" ? "✓ Sent decisions to agent session." : `> Status: ${s}`)
+        });
+        setToast("✓ Delivered structured decisions to agent session.");
+      } catch (err) {
+        setToast(`✕ Send failed (${err?.message || "error"}). Use COPY NOTES instead.`);
+      }
+    }
+
+    async function initOpenArtifacts() {
+      const oa = window.openArtifacts;
+      if (!oa) {
+        document.getElementById("session-status").textContent = "Standalone mode · Use COPY NOTES to hand decisions to an agent.";
+        document.getElementById("send-top").disabled = true;
+        document.getElementById("send-bottom").disabled = true;
+        return;
+      }
+
+      try {
+        const db = await oa.use("db");
+        if (db) {
+          dbCollection = db.collection("review");
+          const existing = await dbCollection.doc("state").get();
+          if (existing?.exists && existing.data()) {
+            state = { ...state, ...existing.data(), decisions: { ...state.decisions, ...(existing.data().decisions || {}) } };
+          }
+        }
+      } catch {}
+
+      try {
+        roomApi = await oa.use("room");
+        canSendToAgent = Boolean(roomApi && typeof roomApi.canSendToAgentSession === "function" && await roomApi.canSendToAgentSession());
+      } catch {
+        canSendToAgent = false;
+      }
+
+      const statusEl = document.getElementById("session-status");
+      statusEl.textContent = canSendToAgent
+        ? "✓ Connected to agent session · SEND TO AGENT delivers structured JSON directly."
+        : "Open Artifacts page · No active agent session linked (use COPY NOTES).";
+      document.getElementById("send-top").disabled = !canSendToAgent;
+      document.getElementById("send-bottom").disabled = !canSendToAgent;
+    }
+
+    function wireControls() {
+      document.getElementById("theme-toggle").addEventListener("click", () => {
+        applyTheme(state.theme === "midnight" ? "sketch" : "midnight");
+        saveLocal();
+      });
+      document.getElementById("copy-top").addEventListener("click", copyNotes);
+      document.getElementById("copy-bottom").addEventListener("click", copyNotes);
+      document.getElementById("send-top").addEventListener("click", sendToAgent);
+      document.getElementById("send-bottom").addEventListener("click", sendToAgent);
+      document.getElementById("reset-decisions").addEventListener("click", () => {
+        state.globalNotes = "";
+        state.decisions = Object.fromEntries(REVIEW_DATA.items.map((item) => [item.id, { decision: "undecided", note: "" }]));
+        document.getElementById("global-notes").value = "";
+        saveLocal();
+        renderAll();
+        setToast("> Cleared local decisions.");
+      });
+      const globalNotes = document.getElementById("global-notes");
+      globalNotes.addEventListener("input", () => {
+        state.globalNotes = globalNotes.value;
+        saveLocal();
+        renderPreview();
+      });
+      document.getElementById("filter-group").addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-filter]");
+        if (!btn) return;
+        state.filter = btn.dataset.filter;
+        for (const b of document.querySelectorAll("#filter-group button")) {
+          b.classList.toggle("btn-active", b === btn);
+        }
+        renderItems();
+      });
+    }
+
+    async function boot(hotState) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+        if (cached) state = { ...state, ...cached, decisions: { ...state.decisions, ...(cached.decisions || {}) } };
+      } catch {}
+      if (hotState && typeof hotState === "object" && hotState.decisions) {
+        state = { ...state, ...hotState, decisions: { ...state.decisions, ...hotState.decisions } };
+      }
+      renderHeader();
+      wireControls();
+      await initOpenArtifacts();
+      applyTheme(state.theme);
+      document.getElementById("global-notes").value = state.globalNotes || "";
+      renderAll();
+    }
+
+    const hot = window.openArtifacts?.hot;
+    hot?.snapshot(() => state);
+    hot ? hot.ready(boot) : boot({});
+  </script>
+</body>
+</html>
