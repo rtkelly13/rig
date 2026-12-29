@@ -394,6 +394,119 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Equal("saved", peerStore.ListUrls(host: "fresh.example.com").Single().Verdict);
     }
 
+    [Fact]
+    public void DiscoverFromVault_and_ImportVaultVisitedUrls_handle_yaml_lists_angle_brackets_balanced_parens_and_edge_cases()
+    {
+        Assert.Equal(string.Empty, ExplorationDiscovery.NormalizeHost("   "));
+        Assert.True(ExplorationDiscovery.IsNoiseHost(""));
+
+        var vaultRoot = Path.Join(_temp.Path, "vault-edges");
+        Directory.CreateDirectory(vaultRoot);
+
+        // Root-level file (no folder segments), unclosed frontmatter falls back to body parsing, balanced parens preserved.
+        WriteNote(vaultRoot, "RootNote.md", """
+            ---
+            source: https://unclosed.example.com/a
+            See (https://parens.example.com/wiki/Topic_(v2)) and https://parens.example.com/wiki/Other_(v3).
+            """);
+
+        // Folder-matching hub note (Engineering/Engineering.md) with multi-line YAML source list, blank line, angle brackets, and invalid source.
+        WriteNote(vaultRoot, "Engineering/Engineering.md", """
+            ---
+            source:
+              - <https://yaml-list.example.com/1>
+              - https://yaml-list.example.com/2
+
+            other: value
+            ---
+            Notes with invalid url source.
+            """);
+
+        // Inline YAML array source + non-HTTP source (skipped on import).
+        WriteNote(vaultRoot, "Engineering/InlineList.md", """
+            ---
+            source: [https://inline-arr.example.com/a, "https://inline-arr.example.com/b", not-a-url]
+            ---
+            Body text.
+            """);
+
+        var store = new ExplorationStore(DbPath, _clock);
+        var discovered = ExplorationDiscovery.DiscoverFromVault(vaultRoot, store);
+
+        Assert.Contains(discovered.Candidates, c => c.Host == "parens.example.com" && c.Mentions == 2);
+        Assert.Contains(discovered.Candidates, c => c.Host == "yaml-list.example.com" && c.Mentions == 2 && c.Score == 10);
+        Assert.Contains(discovered.Candidates, c => c.Host == "inline-arr.example.com" && c.Mentions == 2);
+
+        var imported = ExplorationDiscovery.ImportVaultVisitedUrls(vaultRoot, store);
+        Assert.Equal(3, imported.NotesScanned);
+        Assert.Equal(4, imported.Imported);
+        Assert.Contains(store.ListUrls(host: "yaml-list.example.com"), u => u.NormalizedUrl == "https://yaml-list.example.com/1");
+        Assert.Contains(store.ListUrls(host: "inline-arr.example.com"), u => u.NormalizedUrl == "https://inline-arr.example.com/a");
+
+        // Invalid maxPropose throws ArgumentException.
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ProposeCandidates(store, [], maxPropose: 0));
+    }
+
+    [Fact]
+    public async Task ProbeFeedAsync_and_DiscoverFromUrlAsync_handle_direct_xml_feeds_errors_empty_bodies_and_cancellation()
+    {
+        using var handler = new StubHttpHandler((req, ct) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var url = req.RequestUri!.AbsoluteUri;
+            return url switch
+            {
+                "https://direct-feed.example.com/" => Task.FromResult(XmlResponse(
+                    """<?xml version="1.0"?><rss version="2.0"><channel><title><![CDATA[Direct &amp; Clean Feed]]></title></channel></rss>""",
+                    "application/rss+xml",
+                    req.RequestUri)),
+                "https://untitled-feed.example.com/" => Task.FromResult(XmlResponse(
+                    """<feed xmlns="http://www.w3.org/2005/Atom"></feed>""",
+                    "application/atom+xml",
+                    req.RequestUri)),
+                "https://empty-body.example.com/" => Task.FromResult(HtmlResponse("", req.RequestUri)),
+                "https://empty-body.example.com/feed" => Task.FromResult(HtmlResponse("", req.RequestUri)),
+                "https://network-fail.example.com/" => throw new HttpRequestException("connection refused"),
+                "https://network-fail.example.com/feed" => throw new HttpRequestException("connection refused"),
+                "https://server-error.example.com/list" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)),
+                _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)),
+            };
+        });
+        using var http = new HttpClient(handler);
+        var discovery = new ExplorationDiscovery(http);
+
+        var direct = await discovery.ProbeFeedAsync("https://direct-feed.example.com", TestContext.Current.CancellationToken);
+        Assert.True(direct.FeedDetected);
+        Assert.Equal("feed", direct.Kind);
+        Assert.Equal("Direct & Clean Feed", direct.DisplayName);
+
+        var untitled = await discovery.ProbeFeedAsync("https://untitled-feed.example.com", TestContext.Current.CancellationToken);
+        Assert.True(untitled.FeedDetected);
+        Assert.Equal("Untitled Feed", untitled.DisplayName);
+
+        var empty = await discovery.ProbeFeedAsync("https://empty-body.example.com", TestContext.Current.CancellationToken);
+        Assert.False(empty.FeedDetected);
+        Assert.Equal("blog", empty.Kind);
+
+        var failed = await discovery.ProbeFeedAsync("https://network-fail.example.com", TestContext.Current.CancellationToken);
+        Assert.False(failed.FeedDetected);
+        Assert.Null(failed.HttpStatus);
+
+        // Empty candidates list short-circuits cleanly.
+        Assert.Empty(await discovery.ProbeCandidatesAsync([], TestContext.Current.CancellationToken));
+
+        // Non-2xx blogroll throws HttpRequestException.
+        var store = new ExplorationStore(DbPath, _clock);
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            discovery.DiscoverFromUrlAsync("https://server-error.example.com/list", store, cancellationToken: TestContext.Current.CancellationToken));
+
+        // Pre-canceled token propagates OperationCanceledException.
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            discovery.ProbeFeedAsync("https://direct-feed.example.com", cts.Token));
+    }
+
     private static void WriteNote(string root, string relativePath, string content)
     {
         var full = Path.Join(root, relativePath);
