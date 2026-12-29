@@ -831,9 +831,10 @@
           b.setAttribute("aria-pressed", String(entry.decision === choice.id));
           b.textContent = choice.label;
           b.addEventListener("click", () => {
+            const current = state.decisions[item.id] || { decision: "undecided", note: "" };
             state.decisions[item.id] = {
-              ...entry,
-              decision: entry.decision === choice.id ? "undecided" : choice.id
+              ...current,
+              decision: current.decision === choice.id ? "undecided" : choice.id
             };
             saveLocal();
             renderAll();
