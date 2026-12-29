@@ -10,6 +10,7 @@ import { References } from './References';
 import { inView } from './model';
 import { OpsAttention } from './OpsAttention';
 import { OpsDecisions, OpsTrim } from './OpsEstate';
+import { OpsExplore } from './OpsExplore';
 import { OpsJobs, OpsRuns } from './OpsJobs';
 import { OpsTelemetry } from './OpsTelemetry';
 import { isOpsPage, navigate, OPS_TITLES, queueUrl, useRoute } from './router';
@@ -319,6 +320,7 @@ function App() {
               {sidebarNav('/ops/telemetry', 'Telemetry', 'search', route.page === 'ops-telemetry')}
               {sidebarNav('/ops/decisions', 'Decisions', 'review', route.page === 'ops-decisions')}
               {sidebarNav('/ops/trim', 'Trim', 'folder', route.page === 'ops-trim')}
+              {sidebarNav('/ops/explore', 'Explore', 'link', route.page === 'ops-explore')}
             </>
           ) : route.page === 'studio' ? (
             sidebarNav('/studio', 'Asset studio', 'grid', true)
@@ -407,6 +409,8 @@ function App() {
           <OpsDecisions />
         ) : route.page === 'ops-trim' ? (
           <OpsTrim />
+        ) : route.page === 'ops-explore' ? (
+          <OpsExplore />
         ) : route.page === 'missing' ? (
           <div className="empty-state">
             <h1>Page not found</h1>

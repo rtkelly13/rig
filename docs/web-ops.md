@@ -11,6 +11,7 @@ replaces the standalone hub (port 4593) from PR #274: same panels, one server, o
 | Telemetry | `/ops/telemetry?days=` | `GET /api/ops/telemetry/status`, `GET /api/ops/telemetry/traces` |
 | Decisions | `/ops/decisions` | `GET /api/ops/decisions` |
 | Trim | `/ops/trim` | `GET /api/ops/estate/disk`, `GET /api/ops/estate/trim`, `POST /api/ops/estate/trim/apply` |
+| Explore | `/ops/explore` | `GET /api/ops/explore`, `POST /api/ops/explore/sources*`, `POST /api/ops/explore/urls/policy` |
 
 ## Running it
 

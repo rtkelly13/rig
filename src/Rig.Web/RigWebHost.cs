@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Rig.Core.Connectivity;
+using Rig.Core.Exploration;
 using Rig.Core.Paket;
 using Rig.Core.Processes;
 using Rig.Web.C4;
@@ -91,6 +92,10 @@ public sealed class RigWebHost : IAsyncDisposable
         var git = new Git(proc, codeRoot);
         ConnectivityRoutes.Map(app, settings, new EstateGraph(git, TimeProvider.System, new PaketSidecar(proc)), Rig.Core.Roots.CodeRoot.Personal(codeRoot));
         JobsRoutes.Map(app, ops);
+        var exploreCatalog = Path.Join(
+            Path.GetDirectoryName(Path.GetFullPath(settings.RegistryFile)) ?? Path.Join(settings.WorkingDirectory, "config"),
+            "exploration-sources.json");
+        ExploreRoutes.Map(app, new ExplorationStore(settings.DbPath, TimeProvider.System), exploreCatalog, TimeProvider.System);
         C4Routes.Map(app, settings);
         return host;
     }

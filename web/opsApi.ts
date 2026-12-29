@@ -123,6 +123,80 @@ export interface RunStarted {
   pid: number;
 }
 
+export interface ExploreSourceView {
+  id: string;
+  name: string;
+  url: string;
+  kind: string;
+  cadence: string;
+  schedule_cron: string | null;
+  timezone: string;
+  priority: string;
+  max_items: number;
+  enabled: boolean;
+  is_due: boolean;
+  topics: string;
+  notes: string;
+  last_checked_at: string | null;
+  next_check_at: string | null;
+  updated_at: string;
+}
+
+export interface ExploredUrlView {
+  normalized_url: string;
+  raw_url: string;
+  host: string;
+  source_id: string | null;
+  recheck_policy: string;
+  next_check_at: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  visit_count: number;
+  etag: string | null;
+  content_hash: string | null;
+  verdict: string | null;
+  note_path: string | null;
+  reason: string | null;
+}
+
+export interface ExploreStatsView {
+  active_sources: number;
+  due_sources: number;
+  disabled_sources: number;
+  tracked_urls: number;
+  due_urls: number;
+  next_scheduled_check: string | null;
+}
+
+export interface ExploreSnapshotView {
+  sources: ExploreSourceView[];
+  urls: ExploredUrlView[];
+  stats: ExploreStatsView;
+}
+
+export interface ExploreSourcePayload {
+  id?: string | null;
+  name: string;
+  url: string;
+  kind: string;
+  cadence: string;
+  schedule_cron?: string | null;
+  timezone?: string | null;
+  priority?: string | null;
+  max_items?: number | null;
+  enabled?: boolean;
+  topics?: string | null;
+  notes?: string | null;
+  reset_due?: boolean;
+}
+
+export interface ExploreSeedResult {
+  added: number;
+  skipped: number;
+  total: number;
+  added_ids: string[];
+}
+
 export class OpsApiError extends Error {
   constructor(
     readonly status: number,
@@ -178,6 +252,23 @@ export const opsApi = {
   trim: (refresh: boolean) =>
     get<TrimScan>(`/api/ops/estate/trim${query({ refresh: refresh ? 'true' : undefined })}`),
   applyTrim: (paths: string[]) => post<TrimResult[]>('/api/ops/estate/trim/apply', { paths }),
+  explore: (params?: { q?: string; policy?: string; enabled?: string }) =>
+    get<ExploreSnapshotView>(`/api/ops/explore${query(params ?? {})}`),
+  saveExploreSource: (payload: ExploreSourcePayload) =>
+    post<ExploreSourceView>('/api/ops/explore/sources', payload),
+  toggleExploreSource: (id: string, enabled: boolean) =>
+    post<ExploreSourceView>('/api/ops/explore/sources/toggle', { id, enabled }),
+  resetExploreSourceDue: (id: string) =>
+    post<ExploreSourceView>('/api/ops/explore/sources/reset-due', { id }),
+  deleteExploreSource: (id: string) =>
+    post<{ id: string; deleted: boolean }>('/api/ops/explore/sources/delete', { id }),
+  seedExploreSources: () => post<ExploreSeedResult>('/api/ops/explore/sources/seed', {}),
+  updateExploreUrlPolicy: (payload: {
+    normalized_url: string;
+    recheck_policy?: string;
+    verdict?: string;
+    reason?: string;
+  }) => post<ExploredUrlView>('/api/ops/explore/urls/policy', payload),
 };
 
 export interface TraceLinks {
