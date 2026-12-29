@@ -329,6 +329,12 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         using var emptyBody = Json("");
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsync(new Uri("/api/ops/explore/sync", UriKind.Relative), emptyBody, TestContext.Current.CancellationToken)).StatusCode);
 
+        // Same-origin Origin header is accepted on /api/ops/explore/sync.
+        using var sameOriginContent = Json("""{"sources":[],"urls":[]}""");
+        using var sameOriginReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ops/explore/sync", UriKind.Relative)) { Content = sameOriginContent };
+        sameOriginReq.Headers.Add("Origin", _host.Address.AbsoluteUri.TrimEnd('/'));
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(sameOriginReq, TestContext.Current.CancellationToken)).StatusCode);
+
         // Explicit peer_url override on /sync/run works without altering saved peer.
         using var explicitRun = await PostAsync("/api/ops/explore/sync/run", $$"""{"peer_url":"{{peerBaseUrl}}"}""");
         Assert.Equal(HttpStatusCode.OK, explicitRun.StatusCode);

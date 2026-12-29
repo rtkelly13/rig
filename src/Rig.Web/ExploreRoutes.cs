@@ -197,7 +197,7 @@ internal static class ExploreRoutes
                 throw new OpsRequestException(StatusCodes.Status400BadRequest, "No sync peer configured. Save a peer URL first.");
             }
 
-            var result = await syncClient.SyncAsync(store, targetPeer, recordState, context.RequestAborted).ConfigureAwait(false);
+            var result = await syncClient.SyncAsync(store, targetPeer, recordState, onlyIfPeerMatches: true, context.RequestAborted).ConfigureAwait(false);
             return OpsJson.Ok(context, result);
         })));
 

@@ -417,7 +417,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
 
             using var fallbackHttp = host.SyncHttp is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) } : null;
             var client = new ExplorationSyncClient(host.SyncHttp ?? fallbackHttp!, host.Clock);
-            var result = await client.SyncAsync(_store, targetPeer, recordState, context.CancellationToken).ConfigureAwait(false);
+            var result = await client.SyncAsync(_store, targetPeer, recordState, onlyIfPeerMatches: true, context.CancellationToken).ConfigureAwait(false);
             if (command.AsJson)
             {
                 await WriteJsonAsync(result).ConfigureAwait(false);

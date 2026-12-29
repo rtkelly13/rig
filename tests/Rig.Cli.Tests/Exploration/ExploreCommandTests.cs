@@ -242,11 +242,15 @@ public sealed class ExploreCommandTests : IDisposable
         Assert.Equal(0, await RunWithHttp(okHttp, "explore", "sync", "--peer", "http://other-peer:8090"));
         Assert.Equal("http://dev-linux:8090", new ExplorationStore(DbPath, _clock).GetSyncState().PeerUrl);
 
-        // Unreachable peer exits 1 and prints clear error.
+        // Unreachable peer exits 1 and prints clear error (text and JSON); invalid URL exits 2.
         using var failHandler = new StubHttpHandler((_, _) => throw new HttpRequestException("connection refused"));
         using var failHttp = new HttpClient(failHandler);
         Assert.Equal(1, await RunWithHttp(failHttp, "explore", "sync"));
         Assert.Contains("connection refused", _err.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await RunWithHttp(failHttp, "explore", "sync", "--json"));
+        Assert.Equal("error", (string?)JsonNode.Parse(_out.ToString())!["status"]);
+        Assert.Equal(2, await RunWithHttp(failHttp, "explore", "sync", "--peer", "not-a-url"));
+        Assert.Contains("rig explore:", _err.ToString(), StringComparison.Ordinal);
 
         // --clear-peer clears saved peer and exits 0 (JSON & text).
         Assert.Equal(0, await Run("explore", "sync", "--clear-peer", "--json"));

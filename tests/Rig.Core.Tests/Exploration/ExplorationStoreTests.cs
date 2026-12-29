@@ -551,6 +551,97 @@ public sealed class ExplorationStoreTests : IDisposable
             [])));
     }
 
+    [Fact]
+    public async Task Equal_timestamp_metadata_resurrection_schedule_and_inflight_peer_clear_behave_safely()
+    {
+        var clockA = new ManualClock(new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero));
+        var clockB = new ManualClock(new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero));
+        var storeA = new ExplorationStore(Path.Join(_temp.Path, "edge-a.db"), clockA);
+        var storeB = new ExplorationStore(Path.Join(_temp.Path, "edge-b.db"), clockB);
+
+        // 1) Equal timestamps differing only in notes/topics/priority/kind/timezone/max_items and URL etag/content_hash must converge identically.
+        _ = storeA.UpsertSource(new ExplorationSourceInput("meta", "Same Name", "https://meta.example.com", "blog", "daily", Timezone: "UTC", Priority: "low", MaxItems: 5, Topics: "a", Notes: "note-a"));
+        _ = storeB.UpsertSource(new ExplorationSourceInput("meta", "Same Name", "https://meta.example.com", "blog", "daily", Timezone: "UTC", Priority: "low", MaxItems: 5, Topics: "a", Notes: "note-b"));
+        _ = storeA.RecordVisit(new RecordVisitRequest("https://meta.example.com/item", RecheckPolicy: "once", Etag: "etag-a", ContentHash: "hash-a"));
+        _ = storeB.RecordVisit(new RecordVisitRequest("https://meta.example.com/item", RecheckPolicy: "once", Etag: "etag-b", ContentHash: "hash-b"));
+
+        var snapA = storeA.ExportSyncPayload();
+        var snapB = storeB.ExportSyncPayload();
+        _ = storeA.MergeSyncPayload(snapB);
+        _ = storeB.MergeSyncPayload(snapA);
+        Assert.Equal(storeA.ExportSyncPayload().Sources, storeB.ExportSyncPayload().Sources);
+        Assert.Equal(storeA.ExportSyncPayload().Urls, storeB.ExportSyncPayload().Urls);
+
+        // 2) Resurrecting a deleted source preserves fresh scheduling (last_checked_at = null, next_check_at = null) even when merging against an older checked tombstone.
+        _ = storeA.UpsertSource(new ExplorationSourceInput("phoenix", "Phoenix", "https://phoenix.example.com", "blog", "weekly"));
+        _ = storeA.RecordVisit(new RecordVisitRequest("https://phoenix.example.com", SourceId: "phoenix"));
+        Assert.NotNull(storeA.GetSource("phoenix")!.NextCheckAt);
+        clockA.Advance(TimeSpan.FromMinutes(5));
+        clockB.Advance(TimeSpan.FromMinutes(5));
+        Assert.True(storeA.DeleteSource("phoenix"));
+        _ = storeB.MergeSyncPayload(storeA.ExportSyncPayload());
+
+        clockA.Advance(TimeSpan.FromMinutes(5));
+        _ = storeA.UpsertSource(new ExplorationSourceInput("phoenix", "Phoenix Reborn", "https://phoenix.example.com", "blog", "weekly"));
+        Assert.Null(storeA.GetSource("phoenix")!.NextCheckAt);
+        _ = storeA.MergeSyncPayload(storeB.ExportSyncPayload());
+        _ = storeB.MergeSyncPayload(storeA.ExportSyncPayload());
+        Assert.Null(storeA.GetSource("phoenix")!.LastCheckedAt);
+        Assert.Null(storeA.GetSource("phoenix")!.NextCheckAt);
+        Assert.Null(storeB.GetSource("phoenix")!.LastCheckedAt);
+        Assert.Null(storeB.GetSource("phoenix")!.NextCheckAt);
+
+        // 3) Clearing or switching the saved peer while a sync is in flight must not be undone when the HTTP call finishes.
+        _ = storeA.SetSyncPeer("https://old-peer.ts.net");
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        using var clearMidFlightHandler = new StubSyncHandler((_, _) =>
+        {
+            _ = storeA.ClearSyncPeer();
+            var exchange = new ExplorationSyncExchange(new ExplorationSyncPayload([], []), ExplorationSyncMergeStats.Zero);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(exchange, jsonOptions), Encoding.UTF8, "application/json"),
+            });
+        });
+        using var clearHttp = new HttpClient(clearMidFlightHandler);
+        var clearRes = await new ExplorationSyncClient(clearHttp, clockA).SyncAsync(storeA, "https://old-peer.ts.net", recordState: true, onlyIfPeerMatches: true, TestContext.Current.CancellationToken);
+        Assert.Equal("ok", clearRes.Status);
+        Assert.Equal(ExplorationSyncState.Empty, storeA.GetSyncState());
+
+        _ = storeA.SetSyncPeer("https://old-peer.ts.net");
+        using var switchMidFlightHandler = new StubSyncHandler((_, _) =>
+        {
+            _ = storeA.SetSyncPeer("https://new-peer.ts.net");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        });
+        using var switchHttp = new HttpClient(switchMidFlightHandler);
+        var switchRes = await new ExplorationSyncClient(switchHttp, clockA).SyncAsync(storeA, "https://old-peer.ts.net", recordState: true, onlyIfPeerMatches: true, TestContext.Current.CancellationToken);
+        Assert.Equal("error", switchRes.Status);
+        Assert.Equal("https://new-peer.ts.net", storeA.GetSyncState().PeerUrl);
+        Assert.Null(storeA.GetSyncState().LastStatus);
+
+        // 4) Schedule change to manual clears next_check_at; blank sync URL metadata falls back cleanly; non-ISO timestamps fall back to ordinal comparison.
+        _ = storeA.UpsertSource(new ExplorationSourceInput("manual-switch", "Manual Switch", "https://manual.example.com", "blog", "daily"));
+        _ = storeA.RecordVisit(new RecordVisitRequest("https://manual.example.com", SourceId: "manual-switch"));
+        _ = storeB.MergeSyncPayload(storeA.ExportSyncPayload());
+        clockB.Advance(TimeSpan.FromMinutes(10));
+        _ = storeB.UpsertSource(new ExplorationSourceInput("manual-switch", "Manual Switch", "https://manual.example.com", "blog", "manual"));
+        _ = storeA.MergeSyncPayload(storeB.ExportSyncPayload());
+        Assert.Null(storeA.GetSource("manual-switch")!.NextCheckAt);
+
+        var mergedFallback = storeA.MergeSyncPayload(new ExplorationSyncPayload(
+            [],
+            [
+                new ExploredUrl("https://fallback.example.com/a", "", "", null, "once", null, "", "", 0, null, null, null, null, null, null),
+                new ExploredUrl("https://fallback.example.com/b", "https://fallback.example.com/b", "fallback.example.com", null, "once", null, "not-iso-1", "not-iso-1", 1, null, null, null, null, null, "not-iso-1"),
+            ]));
+        Assert.Equal(2, mergedFallback.UrlsAdded);
+        var mergedOrdinal = storeA.MergeSyncPayload(new ExplorationSyncPayload(
+            [],
+            [new ExploredUrl("https://fallback.example.com/b", "https://fallback.example.com/b", "fallback.example.com", null, "daily", null, "not-iso-0", "not-iso-2", 2, null, null, null, null, null, "not-iso-2")]));
+        Assert.Equal(1, mergedOrdinal.UrlsUpdated);
+    }
+
     private sealed class StubSyncHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

@@ -37,7 +37,7 @@ public sealed class ExplorationSyncClient
         ExplorationStore store,
         string peerUrl,
         CancellationToken cancellationToken = default) =>
-        SyncAsync(store, peerUrl, recordState: true, cancellationToken);
+        SyncAsync(store, peerUrl, recordState: true, onlyIfPeerMatches: false, cancellationToken);
 
     /// <summary>
     /// Exports local exploration state, posts it to <paramref name="peerUrl"/><c>/api/ops/explore/sync</c>, merges
@@ -46,14 +46,32 @@ public sealed class ExplorationSyncClient
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="peerUrl"/> is not a valid HTTP(S) peer base URL.</exception>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Peer base URL text validated by ExplorationVocabulary.")]
+    public Task<ExplorationSyncResult> SyncAsync(
+        ExplorationStore store,
+        string peerUrl,
+        bool recordState,
+        CancellationToken cancellationToken = default) =>
+        SyncAsync(store, peerUrl, recordState, onlyIfPeerMatches: false, cancellationToken);
+
+    /// <summary>
+    /// Exports local exploration state, posts it to <paramref name="peerUrl"/><c>/api/ops/explore/sync</c>, merges
+    /// the peer's post-merge payload into <paramref name="store"/>, and optionally records telemetry in
+    /// <c>exploration_sync_state</c>. When <paramref name="onlyIfPeerMatches"/> is true (or when the peer was already
+    /// saved before the request began), telemetry is only recorded if the saved peer still matches after the HTTP call.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="peerUrl"/> is not a valid HTTP(S) peer base URL.</exception>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Peer base URL text validated by ExplorationVocabulary.")]
     public async Task<ExplorationSyncResult> SyncAsync(
         ExplorationStore store,
         string peerUrl,
         bool recordState,
+        bool onlyIfPeerMatches,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(store);
         var normalizedPeer = ExplorationVocabulary.NormalizePeerUrl(peerUrl);
+        var requireMatch = onlyIfPeerMatches
+            || string.Equals(store.GetSyncState().PeerUrl, normalizedPeer, StringComparison.Ordinal);
         var endpoint = new Uri($"{normalizedPeer}/api/ops/explore/sync", UriKind.Absolute);
         var localPayload = store.ExportSyncPayload();
         var bodyBytes = JsonSerializer.SerializeToUtf8Bytes(localPayload, Json);
@@ -70,20 +88,20 @@ public sealed class ExplorationSyncClient
             {
                 var detail = ExtractErrorMessage(responseBody)
                     ?? $"Peer returned HTTP {(int)response.StatusCode} {response.ReasonPhrase}".Trim();
-                return RecordFailure(store, normalizedPeer, detail, recordState);
+                return RecordFailure(store, normalizedPeer, detail, recordState, requireMatch);
             }
 
             var exchange = JsonSerializer.Deserialize<ExplorationSyncExchange>(responseBody, Json);
             if (exchange?.Payload is null)
             {
-                return RecordFailure(store, normalizedPeer, "Peer returned an empty sync payload.", recordState);
+                return RecordFailure(store, normalizedPeer, "Peer returned an empty sync payload.", recordState, requireMatch);
             }
 
             var localStats = store.MergeSyncPayload(exchange.Payload);
             var syncedAt = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
             if (recordState)
             {
-                _ = store.RecordSyncResult(normalizedPeer, "ok", null);
+                _ = store.RecordSyncResult(normalizedPeer, "ok", null, onlyIfPeerMatches: requireMatch);
             }
 
             return new ExplorationSyncResult(
@@ -101,16 +119,16 @@ public sealed class ExplorationSyncClient
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException or InvalidDataException or ArgumentException)
         {
             var message = failure is TaskCanceledException ? "Peer sync request timed out." : failure.Message;
-            return RecordFailure(store, normalizedPeer, message, recordState);
+            return RecordFailure(store, normalizedPeer, message, recordState, requireMatch);
         }
     }
 
-    private ExplorationSyncResult RecordFailure(ExplorationStore store, string normalizedPeer, string errorMessage, bool recordState)
+    private ExplorationSyncResult RecordFailure(ExplorationStore store, string normalizedPeer, string errorMessage, bool recordState, bool requireMatch)
     {
         var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
         if (recordState)
         {
-            _ = store.RecordSyncResult(normalizedPeer, "error", errorMessage);
+            _ = store.RecordSyncResult(normalizedPeer, "error", errorMessage, onlyIfPeerMatches: requireMatch);
         }
 
         return new ExplorationSyncResult(

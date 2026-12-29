@@ -603,9 +603,13 @@ public sealed class ExplorationStore
         return ExplorationSyncState.Empty;
     }
 
-    /// <summary>Records the outcome of a sync attempt against <paramref name="peerUrl"/> in <c>exploration_sync_state</c>.</summary>
+    /// <summary>
+    /// Records the outcome of a sync attempt against <paramref name="peerUrl"/> in <c>exploration_sync_state</c>.
+    /// When <paramref name="onlyIfPeerMatches"/> is true, the write is skipped if the saved peer was cleared or
+    /// changed while the sync was in flight.
+    /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Peer base URL text validated by ExplorationVocabulary.")]
-    public ExplorationSyncState RecordSyncResult(string peerUrl, string status, string? error)
+    public ExplorationSyncState RecordSyncResult(string peerUrl, string status, string? error, bool onlyIfPeerMatches = false)
     {
         var normalized = ExplorationVocabulary.NormalizePeerUrl(peerUrl);
         if (string.IsNullOrWhiteSpace(status))
@@ -620,6 +624,11 @@ public sealed class ExplorationStore
         using var tx = connection.BeginTransaction(deferred: false);
         var existing = ReadSyncState(connection, tx);
         var samePeer = string.Equals(existing.PeerUrl, normalized, StringComparison.Ordinal);
+        if (onlyIfPeerMatches && !samePeer)
+        {
+            return existing;
+        }
+
         var lastSyncedAt = normalizedStatus == "ok"
             ? nowIso
             : samePeer ? existing.LastSyncedAt : null;
@@ -843,6 +852,13 @@ public sealed class ExplorationStore
         }
 
         var (winner, loser) = SourcePrecedenceComparer.Instance.Compare(a, b) >= 0 ? (a, b) : (b, a);
+        if (winner.DeletedAt is null && loser.DeletedAt is not null)
+        {
+            // Resurrecting a previously tombstoned source starts with fresh scheduling; never carry pre-deletion
+            // last_checked_at / next_check_at from an older tombstone into the recreated active row.
+            return winner;
+        }
+
         var mergedLastChecked = MaxTimestamp(winner.LastCheckedAt, loser.LastCheckedAt);
         var scheduleChanged = !string.Equals(winner.Cadence, loser.Cadence, StringComparison.Ordinal)
             || !string.Equals(winner.ScheduleCron, loser.ScheduleCron, StringComparison.Ordinal)
@@ -1414,73 +1430,45 @@ public sealed class ExplorationStore
             Reason: reader.IsDBNull(13) ? null : reader.GetString(13),
             UpdatedAt: reader.IsDBNull(14) ? reader.GetString(7) : reader.GetString(14));
 
+    private static int FirstNonZero(params ReadOnlySpan<int> comparisons)
+    {
+        foreach (var comparison in comparisons)
+        {
+            if (comparison != 0)
+            {
+                return comparison;
+            }
+        }
+
+        return 0;
+    }
+
     // Deterministic total ordering for source merge and URL collision tie-breaking (strictly symmetric).
     private sealed class SourcePrecedenceComparer : IComparer<ExplorationSource>
     {
         public static SourcePrecedenceComparer Instance { get; } = new();
 
-        public int Compare(ExplorationSource? x, ExplorationSource? y)
-        {
-            if (ReferenceEquals(x, y))
-            {
-                return 0;
-            }
-
-            if (x is null)
-            {
-                return -1;
-            }
-
-            if (y is null)
-            {
-                return 1;
-            }
-
-            var updated = CompareTimestamps(x.UpdatedAt, y.UpdatedAt);
-            if (updated != 0)
-            {
-                return updated;
-            }
-
-            // On equal updated_at timestamps, break ties deterministically so both peers converge identically.
-            var deleted = CompareTimestamps(x.DeletedAt, y.DeletedAt);
-            if (deleted != 0)
-            {
-                return deleted;
-            }
-
-            var c = StringComparer.Ordinal.Compare(x.Name, y.Name);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = StringComparer.Ordinal.Compare(x.Url, y.Url);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = StringComparer.Ordinal.Compare(x.Cadence, y.Cadence);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = StringComparer.Ordinal.Compare(x.ScheduleCron, y.ScheduleCron);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = x.Enabled.CompareTo(y.Enabled);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            return StringComparer.Ordinal.Compare(x.Id, y.Id);
-        }
+        public int Compare(ExplorationSource? x, ExplorationSource? y) =>
+            ReferenceEquals(x, y) ? 0
+            : x is null ? -1
+            : y is null ? 1
+            : FirstNonZero(
+                CompareTimestamps(x.UpdatedAt, y.UpdatedAt),
+                CompareTimestamps(x.DeletedAt, y.DeletedAt),
+                StringComparer.Ordinal.Compare(x.Name, y.Name),
+                StringComparer.Ordinal.Compare(x.Url, y.Url),
+                StringComparer.Ordinal.Compare(x.Kind, y.Kind),
+                StringComparer.Ordinal.Compare(x.Cadence, y.Cadence),
+                StringComparer.Ordinal.Compare(x.ScheduleCron, y.ScheduleCron),
+                StringComparer.Ordinal.Compare(x.Timezone, y.Timezone),
+                StringComparer.Ordinal.Compare(x.Priority, y.Priority),
+                x.MaxItems.CompareTo(y.MaxItems),
+                x.Enabled.CompareTo(y.Enabled),
+                StringComparer.Ordinal.Compare(x.Topics, y.Topics),
+                StringComparer.Ordinal.Compare(x.Notes, y.Notes),
+                CompareTimestamps(x.LastCheckedAt, y.LastCheckedAt),
+                CompareTimestamps(x.NextCheckAt, y.NextCheckAt),
+                StringComparer.Ordinal.Compare(x.Id, y.Id));
     }
 
     // Deterministic total ordering for URL merge tie-breaking (strictly symmetric).
@@ -1488,54 +1476,25 @@ public sealed class ExplorationStore
     {
         public static UrlPrecedenceComparer Instance { get; } = new();
 
-        public int Compare(ExploredUrl? x, ExploredUrl? y)
-        {
-            if (ReferenceEquals(x, y))
-            {
-                return 0;
-            }
-
-            if (x is null)
-            {
-                return -1;
-            }
-
-            if (y is null)
-            {
-                return 1;
-            }
-
-            var updated = CompareTimestamps(EffectiveUpdatedAt(x), EffectiveUpdatedAt(y));
-            if (updated != 0)
-            {
-                return updated;
-            }
-
-            var lastSeen = CompareTimestamps(x.LastSeenAt, y.LastSeenAt);
-            if (lastSeen != 0)
-            {
-                return lastSeen;
-            }
-
-            var c = StringComparer.Ordinal.Compare(x.RecheckPolicy, y.RecheckPolicy);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = StringComparer.Ordinal.Compare(x.Verdict, y.Verdict);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = StringComparer.Ordinal.Compare(x.Reason, y.Reason);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            return StringComparer.Ordinal.Compare(x.RawUrl, y.RawUrl);
-        }
+        public int Compare(ExploredUrl? x, ExploredUrl? y) =>
+            ReferenceEquals(x, y) ? 0
+            : x is null ? -1
+            : y is null ? 1
+            : FirstNonZero(
+                CompareTimestamps(EffectiveUpdatedAt(x), EffectiveUpdatedAt(y)),
+                CompareTimestamps(x.LastSeenAt, y.LastSeenAt),
+                StringComparer.Ordinal.Compare(x.RecheckPolicy, y.RecheckPolicy),
+                StringComparer.Ordinal.Compare(x.Verdict, y.Verdict),
+                StringComparer.Ordinal.Compare(x.Reason, y.Reason),
+                StringComparer.Ordinal.Compare(x.RawUrl, y.RawUrl),
+                StringComparer.Ordinal.Compare(x.Host, y.Host),
+                StringComparer.Ordinal.Compare(x.SourceId, y.SourceId),
+                CompareTimestamps(x.NextCheckAt, y.NextCheckAt),
+                StringComparer.Ordinal.Compare(x.Etag, y.Etag),
+                StringComparer.Ordinal.Compare(x.ContentHash, y.ContentHash),
+                StringComparer.Ordinal.Compare(x.NotePath, y.NotePath),
+                CompareTimestamps(x.FirstSeenAt, y.FirstSeenAt),
+                x.VisitCount.CompareTo(y.VisitCount),
+                StringComparer.Ordinal.Compare(x.NormalizedUrl, y.NormalizedUrl));
     }
 }
