@@ -121,7 +121,10 @@ Changing. At that moment the host freezes the commands and a hash of the test fi
 if those files differ from the hash, so a producer cannot weaken the tests to pass. Two rounds, then Failed.
 
 The shepherd is the same machine on a pull request. One `ProduceChange` per head commit. The push is
-`PushPrBranch`. A second failure on that commit is Asking, not another attempt.
+`PushPrBranch`. On an owner or bot pull request (never a fork), review threads from allowlisted automated
+reviewers (such as CodeRabbit and Codex) may enter Changing and finish with `PushPrBranch` plus `ResolveThread`
+citing the fix commit; disputed comments, design calls, and all human or external threads go to Asking. A second
+failure on that commit is Asking, not another attempt.
 
 ### Stand-down
 
@@ -131,7 +134,7 @@ Its flags only remove effects:
 | Flag | Removes |
 |:-----|:--------|
 | Clear | nothing |
-| Narrowed | `ProduceChange`, `OpenDraftPr`, `PushPrBranch` |
+| Narrowed | `ProduceChange`, `OpenDraftPr`, `PushPrBranch`, `ResolveThread` |
 | Quarantined | those, plus `ApplyLabel`. Findings stay out of the brief except a deterministic `P0` |
 
 Narrowed follows from the last 20 or more verdicts crossing the bot's "not useful" threshold (default 10% for a
@@ -171,8 +174,8 @@ Each one is an FsCheck test over event sequences.
 1. Every effect is in the state's set, the bot's config, and whatever stand-down has not removed.
 2. The idempotency key is `work/<id>:<sequence>:<index>`, and a replay emits the same indexes.
 3. Discourse happens at most once per work item.
-4. A private-vault bot never asks for `OpenDraftPr`, `PushPrBranch`, `ProduceChange`, `ApplyLabel` or
-   `OpenPolicyPr`. A public bot never asks for `PublishBrief`, `PostChat` or `StageVaultNote`.
+4. A private-vault bot never asks for `OpenDraftPr`, `PushPrBranch`, `ResolveThread`, `ProduceChange`,
+   `ApplyLabel` or `OpenPolicyPr`. A public bot never asks for `PublishBrief`, `PostChat` or `StageVaultNote`.
 5. A terminal state asks for nothing.
 6. Folding a stream cut at any event, then continuing, matches an uninterrupted fold.
 7. No bot or system event clears a stand-down flag or unmutes a category.
@@ -187,3 +190,5 @@ Each one is an FsCheck test over event sequences.
 16. The stop-updating label is gone once the shepherd leaves Held, Changing and Checking.
 17. A merge of the landing head appends `Triggered` for the next queued pull request in that repository, and for
     no other.
+18. `ResolveThread` names a thread from an allowlisted automated reviewer on the leased non-fork pull request,
+    pairs with `PushPrBranch`, and cites that push's commit.

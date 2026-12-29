@@ -1,6 +1,6 @@
 # ADR 0031: The Software Factory Is One Event-Sourced State Machine That Triages and Asks
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Applies to:** `Rig.Core.Bots`, `rig bots`, the bot fleet's config and ledger
 - **Related:** the bot fleet proposed in [rtkelly13/rig#512](https://github.com/rtkelly13/rig/pull/512) (ADRs 0029
   and 0030 there); [target-architecture.md](../target-architecture.md); [factory/](../factory/README.md)
@@ -31,9 +31,11 @@ requests landable, and turn what they cannot decide into precise questions.
 2. **The layers are records and guards, not further machines.** A finding is a record on the work item. Stand-down
    is a projection that only removes effects. The producer, the frozen checks and the caps sit inside Changing,
    Checking and the lease. A crash resumes by replaying `work/<id>`.
-3. **Effects are a closed set.** Merge, approve, mark-ready, public comments and editing a policy file are not in it,
-   so no state, bot or plug-in can produce them. Adding an effect needs a new ADR. `ProduceChange` creates a diff.
-   `PushPrBranch` and `OpenDraftPr` only send a diff that effect already returned.
+3. **Effects are a closed set.** Merge, approve, mark-ready, general public comments, resolving human or
+   non-allowlisted threads, and editing a policy file are not in it, so no state, bot or plug-in can produce
+   them. Adding an effect needs a new ADR. `ProduceChange` creates a diff. `PushPrBranch` and `OpenDraftPr`
+   only send a diff that effect already returned. `ResolveThread` only resolves a thread authored by an
+   allowlisted automated reviewer on the leased non-fork pull request, citing the commit `PushPrBranch` pushed.
 4. **What a bot may do is an intersection:** the effects its state allows, its own config, and whatever stand-down
    has not removed. Automatic events can only narrow that set. Only a person puts an effect back, by merging a
    policy change or by unmuting a category.
@@ -43,8 +45,10 @@ requests landable, and turn what they cannot decide into precise questions.
 7. **Some events need a human actor:** verdicts on findings, answers to questions, marking a task ready, a merged
    policy, unmuting a category and lifting a quarantine. The host refuses them from a bot identity.
 8. **Bots judge independently and meet only in the brief.** A bot reads its own findings and answers, never
-   another bot's. Untrusted input (issue text, comments, fork diffs, feeds) can raise a finding or a question but
-   never lead to a write.
+   another bot's. Untrusted input (issue text, human or external comments, fork diffs, feeds) can raise a finding
+   or a question but never lead to a write. Only allowlisted automated reviewers (such as CodeRabbit and Codex) on
+   an owner or bot pull request may trigger a shepherd fix and thread resolution; disagreements or design calls
+   still go to Asking.
 
 ## Consequences
 
@@ -60,8 +64,8 @@ requests landable, and turn what they cannot decide into precise questions.
   request.
 - Findings need stable identity across runs: #512's per-run cluster IDs (`C001`) give way to `finding_id`.
 - Leases need a time-to-live and heartbeats, so a crashed worker's claim expires and another worker can take it.
-- `ProduceChange`, `PushPrBranch` and `OpenDraftPr` are in the effect set for public-zone bots only, under a lease
-  and a budget. The producer never holds a token. Merge and mark-ready stay out.
+- `ProduceChange`, `PushPrBranch`, `ResolveThread` and `OpenDraftPr` are in the effect set for public-zone bots
+  only, under a lease and a budget. The producer never holds a token. Merge and mark-ready stay out.
 - Drafts and findings expire when nobody looks at them, so the queue cannot grow without limit.
 - Precision thresholds are per bot, and categories can be muted on their own. A revert of a bot's change counts
   against it.

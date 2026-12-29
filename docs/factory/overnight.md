@@ -11,7 +11,7 @@ that shrinks the queue, and writes new code last.
 
 | Order | Trigger | What it may write |
 |:------|:--------|:------------------|
-| 1 | Shepherd, on a pull request whose checks, threads, conflict or queue flag changed | one `PushPrBranch`, or a question |
+| 1 | Shepherd, on a pull request whose checks, threads, conflict or queue flag changed | one `PushPrBranch` (plus `ResolveThread` for fixed allowlisted bot threads), or a question |
 | 2 | Ordinary finding runs | findings and questions |
 | 3 | An issue labelled `ready-for-agent` | one draft, and only while the caps allow |
 
@@ -35,7 +35,8 @@ threads, and the conflict and auto-merge flags.
 | The pull request falls behind, and it is not the landing head | Nothing | 0 |
 | A required check fails on the current head | `ProduceChange` once for that commit, then `PushPrBranch`. A failure of the fix is Asking | 1 |
 | The pull request conflicts with its base | The finding records it. Nothing is pushed | 0 |
-| A new review thread | Asking: the reviewer asked for X, and the choices are A or B | 0 |
+| A new review thread from an allowlisted reviewer bot (e.g. CodeRabbit, Codex) on a non-fork PR | `ProduceChange` once for that commit, `PushPrBranch`, then `ResolveThread` citing the fix SHA. Disputed or design comments go to Asking | 1 |
+| A human or non-allowlisted review thread (or any fork PR thread) | Asking: the reviewer asked for X, and the choices are A or B | 0 |
 | The owner queues it, and it is the head of the line | One rebase, conflicts included, then it waits for checks | 1 |
 | The landing head merges | `Triggered` for the new head only. That item rebases and waits for its checks | 1 |
 
@@ -43,8 +44,9 @@ The line is one pull request per repository, oldest queued first. Queuing auto-m
 GitHub merges once checks pass. A repository that already has a merge queue is left alone, and the shepherd
 does not rebase there.
 
-The shepherd never merges, marks ready, approves, resolves a thread, replies in public, pushes a default
-branch, rebases a pull request that is not the landing head, or downgrades a dependency to make a check pass.
+The shepherd never merges, marks ready, approves, resolves a human or non-allowlisted thread, posts general
+public replies, pushes a default branch, rebases a pull request that is not the landing head, or downgrades a
+dependency to make a check pass.
 
 Renovate uses `rebaseWhen: conflicted` in the estate's shared preset. On entering Held for a dependency bot's
 pull request the shepherd returns `ApplyLabel` to set that bot's stop-updating label. On leaving Held, Changing
