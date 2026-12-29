@@ -575,8 +575,6 @@ internal static class Program
                 Launchd.AgentsDirUnder(home))
             : OperatingSystem.IsLinux() ? new SystemdJobsAgent(proc, SystemdJobsAgent.UnitsDir(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"), home)) : null;
 
-    private static readonly string[] AgentInheritedVariables = ["PATH", "LOCALAPPDATA", "XDG_DATA_HOME"];
-
     // The agent starts the runtime's rig at a path that never changes: on macOS the signed launch folder, so one
     // Accessibility grant outlives installs; on Linux `current`. The runtime copy sits outside the code tree, so CODE_ROOT
     // is passed explicitly, and launchd's PATH is too bare for git, gh and uv, so the installer's PATH goes with it. The
@@ -586,16 +584,7 @@ internal static class Program
         var appData = AppData.Current();
         var runtime = Path.Join(appData, JobsSite.RuntimeFolder);
         var copy = OperatingSystem.IsMacOS() ? Rig.Core.Runtime.RuntimeManager.LaunchFolder(runtime) : Rig.Core.Runtime.RuntimeManager.CurrentLink(runtime);
-        KeyValuePair<string, string>[] fixedVariables =
-        [
-            new("CODE_ROOT", codeRoot),
-            new("HOME", home),
-            new(JobsSite.TraceHomeVariable, Path.Join(appData, "traces")),
-        ];
-        var inherited = AgentInheritedVariables
-            .Select(name => new KeyValuePair<string, string>(name, Environment.GetEnvironmentVariable(name) ?? string.Empty))
-            .Where(variable => variable.Value.Length > 0);
-        var environment = new Dictionary<string, string>([.. fixedVariables, .. inherited], StringComparer.Ordinal);
+        var environment = JobsAgentSpec.EnvironmentFor(codeRoot, home, Path.Join(appData, "traces"), Environment.GetEnvironmentVariable);
 
         return new JobsAgentSpec(Path.Join(copy, JobsSite.PublishFolder, "rig"), copy, JobState.JobsDir(appData), environment);
     }
