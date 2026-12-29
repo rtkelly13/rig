@@ -26,13 +26,13 @@ public sealed class RigWebHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private readonly OpsRoutes? _ownedOps;
-    private readonly HttpClient _exploreSyncHttp;
+    private readonly HttpClient? _ownedExploreHttp;
 
-    private RigWebHost(WebApplication app, OpsRoutes? ownedOps, HttpClient exploreSyncHttp)
+    private RigWebHost(WebApplication app, OpsRoutes? ownedOps, HttpClient? ownedExploreHttp)
     {
         _app = app;
         _ownedOps = ownedOps;
-        _exploreSyncHttp = exploreSyncHttp;
+        _ownedExploreHttp = ownedExploreHttp;
     }
 
     /// <summary>
@@ -79,12 +79,14 @@ public sealed class RigWebHost : IAsyncDisposable
     /// <param name="settings">The host's address, preview flag and paths.</param>
     /// <param name="mcp">The MCP tools; null builds the real ones for this checkout.</param>
     /// <param name="routes">The ops routes; null builds the real ones for this machine.</param>
+    /// <param name="exploreHttp">Optional HTTP client for exploration sync and source discovery (caller-owned when supplied).</param>
     /// <param name="cancellationToken">Cancels building the real ops routes, including their git origin lookup.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The default RigOps is registered in the service collection, which owns and disposes it.")]
     public static async Task<RigWebHost> CreateAsync(
         WebHostSettings settings,
         RigOps? mcp = null,
         OpsRoutes? routes = null,
+        HttpClient? exploreHttp = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -111,8 +113,9 @@ public sealed class RigWebHost : IAsyncDisposable
         var owned = routes is null
             ? await OpsRoutes.ForSettingsAsync(settings, cancellationToken).ConfigureAwait(false)
             : null;
-        var exploreSyncHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        var host = new RigWebHost(app, owned, exploreSyncHttp);
+        var ownedExploreHttp = exploreHttp is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) } : null;
+        var activeExploreHttp = exploreHttp ?? ownedExploreHttp!;
+        var host = new RigWebHost(app, owned, ownedExploreHttp);
         app.UseRouting();
         HostRoutes.Map(app, settings, () => host.Address.Port);
         FrontendRoutes.Map(app, settings);
@@ -130,8 +133,9 @@ public sealed class RigWebHost : IAsyncDisposable
             app,
             new ExplorationStore(settings.DbPath, TimeProvider.System),
             exploreCatalog,
-            new ExplorationSyncClient(exploreSyncHttp, TimeProvider.System),
-            TimeProvider.System);
+            new ExplorationSyncClient(activeExploreHttp, TimeProvider.System),
+            TimeProvider.System,
+            new ExplorationDiscovery(activeExploreHttp));
         C4Routes.Map(app, settings);
         return host;
     }
@@ -148,7 +152,7 @@ public sealed class RigWebHost : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        _exploreSyncHttp.Dispose();
+        _ownedExploreHttp?.Dispose();
         _ownedOps?.Dispose();
         await _app.DisposeAsync().ConfigureAwait(false);
     }

@@ -16,13 +16,15 @@ namespace Rig.Cli.Exploration;
 /// <param name="DefaultCatalogPath">Path to <c>config/exploration-sources.json</c>.</param>
 /// <param name="ReadVault">Reads the Obsidian vault URL snapshot for deduplication checks.</param>
 /// <param name="Clock">Clock used for due calculations and timestamps.</param>
-/// <param name="SyncHttp">HTTP client used for <c>rig explore sync</c> peer calls.</param>
+/// <param name="SyncHttp">HTTP client used for <c>rig explore sync</c> peer calls (and fallback for discovery).</param>
+/// <param name="DiscoverHttp">Optional HTTP client used for <c>rig explore discover</c> URL mining and feed probing.</param>
 internal sealed record ExploreHost(
     string DbPath,
     string DefaultCatalogPath,
     Func<ExplorationVaultContext> ReadVault,
     TimeProvider Clock,
-    HttpClient? SyncHttp = null);
+    HttpClient? SyncHttp = null,
+    HttpClient? DiscoverHttp = null);
 
 /// <summary>Executes <see cref="ExploreCommand"/> and its subcommands.</summary>
 internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWriter error)
@@ -37,7 +39,8 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
       ICliHandler<ExploreCommand.DisableCommand>,
       ICliHandler<ExploreCommand.RemoveCommand>,
       ICliHandler<ExploreCommand.UrlsCommand>,
-      ICliHandler<ExploreCommand.SyncCommand>
+      ICliHandler<ExploreCommand.SyncCommand>,
+      ICliHandler<ExploreCommand.DiscoverCommand>
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -66,7 +69,8 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
             .Handle<ExploreCommand.DisableCommand>(handler)
             .Handle<ExploreCommand.RemoveCommand>(handler)
             .Handle<ExploreCommand.UrlsCommand>(handler)
-            .Handle<ExploreCommand.SyncCommand>(handler));
+            .Handle<ExploreCommand.SyncCommand>(handler)
+            .Handle<ExploreCommand.DiscoverCommand>(handler));
     }
 
     /// <inheritdoc />
@@ -438,6 +442,149 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
             return result.Status == "ok" ? (int)ExitCode.Clean : (int)ExitCode.Drift;
         });
 
+    /// <inheritdoc />
+    public Task<int> HandleAsync(ExploreCommand.DiscoverCommand command, CliContext context) =>
+        GuardedAsync(async () =>
+        {
+            var hasVault = !string.IsNullOrWhiteSpace(command.VaultPath);
+            var hasUrl = !string.IsNullOrWhiteSpace(command.FromUrl);
+            var modeCount = (hasVault ? 1 : 0) + (command.FromExplored ? 1 : 0) + (hasUrl ? 1 : 0);
+            if (modeCount > 1)
+            {
+                await error.WriteLineAsync("rig explore discover: pass at most one of --vault, --from-explored, and --from-url.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            if (command.ImportVisited && !hasVault)
+            {
+                await error.WriteLineAsync("rig explore discover: --import-visited requires --vault <path>.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            if (command.Limit is < 1 or > 200)
+            {
+                await error.WriteLineAsync("rig explore discover: --limit must be between 1 and 200.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            if (command.MaxPropose is < 1 or > 100)
+            {
+                await error.WriteLineAsync("rig explore discover: --max-propose must be between 1 and 100.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            if (command.MinMentions is < 1)
+            {
+                await error.WriteLineAsync("rig explore discover: --min-mentions must be at least 1.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            var options = new ExplorationDiscoveryOptions(
+                MinMentions: command.MinMentions,
+                Limit: command.Limit,
+                IncludePlatforms: command.IncludePlatforms);
+
+            var http = host.DiscoverHttp ?? host.SyncHttp;
+            using var fallbackHttp = http is null ? new HttpClient { Timeout = Timeout.InfiniteTimeSpan } : null;
+            var discovery = new ExplorationDiscovery(http ?? fallbackHttp!);
+
+            VaultVisitedImportResult? importResult = null;
+            if (command.ImportVisited)
+            {
+                importResult = ExplorationDiscovery.ImportVaultVisitedUrls(command.VaultPath!, _store);
+            }
+
+            DiscoveryResult discovered;
+            if (hasVault)
+            {
+                discovered = ExplorationDiscovery.DiscoverFromVault(command.VaultPath!, _store, options);
+            }
+            else if (hasUrl)
+            {
+                discovered = await discovery.DiscoverFromUrlAsync(command.FromUrl!, _store, options, context.CancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                discovered = ExplorationDiscovery.DiscoverFromExplored(_store, options);
+            }
+
+            var candidates = command.ProbeFeeds
+                ? await discovery.ProbeCandidatesAsync(discovered.Candidates, context.CancellationToken).ConfigureAwait(false)
+                : discovered.Candidates;
+
+            var proposedIds = command.Propose
+                ? ExplorationDiscovery.ProposeCandidates(_store, candidates, command.MaxPropose)
+                : [];
+
+            var feedsDetected = candidates.Count(c => c.FeedDetected);
+            var finalResult = new DiscoverCliJsonRow(
+                Mode: discovered.Mode,
+                Candidates: candidates,
+                ProposedIds: proposedIds,
+                ImportVisited: importResult,
+                Stats: discovered.Stats with
+                {
+                    CandidatesFound = candidates.Count,
+                    FeedsDetected = feedsDetected,
+                    ProposedCount = proposedIds.Count,
+                });
+
+            if (command.AsJson)
+            {
+                await WriteJsonAsync(finalResult).ConfigureAwait(false);
+                return (int)ExitCode.Clean;
+            }
+
+            if (importResult is not null)
+            {
+                await output.WriteAsync(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Imported vault visited URLs: {importResult.Imported} added, {importResult.Skipped} already tracked ({importResult.UrlsFound} URLs across {importResult.NotesScanned} notes).\n")).ConfigureAwait(false);
+            }
+
+            if (candidates.Count == 0)
+            {
+                await output.WriteAsync("No candidate exploration sources discovered.\n").ConfigureAwait(false);
+            }
+            else
+            {
+                var table = new TextTable(
+                    null,
+                    [
+                        ("Host", false),
+                        ("Name", false),
+                        ("Kind", false),
+                        ("Score", true),
+                        ("Mentions", true),
+                        ("Topics", false),
+                        ("URL / Feed", false),
+                    ]);
+                foreach (var candidate in candidates)
+                {
+                    table.Add(
+                        candidate.Host,
+                        candidate.DisplayName,
+                        candidate.Kind,
+                        candidate.Score.ToString(CultureInfo.InvariantCulture),
+                        candidate.Mentions.ToString(CultureInfo.InvariantCulture),
+                        candidate.Topics.Count > 0 ? string.Join(",", candidate.Topics) : "-",
+                        candidate.FeedUrl ?? candidate.CandidateUrl);
+                }
+
+                await output.WriteAsync(table.Render()).ConfigureAwait(false);
+            }
+
+            if (command.Propose)
+            {
+                var summary = proposedIds.Count > 0
+                    ? $"Proposed {proposedIds.Count} paused source(s): {string.Join(", ", proposedIds)}\n"
+                    : "Proposed 0 sources (all candidates already exist or were previously tombstoned).\n";
+                await output.WriteAsync(summary).ConfigureAwait(false);
+            }
+
+            return (int)ExitCode.Clean;
+        });
+
     private int Toggle(string id, bool enabled, bool asJson) =>
         Guarded(() =>
         {
@@ -485,7 +632,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
         {
             return await run().ConfigureAwait(false);
         }
-        catch (Exception failure) when (failure is ArgumentException or FileNotFoundException or JsonInputException or SqliteException or IOException or UnauthorizedAccessException)
+        catch (Exception failure) when (failure is ArgumentException or FileNotFoundException or DirectoryNotFoundException or JsonInputException or SqliteException or IOException or UnauthorizedAccessException or HttpRequestException or TaskCanceledException)
         {
             await error.WriteLineAsync($"rig explore: {failure.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;
@@ -497,6 +644,13 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
     private sealed record SyncClearJsonRow(bool Cleared);
 
     private sealed record SyncSkippedJsonRow(bool Skipped, string Reason);
+
+    private sealed record DiscoverCliJsonRow(
+        string Mode,
+        IReadOnlyList<DiscoveryCandidate> Candidates,
+        IReadOnlyList<string> ProposedIds,
+        VaultVisitedImportResult? ImportVisited,
+        DiscoveryStats Stats);
 
     private sealed record SourceJsonRow(
         string Id,

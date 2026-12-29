@@ -48,7 +48,10 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         {"sources": [
            {"id": "hacker-news", "name": "Hacker News", "url": "https://news.ycombinator.com", "kind": "feed", "cadence": "daily",
             "schedule_cron": "0 8 * * *", "timezone": "Europe/London", "priority": "high", "max_items": 15, "enabled": true, "is_due": true,
-            "topics": "engineering,ai", "notes": "Front page", "last_checked_at": null, "next_check_at": null, "updated_at": "2026-11-05T08:00:00+00:00"}
+            "topics": "engineering,ai", "notes": "Front page", "last_checked_at": null, "next_check_at": null, "updated_at": "2026-11-05T08:00:00+00:00"},
+           {"id": "danluu-com", "name": "Dan Luu", "url": "https://danluu.com/atom.xml", "kind": "feed", "cadence": "weekly",
+            "schedule_cron": null, "timezone": "Europe/London", "priority": "normal", "max_items": 10, "enabled": false, "is_due": false,
+            "topics": "systems", "notes": "Proposed by factory: 4 vault mention(s) (score 8)", "last_checked_at": null, "next_check_at": null, "updated_at": "2026-11-05T08:00:00+00:00"}
          ],
          "urls": [
            {"normalized_url": "https://news.ycombinator.com", "raw_url": "https://news.ycombinator.com/", "host": "news.ycombinator.com",
@@ -56,7 +59,7 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             "first_seen_at": "2026-11-01T08:00:00+00:00", "last_seen_at": "2026-11-05T08:00:00+00:00", "visit_count": 3,
             "etag": null, "content_hash": null, "verdict": "feed", "note_path": null, "reason": "daily scan"}
          ],
-         "stats": {"active_sources": 1, "due_sources": 1, "disabled_sources": 0, "tracked_urls": 1, "due_urls": 0, "next_scheduled_check": null},
+         "stats": {"active_sources": 1, "due_sources": 1, "disabled_sources": 1, "tracked_urls": 1, "due_urls": 0, "next_scheduled_check": null},
          "sync": {"peer_url": "http://dev-linux:8090", "last_synced_at": "2026-11-05T08:00:00+00:00", "last_status": "ok", "last_error": null}}
         """;
 
@@ -64,6 +67,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
     private readonly List<string?> _started = [];
     private readonly List<(string Id, bool Enabled)> _exploreToggled = [];
     private readonly List<string?> _explorePeers = [];
+    private readonly List<(string Name, string Url, bool Enabled)> _exploreAdded = [];
+    private readonly List<(string Mode, bool ProbeFeeds)> _exploreDiscovers = [];
     private int _exploreSyncRuns;
 
     /// <inheritdoc />
@@ -140,6 +145,68 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             await route.FulfillAsync(new()
             {
                 Body = """{"peer_url":"http://dev-linux:8090","status":"ok","synced_at":"2026-11-05T09:00:00+00:00","local_stats":{"sources_added":1,"sources_updated":0,"sources_tombstoned":0,"urls_added":2,"urls_updated":0},"remote_stats":{"sources_added":0,"sources_updated":0,"sources_tombstoned":0,"urls_added":0,"urls_updated":0},"error":null}""",
+                ContentType = "application/json",
+            });
+        });
+        await Page.RouteAsync("**/api/ops/explore/discover", async route =>
+        {
+            var body = JsonNode.Parse(route.Request.PostData ?? "{}")!;
+            var mode = (string?)body["mode"] ?? "explored";
+            var probe = (bool?)body["probe_feeds"] ?? false;
+            _exploreDiscovers.Add((mode, probe));
+            await route.FulfillAsync(new()
+            {
+                Body = """
+                    {
+                      "candidates": [
+                        {
+                          "host": "jvns.ca",
+                          "display_name": "Julia Evans",
+                          "candidate_url": "https://jvns.ca",
+                          "kind": "feed",
+                          "mentions": 4,
+                          "score": 9,
+                          "topics": ["networking", "linux"],
+                          "sample_notes": ["DNS Notes", "TCP"],
+                          "origin": "explored",
+                          "rationale": "4 explored URL(s), 6 total visit(s)",
+                          "feed_url": "https://jvns.ca/atom.xml",
+                          "feed_detected": true,
+                          "http_status": 200
+                        },
+                        {
+                          "host": "rachelbythebay.com",
+                          "display_name": "Rachel by the Bay",
+                          "candidate_url": "https://rachelbythebay.com",
+                          "kind": "blog",
+                          "mentions": 2,
+                          "score": 5,
+                          "topics": ["systems"],
+                          "sample_notes": ["Postmortem"],
+                          "origin": "explored",
+                          "rationale": "2 explored URL(s), 2 total visit(s)",
+                          "feed_url": null,
+                          "feed_detected": false,
+                          "http_status": 200
+                        }
+                      ],
+                      "proposed_ids": [],
+                      "stats": {"scanned_items": 12, "candidates_found": 2, "feeds_detected": 1, "proposed_count": 0, "excluded_existing": 1, "excluded_noise": 3}
+                    }
+                    """,
+                ContentType = "application/json",
+            });
+        });
+        await Page.RouteAsync("**/api/ops/explore/sources", async route =>
+        {
+            var body = JsonNode.Parse(route.Request.PostData ?? "{}")!;
+            var name = (string)body["name"]!;
+            var url = (string)body["url"]!;
+            var enabled = (bool?)body["enabled"] ?? true;
+            _exploreAdded.Add((name, url, enabled));
+            await route.FulfillAsync(new()
+            {
+                Body = $$"""{"id":"added-src","name":"{{name}}","url":"{{url}}","kind":"feed","cadence":"weekly","schedule_cron":null,"timezone":"Europe/London","priority":"normal","max_items":10,"enabled":{{(enabled ? "true" : "false")}},"is_due":{{(enabled ? "true" : "false")}},"topics":"networking,linux","notes":"added","last_checked_at":null,"next_check_at":null,"updated_at":"2026-11-05T08:00:00+00:00"}""",
                 ContentType = "application/json",
             });
         });
@@ -241,5 +308,43 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Page.GetByRole(AriaRole.Button, new() { Name = "Save peer" }).ClickAsync();
         await Expect(Page.Text("Saved sync peer")).ToBeVisibleAsync();
         Assert.Equal(["http://dev-linux:8090"], _explorePeers);
+    }
+
+    [Fact]
+    public async Task Explore_discovers_sources_adds_active_or_paused_and_filters_paused_proposed()
+    {
+        await Page.GotoAsync($"{Origin}/ops/explore");
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Explore", Level = 1 })).ToBeVisibleAsync();
+
+        // Filter to Paused / Proposed tab and verify factory-proposed source is visible.
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Paused / Proposed (1)" }).ClickAsync();
+        await Expect(Page.Text("Dan Luu")).ToBeVisibleAsync();
+        await Expect(Page.Text("proposed", exact: true)).ToBeVisibleAsync();
+        await Expect(Page.Text("Hacker News")).Not.ToBeVisibleAsync();
+
+        // Open Discover sources panel and run discovery.
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Discover sources" }).ClickAsync();
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Discover sources" })).ToBeVisibleAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Discover", Exact = true }).ClickAsync();
+
+        await Expect(Page.Text("Julia Evans")).ToBeVisibleAsync();
+        await Expect(Page.Text("RSS/Atom feed", exact: true)).ToBeVisibleAsync();
+        await Expect(Page.Text("Samples: DNS Notes, TCP")).ToBeVisibleAsync();
+        Assert.Equal([("explored", true)], _exploreDiscovers);
+
+        // One-click Add active removes Julia Evans from candidate list and posts enabled=true.
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add active Julia Evans" }).ClickAsync();
+        await Expect(Page.Text("Added Julia Evans (active)")).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Add active Julia Evans" })).Not.ToBeVisibleAsync();
+
+        // One-click Add paused removes Rachel by the Bay and posts enabled=false.
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add paused Rachel by the Bay" }).ClickAsync();
+        await Expect(Page.Text("Added Rachel by the Bay (paused)")).ToBeVisibleAsync();
+        Assert.Equal(
+            [
+                ("Julia Evans", "https://jvns.ca/atom.xml", true),
+                ("Rachel by the Bay", "https://rachelbythebay.com", false),
+            ],
+            _exploreAdded);
     }
 }

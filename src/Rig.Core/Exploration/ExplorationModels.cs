@@ -46,7 +46,7 @@ public static partial class ExplorationVocabulary
     /// <summary>Allowed exploration verdicts.</summary>
     public static readonly IReadOnlySet<string> Verdicts = new HashSet<string>(StringComparer.Ordinal)
     {
-        "kept", "watchlist", "dropped", "feed", "reference",
+        "kept", "watchlist", "dropped", "feed", "reference", "saved",
     };
 
     /// <summary>Validates and normalizes a source kind.</summary>
@@ -352,3 +352,68 @@ public sealed record ExplorationSyncResult(
     ExplorationSyncMergeStats LocalStats,
     ExplorationSyncMergeStats? RemoteStats,
     string? Error);
+
+/// <summary>Result of probing a candidate website for an RSS or Atom feed.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Feed URL text.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Feed URL text.")]
+public sealed record DiscoveryFeedProbe(
+    string? FeedUrl,
+    string Kind,
+    string DisplayName,
+    int? HttpStatus,
+    bool FeedDetected);
+
+/// <summary>A candidate exploration website discovered from the vault, visited URLs, or a blogroll page.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Candidate URL text.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Candidate URL text.")]
+public sealed record DiscoveryCandidate(
+    string Host,
+    string DisplayName,
+    string CandidateUrl,
+    string Kind,
+    int Mentions,
+    int Score,
+    IReadOnlyList<string> Topics,
+    IReadOnlyList<string> SampleNotes,
+    string Origin,
+    string Rationale,
+    string? FeedUrl = null,
+    bool FeedDetected = false,
+    int? HttpStatus = null);
+
+/// <summary>Summary counts for a source discovery run.</summary>
+public sealed record DiscoveryStats(
+    int ScannedItems,
+    int CandidatesFound,
+    int FeedsDetected,
+    int ProposedCount,
+    int ExcludedExisting,
+    int ExcludedNoise);
+
+/// <summary>Complete result of an exploration source discovery pass.</summary>
+public sealed record DiscoveryResult(
+    string Mode,
+    IReadOnlyList<DiscoveryCandidate> Candidates,
+    IReadOnlyList<string> ProposedIds,
+    DiscoveryStats Stats);
+
+/// <summary>Options controlling <see cref="ExplorationDiscovery"/> filtering and ranking.</summary>
+public sealed record ExplorationDiscoveryOptions(
+    int? MinMentions = null,
+    int Limit = 20,
+    bool IncludePlatforms = false);
+
+/// <summary>A single vault note frontmatter <c>source:</c> URL prepared for backfill into <c>explored_urls</c>.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Normalized URL text.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Normalized URL text.")]
+public sealed record VaultVisitedUrlEntry(
+    string NormalizedUrl,
+    string RawUrl,
+    string NotePath);
+
+/// <summary>Outcome of backfilling vault frontmatter <c>source:</c> URLs into <c>explored_urls</c>.</summary>
+public sealed record VaultVisitedImportResult(
+    int NotesScanned,
+    int UrlsFound,
+    int Imported,
+    int Skipped);

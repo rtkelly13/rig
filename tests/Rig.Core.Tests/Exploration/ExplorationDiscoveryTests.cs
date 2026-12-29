@@ -1,0 +1,411 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using Rig.Core.Exploration;
+using Rig.Core.Tests.Otel;
+
+namespace Rig.Core.Tests.Exploration;
+
+public sealed class ExplorationDiscoveryTests : IDisposable
+{
+    private readonly TempDir _temp = new();
+    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero));
+
+    private string DbPath => Path.Join(_temp.Path, "rig.db");
+
+    public void Dispose() => _temp.Dispose();
+
+    [Theory]
+    [InlineData("github.com", true)]
+    [InlineData("www.github.com", true)]
+    [InlineData("gist.github.com", true)]
+    [InlineData("raw.githubusercontent.com", true)]
+    [InlineData("x.com", true)]
+    [InlineData("twitter.com", true)]
+    [InlineData("youtube.com", true)]
+    [InlineData("www.youtube.com", true)]
+    [InlineData("stackoverflow.com", true)]
+    [InlineData("learn.microsoft.com", true)]
+    [InlineData("medium.com", true)]
+    [InlineData("eu-west-1.console.aws.amazon.com", true)]
+    [InlineData("acme.atlassian.net", true)]
+    [InlineData("team.youtrack.cloud", true)]
+    [InlineData("localhost", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("jvns.ca", false)]
+    [InlineData("danluu.com", false)]
+    [InlineData("blog.rust-lang.org", false)]
+    [InlineData("martinfowler.com", false)]
+    public void IsNoiseHost_filters_generic_platforms_and_suffix_rules(string host, bool expectedNoise)
+    {
+        Assert.Equal(expectedNoise, ExplorationDiscovery.IsNoiseHost(host));
+    }
+
+    [Fact]
+    public void DiscoverFromVault_weights_signals_infers_topics_skips_ignored_dirs_and_respects_tombstones()
+    {
+        var vaultRoot = Path.Join(_temp.Path, "obsidian");
+        var innerVault = Path.Join(vaultRoot, "Vault");
+        Directory.CreateDirectory(innerVault);
+
+        // Ignored directories must never contribute candidates.
+        WriteNote(innerVault, ".git/ignored.md", "https://ignored-git.example.com/a https://ignored-git.example.com/b");
+        WriteNote(innerVault, ".obsidian/ignored.md", "https://ignored-obs.example.com/a https://ignored-obs.example.com/b");
+        WriteNote(innerVault, "Attachments/ignored.md", "https://ignored-att.example.com/a https://ignored-att.example.com/b");
+        WriteNote(innerVault, "temp/ignored.md", "https://ignored-tmp.example.com/a https://ignored-tmp.example.com/b");
+        WriteNote(innerVault, "node_modules/ignored.md", "https://ignored-nm.example.com/a https://ignored-nm.example.com/b");
+
+        // Technical Blogs/ note: 1 mention passes default MinMentions=2, weight = +3 (source) +2 (Technical Blogs) = 5.
+        WriteNote(innerVault, "Resources/Technical Blogs/Julia Evans.md", """
+            ---
+            source: https://jvns.ca/blog/2026/01/dns/
+            ---
+            Great networking explainer (see https://jvns.ca/blog/2026/01/dns/).
+            """);
+
+        // Two frontmatter source: notes + trailing punctuation in body -> martinfowler.com (mentions=2, score=6).
+        WriteNote(innerVault, "Resources/Engineering/Architecture/Patterns.md", """
+            ---
+            source: "https://www.martinfowler.com/articles/microservices.html."
+            ---
+            Also read https://github.com/org/repo and https://eu-west-1.console.aws.amazon.com/s3.
+            """);
+        WriteNote(innerVault, "Resources/Engineering/Architecture/Refactoring.md", """
+            ---
+            source: https://martinfowler.com/bliki/Refactoring.html
+            ---
+            Notes on refactoring.
+            """);
+
+        // Hub note (+2 weight bonus) referencing danluu.com twice in body -> score = (1+2)*2 = 6, mentions=2.
+        WriteNote(innerVault, "Resources/Systems/Systems Hub.md", """
+            ---
+            type: hub
+            ---
+            - [Post 1](https://danluu.com/post-1/),
+            - See <https://danluu.com/post-2>;
+            - Single mention [OneOff](https://oneoff.example.org/x).
+            - Active source https://active.example.com/1 https://active.example.com/2
+            - Paused source https://paused.example.com/1 https://paused.example.com/2
+            - Tombstoned source https://tombstoned.example.com/1 https://tombstoned.example.com/2
+            """);
+
+        var store = new ExplorationStore(DbPath, _clock);
+        _ = store.UpsertSource(new ExplorationSourceInput("active-src", "Active", "https://active.example.com", "blog", "weekly", Enabled: true));
+        _ = store.UpsertSource(new ExplorationSourceInput("paused-src", "Paused", "https://paused.example.com", "blog", "weekly", Enabled: false));
+        _ = store.UpsertSource(new ExplorationSourceInput("tomb-src", "Tomb", "https://www.tombstoned.example.com/feed", "feed", "weekly"));
+        Assert.True(store.DeleteSource("tomb-src"));
+
+        var result = ExplorationDiscovery.DiscoverFromVault(vaultRoot, store);
+
+        Assert.Equal("vault", result.Mode);
+        Assert.Equal(4, result.Stats.ScannedItems);
+        Assert.Equal(3, result.Stats.ExcludedExisting);
+        Assert.Equal(2, result.Stats.ExcludedNoise);
+
+        Assert.Equal(["danluu.com", "martinfowler.com", "jvns.ca"], result.Candidates.Select(c => c.Host).ToArray());
+
+        var fowler = result.Candidates.Single(c => c.Host == "martinfowler.com");
+        Assert.Equal(2, fowler.Mentions);
+        Assert.Equal(6, fowler.Score);
+        Assert.Equal(["architecture", "engineering"], fowler.Topics);
+        Assert.Equal(["Patterns", "Refactoring"], fowler.SampleNotes);
+        Assert.Equal("https://martinfowler.com", fowler.CandidateUrl);
+
+        var jvns = result.Candidates.Single(c => c.Host == "jvns.ca");
+        Assert.Equal(1, jvns.Mentions);
+        Assert.Equal(5, jvns.Score);
+        Assert.Contains("Technical Blogs", jvns.Rationale, StringComparison.Ordinal);
+
+        // IncludePlatforms = true surfaces github.com if minMentions=1.
+        var withPlatforms = ExplorationDiscovery.DiscoverFromVault(
+            vaultRoot,
+            store,
+            new ExplorationDiscoveryOptions(MinMentions: 1, Limit: 20, IncludePlatforms: true));
+        Assert.Contains(withPlatforms.Candidates, c => c.Host == "github.com");
+        Assert.Contains(withPlatforms.Candidates, c => c.Host == "oneoff.example.org");
+    }
+
+    [Fact]
+    public void DiscoverFromExplored_ignores_dropped_excludes_tombstones_and_ranks_by_urls_and_visits()
+    {
+        var store = new ExplorationStore(DbPath, _clock);
+        _ = store.UpsertSource(new ExplorationSourceInput("known", "Known", "https://known.example.com", "blog", "daily"));
+        _ = store.UpsertSource(new ExplorationSourceInput("deleted", "Deleted", "https://deleted.example.com", "blog", "daily"));
+        Assert.True(store.DeleteSource("deleted"));
+
+        // alpha: 2 distinct URLs, 2 visits total.
+        _ = store.RecordVisit(new RecordVisitRequest("https://www.alpha.example.com/a", Verdict: "kept", NotePath: "Resources/AlphaA.md"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://alpha.example.com/b", Verdict: "watchlist"));
+
+        // beta: 2 distinct URLs, 4 visits total -> ranks ahead of alpha.
+        _ = store.RecordVisit(new RecordVisitRequest("https://beta.example.com/1", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://beta.example.com/1", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://beta.example.com/2", Verdict: "reference"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://beta.example.com/2", Verdict: "reference"));
+
+        // gamma: 3 distinct URLs, 3 visits total -> ranks #1 by distinct URL count.
+        _ = store.RecordVisit(new RecordVisitRequest("https://gamma.example.com/1", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://gamma.example.com/2", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://gamma.example.com/3", Verdict: "kept"));
+
+        // Dropped, noise, existing, and tombstoned URLs must all be excluded.
+        _ = store.RecordVisit(new RecordVisitRequest("https://dropped.example.com/1", Verdict: "dropped"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://github.com/rtkelly13/rig", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://known.example.com/post", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://deleted.example.com/post", Verdict: "kept"));
+
+        var result = ExplorationDiscovery.DiscoverFromExplored(store);
+
+        Assert.Equal("explored", result.Mode);
+        Assert.Equal(["gamma.example.com", "beta.example.com", "alpha.example.com"], result.Candidates.Select(c => c.Host).ToArray());
+        Assert.Equal(3, result.Candidates[0].Mentions);
+        Assert.Equal(2, result.Candidates[1].Mentions);
+        Assert.Equal(2, result.Stats.ExcludedExisting);
+        Assert.Equal(1, result.Stats.ExcludedNoise);
+    }
+
+    [Fact]
+    public async Task DiscoverFromUrlAsync_extracts_external_links_excludes_self_noise_and_existing_and_bounds_body()
+    {
+        var store = new ExplorationStore(DbPath, _clock);
+        _ = store.UpsertSource(new ExplorationSourceInput("existing", "Existing", "https://existing.example.com", "blog", "weekly"));
+        _ = store.UpsertSource(new ExplorationSourceInput("rejected", "Rejected", "https://rejected.example.com", "blog", "weekly"));
+        Assert.True(store.DeleteSource("rejected"));
+
+        var html = """
+            <html><body>
+              <a href="https://blogroll.example.org/about">Self link</a>
+              <a href="/relative">Relative link</a>
+              <a href="https://github.com/foo/bar">GitHub noise</a>
+              <a href="https://existing.example.com/post">Existing</a>
+              <a href="https://rejected.example.com/post">Rejected</a>
+              <a href="https://rachelbythebay.com/w/2026/01/">Rachel 1</a>
+              <a href="https://rachelbythebay.com/w/2026/02/">Rachel 2</a>
+              <a href="https://www.scattered-thoughts.net/writing/a?utm_source=blogroll">Jamie Brandon</a>
+            </body></html>
+            """;
+
+        using var handler = new StubHttpHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsoluteUri == "https://blogroll.example.org/links")
+            {
+                return Task.FromResult(HtmlResponse(html, req.RequestUri));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using var http = new HttpClient(handler);
+        var discovery = new ExplorationDiscovery(http);
+
+        var result = await discovery.DiscoverFromUrlAsync(
+            "https://blogroll.example.org/links",
+            store,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("url", result.Mode);
+        Assert.Equal(["rachelbythebay.com", "scattered-thoughts.net"], result.Candidates.Select(c => c.Host).ToArray());
+        Assert.Equal(2, result.Candidates[0].Mentions);
+        Assert.Equal(1, result.Candidates[1].Mentions);
+        Assert.Equal(2, result.Stats.ExcludedExisting);
+        Assert.Equal(1, result.Stats.ExcludedNoise);
+    }
+
+    [Fact]
+    public async Task ProbeFeedAsync_detects_html_alternate_link_and_falls_back_to_common_paths()
+    {
+        using var handler = new StubHttpHandler((req, _) =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            return Task.FromResult(url switch
+            {
+                // Relative alternate Atom feed + HTML title.
+                "https://alternate.example.com/" => HtmlResponse(
+                    """
+                    <html>
+                      <head>
+                        <title>  Alternate &amp; Engineering Blog  </title>
+                        <link rel="alternate" type="application/atom+xml; charset=utf-8" href="/blog/atom.xml" />
+                      </head>
+                    </html>
+                    """,
+                    new Uri("https://alternate.example.com/")),
+
+                // No alternate link in HTML, /feed returns HTML soft-404 (rejected), /rss.xml returns RSS XML.
+                "https://fallback.example.com/" => HtmlResponse(
+                    "<html><head><title>Fallback Site</title></head><body>Hi</body></html>",
+                    new Uri("https://fallback.example.com/")),
+                "https://fallback.example.com/feed" => HtmlResponse(
+                    "<!DOCTYPE html><html><body>Not really a feed</body></html>",
+                    new Uri("https://fallback.example.com/feed")),
+                "https://fallback.example.com/rss.xml" => XmlResponse(
+                    """<?xml version="1.0"?><rss version="2.0"><channel><title>Fallback</title></channel></rss>""",
+                    "application/rss+xml",
+                    new Uri("https://fallback.example.com/rss.xml")),
+
+                // Plain blog with no feeds anywhere.
+                "https://nofeed.example.com/" => HtmlResponse(
+                    "<html><head><title>Plain Blog</title></head><body>No RSS</body></html>",
+                    new Uri("https://nofeed.example.com/")),
+
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            });
+        });
+        using var http = new HttpClient(handler);
+        var discovery = new ExplorationDiscovery(http);
+
+        var altProbe = await discovery.ProbeFeedAsync("https://alternate.example.com", TestContext.Current.CancellationToken);
+        Assert.True(altProbe.FeedDetected);
+        Assert.Equal("feed", altProbe.Kind);
+        Assert.Equal("https://alternate.example.com/blog/atom.xml", altProbe.FeedUrl);
+        Assert.Equal("Alternate & Engineering Blog", altProbe.DisplayName);
+        Assert.Equal(200, altProbe.HttpStatus);
+
+        var fallbackProbe = await discovery.ProbeFeedAsync("https://fallback.example.com", TestContext.Current.CancellationToken);
+        Assert.True(fallbackProbe.FeedDetected);
+        Assert.Equal("feed", fallbackProbe.Kind);
+        Assert.Equal("https://fallback.example.com/rss.xml", fallbackProbe.FeedUrl);
+        Assert.Equal("Fallback Site", fallbackProbe.DisplayName);
+
+        var plainProbe = await discovery.ProbeFeedAsync("https://nofeed.example.com", TestContext.Current.CancellationToken);
+        Assert.False(plainProbe.FeedDetected);
+        Assert.Equal("blog", plainProbe.Kind);
+        Assert.Null(plainProbe.FeedUrl);
+        Assert.Equal("Plain Blog", plainProbe.DisplayName);
+    }
+
+    [Fact]
+    public void ProposeCandidates_inserts_paused_sources_and_never_reproposes_tombstones()
+    {
+        var store = new ExplorationStore(DbPath, _clock);
+        _ = store.UpsertSource(new ExplorationSourceInput("existing-blog", "Existing Blog", "https://existing.example.com", "blog", "weekly"));
+        _ = store.UpsertSource(new ExplorationSourceInput("rejected-blog", "Rejected Blog", "https://rejected.example.com/rss.xml", "feed", "weekly"));
+        Assert.True(store.DeleteSource("rejected-blog"));
+
+        var candidates = new List<DiscoveryCandidate>
+        {
+            new("existing.example.com", "Existing", "https://existing.example.com", "blog", 5, 10, ["eng"], [], "vault", "5 mentions"),
+            new("rejected.example.com", "Rejected", "https://rejected.example.com", "feed", 4, 9, ["eng"], [], "vault", "4 mentions", FeedUrl: "https://feeds.feedburner.com/rejected", FeedDetected: true),
+            new("new-feed.example.com", "New Feed Blog", "https://new-feed.example.com", "feed", 3, 8, ["systems", "rust"], ["Note 1"], "vault", "3 vault mentions", FeedUrl: "https://new-feed.example.com/atom.xml", FeedDetected: true),
+            new("new-blog.example.com", "New Plain Blog", "https://new-blog.example.com", "blog", 2, 4, ["ai"], ["Note 2"], "vault", "2 vault mentions"),
+            new("overflow.example.com", "Overflow Blog", "https://overflow.example.com", "blog", 2, 2, [], [], "vault", "2 vault mentions"),
+        };
+
+        var proposed = ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose: 2);
+
+        Assert.Equal(["new-feed-example-com", "new-blog-example-com"], proposed);
+
+        var feedSrc = store.GetSource("new-feed-example-com");
+        Assert.NotNull(feedSrc);
+        Assert.False(feedSrc.Enabled);
+        Assert.Equal("feed", feedSrc.Kind);
+        Assert.Equal("https://new-feed.example.com/atom.xml", feedSrc.Url);
+        Assert.Equal("weekly", feedSrc.Cadence);
+        Assert.Equal("normal", feedSrc.Priority);
+        Assert.Equal("systems,rust", feedSrc.Topics);
+        Assert.StartsWith("Proposed by factory:", feedSrc.Notes, StringComparison.Ordinal);
+
+        var blogSrc = store.GetSource("new-blog-example-com");
+        Assert.NotNull(blogSrc);
+        Assert.False(blogSrc.Enabled);
+        Assert.Equal("blog", blogSrc.Kind);
+        Assert.Equal("https://new-blog.example.com", blogSrc.Url);
+
+        // Tombstoned host was NOT resurrected.
+        Assert.Null(store.GetSource("rejected-blog"));
+        Assert.Null(store.GetSource("rejected-example-com"));
+
+        // Re-running propose skips already proposed paused sources too, and only adds overflow.
+        var secondPass = ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose: 5);
+        Assert.Equal(["overflow-example-com"], secondPass);
+    }
+
+    [Fact]
+    public void ImportVaultVisitedUrls_backfills_frontmatter_sources_without_overwriting_existing_rows()
+    {
+        var vaultRoot = Path.Join(_temp.Path, "vault-import");
+        Directory.CreateDirectory(vaultRoot);
+
+        WriteNote(vaultRoot, "Resources/DotNet/Existing.md", """
+            ---
+            source: https://existing.example.com/article?utm_source=rss
+            ---
+            Already tracked in rig.db.
+            """);
+        WriteNote(vaultRoot, "Resources/DotNet/Fresh.md", """
+            ---
+            source: "https://fresh.example.com/post/"
+            ---
+            New vault note.
+            """);
+        WriteNote(vaultRoot, "Resources/DotNet/NoSource.md", "Just plain markdown https://body-only.example.com/page");
+
+        var store = new ExplorationStore(DbPath, _clock);
+        _ = store.RecordVisit(new RecordVisitRequest(
+            RawUrl: "https://existing.example.com/article",
+            RecheckPolicy: "weekly",
+            Verdict: "kept",
+            Reason: "curated manually"));
+
+        var result = ExplorationDiscovery.ImportVaultVisitedUrls(vaultRoot, store);
+
+        Assert.Equal(3, result.NotesScanned);
+        Assert.Equal(2, result.UrlsFound);
+        Assert.Equal(1, result.Imported);
+        Assert.Equal(1, result.Skipped);
+
+        // Existing row must remain completely untouched.
+        var existing = store.ListUrls(host: "existing.example.com").Single();
+        Assert.Equal("weekly", existing.RecheckPolicy);
+        Assert.Equal("kept", existing.Verdict);
+        Assert.Equal("curated manually", existing.Reason);
+
+        // Fresh row was inserted with once / saved / note_path / imported from vault.
+        var fresh = store.ListUrls(host: "fresh.example.com").Single();
+        Assert.Equal("https://fresh.example.com/post", fresh.NormalizedUrl);
+        Assert.Equal("once", fresh.RecheckPolicy);
+        Assert.Equal("saved", fresh.Verdict);
+        Assert.Equal("Resources/DotNet/Fresh.md", fresh.NotePath);
+        Assert.Equal("imported from vault", fresh.Reason);
+
+        // Imported "saved" verdict must merge cleanly in peer sync.
+        var peerStore = new ExplorationStore(Path.Join(_temp.Path, "peer.db"), _clock);
+        var stats = peerStore.MergeSyncPayload(store.ExportSyncPayload());
+        Assert.Equal(2, stats.UrlsAdded);
+        Assert.Equal("saved", peerStore.ListUrls(host: "fresh.example.com").Single().Verdict);
+    }
+
+    private static void WriteNote(string root, string relativePath, string content)
+    {
+        var full = Path.Join(root, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, content, Encoding.UTF8);
+    }
+
+    private static HttpResponseMessage HtmlResponse(string html, Uri requestUri)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(html, Encoding.UTF8, "text/html"),
+            RequestMessage = new HttpRequestMessage(HttpMethod.Get, requestUri),
+        };
+        return response;
+    }
+
+    private static HttpResponseMessage XmlResponse(string xml, string mediaType, Uri requestUri)
+    {
+        var content = new StringContent(xml, Encoding.UTF8);
+        content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = content,
+            RequestMessage = new HttpRequestMessage(HttpMethod.Get, requestUri),
+        };
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request, cancellationToken);
+    }
+}

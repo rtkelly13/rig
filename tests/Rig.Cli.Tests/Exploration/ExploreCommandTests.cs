@@ -260,6 +260,107 @@ public sealed class ExploreCommandTests : IDisposable
         Assert.Contains("Cleared exploration sync peer", _out.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Discover_mines_explored_vault_and_blogroll_probes_feeds_proposes_paused_and_imports_visited()
+    {
+        var store = new ExplorationStore(DbPath, _clock);
+        _ = store.RecordVisit(new RecordVisitRequest("https://danluu.com/a", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://danluu.com/b", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://dropped.example.com/1", Verdict: "dropped"));
+
+        // Default mode (no source flags) mines explored_urls.
+        Assert.Equal(0, await Run("explore", "discover", "--json"));
+        var exploredJson = JsonNode.Parse(_out.ToString())!;
+        Assert.Equal("explored", (string?)exploredJson["mode"]);
+        Assert.Single(exploredJson["candidates"]!.AsArray());
+        Assert.Equal("danluu.com", (string?)exploredJson["candidates"]![0]!["host"]);
+
+        // Text table mode.
+        Assert.Equal(0, await Run("explore", "discover", "--from-explored"));
+        Assert.Contains("danluu.com", _out.ToString(), StringComparison.Ordinal);
+
+        // Vault discovery + --probe-feeds + --propose + --import-visited.
+        var vaultDir = Path.Join(_temp.Path, "vault");
+        Directory.CreateDirectory(Path.Join(vaultDir, "Technical Blogs"));
+        await File.WriteAllTextAsync(
+            Path.Join(vaultDir, "Technical Blogs", "JVNS.md"),
+            """
+            ---
+            source: https://jvns.ca/blog/post-1/
+            ---
+            DNS notes.
+            """,
+            TestContext.Current.CancellationToken);
+
+        using var probeHandler = new StubHttpHandler((req, _) =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url == "https://jvns.ca/")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """<html><head><title>Julia Evans</title><link rel="alternate" type="application/atom+xml" href="/atom.xml"></head></html>""",
+                        Encoding.UTF8,
+                        "text/html"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, req.RequestUri),
+                });
+            }
+
+            if (url == "https://blogroll.example.org/list")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """<html><body><a href="https://rachelbythebay.com/w/">Rachel</a></body></html>""",
+                        Encoding.UTF8,
+                        "text/html"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, req.RequestUri),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using var http = new HttpClient(probeHandler);
+
+        Assert.Equal(0, await RunWithHttp(
+            http,
+            "explore", "discover",
+            "--vault", vaultDir,
+            "--probe-feeds",
+            "--propose",
+            "--max-propose", "3",
+            "--import-visited",
+            "--json"));
+        var vaultJson = JsonNode.Parse(_out.ToString())!;
+        Assert.Equal("vault", (string?)vaultJson["mode"]);
+        Assert.Equal("https://jvns.ca/atom.xml", (string?)vaultJson["candidates"]![0]!["feed_url"]);
+        Assert.Equal(1, (int?)vaultJson["stats"]!["feeds_detected"]);
+        Assert.Equal(1, (int?)vaultJson["stats"]!["proposed_count"]);
+        Assert.Equal(1, (int?)vaultJson["import_visited"]!["imported"]);
+
+        // Proposed source is persisted in paused (disabled) state.
+        var proposed = store.GetSource("jvns-ca");
+        Assert.NotNull(proposed);
+        Assert.False(proposed.Enabled);
+        Assert.Equal("feed", proposed.Kind);
+
+        // Blogroll URL mode.
+        Assert.Equal(0, await RunWithHttp(http, "explore", "discover", "--from-url", "https://blogroll.example.org/list", "--json"));
+        var urlJson = JsonNode.Parse(_out.ToString())!;
+        Assert.Equal("url", (string?)urlJson["mode"]);
+        Assert.Equal("rachelbythebay.com", (string?)urlJson["candidates"]![0]!["host"]);
+
+        // Validation errors exit 2.
+        Assert.Equal(2, await Run("explore", "discover", "--import-visited"));
+        Assert.Contains("--import-visited requires --vault", _err.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await Run("explore", "discover", "--vault", vaultDir, "--from-explored"));
+        Assert.Equal(2, await Run("explore", "discover", "--limit", "0"));
+        Assert.Equal(2, await Run("explore", "discover", "--max-propose", "0"));
+        Assert.Equal(2, await Run("explore", "discover", "--min-mentions", "0"));
+        Assert.Equal(2, await Run("explore", "discover", "--vault", Path.Join(_temp.Path, "does-not-exist")));
+    }
+
     private void WriteCatalog()
     {
         File.WriteAllText(CatalogPath, """

@@ -340,4 +340,56 @@ internal sealed class ExploreCommand(ICliHandler<ExploreCommand> handler)
         /// <summary>Runs peer sync.</summary>
         public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
     }
+
+    /// <summary><c>rig explore discover</c>.</summary>
+    [CliCommand(Name = "discover", Description = "Discover candidate exploration sources from an Obsidian vault, explored URLs, or a blogroll page.")]
+    internal sealed class DiscoverCommand(ICliHandler<DiscoverCommand> handler)
+    {
+        /// <summary>Local Obsidian vault root directory to scan.</summary>
+        [CliOption(Name = "--vault", Required = false, Description = "Scan a local Obsidian vault directory for recurring external hosts.")]
+        public string? VaultPath { get; set; }
+
+        /// <summary>Mine explored_urls in rig.db.</summary>
+        [CliOption(Name = "--from-explored", Required = false, Description = "Mine explored_urls in rig.db for recurring hosts (default when no source flag is passed).")]
+        public bool FromExplored { get; set; }
+
+        /// <summary>Mine external links from a blogroll or aggregator URL.</summary>
+        [CliOption(Name = "--from-url", Required = false, Description = "Fetch an HTML blogroll or aggregator page and rank external hosts.")]
+        public string? FromUrl { get; set; }
+
+        /// <summary>Minimum mentions per host.</summary>
+        [CliOption(Name = "--min-mentions", Required = false, Description = "Minimum mentions per host (default 2 for vault, 1 for explored/url).")]
+        public int? MinMentions { get; set; }
+
+        /// <summary>Maximum candidates to return.</summary>
+        [CliOption(Name = "--limit", Required = false, Description = "Maximum candidates to return (1-200, default 20).")]
+        public int Limit { get; set; } = 20;
+
+        /// <summary>Probe each returned candidate for RSS/Atom feeds.</summary>
+        [CliOption(Name = "--probe-feeds", Required = false, Description = "Probe each returned candidate for RSS or Atom feeds.")]
+        public bool ProbeFeeds { get; set; }
+
+        /// <summary>Insert top candidates into rig.db as paused (disabled) sources for human review.</summary>
+        [CliOption(Name = "--propose", Required = false, Description = "Insert up to --max-propose candidates into rig.db as paused (disabled) sources.")]
+        public bool Propose { get; set; }
+
+        /// <summary>Maximum candidates to insert when --propose is set.</summary>
+        [CliOption(Name = "--max-propose", Required = false, Description = "Maximum candidates to propose when --propose is set (1-100, default 5).")]
+        public int MaxPropose { get; set; } = 5;
+
+        /// <summary>Backfill vault frontmatter source: URLs into explored_urls (requires --vault).</summary>
+        [CliOption(Name = "--import-visited", Required = false, Description = "Requires --vault. Backfill vault frontmatter source: URLs into explored_urls without overwriting existing rows.")]
+        public bool ImportVisited { get; set; }
+
+        /// <summary>Include generic platform/noise hosts.</summary>
+        [CliOption(Name = "--include-platforms", Required = false, Description = "Include generic platform hosts (GitHub, X, YouTube, Medium, etc.).")]
+        public bool IncludePlatforms { get; set; }
+
+        /// <summary>Emit JSON output.</summary>
+        [CliOption(Name = "--json", Required = false, Description = "Emit discovery results as JSON.")]
+        public bool AsJson { get; set; }
+
+        /// <summary>Runs source discovery.</summary>
+        public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
+    }
 }

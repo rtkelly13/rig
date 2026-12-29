@@ -162,6 +162,7 @@
     {"Id": "cs:explore add","Capability": "explore add","Owner": "cs:explore add","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:explore check","Capability": "explore check","Owner": "cs:explore check","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:explore disable","Capability": "explore disable","Owner": "cs:explore disable","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:explore discover","Capability": "explore discover","Owner": "cs:explore discover","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:explore enable","Capability": "explore enable","Owner": "cs:explore enable","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:explore record","Capability": "explore record","Owner": "cs:explore record","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:explore remove","Capability": "explore remove","Owner": "cs:explore remove","Platforms": ["linux","macos","windows"],"AliasTo": null},

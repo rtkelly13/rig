@@ -37,6 +37,183 @@ public sealed class ExplorationStore
         ];
     }
 
+    /// <summary>Lists all exploration sources including tombstoned (<c>deleted_at IS NOT NULL</c>) rows.</summary>
+    public IReadOnlyList<ExplorationSource> ListAllSourcesIncludingDeleted()
+    {
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        return ReadSources(connection, includeDeleted: true, orderById: true);
+    }
+
+    /// <summary>Lists all tracked URLs in <c>explored_urls</c> without a row limit.</summary>
+    public IReadOnlyList<ExploredUrl> ListAllUrls()
+    {
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        return ReadAllUrls(connection);
+    }
+
+    /// <summary>
+    /// Inserts up to <paramref name="maxPropose"/> proposed sources in a disabled (paused) state for human review.
+    /// Strictly skips any proposal whose <c>id</c>, normalized <c>url</c>, or normalized host already exists in
+    /// <c>exploration_sources</c> (including tombstoned rows where <c>deleted_at IS NOT NULL</c>).
+    /// </summary>
+    public IReadOnlyList<string> ProposeSources(IReadOnlyList<ExplorationSourceInput> proposals, int maxPropose = 5)
+    {
+        ArgumentNullException.ThrowIfNull(proposals);
+        if (maxPropose is < 1 or > 100)
+        {
+            throw new ArgumentException("max_propose must be between 1 and 100.", nameof(maxPropose));
+        }
+
+        if (proposals.Count == 0)
+        {
+            return [];
+        }
+
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
+        var addedIds = new List<string>();
+
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var tx = connection.BeginTransaction(deferred: false);
+
+        var existingAll = ReadSources(connection, includeDeleted: true, orderById: true, tx: tx);
+        var knownIds = new HashSet<string>(StringComparer.Ordinal);
+        var knownUrls = new HashSet<string>(StringComparer.Ordinal);
+        var knownHosts = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var existing in existingAll)
+        {
+            knownIds.Add(existing.Id);
+            knownUrls.Add(existing.Url);
+            if (Uri.TryCreate(existing.Url, UriKind.Absolute, out var uri) && uri.Host.Length > 0)
+            {
+                knownHosts.Add(StripWww(uri.Host));
+            }
+        }
+
+        foreach (var entry in proposals)
+        {
+            if (addedIds.Count >= maxPropose)
+            {
+                break;
+            }
+
+            var name = entry.Name?.Trim() ?? string.Empty;
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            string normalizedUrl;
+            try
+            {
+                normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(entry.Url);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+
+            var host = StripWww(ExplorationVocabulary.ExtractHost(normalizedUrl));
+            var id = ExplorationVocabulary.NormalizeId(entry.Id, name);
+            if (knownIds.Contains(id) || knownUrls.Contains(normalizedUrl) || knownHosts.Contains(host))
+            {
+                continue;
+            }
+
+            var kind = ExplorationVocabulary.NormalizeKind(entry.Kind);
+            var cadence = ExplorationVocabulary.NormalizeCadence(entry.Cadence);
+            var cron = string.IsNullOrWhiteSpace(entry.ScheduleCron) ? null : CronSchedule.Parse(entry.ScheduleCron).Expression;
+            var timezone = ExplorationSchedule.NormalizeTimezone(entry.Timezone);
+            var priority = ExplorationVocabulary.NormalizePriority(entry.Priority);
+            var maxItems = ExplorationVocabulary.ValidateMaxItems(entry.MaxItems);
+
+            var row = new ExplorationSource(
+                Id: id,
+                Name: name,
+                Url: normalizedUrl,
+                Kind: kind,
+                Cadence: cadence,
+                ScheduleCron: cron,
+                Timezone: timezone,
+                Priority: priority,
+                MaxItems: maxItems,
+                Enabled: false,
+                Topics: entry.Topics?.Trim() ?? string.Empty,
+                Notes: entry.Notes?.Trim() ?? string.Empty,
+                LastCheckedAt: null,
+                NextCheckAt: null,
+                UpdatedAt: nowIso,
+                DeletedAt: null);
+            InsertSourceRow(connection, tx, row);
+
+            knownIds.Add(id);
+            knownUrls.Add(normalizedUrl);
+            knownHosts.Add(host);
+            addedIds.Add(id);
+        }
+
+        tx.Commit();
+        return addedIds;
+    }
+
+    /// <summary>
+    /// Inserts vault frontmatter <c>source:</c> URLs into <c>explored_urls</c> when absent, using
+    /// <c>recheck_policy = "once"</c>, <c>verdict = "saved"</c>, and <c>reason = "imported from vault"</c>.
+    /// Existing rows in <c>explored_urls</c> are never overwritten.
+    /// </summary>
+    public VaultVisitedImportResult ImportVisitedUrls(IReadOnlyList<VaultVisitedUrlEntry> entries, int notesScanned)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var nowIso = ExplorationSchedule.FormatUtc(_clock.GetUtcNow());
+        var imported = 0;
+        var skipped = 0;
+
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var tx = connection.BeginTransaction(deferred: false);
+
+        foreach (var entry in entries)
+        {
+            var normalized = ExplorationVocabulary.NormalizeHttpUrl(entry.NormalizedUrl);
+            var host = ExplorationVocabulary.ExtractHost(normalized);
+            var raw = string.IsNullOrWhiteSpace(entry.RawUrl) ? normalized : entry.RawUrl.Trim();
+            var notePath = string.IsNullOrWhiteSpace(entry.NotePath) ? null : entry.NotePath.Trim();
+
+            using var command = connection.CreateCommand();
+            command.Transaction = tx;
+            command.CommandText = """
+                INSERT OR IGNORE INTO explored_urls (
+                    normalized_url, raw_url, host, source_id, recheck_policy, next_check_at,
+                    first_seen_at, last_seen_at, visit_count, etag, content_hash, verdict, note_path, reason, updated_at
+                )
+                VALUES (
+                    $norm, $raw, $host, NULL, 'once', NULL,
+                    $now, $now, 1, NULL, NULL, 'saved', $note_path, 'imported from vault', $now
+                )
+                """;
+            command.Parameters.AddWithValue("$norm", normalized);
+            command.Parameters.AddWithValue("$raw", raw);
+            command.Parameters.AddWithValue("$host", host);
+            command.Parameters.AddWithValue("$note_path", (object?)notePath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$now", nowIso);
+            if (command.ExecuteNonQuery() > 0)
+            {
+                imported++;
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        tx.Commit();
+        return new VaultVisitedImportResult(notesScanned, entries.Count, imported, skipped);
+    }
+
+    private static string StripWww(string host)
+    {
+        var lower = host.Trim().ToLowerInvariant();
+        return lower.StartsWith("www.", StringComparison.Ordinal) ? lower[4..] : lower;
+    }
+
     /// <summary>Reads a single active source by its <paramref name="id"/>, or null if absent or tombstoned.</summary>
     public ExplorationSource? GetSource(string id)
     {

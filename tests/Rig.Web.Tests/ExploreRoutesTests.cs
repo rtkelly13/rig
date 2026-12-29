@@ -357,6 +357,120 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal(expected, RigWebHost.ParseBindHosts(input));
     }
 
+    [Fact]
+    public async Task Explore_discover_route_supports_explored_vault_url_propose_and_validates_inputs()
+    {
+        // Validation errors -> 400.
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"invalid"}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"vault"}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"vault","vault_path":"/definitely/missing/vault-dir-12345"}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"url"}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"url","url":"not-a-url"}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"explored","limit":0}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"explored","min_mentions":0}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/api/ops/explore/discover", """{"mode":"explored","max_propose":0}""")).StatusCode);
+
+        // Mode: explored.
+        var store = new ExplorationStore(DbPath);
+        _ = store.RecordVisit(new RecordVisitRequest("https://danluu.com/post-1", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://danluu.com/post-2", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://dropped.example.com/1", Verdict: "dropped"));
+
+        using var exploredResp = await PostAsync("/api/ops/explore/discover", """{"mode":"explored","limit":10}""");
+        Assert.Equal(HttpStatusCode.OK, exploredResp.StatusCode);
+        var exploredJson = JsonNode.Parse(await exploredResp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Single(exploredJson["candidates"]!.AsArray());
+        Assert.Equal("danluu.com", (string?)exploredJson["candidates"]![0]!["host"]);
+        Assert.Empty(exploredJson["proposed_ids"]!.AsArray());
+
+        // Mode: vault + propose (paused) + respects tombstones.
+        var vaultDir = Path.Join(_dir.Path, "vault");
+        Directory.CreateDirectory(Path.Join(vaultDir, "Technical Blogs"));
+        await File.WriteAllTextAsync(
+            Path.Join(vaultDir, "Technical Blogs", "JVNS.md"),
+            "---\nsource: https://jvns.ca/blog/a\n---\nGreat blog.",
+            Encoding.UTF8,
+            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Join(vaultDir, "Technical Blogs", "Tomb.md"),
+            "---\nsource: https://tomb.example.com/a\n---\nDeleted blog.",
+            Encoding.UTF8,
+            TestContext.Current.CancellationToken);
+        _ = store.UpsertSource(new ExplorationSourceInput("tomb-src", "Tomb", "https://tomb.example.com", "blog", "weekly"));
+        Assert.True(store.DeleteSource("tomb-src"));
+
+        var escapedVault = vaultDir.Replace("\\", "\\\\", StringComparison.Ordinal);
+        using var vaultResp = await PostAsync("/api/ops/explore/discover", $$"""{"mode":"vault","vault_path":"{{escapedVault}}","propose":true,"max_propose":5}""");
+        Assert.Equal(HttpStatusCode.OK, vaultResp.StatusCode);
+        var vaultJson = JsonNode.Parse(await vaultResp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Single(vaultJson["candidates"]!.AsArray());
+        Assert.Equal("jvns.ca", (string?)vaultJson["candidates"]![0]!["host"]);
+        Assert.Equal(["jvns-ca"], vaultJson["proposed_ids"]!.AsArray().Select(n => (string)n!).ToArray());
+        Assert.False(store.GetSource("jvns-ca")!.Enabled);
+
+        // Mode: url + probe_feeds using an injected fake HttpClient (no live network).
+        using var stubDir = new TempDir();
+        var stubRoot = Path.Join(stubDir.Path, "personal");
+        Directory.CreateDirectory(stubRoot);
+        Directory.CreateDirectory(Path.Join(stubDir.Path, "config"));
+        var stubRegistry = Path.Join(stubDir.Path, "config", "managed-projects.json");
+        await File.WriteAllTextAsync(stubRegistry, """{"projects":[]}""", Encoding.UTF8, TestContext.Current.CancellationToken);
+
+        using var stubHandler = new StubHttpHandler((req, _) =>
+        {
+            var uri = req.RequestUri!.AbsoluteUri;
+            if (uri == "https://blogroll.example.org/links")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""<html><body><a href="https://example-indie.dev/p1">Indie</a></body></html>""", Encoding.UTF8, "text/html"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, req.RequestUri),
+                });
+            }
+
+            if (uri == "https://example-indie.dev/")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""<html><head><title>Indie Dev</title><link rel="alternate" type="application/rss+xml" href="/rss.xml"></head></html>""", Encoding.UTF8, "text/html"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, req.RequestUri),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using var stubHttp = new HttpClient(stubHandler);
+        var stubSettings = new WebHostSettings(
+            "127.0.0.1",
+            0,
+            false,
+            Path.Join(stubDir.Path, "templates"),
+            Path.Join(stubDir.Path, "assets"),
+            Path.Join(stubDir.Path, "rig.db"),
+            stubRegistry,
+            stubDir.Path,
+            stubRoot,
+            Path.Join(stubDir.Path, "decisions.json"),
+            Path.Join(stubDir.Path, "queue.md"),
+            Path.Join(stubDir.Path, "traces"));
+        await using var stubHost = await RigWebHost.CreateAsync(
+            stubSettings,
+            routes: _ops,
+            cancellationToken: TestContext.Current.CancellationToken,
+            exploreHttp: stubHttp);
+        await stubHost.StartAsync(TestContext.Current.CancellationToken);
+        using var stubClient = new HttpClient { BaseAddress = stubHost.Address };
+        using var urlBody = Json("""{"mode":"url","url":"https://blogroll.example.org/links","probe_feeds":true}""");
+        using var urlResp = await stubClient.PostAsync(new Uri("/api/ops/explore/discover", UriKind.Relative), urlBody, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, urlResp.StatusCode);
+        var urlJson = JsonNode.Parse(await urlResp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Single(urlJson["candidates"]!.AsArray());
+        Assert.Equal("Indie Dev", (string?)urlJson["candidates"]![0]!["display_name"]);
+        Assert.Equal("https://example-indie.dev/rss.xml", (string?)urlJson["candidates"]![0]!["feed_url"]);
+        Assert.True((bool?)urlJson["candidates"]![0]!["feed_detected"]);
+        Assert.Equal(1, (int?)urlJson["stats"]!["feeds_detected"]);
+    }
+
     private static ByteArrayContent Json(string body)
     {
         var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
@@ -381,5 +495,11 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
 
         public Task<IReadOnlyList<QueueActivity>> ActivityAsync(QueueItem item, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<QueueActivity>>([]);
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request, cancellationToken);
     }
 }

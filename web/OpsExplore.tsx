@@ -15,6 +15,9 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   opsApi,
+  type ExploreDiscoveryCandidateView,
+  type ExploreDiscoveryMode,
+  type ExploreDiscoveryStatsView,
   type ExploredUrlView,
   type ExploreSourcePayload,
   type ExploreSourceView,
@@ -57,6 +60,12 @@ const POLICY_OPTIONS = [
 ];
 
 const POLICY_FILTER_OPTIONS = [{ value: 'all', label: 'All policies' }, ...POLICY_OPTIONS];
+
+const DISCOVER_MODE_OPTIONS = [
+  { value: 'explored', label: 'Explored URLs' },
+  { value: 'vault', label: 'Vault folder' },
+  { value: 'url', label: 'Blogroll URL' },
+];
 
 interface SourceFormState {
   id: string;
@@ -125,6 +134,16 @@ function ExplorePage() {
   const [pendingDelete, setPendingDelete] = useState<ExploreSourceView | null>(null);
   const [peerInput, setPeerInput] = useState('');
   const [peerDirty, setPeerDirty] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [discoverMode, setDiscoverMode] = useState<ExploreDiscoveryMode>('explored');
+  const [discoverVaultPath, setDiscoverVaultPath] = useState('');
+  const [discoverUrl, setDiscoverUrl] = useState('');
+  const [discoverProbeFeeds, setDiscoverProbeFeeds] = useState(true);
+  const [discoveredCandidates, setDiscoveredCandidates] = useState<ExploreDiscoveryCandidateView[]>(
+    [],
+  );
+  const [discoverStats, setDiscoverStats] = useState<ExploreDiscoveryStatsView | null>(null);
+  const [hasDiscovered, setHasDiscovered] = useState(false);
 
   const state = usePolledResource(
     () =>
@@ -427,6 +446,73 @@ function ExplorePage() {
       .finally(() => setBusy(null));
   };
 
+  const handleDiscover = () => {
+    setBusy('discover');
+    opsApi
+      .discoverExploreSources({
+        mode: discoverMode,
+        vault_path: discoverMode === 'vault' ? discoverVaultPath.trim() : undefined,
+        url: discoverMode === 'url' ? discoverUrl.trim() : undefined,
+        probe_feeds: discoverProbeFeeds,
+      })
+      .then((result) => {
+        setDiscoveredCandidates(result.candidates);
+        setDiscoverStats(result.stats);
+        setHasDiscovered(true);
+        toast.show({
+          title: `Discovered ${result.candidates.length} candidate(s)`,
+          description:
+            result.stats.feeds_detected > 0
+              ? `${result.stats.feeds_detected} RSS/Atom feed(s) detected.`
+              : `Scanned ${result.stats.scanned_items} item(s).`,
+          intent: 'success',
+        });
+      })
+      .catch((reason: unknown) =>
+        toast.show({
+          title: 'Discovery failed',
+          description: reason instanceof Error ? reason.message : String(reason),
+          intent: 'danger',
+        }),
+      )
+      .finally(() => setBusy(null));
+  };
+
+  const handleAddCandidate = (candidate: ExploreDiscoveryCandidateView, enabled: boolean) => {
+    setBusy(`discover-add:${candidate.host}`);
+    const payload: ExploreSourcePayload = {
+      name: candidate.display_name || candidate.host,
+      url: candidate.feed_detected && candidate.feed_url ? candidate.feed_url : candidate.candidate_url,
+      kind: candidate.feed_detected ? 'feed' : 'blog',
+      cadence: 'weekly',
+      priority: 'normal',
+      enabled,
+      topics: candidate.topics.join(','),
+      notes: candidate.rationale,
+    };
+    opsApi
+      .saveExploreSource(payload)
+      .then((saved) => {
+        setDiscoveredCandidates((current) =>
+          current.filter((item) => item.host !== candidate.host),
+        );
+        toast.show({
+          title: enabled ? `Added ${saved.name} (active)` : `Added ${saved.name} (paused)`,
+          description: saved.url,
+          intent: 'success',
+        });
+        state.reload();
+      })
+      .catch((reason: unknown) =>
+        toast.show({
+          title: `Could not add ${candidate.display_name || candidate.host}`,
+          description: reason instanceof Error ? reason.message : String(reason),
+          intent: 'danger',
+        }),
+      )
+      .finally(() => setBusy(null));
+  };
+
   return (
     <OpsPage
       title="Explore"
@@ -551,7 +637,7 @@ function ExplorePage() {
                       ['all', `All (${sources.length})`],
                       ['active', `Active (${snapshot.stats.active_sources})`],
                       ['due', `Due now (${snapshot.stats.due_sources})`],
-                      ['disabled', `Deactivated (${snapshot.stats.disabled_sources})`],
+                      ['disabled', `Paused / Proposed (${snapshot.stats.disabled_sources})`],
                     ] as [SourceFilter, string][]
                   ).map(([key, label]) => (
                     <Button
@@ -564,6 +650,14 @@ function ExplorePage() {
                     </Button>
                   ))}
                 </div>
+                <Button
+                  size="sm"
+                  variant={discoverOpen ? 'primary' : 'secondary'}
+                  onClick={() => setDiscoverOpen((open) => !open)}
+                  disabled={busy !== null}
+                >
+                  Discover sources
+                </Button>
                 <Button size="sm" variant="primary" onClick={openAdd} disabled={busy !== null}>
                   Add website
                 </Button>
@@ -571,6 +665,167 @@ function ExplorePage() {
                   Seed defaults
                 </Button>
               </Toolbar>
+
+              {discoverOpen ? (
+                <Card className="p-4">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-semibold">Discover sources</h2>
+                      <p className="text-caption text-content-muted">
+                        Mine explored URLs, an Obsidian vault folder, or a blogroll page for new
+                        sources. Existing and tombstoned sources are excluded automatically.
+                      </p>
+                    </div>
+                    <Button size="sm" variant="tertiary" onClick={() => setDiscoverOpen(false)}>
+                      Hide
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="w-48">
+                      <Select
+                        label="Discovery mode"
+                        options={DISCOVER_MODE_OPTIONS}
+                        value={discoverMode}
+                        onValueChange={(value) => setDiscoverMode(value as ExploreDiscoveryMode)}
+                      />
+                    </div>
+                    {discoverMode === 'vault' ? (
+                      <div className="min-w-64 grow">
+                        <Input
+                          label="Vault folder path"
+                          placeholder="/path/to/obsidian-vault"
+                          value={discoverVaultPath}
+                          onChange={(event) => setDiscoverVaultPath(event.target.value)}
+                        />
+                      </div>
+                    ) : null}
+                    {discoverMode === 'url' ? (
+                      <div className="min-w-64 grow">
+                        <Input
+                          label="Blogroll URL"
+                          placeholder="https://example.com/blogroll"
+                          value={discoverUrl}
+                          onChange={(event) => setDiscoverUrl(event.target.value)}
+                        />
+                      </div>
+                    ) : null}
+                    <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={discoverProbeFeeds}
+                        onChange={(event) => setDiscoverProbeFeeds(event.target.checked)}
+                      />
+                      Probe RSS feeds
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={handleDiscover}
+                      disabled={
+                        busy !== null ||
+                        (discoverMode === 'vault' && !discoverVaultPath.trim()) ||
+                        (discoverMode === 'url' && !discoverUrl.trim())
+                      }
+                    >
+                      {busy === 'discover' ? 'Discovering…' : 'Discover'}
+                    </Button>
+                  </div>
+
+                  {hasDiscovered ? (
+                    <div className="mt-4 flex flex-col gap-3">
+                      {discoverStats ? (
+                        <div className="flex flex-wrap items-center gap-2 text-caption text-content-muted">
+                          <Badge accent="secondary">
+                            {discoveredCandidates.length} candidate(s)
+                          </Badge>
+                          <span>Scanned {discoverStats.scanned_items} item(s)</span>
+                          {discoverStats.feeds_detected > 0 ? (
+                            <span>· {discoverStats.feeds_detected} feed(s) detected</span>
+                          ) : null}
+                          {discoverStats.excluded_existing > 0 ? (
+                            <span>· {discoverStats.excluded_existing} already tracked/tombstoned</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {discoveredCandidates.length === 0 ? (
+                        <EmptyState
+                          title="No new candidate sources found"
+                          description="Every discovered host is already configured, tombstoned, or filtered as a generic platform."
+                        />
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {discoveredCandidates.map((candidate) => (
+                            <div
+                              key={candidate.host}
+                              className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-border-subtle p-3"
+                            >
+                              <div className="flex min-w-64 flex-1 flex-col gap-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold">{candidate.display_name}</span>
+                                  <span className="font-mono text-caption text-content-muted">
+                                    {candidate.host}
+                                  </span>
+                                  <Badge accent="quiet">
+                                    {candidate.mentions} mention(s) · score {candidate.score}
+                                  </Badge>
+                                  {candidate.feed_detected && candidate.feed_url ? (
+                                    <Badge accent="success">RSS/Atom feed</Badge>
+                                  ) : (
+                                    <Badge accent="secondary">{candidate.kind}</Badge>
+                                  )}
+                                </div>
+                                <a
+                                  href={candidate.feed_url ?? candidate.candidate_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="font-mono text-caption text-content-secondary break-all"
+                                >
+                                  {candidate.feed_url ?? candidate.candidate_url}
+                                </a>
+                                {candidate.topics.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {candidate.topics.map((topic) => (
+                                      <Badge key={topic} accent="quiet">
+                                        {topic}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                ) : null}
+                                {candidate.sample_notes.length > 0 ? (
+                                  <span className="text-caption text-content-muted">
+                                    Samples: {candidate.sample_notes.join(', ')}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  aria-label={`Add active ${candidate.display_name}`}
+                                  onClick={() => handleAddCandidate(candidate, true)}
+                                  disabled={busy !== null}
+                                >
+                                  Add active
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  aria-label={`Add paused ${candidate.display_name}`}
+                                  onClick={() => handleAddCandidate(candidate, false)}
+                                  disabled={busy !== null}
+                                >
+                                  Add paused
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </Card>
+              ) : null}
 
               {formOpen ? (
                 <Card className="p-4">
@@ -762,13 +1017,18 @@ function ExplorePage() {
                       header: 'Status',
                       accessor: (source) => (
                         <div className="flex flex-col gap-1">
-                          <Badge
-                            accent={
-                              !source.enabled ? 'quiet' : source.is_due ? 'warning' : 'success'
-                            }
-                          >
-                            {!source.enabled ? 'paused' : source.is_due ? 'due now' : 'scheduled'}
-                          </Badge>
+                          <span className="flex flex-wrap gap-1">
+                            <Badge
+                              accent={
+                                !source.enabled ? 'quiet' : source.is_due ? 'warning' : 'success'
+                              }
+                            >
+                              {!source.enabled ? 'paused' : source.is_due ? 'due now' : 'scheduled'}
+                            </Badge>
+                            {!source.enabled && source.notes.startsWith('Proposed by factory:') ? (
+                              <Badge accent="info">proposed</Badge>
+                            ) : null}
+                          </span>
                           <span className="text-caption text-content-muted">
                             Last: {source.last_checked_at ? ago(source.last_checked_at) : 'never'}
                           </span>
@@ -910,7 +1170,7 @@ function ExplorePage() {
                           {item.verdict ? (
                             <Badge
                               accent={
-                                item.verdict === 'kept'
+                                item.verdict === 'kept' || item.verdict === 'saved'
                                   ? 'success'
                                   : item.verdict === 'dropped'
                                     ? 'quiet'
