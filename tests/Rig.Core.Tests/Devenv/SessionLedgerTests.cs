@@ -91,15 +91,15 @@ public sealed class SessionLedgerTests : IDisposable
         var wired = new JsonObject();
         _ = SessionLedger.Merge(wired, SessionLedger.Command(HookPath));
 
-        Assert.Equal(LedgerHookState.NotWired, SessionLedger.State([], HookPath));
-        Assert.Equal(LedgerHookState.NotWired, SessionLedger.State(Settings("""{"hooks":[]}"""), HookPath));
-        Assert.Equal(LedgerHookState.ScriptMissing, SessionLedger.State(wired, HookPath));
+        Assert.Equal(HookScriptState.NotWired, SessionLedger.State([], HookPath));
+        Assert.Equal(HookScriptState.NotWired, SessionLedger.State(Settings("""{"hooks":[]}"""), HookPath));
+        Assert.Equal(HookScriptState.ScriptMissing, SessionLedger.State(wired, HookPath));
 
         File.WriteAllText(_dir.File(".claude/hooks/session-ledger.mjs"), "// an older script\n");
-        Assert.Equal(LedgerHookState.ScriptOutdated, SessionLedger.State(wired, HookPath));
+        Assert.Equal(HookScriptState.ScriptOutdated, SessionLedger.State(wired, HookPath));
 
         SessionLedger.InstallScript(HookPath);
-        Assert.Equal(LedgerHookState.Current, SessionLedger.State(wired, HookPath));
+        Assert.Equal(HookScriptState.Current, SessionLedger.State(wired, HookPath));
     }
 
     [Fact]
@@ -126,10 +126,10 @@ public sealed class SessionLedgerTests : IDisposable
     public void A_missing_script_is_not_current() => Assert.False(SessionLedger.ScriptCurrent(HookPath));
 
     [Theory]
-    [InlineData(LedgerHookState.Current, "installed")]
-    [InlineData(LedgerHookState.NotWired, "not wired in settings.json")]
-    [InlineData(LedgerHookState.ScriptMissing, "script missing")]
-    [InlineData(LedgerHookState.ScriptOutdated, "script out of date")]
-    public void States_are_described_as_doctor_printed_them(LedgerHookState state, string text) =>
+    [InlineData(HookScriptState.Current, "installed")]
+    [InlineData(HookScriptState.NotWired, "not wired in settings.json")]
+    [InlineData(HookScriptState.ScriptMissing, "script missing")]
+    [InlineData(HookScriptState.ScriptOutdated, "script out of date")]
+    public void States_are_described_as_doctor_printed_them(HookScriptState state, string text) =>
         Assert.Equal(text, state.Describe());
 }

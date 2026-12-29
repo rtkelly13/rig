@@ -21,10 +21,14 @@
   <ItemGroup>
     <!-- The Claude Code SessionEnd hook devenv installs (Devenv/SessionLedger.cs). -->
     <EmbeddedResource Include="Devenv/session-ledger.mjs" LogicalName="Rig.Core.Devenv.session-ledger.mjs" />
+    <!-- The pre-tool-call build gate hook devenv installs (Devenv/BuildGateHook.cs). -->
+    <EmbeddedResource Include="Devenv/build-gate.mjs" LogicalName="Rig.Core.Devenv.build-gate.mjs" />
+    <EmbeddedResource Include="Devenv/build-gate-opencode.js" LogicalName="Rig.Core.Devenv.build-gate-opencode.js" />
     <EmbeddedResource Include="Devenv/gh-scopes.json" LogicalName="Rig.Core.Devenv.gh-scopes.json" />
     <EmbeddedResource Include="Devenv/dev-tools.json" LogicalName="Rig.Core.Devenv.dev-tools.json" />
     <EmbeddedResource Include="../../config/chrome-site-groups.json" LogicalName="Rig.Core.Chrome.chrome-site-groups.json" />
     <EmbeddedResource Include="../../config/memory.json" LogicalName="Rig.Core.Memory.memory.json" />
+    <EmbeddedResource Include="../../config/build-gate.json" LogicalName="Rig.Core.Memory.build-gate.json" />
     <!-- The estate router template `workspace sync` writes as the personal folder's AGENTS.md (Workspace/EstateSync.cs). -->
     <EmbeddedResource Include="Workspace/root-agents-md.md" LogicalName="Rig.Core.Workspace.root-agents-md.md" />
     <!-- The community health files `repo-governance sync-templates` writes (Governance/OssTemplates.cs). -->

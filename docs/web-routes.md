@@ -34,6 +34,8 @@ the routes are deleted.
 | GET | `/static/...` | files under `src/Rig.Web/templates` | C# `Rig.Web.FrontendRoutes` |
 | GET | `/media/assets/...` | read-only brand assets | C# `Rig.Web.FrontendRoutes` |
 | POST | `/api/db/backup` | `{status, backup_file}` | C# `Rig.Web.HostRoutes` |
+| POST | `/api/gate/build` | `{verdict, reason, running, starting, slots, queued}` for `{ticket, session, command}`; `verdict` is `pass`, `granted` or `wait`. JSON only (415 otherwise), 400 for a body that is not a request, no CORS | C# `Rig.Web.GateRoutes` |
+| GET | `/api/gate` | the same shape: what holds the build slots now | C# `Rig.Web.GateRoutes` |
 | GET | `/api/triage` | `{entries, queue_path, skipped}`; `skipped` is always empty here | C# `Rig.Web.TriageRoutes` |
 | POST | `/api/triage/refresh` | the queue again; `skipped` lists repositories the refresh found missing on GitHub | C# `Rig.Web.TriageRoutes` |
 | POST | `/api/triage/watch`, `/api/triage/interact` | the queue again; 404 `{error}` when the item's repository no longer resolves on GitHub | C# `Rig.Web.TriageRoutes` |
