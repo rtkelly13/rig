@@ -507,6 +507,102 @@ public sealed class ExplorationDiscoveryTests : IDisposable
             discovery.ProbeFeedAsync("https://direct-feed.example.com", cts.Token));
     }
 
+    [Fact]
+    public async Task Discovery_covers_branch_edge_cases_for_html_yaml_titles_subdomains_and_store_guards()
+    {
+        var vaultRoot = Path.Join(_temp.Path, "vault-branches");
+        Directory.CreateDirectory(vaultRoot);
+
+        // BOM prefix, single-quoted scalar, non-hub type, indented line, comment, 4 sample notes for one host,
+        // blog.subdomain host + single-char host label.
+        WriteNote(vaultRoot, "Resources/A/Note1.md", "\uFEFF---\ntype: article\n  indented: ignored\n# comment\nsource: 'https://blog.rust-lang.org/1'\n---\nhttps://a.example.com/1");
+        WriteNote(vaultRoot, "Resources/A/Note2.md", "---\nkind: hub\nsource:\n  - \"\"\n  - 'https://blog.rust-lang.org/2'\n---\nhttps://a.example.com/2");
+        WriteNote(vaultRoot, "Resources/A/Note3.md", "---\nsource: [\"\", 'https://blog.rust-lang.org/3']\n---\nhttps://a.example.com/3");
+        WriteNote(vaultRoot, "Resources/A/Note4.md", "---\nsource: https://blog.rust-lang.org/4\n---\nhttps://a.example.com/4");
+        WriteNote(vaultRoot, "Resources/Hub.md", "https://hub-title.example.com/1 https://hub-title.example.com/2");
+
+        var store = new ExplorationStore(DbPath, _clock);
+        var vaultResult = ExplorationDiscovery.DiscoverFromVault(vaultRoot, store);
+        var rust = vaultResult.Candidates.Single(c => c.Host == "blog.rust-lang.org");
+        Assert.Equal("Rust Lang blog", rust.DisplayName);
+        Assert.Equal(3, rust.SampleNotes.Count);
+        Assert.Contains(vaultResult.Candidates, c => c.Host == "a.example.com" && c.DisplayName == "A");
+        Assert.Contains(vaultResult.Candidates, c => c.Host == "hub-title.example.com");
+
+        // 4 explored URLs on one host caps SampleNotes at 3.
+        for (var i = 1; i <= 4; i++)
+        {
+            _ = store.RecordVisit(new RecordVisitRequest($"https://many.example.com/p{i}", Verdict: "kept"));
+        }
+
+        var explored = ExplorationDiscovery.DiscoverFromExplored(store);
+        Assert.Equal(3, explored.Candidates.Single(c => c.Host == "many.example.com").SampleNotes.Count);
+
+        // Option validation branches.
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.DiscoverFromExplored(store, new ExplorationDiscoveryOptions(MinMentions: 0)));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.DiscoverFromExplored(store, new ExplorationDiscoveryOptions(Limit: 0)));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.DiscoverFromExplored(store, new ExplorationDiscoveryOptions(Limit: 201)));
+
+        // Store ProposeSources guards: invalid maxPropose, empty list, blank name, invalid URL, blank DisplayName.
+        Assert.Throws<ArgumentException>(() => store.ProposeSources([], maxPropose: 0));
+        Assert.Empty(store.ProposeSources([]));
+        Assert.Empty(store.ProposeSources([
+            new ExplorationSourceInput(null, "  ", "https://blank-name.example.com", "blog", "weekly"),
+            new ExplorationSourceInput(null, "Bad Url", "not-a-url", "blog", "weekly"),
+        ]));
+        var proposedBlankDisplay = ExplorationDiscovery.ProposeCandidates(
+            store,
+            [new DiscoveryCandidate("clean.example.com", "", "https://clean.example.com", "blog", 2, 4, [], [], "vault", "test")]);
+        Assert.Equal(["clean-example-com"], proposedBlankDisplay);
+
+        // Blogroll with empty anchor text, duplicate URLs, single-quoted href, unquoted <link> attributes,
+        // whitespace-only <title>, and >2048 char feed XML.
+        var bigPadding = new string(' ', 2200);
+        using var handler = new StubHttpHandler((req, _) =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            return Task.FromResult(url switch
+            {
+                "https://roll.example.org/" => HtmlResponse(
+                    """
+                    <html><body>
+                      <a href='https://dup.example.com/p1'></a>
+                      <a href="https://dup.example.com/p1">Same link again</a>
+                      <a href="https://dup.example.com/p2">Second</a>
+                      <a href="https://dup.example.com/p3">Third</a>
+                      <a href="https://dup.example.com/p4">Fourth</a>
+                    </body></html>
+                    """,
+                    req.RequestUri),
+                "https://unquoted.example.com/" => HtmlResponse(
+                    "<html><head><title>   </title><link rel=alternate type='application/rss+xml' href=/rss.xml></head></html>",
+                    req.RequestUri),
+                "https://bigxml.example.com/" => XmlResponse(
+                    $"<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>   </title><description>{bigPadding}</description></channel></rss>",
+                    "text/xml",
+                    req.RequestUri),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            });
+        });
+        using var http = new HttpClient(handler);
+        var discovery = new ExplorationDiscovery(http);
+
+        var rollResult = await discovery.DiscoverFromUrlAsync("https://roll.example.org/", store, cancellationToken: TestContext.Current.CancellationToken);
+        var dup = Assert.Single(rollResult.Candidates);
+        Assert.Equal("dup.example.com", dup.Host);
+        Assert.Equal(5, dup.Mentions);
+        Assert.Equal(3, dup.SampleNotes.Count);
+
+        var unquotedProbe = await discovery.ProbeFeedAsync("https://unquoted.example.com/", TestContext.Current.CancellationToken);
+        Assert.True(unquotedProbe.FeedDetected);
+        Assert.Equal("https://unquoted.example.com/rss.xml", unquotedProbe.FeedUrl);
+        Assert.Equal("Unquoted", unquotedProbe.DisplayName);
+
+        var bigXmlProbe = await discovery.ProbeFeedAsync("https://bigxml.example.com/", TestContext.Current.CancellationToken);
+        Assert.True(bigXmlProbe.FeedDetected);
+        Assert.Equal("Bigxml", bigXmlProbe.DisplayName);
+    }
+
     private static void WriteNote(string root, string relativePath, string content)
     {
         var full = Path.Join(root, relativePath);
