@@ -44,6 +44,8 @@ the routes are deleted.
 | GET | `/api/ops/telemetry/status`, `/api/ops/telemetry/traces` | trace store status and recent traces | C# `Rig.Web.TelemetryRoutes` |
 | GET | `/api/ops/jobs`, `/api/ops/runs`, `/api/ops/runs/<job>/<run>/output` | scheduled jobs, their runs and run output | C# `Rig.Web.JobsRoutes` |
 | POST | `/api/ops/jobs/run` | starts a job | C# `Rig.Web.JobsRoutes` |
+| GET | `/api/ops/explore` | `{sources, urls, stats}` for configured exploration websites and visited URLs | C# `Rig.Web.ExploreRoutes` |
+| POST | `/api/ops/explore/sources`, `/sources/toggle`, `/sources/reset-due`, `/sources/delete`, `/sources/seed`, `/urls/policy` | manage exploration websites, schedules, defaults and per-URL recheck policies | C# `Rig.Web.ExploreRoutes` |
 
 ## Adding a route
 

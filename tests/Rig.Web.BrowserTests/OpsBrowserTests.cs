@@ -44,8 +44,24 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
          "scanning": false, "error": ""}
         """;
 
+    private const string Explore = """
+        {"sources": [
+           {"id": "hacker-news", "name": "Hacker News", "url": "https://news.ycombinator.com", "kind": "feed", "cadence": "daily",
+            "schedule_cron": "0 8 * * *", "timezone": "Europe/London", "priority": "high", "max_items": 15, "enabled": true, "is_due": true,
+            "topics": "engineering,ai", "notes": "Front page", "last_checked_at": null, "next_check_at": null, "updated_at": "2026-11-05T08:00:00+00:00"}
+         ],
+         "urls": [
+           {"normalized_url": "https://news.ycombinator.com", "raw_url": "https://news.ycombinator.com/", "host": "news.ycombinator.com",
+            "source_id": "hacker-news", "recheck_policy": "daily", "next_check_at": "2026-11-06T08:00:00+00:00",
+            "first_seen_at": "2026-11-01T08:00:00+00:00", "last_seen_at": "2026-11-05T08:00:00+00:00", "visit_count": 3,
+            "etag": null, "content_hash": null, "verdict": "feed", "note_path": null, "reason": "daily scan"}
+         ],
+         "stats": {"active_sources": 1, "due_sources": 1, "disabled_sources": 0, "tracked_urls": 1, "due_urls": 0, "next_scheduled_check": null}}
+        """;
+
     private readonly List<string[]> _applied = [];
     private readonly List<string?> _started = [];
+    private readonly List<(string Id, bool Enabled)> _exploreToggled = [];
 
     /// <inheritdoc />
     public override async ValueTask InitializeAsync()
@@ -66,6 +82,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             ("**/api/ops/runs/*/*/output", """{"job": "sync", "run_id": "r2", "output": "fatal: remote hung up"}"""),
             ("**/api/ops/runs?*", Runs),
             ("**/api/ops/runs", Runs),
+            ("**/api/ops/explore?*", Explore),
+            ("**/api/ops/explore", Explore),
         };
         foreach (var (pattern, json) in answers)
         {
@@ -84,6 +102,18 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             var job = (string?)JsonNode.Parse(route.Request.PostData ?? "{}")!["job"];
             _started.Add(job);
             await route.FulfillAsync(new() { Body = new JsonObject { ["job"] = job, ["pid"] = 4242 }.ToJsonString(), ContentType = "application/json" });
+        });
+        await Page.RouteAsync("**/api/ops/explore/sources/toggle", async route =>
+        {
+            var body = JsonNode.Parse(route.Request.PostData ?? "{}")!;
+            var id = (string)body["id"]!;
+            var enabled = (bool)body["enabled"]!;
+            _exploreToggled.Add((id, enabled));
+            await route.FulfillAsync(new()
+            {
+                Body = $$"""{"id":"{{id}}","name":"Hacker News","url":"https://news.ycombinator.com","kind":"feed","cadence":"daily","schedule_cron":"0 8 * * *","timezone":"Europe/London","priority":"high","max_items":15,"enabled":{{(enabled ? "true" : "false")}},"is_due":false,"topics":"engineering,ai","notes":"Front page","last_checked_at":null,"next_check_at":null,"updated_at":"2026-11-05T08:00:00+00:00"}""",
+                ContentType = "application/json",
+            });
         });
     }
 
@@ -162,5 +192,18 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Page.Button("Run sync now", exact: false).ClickAsync();
         await Expect(Page.Text("Started sync")).ToBeVisibleAsync();
         Assert.Equal([null, "sync"], _started);
+    }
+
+    [Fact]
+    public async Task Explore_lists_websites_and_toggles_activation()
+    {
+        await Page.GotoAsync($"{Origin}/ops/explore");
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Explore", Level = 1 })).ToBeVisibleAsync();
+        await Expect(Page).ToHaveTitleAsync("Rig / Operations / Explore");
+        await Expect(Page.Text("Hacker News")).ToBeVisibleAsync();
+        await Expect(Page.Text("0 8 * * *")).ToBeVisibleAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Deactivate Hacker News" }).ClickAsync();
+        await Expect(Page.Text("Deactivated Hacker News")).ToBeVisibleAsync();
+        Assert.Equal([("hacker-news", false)], _exploreToggled);
     }
 }

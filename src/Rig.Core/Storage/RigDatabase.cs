@@ -131,6 +131,44 @@ public static class RigDatabase
                 value TEXT NOT NULL
             );
             """),
+        new(9, "009_exploration", """
+            CREATE TABLE IF NOT EXISTS exploration_sources (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                cadence TEXT NOT NULL,
+                schedule_cron TEXT,
+                timezone TEXT NOT NULL DEFAULT 'Europe/London',
+                priority TEXT NOT NULL DEFAULT 'normal',
+                max_items INTEGER NOT NULL DEFAULT 10,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                topics TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                last_checked_at TEXT,
+                next_check_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_exploration_sources_due ON exploration_sources(enabled, next_check_at);
+            CREATE TABLE IF NOT EXISTS explored_urls (
+                normalized_url TEXT PRIMARY KEY,
+                raw_url TEXT NOT NULL,
+                host TEXT NOT NULL,
+                source_id TEXT,
+                recheck_policy TEXT NOT NULL DEFAULT 'once',
+                next_check_at TEXT,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                visit_count INTEGER NOT NULL DEFAULT 1,
+                etag TEXT,
+                content_hash TEXT,
+                verdict TEXT,
+                note_path TEXT,
+                reason TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_explored_urls_due ON explored_urls(recheck_policy, next_check_at);
+            CREATE INDEX IF NOT EXISTS idx_explored_urls_host ON explored_urls(host);
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

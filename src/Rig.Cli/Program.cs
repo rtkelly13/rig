@@ -7,6 +7,7 @@ using Rig.Cli.Chrome;
 using Rig.Cli.Desktop;
 using Rig.Cli.Devenv;
 using Rig.Cli.Estate;
+using Rig.Cli.Exploration;
 using Rig.Cli.Factory;
 using Rig.Cli.Flags;
 using Rig.Cli.Forwarding;
@@ -33,6 +34,7 @@ using Rig.Core.Browser;
 using Rig.Core.Chrome.Extension;
 using Rig.Core.Devenv;
 using Rig.Core.Estate;
+using Rig.Core.Exploration;
 using Rig.Core.Flags;
 using Rig.Core.Jobs;
 using Rig.Core.Layout;
@@ -237,6 +239,19 @@ internal static class Program
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
                 () => FlagsHandler.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
+                () => ExploreHandler.Build(
+                    new ExploreHost(
+                        Path.Join(AppData.Current(), "rig.db"),
+                        layout.Config("exploration-sources.json"),
+                        () =>
+                        {
+                            var vaultRoot = VaultPath.Resolve(Environment.GetEnvironmentVariable, home, layout.Personal);
+                            var index = VaultUrlIndex.Read(vaultRoot);
+                            return new ExplorationVaultContext(index.SavedUrls, index.StarredUrls);
+                        },
+                        TimeProvider.System),
+                    Console.Out,
+                    Console.Error),
                 () => Rig.Cli.Memory.MemoryHandler.Build(
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
