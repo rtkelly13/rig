@@ -24,6 +24,18 @@ public sealed class ExplorationScheduleTests
         Assert.Equal(
             new DateTimeOffset(2026, 6, 19, 9, 0, 0, TimeSpan.Zero),
             weekdays.NextAfter(new DateTimeOffset(2026, 6, 19, 8, 59, 0, TimeSpan.Zero), utc));
+
+        // Stepped wildcard `*/1` preserves wildcard semantics so `0 9 */1 * 1-5` stays weekdays-only.
+        var steppedWildcard = CronSchedule.Parse("0 9 */1 * 1-5");
+        Assert.Equal(
+            new DateTimeOffset(2026, 6, 22, 9, 0, 0, TimeSpan.Zero),
+            steppedWildcard.NextAfter(new DateTimeOffset(2026, 6, 19, 9, 0, 0, TimeSpan.Zero), utc));
+
+        // Non-trivial step `*/2` is restricted, so Vixie OR applies against DOW `1-5` (Saturday June 20 is even DOM? 1,3,5,...,19,21 -> Sunday June 21 matches `*/2`).
+        var steppedOdd = CronSchedule.Parse("0 9 */2 * 1-5");
+        Assert.Equal(
+            new DateTimeOffset(2026, 6, 21, 9, 0, 0, TimeSpan.Zero),
+            steppedOdd.NextAfter(new DateTimeOffset(2026, 6, 19, 9, 0, 0, TimeSpan.Zero), utc));
     }
 
     [Fact]
@@ -103,6 +115,39 @@ public sealed class ExplorationScheduleTests
         var ambiguousLocal = new DateTime(2026, 10, 25, 1, 30, 0, DateTimeKind.Unspecified);
         var resolvedAmbiguous = ExplorationSchedule.LocalToUtc(ambiguousLocal, london);
         Assert.Equal(new DateTimeOffset(2026, 10, 25, 0, 30, 0, TimeSpan.Zero), resolvedAmbiguous);
+
+        // Fall-back repeated hour in Europe/London on 2026-10-25 (00:00Z = 01:00 BST; 01:00Z = 01:00 GMT).
+        // Both occurrences are evaluated in true UTC order without skipping the second 01:00..01:59 hour.
+        var everyMinute = CronSchedule.Parse("* * * * *");
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 1, 0, 0, TimeSpan.Zero),
+            everyMinute.NextAfter(new DateTimeOffset(2026, 10, 25, 0, 59, 0, TimeSpan.Zero), london));
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 1, 1, 0, TimeSpan.Zero),
+            everyMinute.NextAfter(new DateTimeOffset(2026, 10, 25, 1, 0, 0, TimeSpan.Zero), london));
+
+        var fallBackPair = CronSchedule.Parse("0,45 1 * * *");
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 0, 45, 0, TimeSpan.Zero),
+            fallBackPair.NextAfter(new DateTimeOffset(2026, 10, 25, 0, 30, 0, TimeSpan.Zero), london));
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 1, 0, 0, TimeSpan.Zero),
+            fallBackPair.NextAfter(new DateTimeOffset(2026, 10, 25, 0, 45, 0, TimeSpan.Zero), london));
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 1, 45, 0, TimeSpan.Zero),
+            fallBackPair.NextAfter(new DateTimeOffset(2026, 10, 25, 1, 0, 0, TimeSpan.Zero), london));
+
+        // When no match occurs during the transition window, resumes local jump cleanly (09:00 GMT).
+        var morningAfterFallback = CronSchedule.Parse("0 9 * * *");
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 9, 0, 0, TimeSpan.Zero),
+            morningAfterFallback.NextAfter(new DateTimeOffset(2026, 10, 25, 0, 30, 0, TimeSpan.Zero), london));
+
+        // Future ambiguous hour discovered via local jump resolves to the earlier UTC occurrence (01:30 BST = 00:30Z).
+        var futureAmbiguous = CronSchedule.Parse("30 1 25 10 *");
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 25, 0, 30, 0, TimeSpan.Zero),
+            futureAmbiguous.NextAfter(new DateTimeOffset(2026, 10, 20, 0, 0, 0, TimeSpan.Zero), london));
 
         // Invalid timezone falls back cleanly to UTC.
         Assert.Equal("UTC", ExplorationSchedule.NormalizeTimezone("Mars/Olympus_Mons"));

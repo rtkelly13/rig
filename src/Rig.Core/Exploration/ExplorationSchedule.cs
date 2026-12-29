@@ -67,8 +67,8 @@ public sealed class CronSchedule
             daysOfMonth,
             months,
             daysOfWeek,
-            domWildcard: parts[2] == "*",
-            dowWildcard: parts[4] == "*");
+            domWildcard: IsUnrestrictedWildcard(parts[2], daysOfMonth, 1, 31),
+            dowWildcard: IsUnrestrictedWildcard(parts[4], daysOfWeek, 0, 6));
     }
 
     /// <summary>
@@ -78,10 +78,31 @@ public sealed class CronSchedule
     public DateTimeOffset? NextAfter(DateTimeOffset fromUtc, TimeZoneInfo timezone)
     {
         ArgumentNullException.ThrowIfNull(timezone);
-        var localStart = TimeZoneInfo.ConvertTime(fromUtc, timezone).DateTime;
-        // Start strictly after fromUtc, truncated to whole minutes.
-        var candidate = new DateTime(localStart.Year, localStart.Month, localStart.Day, localStart.Hour, localStart.Minute, 0, DateTimeKind.Unspecified)
+        var utcStart = fromUtc.ToUniversalTime();
+        var nextUtcMinute = new DateTimeOffset(utcStart.Year, utcStart.Month, utcStart.Day, utcStart.Hour, utcStart.Minute, 0, TimeSpan.Zero)
             .AddMinutes(1);
+        var startLocal = TimeZoneInfo.ConvertTime(nextUtcMinute, timezone).DateTime;
+
+        // Near or inside a DST transition (especially a fall-back repeated hour), local clock time is non-monotonic
+        // with UTC. Scan minute-by-minute in UTC across the transition window so both occurrences are considered
+        // in true chronological order.
+        if (timezone.IsAmbiguousTime(startLocal)
+            || timezone.GetUtcOffset(nextUtcMinute) != timezone.GetUtcOffset(nextUtcMinute.AddHours(2)))
+        {
+            for (var i = 0; i < 180; i++)
+            {
+                var probeUtc = nextUtcMinute.AddMinutes(i);
+                var probeLocal = TimeZoneInfo.ConvertTime(probeUtc, timezone).DateTime;
+                if (Matches(probeLocal))
+                {
+                    return probeUtc;
+                }
+            }
+
+            startLocal = TimeZoneInfo.ConvertTime(nextUtcMinute.AddMinutes(180), timezone).DateTime;
+        }
+
+        var candidate = new DateTime(startLocal.Year, startLocal.Month, startLocal.Day, startLocal.Hour, startLocal.Minute, 0, DateTimeKind.Unspecified);
         var maxYear = candidate.Year + 4;
 
         while (candidate.Year <= maxYear)
@@ -118,16 +139,75 @@ public sealed class CronSchedule
                 continue;
             }
 
-            var utc = ExplorationSchedule.LocalToUtc(candidate, timezone);
-            if (utc > fromUtc)
+            if (TryEarliestUtcAfter(candidate, timezone, utcStart, out var matchedUtc))
             {
-                return utc;
+                return matchedUtc;
             }
 
             candidate = candidate.AddMinutes(1);
         }
 
         return null;
+    }
+
+    private bool Matches(DateTime local) =>
+        _months[local.Month]
+        && MatchesDay(local)
+        && _hours[local.Hour]
+        && _minutes[local.Minute];
+
+    private static bool TryEarliestUtcAfter(DateTime local, TimeZoneInfo timezone, DateTimeOffset afterUtc, out DateTimeOffset result)
+    {
+        var unspecified = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        if (timezone.IsAmbiguousTime(unspecified))
+        {
+            // Larger UTC offset corresponds to the earlier UTC instant (first occurrence of the repeated hour).
+            foreach (var offset in timezone.GetAmbiguousTimeOffsets(unspecified).OrderByDescending(static o => o))
+            {
+                var utc = new DateTimeOffset(unspecified, offset).ToUniversalTime();
+                if (utc > afterUtc)
+                {
+                    result = utc;
+                    return true;
+                }
+            }
+
+            result = default;
+            return false;
+        }
+
+        var single = new DateTimeOffset(unspecified, timezone.GetUtcOffset(unspecified)).ToUniversalTime();
+        if (single > afterUtc)
+        {
+            result = single;
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    private static bool IsUnrestrictedWildcard(string rawField, bool[] mask, int min, int max)
+    {
+        if (rawField == "*")
+        {
+            return true;
+        }
+
+        if (!rawField.StartsWith("*/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        for (var value = min; value <= max; value++)
+        {
+            if (!mask[value])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private bool MatchesDay(DateTime date)
