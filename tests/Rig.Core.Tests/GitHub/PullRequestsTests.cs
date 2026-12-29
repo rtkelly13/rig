@@ -89,6 +89,43 @@ public sealed class PullRequestsTests
     [Fact]
     public void A_shared_head_is_never_a_base() => Assert.Empty(PrChains.Stacks([Pr(1, "dup"), Pr(2, "dup"), Pr(3, "x", "dup")]));
 
+    [Fact]
+    public void A_native_github_stack_orders_by_position_even_when_bases_do_not_chain()
+    {
+        OpenPr[] prs =
+        [
+            Pr(20, "top", "main") with { StackNumber = 7, StackPosition = 2, StackBase = "main" },
+            Pr(10, "bottom", "main") with { StackNumber = 7, StackPosition = 0, StackBase = "main" },
+            Pr(15, "mid", "main") with { StackNumber = 7, StackPosition = 1, StackBase = "main" },
+        ];
+
+        Assert.Equal([new Chain(ChainKind.Stack, "main", [10, 15, 20])], PrChains.Stacks(prs));
+    }
+
+    [Fact]
+    public void A_native_stack_that_also_chains_branches_is_not_duplicated()
+    {
+        OpenPr[] prs =
+        [
+            Pr(1, "a", "main") with { StackNumber = 3, StackPosition = 0, StackBase = "main" },
+            Pr(2, "b", "a") with { StackNumber = 3, StackPosition = 1, StackBase = "main" },
+        ];
+
+        Assert.Equal([new Chain(ChainKind.Stack, "main", [1, 2])], PrChains.Stacks(prs));
+    }
+
+    [Fact]
+    public void A_single_open_pr_in_a_native_stack_still_chains_by_branch()
+    {
+        OpenPr[] prs =
+        [
+            Pr(1, "a", "main") with { StackNumber = 3, StackPosition = 1, StackBase = "main" },
+            Pr(2, "b", "a"),
+        ];
+
+        Assert.Equal([new Chain(ChainKind.Stack, "main", [1, 2])], PrChains.Stacks(prs));
+    }
+
     // -- queue chains ------------------------------------------------------------
 
     [Fact]
@@ -169,6 +206,7 @@ public sealed class PullRequestsTests
         Assert.Equal(("POST", "graphql"), (request.Method, request.Route));
         Assert.Contains("repository(owner: $owner, name: $name)", query, StringComparison.Ordinal);
         Assert.Contains("pullRequests(states: OPEN, first: 100, after: $after)", query, StringComparison.Ordinal);
+        Assert.Contains("stack { number baseRefName } stackEntry { position }", query, StringComparison.Ordinal);
         Assert.Contains("pr3: pullRequest(number: 3)", query, StringComparison.Ordinal);
         Assert.Contains("pr5: pullRequest(number: 5)", query, StringComparison.Ordinal);
         Assert.Equal("""{"owner":"o","name":"r","after":"Y3Vy"}""", body["variables"]!.ToJsonString());
@@ -245,6 +283,21 @@ public sealed class PullRequestsTests
     }
 
     [Fact]
+    public void An_open_pr_reads_native_stack_membership_and_position()
+    {
+        var node = JsonNode.Parse("""
+            {"number": 12, "headRefName": "feat-2", "baseRefName": "feat-1", "createdAt": "2026-01-01T00:00:00Z",
+             "isCrossRepository": false,
+             "stack": {"number": 5, "baseRefName": "main"},
+             "stackEntry": {"position": 1}}
+            """);
+
+        var pr = PrResolver.ParseOpenPr(node);
+
+        Assert.Equal((5, 1, "main"), (pr.StackNumber, pr.StackPosition, pr.StackBase));
+    }
+
+    [Fact]
     public void A_bare_open_pr_takes_the_defaults()
     {
         var pr = PrResolver.ParseOpenPr(JsonNode.Parse("""{"number": 4}"""));
@@ -262,6 +315,8 @@ public sealed class PullRequestsTests
     [InlineData("""{"number": 1, "labels": {"nodes": [{"name": null}]}}""")]
     [InlineData("""{"number": 1, "labels": []}""")]
     [InlineData("""{"number": 1, "mergeQueueEntry": {"position": "first"}}""")]
+    [InlineData("""{"number": 1, "stack": {"number": "five"}}""")]
+    [InlineData("""{"number": 1, "stackEntry": {"position": "bottom"}}""")]
     [InlineData("\"pr\"")]
     public void A_misshapen_open_pr_throws(string json) =>
         Assert.Throws<FormatException>(() => PrResolver.ParseOpenPr(JsonNode.Parse(json)));

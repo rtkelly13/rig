@@ -818,6 +818,201 @@ public sealed class ChromeMacTests
     }
 
     [Fact]
+    public void Group_tab_retries_when_a_vanished_element_interrupts_finding_the_group_editor()
+    {
+        var field = new FakeAxApi.Element(60, new()
+        {
+            ["AXRole"] = "AXTextField",
+            ["AXTitle"] = "Tab-group title",
+            ["AXValue"] = string.Empty,
+            ["AXFocused"] = true,
+        });
+        var bubble = new FakeAxApi.Element(61, new()
+        {
+            ["AXRole"] = "AXGroup",
+            ["AXChildren"] = new[] { field },
+        });
+        var item = new FakeAxApi.Element(50, new()
+        {
+            ["AXRole"] = "AXMenuItem",
+            ["AXTitle"] = "Add Tab to New Group",
+            ["AXEnabled"] = true,
+        });
+        var menu = new FakeAxApi.Element(51, new()
+        {
+            ["AXRole"] = "AXMenu",
+            ["AXChildren"] = new[] { item },
+        });
+        var vanishing = new FakeAxApi.Element(52, new()
+        {
+            ["AXRole"] = new FakeAxApi.Failure(-25202),
+        });
+        var header = new FakeAxApi.Element(70, new()
+        {
+            ["AXRole"] = "AXTabGroup",
+            ["AXTitle"] = " unnamed group – 1 tab",
+            ["AXExpanded"] = true,
+        });
+        _api.App["AXChildren"] = new[] { _window };
+        var menuShown = false;
+        var grouped = false;
+        var vanishedOnce = false;
+        var renamed = false;
+        _api.OnRead = (attribute, _) =>
+        {
+            if (attribute != "AXRole")
+            {
+                return;
+            }
+
+            if (!menuShown && _api.Actions.Any(action => action.StartsWith("AXShowMenu@", StringComparison.Ordinal)))
+            {
+                menuShown = true;
+                _api.App["AXChildren"] = new[] { _window, menu };
+            }
+
+            if (!grouped && _api.Actions.Any(action => action.StartsWith("AXPress@50", StringComparison.Ordinal)))
+            {
+                grouped = true;
+                _strip.Attributes["AXChildren"] = new[] { header, _tab };
+                // Context menu tears down while the bubble appears: first walk sees a vanished element (-25202).
+                _api.App["AXChildren"] = new[] { _window, vanishing, bubble };
+            }
+            else if (grouped && !vanishedOnce)
+            {
+                vanishedOnce = true;
+                _api.App["AXChildren"] = new[] { _window, bubble };
+            }
+        };
+        _api.OnPost = posted =>
+        {
+            if (!renamed && posted.Description.StartsWith("key 36", StringComparison.Ordinal))
+            {
+                renamed = true;
+                header.Attributes["AXTitle"] = " group Work – 1 tab";
+            }
+        };
+        var jxa = new ScriptedJxa { FallbackSnapshot = Snapshot(RawWindow()), ActFallback = "invoked" };
+
+        var outcome = Over(jxa).GroupTab(Tab(), "Work", isNew: true);
+
+        Assert.True(outcome.Grouped, outcome.Detail);
+        Assert.Equal("created", outcome.Detail);
+        Assert.True(renamed);
+    }
+
+    [Fact]
+    public void Group_tab_retries_transient_chrome_change_during_native_ui_validation()
+    {
+        var field = new FakeAxApi.Element(60, new()
+        {
+            ["AXRole"] = "AXTextField",
+            ["AXTitle"] = "Tab-group title",
+            ["AXValue"] = string.Empty,
+            ["AXFocused"] = true,
+        });
+        var bubble = new FakeAxApi.Element(61, new()
+        {
+            ["AXRole"] = "AXGroup",
+            ["AXChildren"] = new[] { field },
+        });
+        var item = new FakeAxApi.Element(50, new()
+        {
+            ["AXRole"] = "AXMenuItem",
+            ["AXTitle"] = "Add Tab to New Group",
+            ["AXEnabled"] = true,
+        });
+        var menu = new FakeAxApi.Element(51, new()
+        {
+            ["AXRole"] = "AXMenu",
+            ["AXChildren"] = new[] { item },
+        });
+        var header = new FakeAxApi.Element(70, new()
+        {
+            ["AXRole"] = "AXTabGroup",
+            ["AXTitle"] = " unnamed group – 1 tab",
+            ["AXExpanded"] = true,
+        });
+        _api.App["AXChildren"] = new[] { _window, bubble };
+        var menuShown = false;
+        var grouped = false;
+        var renamed = false;
+        _api.OnRead = (attribute, _) =>
+        {
+            if (attribute != "AXRole")
+            {
+                return;
+            }
+
+            if (!menuShown && _api.Actions.Any(action => action.StartsWith("AXShowMenu@", StringComparison.Ordinal)))
+            {
+                menuShown = true;
+                _api.App["AXChildren"] = new[] { _window, bubble, menu };
+            }
+
+            if (!grouped && _api.Actions.Any(action => action.StartsWith("AXPress@50", StringComparison.Ordinal)))
+            {
+                grouped = true;
+                _strip.Attributes["AXChildren"] = new[] { header, _tab };
+            }
+        };
+        _api.OnPost = posted =>
+        {
+            if (!renamed && posted.Description.StartsWith("key 36", StringComparison.Ordinal))
+            {
+                renamed = true;
+                header.Attributes["AXTitle"] = " group Work – 1 tab";
+            }
+        };
+        var transient = Snapshot(RawWindow() with { Title = "Still settling" });
+        var stable = Snapshot(RawWindow());
+        var jxa = new ScriptedJxa { FallbackSnapshot = stable, ActFallback = "invoked" }
+            .Snapshot(transient)
+            .Snapshot(stable);
+
+        var outcome = Over(jxa).GroupTab(Tab(), "Work", isNew: true);
+
+        Assert.True(outcome.Grouped, outcome.Detail);
+        Assert.Equal("created", outcome.Detail);
+    }
+
+    [Fact]
+    public void Group_tab_refuses_when_chrome_keeps_changing_during_native_ui_validation()
+    {
+        var jxa = new ScriptedJxa { ActFallback = "invoked" };
+        for (var index = 1; index <= 6; index++)
+        {
+            _ = jxa.Snapshot(Snapshot(RawWindow() with { Title = $"Change {index}" }));
+        }
+
+        var outcome = Over(jxa).GroupTab(Tab(), "Work", isNew: true);
+
+        Assert.False(outcome.Grouped);
+        Assert.Equal("Chrome changed during native UI validation", outcome.Detail);
+    }
+
+    [Fact]
+    public void List_windows_retries_a_transient_invalid_ui_element()
+    {
+        _window.Attributes["AXTitle"] = new FakeAxApi.Failure(-25202);
+        var windowReads = 0;
+        _api.OnRead = (attribute, _) =>
+        {
+            if (attribute == "AXWindows" && ++windowReads == 2)
+            {
+                _window.Attributes["AXTitle"] = "Chrome";
+            }
+        };
+        var jxa = new ScriptedJxa { FallbackSnapshot = Snapshot(RawWindow()) };
+
+        var tab = Assert.Single(Assert.Single(Over(jxa).ListWindows()).Tabs);
+
+        Assert.False(tab.EvidenceUnknown);
+        Assert.Equal(2, windowReads);
+        Assert.Equal(Title, tab.Title);
+    }
+
+    [Fact]
     public void Ungroup_dissolves_the_named_group()
     {
         var header = new FakeAxApi.Element(70, new()

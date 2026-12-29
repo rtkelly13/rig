@@ -246,6 +246,16 @@ public sealed class MacUiTests : IDisposable
     }
 
     [Fact]
+    public void Text_targeted_to_a_pid_posts_to_that_process_alone()
+    {
+        var field = Node("Tab-group title");
+
+        _ui.SetText(field, "rig", () => { }, Pid);
+
+        Assert.Equal(["key 0 down 'rig' flags 0 to pid 123", "key 0 up 'rig' flags 0 to pid 123"], Posted());
+    }
+
+    [Fact]
     public void Text_goes_eight_characters_at_a_time_without_splitting_a_surrogate_pair()
     {
         var field = Node("Tab-group title");
@@ -496,6 +506,14 @@ public sealed class MacUiTests : IDisposable
     {
         _ui.Key(36);
         Assert.Equal(["key 36 down flags 0 to tap 0", "key 36 up flags 0 to tap 0"], Posted());
+        Assert.Empty(_api.Owned);
+    }
+
+    [Fact]
+    public void A_key_targeted_to_a_pid_posts_to_that_process_alone()
+    {
+        _ui.Key(36, Pid);
+        Assert.Equal(["key 36 down flags 0 to pid 123", "key 36 up flags 0 to pid 123"], Posted());
         Assert.Empty(_api.Owned);
     }
 

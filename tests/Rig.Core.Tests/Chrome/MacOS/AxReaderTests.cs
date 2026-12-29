@@ -181,6 +181,15 @@ public sealed class AxReaderTests
         Assert.Empty(_api.Owned);
     }
 
+    [Fact]
+    public void A_vanished_element_throws_invalid_ui_element()
+    {
+        _api.App["AXWindows"] = new[] { new FakeAxApi.Element(4, new() { ["AXRole"] = "AXWindow", ["AXTitle"] = new FakeAxApi.Failure(-25202) }) };
+        var error = Assert.Throws<InvalidUiElementException>(() => Reader().Windows(Pid));
+        Assert.Equal("AX read failed (-25202)", error.Message);
+        Assert.Empty(_api.Owned);
+    }
+
     [Theory]
     [InlineData(-25205)]
     [InlineData(-25212)]

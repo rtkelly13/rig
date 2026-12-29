@@ -150,6 +150,15 @@ public sealed record OpenPr(int Number, string Head, string Base, string Created
 
     /// <summary>Label name to when it was last added.</summary>
     public IReadOnlyDictionary<string, string> LabeledAt { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>Native GitHub stack number, when this PR belongs to a managed stack.</summary>
+    public int? StackNumber { get; init; }
+
+    /// <summary>Position inside <see cref="StackNumber"/> (bottom/lowest first), when reported.</summary>
+    public int? StackPosition { get; init; }
+
+    /// <summary>The managed stack's base branch, when reported.</summary>
+    public string StackBase { get; init; } = string.Empty;
 }
 
 /// <summary>How a chain orders its members.</summary>
