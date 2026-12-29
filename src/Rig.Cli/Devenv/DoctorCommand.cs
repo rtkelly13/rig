@@ -84,6 +84,13 @@ internal sealed class DoctorCommand(DevenvHost host, IProc proc, TimeProvider ti
 
         _ = await FailsAsync(root, ["devenv", "agents"], cancellationToken).ConfigureAwait(false);
 
+        // Informational: OS churn exclusions may require elevation or manual OS approval.
+        await output.WriteLineAsync("\n6. OS Churn Exclusions", cancellationToken).ConfigureAwait(false);
+        if (await FailsAsync(root, ["devenv", "exclusions"], cancellationToken).ConfigureAwait(false) > 0)
+        {
+            await output.WriteLineAsync("  Run 'rig devenv exclusions --apply' to configure.", cancellationToken).ConfigureAwait(false);
+        }
+
         if (issues == 0)
         {
             await output.WriteLineAsync("\n✓ All required development components are healthy!", cancellationToken).ConfigureAwait(false);
