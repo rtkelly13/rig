@@ -9,11 +9,13 @@ namespace Rig.Core.Chrome;
 /// <param name="GitHub">Whether to query GitHub for live PR states (merged/closed/stack/queue).</param>
 /// <param name="IdleMinutes">Minimum idle minutes before recoverable tabs auto-close (default 60).</param>
 /// <param name="IncludeStaleReview">When true, also auto-close non-vault review tabs idle at least <paramref name="IdleMinutes"/>.</param>
+/// <param name="SkipWhenNoWindows">When true, leave the persisted snapshot untouched if Chrome reports zero open windows.</param>
 public sealed record TabTriageOptions(
     string? Profile = null,
     bool GitHub = true,
     int IdleMinutes = 60,
-    bool IncludeStaleReview = false);
+    bool IncludeStaleReview = false,
+    bool SkipWhenNoWindows = false);
 
 /// <summary>Result of executing a tab clean pass (dry-run or applied).</summary>
 /// <param name="Plan">The classification and auto-close plan.</param>
@@ -100,6 +102,11 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
     {
         var opts = options ?? new TabTriageOptions();
         var (plan, windows, _, now, allAliases) = await BuildPlanAsync(opts, forApply: false, cancellationToken).ConfigureAwait(false);
+        if (opts.SkipWhenNoWindows && windows.Count == 0)
+        {
+            return store.ReadSnapshot(opts.IdleMinutes);
+        }
+
         var scopedProfiles = windows.Select(w => w.ProfileKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         store.SaveSnapshot(plan.Tabs, now, opts.Profile, allAliases, scopedProfiles);
         return store.ReadSnapshot(opts.IdleMinutes);

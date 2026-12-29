@@ -61,7 +61,7 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
         {
             var service = CreateService(command.Database, command.Vault);
             var snapshot = await service.RefreshAsync(
-                new TabTriageOptions(command.Profile, !command.NoGitHub, command.IdleMinutes),
+                new TabTriageOptions(command.Profile, !command.NoGitHub, command.IdleMinutes, SkipWhenNoWindows: command.SkipEmpty),
                 ct).ConfigureAwait(false);
             if (command.Json)
             {

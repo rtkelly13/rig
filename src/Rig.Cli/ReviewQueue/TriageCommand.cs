@@ -73,6 +73,10 @@ internal sealed class TriageCommand(ICliHandler<TriageCommand> handler)
             [CliOption(Name = "--no-github", Required = false, Description = "Skip GitHub PR state lookups.")]
             public bool NoGitHub { get; set; }
 
+            /// <summary>Leave the saved snapshot untouched when Chrome has no open windows.</summary>
+            [CliOption(Name = "--skip-empty", Required = false, Description = "Leave the saved snapshot untouched when Chrome has no open windows (for scheduled ticks).")]
+            public bool SkipEmpty { get; set; }
+
             /// <summary>Emit machine-readable JSON.</summary>
             [CliOption(Name = "--json", Required = false, Description = "Emit machine-readable JSON.")]
             public bool Json { get; set; }
